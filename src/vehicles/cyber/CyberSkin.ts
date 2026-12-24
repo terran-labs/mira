@@ -372,6 +372,7 @@ export class CyberSkin implements BuggySkin {
   private readonly shape: CyberShape
   private readonly wheelRadius: number
   private plume: JetPlume | null = null
+  private readonly plumeGroup = new T.Group()
   /** Wishbones, coilovers and half shafts (not on the track pods). */
   private linkages: CyberLinkages | null = null
   /** The Leviathan's 3 x 3 book-fold photovoltaic tonneau (cyber.solarArray); unbuilt on the other configs. */
@@ -429,7 +430,9 @@ export class CyberSkin implements BuggySkin {
       plume.mesh.name = 'cyber-cold-gas-plume'
       plume.setLook(CYBER_COLD_GAS_LOOK)
       plume.setLevels(0, 0, 0, 0, 0.6, 0.6)
-      this.object.add(plume.mesh)
+      this.plumeGroup.visible = false
+      this.plumeGroup.add(plume.mesh)
+      this.object.add(this.plumeGroup)
       this.plume = plume
       this.coveredExtraMeshes.push(plume.mesh, plume.beyond)
     }
@@ -871,13 +874,13 @@ export class CyberSkin implements BuggySkin {
   /** Apply showroom PBR without touching JetPlume's custom TSL plume material. */
   private applyShowroomSafe(): void {
     if (typeof window === 'undefined') return
-    const plumeMesh = this.plume?.mesh
-    if (plumeMesh) plumeMesh.removeFromParent()
+    const plumeGroup = this.plume ? this.plumeGroup : null
+    plumeGroup?.removeFromParent()
     try {
       // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
       this.detach = applySharedPlainShowroom(this.object)
     } finally {
-      if (plumeMesh) this.object.add(plumeMesh)
+      if (plumeGroup) this.object.add(plumeGroup)
     }
   }
 
@@ -1122,6 +1125,8 @@ export class CyberSkin implements BuggySkin {
     if (safeLevel > 0) this.lastThrustMode = mode
     else if (this.lastThrustLevel === 0) this.lastThrustMode = 'off'
     const active = this.lastThrustLevel
+    // Hide the draw tree while idle, keeping the plume mesh eligible for water-half culling.
+    this.plumeGroup.visible = level > 0 || active > 0
     if (active <= 0) {
       plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
       plume.setVector(0, 0, 0)
@@ -1151,7 +1156,7 @@ export class CyberSkin implements BuggySkin {
     const plume = this.plume
     const prevLevel = this.lastThrustLevel
     const prevMode = this.lastThrustMode
-    if (plume) plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
+    const prevPlumeVisible = this.plumeGroup.visible
     // Config 0 is the only Cyber variant warmed during covered boot, so temporarily mount the
     // procedural solar tonneau here too when enabled on this channel: swapping to Leviathan and
     // unfolding the 3x3 canopy then compiles zero pipelines mid-play (#408).
@@ -1162,6 +1167,10 @@ export class CyberSkin implements BuggySkin {
       if (typeof window !== 'undefined') detachSolar = applySharedPlainShowroom(this.solar.object)
     }
     try {
+      if (plume) {
+        this.plumeGroup.visible = true
+        plume.setLevels(1, 1.2, 1.2, 1.4, 0.9, 0.95)
+      }
       this.solar.drawCoveredParts(draw)
     } finally {
       detachSolar?.()
@@ -1169,6 +1178,7 @@ export class CyberSkin implements BuggySkin {
       if (plume) {
         if (prevLevel <= 0) plume.setLevels(0, 0, 0, 0, 0.5, 0.5)
         else this.setThrusters(prevLevel, prevMode, 0, 0, 0)
+        this.plumeGroup.visible = prevPlumeVisible
       }
       this.body.visible = prevBody; this.lod1.visible = prevL1; this.lod2.visible = prevL2; this.wheelsGroup.visible = prevW
     }

@@ -83,6 +83,8 @@ import { serveStable } from './serve-stable.mjs'
 export const SCENES = {
   'alpine-drive': { planet: 'alpine', seed: 4, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4 from the first pad: throttle and a slow weave, no bots.' },
   'alpine-parked': { planet: 'alpine', seed: 4, motion: 'parked', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, parked on the first pad, no bots: the cost of drawing a still view.' },
+  // The player in the Cyber, whose cold-gas plume is skipped while its thrusters are off (#843): for --toggle idlePlumeSkip.
+  'alpine-cyber-parked': { planet: 'alpine', seed: 4, motion: 'parked', bots: 0, heading: 0, timeOfDay: 16.5, vehicle: 'cyber', note: 'Alpine seed 4, the player parked in a Cyber on the first pad, thrusters off, no bots.' },
   'alpine-crowd': { planet: 'alpine', seed: 4, motion: 'parked', bots: 4, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4, parked, four parked bots in view.' },
   // Live bots keep their brains, so their paths vary between loads: use it for within-load
   // toggles (bots, audio) and read across-load figures as approximate.
@@ -140,6 +142,14 @@ export const FEATURES = {
   // Pixel ratio, set straight on the renderer and put back.
   '+dpr1.25': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.25)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
   '+dpr1.5': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.5)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
+  // The Cyber's idle plume skip (#843) off: its plume group is drawn whatever the skin sets, as before the skip.
+  idlePlumeSkip: {
+    off: `const g = S.player.object.getObjectByName('cyber-cold-gas-plume')?.parent
+      if (!g || g === S.player.object) throw new Error('idlePlumeSkip needs the player in a Cyber with the plume skip (--scene alpine-cyber-parked)')
+      let real = g.visible; window.__plume = { g, real: () => real }
+      Object.defineProperty(g, 'visible', { get: () => true, set: v => { real = v }, configurable: true })`,
+    on: `const p = window.__plume; if (p) { const real = p.real(); delete p.g.visible; p.g.visible = real; window.__plume = null }`,
+  },
   // Every CSS backdrop-filter (the frosted controls over the canvas) off.
   backdrop: { off: `if (!document.getElementById('__nobd')) { const st = document.createElement('style'); st.id = '__nobd'; st.textContent = '* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }'; document.head.append(st) }`, on: `document.getElementById('__nobd')?.remove()` },
   // CSS animations running in play paused.
@@ -555,7 +565,7 @@ export function verifyLoadedBuild({ expectedOrigin, expectedBuild = null, expect
 export function sceneURL(arm, scene, round, now = Date.now()) {
   const u = new URL(arm.url)
   const set = (k, v) => { if (!u.searchParams.has(k)) u.searchParams.set(k, String(v)) }
-  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', 'buggy'); set('daydream', '0')
+  set('planet', scene.planet); set('seed', scene.seed); set('autoplay', '1'); set('vehicle', scene.vehicle ?? 'buggy'); set('daydream', '0')
   u.searchParams.set('room', `bench-${arm.name}-${round}-${now.toString(36)}`)
   return u.href
 }
