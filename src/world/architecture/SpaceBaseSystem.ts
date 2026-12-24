@@ -130,6 +130,7 @@ export class SpaceBaseSystem implements System {
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
   private playerBases: readonly SpaceBasePlacement[] = []
+  private preview: THREE.Group | null = null
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -271,21 +272,73 @@ export class SpaceBaseSystem implements System {
 
   /**
    * Replace the bases a player has built in this world (#542). Each placement carries its own
-   * plan. Only player entries are rebuilt; the world's own bases keep their meshes and colliders.
-   * The shared materials are reused, so nothing new is compiled.
+   * plan. A placement object already shown keeps its meshes and collider, so an edit rebuilds
+   * only the island it touched. The world's own bases are never rebuilt here, and the shared
+   * materials are reused, so nothing new is compiled.
    */
   setPlayerBases(placements: readonly SpaceBasePlacement[]): void {
     this.playerBases = placements
+    const keep = new Set(placements)
+    const shown = new Set<SpaceBasePlacement>()
     for (let i = this.entries.length - 1; i >= 0; i--) {
-      if (!this.entries[i].player) continue
-      this.disposeEntry(this.entries[i])
+      const entry = this.entries[i]
+      if (!entry.player) continue
+      if (keep.has(entry.placement)) { shown.add(entry.placement); continue }
+      this.disposeEntry(entry)
       this.entries.splice(i, 1)
     }
-    placements.forEach((p, i) => this.buildEntry(p, i, false, true))
+    placements.forEach((p, i) => { if (!shown.has(p)) this.buildEntry(p, i, false, true) })
     this.group.visible = this.entries.length > 0
     this.resetPlacementCache()
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /**
+   * Show one plan that follows the player's cursor before it is placed. It is drawn with the
+   * same materials as a finished base and has no collider. Pass null to remove it.
+   */
+  setPreview(placement: SpaceBasePlacement | null): void {
+    if (this.preview) {
+      for (const child of this.preview.children) {
+        const mesh = child as THREE.Mesh
+        if (mesh.material === this.glassMaterial) unregisterAcrossWater(mesh)
+        mesh.geometry.dispose()
+      }
+      this.scene.remove(this.preview)
+      retire(this.preview)
+      this.preview = null
+    }
+    if (!placement?.plan) return
+    const cosY = Math.cos(placement.yaw), sinY = Math.sin(placement.yaw)
+    const ground = (lx: number, lz: number): number =>
+      this.sampler.heightAt(placement.x + lx * cosY + lz * sinY, placement.z - lx * sinY + lz * cosY) - placement.y
+    const built = buildSpaceBaseGeometry(placement.plan, 2, false, ground)
+    const root = new THREE.Group()
+    root.name = 'player-base-preview'
+    const solid = new THREE.Mesh(buildMergedSolidBuffer(built), this.solidMaterial)
+    solid.castShadow = false
+    solid.receiveShadow = true
+    root.add(solid)
+    const glassGeom = buildGlassBuffer(built)
+    if (glassGeom) {
+      const glass = new THREE.Mesh(glassGeom, this.glassMaterial)
+      glass.renderOrder = 3
+      registerAcrossWater(glass, 'above')
+      root.add(glass)
+    }
+    this.preview = root
+    this.scene.add(root)
+    this.movePreview(placement.x, placement.y, placement.z, placement.yaw)
+  }
+
+  /** Move the preview. World coordinates and a turn about the vertical. */
+  movePreview(x: number, y: number, z: number, yaw: number): void {
+    const root = this.preview
+    if (!root) return
+    root.position.set(x, y, z)
+    root.rotation.y = yaw
+    root.updateMatrixWorld(true)
   }
 
   private maybeReleaseBuildCtx(entry: BaseEntry): void {
@@ -835,6 +888,7 @@ export class SpaceBaseSystem implements System {
   }
 
   dispose(): void {
+    this.setPreview(null)
     this.clear()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()

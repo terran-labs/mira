@@ -35,6 +35,8 @@ import { PauseState, type PauseControl } from './core/pause'
 import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
+import { buildModeEnabled } from '../shared/previewParams'
+import { BuildMode } from './build/BuildMode'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -1117,7 +1119,33 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
+  // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
+  let cameraBeforeBuild: number | null = null
+  const build = new BuildMode({
+    canvas: game.canvas,
+    camera: game.camera,
+    heightAt: (x, z) => terrain.heightAt(x, z),
+    liquidHeightAt: (x, z) => terrain.liquidHeightAt(x, z),
+    look: () => terrain.data.settings.look,
+    worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
+    playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
+    touch: () => shell.touch.available,
+    setPlayerBases: placements => terrain.setPlayerBases(placements),
+    setPreview: placement => terrain.setBasePreview(placement),
+    movePreview: (x, y, z, yaw) => terrain.moveBasePreview(x, y, z, yaw),
+    onWorldRebuilt: listener => terrain.onRegenerate(listener),
+    enterFreeCamera: () => {
+      cameraBeforeBuild = camMode.value
+      if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
+      game.input.mouseFire = false
+      params.set(camMode.def.id, CAMERA_MODE.roam)
+    },
+    leaveFreeCamera: () => {
+      if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) params.set(camMode.def.id, cameraBeforeBuild)
+      cameraBeforeBuild = null
+    },
+  })
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

@@ -35,6 +35,7 @@ import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
+import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -2428,6 +2429,12 @@ export class ProceduralTerrain implements Terrain {
     ]) if (pick && (!best || pick.score < best.score)) best = pick
     return best ? { handle: best.handle, x: best.x, y: best.y, z: best.z, local: best.local } : null
   }
+
+  /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
+  setPlayerBases(placements: readonly SpaceBasePlacement[]): void { this.spaceBases.setPlayerBases(placements) }
+  /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */
+  setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
+  moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }
 
   onRegenerate(listener: () => void): () => void {
     this.listeners.add(listener)
