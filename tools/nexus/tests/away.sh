@@ -1,0 +1,73 @@
+#!/bin/bash
+# away.sh <nexus-queue.py>: another Mac makes captures from this line and sends them back. Two throwaway home folders
+# play the two machines; a stand-in `ssh` runs its command in the first one, a stand-in `top` reads how idle the second
+# is from a file. Checked: nothing starts there while it is busy, one capture from 40 percent idle and two from 60; what
+# may not go stays; the commit and the files arrive; the result is where any other would be and says where it was made;
+# the queue's own worker leaves that issue alone and counts the lent job as none of its own; a job whose Mac went
+# silent comes back.
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"; N="$(mktemp -d)"; M="$(mktemp -d)"; B="$(mktemp -d)"
+unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
+export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_SILENT_S=12 NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 PATH="$B:$PATH"
+printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\n[ ! -e "%s/cut" ] || exit 255\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$B" "$N" "$N" > "$B/ssh"
+printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
+printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"; chmod +x "$B"/*
+mkdir -p "$N/mira-runner" "$N/mira-queue/waiting" "$N/scripts" "$M/mira-runner"; cp "$NEW" "$N/mira-runner/nexus-queue.py"
+# The stand-in capture proves it had the commit and the file, and writes a picture.
+cat > "$M/mira-runner/nexus-capture.sh" <<'SH'
+#!/bin/bash
+C="$1" NAME="$2"; O="$HOME/mira-out/$NAME"; mkdir -p "$O"
+git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
+for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
+echo $$ >> "$HOME/started"; sleep "${@: -1}"; echo "picture of $NAME" > "$O/$NAME.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
+SH
+for s in capture run suite; do printf '#!/bin/bash\nsleep 1; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s"\n' > "$N/mira-runner/nexus-$s.sh"; done
+git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
+G commit -q --allow-empty -m a; git clone -q "$N/mira" "$M/mira"; G commit -q --allow-empty -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"
+echo 'console.log("look 900")' > "$N/scripts/look.mjs"; echo 'open("/Volumes/x/y")' > "$N/scripts/far.mjs"
+Q() { HOME="$N" python3 -I "$NEW" "$@" 2>/dev/null | grep -v -i 'safe-chain\|npm install'; }
+Q add --here capture "$C" 901-stays -- 1 > /dev/null; Q add capture "$C" 902-cost -- 1 > /dev/null; Q add capture "$C" 903-far --with "$N/scripts/far.mjs" -- 1 > /dev/null; Q add run "$C" 904-run -- 1 > /dev/null
+O=$(Q add capture "$C" 905-other -- 5 | tail -1); sleep 0.1
+A=$(Q add capture "$C" 900-one --with "$N/scripts/look.mjs" -- 4 | tail -1); sleep 0.1; A2=$(Q add capture "$C" 900-two -- 5 | tail -1)
+has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
+until_() { local n=0; until eval "$1" || [ $n -gt 100 ]; do sleep 0.3; n=$((n + 1)); done; }
+echo 5 > "$B/cores"; echo 20 > "$B/idle"
+HOME="$N" python3 -I "$NEW" work --hours 0.05 --memory 40 > "$N/work.log" 2>&1 & W=$!
+HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
+sleep 4; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
+echo 20 > "$B/idle"; rm "$M/mira-lent/timing"; Q away add 900 > /dev/null; sleep 1.5
+echo 45 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 2.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
+# The cores here clear while 900-two waits for the other Mac: the worker starts the rest and leaves that one.
+echo 90 > "$B/cores"; until_ '[ "$(ls "$N/mira-queue/done" | wc -l)" -ge 6 ]'; echo 85 > "$B/idle"
+T1=$(Q add capture "$C" 906-a -- 4 | tail -1); echo 5 > "$B/cores"; until_ 'grep -q "906-a started" "$M/away.log"'; T2=$(Q add capture "$C" 906-b -- 4 | tail -1)
+until_ 'grep -q "906-b started" "$M/away.log"'; ls "$N/mira-queue/running" > "$N/running-two.txt"; until_ '[ "$(has done "$T2")" = 1 ]'
+# The other Mac dies in the middle of a job.
+L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
+until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
+Q drain; wait $W; Q wait "$A" > "$N/told.txt"; tar -tzf "$N/mira-queue/results/$A.tgz" > "$N/tgz.txt"
+echo "== the other Mac"; cat "$M/away.log"; echo "== the worker here"; cut -c1-150 "$N/work.log"; echo "== lists"; grep -hE '^(running|M5)' "$N"/list-*.txt; echo "== told"; cat "$N/told.txt"; echo "== checks"
+python3 -I - "$N" "$M" "$A" "$A2" "$O" "$T1" "$T2" "$L" <<'PY'
+import json, re, sys
+from pathlib import Path
+n, m = Path(sys.argv[1]), Path(sys.argv[2]); a, a2, other, t1, t2, lost = sys.argv[3:]
+read = lambda p: Path(p).read_text()
+done = {p.stem: json.loads(p.read_text()) for p in (n / 'mira-queue/done').glob('*.json')}
+name = {j['name']: j for j in done.values()}
+away, work = read(m / 'away.log'), read(n / 'work.log')
+checks = {
+    'nothing goes while the other Mac is busy or measures time, and list says why': read(n / 'running-busy.txt').strip() == '' and 'M5: 0 running, 20 percent idle, the next one starts at 40' in read(n / 'list-busy.txt'),
+    'an issue on the away list goes first, though another waits longer': name['905-other']['added'] < done[a]['added'] and away.index('900-one started') < (away + '905-other started').index('905-other started'),
+    'one capture at a time from 40 percent idle': read(n / 'started-one.txt').strip() == '1' and re.search(rf'running  {re.escape(a)} .*on the M5', read(n / 'list-one.txt')) is not None,
+    'a second one beside it from 60 percent': t1 in read(n / 'running-two.txt') and t2 in read(n / 'running-two.txt'),
+    'a job for here, one that measures, one that reads this folder and a run stay here': all('host' not in name[k] and name[k]['rc'] == 0 for k in ('901-stays', '902-cost', '903-far', '904-run')),
+    'it stays with one issue: its captures wait for it while the rest start here': done[a].get('host') == done[a2].get('host') == 'm5' and '900-two started, pid' not in work and '905-other' in work,
+    'the lent job had its commit and its file': 'has the commit' in read(n / f'mira-queue/results/{a}.log') and read(n / 'mira-out/900-one/copy.txt').strip() == 'console.log("look 900")',
+    'its result is where any other would be, pictures included': done[a]['rc'] == 0 and 'NEXUS CAPTURE DONE' in read(n / 'told.txt') and 'out/900-one.png' in read(n / 'tgz.txt'),
+    'and says where it was made': 'made on the M5 and not on Nexus' in read(n / 'told.txt') and f'out={n}/mira-out/900-one' in read(n / 'told.txt'),
+    'nothing of it is left on the other Mac': not (m / 'mira-out/900-one').exists() and not (m / f'mira-lent/{a}').exists() and not (m / f'mira-lent/{a}.log').exists(),
+    'a job whose Mac went silent comes back and is made here': 'was lost from the M5 and waits here again' in work and done.get(lost, {}).get('rc') == 0 and 'host' not in done[lost] and done[lost].get('here') is True,
+}
+for k, ok in checks.items():
+    print('ok  ' if ok else 'FAIL', k)
+print('AWAY TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+PY
+export HOME="$REAL_HOME"

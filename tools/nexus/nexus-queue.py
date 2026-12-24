@@ -11,7 +11,8 @@
         can find its way back. The commit must already be on Nexus (nexus-fetch.sh). A suite, capture,
         film or run replaces an older waiting one of the same branch and name. `add --base ...` says that an
         older commit is meant, the "before" of a comparison, so the job is never skipped as stale. An issue may
-        have 8 jobs waiting, short runs not counted: put several captures into one job
+        have 8 jobs waiting, short runs not counted: put several captures into one job. `add --here ...` keeps a
+        capture on Nexus; otherwise another Mac may take it (nexus-away.py) and send the result back here
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
                         or the same command twice on one commit. It only lists; the worker skips a stale one when
@@ -23,7 +24,8 @@
   next <id>             put a waiting job right behind the release's
   urgent [add|remove <branch>...]  branches whose jobs go with the release, for a fault that is live
   accept [add|remove <issue or job id>...]   the issues, or single jobs, that go before other work
-                        The coordinator keeps both lists. Without add or remove they are only shown
+  away [add|remove <issue>...]      the issues whose captures another Mac takes first
+                        The coordinator keeps these lists. Without add or remove they are only shown
   quiet off             removes a quiet time left by an older version. There are no quiet times any more:
                         a cost run has the box to itself only for as long as it runs
   work [--hours H] [--memory GiB]   run jobs for H hours (default 10), then finish what is running
@@ -169,7 +171,7 @@ def kind_of(kind, args):
     return 'film' if kind == 'capture' and re.search(r'cinema|clip|recordVideo', args[-1], re.I) else kind
 
 
-def add(kind, args, by=None, base=False):
+def add(kind, args, by=None, base=False, here=False):
     commits = 2 if kind == 'cost' else 1
     if kind not in SCRIPT or len(args) < commits:
         sys.exit(__doc__)
@@ -191,7 +193,7 @@ def add(kind, args, by=None, base=False):
     while any((d / f'{jid}.json').exists() for d in (WAITING, RUNNING, DONE)):
         n += 1
         jid = re.sub(r'(~\d+)?$', f'~{n}', jid, count=1)
-    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {})})
+    job = describe({'id': jid, 'kind': 'v2', 'type': kind, 'args': args, 'added': time.time(), 'by': by, **({'base': True} if base else {}), **({'here': True} if here else {})})
     for old in jobs(WAITING):
         if old.get('type') != kind or not old.get('name', '') == job['name']:
             continue
@@ -243,7 +245,7 @@ def show():
     for j in jobs(DONE)[-40:]:
         print(f"done     {j['id']}  rc={j.get('rc')}  {last_line(j)}")
     for j in jobs(RUNNING):
-        print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}" if 'started' in j else f"running  {j['id']}")
+        print(f"running  {j['id']}  {j.get('name', '')}  {(time.time() - j['started']) / 60:.0f} min{', fast lane' if j.get('fast') else ''}{', on the ' + j['host'].upper() if j.get('host') else ''}" if 'started' in j else f"running  {j['id']}")
     for i, j in enumerate(order, 1):
         print(f"waiting  {j['id']}  {i}. {rank(j, accept)[1]}{', alone' if j['type'] == 'cost' else ''}{', aside since ' + time.strftime('%H:%M', time.localtime(j['aside_since'])) if j.get('aside_since') else ''}  {j.get('name', '') or j.get('branch') or ''}")
     left = {k: sum(j['type'] == k for j in order) for k in MOST}
@@ -251,6 +253,10 @@ def show():
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room")
     short = [j for j in order if may_be_fast(j)]
     print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
+    for host in hosts():
+        note, able = note_of(host), sum(may_be_lent(j) for j in order)
+        ago = time.time() - note.get('seen', 0)
+        print(f"{host.upper()}: " + (note.get('say') or 'ready' if ago < 180 else f'no word for {ago / 60:.0f} minutes') + f", {able} of the waiting captures could go there")
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
@@ -321,6 +327,110 @@ def outdated(job):
     tips = nexus_tips()
     found = verdict(job, tips, set(tips.values()), jobs(WAITING) + jobs(RUNNING) + jobs(DONE)[-400:])
     return found[1] if found and found[0] == 'stale' else ''
+
+
+# Lending (#1066). nexus-away.py on another Mac takes captures from this line while that Mac is idle, and sends the
+# result back here, so whoever waits sees no difference but one line. What may not go: anything that measures time,
+# which belongs on the machine it is about; a build or a smoke test, which are no pictures; and a job that reads
+# something only this home folder has. A pair of pictures is only a comparison when one machine made both, so the
+# other Mac takes one issue at a time and its captures here wait for it, as long as it keeps working on them.
+NOT_LENT = re.compile(r'cost|fps|perf|bench|timing|frame-?time|gpu-?time|realtime|startup|entry|hang|freeze|stall|latenc|phases|build|smoke', re.I)
+ONLY_HERE = re.compile(r'/Volumes/|(?:~|\$HOME|\$\{HOME\})/')
+SILENT_S = float(os.environ.get('NEXUS_SILENT_S') or 600)  # no word from the other Mac for so long: its jobs come back
+ITS_ISSUE_S = 300  # how long after its last job an issue still waits for it
+SAME_PLACE_S = 1800  # an issue with a picture made here in the last half hour stays here
+
+
+def note_of(host):
+    try:
+        return json.loads((ROOT / f'lent-{host}').read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def hosts():
+    return [p.name[5:] for p in ROOT.glob('lent-*')]
+
+
+def beat(host, **more):
+    """A word from the other Mac: it is alive, and what it is doing."""
+    if not re.fullmatch(r'[a-z0-9]+', host):
+        sys.exit('a host is one short name')
+    put(ROOT / f'lent-{host}', {**note_of(host), **more, 'seen': time.time()})
+
+
+def texts_of(job):
+    """The command, and the scripts that are sent along with it."""
+    found = [job['args'][-1]]
+    for flag, path in zip(job['args'], job['args'][1:]):
+        if flag == '--server' or flag == '--with' and not os.path.isfile(path):
+            found.append(path)
+        elif flag == '--with':
+            found.append(Path(path).read_text(errors='replace'))
+    return found
+
+
+def may_be_lent(job):
+    return job['type'] == 'capture' and not job.get('here') and not NOT_LENT.search(f"{job.get('name', '')} {job['args'][-1]}") and not any(ONLY_HERE.search(t) for t in texts_of(job))
+
+
+def issues_away():
+    """The issues another Mac is making pictures for now."""
+    away = {lane(j) for j in jobs(RUNNING) if j.get('host')}
+    for note in map(note_of, hosts()):
+        if note.get('lane') and time.time() - note.get('last', 0) < ITS_ISSUE_S and time.time() - note.get('seen', 0) < 120:
+            away.add(note['lane'])
+    return away
+
+
+def lend(host):
+    """Hand the first capture that may go to the worker on another Mac and print it as JSON, or print nothing."""
+    beat(host)
+    its = note_of(host).get('lane') if note_of(host).get('lane') in issues_away() else None
+    here = {lane(j) for j in jobs(RUNNING) + jobs(DONE)[-400:] if j.get('type') == 'capture' and not j.get('host') and 'started' in j and time.time() - j.get('finished', time.time()) < SAME_PLACE_S}
+    can = [j for j in in_order()[0] if may_be_lent(j)]
+    wanted = {'#' + i for i in listed('away')}  # the coordinator's list of issues that go there first
+    free = [j for j in can if lane(j) not in here | issues_away()]
+    for job in [j for j in can if lane(j) in wanted] + [j for j in can if lane(j) == its] + free:
+        jid, why = job['id'], outdated(job)
+        try:
+            os.rename(WAITING / f'{jid}.json', RUNNING / f'{jid}.json')
+        except FileNotFoundError:
+            continue  # it has just started here
+        if why:
+            skip(job, why)
+            continue
+        job.update(host=host, started=time.time())
+        put(RUNNING / f'{jid}.json', job)
+        beat(host, lane=lane(job), last=time.time())
+        names = {w for t in texts_of(job) for w in re.findall(r'\b[0-9a-f]{7,40}\b', t) if re.search(r'\d', w) and re.search('[a-f]', w)}
+        commits = {job['args'][0], *filter(None, (git('rev-parse', '-q', '--verify', w + '^{commit}') for w in sorted(names)[:40]))}
+        return print(json.dumps({**job, 'commits': sorted(commits)}))
+
+
+def returned(jid, rc):
+    """A lent job is back: its log is in results/ and its pictures are in ~/mira-out already. `again` puts it back
+    in the line, for this machine only."""
+    job = json.loads((RUNNING / f'{jid}.json').read_text())
+    if not job.get('host'):
+        sys.exit(f'{jid} was not lent')
+    if rc == 'again':
+        return come_back(job, 'came back undone')
+    log = RESULTS / f'{jid}.log'
+    text = re.sub(r'(?<=out=)\S+(?=/mira-out/)', str(HOME), log.read_text(errors='replace'))
+    log.write_text(re.sub(r'(?m)^(?=NEXUS CAPTURE )', f"made on the {job['host'].upper()} and not on Nexus: compare its pictures with others made there\n", text, count=1))
+    finish(job, log, int(rc))
+
+
+def come_back(job, why):
+    jid = job['id']
+    put(WAITING / f'{jid}.json', {**{k: v for k, v in job.items() if k not in ('host', 'started')}, 'here': True})
+    (RUNNING / f'{jid}.json').unlink(missing_ok=True)
+    print(f"[queue {time.strftime('%H:%M:%S')}] {jid} {why} from the {job['host'].upper()} and waits here again", flush=True)
+
+
+def skip(job, why):
+    finish(job, None, 'stale', f"NEXUS SKIPPED stale {job['id']}: {why}. Add it again under the same name on the newer commit within two hours and it keeps its place; to run an older one on purpose, add it with --base")
 
 
 def stale(tips_file):
@@ -516,6 +626,10 @@ def orphans(seen):
     table = dict(l.strip().split(None, 1) for l in subprocess.run(['ps', '-U', str(os.getuid()), '-o', 'pid=,args=', '-ww'], capture_output=True, text=True).stdout.splitlines() if ' ' in l.strip())
     for j in jobs(RUNNING):
         jid = j['id']
+        if j.get('host'):
+            if time.time() - max(note_of(j['host']).get('seen', 0), j.get('started', 0)) > SILENT_S:
+                come_back(j, 'was lost')
+            continue
         kind = j.get('type') or kind_of(j['kind'], j['args'])
         call = ' '.join([SCRIPT[kind], *j['args'][:1 if kind in ('suite', 'rest') else 2]])
         going = call in table.get(str(j['pid']), '') if 'pid' in j else any(call in a for a in table.values())
@@ -568,7 +682,7 @@ def work(hours, memory):
         except FileNotFoundError:
             return False
         if why:
-            finish(job, None, 'stale', f'NEXUS SKIPPED stale {jid}: {why}. Add it again under the same name on the newer commit within two hours and it keeps its place; to run an older one on purpose, add it with --base')
+            skip(job, why)
             return False
         job.pop('aside_since', None)
         job.update(started=time.time(), worker=os.getpid(), **({'fast': True} if fast else {}))
@@ -628,7 +742,8 @@ def work(hours, memory):
             looked = time.time()
         if not ending:
             box.look()
-            now = [j for j in jobs(RUNNING) if 'type' in j]  # another worker's too, while it finishes
+            now = [j for j in jobs(RUNNING) if 'type' in j and not j.get('host')]  # another worker's too, while it finishes
+            away = issues_away()
             kinds, fresh = [slot_kind(j) for j in now], [slot_kind(j) for j in now if time.time() - j.get('started', 0) < 25]
             started, held = 0, False
             order, accept = in_order()
@@ -666,6 +781,8 @@ def work(hours, memory):
                     continue
                 if started >= 2:
                     break  # two at a time, then look again at what the box has left
+                if kind == 'capture' and lane(job) in away and rank(job, accept)[0][0] > 1 and may_be_lent(job):
+                    continue  # its pictures are being made on the other Mac
                 if kind == 'cost':
                     # Its turn has come when nothing that goes before it still waits. From then on nothing else starts:
                     # what is running finishes, the cost run goes alone, and the queue goes on when it ends. No clock is
@@ -745,15 +862,16 @@ for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
 if what == 'add' and rest:
-    by, base = None, False
-    while len(rest) > 2 and rest[0] in ('--by', '--base'):  # before the kind of job, so a job's own arguments are never read
+    by, said = None, set()
+    while len(rest) > 2 and rest[0] in ('--by', '--base', '--here'):  # before the kind of job, so a job's own arguments are never read
         if rest[0] == '--by':
             by, rest = rest[1], rest[2:]
         else:
-            base, rest = True, rest[1:]
+            said.add(rest[0])
+            rest = rest[1:]
     if not by:
         print('no --by <thread id>: nobody can be told when this job ends', file=sys.stderr)
-    add(rest[0], rest[1:], by=by, base=base)
+    add(rest[0], rest[1:], by=by, base='--base' in said, here='--here' in said)
 elif what == 'list':
     show()
 elif what == 'stale':
@@ -771,7 +889,7 @@ elif what in ('first', 'next') and rest:
     job = json.loads((WAITING / f'{rest[0]}.json').read_text())
     put(WAITING / f'{rest[0]}.json', {**job, what: True})
     print(f'{rest[0]} goes {what}')
-elif what in ('accept', 'urgent'):
+elif what in ('accept', 'urgent', 'away'):
     if rest:  # by name, so that nobody clears the coordinator's list while adding to it
         if rest[0] not in ('add', 'remove') or len(rest) < 2:
             sys.exit(f'the coordinator keeps this list: {what} add <...>, {what} remove <...>, or {what} alone to see it')
@@ -789,6 +907,12 @@ elif what == 'quiet':
         sys.exit('there are no quiet times any more: a cost run takes its turn like any other job and has the box to itself only while it runs')
     (ROOT / 'quiet').unlink(missing_ok=True)  # one left by an older version
     print('no quiet time is set, and none can be')
+elif what == 'lend' and rest:  # these three are nexus-away.py's
+    lend(rest[0])
+elif what == 'beat' and rest:
+    beat(rest[0], say=' '.join(rest[1:]))
+elif what == 'returned' and len(rest) == 2:
+    returned(*rest)
 elif what == 'drain':
     (ROOT / f"drain-{(ROOT / 'worker-3.lock').read_text().strip()}").touch()
 elif what == 'work':
