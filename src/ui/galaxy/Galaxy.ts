@@ -580,8 +580,9 @@ function lobbyDisplayPhase(lane: number, count: number): number {
  *   (ROOM_ORBIT_PHASES). Where the bearings alone do not give a pairing its room, the space
  *   between the rings does. With six worlds the bearings give it; with more, or another phase
  *   rule, the rings open as far as they must.
- * - A ring keeps clear of a neighbour's moon by lobby.ringMoonRoom of the moon's swing, so at 1
- *   the Moon stays between Alpine's neighbouring lines.
+ * - A ring keeps clear of a neighbour's moon by lobby.ringMoonRoom of the moon's swing: at 1 the
+ *   Moon stays between Alpine's neighbouring lines, at 0 (the default) it passes over them and
+ *   the outer rings close up by lobby.ringTaper.
  *
  * The development motion study can give one world its own rate. It is not offered to players,
  * and the rings do not make room for it.

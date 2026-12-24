@@ -40,7 +40,7 @@ export const orbitLineOpacity = defineParam({
 /** How far from the Sun the innermost world's nearest point is. */
 export const ringInnerRadius = defineParam({
   ...P, id: 'lobby.ringInnerRadius', label: 'Lobby rings: innermost ring radius',
-  default: 2, min: 1.5, max: 3, step: 0.01,
+  default: 2.4, min: 1.5, max: 3, step: 0.01,
 })
 
 /**
@@ -63,10 +63,15 @@ export const ringTaper = defineParam({
   default: 0.3, min: 0, max: 0.5, step: 0.01,
 })
 
-/** Share of a moon's swing the neighbouring rings stay clear of. At 1 a moon never crosses a line. */
+/**
+ * Share of a moon's swing the neighbouring rings stay clear of. At 0 the rings are spaced by
+ * lobby.ringGap and lobby.ringTaper alone, so the outer rings close up and a moon passes over its
+ * neighbours' lines (never over their globes: lobbyRingOrbits keeps that room). At 1 a moon never
+ * crosses a line, and the rings either side of its world stand that much farther apart.
+ */
 export const ringMoonRoom = defineParam({
   ...P, id: 'lobby.ringMoonRoom', label: 'Lobby rings: room kept for a moon',
-  default: 1, min: 0, max: 1, step: 0.01,
+  default: 0, min: 0, max: 1, step: 0.01,
 })
 
 /** Tilt of the drawn rings against the system's plane, as a share of each ring's own tilt. */
