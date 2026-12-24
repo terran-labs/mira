@@ -163,13 +163,14 @@ describe('the tilt', () => {
   })
 
   it('a landing rocks the floe more than the same vehicle set down gently', () => {
-    const p = centred(), springs = floeSprings(p, tuning()), i = 0, x = rimOf(p, i) * 0.6
+    // Half the reference mass, so the gentle case sits well inside the slope limit.
+    const p = centred(), springs = floeSprings(p, tuning()), i = 0, x = rimOf(p, i) * 0.6, mass = tuning().refMass / 2
     const run = (sink: number): number => {
       const state = new Float64Array(p.count * FLOE_STATE), load = newFloeLoad()
       let most = 0
       for (let n = 0; n < 240; n++) {
         clearFloeLoad(load)
-        addFloeLoad(load, p, state, i, pose, x, floeTopAt(p, state, i, pose, x, 0), 0, 1500 * 9.81, 0.4, n === 0, 1500, sink)
+        addFloeLoad(load, p, state, i, pose, x, floeTopAt(p, state, i, pose, x, 0), 0, mass * 9.81, 0.4, n === 0, mass, sink)
         stepFloe(state, springs, i, 1 / 60, load)
         most = Math.max(most, lean(state, i))
       }
