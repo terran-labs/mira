@@ -72,7 +72,7 @@ import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
-import { voiceVolume, voiceRange, voiceDuck } from '../../shared/params'
+import { voiceVolume, voiceRange, voiceDuck, voiceWorld } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
 import { cameraMediumFor, waterUnderwater } from '../world/water/underwater'
@@ -173,6 +173,10 @@ export class GameAudio implements System {
   private loadingHolds = 0
   private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
+  /** Every Nearby voice leaves through here: to the master, or to the world's output (#868). */
+  private speechBus?: GainNode
+  /** Where speechBus goes now: undefined until routed. */
+  private speechInWorld?: boolean
   private music?: GainNode
   private labMusic?: GainNode
   private effects?: GainNode
@@ -510,6 +514,7 @@ export class GameAudio implements System {
     this.master.connect(limiter).connect(ceiling)
     this.connectLoadingOutput(context, ceiling, this.meter)
     this.worldOut = context.createGain(); this.worldOut.connect(this.submerge).connect(this.master)
+    this.speechBus = context.createGain(); this.speechInWorld = undefined; this.routeSpeech()
     this.music = context.createGain(); this.music.gain.value = musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT)
     this.labMusic = context.createGain(); this.labMusic.gain.value = this.labDucked ? 0 : 1
     this.music.connect(this.labMusic).connect(this.worldOut)
@@ -531,6 +536,7 @@ export class GameAudio implements System {
     this.engineBus.connect(this.cavernAcoustics.input)
     this.effects.connect(this.cavernAcoustics.input)
     this.remoteBus.connect(this.cavernAcoustics.input)
+    this.speechInWorld = undefined; this.routeSpeech() // the cavern send exists only from here
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
     this.weatherWind = new WeatherWind(context, this.worldOut)
@@ -554,8 +560,8 @@ export class GameAudio implements System {
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
-    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus,this.speechBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=this.speechBus=undefined
     if (this.acoustics) {
       this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
       this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
@@ -833,10 +839,27 @@ export class GameAudio implements System {
     const depth = Number.isFinite(voiceDuck.value) ? Math.min(1, Math.max(0, voiceDuck.value)) : 0
     return 10 ** (-(depth * DUCK_MAX_DB * this.speechPresence) / 20)
   }
+  /**
+   * Send Nearby speech to the master (the default), or with audio.voiceWorld through the world's
+   * output: the submerge lowpass and the cavern's reverberation (#868). Speech is never sent to a
+   * bus that dips under speech, so it cannot duck itself.
+   */
+  private routeSpeech(): void {
+    const bus = this.speechBus
+    if (!bus || !this.master || !this.worldOut) return
+    const world = voiceWorld.value === true
+    if (world === this.speechInWorld) return
+    this.speechInWorld = world
+    bus.disconnect()
+    if (!world) { bus.connect(this.master); return }
+    bus.connect(this.worldOut)
+    if (this.cavernAcoustics) bus.connect(this.cavernAcoustics.input)
+  }
   private musicLevel(): number { return musicMuted.value ? 0 : musicVolume.value * (this.enabled ? 1 : LOBBY_LIFT) }
   private syncMix(): void {
     if (!this.context) return
     if (this.silenced || cuesVolume.value <= 0) this.stopRoomArrival?.()
+    this.routeSpeech()
     const now = this.context.currentTime
     // A pause or background fade owns the master gain until it ends; other buses follow their sliders.
     if (!this.paused && !this.backgrounded) {
@@ -882,7 +905,7 @@ export class GameAudio implements System {
     panner.panningModel = panningModel()
     // Speech uses its own rolloff curve. The panner supplies direction only.
     panner.rolloffFactor = 0
-    panner.connect(master)
+    panner.connect(this.speechBus ?? master)
     source.connect(gain)
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined

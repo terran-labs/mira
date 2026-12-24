@@ -149,6 +149,15 @@ export const voiceDuck = defineParam<number>({
   id: 'audio.voiceDuck', label: 'Quieten the game under voices', group: 'Audio', scope: 'client',
   default: 0.35, min: 0, max: 1, step: 0.01,
 })
+/**
+ * An experiment, off by default (#868): Nearby speech leaves through the world's output, so it is
+ * muffled while the listener is under a liquid and rings inside a cavern, as engines do. The
+ * Everyone channel stays flat whatever this says.
+ */
+export const voiceWorld = defineParam({
+  id: 'audio.voiceWorld', label: 'Nearby voices follow water and caves', group: 'Audio', scope: 'client',
+  default: false,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
