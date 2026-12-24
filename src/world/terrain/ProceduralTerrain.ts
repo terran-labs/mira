@@ -1407,8 +1407,9 @@ export class ProceduralTerrain implements Terrain {
       ['mireFlora', () => { this.mireFlora.rebuild(); this.starBlooms = undefined }],
       ['biomeFlora', () => this.biomeFlora.rebuild()],
       ['marsRocks', () => this.marsRocks.rebuild()],
-      ['outcroppings', () => this.outcroppings.rebuild()],
-      ['lakeFloor', () => this.lakeFloor.rebuild()],
+      // What bots steer round, if they asked since the ground changed, was kept with the old rocks in it.
+      ['outcroppings', () => { this.outcroppings.rebuild(); this.solidObstacleGridVer = -1 }],
+      ['lakeFloor', () => { this.lakeFloor.rebuild(); this.staticObstacleVer = -1 }],
       ['glacialFlora', () => { this.glacialFlora.rebuild(); this.fireFlora = undefined }],
       ['fauna', () => this.refreshFauna()],
       ['marsPebbles', () => this.marsPebbles.rebuild()],
