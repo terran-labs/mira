@@ -2938,7 +2938,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(mix(out, glacial.iceColour, glacial.ice))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
-      if (!biomeLava) shadeRiverBed(p, camDist, surfaceNormal.y, out, withAlpine, isLeanMobile ? undefined : cells)
+      if (!biomeLava) {
+        shadeRiverBed(p, out, {
+          distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
+          pixel: worldFootprintSq.sqrt(), lean: isLeanMobile,
+        })
+      }
       return out
     })()
   }

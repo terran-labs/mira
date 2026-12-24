@@ -1,5 +1,6 @@
 import { Vector4, type Scene } from 'three/webgpu'
-import { If, float, floor, fract, mix, renderGroup, smoothstep, uniformArray, vec2, vec3 } from 'three/tsl'
+import { If, Loop, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
 
 type Point = { x: number; y: number; z: number }
@@ -8,9 +9,9 @@ type Reach = { width: number; points: readonly Point[] }
 export const RIVER_MARGIN = 0.85
 export const BANK_RISE = 0.48
 
-// The camera moves by whole cells, so a patch of gravel stays fixed in world space.
+// Posts 4 m apart round the camera, 56 m each way. It moves by whole cells, so a stone stays put.
 // Four floats per post, under the 16 KiB uniform limit even on WebGL.
-const N = 29, CELL = 3, MID = (N - 1) / 2
+const N = 29, CELL = 4, MID = (N - 1) / 2
 const fields = new WeakMap<Scene, RiverBed>()
 export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number): void {
   if (reaches.length) fields.set(scene, new RiverBed(reaches, size, speed))
@@ -80,64 +81,137 @@ const field = (uniformArray(rows, 'vec4') as Node).setGroup(renderGroup).onRende
     field.array = bed?.rows ?? rows
   })
 
-/** Two interleaved sizes of alluvium. The nearest two distances set rounded
- * bevels on the desktop. The phone samples a single jittered stone per scale. */
-function stones(uv: Node, sand: Node, cool: boolean, cells?: Cells): Node {
-  let seed: Node, radius: Node, joint: Node
-  if (cells) {
-    const cell = cells(uv, 1).toVar()
-    seed = cell.z
-    radius = cell.x
-    joint = cell.y
-  } else {
-    const hash: Node = fract(floor(uv).mul(vec2(0.1031, 0.11369))).toVar()
-    seed = fract(hash.x.add(hash.y).mul(hash.dot(hash.yx.add(19.19)))).toVar()
-    const xy = fract(uv).sub(0.5).add(vec2(seed, fract(seed.mul(37))).sub(0.5).mul(0.36))
-    radius = xy.length().toVar()
-    joint = float(0.49).sub(radius)
-  }
-  const size = fract(seed.mul(17.31))
-  const shoulder = radius.mul(radius).mul(float(8.1).sub(size.mul(6)))
-  const cap = smoothstep(0.008, 0.29, joint).mul(float(1).sub(smoothstep(0.14, 1, shoulder))).toVar()
-  const rock = mix(cool ? vec3(0.068, 0.078, 0.083) : vec3(0.085, 0.065, 0.054),
-    vec3(0.33, 0.303, 0.256), fract(seed.mul(9.3)))
-  const rim = float(0.52).add(cap.mul(0.72))
-  return mix(sand, rock.mul(rim), smoothstep(0.01, 0.64, cap))
+/** Four random numbers for a cell, from integer coordinates, without a sine. */
+const hash4 = (cell: Node): Node => {
+  const a = fract(vec4(cell, cell).mul(vec4(0.1031, 0.103, 0.0973, 0.1099))).toVar()
+  const b = a.add(a.dot(a.wzxy.add(33.33))).toVar()
+  return fract(b.xxyz.add(b.yzzw).mul(b.zywx))
 }
 
-type Cells = (at: Node, size: number) => Node
+/**
+ * One layer of water-worn stones, at most one to a cell of `size` metres, `fill` of the cells
+ * holding one. Each is an oval of its own size, turn and outline, and where two meet the taller
+ * covers the other. Returns x: 1 at the crown, 0 at the rim, below 0 off the stone; yz: how far
+ * the surface leans outward there; w: the stone's own random number.
+ * An oval reaches at most 0.8 of a cell from its cell's middle, so the nearest four cells suffice.
+ */
+function stones(at: Node, size: number, fill: Node): Node {
+  const out: Node = vec4(-9, 0, 0, 0).toVar(), best = float(-99).toVar()
+  const q = at.div(size).toVar()
+  const corner = floor(q.sub(0.5)).toVar()
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ;(Loop as any)({ start: 0, end: 2, type: 'int', condition: '<' }, { start: 0, end: 2, type: 'int', condition: '<' },
+    ({ i, j }: { i: Node; j: Node }) => {
+      const cell = corner.add(vec2(float(i), float(j))).toVar()
+      const h = hash4(cell).toVar()
+      const d = q.sub(cell).sub(0.5).sub(h.xy.sub(0.5).mul(0.5)).toVar()
+      const turn = h.z.mul(6.2832).toVar(), c = cos(turn).toVar(), s = sin(turn).toVar()
+      // Many small stones to each large one, as a river sorts them.
+      const radius = h.w.mul(h.w).mul(0.24).add(0.25)
+      const long = d.x.mul(c).add(d.y.mul(s)), wide = d.y.mul(c).sub(d.x.mul(s)).mul(fract(h.z.mul(7.3)).mul(0.65).add(1.1))
+      const e: Node = vec2(long, wide).div(radius).toVar()
+      e.addAssign(sin(e.yx.mul(2.4).add(h.w.mul(21))).mul(0.12))
+      const rim = float(1).sub(e.dot(e)).sub(step(fill, fract(h.x.mul(31.7).add(h.y.mul(17.3)))).mul(9)).toVar()
+      const rank = select(rim.greaterThan(0), rim.mul(h.w.add(0.5)), rim).toVar()
+      If(rank.greaterThan(best), () => {
+        best.assign(rank)
+        out.assign(vec4(rim, e.x.mul(c).sub(e.y.mul(s)), e.x.mul(s).add(e.y.mul(c)), fract(h.x.add(h.w.mul(3.7)))))
+      })
+    })
+  return out
+}
 
-/** Called inside buildColour, after vegetation tinting. */
-export function shadeRiverBed(p: Node, distance: Node, up: Node, out: Node, cool: boolean, cells?: Cells): void {
+/** What a stone is made of: slate to granite, some sandstone, a little ironstone and quartz. */
+function stoneColour(seed: Node): Node {
+  const kind = fract(seed.mul(23.1)).toVar()
+  const rock = mix(vec3(0.115, 0.122, 0.125), vec3(0.25, 0.24, 0.222), fract(seed.mul(9.7))).toVar()
+  rock.assign(mix(rock, vec3(0.255, 0.205, 0.15), smoothstep(0.58, 0.8, kind)))
+  rock.assign(mix(rock, vec3(0.175, 0.112, 0.08), step(0.9, kind)))
+  rock.assign(mix(rock, vec3(0.4, 0.385, 0.35), step(0.965, kind)))
+  return rock
+}
+/** The average stone, for ground too far away to draw them one by one. */
+const FAR_STONE = [0.195, 0.182, 0.158] as const
+
+/** What the ground material lends the bed. */
+export interface BedView {
+  /** Metres from the camera. */
+  distance: Node
+  /** The ground's own normal. */
+  normal: Node
+  /** Unit direction to the sun, and how much daylight there is. */
+  sun: Node
+  daylight: Node
+  /** Metres of ground under one pixel. */
+  pixel: Node
+  /** Phones draw two sizes of stone, everything else three. */
+  lean: boolean
+}
+
+/**
+ * Lay river sediment over the finished ground colour `out`: silt and sand in slack water, pebbles
+ * and cobbles where it runs, wet stone at the margin and dry gravel above it. The stones are lit
+ * as rounded, with the sun bent toward the vertical as water bends it. Call inside buildColour,
+ * after the cover tint. Reads one uniform block and no texture.
+ */
+export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
   const origin = field.element(0)
-  If(origin.z.greaterThan(0).and(distance.lessThan(38)), () => {
+  const reach = (MID - 1) * CELL
+  If(origin.z.greaterThan(0).and(view.distance.lessThan(reach)), () => {
     const grid = p.xz.sub(origin.xy).div(CELL).clamp(0, N - 1.001).toVar()
     const offset: Node = floor(grid).toVar()
     const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
     const frac: Node = fract(grid)
     const bed: Node = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
       mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
-    const depth = bed.y.sub(p.y).toVar()
-    const weight = smoothstep(-RIVER_MARGIN, 0.45, bed.x).mul(smoothstep(-BANK_RISE, 0, depth))
-      .mul(smoothstep(0.45, 0.79, up)).mul(float(1).sub(smoothstep(28, 38, distance))).toVar()
-    If(weight.greaterThan(0.001), () => {
-      // Use the underlying grain without the hue of the biome's meadow.
-      const grain = out.dot(vec3(0.25, 0.55, 0.2)).clamp(0, 0.45).toVar()
-      const gravel = vec3(0.195, 0.171, 0.136).mul(grain.mul(0.82).add(0.84))
-      const colour = gravel.toVar()
-      If(distance.lessThan(31), () => {
-        const folds = p.xz.mul(vec2(2.7, 3.5)).add(p.zx.mul(0.86)).sin().toVar()
-        const bar = folds.x.mul(folds.y).toVar()
-        const current = bed.z.mul(smoothstep(-0.16, 1.1, depth)).add(bar.mul(0.16)).toVar()
-        const warped = p.xz.add(folds.mul(0.105)).add(p.zx.mul(12.6).sin().mul(0.018))
-        const uv = vec2(warped.x.mul(0.8).add(warped.y.mul(0.6)), warped.y.mul(0.8).sub(warped.x.mul(0.6)))
-        const fine = stones(uv.mul(vec2(11, 14)), gravel.mul(0.54), cool)
-        const base = mix(gravel, fine, float(1).sub(smoothstep(9, 20, distance)).mul(0.69))
-        const cobble = stones(warped.mul(vec2(4.9, 5.8)), base.mul(0.87), cool, cells)
-        colour.assign(mix(base, cobble, smoothstep(-0.16, 0.92, current).mul(float(1).sub(smoothstep(16, 31, distance)))))
+    If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
+      const depth = bed.y.sub(p.y).toVar()
+      const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
+      const speck = fastNoise3(vec3(p.xz.mul(17), 8)).toVar()
+      // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
+      const ragged = drift.mul(0.5).add(speck.mul(0.12)).toVar()
+      const weight = smoothstep(-RIVER_MARGIN, 0.15, bed.x.add(ragged))
+        .mul(smoothstep(-BANK_RISE, -0.12, depth.add(ragged.mul(0.3))))
+        .mul(smoothstep(0.42, 0.72, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
+      If(weight.greaterThan(0.001), () => {
+        // Finer sediment settles where the water slows and thins.
+        const current = bed.z.mul(smoothstep(-0.25, 0.7, depth)).add(drift.mul(0.3)).clamp(0, 1).toVar()
+        const bent = view.sun.xz.mul(0.7).toVar()
+        const light = vec3(bent.x, float(1).sub(bent.dot(bent)).max(0.1).sqrt(), bent.y).toVar()
+        const sunny = smoothstep(0.02, 0.3, view.sun.y).mul(view.daylight).mul(0.8).toVar()
+        const flat = view.normal.dot(light).max(0.25).toVar()
+        const colour = mix(vec3(0.15, 0.13, 0.1), vec3(0.235, 0.202, 0.155), smoothstep(-0.1, 0.45, current.add(speck.mul(0.12))))
+          .mul(speck.mul(0.16).add(1)).toVar()
+
+        const layer = (size: number, shift: number, fill: Node, relief: number): void => {
+          const blur = view.pixel.div(size).toVar()
+          const near = float(1).sub(smoothstep(0.1, 0.38, blur)).toVar()
+          const far = mix(colour, vec3(...FAR_STONE).mul(0.88), fill.mul(0.62))
+          If(near.greaterThan(0.002), () => {
+            const s = stones(p.xz.add(shift), size, fill).toVar()
+            const lean = s.yz.mul(s.x.oneMinus().mul(0.62).add(0.38)).mul(relief).toVar()
+            const facing = view.normal.add(vec3(lean.x, 0, lean.y)).normalize()
+            const lit = mix(float(1), facing.dot(light).max(0).div(flat), sunny).clamp(0.3, 1.5)
+            // Little sky reaches down between stones.
+            const crevice = smoothstep(-0.1, 0.62, s.x).mul(0.52).add(0.48)
+            const face = stoneColour(s.w).mul(speck.mul(0.14).add(1)).mul(lit).mul(crevice)
+            const under = colour.mul(smoothstep(0, 1.5, s.x.negate()).mul(0.5).add(0.5))
+            const drawn = mix(under, face, smoothstep(0, blur.mul(3).add(0.07), s.x))
+            colour.assign(mix(far, drawn, near))
+          }).Else(() => { colour.assign(far) })
+        }
+        layer(0.09, 3.1, smoothstep(0.03, 0.4, current).mul(0.94), 0.75)
+        layer(0.31, 7.7, smoothstep(0.12, 0.85, current).mul(0.62).add(0.06), 0.8)
+        if (!view.lean) layer(0.86, 1.9, smoothstep(0.3, 0.9, current).mul(0.24), 0.8)
+
+        // Wet stone is darker. It dries over a hand's height above the water, unevenly, and is the
+        // same wet stone below it, so nothing marks the waterline but the water.
+        const dry = smoothstep(0.03, 0.36, depth.negate().add(ragged.mul(0.16)))
+        const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
+        colour.mulAssign(mix(float(0.66), float(1.12), dry))
+        colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
+        out.assign(mix(out, max(colour, 0), weight))
       })
-      const wet = smoothstep(-BANK_RISE, -0.05, depth).mul(float(1).sub(smoothstep(0.05, 0.82, depth)))
-      out.assign(mix(out, colour.mul(float(1).sub(wet.mul(0.16))), weight))
     })
   })
 }
