@@ -43,6 +43,13 @@ const HOLDS = {
   'density-off': { 'weather.hazeDensity': 0 },
   'haze-off': { 'weather.aerial': 0, 'weather.hazeDensity': 0, 'weather.fogBanks': 0, 'weather.fogDensity': 0 },
 }
+/** What each probe changes on the 'Tropic canopy flora' material. */
+const PROBES = {
+  'coverage-off': 'alphaToCoverage off: bark is drawn solid or not at all',
+  'solid': 'no alpha test, no coverage, no opacity node: every fragment solid',
+  'no-fog': 'the scene fog is not applied to this material',
+  'no-map': 'no atlas texture: vertex colour only',
+}
 /** Metres the camera has moved along the ground toward the far group, keeping its height over the ground. */
 const WALK = [15, 30, 45, 60, 75]
 
@@ -77,6 +84,19 @@ const helpers = () => {
       .filter(f => f.off < 20 && f.d < 260)
       .sort((a, b) => a.d - b.d)
       .slice(0, 16)
+  }
+  window.probeFlora = name => {
+    let material = null
+    s.game.scene.traverse(o => { if (o.material?.name === 'Tropic canopy flora') material = o.material })
+    if (!material) return false
+    const kept = (window.probeKept ??= { alphaToCoverage: material.alphaToCoverage, alphaTest: material.alphaTest, opacityNode: material.opacityNode, fog: material.fog, map: material.map })
+    Object.assign(material, kept)
+    if (name === 'coverage-off') material.alphaToCoverage = false
+    if (name === 'solid') Object.assign(material, { alphaToCoverage: false, alphaTest: 0, opacityNode: null })
+    if (name === 'no-fog') material.fog = false
+    if (name === 'no-map') material.map = null
+    material.needsUpdate = true
+    return true
   }
   window.frameFacts = (eye, dir) => ({
     sunY: +(window.sunHeight() ?? NaN).toFixed(3),
@@ -147,6 +167,19 @@ try {
       await shot(`owner-${name}`, EYE, { set: values })
       await page.evaluate(kept => { for (const [id, value] of Object.entries(kept)) window.mira.params.set(id, value) }, before)
       await ticks(page, 30)
+    }
+    // Probes of the fig's own material at the held pose (--probe): which part of it turns far bark
+    // grey. Each one is undone before the next. These rebuild the material, which a capture may do.
+    if (flags.includes('--probe')) {
+      for (const name of Object.keys(PROBES)) {
+        const found = await page.evaluate(name => window.probeFlora(name), name)
+        await ticks(page, 150)
+        await shot(`probe-${name}`, EYE, { probe: name, found })
+        await page.evaluate(() => window.probeFlora(null))
+        await ticks(page, 60)
+      }
+      await page.close()
+      continue
     }
     // The walk in: the same look, the camera moved along the ground toward the far group.
     for (const metres of WALK) {
