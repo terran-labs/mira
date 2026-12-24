@@ -54,6 +54,66 @@ export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDi
     shadows: shadowLevel > 0,
   }
 }
+type GlacialView = ReturnType<typeof glacialFloraViewFor>
+
+/**
+ * Which shape each plant in view is drawn with: 0 its near shape, 1 its middle one, 2 its far one.
+ * The plants are numbered 0 to `n` - 1 nearest first, and `out[k]` is plant k's. Returns how many
+ * are drawn; the rest, the farthest, are not. The view's triangle limit is never passed.
+ *
+ * As shipped (`hold` false) each plant takes the shape its distance asks for until the triangles
+ * run out, and every plant after that is left out. In groves a phone looking across two or three
+ * stands reaches its limit (#1056), and plants vanishing as the view turns is worse than a tree
+ * drawn plainer. So with `hold` every plant in view is first given its far shape, the farthest
+ * left out only when even that does not fit, and then the nearest are given their closer shapes
+ * while triangles remain. Where the limit is not reached the two give the same answer.
+ */
+export function glacialViewTiers(
+  n: number,
+  distOf: (k: number) => number,
+  trianglesOf: (k: number, tier: number) => number,
+  view: Pick<GlacialView, 'heroReach' | 'heroCount' | 'midReach' | 'midCount' | 'triangleBudget'>,
+  hold: boolean,
+  out: Uint8Array,
+): number {
+  let hero = 0,
+    mid = 0
+  const wanted = (k: number) => {
+    const dist = distOf(k)
+    return dist <= view.heroReach && hero < view.heroCount ? 0 : dist <= view.midReach && mid < view.midCount ? 1 : 2
+  }
+  if (!hold) {
+    let spent = 0
+    for (let k = 0; k < n; k++) {
+      const tier = wanted(k),
+        triangles = trianglesOf(k, tier)
+      if (spent + triangles > view.triangleBudget) return k
+      spent += triangles
+      out[k] = tier
+      if (tier === 0) hero++
+      else if (tier === 1) mid++
+    }
+    return n
+  }
+  let kept = 0,
+    spare = view.triangleBudget
+  for (; kept < n; kept++) {
+    const triangles = trianglesOf(kept, 2)
+    if (triangles > spare) break
+    spare -= triangles
+  }
+  for (let k = 0; k < kept; k++) {
+    const far = trianglesOf(k, 2)
+    let tier = wanted(k)
+    while (tier < 2 && trianglesOf(k, tier) - far > spare) tier = tier === 0 && mid < view.midCount ? 1 : 2
+    spare -= trianglesOf(k, tier) - far
+    out[k] = tier
+    if (tier === 0) hero++
+    else if (tier === 1) mid++
+  }
+  return kept
+}
+
 export class GlacialFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
@@ -84,6 +144,8 @@ export class GlacialFlora implements System {
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
+  /** The shape chosen for each plant in view, nearest first (glacialViewTiers). */
+  private tiers = new Uint8Array(0)
   private worldSize = 0
   private cellsPerSide = 1
   private readonly cells = new Map<number, number[]>()
@@ -292,6 +354,7 @@ export class GlacialFlora implements System {
     const count = this.placed.length
     this.data = new Float32Array(count * STRIDE)
     this.dist = new Float32Array(count)
+    this.tiers = new Uint8Array(count)
 
     const counts = new Array(variants.length).fill(0)
     const trunks: SolidTrunkSite[] = []
@@ -572,19 +635,15 @@ export class GlacialFlora implements System {
     // Pack nearest first. Holes left behind by invisible instances still cost
     // triangles, so charge every submitted slot and keep each prefix dense.
     for (const row of this.batches) for (const mesh of row) mesh.count = 0
-    for (const i of order) {
-      const o = i * STRIDE,
-        dist = this.dist[i]
-      const tier =
-        dist <= view.heroReach && stats.hero < view.heroCount
-          ? 0
-          : dist <= view.midReach && stats.mid < view.midCount
-            ? 1
-            : 2
+    const trianglesOf = (k: number, tier: number) => this.batches[d[order[k] * STRIDE + 7]][tier].geometry.index!.count / 3
+    // Groves crowd a view more than the shipped scatter: hold their plants at the far shape before leaving any out.
+    const drawn = glacialViewTiers(order.length, (k) => this.dist[order[k]], trianglesOf, view, this.plannedGroves >= 0.5, this.tiers)
+    for (let k = 0; k < drawn; k++) {
+      const i = order[k],
+        o = i * STRIDE,
+        tier = this.tiers[k]
       const mesh = this.batches[d[o + 7]][tier]
-      const triangles = mesh.geometry.index!.count / 3
-      if (stats.triangles + triangles > view.triangleBudget) break
-      stats.triangles += triangles
+      stats.triangles += trianglesOf(k, tier)
       if (tier === 0) stats.hero++
       else if (tier === 1) stats.mid++
       else stats.far++

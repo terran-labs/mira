@@ -20,6 +20,7 @@ import {
   type PlacedGlacialPlant,
 } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
+import { glacialFloraViewFor, glacialViewTiers } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { createGlacialFloraMaterial, type Take } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species, TIP_FROM } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, planLoners } from '../../src/world/terrain/groves'
@@ -226,6 +227,47 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
         }
         geo.dispose()
       }
+  })
+
+  it('never passes a view\'s triangle limit, and in groves leaves no plant out that its far shape could have shown', () => {
+    // Triangles of a plant's three shapes, near to far, as the meshes have them in order of size.
+    const shapes = buildGlacialVariants().map((v) => {
+      const row = [v.hero, v.mid, v.far].map((g) => g.index!.count / 3)
+      for (const g of [v.hero, v.mid, v.far]) g.dispose()
+      return row
+    })
+    for (const mobile of [false, true]) {
+      const view = glacialFloraViewFor(mobile, 1, 1400)
+      for (const n of [0, 5, 40, 90, 150, 400, 2000]) {
+        // n plants in view, nearest first, a few metres apart, kinds in turn.
+        const distOf = (k: number) => 3 + (k * view.far) / Math.max(1, n)
+        const trianglesOf = (k: number, tier: number) => shapes[k % shapes.length][tier]
+        const run = (hold: boolean) => {
+          const tiers = new Uint8Array(n)
+          const drawn = glacialViewTiers(n, distOf, trianglesOf, view, hold, tiers)
+          let triangles = 0
+          let hero = 0
+          let mid = 0
+          for (let k = 0; k < drawn; k++) {
+            triangles += trianglesOf(k, tiers[k])
+            if (tiers[k] === 0) hero++
+            else if (tiers[k] === 1) mid++
+          }
+          const label = `${mobile ? 'phone' : 'desktop'} ${n} plants hold ${hold}`
+          expect(triangles, label).toBeLessThanOrEqual(view.triangleBudget)
+          expect(hero, label).toBeLessThanOrEqual(view.heroCount)
+          expect(mid, label).toBeLessThanOrEqual(view.midCount)
+          return { drawn, tiers: [...tiers.slice(0, drawn)], triangles }
+        }
+        const shipped = run(false)
+        const held = run(true)
+        expect(held.drawn, `${n} plants`).toBeGreaterThanOrEqual(shipped.drawn)
+        // Where nothing was left out, holding changes nothing.
+        if (shipped.drawn === n) expect(held.tiers, `${n} plants`).toEqual(shipped.tiers)
+        // A plant is left out only when one more far shape would not fit.
+        if (held.drawn < n) expect(held.triangles + trianglesOf(held.drawn, 2), `${n} plants`).toBeGreaterThan(view.triangleBudget)
+      }
+    }
   })
 
   it('tells a plant a usable colour for whatever ground it stands in', () => {
