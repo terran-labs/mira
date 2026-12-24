@@ -78,7 +78,8 @@ import type { HeightSampler } from './sampler'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
-import { paletteFor } from './palettes'
+import { mountainOf, paletteFor } from './palettes'
+import { BARE_WHOLE, openRock } from './mountainRock'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
@@ -1097,6 +1098,9 @@ export class MergedCover {
   }
 }
 
+/** Open rock (mountainRock.ts openRock) above which nothing is planted, and from which growth thins toward that. */
+export const OPEN_ROCK_CLEAR = 0.5, OPEN_ROCK_THIN = 0.12
+
 class Layer {
   /**
    * One pair per shape the layer grows: the full shape, and the cheaper one for distant plants
@@ -1208,6 +1212,13 @@ class Layer {
   /** Planted in proportion to cover.undergrowth as well as the flowers (LayerSpec.undergrowth). */
   get undergrowth(): boolean { return !!this.spec.undergrowth }
   private emptyBound = false
+  /**
+   * How bare this world's mountain is (#1086, palettes.ts Mountain.bare). Below whole, rock breaks
+   * through the soil as outcrops, and nothing rooted is planted on them.
+   */
+  private readonly mountainBare: number
+  /** Whether the ground draws with the f16 noise, so the outcrops are found in the field it draws (GroundCover.snowF16). */
+  rockF16: () => boolean = () => false
   constructor(
     private readonly spec: LayerSpec, private readonly sampler: HeightSampler, private readonly seed: number,
     material: THREE.Material,
@@ -1226,6 +1237,7 @@ class Layer {
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
+    this.mountainBare = mountainOf(paletteFor(sampler.data.settings.look)).bare
     const glacial = isFreshwaterWorld(sampler.data)
     this.multiLake = glacial && !usesGlacialBasinPasses(sampler.data) && isMultiLakeWorld(sampler.data)
     const primarySpawn = sampler.data.layout.spawns[0]
@@ -2206,6 +2218,14 @@ class Layer {
     g.x = x; g.z = z; g.y = y
     g.treeLine = treeLine
     g.rock = data.volcanic[gi]
+    // Nothing rooted grows out of an outcrop (#1086): none on open rock, thinning toward its edge, and
+    // full growth in the soil pockets between. The ground's own sum, from the noises it draws with.
+    if (this.mountainBare < BARE_WHOLE && g.rock > 0.3 && this.kind !== 'motes') {
+      const f16 = this.rockF16()
+      const open = openRock(g.rock, 1 - UP.y, this.mountainBare,
+        shaderNoise3(x * 0.012, y * 0.012, z * 0.012, f16), shaderNoise3(x * 0.09, y * 0.09, z * 0.09, f16))
+      if (open > OPEN_ROCK_CLEAR || (open > OPEN_ROCK_THIN && unit(h, 17) < (open - OPEN_ROCK_THIN) / (OPEN_ROCK_CLEAR - OPEN_ROCK_THIN))) return false
+    }
     g.patch = this.usesPatch ? 0.5 + 0.5 * pperlin(x * this.pcInv, z * this.pcInv, this.seed + 9, this.pc, this.pc) : 0
     g.region = this.usesRegion ? 0.5 + 0.5 * pperlin(x * this.rcInv, z * this.rcInv, 4242, this.rc, this.rc) : 0
     g.flow = this.usesFlow ? this.flowAtNear(wx, wz, y - sea) : 0
@@ -3992,6 +4012,7 @@ export class GroundCover implements System {
         },
       }
       const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff)
+      layer.rockF16 = () => this.snowF16()
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }

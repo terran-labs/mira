@@ -23,7 +23,8 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
-import { paletteFor } from './palettes'
+import { BASALT_ROUGHNESS, mountainOf, paletteFor } from './palettes'
+import { BARE_WHOLE, OUTCROP_BIG, OUTCROP_EDGE, OUTCROP_MID, OUTCROP_ROCK, OUTCROP_ROCK_SLOPE, OUTCROP_SLOPE, OUTCROP_SLOPE_FROM, OUTCROP_SLOPE_FULL, outcropThreshold } from './mountainRock'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
 import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
@@ -714,7 +715,7 @@ fn terrainBasaltShoreMacroF16(
   baseCIn: vec3<f32>, rmIn: f32, slopeIn: f32, bigIn: f32, midIn: f32, gritIn: f32, uBlendIn: f32,
   dyIn: f32, blendLoIn: f32, blendHiIn: f32, isRockOnly: f32,
   darkRockA: vec3<f32>, darkRockB: vec3<f32>, shoreCol: vec3<f32>,
-  richOn: f32, m1In: f32, m2In: f32, uMacroIn: f32
+  richOn: f32, m1In: f32, m2In: f32, uMacroIn: f32, openIn: f32
 ) -> vec4<f32> {
   var c = vec3<f16>(baseCIn);
   var amt: f16 = 0.0h;
@@ -725,7 +726,9 @@ fn terrainBasaltShoreMacroF16(
   if (rm > 0.0001h) {
     let basalt = mix(vec3<f16>(darkRockA), vec3<f16>(darkRockB), smoothstep(-0.8h, 0.8h, big * 0.7h + mid * 0.3h));
     let basaltEdge = rm + (big * 0.4h + mid * 0.3h) * uBlend * (rm * (1.0h - rm) * 4.0h);
-    let clamped = clamp(basaltEdge * (0.5h + smoothstep(0.03h, 0.2h, f16(slopeIn)) * 0.4h), 0.0h, 1.0h);
+    var clamped = clamp(basaltEdge * (0.5h + smoothstep(0.03h, 0.2h, f16(slopeIn)) * 0.4h), 0.0h, 1.0h);
+    // A vegetated mountain (#1086, mountainRock.ts): the caller's outcrop amount, not the whole mask.
+    if (openIn >= 0.0) { clamped = f16(openIn); }
     c = mix(c, basalt, clamped);
     amt = clamped;
   }
@@ -845,7 +848,7 @@ fn terrainPadSignalsTrackF16(
 
 const terrainRoughnessCoreF16 = wgslFn(`
 fn terrainRoughnessCoreF16(
-  cliffIn: f32, pavedIn: f32, trackIn: f32, curRockIn: f32, curSnowIn: f32, shoreGlossIn: f32
+  cliffIn: f32, pavedIn: f32, trackIn: f32, curRockIn: f32, curSnowIn: f32, shoreGlossIn: f32, rockRoughIn: f32
 ) -> vec2<f32> {
   let cliff = f16(cliffIn);
   let paved = f16(pavedIn);
@@ -853,7 +856,7 @@ fn terrainRoughnessCoreF16(
   let curRock = f16(curRockIn);
   let curSnow = f16(curSnowIn);
   let plain = max(0.78h, 0.97h - cliff * 0.1h - paved * 0.16h * (1.0h - track));
-  var zoned = mix(0.9h, 0.52h, curRock) - f16(shoreGlossIn);
+  var zoned = mix(0.9h, f16(rockRoughIn), curRock) - f16(shoreGlossIn);
   zoned = mix(zoned, 0.8h, cliff * (1.0h - curRock));
   if (curSnow > 0.0001h) {
     zoned = mix(zoned, 0.42h, curSnow * (1.0h - paved));
@@ -1238,6 +1241,58 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       .add(terrainSlow.x.mul(0.05).add(terrainMidSlow.x.mul(0.07)).add(fine.mul(0.035)).mul(uBlend).mul(smoothstep(0.02, 0.12, terrainSlope))),
   ).toVar()
 
+  // The look's mountain (#1086, palettes.ts Mountain): how bare it is and how its rock shines. In the
+  // render group, as the other uniforms the shared ground helpers read.
+  const uBareRock = uniform(1).setGroup(renderGroup)
+  const uOutcropAt = uniform(outcropThreshold(1)).setGroup(renderGroup)
+  const uRockRough = uniform(BASALT_ROUGHNESS).setGroup(renderGroup)
+  /**
+   * How much of the ground at a point is the mountain's rock on a look whose mountain is not wholly
+   * bare: rock breaks through the soil as outcrops (mountainRock.ts openRock, the same sum). -1 on a
+   * wholly bare mountain, where the mask is painted as it always was and none of this is worked out.
+   */
+  const outcropAmount = (rm: GroundNode, slope: GroundNode, big: GroundNode, mid: GroundNode): GroundNode => Fn(() => {
+    const out = float(-1).toVar()
+    If(uBareRock.lessThan(BARE_WHOLE), () => {
+      const steep = smoothstep(OUTCROP_SLOPE_FROM, OUTCROP_SLOPE_FULL, slope).toVar()
+      const sum = float(rm).add(float(big).mul(OUTCROP_BIG)).add(float(mid).mul(OUTCROP_MID)).add(steep.mul(OUTCROP_SLOPE)).sub(uOutcropAt)
+      out.assign(smoothstep(0, OUTCROP_EDGE, sum).mul(step(0.0001, float(rm))).mul(steep.mul(OUTCROP_ROCK_SLOPE).add(OUTCROP_ROCK)))
+    })
+    return out
+  })().toVar()
+  /**
+   * Seep staining on that rock: dark wet streaks down the fall line under ledges, near the camera and
+   * on the rich ground tier only (uDetail is 0 below it). One noise, read across the slope and
+   * stretched down it; skipped on every wholly bare mountain and on level ground.
+   */
+  const rockSeep: GroundNode = Fn(() => {
+    const out = float(0).toVar()
+    If(uBareRock.lessThan(BARE_WHOLE).and(uDetail.greaterThan(0)).and(volcanic.greaterThan(0.3)).and(terrainSlope.greaterThan(0.08)).and(camDist.lessThan(160)), () => {
+      const fall = vec2(surfaceNormal.x, surfaceNormal.z).normalize().toVar()
+      const across = pN.x.mul(fall.y).sub(pN.z.mul(fall.x))
+      const streak = mx_noise_float(vec3(across.mul(0.9), pN.y.mul(0.11), 3.7))
+      out.assign(smoothstep(0.12, 0.42, streak).mul(smoothstep(0.08, 0.22, terrainSlope)).mul(float(1).sub(smoothstep(110, 160, camDist))))
+    })
+    return out
+  })().toVar()
+  /**
+   * Weather a vegetated mountain's rock: moss in the hollows and on level tops in the meadow's own
+   * dark green, pale lichen on the crests in the tone of the look's cliffs, and the seep streaks. Reads
+   * only noises the ground already has. `cavity` and `seep` are the shaded point's, or nothing.
+   */
+  const weatherRock = (col: GroundNode, amount: GroundNode, slope: GroundNode, big: GroundNode, mid: GroundNode, grit: GroundNode, cavity: GroundNode, seep: GroundNode): GroundNode => Fn(() => {
+    const out = vec3(col).toVar()
+    If(uBareRock.lessThan(BARE_WHOLE).and(float(amount).greaterThan(0.02)), () => {
+      const steep = smoothstep(0.06, 0.3, slope)
+      const moss = smoothstep(-0.2, 0.4, float(mid).mul(0.55).add(float(grit).mul(0.6)).add(float(cavity).mul(0.8)).sub(steep.mul(0.45))).mul(0.6)
+      out.assign(mix(out, vec3(pal.groundDark).mul(0.6), moss.mul(amount)))
+      const lichen = smoothstep(0.28, 0.5, float(grit).mul(0.8).sub(float(mid).mul(0.5)).add(float(big).mul(0.3)).sub(float(cavity))).mul(0.3)
+      out.assign(mix(out, pal.rockLight, lichen.mul(amount)))
+      out.mulAssign(float(1).sub(float(seep).mul(amount).mul(0.38)))
+    })
+    return out
+  })()
+
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ground = (
     at: any,
@@ -1319,6 +1374,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // Mask-guard dark basalt rock blending (present on volcanic, crater, and cavern terrains).
     // Basalt mask, shore strand blend, and rich macro warmth/luminance: fused in hardware f16 on shader-f16 WebGPU.
     const preBasalt = col
+    const outcrop = outcropAmount(rockMask, slope, big, mid)
     const basaltShoreMacro = (Fn((_: unknown[], builder: GroundNode) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
@@ -1328,6 +1384,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           dyIn: aboveWaterAt(at), blendLoIn: uBlendParams.z, blendHiIn: uBlendHi.y, isRockOnly: rockOnlyArg,
           darkRockA: pal.darkRockA, darkRockB: pal.darkRockB, shoreCol: pal.shore,
           richOn: float(rich ? 1 : 0), m1In: rich ? slow.y : float(0), m2In: rich ? slow.z : float(0), uMacroIn: uMacro,
+          openIn: outcrop,
         })
       }
       const baseC = vec3(preBasalt).toVar()
@@ -1337,7 +1394,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(rm.greaterThan(0.0001), () => {
         const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
         const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
-        const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1).toVar()
+        const whole = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
+        const clamped = select(outcrop.greaterThanEqual(0), outcrop, whole).toVar()
         c.assign(mix(baseC, basalt, clamped))
         amt.assign(clamped)
       })
@@ -1366,8 +1424,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       return vec4(c, amt)
     })() as GroundNode).toVar()
-    col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
+    col = weatherRock(basaltShoreMacro.xyz, rockAmount, slope, big, mid, grit, at === p ? bakedCavity : float(0), at === p ? rockSeep : float(0))
 
     if (rich && opts.accent !== false) col = mineralAccent(at, col, cliff, big, mid, slow, opts.volcanicBands !== false)
 
@@ -3198,20 +3256,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         enableF16(builder)
         return terrainRoughnessCoreF16({
           cliffIn: cliff, pavedIn: paved, trackIn: float(withTrack ? 1 : 0), curRockIn: curRock,
-          curSnowIn: curSnow, shoreGlossIn: shoreGloss,
+          curSnowIn: curSnow, shoreGlossIn: shoreGloss, rockRoughIn: uRockRough,
         })
       }
       const pl = withTrack
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
-      let zn: GroundNode = withLava ? mix(float(0.9), float(0.52), curRock).sub(shoreGloss) : mix(float(0.9), float(0.52), curRock)
+      let zn: GroundNode = withLava ? mix(float(0.9), uRockRough, curRock).sub(shoreGloss) : mix(float(0.9), uRockRough, curRock)
       zn = mix(zn, float(0.8), cliff.mul(float(1).sub(curRock)))
       if (withSnow) zn = mix(zn, float(0.42), curSnow.mul(float(1).sub(paved)))
       return vec2(pl, zn)
     })() as GroundNode).toVar()
     const plain = roughPair.x
     // Guard road roughness shaping behind paved > 0.001 so ~92% of off-road terrain skips it.
-    const baseZoned = roughPair.y
+    // Wet rock gleams in its seep streaks (#1086): 0 on every wholly bare mountain, which changes nothing.
+    const baseZoned = mix(roughPair.y, min(roughPair.y, float(0.58)), rockSeep.mul(curRock))
     const zoned = Fn(() => {
       const z = baseZoned.toVar()
       const pAmt = (withRouteLook ? legacyPaved : paved).toVar()
@@ -3909,6 +3968,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const original = paletteFor(look)
       const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
+      // The mountain (#1086): its rock, how bare it is and how it shines. Glacial borrows the Moon's
+      // ground colours only, and keeps the mountain it had.
+      const mountain = mountainOf(nextGlacial ? { ...c, mountain: undefined } : c)
+      pal.darkRockA.value.setHex(mountain.rockA)
+      pal.darkRockB.value.setHex(mountain.rockB)
+      uBareRock.value = mountain.bare
+      uOutcropAt.value = outcropThreshold(mountain.bare)
+      uRockRough.value = mountain.roughness
       if (nextGlacial) {
         pal.shore.value.setHex(original.shore)
         pal.roadDark.value.setHex(original.roadDark)
@@ -4134,8 +4201,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(rm.greaterThan(0.0001), () => {
             const basalt = mix(pal.darkRockA, pal.darkRockB, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3))))
             const basaltEdge = rm.add(big.mul(0.4).add(mid.mul(0.3)).mul(uBlend).mul(rm.mul(float(1).sub(rm)).mul(4)))
-            const clamped = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
-            col.assign(mix(col, basalt, clamped))
+            const whole = basaltEdge.mul(float(0.5).add(smoothstep(0.03, 0.2, slope).mul(0.4))).clamp(0, 1)
+            const open = outcropAmount(rm, slope, big, mid)
+            const clamped = select(open.greaterThanEqual(0), open, whole).toVar()
+            col.assign(weatherRock(mix(col, basalt, clamped), clamped, slope, big, mid, grit, float(0), float(0)))
             rockAmount.assign(clamped)
           })
           If(isRock, () => {
@@ -4216,8 +4285,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       // Default opts keep all biomes active for non-subscribing callers across world switches;
       // subscribing consumers (GroundCover) pass look.activeGroundBiomes and rebuild on change.
       const g = ground(at, normalY, rockMask, false, opts)
-      // As buildRoughness zones natural ground: soil 0.9, basalt 0.52, cliff rock 0.8, snow 0.42.
-      let roughness: GroundNode = mix(float(0.9), float(0.52), g.rockAmount)
+      // As buildRoughness zones natural ground: soil 0.9, the mountain's rock (basalt 0.52), cliff rock 0.8, snow 0.42.
+      let roughness: GroundNode = mix(float(0.9), uRockRough, g.rockAmount)
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
       if (opts.snow) roughness = mix(roughness, float(0.42), g.snow)
       return { col: g.col, roughness }

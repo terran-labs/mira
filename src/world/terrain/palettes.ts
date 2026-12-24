@@ -31,6 +31,27 @@ export interface Palette {
   track: number
   /** The sea on the lobby's painted globe. The sea in the world itself is the Water Lab's. */
   seaDeep: number; seaShallow: number
+  /**
+   * The mountain at the centre and the extra peaks, where the terrain's rock mask lies (#1086). Left
+   * out, a look keeps what every look had before: the mask painted whole in `darkRockA/B` at Fire's
+   * fresh-basalt gloss. See `mountainOf`.
+   */
+  mountain?: Partial<Mountain>
+}
+
+/** How a look's mountain is drawn where the terrain's rock mask lies (generate.ts `volcanic`). */
+export interface Mountain {
+  /**
+   * How bare it is, 0..1: about the share of level ground at the heart of the mask that shows as
+   * open rock. 1 paints the whole mask as rock (a volcano, a butte, a crater peak). Below 1 the
+   * ground's own soil carries up the mountain and rock breaks through it as outcrops, more of them
+   * on slopes (mountainRock.ts).
+   */
+  bare: number
+  /** Roughness of that rock: 0.52 is fresh glassy basalt, 0.85 dust or weathered stone. */
+  roughness: number
+  /** The rock's two tones. `darkRockA/B` unless a look's mountain is another stone than its monuments. */
+  rockA: number; rockB: number
 }
 
 export const LOOK_NAMES = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'obsidian', 'badlands', 'moon', 'swamp', 'ares'] as const
@@ -56,6 +77,8 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x7a5230, roadLight: 0x93683f, roadLine: 0xf6e3b4, ...PLAIN, ...WATER,
     sparkle: 1, accent: 0x3f9a7a, accentShore: 1,
     track: 1,
+    // Sandstone does not gleam.
+    mountain: { roughness: 0.85 },
   },
   // 2 Alpine: meadow green, grey granite, shingle at the water.
   {
@@ -72,6 +95,8 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x9a8660, roadLight: 0xb39c74, roadLine: 0xfff6d8, ...PLAIN, seaDeep: 0x0b5f92, seaShallow: 0x58ecd8,
     sparkle: 0.5, accent: 0, accentShore: 0,
     track: 0.8,
+    // "A low green mesa": meadow to the top, with dark weathered basalt breaking through it (#1086).
+    mountain: { bare: 0.35, roughness: 0.8, rockA: 0x443e37, rockB: 0x6b6256 },
   },
   // 4 Ice moon: white and pale cyan ice, glinting; blue only in shadowed cliffs and cracks
   // (the owner, 16 November 2026: it read as a blue world).
@@ -109,6 +134,8 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x4e4e52, roadLight: 0x5e5e62, roadLine: 0xd4d4d4, ...PLAIN, seaDeep: 0x3a3a3e, seaShallow: 0x56565a,
     sparkle: 0.3, accent: 0, accentShore: 0,
     track: 0.3,
+    // Regolith is matt dust on the central peak too.
+    mountain: { roughness: 0.85 },
   },
   // 8 Mire: a warm wetland. Olive and ochre mud, reed and moss tones, round murky green-brown water.
   {
@@ -117,6 +144,8 @@ export const PALETTES: readonly Palette[] = [
     roadDark: 0x3e3a22, roadLight: 0x524c2c, roadLine: 0xc8c890, ...PLAIN, seaDeep: 0x1c2412, seaShallow: 0x5a5a2c,
     sparkle: 0, accent: 0xb05a2a, accentShore: 1,
     track: 0.9,
+    // "A low reed plateau": mud and sedge to the top, with wet peat-dark rock showing in places (#1086).
+    mountain: { bare: 0.3, roughness: 0.8, rockA: 0x2c2a20, rockB: 0x4a4634 },
   },
   // 9 Ares IV (issue 449): oxidised iron dust, rust and ochre, over dark basalt sand and outcrops,
   // with hematite-dark slopes, pale frost on the heights and slate-blue basin water.
@@ -137,4 +166,12 @@ export const SEA_ICE = { floe: 0xd6e2ea, old: 0xb8c9d6, scour: 0x8eaec4, crack: 
 
 export function paletteFor(look: number): Palette {
   return PALETTES[look] ?? PALETTES[0]
+}
+
+/** Roughness of the rock mask's rock on a look that declares none: Fire's fresh basalt, as every look had. */
+export const BASALT_ROUGHNESS = 0.52
+
+/** A look's mountain, with what it leaves out filled in so that it is drawn as before (#1086). */
+export function mountainOf(pal: Palette): Mountain {
+  return { bare: 1, roughness: BASALT_ROUGHNESS, rockA: pal.darkRockA, rockB: pal.darkRockB, ...pal.mountain }
 }
