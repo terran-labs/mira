@@ -229,6 +229,8 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
+  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
 }
 
 export interface WorldFaunaRecipe {

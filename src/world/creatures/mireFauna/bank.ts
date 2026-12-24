@@ -38,12 +38,16 @@ export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
 // Use the terrain's planting pass once, before any view-dependent culling.
-// An animated wave must never decide whether a site exists on a late join.
-function vegetation({data, sampler}: WorldFaunaContext, water: number) {
+// The sites come from one stream of random numbers, so a single plant judged by
+// another water level moves every plant after it: the game hands over the grove's
+// own levels and grottos. Without them (tests, tools) the sea stands in for both,
+// never an animated wave, which must not decide what a late joiner finds here.
+function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
+  if (grove) return { grottos: grove.grottos, plants: mireSites(sampler, grove.waterAt, grove.grottos) }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
-  const grottos = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
+  const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
   return { grottos, plants: mireSites(sampler, level, grottos) }
 }
@@ -149,7 +153,8 @@ export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
   const frogs: FrogPlant[] = []
   for (const kind of ['lantern','crown'] as const) {
     const p = choices.find(site => site.kind === kind)
-    if (p) frogs.push({ ...p, kind })
+    // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
+    if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
   return { bank, water, frogs, offset: hash2(863,8,seed) % 120 }
 }
