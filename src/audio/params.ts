@@ -77,8 +77,7 @@ export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equal
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
 /** Name the world's composition once when its music comes in (#848). */
 export const nowPlayingTitle = defineParam({ id: 'audio.nowPlaying', label: 'Show the music\'s title', group: 'Audio', scope: 'client', default: true })
-/** The horn (#847): the least time between two from one vehicle, and its level against the other cues. Tuning, not shown in Settings. */
-export const hornGap = defineParam({ id: 'audio.hornGap', label: 'Horn: least gap (s)', group: 'Audio', scope: 'client', default: 0.6, min: 0.55, max: 3, step: 0.05, hidden: true })
+/** The horn's level against the other cues (#847). Tuning, not shown in Settings. */
 export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level', group: 'Audio', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05, hidden: true })
 /**
  * Musical convoy (#869): each player's horn takes a different note of the chord the music is on,
