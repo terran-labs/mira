@@ -61,7 +61,7 @@ try {
       { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 180_000 })
     await page.addStyleTag({ content: 'body *:not(canvas):not(:has(canvas)), .shell-minimap, .shell-minimap * {visibility:hidden !important;}' })
-    const shots = await page.evaluate(({ gfx, legacy, owner, patch }) => {
+    const shots = await page.evaluate(({ gfx, legacy, open, owner, patch }) => {
       const { game, params, terrain } = mira
       game.quality.setAuto(false); game.quality.setLevel(gfx); game.input.external.brakes = true
       params.set('gfx.quality', gfx)
@@ -85,6 +85,9 @@ try {
         // changes its pattern from frame to frame, a real edge only shifts.
         if (i === 0) for (let k = 1; k <= 4; k++) shots.push({ name: `strip${k}`, label: `mouth 0, eye ${k * 0.4} m aside`, eye: at(c.portal - 30, 6, 5 + k * 0.4), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
         if (i === 0) shots.push({ name: `inside${i}`, label: 'looking out', eye: at(c.length - 2, 2.4), aim: at(c.portal - 4, 2.2), player: at(-60, 90, 30) })
+        // OPEN=1: the roof lifted off (the hill and the cave's rock hidden for the frame) and the floor
+        // seen from above the tunnel, for what lies on a pool no pose under the roof shows whole.
+        if (open && i === 0) shots.push({ name: `open${i}`, label: 'roof hidden, from above', open: true, eye: at((c.portal + c.length) / 2 + 9, 13), aim: at((c.portal + c.length) / 2 - 3, 0), player: at(-60, 90, 30) })
       }
       // A spring whose hill could not carry a roof leaves by an open channel.
       let n = 0
@@ -110,12 +113,12 @@ try {
       }
       // No eye under the hill: a camera inside the ground films the back of it.
       for (const shot of shots) {
-        if (shot.name.startsWith('inside')) continue
+        if (shot.name.startsWith('inside') || shot.open) continue
         const floor = terrain.heightAt(shot.eye[0], shot.eye[2]) + 1.8
         if (shot.eye[1] < floor) { shot.label += `, eye raised ${(floor - shot.eye[1]).toFixed(1)} m`; shot.eye[1] = floor }
       }
       return shots
-    }, { gfx, legacy, owner: type === 'alpine' && seed === 894493 ? OWNER : null, patch: type === 'alpine' && seed === 894493 ? PATCH_875 : null })
+    }, { gfx, legacy, open: process.env.OPEN === '1', owner: type === 'alpine' && seed === 894493 ? OWNER : null, patch: type === 'alpine' && seed === 894493 ? PATCH_875 : null })
     await ticks(page, 120)
     // SHOTS=near1,inside0 films only the named poses (a diagnosis seldom needs the whole set).
     const only = process.env.SHOTS?.split(',')
@@ -140,10 +143,18 @@ try {
       await ticks(page, 25)
       await page.evaluate(h => { const { shell, params } = mira; params.set('sun.timeOfDay', (h * 2 - shell.skyEnvironment().hour + 24) % 24) }, hour)
       await ticks(page, 60)
+      if (shot.open) {
+        await page.evaluate(() => {
+          window.__roof = []
+          mira.game.scene.traverse(o => { if (o.isMesh && o.visible && /^(terrain|cave-rock)$/.test(o.material?.name ?? '')) { o.visible = false; window.__roof.push(o) } })
+        })
+        await ticks(page, 12)
+      }
       const file = `${tag}-${shot.name}${hours.length > 1 ? `-h${hour}` : ''}.png`
       await page.screenshot({ path: resolve(out, file), timeout: 30_000 })
       frames.push({ file, type, seed, size, name: shot.name, hour, label: shot.label })
       console.log('captured', file, shot.label)
+      if (shot.open) await page.evaluate(() => { for (const o of window.__roof) o.visible = true })
       // PROBE=alpine:near1 reads what the cave's two terrain-material meshes feed that material along
       // a row and a column of this frame's pixels (PROBE_ROW, PROBE_COL; default 600 and 160): which
       // mesh is in front, its insetFrame there (normal, share of the atlas, own occlusion), its height
