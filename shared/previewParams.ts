@@ -499,6 +499,16 @@ export const alpineGeomorph = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Calm cliff crests (#830). 1 gives an Alpine world's granite walls one solid mass and a broken skyline
+ * where the older shell folded into teeth. It changes the walls' colliders, so it belongs to the world:
+ * a saved world without it keeps the walls it was driven on. The same default on beta and production (#680).
+ */
+export const alpineCrests = defineParam<number>({
+  id: 'terrain.alpineCrests', label: 'Calm cliff crests (#830)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({

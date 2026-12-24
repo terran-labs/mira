@@ -481,7 +481,8 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   heroCliffKitId: 'alpine',
   matches: (data: TerrainData) => hasGlacialLandform(data),
   plant: plantAlpineOutcroppings,
-  buildGeometry: lod => buildButtress(lod),
+  shapeOf: data => data.settings.alpineCrests === 1 ? 1 : 0,
+  buildGeometry: (lod, _mobile, shape) => buildButtress(lod, { calm: shape === 1 }),
   createMaterial: createGranite,
 }
 
