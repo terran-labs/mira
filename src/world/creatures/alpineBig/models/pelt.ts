@@ -23,7 +23,7 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
     standLeg(leg, spec)
     return leg
   })
-  const rig: CreatureRig = { root, trunk, legs: contacts, fold: bear ? [.63, .43] : [.89, .54] }
+  const rig: CreatureRig & { root: THREE.Group } = { root, trunk, legs: contacts, fold: bear ? [.63, .43] : [.89, .54] }
   const pelvis = joint(trunk, 'Pelvis', specs[2].hipX)
   const loin = joint(pelvis, 'Loin', -specs[2].hipX)
   const chest = joint(loin, 'Chest', bear ? .264 : .342)
@@ -162,11 +162,11 @@ export function sockets(b: ValleyBones, bear: boolean, young: boolean) {
   })
 }
 
-export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, sockets: ReturnType<typeof sockets>, fur: THREE.Color) {
+export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, openings: ReturnType<typeof sockets>, fur: THREE.Color) {
   const { rig: { root }, head, eyes, gaze } = b
   const iris = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   const dark = color(0x271817)
-  for (const socket of sockets) {
+  for (const socket of openings) {
     const { way, axis, up, radius, unit, side, width } = socket
     const off = V()
     body.over({
@@ -199,7 +199,7 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, sockets: ReturnTyp
     }
   }
   iris.finish()
-  const r = sockets[0].radius, rest = eyes.position.clone()
+  const r = openings[0].radius, rest = eyes.position.clone()
   return (blink: number, lead: number) => {
     eyes.position.copy(rest)
     eyes.position.x += .37 * r * blink

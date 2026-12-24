@@ -66,7 +66,8 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       row(.54,elbow.y-.041,.123*bulge,.108),row(.51,elbow.y-.073,.112*bulge,.102),
       row(.39,lerp(elbow.y,wrist.y,.54),.098,.091),row(.18,wrist.y+.032,.089,.082),
       row(.04,wrist.y,.081,.078),row(0,.166,.081,.078),row(0,.123,.085,.084),
-      [x+.017,.094,z,.105,.092*broad],[x+.036,.062,z,.124,.099*broad],
+      [x+.017,.094,z,.105,.092*broad],[x+.027,.078,z,.115,.097*broad],
+      [x+.034,.062,z,.123,.099*broad],[x+.037,.048,z,.127,.099*broad],
       [x+.038,.033,z,.128,.098*broad],[x+.04,.016,z,.122,.091*broad],[x+.041,.004,z,.103,.077*broad],
     ], (p,h,f) => {
       const digit = Math.acos(h) * (10 / Math.PI)
@@ -74,7 +75,8 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       if (front) {
         const valley = .5 - .5*Math.cos(Math.PI*digit)
         p.y -= .004*valley*front*smooth(p.y,.014,.044)
-        const arc = .169 - .0017*digit*digit - .006*valley - .021*(1-smooth(p.y,.004,.033))
+        const rounding = .021*(1-smooth(p.y,.004,.033)) + .031*smooth(p.y,.026,.088)
+        const arc = .169 - .0017*digit*digit - .006*valley - rounding
         p.x = lerp(p.x,x+arc,front)
         p.z = lerp(p.z,z+Math.sign(f)*.016*digit*broad,front)
       }
@@ -89,10 +91,10 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     }
   })
   finishCoat(ctx, body, {
-    hairs:[2940,480,0,0], length:.055, root:1.115, tip:1.25,
+    hairs:[2570,480,0,0], length:.055, root:1.115, tip:1.25,
     thick(p,n) {
       if (p.x > poll.x + .065 && p.y > poll.y - .038) return 0
-      return smooth(p.y,.019,.049) * (.19 + .67 * (1 - Math.abs(n.z)) + 1.17 * (1 - smooth(p.y,.1,.21)))
+      return smooth(p.y,.019,.049) * (.19 + .67 * (1 - Math.abs(n.z)) + 2.16 * (1 - smooth(p.y,.062,.153)))
     },
     lie(p,n,random,along,hair) {
       const foot = 1 - smooth(p.y,.063,.208), face = smooth(p.x,poll.x-.084,poll.x+.134)
@@ -103,7 +105,8 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
       const long = smooth(-n.y,.21,.94) + sleeve*smooth(-n.x,.15,.89)
       hair.spread = .88
       hair.lift = (.82 + .16*long)*(1-.43*foot)
-      return (.051+.026*long) * (1-.67*foot) * (1-.79*face) * (.69+.64*random())
+      const length = (.051+.026*long) * (1-.79*face) * (.69+.64*random())
+      return lerp(.016,length,1-foot)
     },
   })
   return blink
