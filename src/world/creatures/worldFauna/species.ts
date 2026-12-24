@@ -107,6 +107,8 @@ export const MULE_DEER: SpeciesSpec = {
   fast: { phases: [0, .5, .5, 0], duty: .46, stride: 1.22, speed: 2.2, lift: .13, bob: .018, bobRate: 2, rock: 0 },
   turnRadius: 1.1,
   hurryOver: 14,
+  // A quarter of its walk: far enough to read as a step, near enough that the leg still reaches.
+  shore: .195,
 }
 
 /**

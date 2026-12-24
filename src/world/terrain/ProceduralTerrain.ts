@@ -115,8 +115,7 @@ import { MEET_CAMERA_BACK, MEET_LATER, meetAtVent, meetBand, meetFind, meetFrame
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { openGround } from './openGround'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -305,18 +304,8 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
-    const forest = forestOccupancy(this.data)
-    const rocks = new SceneryOccupancy(this.data.size)
-    for (const o of this.marsRocks.obstacles()) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.outcroppings?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.lakeFloor?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const clear = openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor])
+    // Kept for `meetStart`: a link's start stands clear of what the animals plan round (#1065).
     this.faunaClear = clear
     this.fauna = createCast({
       data: this.data,

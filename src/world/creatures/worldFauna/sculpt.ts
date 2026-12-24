@@ -42,8 +42,8 @@ interface LoftOptions {
    */
   fixedUp?: [number, number, number]
   direction?: number
-  /** Left out at the far level: too small to see from there. */
-  near?: boolean
+  /** Left out at the far level: too small to see from there. With 'only', at the middle level as well. */
+  near?: boolean | 'only'
   /**
    * Long hair: locks of this length, metres, hung over the part, and how many to a square metre
    * of its skin. A lock is a tapered ribbon that leaves the coat, falls and curls back to it,
@@ -267,7 +267,7 @@ export class Sculpt {
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
     const widest = Math.max(...points.map(p => Math.max(p[3], p[4] ?? p[3])))
-    if ((far && (near || widest < .011)) || (mid && widest < .0035)) return
+    if ((far && (near || widest < .011)) || (mid && (near === 'only' || widest < .0035))) return
     const count = far ? Math.max(4, Math.round(rings * .34)) : mid ? Math.max(5, Math.round(rings * .6))
       : this.mobile ? Math.max(5, Math.round(nearRings * .7)) : nearRings
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
@@ -386,13 +386,19 @@ export class Sculpt {
     }
     const loop = [...rim.slice(begin), ...rim.slice(0, begin + 1)]
     const rimTurn = unroll(loop, socket.at), ringTurn = Array.from({ length: count + 1 }, (_, k) => tau * k / count)
-    // The rim's points again, for the limb: the same place, colour, bones and normal, and the limb's own run of hair.
-    const edge = b.positions.length / 3
+    // The rim's points again, for the limb: the same place, colour, bones and normal, and the limb's own run of hair,
+    // which starts at its first ring and here goes back from it by the skin between the two.
+    const edge = b.positions.length / 3, seat = new V(), beside = new V()
+    const gap = (i: number, turn: number) => {
+      const t = Math.min(count - 1e-6, Math.max(0, turn / tau * count)), k = Math.floor(t)
+      seat.copy(at(ring + k)); beside.copy(at(ring + k + 1))
+      return at(i).distanceTo(seat.lerp(beside, t - k))
+    }
     loop.forEach((i, j) => {
       at(i)
       b.positions.push(p.x, p.y, p.z)
       b.colors.push(b.colors[i * 3], b.colors[i * 3 + 1], b.colors[i * 3 + 2])
-      b.uv.push(-at(i).distanceTo(at(ring).clone()) * grain * 3, rimTurn[j] / tau * wraps)
+      b.uv.push(-gap(i, rimTurn[j]) * grain * 3, rimTurn[j] / tau * wraps)
       if (this.hold) for (let k = 0; k < 4; k++) { b.slots.push(b.slots[i * 4 + k]); b.weights.push(b.weights[i * 4 + k]) }
       b.welds.push([i, edge + j])
     })
@@ -402,7 +408,7 @@ export class Sculpt {
     }
   }
 
-  oval(at: number[], radii: number[], shade: THREE.ColorRepresentation, tilt = 0, detail = 10, near = false) {
+  oval(at: number[], radii: number[], shade: THREE.ColorRepresentation, tilt = 0, detail = 10, near: LoftOptions['near'] = false) {
     const [x,y,z] = at, [length,h,w] = radii
     const rows = []
     const slices = Math.max(4, Math.round(detail * (this.mobile ? .45 : .65)))
