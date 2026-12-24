@@ -14,6 +14,7 @@
  * where there is no worker. Every array in the result is transferable.
  */
 import { tileSize } from '../../../shared/protocol'
+import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
 import { settingsForRecipe } from '../planetMap'
@@ -30,6 +31,7 @@ import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
+import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
 import { archGroundOf, archSite } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
@@ -127,7 +129,7 @@ export interface FarWorld {
   site: ArchSite
   /** The finer ground round the far arch. */
   fine: FarFine
-  /** What stands on this world, about the far arch: its space bases. */
+  /** What stands on this world, about the far arch: its space bases and its trees. */
   standing: FarStanding
   /** Haze per metre from the recipe's weather and air density. */
   air: { density: number }
@@ -404,7 +406,11 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   t = now()
   const things = new FarStandingBuilder()
   addFarBases(things, full.spaceBases ?? [], (x, z) => farHeightAt(ground, x, z), fine.cx, fine.cz, full.size)
-  const standing = things.finish()
+  const bases = things.triangles
+  // The ground as it is drawn: where the ring gives way to the copy it may lie lower than the real one, and a tree goes down with it.
+  const drawn = (x: number, z: number): number => (Math.max(Math.abs(wrapDelta(fine.cx, x, full.size)), Math.abs(wrapDelta(fine.cz, z, full.size))) < reach - FAR_FINE_EASE ? farHeightAt(ground, x, z) : farHeightAt(data, x, z))
+  addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
+  const standing = things.finish(bases)
   timings.standing = now() - t
   yield 'standing'
 

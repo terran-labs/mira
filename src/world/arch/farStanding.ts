@@ -1,6 +1,6 @@
 /**
  * World arch (#993): what stands on the far world, as one mesh. Its space bases, in their real
- * places, at their real heights and turned as they stand.
+ * places, at their real heights and turned as they stand; `farPlants.ts` adds its trees.
  *
  * The planet is small and round: from a driver's eye 25 m before the opening, level far ground is
  * a sliver a few pixels high. What stands on that ground is what fills the opening, and a lit
@@ -30,10 +30,14 @@ export interface FarStanding {
   /** sRGB bytes; alpha says what the surface is (`FAR_SURFACE`), the same over a whole triangle. */
   colors: Uint8Array
   indices: Uint32Array
+  /** How many of the triangles are bases; the rest are plants. For the report. */
+  baseTriangles: number
 }
 
 /** What a standing thing's surface is, as the colour's alpha byte. */
-export const FAR_SURFACE = { matt: 0, glass: 170, glow: 255 } as const
+export const FAR_SURFACE = { matt: 0, leaf: 85, glass: 170, glow: 255 } as const
+/** A colour, sRGB bytes, and its `FAR_SURFACE`. */
+export type FarTint = readonly [number, number, number, number]
 
 type V3 = [number, number, number]
 type Ground = (x: number, z: number) => number
@@ -56,14 +60,18 @@ export class FarStandingBuilder {
   private pz = 0
   private c = 1
   private s = 0
-  private readonly tints = new Map<ArchMaterialRole, [number, number, number, number]>()
+  private wide = 1
+  private tall = 1
+  private readonly tints = new Map<ArchMaterialRole, FarTint>()
 
   get triangles(): number { return this.idx.length / 3 }
 
-  /** Where the next things stand: metres from the far arch's ground point, true height, and the turn about it. */
-  place(x: number, y: number, z: number, yaw: number): void {
-    this.px = x; this.py = y; this.pz = z; this.c = Math.cos(yaw); this.s = Math.sin(yaw)
+  /** Where the next things stand: metres from the far arch's ground point, true height, the turn about it, and their size across and up. */
+  place(x: number, y: number, z: number, yaw: number, wide = 1, tall = 1): void {
+    this.px = x; this.py = y; this.pz = z; this.c = Math.cos(yaw); this.s = Math.sin(yaw); this.wide = wide; this.tall = tall
   }
+
+  private tint(of: ArchMaterialRole | FarTint): FarTint { return typeof of === 'string' ? this.tints.get(of)! : of }
 
   /** The colours of the base about to be added. */
   paint(palette: ArchPalette): void {
@@ -76,32 +84,35 @@ export class FarStandingBuilder {
     }
   }
 
-  private vertex(p: V3, n: V3, tint: readonly number[]): number {
-    const at = this.pos.length / 3, { c, s } = this
-    this.pos.push(this.px + p[0] * c + p[2] * s, this.py + p[1], this.pz - p[0] * s + p[2] * c)
+  /** One corner in the thing's own frame. Returns its number, for `face`. */
+  vertex(p: V3, n: V3, tint: FarTint): number {
+    const at = this.pos.length / 3, { c, s } = this, x = p[0] * this.wide, z = p[2] * this.wide
+    this.pos.push(this.px + x * c + z * s, this.py + p[1] * this.tall, this.pz - x * s + z * c)
     this.nor.push(n[0] * c + n[2] * s, n[1], -n[0] * s + n[2] * c)
     this.col.push(tint[0], tint[1], tint[2], tint[3])
     return at
   }
 
+  face(a: number, b: number, c: number): void { this.idx.push(a, b, c) }
+
   // The first five are the drawing methods the garden roofs are written against (`BaseDetail`).
 
-  addTri(role: ArchMaterialRole, a: V3, b: V3, c: V3, _collide = false, normals?: readonly [V3, V3, V3]): void {
+  addTri(role: ArchMaterialRole | FarTint, a: V3, b: V3, c: V3, _collide = false, normals?: readonly [V3, V3, V3]): void {
     if (a === b || b === c || a === c) return
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z)
     if (!(length > 1e-9)) return
-    const flat: V3 = [x / length, y / length, z / length], tint = this.tints.get(role)!
+    const flat: V3 = [x / length, y / length, z / length], tint = this.tint(role)
     this.idx.push(this.vertex(a, normals?.[0] ?? flat, tint), this.vertex(b, normals?.[1] ?? flat, tint), this.vertex(c, normals?.[2] ?? flat, tint))
   }
 
-  addQuad(role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3, _collide = false): void {
+  addQuad(role: ArchMaterialRole | FarTint, a: V3, b: V3, c: V3, d: V3, _collide = false): void {
     this.addTri(role, a, b, c)
     this.addTri(role, a, c, d)
   }
 
   /** A square bar from a to b. */
-  addBeam(role: ArchMaterialRole, a: V3, b: V3, radius: number, _collide = false): void {
+  addBeam(role: ArchMaterialRole | FarTint, a: V3, b: V3, radius: number, _collide = false): void {
     const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], length = Math.hypot(...d)
     if (length < 1e-4) return
     const t = d.map(v => v / length) as V3, side: V3 = Math.abs(t[1]) > 0.92 ? [0, t[2], -t[1]] : [-t[2], 0, t[0]]
@@ -122,12 +133,12 @@ export class FarStandingBuilder {
     if (top > 1e-3) this.disc(role, x + leanX, y + height, z + leanZ, top, sides)
   }
 
-  /** A turned shape: rows of height and radius, smooth round and from row to row. `lean` moves its top row. */
-  lathe(role: ArchMaterialRole, x: number, z: number, rows: readonly [number, number][], sides: number, leanX = 0, leanZ = 0): void {
-    const tint = this.tints.get(role)!, last = rows.length - 1, first: number[] = []
+  /** A turned shape: rows of height and radius, smooth round and from row to row. `lean` moves its top row. A colour may change from its first row (0) to its last (1). */
+  lathe(role: ArchMaterialRole | FarTint | ((share: number) => FarTint), x: number, z: number, rows: readonly [number, number][], sides: number, leanX = 0, leanZ = 0): void {
+    const last = rows.length - 1, first: number[] = []
     for (let j = 0; j <= last; j++) {
       const [y, r] = rows[j], [y0, r0] = rows[Math.max(0, j - 1)], [y1, r1] = rows[Math.min(last, j + 1)]
-      const rise = y1 - y0, run = r0 - r1, k = 1 / (Math.hypot(rise, run) || 1), share = last > 0 ? j / last : 0
+      const rise = y1 - y0, run = r0 - r1, k = 1 / (Math.hypot(rise, run) || 1), share = last > 0 ? j / last : 0, tint = typeof role === 'function' ? role(share) : this.tint(role)
       for (let i = 0; i <= sides; i++) {
         const a = i / sides * TAU, c = Math.cos(a), s = Math.sin(a)
         const at = this.vertex([x + leanX * share + c * r, y, z + leanZ * share + s * r], [c * rise * k, run * k, s * rise * k], tint)
@@ -142,7 +153,7 @@ export class FarStandingBuilder {
   }
 
   disc(role: ArchMaterialRole, x: number, y: number, z: number, radius: number, sides: number, yaw = 0, inner = 0): void {
-    const tint = this.tints.get(role)!, up: V3 = [0, 1, 0], at = (r: number, i: number): number => this.vertex([x + Math.cos(yaw + i / sides * TAU) * r, y, z + Math.sin(yaw + i / sides * TAU) * r], up, tint)
+    const tint = this.tint(role), up: V3 = [0, 1, 0], at = (r: number, i: number): number => this.vertex([x + Math.cos(yaw + i / sides * TAU) * r, y, z + Math.sin(yaw + i / sides * TAU) * r], up, tint)
     const outer = Array.from({ length: sides + 1 }, (_, i) => at(radius, i))
     if (inner > 0.2) {
       const hole = Array.from({ length: sides + 1 }, (_, i) => at(inner, i))
@@ -161,16 +172,17 @@ export class FarStandingBuilder {
     this.addQuad(role, d, h, k, e); this.addQuad(role, f, g, k, h); this.addQuad(role, b, a, d, e); this.addQuad(role, g, b, e, k); this.addQuad(role, a, f, h, d)
   }
 
-  finish(): FarStanding {
+  /** `baseTriangles` as counted once the bases were in. */
+  finish(baseTriangles = 0): FarStanding {
     // Never empty: the mesh exists before a world with nothing standing on it arrives.
     if (this.idx.length === 0) return emptyFarStanding()
-    return { positions: new Float32Array(this.pos), normals: new Float32Array(this.nor), colors: new Uint8Array(this.col), indices: new Uint32Array(this.idx) }
+    return { positions: new Float32Array(this.pos), normals: new Float32Array(this.nor), colors: new Uint8Array(this.col), indices: new Uint32Array(this.idx), baseTriangles }
   }
 }
 
 /** One triangle of no size: what the mesh holds before a world arrives, and on a world with nothing standing. */
 export function emptyFarStanding(): FarStanding {
-  return { positions: new Float32Array(9), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), colors: new Uint8Array(12), indices: new Uint32Array([0, 1, 2]) }
+  return { positions: new Float32Array(9), normals: new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), colors: new Uint8Array(12), indices: new Uint32Array([0, 1, 2]), baseTriangles: 0 }
 }
 
 /**

@@ -60,10 +60,10 @@ describe('world arch far world', () => {
       expect(mesh.positions.length).toBe(FAR_MESH_SIDE * FAR_MESH_SIDE * 3)
       expect(allFinite(mesh.positions) && allFinite(mesh.normals)).toBe(true)
       // One vertex that is not a number tears a sheet across the whole opening.
-      const { positions, normals, indices } = w.standing
+      const { positions, normals, indices, baseTriangles } = w.standing
       expect(allFinite(positions) && allFinite(normals)).toBe(true)
       expect(indices.reduce((most, i) => Math.max(most, i), 0)).toBeLessThan(positions.length / 3)
-      standing.push(`${recipe} ${indices.length / 3}`)
+      standing.push(`${recipe} ${baseTriangles} of bases and ${indices.length / 3 - baseTriangles} of trees`)
     }
     console.log('far world standing triangles: ' + standing.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
