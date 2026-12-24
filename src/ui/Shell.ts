@@ -1105,7 +1105,11 @@ export class Shell implements System {
       (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() }, () => this.rejoinCurrent())
     // A desktop player's pointer is held by the game, so the notice's button cannot be clicked
     // until Esc frees it: show the notice again then, with its full time to be read.
-    document.addEventListener('pointerlockchange', () => { if (this.apartSaid && this.playing && !document.pointerLockElement) this.showApart() }, { signal })
+    // Once only, and only if it was first shown while the pointer was held: the issue says once.
+    document.addEventListener('pointerlockchange', () => {
+      if (!this.apartHeld || !this.playing || document.pointerLockElement) return
+      this.apartHeld = false; this.sayApartSoon()
+    }, { signal })
     if (import.meta.env.DEV) {
       let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
       // Capture before the lobby closes its biome card when the document becomes hidden.
@@ -3484,23 +3488,35 @@ export class Shell implements System {
   private sayApart(): void {
     if (!this.apartFrom || this.apartSaid || !this.toastStack) return
     this.apartSaid = true
-    this.showApart()
+    this.sayApartSoon()
+  }
+  /** Set when the notice was shown while the game held the pointer, so its button could not be clicked. */
+  private apartHeld = false
+  /**
+   * Which place says it is decided a moment later, not now: the server's word arrives before the
+   * side panel's row is unhidden, entry calls this before the panels are synced, and Esc frees the
+   * pointer before the panel opens. Deciding in the same tick put the notice on screen twice.
+   */
+  private sayApartSoon(): void {
+    const timer = setTimeout(() => { if (this.playing) this.showApart(); else this.apartSaid = false }, 0)
+    this.abort.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
   }
   private apartDismissed(current: string): boolean {
     try { return sessionStorage.getItem(APART_DISMISSED) === current } catch { return false }
   }
-  /** The side panel's update row is on screen and can be seen: then it is the notice. */
+  /**
+   * The side panel is open with its update row in it: then the row is the notice. Read from the
+   * panel's own state, not from what is painted, which is mid-fade when this is asked. On a phone
+   * an open panel also hides toasts, so the row is the only place it could be read.
+   */
   private updateRowSeen(): boolean {
-    const chip = this.updateNotice.chip
-    if (chip.hidden || !chip.isConnected) return false
-    const r = chip.getBoundingClientRect()
-    if (!(r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight)) return false
-    return chip.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) ?? true
+    return this.inspector.open && !this.updateNotice.chip.hidden
   }
   private showApart(): void {
     const apart = this.apartFrom
     if (!apart || !this.toastStack || this.apartDismissed(apart.current) || this.updateRowSeen()) return
     const held = document.pointerLockElement === this.game.canvas
+    if (held) this.apartHeld = true
     const said = (apart.pinned ? UpdateNotice.APART_PLAY_PINNED : UpdateNotice.APART_PLAY) + (held ? ' Press Esc for the button.' : '')
     const words = document.createElement('span'); words.className = 'toast-apart-text'
     const version = document.createElement('span'); version.className = 'toast-apart-version'; version.textContent = `v${apart.current}`
@@ -3515,12 +3531,17 @@ export class Shell implements System {
       try { sessionStorage.setItem(APART_DISMISSED, apart.current) } catch { /* Hidden for this page only. */ }
       this.toastStack?.dismissKey('apart')
     })
-    this.toastStack.show(said, { key: 'apart', durationMs: 14_000, nodes: [words, button, close] })
+    this.toastStack.show(said, { key: 'apart', durationMs: 14_000, sticky: true, nodes: [words, button, close] })
   }
   /** The apart notice's button, in the lobby and in a world: the same room on the release being served. */
   private rejoinCurrent(): void {
-    const entry = this.lobbyAddress?.playURL().href ?? location.href
-    const plan = rejoinPlan(this.playing, location.href, entry)
+    // The lobby's address bar shows neither room nor planet, and the kept entry address does not
+    // know a planet picked in the lobby: build it from the room joined now, as a vehicle reload does.
+    // From the lobby the player comes back to the lobby, in that room, so autoplay is left off.
+    const room = this.sessionNet()?.room ?? this.room
+    const entry = (this.lobbyAddress ?? new LobbyAddress(location, history)).vehicleReloadURL(room, currentPlanet().id)
+    if (!this.playing) entry.searchParams.delete('autoplay')
+    const plan = rejoinPlan(this.playing, location.href, entry.href)
     if (!plan.reload) { location.assign(plan.href); return }
     if (plan.href !== location.href) history.replaceState(history.state, '', plan.href)
     location.reload()

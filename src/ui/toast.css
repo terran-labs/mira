@@ -149,12 +149,20 @@ html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close svg {
 .mira-shell.has-touch > .shell-toast.toast-stack .toast-line.toast-line[data-toast-key="apart"] { display: block; }
 .mira-shell.has-touch > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) .toast-line:not([data-toast-key="apart"]) { display: none; }
 
+/* With the side panel open a phone hides toasts (exploration.css): then its buttons take no tap either. */
+.mira-shell.exploration-ui.has-touch.has-inspector .toast-stack .toast-line button { pointer-events: none; }
+
 @media (orientation: portrait) {
   /* Portrait phones: the free band under the tool list and above the speed and altitude readouts,
      never the middle of the view, which is the road ahead (the coordinator's review, 23 December
-     2026). A match's panel owns that band, so a match keeps the ordinary toast place. */
+     2026). The stack is centred from left: 50%, which shrinks an unsized box to half the screen,
+     so it is given its width. A match's panel owns that band, so a match keeps the ordinary place. */
   html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race) > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) {
     top: calc(var(--gear-bottom, 118px) + 8px);
     bottom: auto;
+    width: min(calc(100vw - 24px), 400px);
+    max-width: none;
   }
+  /* The control tips share that band (hud-column.css): they wait, faded, while this is read. */
+  html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race):has(> .shell-toast .toast-line[data-toast-key="apart"]) .hud-help { opacity: 0; }
 }

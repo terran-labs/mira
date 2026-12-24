@@ -16,6 +16,8 @@ export interface ToastOptions {
   urgent?: boolean
   /** Pre-rendered inline DOM nodes (e.g. bot/player marks from markedText). Falls back to plain text. */
   nodes?: readonly Node[]
+  /** Never pushed out by later toasts: it leaves on its own timer or by dismissKey (#902). */
+  sticky?: boolean
 }
 
 interface ToastEntry {
@@ -28,6 +30,7 @@ interface ToastEntry {
   dismissTimer?: ReturnType<typeof setTimeout>
   removeTimer?: ReturnType<typeof setTimeout>
   leaving: boolean
+  sticky?: boolean
 }
 
 const DEFAULT_DURATION_MS = 4500
@@ -128,6 +131,7 @@ export class ToastStack {
       text: clean,
       urgent,
       leaving: false,
+      sticky: Boolean(options.sticky),
     }
     this.applyContent(entry, clean, options.nodes, urgent)
     this.entries.push(entry)
@@ -136,7 +140,7 @@ export class ToastStack {
 
     // Cap visible stack size by fading out the oldest active entry.
     while (this.count > this.maxVisible) {
-      const oldest = this.entries.find((e) => !e.leaving)
+      const oldest = this.entries.find((e) => !e.leaving && !e.sticky)
       if (!oldest) break
       this.dismissEntry(oldest)
     }

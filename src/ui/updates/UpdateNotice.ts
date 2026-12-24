@@ -107,6 +107,7 @@ export class UpdateNotice {
     const action = this.pinned ? `Open ${versionText}` : 'Reload'
     if (this.reloadEl.textContent !== action) this.reloadEl.textContent = action
     this.banner.setAttribute('data-apart', String(this.apart))
+    this.chip.setAttribute('data-apart', String(this.apart))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
     if (!version) return
@@ -141,8 +142,8 @@ function leavePin(): void { location.assign(unpinnedHref(location.href)) }
  * In a world the address bar holds the room (or the tab's saved session does, for a public
  * planet), and only a reload resumes the saved place (main.ts reads the session on a reload
  * alone): so the pin is taken off the bar and the page reloaded. In the lobby the bar has been
- * cleaned of its query (LobbyAddress.showLobby), so the room comes from `entry`, the address
- * the page keeps for entering a world, and the page is opened there.
+ * cleaned of its query (LobbyAddress.showLobby), so the room and planet come from `entry`, which
+ * the shell builds from the room it is joined to, and the page is opened there.
  */
 export function rejoinPlan(playing: boolean, href: string, entry: string): { href: string; reload: boolean } {
   const to = unpinnedHref(playing ? href : entry)
