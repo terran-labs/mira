@@ -113,9 +113,9 @@ export function phoneSceneTable(source) {
     if (found?.length !== 6) throw new Error(`${id} does not have six values in MOBILE_PRESET_OVERRIDES`)
     return found
   }
-  const scale = cells('post.taauScale'), alone = cells('post.upscaleAlone'), temporal = cells('post.temporal')
+  const scale = cells('post.taauScale'), alone = cells('post.upscaleAlone'), temporal = cells('post.temporal'), on = cells('post.on')
   const drawn = rows.map((r, i) => {
-    const upscales = temporal[i] !== 'true' && (r.tier === 'lite' || r.tier === 'full' || (r.tier === 'base' && alone[i] === 'true'))
+    const upscales = on[i] === 'true' && temporal[i] !== 'true' && (r.tier === 'lite' || r.tier === 'full' || (r.tier === 'base' && alone[i] === 'true'))
     const share = upscales ? Number(scale[i]) : 1
     if (!(share > 0)) throw new Error(`post.taauScale has no number for ${r.name}`)
     return { ...r, share, pixels: (r.ratio * share) ** 2 }

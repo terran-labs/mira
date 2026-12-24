@@ -37,7 +37,7 @@ describe('the generated performance tables match src/core/quality.ts', () => {
     const rows = cells(phoneSceneTable(source))
     MOBILE_LEVELS.forEach((level, i) => {
       const at = i as 0 | 1 | 2 | 3 | 4 | 5, effects = level.postTier === 'lite' || level.postTier === 'full'
-      const upscales = presetCell('post.temporal', at, 'mobile') !== true && (effects || presetCell('post.upscaleAlone', at, 'mobile') === true)
+      const upscales = presetCell('post.on', at, 'mobile') === true && presetCell('post.temporal', at, 'mobile') !== true && (effects || presetCell('post.upscaleAlone', at, 'mobile') === true)
       expect(rows[i].slice(0, 3)).toEqual([`${i} ${level.name}`, String(level.pixelRatio), String(upscales ? presetTaauScale(at, 'mobile') : 1)])
     })
   })

@@ -380,6 +380,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // Minimal has the chain on a phone, for its upscaler (#1041).
+  'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
   'post.taauScale': [0.65, 0.7, 0.75, 0.85, 0.85, 0.9],
   // Minimal and Low draw no effects, and used to ignore the row above and shade the whole canvas:

@@ -4,6 +4,7 @@ export declare function registry(root?: string): LivingDocument[]
 export declare function levelsTable(source: string): string
 export declare function presetsTable(source: string, ids: readonly string[]): string
 export declare function axisTable(source: string): string
+export declare function phoneSceneTable(source: string): string
 export declare const PRESET_ROWS: readonly string[]
 export declare function fill(text: string, generators?: Record<string, () => string>): string
 export declare function problems(root?: string): string[]

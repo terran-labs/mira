@@ -12,9 +12,10 @@ const DPR = 2.625
 function scenePixels(level: QualityLevel, pixelRatio: number): number {
   const values = presetFor(level, 'mobile'), tier = MOBILE_LEVELS[level].postTier
   const v = (id: string) => values[id] ?? params.get(id)!.def.default
+  const on = Boolean(v('post.on')) // off, the scene goes straight to the canvas
   const aa = antialiasFor({
-    effects: drawsEffects(tier), shedOfEffects: false, debug: 0, aaMode: Number(v('post.aaMode')), temporal: Boolean(v('post.temporal')),
-    taauPreset: Boolean(v('post.taauPreset')), taauScale: Number(v('post.taauScale')), upscaleAlone: tier === 'base' && Boolean(v('post.upscaleAlone')),
+    effects: on && drawsEffects(tier), shedOfEffects: false, debug: 0, aaMode: Number(v('post.aaMode')), temporal: Boolean(v('post.temporal')),
+    taauPreset: Boolean(v('post.taauPreset')), taauScale: Number(v('post.taauScale')), upscaleAlone: on && tier === 'base' && Boolean(v('post.upscaleAlone')),
   })
   return (pixelRatio * aa.taauScale) ** 2
 }
