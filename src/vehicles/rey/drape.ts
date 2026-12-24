@@ -241,6 +241,9 @@ export class ReyDrape {
       const u = 2 * col / width - 1
       const edge = u * u
       const edgeTuck = u * edge * (.049 + .012 * u)
+      // Ease the turn into the binding. A fourth power put the largest
+      // change of direction on the final column and folded it to a spike.
+      const wrapForward = .38 + .52 * smoothstep(Math.abs(u), .58, 1)
       const angle = u * COLLAR.halfArc
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
@@ -284,7 +287,7 @@ export class ReyDrape {
         // tail, let the loose corners fan out and curl around the thighs.
         const carry = follow?.sample(.04 + t * .12) ?? 0
         const sweep = carry * (follow?.forward ?? 0)
-        const angle = pitch - sweep * (.38 + .52 * edge * edge) * t
+        const angle = pitch - sweep * wrapForward * t
         const fall = sweep ? Math.cos(angle) : baseFall
         const trail = sweep ? Math.sin(angle) : baseTrail
         const flare = carry * (.14 * u + .18 * (follow?.across ?? 0))
@@ -293,6 +296,22 @@ export class ReyDrape {
           shoulderY - length * fall + fold * (.55 * slack + trail * t) + (belly + wave) * trail - .060 * t * t * trail + hemCurl,
           shoulderZ + length * trail + fold * (slack + fall * t) + (belly + wave) * fall + rearClearance)
       }
+    }
+    // Round the two free corners with the existing side and binding vertices.
+    // Each corner is the control point for a quadratic between its neighbours.
+    this.roundHem(this.tailStart - columns, 1, columns)
+    this.roundHem(this.tailStart - 1, -1, columns)
+  }
+
+  private roundHem(corner: number, inward: number, columns: number): void {
+    const p = this.position.array
+    for (let axis = 0; axis < 3; axis++) {
+      const i = corner * 3 + axis
+      const a = p[i - 6 * columns], b = p[i], c = p[i + 6 * inward]
+      p[i - 3 * columns] = (9 * a + 6 * b + c) / 16
+      p[i] = (a + 2 * b + c) / 4
+      // The binding is thinner than a side row, especially at middle detail.
+      p[i + 3 * inward] = (a + 8 * b + 16 * c) / 25
     }
   }
 

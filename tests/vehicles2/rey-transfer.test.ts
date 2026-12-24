@@ -104,6 +104,36 @@ describe('local Rey / Omega transfer', () => {
     },
   )
 
+  it.each(['cliff', 'rolling'] as const)('keeps the ordinary swap and records no false landing at a %s exit', async mode => {
+    const { world, rey, omega, swapper, presentation, dispose } = await setup()
+    try {
+      // The truck fits on top. Every candidate boot position is beyond the edge.
+      const height = mode === 'cliff' ? 3 : 0
+      if (height) {
+        world.createCollider(RAPIER.ColliderDesc.cuboid(1.13, .1, 4)
+          .setTranslation(10, height - .1, 5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+        world.step()
+      }
+      swapper.swap('omega')
+      const root = new T.Vector3(10, height + .95, 5)
+      omega.snapPose(root, new T.Quaternion())
+      omega.object.position.copy(root)
+      omega.object.quaternion.identity()
+      omega.body.setLinvel({ x: 0, y: 0, z: mode === 'rolling' ? -2 : 0 }, true)
+      omega.body.setAngvel({ x: 0, y: 0, z: 0 }, true)
+      omega.wheelsGrounded = 4
+      const pose = capturePlayerSwap(omega, world)
+      const before = rey.footfalls
+      swapper.swap('rey', 0, pose, presentation)
+      expect(rey.rig.object.parent).toBe(rey.object)
+      expect(omega.object.parent).toBeNull()
+      expect(rey.body.linvel()).toEqual(pose.linvel)
+      expect(rey.body.translation().x).toBe(pose.position.x)
+      expect(rey.body.translation().z).toBe(pose.position.z)
+      expect(rey.footfalls).toBe(before)
+    } finally { dispose() }
+  })
+
   it('reuses one rider and a parked hull in reverse without changing the active swap pose', async () => {
     const { game, world, rey, omega, slot, swapper, presentation, frame, dispose } = await setup()
     try {
