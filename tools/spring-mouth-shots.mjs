@@ -120,6 +120,29 @@ try {
       await page.screenshot({ path: resolve(out, file), timeout: 30_000 })
       frames.push({ file, type, seed, size, name: shot.name, hour, label: shot.label })
       console.log('captured', file, shot.label)
+      // DIAG=1: the same view with one kind of mesh hidden at a time, to tell which mesh draws what.
+      if (process.env.DIAG === '1' && shot.name.startsWith('mouth')) {
+        for (const part of ['talus', 'rock', 'ground', 'water']) {
+          const names = await page.evaluate(part => {
+            const { terrain, game } = mira, hidden = [], seen = []
+            const hide = o => { if (o && o.visible) { o.visible = false; hidden.push(o) } }
+            if (part === 'talus') hide(terrain.caves.group)
+            if (part === 'rock' || part === 'ground') for (const e of terrain.caverns.entries) {
+              if (e.placement.kind !== 'spring-outlet') continue
+              for (const lvl of [e.near, e.far]) if (lvl) { hide(lvl[part]); seen.push(lvl[part]?.name) }
+            }
+            if (part === 'water') game.scene.traverse(o => { if (o.isMesh && /ice|river|still|water|sea/i.test(o.material?.name ?? '')) { seen.push(o.material.name); hide(o) } })
+            window.__diagHidden = hidden
+            return [...new Set(seen)]
+          }, part)
+          await ticks(page, 20)
+          const diag = `${tag}-${shot.name}-no-${part}.png`
+          await page.screenshot({ path: resolve(out, diag), timeout: 30_000 })
+          console.log('captured', diag, JSON.stringify(names))
+          await page.evaluate(() => { for (const o of window.__diagHidden) o.visible = true })
+        }
+        await ticks(page, 10)
+      }
     }
     await page.close()
   }
