@@ -10,10 +10,13 @@
  *   const evolve: N = sharedTurn(time.mul(speed).mul(300))          // cloudStrata.ts, AlienSkyMesh.ts (both places)
  *   u.slice.add(sharedTurn((time as N).mul(uSpeedRate), 0.004))     // cloudShadow.ts, whose rate holds the 0.004
  *
- * With `weather.shared` off that is the product passed in, untouched.
+ * WHICH CLOCK IS SETTLED WHEN THE GRAPH IS BUILT. With `weather.shared` off sharedTurn hands back the node it was
+ * given and the shader is the one it was. So every graph and material that calls it carries
+ * `weatherShared.value > 0` in its build key, and is built again behind the settings veil when that changes.
  */
 import { Vector4 } from 'three/webgpu'
 import { clamp, float, max, min, mix, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { weatherShared } from './params'
 import { type Arithmetic, type WeatherColumn, type WeatherDeck, type WeatherState, cloudBodyForGraph, column } from './weatherState'
 
 type N = any // TSL node
@@ -32,7 +35,7 @@ const NODES: Arithmetic<N> = {
 
 const shared4 = () => uniform(new Vector4()).setGroup(renderGroup) as N
 const deckA = shared4(), deckB = shared4(), view = shared4()
-/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over (z), from the room's clock; w is 1 with weather.shared on. */
+/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over (z), from the room's clock. w is not used. */
 export const weatherMotion = shared4()
 
 const SHARED: WeatherDeck<N> = {
@@ -61,13 +64,12 @@ export function wetnessNode(rain: N): N {
 }
 
 /**
- * How far cloud noise has turned over: the room clock's, times `scale`, with weather.shared on, and with it
- * off `today`, the product of page time the caller has always used, untouched (mixed in by exactly 0). A
- * plain expression, not a branch: a node read in several shader functions must declare nothing in one of
- * them. See the recipe at the top.
+ * How far cloud noise has turned over: the room clock's, times `scale`, in a graph built with weather.shared
+ * on. In one built with it off, `today` itself: the product of page time the caller has always used. Neither
+ * declares anything, so it may be read in several shader functions. See the recipe at the top.
  */
 export function sharedTurn(today: N, scale = 1): N {
-  return mix(today, weatherMotion.z.mul(scale), weatherMotion.w)
+  return weatherShared.value > 0 ? weatherMotion.z.mul(scale) : today
 }
 
 /** Hand the shaders this frame's deck and drift, and the deck as this player's own sliders have it. Null when the world is gone. */
@@ -77,5 +79,5 @@ export function showWeather(state: WeatherState | null, own?: Pick<WeatherDeck, 
   ;(deckA.value as Vector4).set(d.cover * sky, d.planetCover * sky, d.amount, d.usualKind)
   ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, 0)
   ;(view.value as Vector4).set(mine.amount, mine.spread, mine.base, mine.thickness)
-  ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, state.shared ? 1 : 0)
+  ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, 0)
 }

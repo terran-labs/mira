@@ -22,7 +22,7 @@ import {
 import {
   type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherSource, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, weatherAt, weatherColumn,
 } from '../../src/world/weather/weatherState'
-import { viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
+import { sharedTurn, viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
 import { createWorldWeather } from '../../src/world/weather/worldWeather'
 import { weatherOrographic, weatherShared, weatherWindTerrain } from '../../src/world/weather/params'
 
@@ -132,6 +132,13 @@ describe('one formula for a column of cloud', () => {
 })
 
 describe('cloud drift', () => {
+  it('leaves a shader built with weather.shared off exactly as it was', () => {
+    const today = { today: true }
+    expect(sharedTurn(today, 0.004)).toBe(today)
+    weatherShared.value = 1
+    expect(sharedTurn(today, 0.004)).not.toBe(today)
+  })
+
   const law: DriftLaw = { speed: 0.000008, storminess: 0.5, heading: 0.9, seed: 7, cells: 17 }
   /** The short way between two places on the wrapping lattice. */
   const apart = (a: number, b: number) => { const d = a - b; return d - Math.round(d / law.cells) * law.cells }
