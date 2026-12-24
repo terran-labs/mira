@@ -1,0 +1,137 @@
+import { describe, expect, it, vi } from 'vitest'
+import { synthYetiVoice } from '../../src/audio/YetiVoice'
+import { onYetiPhrase, type YetiPhrase } from '../../src/world/yetiSpeech'
+import {
+  createYetiSpeechCue, createYetiSpeechEmitter, YETI_MEANINGS, yetiGlyph, yetiSpeechAt, yetiWord,
+} from '../../src/world/yetiCamp/language'
+
+const seed = 526290
+const at = (seconds: number) => yetiSpeechAt(seed, seconds, createYetiSpeechCue())
+const mouth = { x: 2, y: 3, z: 4 }
+
+describe('speech by the hearth', () => {
+  it('keeps the visitor sign readable across accents and the words distinct', () => {
+    const accents = new Map<string, string>()
+    for (let tribe = seed; tribe < seed + 40; tribe++) {
+      const words = YETI_MEANINGS.map(m => yetiWord(m, tribe))
+      expect(new Set([...words, yetiWord('one', tribe)]).size).toBe(words.length + 1)
+      const visitor = yetiGlyph('visitor', tribe)
+      expect(visitor.slice(0, 2)).toEqual(yetiGlyph('visitor', seed).slice(0, 2))
+      const weft = JSON.stringify(visitor.at(-1))
+      if (accents.has(weft)) expect(accents.get(weft)).toBe(yetiWord('visitor', tribe))
+      accents.set(weft, yetiWord('visitor', tribe))
+    }
+    expect(new Set(accents.values()).size).toBeGreaterThan(1)
+  })
+
+  it('lets a late arrival see the same mouth, keeps murmurs closed and never talks over a reply', () => {
+    const emit = createYetiSpeechEmitter(), cue = createYetiSpeechCue()
+    const heard: YetiPhrase[] = []
+    const off = onYetiPhrase({ phrase: p => heard.push({ ...p }), cancel() {} })
+    let previousEnd = -Infinity
+    try {
+      for (let i = 0; i < 120 * 30; i++) {
+        const seconds = i / 30
+        yetiSpeechAt(seed, seconds, cue)
+        if (i % 47 === 0) expect(cue).toEqual(at(seconds))
+        if (cue.kind === 'murmur' || cue.speaker < 0 || cue.elapsed <= 0) expect(cue.voiceOpen).toBe(0)
+        const before = heard.length
+        emit(cue, mouth, 1)
+        emit(cue, mouth, 1)
+        if (heard.length === before) continue
+        expect(heard.length).toBe(before + 1)
+        const start = seconds - cue.elapsed
+        expect(start).toBeGreaterThan(previousEnd)
+        previousEnd = start + cue.duration
+        if (cue.kind === 'reply') {
+          const call = heard[before - 1]
+          expect(call.kind).toBe('call')
+          expect(call.meaning).toBe(cue.meaning)
+          expect(call.speaker).not.toBe(cue.speaker)
+        }
+      }
+      for (const kind of ['call', 'reply', 'murmur']) expect(heard.some(p => p.kind === kind)).toBe(true)
+      expect(new Set(heard.map(p => p.meaning))).toEqual(new Set(YETI_MEANINGS))
+    } finally { off() }
+  })
+
+  it('cancels an upcoming word on cull without replaying it on re-entry', () => {
+    const emit = createYetiSpeechEmitter(), cue = at(at(0).untilCall - .2)
+    const phrase = vi.fn(), cancel = vi.fn(), off = onYetiPhrase({ phrase, cancel })
+    try {
+      emit(cue, null, 1)
+      emit(cue, mouth, 0)
+      expect(phrase).not.toHaveBeenCalled()
+      emit(cue, mouth, .8)
+      expect(phrase).toHaveBeenCalledWith(expect.objectContaining({ ...mouth, level: .8 }))
+      emit(cue, null, 0)
+      emit(cue, null, 0)
+      emit(cue, mouth, .8)
+      expect(cancel).toHaveBeenCalledWith(cue.speaker)
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(phrase).toHaveBeenCalledTimes(1)
+    } finally { off() }
+  })
+})
+
+// Track both sources and every intermediate node, including when the clock
+// stops before the browser can deliver an ended event.
+function graph(over: Partial<YetiPhrase> = {}) {
+  const schedule: number[] = []
+  function record(value: number, time: number) {
+    if (!Number.isFinite(value + time)) throw new Error('Invalid voice automation')
+    schedule.push(value, time)
+  }
+  const param = () => ({ value: 0, setValueAtTime: record, linearRampToValueAtTime: record, cancelAndHoldAtTime() {} })
+  const make = () => ({
+    frequency: param(), gain: param(), Q: param(), onended: null as (() => void) | null,
+    connect(target: unknown) { return target }, disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(),
+  })
+  const nodes: ReturnType<typeof make>[] = []
+  function node() { const n = make(); nodes.push(n); return n }
+  const throat = node(), air = node()
+  const context = Object.assign(new EventTarget(), {
+    currentTime: 1, state: 'running', sampleRate: 8000, createGain: node, createBiquadFilter: node,
+    createOscillator: () => throat, createBufferSource: () => air,
+  })
+  const done = vi.fn(() => {
+    for (const n of nodes) expect(n.disconnect).toHaveBeenCalledTimes(1)
+  })
+  const stop = synthYetiVoice(context as unknown as BaseAudioContext, {} as AudioNode, { duration: 2 } as AudioBuffer,
+    { ...at(at(0).untilCall), ...mouth, level: 1, size: 1, ...over }, 1.2, done)
+  return { context, done, stop, throat, air, schedule }
+}
+
+it('articulates distinct words even at identical timing and pitch, with a separate closed-mouth response', () => {
+  const schedules = new Set<string>()
+  for (const meaning of [...YETI_MEANINGS, 'one']) {
+    const voice = graph({ meaning })
+    schedules.add(JSON.stringify(voice.schedule))
+    voice.stop()
+  }
+  const murmur = graph({ kind: 'murmur' })
+  expect(schedules.has(JSON.stringify(murmur.schedule))).toBe(false)
+  murmur.stop()
+  expect(schedules.size).toBe(YETI_MEANINGS.length + 1)
+})
+
+it.each(['end', 'fade', 'before start', 'suspend'])('releases the whole voice once on %s', reason => {
+  const { context, done, stop, throat, air } = graph()
+  const ended = throat.onended!
+  if (reason === 'suspend') {
+    context.state = 'suspended'
+    context.dispatchEvent(new Event('statechange'))
+  } else if (reason !== 'end') {
+    if (reason === 'fade') context.currentTime = 1.3
+    stop()
+    stop()
+    for (const source of [throat, air]) {
+      expect(source.stop.mock.calls.at(-1)?.[0]).toBeLessThanOrEqual(context.currentTime + .1)
+    }
+  }
+  if (reason === 'end' || reason === 'fade') ended()
+  expect(done).toHaveBeenCalledTimes(1)
+  ended()
+  stop()
+  expect(done).toHaveBeenCalledTimes(1)
+})
