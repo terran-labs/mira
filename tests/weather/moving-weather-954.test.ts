@@ -8,6 +8,7 @@
  *  - Turned off, the weather is the weather it was, to the byte.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
 import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
@@ -23,6 +24,13 @@ import { setWeatherClock } from '../../src/world/weather/wind'
 const SIZE = 4000, T0 = 1.79e9
 const hills = { size: SIZE, heightAt: (x: number, z: number) => 60 + 120 * Math.sin(x * 2 * Math.PI / SIZE * 2) * Math.cos(z * 2 * Math.PI / SIZE * 3), liquidAt: () => null, onRegenerate: () => () => {} }
 const same = (a: ArrayBufferView, b: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength))
+/** Change a setting as the game does. Writing its value tells nobody, and no build starts. */
+const set = (p: { def: { id: string } }, value: number) => params.set(p.def.id, value)
+/** Go on until it is done, and say how often it was not. What never starts or never ends fails here instead of hanging the run. */
+function until(done: () => boolean): number {
+  for (let i = 0; i < 20000; i++) if (done()) return i
+  throw new Error('still not done after 20,000 goes')
+}
 
 afterEach(() => { for (const p of [weatherSystemSpeed, weatherSynoptic, postCloudFogBridge]) p.value = p.def.default })
 
@@ -110,7 +118,9 @@ describe('the map in play while they travel', () => {
     const wm = createWeatherMap(hills), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
     bridge.update()
     const frame = (dt: number) => { room.now += dt; wm.move(room.now); wm.step(); bridge.update() }
-    return { wm, fog, frame, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) } }
+    return { wm, fog, frame, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) },
+      /** Play on until the build that was just asked for is in place. */
+      settle() { expect(wm.building).toBe(true); until(() => { frame(1 / 64); return !wm.building }) } }
   }
   type Entered = ReturnType<typeof enter>
   const expectSame = (a: Entered, b: Entered) => {
@@ -120,7 +130,7 @@ describe('the map in play while they travel', () => {
   }
 
   it('moves its bytes and nothing else, through a slow frame too, and a newcomer sees the same sky, mist and wet ground', () => {
-    room.now = T0; weatherSynoptic.value = 1; postCloudFogBridge.value = 1; weatherSystemSpeed.value = 4
+    room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
     const a = enter(), { version, layout, revision } = a.wm, before = a.wm.map.data.slice()
     a.play(10); a.frame(1); a.play(13)
     expect([a.wm.version, a.wm.layout]).toEqual([version, layout])
@@ -133,10 +143,10 @@ describe('the map in play while they travel', () => {
   })
 
   it('counts another moment as other weather, once, and comes out where the clock is', () => {
-    room.now = T0; weatherSynoptic.value = 1; weatherSystemSpeed.value = 4
+    room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
     const a = enter(), layout = a.wm.layout
     a.play(1); a.frame(601)
-    while (a.wm.building) a.frame(1 / 64)
+    a.settle()
     // The key ahead of the new moment may still be on its way: the map waits for it and catches up.
     a.play(8)
     expect(a.wm.layout).toBe(layout + 1)
@@ -148,19 +158,15 @@ describe('the map in play while they travel', () => {
   })
 
   it('takes up and gives back the fog\'s share as it goes, and is the still weather again when turned off', () => {
-    room.now = T0; weatherSynoptic.value = 1; postCloudFogBridge.value = 1
+    room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1)
     const a = enter(), still = a.wm.map.data.slice(), mist = a.fog.map.data.slice()
-    weatherSystemSpeed.value = 4
-    while (a.wm.building) a.frame(1 / 64)
-    a.play(3)
-    postCloudFogBridge.value = 0
-    a.frame(1 / 64)
-    while (a.wm.building) a.frame(1 / 64)
-    a.play(2)
+    set(weatherSystemSpeed, 4)
+    a.settle(); a.play(3)
+    set(postCloudFogBridge, 0)
+    a.frame(1 / 64); a.settle(); a.play(2)
     for (let i = 3; i < a.fog.map.data.length; i += 4) expect(a.fog.map.data[i]).toBe(0)
-    postCloudFogBridge.value = 1; weatherSystemSpeed.value = 0
-    while (a.wm.building) a.frame(1 / 64)
-    a.frame(1 / 64)
+    set(postCloudFogBridge, 1); set(weatherSystemSpeed, 0)
+    a.settle(); a.frame(1 / 64)
     expect(a.wm.moving).toBe(null)
     expect(same(a.wm.map.data, still)).toBe(true)
     expect(same(a.fog.map.data, mist)).toBe(true)
