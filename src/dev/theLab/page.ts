@@ -1,6 +1,7 @@
 import { params } from '../../../shared/params'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
+import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
 import type { Category, Model } from './types'
@@ -131,8 +132,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   signal.addEventListener('abort', () => { ++request; waitForLabRelease(signal, stage.dispose()) }, { once: true })
   for (const exhibit of exhibits.filter((e) => e.category === category))
     item.add(new Option(exhibit.label, exhibit.id))
-  const selected = query.get('item')
-  if (selected && exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
+  const asked = query.get('item') ?? '', selected = FORMER_ITEMS[asked] ?? asked
+  if (exhibits.some((e) => e.id === selected && e.category === category)) item.value = selected
   item.addEventListener('change', () => void show(), { signal })
   biome.addEventListener('change', () => {
     lineup.checked = false

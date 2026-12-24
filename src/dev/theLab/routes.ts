@@ -3,6 +3,8 @@ export type Section = (typeof sections)[number]
 
 /** What a page was called in links that people still have. */
 export const FORMER_NAMES: Readonly<Record<string, Lowercase<Section>>> = { creatures: 'npcs' }
+/** The same for what stood on a page: the Omega pilot study was a study of Rey. */
+export const FORMER_ITEMS: Readonly<Record<string, string>> = { 'omega-pilot': 'rey' }
 
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
   const requested = (query.get('section') ?? query.get('tab') ?? '').toLowerCase()

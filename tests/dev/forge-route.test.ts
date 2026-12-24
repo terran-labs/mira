@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { exhibits } from '../../src/dev/theLab/catalog'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
-import { sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+import { FORMER_ITEMS, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
 
@@ -13,6 +13,7 @@ it('opens every link to the former NPCs and Creatures pages on the one NPCs page
   for (const query of ['section=creatures', 'section=Creatures&item=yeti', 'tab=creatures', 'section=npcs&item=omega-pilot']) {
     expect(sectionFromQuery(new URLSearchParams(query)), query).toBe('NPCs')
   }
+  for (const item of ['rey', FORMER_ITEMS['omega-pilot']]) expect(exhibits.find(exhibit => exhibit.id === item)?.category, item).toBe('NPCs')
   // The links the owner has open.
   for (const item of ['goat-billy', 'deer-buck', 'yeti', 'spinner-dolphin', 'green-turtle']) {
     expect(route('forge=creatures&item=' + item)).toEqual({ section: 'npcs', item })
