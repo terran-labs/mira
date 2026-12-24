@@ -8,6 +8,12 @@
  *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--geomorph=0|1|2] [--tag=before]
  *     [--set=terrain.alpineSummit:170,...]   world settings, for the glaciated range (#1009)
  *     [--view=name,x,y,z,dirX,dirZ,pitch]    an extra panorama from a named pose; repeatable
+ *     [--curve=0.75]                         planet roundness for sight lines; 0 is a flat world
+ *
+ * Sight lines follow the round planet the game draws (src/world/curve.ts), not the flat tile: on a
+ * 2 km world drawn at roundness 0.75 the planet's radius is 770 m, so a 200 m summit 600 m off
+ * stands 8 degrees BELOW eye level. Measured flat, the same summit stands 17 degrees up, which is how
+ * a range that read well here was invisible from the pad in the game (#1009, 24 December 2026).
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
@@ -67,6 +73,30 @@ function height(x: number, z: number) {
   return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
 }
 
+// The radius the game draws this world at: the sphere with the tile's area, over the roundness.
+let roundness = 0.75
+try { roundness = Number((await import('../src/world/curve')).curveParam.value) } catch { /* the default stands */ }
+roundness = Number(flag('curve', String(roundness)))
+const PLANET_R = roundness > 0 ? size / (2 * Math.sqrt(Math.PI)) / roundness : Infinity
+console.log(`planet: roundness ${roundness}, drawn radius ${Number.isFinite(PLANET_R) ? PLANET_R.toFixed(0) + ' m' : 'flat'}`)
+/**
+ * Where a straight line of sight is over the flat world. The game bends what it draws round the
+ * camera's ground point (curve.ts): a point d along the ground at height y is drawn (R + y) sin(d / R)
+ * along and (R + y) cos(d / R) - R up. This is the inverse, for a ray from an eye at height eyeY
+ * that has gone `along` metres level and stands `up` metres above the sea in drawn space.
+ */
+function sightAt(along: number, up: number): { d: number; y: number } {
+  if (!Number.isFinite(PLANET_R)) return { d: along, y: up }
+  const rho = Math.hypot(along, up + PLANET_R)
+  return { d: Math.atan2(along, up + PLANET_R) * PLANET_R, y: rho - PLANET_R }
+}
+/** How high a point d along the ground at height y stands as seen from eyeY: rise over run, drawn. */
+function elevation(d: number, y: number, eyeY: number): number {
+  if (!Number.isFinite(PLANET_R)) return (y - eyeY) / d
+  const t = d / PLANET_R
+  return ((PLANET_R + y) * Math.cos(t) - PLANET_R - eyeY) / Math.max(1e-6, (PLANET_R + y) * Math.sin(t))
+}
+
 const SUN = (() => { const x = -0.55, y = 0.62, z = -0.56, l = Math.hypot(x, y, z); return [x / l, y / l, z / l] })()
 const SNOW = 0.64 * top
 
@@ -119,19 +149,24 @@ async function panorama(file: string, eye: { x: number; y: number; z: number }, 
       const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l
       let t = 1, hit = false, colour: [number, number, number] = [0, 0, 0]
       let prevT = 0
+      // The ray is straight in drawn space; over the flat world it curves up and away.
+      const ch = Math.hypot(dx, dz) || 1e-9, hx = dx / ch, hz = dz / ch
+      const under = (c: number): { x: number; z: number; below: boolean } => {
+        const p = sightAt(ch * c, eye.y + dy * c)
+        const x = eye.x + hx * p.d, z = eye.z + hz * p.d
+        return { x, z, below: p.y < Math.max(0, height(x, z)) }
+      }
       while (t < 3200) {
-        const x = eye.x + dx * t, y = eye.y + dy * t, z = eye.z + dz * t
-        const g = height(x, z)
-        if (y < g || y < 0) {
+        if (under(t).below) {
           // Refine between the last two samples.
           let a = prevT, b = t
           for (let k = 0; k < 8; k++) {
-            const c = (a + b) / 2, yy = eye.y + dy * c
-            if (yy < Math.max(0, height(eye.x + dx * c, eye.z + dz * c))) b = c; else a = c
+            const c = (a + b) / 2
+            if (under(c).below) b = c; else a = c
           }
-          const hx = eye.x + dx * b, hz = eye.z + dz * b
-          const gy = height(hx, hz)
-          colour = gy < 0.2 ? [60, 92, 112] : shade(hx, hz, gy, b)
+          const h = under(b)
+          const gy = height(h.x, h.z)
+          colour = gy < 0.2 ? [60, 92, 112] : shade(h.x, h.z, gy, b)
           hit = true
           break
         }
@@ -178,8 +213,8 @@ const pad = data.layout.spawns[0]
 // that only reads from the air is not one the player has.
 if (flags.includes('--pad')) {
   console.log(`pad: ${pad.x.toFixed(1)},${pad.z.toFixed(1)} ground ${height(pad.x, pad.z).toFixed(1)}`)
-  // Rock in sight from the pad, as a number. The pad stands in trees: about 15 m tall and 60 m off,
-  // they hide whatever stands under 14 degrees. So for each of 72 bearings, walk outward, keep the
+  // Rock in sight from the pad, as a number, along sight lines over the round planet. The pad stands
+  // in trees: about 15 m tall and 60 m off, they hide whatever stands under 14 degrees. So for each of 72 bearings, walk outward, keep the
   // skyline so far, and note the highest steep ground (over 35 degrees) that is on or near that
   // skyline and over the trees. The share of bearings with any is what a driver sees of the range.
   {
@@ -194,7 +229,7 @@ if (flags.includes('--pad')) {
       let sky = -Infinity, rock = -Infinity
       for (let r = 24; r <= 900; r += 6) {
         const x = pad.x + dx * r, z = pad.z + dz * r
-        const y = height(x, z), e = (y - eye) / r
+        const y = height(x, z), e = elevation(r, y, eye)
         const g = Math.hypot(height(x + 4, z) - height(x - 4, z), height(x, z + 4) - height(x, z - 4)) / 8
         if (g > steep && e >= sky - 0.01 && e > rock) rock = e
         if (e > sky) sky = e

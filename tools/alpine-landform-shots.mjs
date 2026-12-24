@@ -46,8 +46,9 @@ const POSES = {
   padE: { eye: [-460.5, 0, 31.4], dir: [1, 0], pitch: 0.1, fov: 70 },
   padS: { eye: [-460.5, 0, 31.4], dir: [0, 1], pitch: 0.1, fov: 70 },
   padW: { eye: [-460.5, 0, 31.4], dir: [-1, 0], pitch: 0.1, fov: 70 },
-  jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.3, fov: 70 },
-  air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.33, fov: 70 },
+  // Pitched as the two were drawn before the look target was brought near (about 35 degrees down).
+  jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.69, fov: 70 },
+  air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.69, fov: 70 },
 }
 setTimeout(() => { console.log('alpine-landform-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
@@ -116,7 +117,10 @@ const helpers = () => {
     const t = s.terrain
     // Keep the eye above this look's ground, which may stand higher than the ground the pose was taken on.
     const eye = new V(p.eye[0], Math.max(p.eye[1], t.heightAt(p.eye[0], p.eye[2]) + 2.5), p.eye[2])
-    const target = new V(eye.x + p.dir[0] * 600, eye.y + p.pitch * 600, eye.z + p.dir[1] * 600)
+    // The camera looks at where its target is DRAWN, and the game draws the world round (curve.ts):
+    // a target 600 m off sits 185 m under the eye on a 770 m planet, which pitched every pose about
+    // 17 degrees down and cut the sky a wall would stand in. A target 30 m off is where it is.
+    const target = new V(eye.x + p.dir[0] * 30, eye.y + p.pitch * 30, eye.z + p.dir[1] * 30)
     s.camera.setCinematicPose(eye, target, p.fov)
     s.game.input.external.brakes = true
     return { eye: [eye.x, eye.y, eye.z].map(v => +v.toFixed(1)), ground: +t.heightAt(p.eye[0], p.eye[2]).toFixed(1) }
