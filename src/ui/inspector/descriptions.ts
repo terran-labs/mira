@@ -158,6 +158,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.fingerCurl': 'How far Rey curls his fingers when his hands are free. His grip and wave stay the same.',
   'rey.turnLead': 'How far Rey looks into a turn before his shoulders follow.',
   'rey.weightShift': 'How far his hips shift over the boot carrying his weight.',
+  'rey.pivotAngle': 'How far Rey turns over his planted boots before the first step.',
+  'rey.pivotTime': 'How long a quiet turn takes per boot. Faster turns shorten each step to protect his knees.',
   'rey.runAt': 'Rey changes stride on the first footfall after crossing this speed. His travel speed stays the same.',
   'rey.tailResponse': 'Higher values bring his tail around sooner after a turn.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',

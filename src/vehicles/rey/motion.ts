@@ -212,8 +212,10 @@ export class ReyMotion {
     const steer = Math.max(-1, Math.min(1, Number.isFinite(p.steer) ? p.steer : 0))
     const glide = Math.max(0, Math.min(1, Number.isFinite(p.glideBlend) ? p.glideBlend : 0)) * (1 - blend)
     const run = this.gait.runBlend
-    const support = -Math.sin(phase + .32) * Math.sqrt(this.strideWeight) * (1 - blend) * (1 - .55 * run)
-    this.look(p, steer, dt, rig.detail !== 2 && reyEyeMotion.value && !p.towed && !glide)
+    const walkLoad = -Math.sin(phase + .32) * Math.sqrt(this.strideWeight) * (1 - .55 * run)
+    const support = (walkLoad + this.gait.pivotLoad * (1 - this.strideWeight)) * (1 - blend)
+    const glance = Math.abs(steer) > Math.abs(this.gait.pivotTurn) ? steer : -this.gait.pivotTurn
+    this.look(p, glance, dt, rig.detail !== 2 && reyEyeMotion.value && !p.towed && !glide)
     rig.boardAnchor.position.set(0, REY_BOARD_Y, 0)
     rig.boardAnchor.rotation.set(0, 0, p.physicalBank ? 0 : -carve)
 
@@ -229,7 +231,7 @@ export class ReyMotion {
     // The torso extends along +Y, so negative pitch brings the chest toward -Z.
     const walkLean = Math.min(0.18, Math.max(-0.14, forwardSpeed * 0.016))
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - (1 - blend) * (1 - glide) * walkLean,
-      stanceYaw - swing * .09, -carve * .23 + support * .052)
+      stanceYaw - swing * .09 + this.gait.pivotTurn * .095 * (1 - blend), -carve * .23 + support * .052)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
       // Forecast a short segment of the measured climb while the planted foot eases into swing.

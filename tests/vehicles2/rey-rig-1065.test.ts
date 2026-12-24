@@ -1,7 +1,7 @@
 import { expect, it, onTestFinished } from 'vitest'
 import * as T from 'three/webgpu'
 import { ReyRig, type ReyPoseInput } from '../../src/vehicles/rey/ReyRig'
-import { REY_REST_HEIGHT, reyRunAt } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyPivotAngle, reyRunAt } from '../../src/vehicles/rey/params'
 import { ReyFootGait, type ReyTerrainProbe } from '../../src/vehicles/rey/footGait'
 
 const slope: ReyTerrainProbe = (x, z, _, hit) => {
@@ -134,3 +134,49 @@ it('holds a world target as both neck joints follow, without dragging either sol
   const direction = attention.sub(rig.head.localToWorld(new T.Vector3(0, .255, -.14))).normalize()
   expect(look.dot(direction)).toBeGreaterThan(.98)
 })
+
+it('takes a nudge through the hips without lifting or rotating a boot', () => {
+  const rig = fixture()
+  rig.update({ ...pose, reset: true })
+  const ankles = [rig.leftLeg.ankle, rig.rightLeg.ankle]
+  const rest = ankles.map(ankle => ankle.getWorldQuaternion(new T.Quaternion()))
+  const hips = rig.pelvis.position.x
+  rig.object.rotation.y = T.MathUtils.degToRad(reyPivotAngle.value / 4)
+  rig.update(pose)
+  expect(rig.pelvis.position.x).not.toBe(hips)
+  expect(rig.footfalls).toBe(0)
+  ankles.forEach((ankle, i) => expect(ankle.getWorldQuaternion(new T.Quaternion()).angleTo(rest[i])).toBeLessThan(1e-5))
+})
+
+it.each([[-1, 30, 6], [1, 60, 1]] as const)(
+  'keeps support and records each landing once in a half turn (%i, %i Hz, %i s)', (sign, hz, seconds) => {
+    const rig = fixture()
+    const legs = [rig.leftLeg, rig.rightLeg]
+    const down = (leg: typeof rig.leftLeg) => leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039))
+    const heading = (bone: T.Bone) => new T.Vector3(0, 0, -1)
+      .applyQuaternion(bone.getWorldQuaternion(new T.Quaternion())).setY(0).normalize()
+    rig.update({ ...pose, reset: true })
+    const previous = legs.map(down)
+    const planted = [true, true]
+    let contacts = 0
+    for (let i = 1; i <= (seconds + 1) * hz; i++) {
+      // A replicated rider can have heading samples without any steering input.
+      rig.object.rotation.y = sign * Math.PI * Math.min(1, i / (seconds * hz))
+      rig.update({ ...pose, dt: 1 / hz })
+      const hips = heading(rig.pelvis)
+      for (const [j, leg] of legs.entries()) {
+        const p = down(leg)
+        const grounded = Math.abs(p.y - (.19 * p.x - .12 * p.z)) < 1e-5
+        if (grounded && planted[j]) expect(p.distanceTo(previous[j])).toBeLessThan(1e-5)
+        if (grounded && !planted[j]) contacts++
+        expect(heading(leg.ankle).dot(hips)).toBeGreaterThan(0)
+        planted[j] = grounded
+        previous[j].copy(p)
+      }
+      expect(planted.some(Boolean)).toBe(true)
+      expect(rig.footfalls).toBe(contacts)
+    }
+    expect(planted.every(Boolean)).toBe(true)
+    expect(contacts).toBeGreaterThan(0)
+  },
+)

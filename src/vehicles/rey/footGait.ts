@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyWalkSpeed, reyRunAt } from './params'
+import { REY_REST_HEIGHT, reyGaitLift, reyGaitStep, reyPivotAngle, reyPivotTime, reyWalkSpeed, reyRunAt } from './params'
 
 export interface ReyGroundContact {
   readonly point: Vector3
@@ -16,6 +16,7 @@ const TOE_OFF_BLEND_TRAVEL = 0.20
 const UPHILL_SWING_REACH = 2.15
 const MAX_UPHILL_HANDOFFS = 2
 const TAU = Math.PI * 2
+const yawBetween = (a: Vector3, b: Vector3) => Math.atan2(a.z * b.x - a.x * b.z, a.x * b.x + a.z * b.z)
 
 /** Ease off the plant, cruise through the swing, and brake into touchdown. */
 function walkingSwing(u: number, rise: number): number {
@@ -100,6 +101,13 @@ export class ReyFootGait {
   private recoveringUphill = false
   private uphillLift = 0
   private uphillEaseIn = 0.27
+  /** Signed load toward the planted hip and anticipation from the drawn heading. */
+  pivotLoad = 0
+  pivotTurn = 0
+  private pivotFoot?: ReyGaitFoot
+  private pivotProgress = 0
+  private readonly startFacing = new Vector3()
+  private readonly startNormal = new Vector3()
 
   get handingOffUphill(): boolean { return this.uphillSwing !== undefined }
 
@@ -109,6 +117,8 @@ export class ReyFootGait {
     this.moving = false
     this.running = false
     this.runBlend = this.pace = 0
+    this.pivotFoot = undefined
+    this.pivotTurn = this.pivotLoad = 0
     this.uphillSwing = undefined
     this.uphillCarry = 0
     this.recoveringUphill = false
@@ -219,6 +229,50 @@ export class ReyFootGait {
     const leftAhead = this.offset.subVectors(this.left.sole.point, this.right.sole.point).dot(this.direction) >= 0
     const keepLeft = this.left.planted && (!this.right.planted || leftAhead)
     return keepLeft ? this.left : this.right
+  }
+
+  /** Use actual heading on both local and interpolated riders. A held nudge
+   * builds twist against the soles even when every single frame is tiny. */
+  private pivot(dt: number, yaw: number, root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
+    const turn = dt > 0 ? Math.max(-1, Math.min(1, yaw / (dt * 2.4))) : 0
+    this.pivotTurn += (turn - this.pivotTurn) * (1 - Math.exp(-16 * dt))
+    if (!this.pivotFoot && this.left.planted && this.right.planted) {
+      const l = yawBetween(this.left.facing, this.forward)
+      const r = yawBetween(this.right.facing, this.forward)
+      // Open the inside leg first. The trailing leg then has the most twist.
+      const foot = Math.abs(l) === Math.abs(r) ? (l > 0 ? this.left : this.right)
+        : Math.abs(l) > Math.abs(r) ? this.left : this.right
+      if (Math.max(Math.abs(l), Math.abs(r)) > reyPivotAngle.value * Math.PI / 180
+        && this.sample(foot, root, rotation, 0, probe)) {
+        this.pivotFoot = foot
+        this.pivotProgress = 0
+        this.startFacing.copy(foot.facing)
+        this.startNormal.copy(foot.sole.normal)
+        foot.beginSwing()
+        foot.swung = true
+      }
+    }
+    const foot = this.pivotFoot
+    const load = foot ? -foot.side : .42 * this.pivotTurn
+    this.pivotLoad += (load - this.pivotLoad) * (1 - Math.exp(-22 * dt))
+    if (!foot) return
+
+    // A fast spin must exchange support before the planted knee twists too far.
+    const t = Math.min(1, this.pivotProgress + Math.max(dt / reyPivotTime.value, Math.abs(yaw) / .48))
+    this.pivotProgress = t
+    const hit = this.sample(foot, root, rotation, 0, probe)
+    const u = smooth(t)
+    foot.phase = t
+    foot.sole.point.lerpVectors(foot.takeoff, this.terrain.point, u)
+    foot.sole.normal.lerpVectors(this.startNormal, this.terrain.normal, u).normalize()
+    foot.facing.lerpVectors(this.startFacing, this.forward, u).normalize()
+    foot.sole.point.y += reyGaitLift.value * .58 * Math.sin(Math.PI * t)
+    if (t === 1 && hit) {
+      foot.resetTakeoff()
+      foot.planted = true
+      this.land(foot)
+      this.pivotFoot = undefined
+    }
   }
 
   private startFromIdle(root: Vector3, rotation: Quaternion, span: number): void {
@@ -400,6 +454,7 @@ export class ReyFootGait {
     this.rootStep.subVectors(root, this.previous)
     const translation = Math.hypot(this.rootStep.x, this.rootStep.z)
     const reseat = !this.ready || translation > 1.5 || Math.abs(this.rootStep.y) > 0.65
+    const yaw = reseat ? 0 : yawBetween(this.previousForward, this.forward)
     const pivot = this.forward.distanceTo(this.previousForward) * 0.22
     const travel = reseat ? 0 : translation + pivot
     this.previous.copy(root)
@@ -429,15 +484,21 @@ export class ReyFootGait {
     }
     this.runBlend += (Number(this.running) - this.runBlend) * (1 - Math.exp(-12 * dt))
 
-    if (speed < 0.22 && travel <= dt * 0.22) {
+    if (speed < 0.22 && (reseat || translation <= dt * 0.22)) {
       this.moving = false
       this.uphillSwing = undefined
       this.uphillCarry = 0
-      this.settle(this.left, root, rotation, dt, reseat, probe)
-      this.settle(this.right, root, rotation, dt, reseat, probe)
+      if (!this.pivotFoot) {
+        this.settle(this.left, root, rotation, dt, reseat, probe)
+        this.settle(this.right, root, rotation, dt, reseat, probe)
+      }
+      this.pivot(dt, yaw, root, rotation, probe)
       if (this.left.planted && this.right.planted) this.running = false
       return
     }
+    this.pivotFoot = undefined
+    this.pivotLoad *= Math.exp(-16 * dt)
+    this.pivotTurn *= Math.exp(-16 * dt)
     // Reach depends on actual travel even before the first touchdown. Using
     // walk cadence here can seed a second, unreachable plant behind a climb.
     const pace = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
