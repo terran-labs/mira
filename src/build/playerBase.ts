@@ -19,7 +19,7 @@ import {
 } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
-import type { DryPocket } from '../world/water/dryPocket'
+import { seabedDome, type DryPocket } from '../world/water/dryPocket'
 
 /**
  * Level decks that overlap become one floor with one outer rim (#542). Off gives each deck its
@@ -159,8 +159,7 @@ export const SEABED = {
   clearAbove: 2,
 } as const
 
-/** Off: the seabed dome is not offered and any already built is neither drawn nor kept dry. */
-export const seabedDome = defineParam<boolean>({ id: 'build.seabedDome', label: 'Seabed dome piece', group: 'World', scope: 'client', default: false })
+export { seabedDome } from '../world/water/dryPocket'
 
 function seabedDomePrimitives(): ArchPrimitive[] {
   const climb = buildStraightRampPoints({ x0: 0, y0: 0.1, z0: SEABED.toeZ, x1: 0, y1: SEABED.floor + 0.02, z1: SEABED.topZ, steps: 12 })

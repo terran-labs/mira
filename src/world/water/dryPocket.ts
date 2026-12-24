@@ -21,6 +21,15 @@
  * and does what it always did; a caller that passes no y is never affected at all.
  */
 
+import { defineParam } from '../../../shared/params'
+
+/**
+ * Off: the seabed dome is not offered, and any already built is neither drawn nor kept dry, and
+ * no moonpool water is compiled at entry. The same on beta and production. Declared here, beside
+ * the pockets, so the world's water can read it without importing build mode.
+ */
+export const seabedDome = defineParam<boolean>({ id: 'build.seabedDome', label: 'Seabed dome piece', group: 'World', scope: 'client', default: false })
+
 /** Values per pocket in the packed array. */
 const STRIDE = 7
 const CX = 0, CZ = 1, BASE_Y = 2, WATER_Y = 3, RADIUS = 4, WELL_R = 5, BED_Y = 6
@@ -46,6 +55,17 @@ export interface DryPocket {
 /** The live pocket list. `count` is read on the physics hot path; everything else is private. */
 export const DRY_POCKETS = { count: 0, size: 0 }
 const packed = new Float64Array(MAX_DRY_POCKETS * STRIDE)
+let current: readonly DryPocket[] = []
+const listeners = new Set<(pockets: readonly DryPocket[]) => void>()
+
+/** The pockets now in force, as last set. */
+export function dryPockets(): readonly DryPocket[] { return current }
+
+/** Called with the pockets each time they are replaced (the moonpools' water follows them). */
+export function onDryPockets(listener: (pockets: readonly DryPocket[]) => void): () => void {
+  listeners.add(listener)
+  return () => listeners.delete(listener)
+}
 
 /**
  * Replaces the pockets. `size` is the world's tile size, so a pocket near a seam is found from the
@@ -61,6 +81,10 @@ export function setDryPockets(list: readonly DryPocket[], size = 0): void {
   }
   DRY_POCKETS.count = n
   DRY_POCKETS.size = size
+  const was = current
+  current = list.slice(0, n)
+  // Nothing to tell when there were none and are none: a plain world's every rebuild stays quiet.
+  if (was.length || n) for (const listener of listeners) listener(current)
 }
 
 /**

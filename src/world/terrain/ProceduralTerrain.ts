@@ -2,7 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
-import { DRY_POCKETS, pocketSurface } from '../water/dryPocket'
+import { DRY_POCKETS, dryPockets, onDryPockets, pocketSurface, type DryPocket } from '../water/dryPocket'
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
 import { cachedCavity, sampleCavity } from './cavity'
@@ -214,6 +214,7 @@ export class ProceduralTerrain implements Terrain {
 
   private detail = 1
   private disposed = false
+  private offDryPockets?: () => void
   private waterLevelMapVersion = -1
   private waterLevelMapBuild = 0
   private readonly unsubscribeSeaLevel: () => void
@@ -606,6 +607,11 @@ export class ProceduralTerrain implements Terrain {
       true,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
+    // Water stands in each seabed dome's moonpool, at its air pocket's inner level, a little wider
+    // than the hole so its edge tucks under the floor (#542).
+    const moonpools = (pockets: readonly DryPocket[]) => this.volcanics.setMoonpools(pockets.map(p => ({ x: p.x, y: p.waterY, z: p.z, radius: p.wellR + 0.6 })))
+    this.offDryPockets = onDryPockets(moonpools)
+    if (dryPockets().length) moonpools(dryPockets())
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
@@ -2464,6 +2470,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.offDryPockets?.()
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()
     this.fauna?.dispose()
