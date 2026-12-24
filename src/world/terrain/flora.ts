@@ -1847,12 +1847,13 @@ function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, shoreMargin: wetland ? MIRE_SEDGE_FROM : undefined, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
-        // Wetland: the mud flats by the water lie open, with sedge only in drifts across them.
+        // Wetland: the mud by the water lies open and the sedge closes up as the bank climbs, in drifts.
         if (wetland && c.flow > 0.3) {
-          const flats = smooth(0.3, 0.85, c.flow), drift = 0.08 + 0.92 * smooth(0.5, 0.64, c.patch)
+          const flats = smooth(0.3, 0.85, c.flow)
+          const drift = smooth(MIRE_SEDGE_FROM, 2.2, c.y - seaLevel()) * (0.3 + 0.7 * smooth(0.42, 0.6, c.patch))
           if (unit(h, 14) > 1 - flats * (1 - drift)) return
         }
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1892,6 +1893,9 @@ function swampLayers(): LayerSpec[] {
     ...(wetland ? [mireReedBeds()] : []),
   ]
 }
+
+/** How far above the water the first tufts of sedge stand on the Mire's mud with the wetland look on (m). */
+const MIRE_SEDGE_FROM = 0.75
 
 /** How far below the water a Mire reed bed roots, and how far up the bank it thins out and ends (m). */
 export const MIRE_REED_BAND = { wade: 0.3, full: 0.35, top: 0.9 } as const
