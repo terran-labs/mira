@@ -569,6 +569,11 @@ export const WALL_TILE = 128
 export const WALL_LIP = 0.25
 export const WALL_DOWN = 0.6
 export const WALL_BACK = 0.5
+/** The lip's height above the sea wanders between these along the edge (WALL_LIP its middle), metres. */
+export const WALL_LIP_MIN = 0.12
+export const WALL_LIP_MAX = 0.32
+/** How far the face's normal tips up from level. */
+const WALL_FACE_TIP = 0.25
 /** How far from the camera a wall tile's centre may be and still be drawn, metres, by quality profile. */
 export const WALL_RANGE = { desktop: 400, mobile: 250 } as const
 
@@ -576,6 +581,8 @@ export interface WallTile {
   /** Tile centre on the tile, metres (positions are in tile metres too). */
   cx: number; cz: number
   positions: Float32Array
+  /** Smooth normals from the edge's gradient at each end point, so neighbours share them and the wall shades as one. */
+  normals: Float32Array
   indices: Uint32Array
   triangles: number
 }
@@ -587,7 +594,13 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
   const per = Math.round(B / WALL_STEP), side = per + 1
   const vals = new Float64Array(side * side)
   const tilesAcross = Math.max(1, Math.ceil(size / WALL_TILE))
-  const pos = new Map<number, number[]>()
+  const pos = new Map<number, number[]>(), nor = new Map<number, number[]>()
+  // The lip's height and the foot's depth wander along the edge, from the ragged noise at a second seed.
+  const seeds2 = plan.raggedSeeds.map(v => (v ^ 0x5bd1e9) & 0xffffff)
+  const wander = (x: number, z: number): number => {
+    const n = raggedNoise(x, z, size, plan.raggedCells, seeds2) / RAGGED_AMP
+    return n < -1 ? -1 : n > 1 ? 1 : n
+  }
   const reach = B * 0.7072 + RAGGED_AMP * plan.ragged + 1
   const cross: number[] = []
   const grad = (x: number, z: number): [number, number] => {
@@ -596,20 +609,28 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
     const l = Math.sqrt(gx * gx + gz * gz)
     return l > 1e-9 ? [gx / l, gz / l] : [1, 0]
   }
+  /** One end of a segment: its three vertices and their normals, from the end point alone so neighbours match. */
+  const end = (x: number, z: number, p: number[], n: number[]): void => {
+    // Toward the ice (where the edge distance grows).
+    const [gx, gz] = grad(x, z)
+    const w = wander(x, z)
+    const lip = Math.min(WALL_LIP_MAX, Math.max(WALL_LIP_MIN, WALL_LIP + 0.2 * w))
+    const foot = WALL_DOWN + 0.15 * w
+    p.push(x + gx * WALL_BACK, sea - 0.02, z + gz * WALL_BACK, x, sea + lip, z, x - gx * 0.15, sea - foot, z - gz * 0.15)
+    // Back row straight up; the lip blended toward up; the face outward over the water, tipped up a little.
+    const lx = -0.6 * gx, lz = -0.6 * gz, ll = Math.sqrt(lx * lx + 1 + lz * lz)
+    const fl = Math.sqrt(1 + WALL_FACE_TIP * WALL_FACE_TIP)
+    n.push(0, 1, 0, lx / ll, 1 / ll, lz / ll, -gx / fl, WALL_FACE_TIP / fl, -gz / fl)
+  }
   const segment = (x0: number, z0: number, x1: number, z1: number): void => {
     const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
     const ti = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mx + half) / WALL_TILE)))
     const tj = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mz + half) / WALL_TILE)))
     const key = tj * tilesAcross + ti
-    let list = pos.get(key)
-    if (!list) { list = []; pos.set(key, list) }
-    // Toward the ice (where the edge distance grows) at each end.
-    const [ax, az] = grad(x0, z0), [bx, bz] = grad(x1, z1)
-    list.push(
-      x0 + ax * WALL_BACK, sea - 0.02, z0 + az * WALL_BACK, x1 + bx * WALL_BACK, sea - 0.02, z1 + bz * WALL_BACK,
-      x0, sea + WALL_LIP, z0, x1, sea + WALL_LIP, z1,
-      x0 - ax * 0.15, sea - WALL_DOWN, z0 - az * 0.15, x1 - bx * 0.15, sea - WALL_DOWN, z1 - bz * 0.15,
-    )
+    let p = pos.get(key), n = nor.get(key)
+    if (!p || !n) { p = []; n = []; pos.set(key, p); nor.set(key, n) }
+    end(x0, z0, p, n)
+    end(x1, z1, p, n)
   }
   for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
     const k = bj * nb + bi
@@ -637,11 +658,11 @@ export function leadWallTiles(plan: LeadPlan): WallTile[] {
     const segs = list.length / 18
     const idx = new Uint32Array(segs * 12)
     for (let s = 0; s < segs; s++) {
-      // Per segment: A0 A1 (back, under the ice), B0 B1 (the lip), C0 C1 (the foot under the sea).
-      const v = s * 6
-      idx.set([v, v + 1, v + 3, v, v + 3, v + 2, v + 2, v + 3, v + 5, v + 2, v + 5, v + 4], s * 12)
+      // Per segment: end 0 then end 1, each A (back, under the ice), B (the lip), C (the foot under the sea).
+      const a0 = s * 6, b0 = a0 + 1, c0 = a0 + 2, a1 = a0 + 3, b1 = a0 + 4, c1 = a0 + 5
+      idx.set([a0, a1, b1, a0, b1, b0, b0, b1, c1, b0, c1, c0], s * 12)
     }
-    out.push({ cx: -half + (ti + 0.5) * WALL_TILE, cz: -half + (tj + 0.5) * WALL_TILE, positions: Float32Array.from(list), indices: idx, triangles: segs * 4 })
+    out.push({ cx: -half + (ti + 0.5) * WALL_TILE, cz: -half + (tj + 0.5) * WALL_TILE, positions: Float32Array.from(list), normals: Float32Array.from(nor.get(key)!), indices: idx, triangles: segs * 4 })
   }
   return out
 }

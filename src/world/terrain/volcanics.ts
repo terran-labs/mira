@@ -1558,8 +1558,8 @@ export class Volcanics implements System {
       for (const t of walls) {
         const g = new THREE.BufferGeometry()
         g.setAttribute('position', new THREE.BufferAttribute(t.positions, 3))
+        g.setAttribute('normal', new THREE.BufferAttribute(t.normals, 3))
         g.setIndex(new THREE.BufferAttribute(t.indices, 1))
-        g.computeVertexNormals()
         g.computeBoundingSphere()
         const mesh = new THREE.Mesh(g, this.leadWallMaterial)
         mesh.name = 'Sea lead wall'

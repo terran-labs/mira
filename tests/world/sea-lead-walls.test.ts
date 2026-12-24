@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { WALL_LIP, WALL_RANGE, leadEdgeAt, leadWallTiles, planLeads, wallTileImage, type LeadOptions } from '../../src/world/terrain/seaLeads'
+import { WALL_LIP_MAX, WALL_LIP_MIN, WALL_RANGE, leadEdgeAt, leadWallTiles, planLeads, wallTileImage, type LeadOptions } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -36,15 +36,24 @@ describe('lead walls', () => {
   it.each(SEEDS)('seed %i: the lip stands on the drawn edge, under budget from anywhere by a lead', seed => {
     const { data, sea, plan, tiles } = planFor(seed)
     expect(tiles.length).toBeGreaterThan(0)
-    // Every lip vertex (the second pair of each segment's six) is on the edge the ice is cut by.
-    let lips = 0
-    for (const t of tiles) for (let v = 0; v < t.positions.length; v += 18) for (const o of [6, 9]) {
-      const x = t.positions[v + o], y = t.positions[v + o + 1], z = t.positions[v + o + 2]
-      expect(y).toBeCloseTo(sea + WALL_LIP, 4)
+    // Every lip vertex (the middle of each end's three: A, B, C) is on the edge the ice is cut by, and
+    // two segments that meet at an end point carry the same lip height and normal there, so the wall
+    // shades and runs as one surface with no crease or step at the joints.
+    let lips = 0, joints = 0
+    const seen = new Map<string, number[]>()
+    for (const t of tiles) for (let v = 0; v < t.positions.length; v += 9) {
+      const x = t.positions[v + 3], y = t.positions[v + 4], z = t.positions[v + 5]
+      expect(y).toBeGreaterThanOrEqual(sea + WALL_LIP_MIN - 1e-4)
+      expect(y).toBeLessThanOrEqual(sea + WALL_LIP_MAX + 1e-4)
       expect(Math.abs(leadEdgeAt(plan, x, z)), `lip at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(0.4)
+      const mine = [y, ...t.normals.subarray(v, v + 9)]
+      const key = `${x},${z}`
+      const other = seen.get(key)
+      if (other) { expect(mine).toEqual(other); joints++ } else seen.set(key, mine)
       lips++
     }
     expect(lips).toBeGreaterThan(100)
+    expect(joints).toBeGreaterThan(lips / 4)
     // Drawn triangles from a camera at every capsule's ends and middle, and at every tile's centre.
     const img = { ox: 0, oz: 0 }
     const most = { desktop: 0, mobile: 0 }
