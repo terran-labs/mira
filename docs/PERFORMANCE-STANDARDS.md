@@ -471,7 +471,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Enforced by `tools/gl-error-probe.mjs`, one of the release
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. With `gfx.lobbyVehiclePreload` enabled
+  vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
+  dropping the post effects and bringing them back as automatic quality does on a slow machine, and
+  reports what was built without failing the release (`#915`, 23 December 2026). With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
@@ -539,7 +541,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   inputs a lit material reads (occlusion, contact shadow, and Ultra's indirect light) come through
   shared textures that stay bound to a blank when the effects are dropped. A lit shader never holds
   the pass that makes them, because three discards the shader when that pass goes
-  (`PostChain.ts`; held by `tests/core/post-chain.test.ts`).
+  (`PostChain.ts`; held by `tests/core/post-chain.test.ts`). Glass that carries the clouds in its
+  own shader does need two, so each is drawn under its own pass id and both are kept
+  (`CloudBackdrop.ts`, `#911`; held by `tests/fx/cloud-foreground.test.ts`).
 - **Cold-entry pipeline hygiene (13 December 2026, `#151`):** the playable fleet keeps zero
   opaque `DoubleSide` showroom materials (closed `FrontSide` shells on `GeckoDriver` cape and
   `NextJet` petals), unifies `tyre4`, pools additive
@@ -656,7 +660,9 @@ Enforced today, so a change need not re-prove it:
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
+  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
+  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
+  decoder, `f05390542`, #762),
   zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
   deliberate entry, and external reference meshes stay outside git in `/tmp/`.
