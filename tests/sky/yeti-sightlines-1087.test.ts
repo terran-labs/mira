@@ -98,7 +98,7 @@ it('points at the upper rotation pole in either hemisphere, independent of seaso
 
 it('waits for the rising centre to clear a ridge in the rotated east and ignores sunset', () => {
   const sky = { ...glacialSkyAt(epoch), scale: 0, azimuth: 90, curve: 0, declination: 0 }
-  const ridge = { ...plain, heightAt: (x: number, z: number) =>
+  const ridge = { ...plain, heightAt: (x: number, z: number): number =>
     Math.abs(x - eye.x) < 1 && Math.abs(z - eye.z + 20) < 2 ? 8 : 0 }
   const view = (hour: number, terrain = ridge) =>
     hearthSightlines(eye, terrain, { ...sky, hour, roomSeconds: epoch + hour * 60 })
