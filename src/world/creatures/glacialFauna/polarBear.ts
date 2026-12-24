@@ -400,7 +400,9 @@ function growLids(body: Sculpt, root: THREE.Group, { head, lids }: BearSkeleton,
       delta.subVectors(p, at).divideScalar(scale)
       const height = delta.dot(up)
       const width = delta.dot(axis)
-      const move = smooth(height, 0, .018) * (1 - smooth(width * width + height * height, .00037, .00079))
+      // Close the arch in proportion to its height. Easing the outer
+      // corners separately left a sliver of polished eye at each end.
+      const move = Math.max(0, height / .018) * (1 - smooth(width * width + height * height, .00058, .00078))
       shares.set(lids, amount * move)
       shares.set(head, amount * (1 - move))
     },
@@ -528,8 +530,8 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
       })
       glass.loft(rows, tint, { steps: 1, rings: pupil ? 6 : 9, near: pupil ? 'only' : false, fixedUp: [up.x, up.y, up.z] })
     }
-    eye(.025, .019, .014, -.002, b.cub ? 0x171312 : 0x30211a, false)
-    eye(.014, .013, .006, .007, 0x080708, true)
+    eye(.025, .019, .014, -.005, b.cub ? 0x171312 : 0x30211a, false)
+    eye(.014, .013, .006, .004, 0x080708, true)
   }
   glass.finish()
   // When the bear lowers its head the chin reaches the snow before
@@ -682,10 +684,11 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     })
     else flag.spread(0, 0)
     const blink = smooth(Math.cos(t * 1.24 + .18 * Math.sin(t * .7) + quirk), .992, .99992)
-    const close = near ? Math.max(blink, w.rest) * eyeSize(b) : 0
-    lids.position.set(.161 + .014 * close, .038 - .029 * close, 0)
-    lids.scale.z = 1 + .154 * close
-    gaze.position.z = -.004 * Math.tanh(3 * (follow('eyes', 0) - yaw))
+    const shut = near ? Math.max(blink, w.rest) : 0
+    const close = shut * eyeSize(b)
+    lids.position.set(.161 + .018 * close, .038 - .037 * close, 0)
+    lids.scale.z = 1 + .21 * close
+    gaze.position.z = (1 - shut) * -.004 * Math.tanh(3 * (follow('eyes', 0) - yaw))
     jaw.rotation.z = near ? -.025 * sniff * Math.max(0, Math.sin(t * 5)) - .07 * play : 0
     for (const [i, ear] of ears.entries()) {
       const flick = Math.max(0, Math.cos(t * 1.6 + 2.4 * i + quirk)) ** 42
@@ -721,14 +724,17 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
         // Step the heels out before folding. With heels tucked under its hips the
         // knees rose above the pelvis and the top of each thigh folded inward.
         const heels = cub ? .53 : .675
-        const forward = (fore ? reach : heels) * lying + heels * sit + (fore ? -.42 : -.65) * w.slide + .20 * study
-        const wide = (fore ? .035 : .16) * lying + .16 * sit + (fore ? .21 : .086) * w.slide
+        // Sweep the elbows back alongside the ribs while the wrists skim
+        // beside the breast. Pulling both back folds the arm up through the blade.
+        const forward = (fore ? reach : heels) * lying + heels * sit + (fore ? .26 : -.65) * w.slide + .20 * study
+        const wide = (fore ? .035 : .16) * lying + .16 * sit + (fore ? .27 : .086) * w.slide
         const x = hipX + forward / weight, z = footZ + side * wide / weight
         target.set(x, height(x, z) + .44 * study, z)
         normal.set(height(x - .05, z) - height(x + .05, z), .1, height(x, z - .05) - height(x, z + .05))
         padTurn(normal, ahead.set(1, 0, side * (.61 * sit + (fore ? .02 : .38) * lying)), groundTurn)
         if (study) groundTurn.multiply(lean.setFromAxisAngle(ahead.set(0, 0, 1), -.57 * study))
-        pole.z = side * (.14 * sit + (fore ? .54 : .14) * lying + .44 * w.slide)
+        pole.y = fore ? -.5 * w.slide : 0
+        pole.z = side * (.14 * sit + (fore ? .54 : .14) * lying + (fore ? -.32 : .44) * w.slide)
         if (probe) {
           toe.set(.225 * b.paw, .014, 0).applyQuaternion(groundTurn)
           target.lerp(point.set(reachX, height(reachX, reachZ) + .026, reachZ).sub(toe), probe)
