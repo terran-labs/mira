@@ -41,7 +41,7 @@ export function standRey(camera: THREE.Object3D): Model {
   object.add(shift)
   world.add(rig.object)
   rig.setColors(BODY, ACCENT)
-  let clock = 1_800_000_000, showing = 0, chosen = '', left = 0, fade = 0, night = false
+  let clock = 1_800_000_000, showing = 0, chosen = '', left = 0, night = false
 
   const step = (dt: number, reset = false) => {
     const { speed = () => 0, sees, waving } = POSES[showing], pace = speed()
@@ -64,7 +64,6 @@ export function standRey(camera: THREE.Object3D): Model {
     rig.object.position.set(0, REY_REST_HEIGHT, 0)
     step(0, true)
     for (let t = 0; t < LEAD; t += 1 / 30) step(1 / 30)
-    fade = 1
   }
   go(0)
 
@@ -85,7 +84,6 @@ export function standRey(camera: THREE.Object3D): Model {
   return {
     object, radius: .84 * radius, dry: true,
     get daylight() { return night ? 0 : .9 },
-    get fade() { return fade },
     choices: () => [
       { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...POSES.map(({ id, label }) => ({ value: id, label }))],
         set(value) { chosen = value; go(Math.max(0, POSES.findIndex(pose => pose.id === value))); lay() } },
@@ -96,7 +94,6 @@ export function standRey(camera: THREE.Object3D): Model {
     ],
     update(dt) {
       step(dt)
-      fade = Math.max(0, fade - dt / .6)
       if ((left -= dt) <= 0) go(chosen ? showing : (showing + 1) % POSES.length)
       lay()
     },
