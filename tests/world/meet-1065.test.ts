@@ -590,10 +590,11 @@ describe('in the worlds the table names', () => {
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
-      // As the game makes it: the planet applied to the registry. A setting its recipe leaves alone has the registry's
-      // default there and the generator's in `settingsForRecipe`, and on Alpine those are two worlds: this test once put
-      // the deer of 373048 at 27, -10 on a bank, where the game has them at 494, -677 by their lake (#1065, 24 December 2026).
-      applyPlanet(planet, seed)
+      // As the game makes it: the planet applied to the registry, as a new world. Built from the recipe alone, Alpine is
+      // the world of before its lakes: this test once put the deer of 373048 at 27, -10 on a bank, where the game has
+      // them at 494, -677 by their lake (#1065, 24 December 2026).
+      // Fresh, as a link opens it: a new Alpine world is stamped with its revision, which is what gives it its lakes (shared/alpineSierra.ts).
+      applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
       snapSeaLevel()
       const data = sharedTerrain(seed, currentTerrainSettings())
       const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
