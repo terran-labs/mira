@@ -15,8 +15,12 @@
  *  - what touches the ground nowhere stays at its height;
  *  - a seabed dome follows the sea's floor, not the water over it.
  * The clearances kept are the builder's and stay as they were, so ground that goes back takes the
- * base back with it. Whoever started the world keeps them, and their game does the moving
- * (BuildMode.followGround).
+ * base back with it. On water they are above the level at rest, which no wave changes. Whoever
+ * started the world keeps them, and their game does the moving (BuildMode.followGround).
+ *
+ * Nothing is moved, and clearances are taken afresh at the heights found, when the brushwork is not
+ * the one they were taken on. So where a friend shaped the ground while whoever started the world was
+ * away, and they come back in a version with other ground, the base stays as high as it was.
  */
 import { pathsKey, type PathTuning, type PlayerPaths } from '../world/terrain/playerPaths'
 import { sculptKey, type SculptStamp } from '../world/terrain/sculpt'
@@ -76,8 +80,11 @@ export function bedHeight(x: number, z: number, radius: number, surface: Surface
 
 const isSpan = (p: BuildPiece): boolean => pieceKind(p.k)?.form === 'span'
 const round = (v: number): number => Math.round(v * 100) / 100
-/** A piece by its place on the map: what a room or a reload hands back is another object, with another id. */
-const placeOf = (p: BuildPiece): string => `${p.k}|${round(p.x)}|${round(p.z)}${p.x2 === undefined ? '' : `|${round(p.x2)}|${round(p.z2!)}`}`
+/**
+ * A piece whatever its height: what a room or a reload hands back is another object, with another id.
+ * Its seed tells it from another of its kind over the same spot.
+ */
+export const placeOf = (p: BuildPiece): string => `${p.k}|${round(p.x)}|${round(p.z)}${p.x2 === undefined ? '' : `|${round(p.x2)}|${round(p.z2!)}`}${p.seed === undefined ? '' : `|s${p.seed}`}`
 
 /** Where the ground would have each end of a piece. */
 function seatsOf(p: BuildPiece, surface: Surface): Clearance {
@@ -88,32 +95,37 @@ function seatsOf(p: BuildPiece, surface: Surface): Clearance {
 
 /**
  * The clearances of these pieces: as `known` has them, and measured now for any it has not. Pieces
- * that touch the ground nowhere are not in it, and neither are those no longer standing.
+ * that touch the ground nowhere are not in it. Two that cannot be told apart, from a save older than
+ * seeds, are not in it either: they stay at their heights rather than take each other's.
  */
 export function takeSeats(pieces: readonly BuildPiece[], known: Seats | null, ground: string, surface: Surface): Seats {
-  const at = new Map<string, Clearance>()
+  const at = new Map<string, Clearance>(), heights = new Map<string, number>(), alike = new Set<string>()
   for (const p of pieces) {
     if (!p.g && !p.g2) continue
-    const place = placeOf(p)
+    const place = placeOf(p), y = heights.get(place)
+    if (y !== undefined) { if (y !== p.y) alike.add(place); continue }
+    heights.set(place, p.y)
     const [a, b] = known?.at.get(place) ?? seatsOf(p, surface).map((seat, end) => seat === null || seat === undefined ? null : round((end ? p.y2! : p.y) - seat))
     at.set(place, isSpan(p) ? [a, b ?? null] : [a])
   }
+  for (const place of alike) at.delete(place)
   return { ground, at }
 }
 
-/** The same without these pieces, which the builder has just set down: they are measured afresh. */
-export function withoutSeats(seats: Seats, pieces: readonly BuildPiece[]): Seats {
-  const at = new Map(seats.at)
-  for (const p of pieces) at.delete(placeOf(p))
-  return { ...seats, at }
+/** The pieces in their groups: each group is what stands together. */
+function groupsOf(pieces: readonly BuildPiece[]): Iterable<BuildPiece[]> {
+  const groups = new Map<number, BuildPiece[]>()
+  standingTogether(pieces).forEach((root, i) => { const g = groups.get(root); if (g) g.push(pieces[i]); else groups.set(root, [pieces[i]]) })
+  return groups.values()
 }
+
+/** A piece this much higher. */
+const raised = (p: BuildPiece, by: number): BuildPiece => ({ ...p, y: round(p.y + by), ...(p.y2 === undefined ? {} : { y2: round(p.y2 + by) }) })
 
 /** The pieces that have to move for the ground they stand on, each with the piece it becomes. Nothing else about them changes. */
 export function reseated(pieces: readonly BuildPiece[], seats: Seats, surface: Surface): Map<BuildPiece, BuildPiece> {
   const moved = new Map<BuildPiece, BuildPiece>()
-  const groups = new Map<number, BuildPiece[]>()
-  standingTogether(pieces).forEach((root, i) => { const g = groups.get(root); if (g) g.push(pieces[i]); else groups.set(root, [pieces[i]]) })
-  for (const group of groups.values()) {
+  for (const group of groupsOf(pieces)) {
     /** How far the ground under each end has risen, null for an end not on it. */
     const rises = new Map(group.map(p => {
       const was = seats.at.get(placeOf(p)), now = was ? seatsOf(p, surface) : []
@@ -132,7 +144,7 @@ export function reseated(pieces: readonly BuildPiece[], seats: Seats, surface: S
     if (!by.length) continue
     const lift = Math.max(...by)
     for (const p of group) {
-      if (!isSpan(p)) { if (lift) moved.set(p, { ...p, y: round(p.y + lift) }); continue }
+      if (!isSpan(p)) { if (lift) moved.set(p, raised(p, lift)); continue }
       const [a, b] = rises.get(p)!
       let y = round(p.y + (a ?? lift)), y2 = round(p.y2! + (b ?? lift))
       if (!spanAllowed(p.x, y, p.z, p.x2!, y2, p.z2!)) { y = round(p.y + lift); y2 = round(p.y2! + lift) }
@@ -143,17 +155,51 @@ export function reseated(pieces: readonly BuildPiece[], seats: Seats, surface: S
 }
 
 /**
- * A base brought from other ground (shareBase.ts), set on the ground it finds here: each part of it
- * that stands together goes up or down as one until every floor clears the ground, and ramps reach
- * down to it. What stands on nothing keeps the height it is given.
+ * The same for pieces taken away that undo can bring back. Each goes as far as what it stood with has
+ * gone (`moved`, of `standing`), and one that stood with nothing left goes by its own ground.
  */
-export function settled(pieces: readonly BuildPiece[], surface: Surface): BuildPiece[] {
-  // From far below, so that every part has to move: small steps are left alone by `reseated`.
-  const below = pieces.map(p => ({ ...p, y: p.y - 1000, ...(p.y2 === undefined ? {} : { y2: p.y2 - 1000 }) }))
-  const on = (g: 0 | 1 | undefined) => g ? 0 : null
-  const at = new Map<string, Clearance>(below.filter(p => p.g || p.g2).map(p => [placeOf(p), [on(p.g), on(p.g2)]]))
+export function reseatedToo(gone: readonly BuildPiece[], standing: readonly BuildPiece[], moved: ReadonlyMap<BuildPiece, BuildPiece>, seats: Seats | null, surface: Surface): Map<BuildPiece, BuildPiece> {
+  const too = new Map<BuildPiece, BuildPiece>(), still = new Set(standing), alone: BuildPiece[] = []
+  for (const group of groupsOf([...standing, ...gone])) {
+    const away = group.filter(p => !still.has(p)), left = group.filter(p => still.has(p))
+    if (!left.length) { alone.push(...away); continue }
+    const floors = left.filter(p => !isSpan(p))
+    const by = Math.max(...(floors.length ? floors : left).map(p => (moved.get(p) ?? p).y - p.y))
+    if (by) for (const p of away) too.set(p, raised(p, by))
+  }
+  if (seats) for (const [was, is] of reseated(alone, seats, surface)) too.set(was, is)
+  return too
+}
+
+/** How far over its ground each piece was lifted when it was set down, m: 0 for one that sits on it, or on other pieces. */
+export const clearances = (pieces: readonly BuildPiece[], surface: Surface): number[] =>
+  pieces.map(p => p.g && !isSpan(p) ? Math.max(0, round(p.y - seatsOf(p, surface)[0]!)) : 0)
+
+const DEEP = 1000
+/**
+ * A base brought from other ground (shareBase.ts), set on the ground it finds here. Each part of it
+ * that stands together goes up or down as one until every floor clears the ground, by as much as the
+ * lowest of them did where it was built (`clear`). Ramps reach down to the ground. What stands on
+ * nothing goes with what is nearest to it.
+ */
+export function settled(pieces: readonly BuildPiece[], clear: readonly number[], surface: Surface): BuildPiece[] {
+  // From far below, so that every part has to move: small steps are left alone by `reseated`. Known
+  // here by their numbers, so that two over one spot are two.
+  const below = pieces.map((p, i) => ({ ...raised(p, -DEEP), seed: i })), at = new Map<string, Clearance>()
+  for (const group of groupsOf(below)) {
+    const over = Math.min(...group.filter(p => p.g && !isSpan(p)).map(p => clear[p.seed!] ?? 0))
+    for (const p of group) if (p.g || p.g2) at.set(placeOf(p), [p.g ? isSpan(p) ? 0 : over : null, p.g2 ? 0 : null])
+  }
   const up = reseated(below, { ground: '', at }, surface)
-  return below.map((p, i) => up.get(p) ?? pieces[i])
+  const stood = below.filter(p => up.has(p))
+  return below.map((p, i) => {
+    let is = up.get(p)
+    if (!is && stood.length) {
+      const away = (o: BuildPiece) => Math.hypot(o.x - p.x, o.z - p.z), near = stood.reduce((a, b) => away(b) < away(a) ? b : a)
+      is = raised(p, up.get(near)!.y - near.y)
+    }
+    return is ? { ...pieces[i], y: is.y, ...(is.y2 === undefined ? {} : { y2: is.y2 }) } : pieces[i]
+  })
 }
 
 export function readSeats(key: string): Seats | null {

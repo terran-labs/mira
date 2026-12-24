@@ -30,14 +30,16 @@ export interface Blueprint {
   readonly pieces: readonly BuildPiece[]
   /** Furthest any piece reaches from the middle, m. */
   readonly radius: number
+  /** How far over its ground each piece was lifted, m (seating.ts clearances). */
+  readonly clear: readonly number[]
 }
 
 const round = (v: number, places = 1): number => { const f = 10 ** places; return Math.round(v * f) / f }
 
 /** The pieces of a save, moved so the middle of the base is the origin and its lowest footing is 0. */
-export function blueprintOf(save: BuildSave): Blueprint {
+export function blueprintOf(save: BuildSave, clear: readonly number[] = []): Blueprint {
   const pieces = save.pieces
-  if (!pieces.length) return { pieces: [], radius: 0 }
+  if (!pieces.length) return { pieces: [], radius: 0, clear: [] }
   let cx = 0, cz = 0
   for (const p of pieces) { const c = pieceCenter(p); cx += c.x; cz += c.z }
   cx /= pieces.length
@@ -48,7 +50,7 @@ export function blueprintOf(save: BuildSave): Blueprint {
     ...p, x: p.x - cx, y: p.y - floor, z: p.z - cz,
     ...(p.x2 !== undefined ? { x2: p.x2 - cx, y2: p.y2! - floor, z2: p.z2! - cz } : {}),
   }))
-  return { pieces: moved, radius: blueprintRadius(moved) }
+  return { pieces: moved, radius: blueprintRadius(moved), clear: moved.map((_, i) => clear[i] ?? 0) }
 }
 
 function blueprintRadius(pieces: readonly BuildPiece[]): number {
@@ -78,14 +80,15 @@ function fromBase64Url(code: string): string {
  * The code for a save: each piece as a short row [kind, x, y, z, turn, size, onGround, extras?],
  * positions to 10 cm, then base64 that is safe in a link. Empty when there is nothing to share.
  */
-export function encodeBase(save: BuildSave): string {
-  const { pieces } = blueprintOf(save)
+export function encodeBase(save: BuildSave, over: readonly number[] = []): string {
+  const { pieces, clear } = blueprintOf(save, over)
   if (!pieces.length) return ''
-  const rows = pieces.map(p => {
+  const rows = pieces.map((p, i) => {
     const extras = {
       ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
       ...(p.seed !== undefined ? { seed: p.seed } : {}),
       ...(p.c ? { c: p.c } : {}),
+      ...(round(clear[i]) ? { h: round(clear[i]) } : {}),
     }
     const row: unknown[] = [p.k, round(p.x), round(p.y), round(p.z), round(p.r, 3), round(p.s, 2), p.g]
     if (Object.keys(extras).length) row.push(extras)
@@ -112,8 +115,10 @@ export function decodeBase(code: string | null | undefined): Blueprint | null {
     (p.x2 === undefined || (Math.abs(p.x2) <= MAX_REACH && Math.abs(p.z2!) <= MAX_REACH && Math.abs(p.y2!) <= MAX_RISE))
   const pieces = save.pieces.filter(within)
   if (!pieces.length) return null
+  // The save has no room for how high a piece was lifted, so that is read here.
+  const clear = pieces.map(p => { const h = (raw[p.id - 1] as { h?: unknown }).h; return typeof h === 'number' && h > 0 && h <= MAX_RISE ? h : 0 })
   // Re-centre, so a code edited by hand still places around the cursor.
-  return blueprintOf({ v: 1, n: 1, pieces })
+  return blueprintOf({ v: 1, n: 1, pieces }, clear)
 }
 
 /**
@@ -144,7 +149,7 @@ export function arrivedBase(hash = ARRIVED): Blueprint | null {
 }
 
 /** The link for a save, on this page's own address with everything else in it dropped. */
-export function shareLink(save: BuildSave, origin: string, path = '/'): string {
-  const code = encodeBase(save)
+export function shareLink(save: BuildSave, clear: readonly number[], origin: string, path = '/'): string {
+  const code = encodeBase(save, clear)
   return code ? `${origin}${path}${SHARE_MARK}${code}` : ''
 }

@@ -70,7 +70,7 @@ import { type CaveRock, createCaveRock } from './caves/rockMaterial'
 import { weatherTime } from '../weather/wind'
 import { waterRiverLines } from '../water/falls'
 import { seaWaves, setWaterClock } from '../water/seaWaves'
-import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
+import { configureLiquidWaves, liquidWaveCrest, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
@@ -1689,6 +1689,14 @@ export class ProceduralTerrain implements Terrain {
       ? alpineIceWaveScale(alpineIceLine(this.data), rest)
       : this.seaCavernWaveScale(x, z)
     return rest + scale * liquidWaveOffset(body, x, z, rest - this.restGround)
+  }
+
+  /** The highest the waves now running bring liquidHeightAt at (x, z), so that what is built there stands clear of them. */
+  liquidCrestAt(x: number, z: number): number {
+    const body = this.liquidBodyAt(x, z)
+    if (!body || body.frozen) return -Infinity
+    const rest = this.restSurface, depth = rest - this.restGround
+    return rest + (body.kind === 'inland' ? 1 : this.seaCavernWaveScale(x, z)) * liquidWaveCrest(body, depth)
   }
 
   /** Vertical speed of the liquid surface at (x, z), m/s: the waves' rise and fall. */

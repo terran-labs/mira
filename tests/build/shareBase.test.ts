@@ -8,13 +8,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import { MAX_PIECES, PlacementCache, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
-import { settled, seatHeight } from '../../src/build/seating'
+import { clearances, settled, seatHeight } from '../../src/build/seating'
 import { arrivedBase, blueprintOf, decodeBase, encodeBase, placeBlueprint, shareLink } from '../../src/build/shareBase'
 
 const save: BuildSave = {
   v: 1, n: 6, pieces: [
     { id: 1, k: 'plaza', x: 500, y: 42, z: -300, r: 0.2618, s: 1.2, g: 1 },
-    { id: 2, k: 'terrace', x: 500, y: 51, z: -300, r: 0, s: 1, g: 0 },
+    { id: 2, k: 'terrace', x: 500, y: 42.25, z: -300, r: 0, s: 1, g: 0 },
     { id: 3, k: 'dome', x: 540, y: 44, z: -280, r: 1.0472, s: 0.8, g: 1, c: 'alpine' },
     { id: 4, k: 'span', x: 520, y: 42, z: -300, r: 0, s: 1, g: 1, x2: 560, y2: 51, z2: -300, g2: 0 },
     { id: 5, k: 'base-skydeck', x: 620, y: 40, z: -350, r: 0, s: 1, g: 1, seed: 77 },
@@ -36,7 +36,7 @@ describe('a built base as a link', () => {
     expect(Math.min(...back.pieces.filter(p => p.g === 1).map(p => p.y))).toBeCloseTo(0, 5)
     expect(back.radius).toBeGreaterThan(40)
     // After the #, which no server is sent.
-    const link = new URL(shareLink(save, 'https://example.test'))
+    const link = new URL(shareLink(save, [], 'https://example.test'))
     expect([link.search, link.pathname]).toEqual(['', '/'])
     expect(arrivedBase(link.hash)!.pieces).toEqual(back.pieces)
     expect(arrivedBase('#credits')).toBeNull()
@@ -64,12 +64,28 @@ describe('a built base as a link', () => {
 
   it('stands on a hillside with nothing buried and its terrace still on its plaza', () => {
     const hill = (x: number, z: number) => 60 + x * 0.12 + z * 0.05
-    const [plaza, terrace, dome, ramp] = settled(placeBlueprint(blueprintOf({ ...save, pieces: save.pieces.slice(0, 4) }), { x: 300, y: hill(300, 0), z: 0 }, 0.7, 1), hill)
+    const set = settled(placeBlueprint(blueprintOf({ ...save, pieces: save.pieces.slice(0, 4) }), { x: 300, y: hill(300, 0), z: 0 }, 0.7, 1), [], hill)
+    const [plaza, terrace, dome, ramp] = set
     for (const [p, radius] of [[plaza, 26 * 1.2], [dome, 16 * 0.8]] as const) expect(p.y).toBeGreaterThanOrEqual(seatHeight(p.x, p.z, radius, false, hill) - 0.02)
-    expect(terrace.y - plaza.y).toBeCloseTo(9, 1)
+    expect(terrace.y - plaza.y).toBeCloseTo(0.25, 1)
     expect(ramp.y).toBeGreaterThanOrEqual(hill(ramp.x, ramp.z) - 0.02)
     // Set down again on the same ground it is the same base: nothing creeps.
-    expect(settled([plaza, terrace, dome, ramp], hill).map(p => p.y)).toEqual([plaza, terrace, dome, ramp].map(p => p.y))
+    expect(settled(set, [], hill).map(p => p.y)).toEqual(set.map(p => p.y))
+  })
+
+  it('keeps gates as high as they were hung, over one spot or not, and sits flat on flat ground though built on a slope', () => {
+    const gate = (id: number, x: number, y: number): BuildPiece => ({ id, k: 'gate', x, y, z: 0, r: 0, s: 1, g: 1, seed: 7 })
+    const moon = () => 5
+    const brought = (pieces: BuildPiece[], from: (x: number, z: number) => number) => {
+      const print = decodeBase(encodeBase({ v: 1, n: 9, pieces }, clearances(pieces, from)))!
+      return settled(placeBlueprint(print, { x: 900, y: 5, z: 0 }, 0, 1), print.clear, moon).map(p => p.y)
+    }
+    expect(brought([gate(1, 0, 30), gate(2, 0, 55), gate(3, 200, 42)], () => 30)).toEqual([5, 30, 17])
+    // Three pads level with each other on a hill: the ones downhill stood high over their ground.
+    const slope = (x: number) => 30 + x * 0.1, top = seatHeight(54, 0, 14, false, slope)
+    const pads = [0, 27, 54].map((x, i): BuildPiece => ({ id: i + 1, k: 'pad', x, y: top, z: 0, r: 0, s: 1, g: 1 }))
+    expect(clearances(pads, slope)[0]).toBeGreaterThan(5)
+    expect(brought(pads, slope)).toEqual([5, 5, 5])
   })
 
   it('builds in the world like pieces placed by hand', () => {

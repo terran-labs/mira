@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import '../../src/world/terrain/settings'
-import { configureLiquidWaves, liquidWaves, liquidWavesAt, type LiquidBody } from '../../src/world/water/liquidWaves'
+import { configureLiquidWaves, liquidWaveCrest, liquidWaveOffset, liquidWaves, liquidWavesAt, type LiquidBody } from '../../src/world/water/liquidWaves'
 import { FAN_SECONDS, seaWaves, setWaterClock } from '../../src/world/water/seaWaves'
 import {
   VISUAL_DETAIL_MAX, cpuDetailHeight, cpuPatchAt, modTau, seaDetailSnapshot, sharedNoiseTime,
@@ -9,7 +9,7 @@ import {
 import { prevailingWindBaseHeading, setWeatherClock, storminess, windDirection, windSpeed, gustiness } from '../../src/world/weather'
 
 const RESET_IDS = [
-  'water.chop', 'water.gusts', 'water.detail', 'water.waveVisual',
+  'water.chop', 'water.gusts', 'water.surfBreaks', 'water.detail', 'water.waveVisual',
   'water.waveHeight', 'water.waveTurn', 'weather.storminess', 'weather.windSpeed',
   'weather.gustiness', 'weather.windDirection', 'world.atmosphere', 'world.seed',
 ]
@@ -255,5 +255,23 @@ describe('sea following the prevailing wind', () => {
     expect(Math.abs(detailA)).toBeLessThanOrEqual(VISUAL_DETAIL_MAX + 1e-12)
     expect(sharedNoiseTime(1800.25, 1800)).toBeCloseTo(1799.75, 10)
     expect(modTau(-0.5)).toBeCloseTo(Math.PI * 2 - 0.5, 10)
+  })
+
+  it('no wave comes over the crest a floor is built clear of, and some come near it', () => {
+    let t = 0
+    installClocks(() => t)
+    params.set('water.surfBreaks', 0)
+    configureLiquidWaves(2048)
+    seaWaves.configure(2048, 7)
+    for (const kind of ['sea', 'inland'] as const) for (const depth of [0.2, 2, 40]) {
+      const body: LiquidBody = { kind, liquid: 'water', frozen: false }
+      let highest = 0, crest = 0
+      for (t = 100; t < 130; t += 0.7) for (let x = -300; x < 300; x += 7) {
+        highest = Math.max(highest, liquidWaveOffset(body, x, x * 0.37, depth))
+        crest = liquidWaveCrest(body, depth)
+        expect(liquidWaveOffset(body, x, x * 0.37, depth)).toBeLessThanOrEqual(crest + 1e-9)
+      }
+      expect(highest, `${kind}, ${depth} m deep`).toBeGreaterThan(crest * 0.6)
+    }
   })
 })

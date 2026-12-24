@@ -8,6 +8,7 @@
  */
 import { wrapDelta } from '../../shared/wrap'
 import { mark } from './reshapeAsk'
+import { placeOf } from './seating'
 import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, pieceTops, skirtDepth, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
@@ -69,19 +70,40 @@ export function blockedByVehicle(
   return false
 }
 
+/** True when a vehicle is on one of this piece's decks, or just under it. */
+function byItsDeck(piece: BuildPiece, drivers: readonly Driver[], size: number): boolean {
+  return pieceTops(piece).some(t => drivers.some(v => {
+    const away = Math.hypot(wrapDelta(t.x, v.x, size), wrapDelta(t.z, v.z, size))
+    return away <= t.r + VEHICLE_MARGIN && away >= t.inner - VEHICLE_MARGIN && Math.abs(t.y - v.y) < VEHICLE_HEADROOM
+  }))
+}
+
+/** The pieces of `next` that the ground has moved (seating.ts), each with itself as it still stands at another height. */
+export function movedFrom(standing: readonly BuildPiece[], next: readonly BuildPiece[]): ReadonlyMap<BuildPiece, BuildPiece> {
+  const there = new Set(standing.map(mark)), wanted = new Set(next.map(mark))
+  const old = new Map(standing.filter(p => !wanted.has(mark(p))).map(p => [placeOf(p), p]))
+  return new Map(old.size ? next.flatMap(p => { const was = there.has(mark(p)) ? undefined : old.get(placeOf(p)); return was ? [[p, was] as const] : [] }) : [])
+}
+
 /**
  * The ids of the pieces to keep out of this player's world for now, because one of `drivers` stands
  * where one would appear. The builder's game refuses to build on a vehicle it can see, but it sees
  * where a moving guest was a moment ago, so the guest's own game has the last word for them.
- * `standing` is what is in the world already: none of that is ever taken away.
+ * `standing` is what is in the world already: none of that is ever taken away. A piece the ground
+ * has moved also waits for whoever is on it where it still stands, and stays there until they are clear.
  */
 export function piecesToHold(
   standing: readonly BuildPiece[], next: readonly BuildPiece[], drivers: readonly Driver[], size: number,
   groundAt: (x: number, z: number) => number,
 ): Set<number> {
   if (!drivers.length) return new Set()
-  const there = new Set(standing.map(mark))
-  return new Set(next.filter(p => !there.has(mark(p)) && blockedByVehicle(p, drivers, size, groundAt)).map(p => p.id))
+  const there = new Set(standing.map(mark)), from = movedFrom(standing, next)
+  return new Set(next.filter(p => {
+    if (there.has(mark(p))) return false
+    const was = from.get(p)
+    return blockedByVehicle(p, drivers, size, groundAt)
+      || (!!was && (blockedByVehicle(was, drivers, size, groundAt) || byItsDeck(was, drivers, size) || byItsDeck(p, drivers, size)))
+  }).map(p => p.id))
 }
 
 /**

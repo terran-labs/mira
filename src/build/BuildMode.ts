@@ -52,9 +52,9 @@ import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
-import { blockedByVehicle, clearArrival, piecesToHold } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
-import { bedHeight, brushwork, keepSeats, readSeats, reseated, seatHeight, settled, takeSeats, withoutSeats, type Seats } from './seating'
+import { bedHeight, brushwork, clearances, keepSeats, readSeats, reseated, reseatedToo, seatHeight, settled, takeSeats, type Seats } from './seating'
 import { arrivedBase, placeBlueprint, shareLink } from './shareBase'
 import './build-mode.css'
 import { setDryPockets } from '../world/water/dryPocket'
@@ -76,6 +76,8 @@ export interface BuildHost {
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
+  /** The highest its waves reach there. Absent: it has none. */
+  liquidCrestAt?(x: number, z: number): number
   /** The world's architectural look. */
   look(): number
   /** Names the world, so each world keeps its own save. */
@@ -501,10 +503,7 @@ export class BuildMode {
       }
     }
     if (half === 'r') this.paths.follow(this.now.r)
-    if (half === 'p' && this.now.p !== was) {
-      const before = new Set(was as readonly BuildItem[])
-      this.noteSeats(this.now.p.filter(p => !before.has(p)))
-    }
+    if (half === 'p' && this.now.p !== was) this.noteSeats()
     return this.now[half] !== was
   }
 
@@ -523,8 +522,7 @@ export class BuildMode {
       const was = new Set(itemsOf(half, this.now)), is = new Set(itemsOf(half, { ...this.now, [half]: now }))
       const came = [...is].filter(item => !was.has(item)), gone = new Set([...was].filter(item => !is.has(item)))
       for (const item of came) { const maker = this.host.room!.maker(item); if (maker) this.makers.set(item, maker.name) }
-      // A friend's, set down just now: not what a room hands over on arriving, whose clearances are known.
-      if (half === 'p' && this.keeps && this.arrivedFor === this.host.room!.epoch) this.fresh.push(...came as BuildPiece[])
+      if (half === 'p' && came.length) this.fresh = true
       this.now = { ...this.now, [half]: now }
       this.theirs.add(half)
       if (came.length || gone.size) this.rewrite(half, came, gone)
@@ -552,9 +550,31 @@ export class BuildMode {
       }
       return { ...build, [half]: made[half] }
     }
-    this.history = this.history.map(step)
-    this.undone = this.undone.map(step)
-    this.redoBefore = this.redoBefore.map(step)
+    this.eachStep(step)
+    // What this player took away stood with some of these: it comes back at the height they are at now.
+    if (now.size) {
+      const moved = new Map([...gone].filter(item => now.has(idOf(item))).map(item => [item as BuildPiece, now.get(idOf(item)) as BuildPiece]))
+      this.liftSteps(reseatedToo(this.taken(), [...moved.keys()], moved, null, this.underneath))
+    }
+  }
+
+  /** Change every step undo and redo can go to. */
+  private eachStep(change: (build: Build) => Build): void {
+    this.history = this.history.map(change)
+    this.undone = this.undone.map(change)
+    this.redoBefore = this.redoBefore.map(change)
+  }
+
+  /** The pieces that stand nowhere now, and that undo or redo can bring back. */
+  private taken(): BuildPiece[] {
+    const now = new Set(this.now.p)
+    return [...new Set([...this.history, ...this.undone, ...this.redoBefore].flatMap(build => build.p))].filter(p => !now.has(p))
+  }
+
+  /** In every step, these pieces become those. They are whose they were. */
+  private liftSteps(moved: ReadonlyMap<BuildPiece, BuildPiece>): void {
+    for (const [was, is] of moved) { const maker = this.makers.get(was); if (maker) this.makers.set(is, maker) }
+    if (moved.size) this.eachStep(build => build.p.some(p => moved.has(p)) ? { ...build, p: build.p.map(p => moved.get(p) ?? p) } : build)
   }
 
   /** The room would not take something made here. It is gone again from the build, and from what can be undone. */
@@ -628,7 +648,7 @@ export class BuildMode {
       this.theirs.clear()
       this.keeps = !live
       this.seats = null
-      this.fresh = []
+      this.fresh = false
       this.paths.close()
       this.now = !live || room!.isBuilder ? this.saved() : NOTHING
       this.paths.follow(this.now.r)
@@ -642,7 +662,6 @@ export class BuildMode {
       const ready = room!.ready(key)
       if (ready && builder && !this.keeps) { this.bringMissing(); this.keeps = true }
       if (ready || room!.heldWorld !== key) this.catchUp()
-      if (bringing) this.fresh = []
       if (ready && this.arrivedFor !== room!.epoch) {
         this.arrivedFor = room!.epoch
         first = true
@@ -667,8 +686,8 @@ export class BuildMode {
     this.theirs.clear()
   }
 
-  /** Pieces friends have set down since the clearances were last taken. */
-  private fresh: BuildPiece[] = []
+  /** Friends have set pieces down since the clearances were last taken. */
+  private fresh = false
 
   /** True when what stands is this player's own world, on the ground that was made for it: only then do clearances mean anything. */
   private get grounded(): boolean {
@@ -676,16 +695,15 @@ export class BuildMode {
   }
 
   /**
-   * Pieces set down by hand stand where the player put them, so their clearance is measured now, and
-   * once the ground has caught up with their brush if it has not.
+   * Pieces set down by hand stand where the player put them, so their clearance is measured now, or
+   * once the ground has caught up with their brush if it has not. What undo can bring back keeps its own.
    */
-  private noteSeats(placed: readonly BuildPiece[]): void {
+  private noteSeats(): void {
     if (!this.keeps) return
-    const was = this.seats ??= readSeats(this.key)
-    if (was && placed.length) this.seats = withoutSeats(was, placed)
+    this.seats ??= readSeats(this.key)
     if (!this.grounded) return
     const ground = brushwork(this.now.s, this.now.r)
-    this.seats = takeSeats(this.now.p, this.seats?.ground === ground ? this.seats : null, ground, this.underneath)
+    this.seats = takeSeats([...this.now.p, ...this.taken()], this.seats?.ground === ground ? this.seats : null, ground, this.underneath)
     keepSeats(this.key, this.seats)
   }
 
@@ -696,23 +714,18 @@ export class BuildMode {
    * game of whoever started the world does this for everybody. True when anything moved.
    */
   private followGround(ground: boolean): boolean {
-    const placed = this.fresh
-    if ((!ground && !placed.length && this.seats) || !this.grounded) return false
-    this.fresh = []
+    if ((!ground && !this.fresh && this.seats) || !this.grounded) return false
+    this.fresh = false
     const seats = this.seats ??= readSeats(this.key)
     const moved = ground && seats?.ground === brushwork(this.now.s, this.now.r) ? reseated(this.now.p, seats, this.underneath) : null
+    if (moved) this.liftSteps(new Map([...moved, ...reseatedToo(this.taken(), this.now.p, moved, seats, this.underneath)]))
     if (moved?.size) {
-      for (const [was, is] of moved) { const maker = this.makers.get(was); if (maker) this.makers.set(is, maker) }
       if (this.live) this.host.room!.lift(this.key, moved)
-      const lift = (build: Build): Build => ({ ...build, p: build.p.map(p => moved.get(p) ?? p) })
-      this.history = this.history.map(lift)
-      this.undone = this.undone.map(lift)
-      this.redoBefore = this.redoBefore.map(lift)
-      this.now = this.live ? { ...this.now, p: this.inRoom('p') } : lift(this.now)
+      this.now = { ...this.now, p: this.live ? this.inRoom('p') : this.now.p.map(p => moved.get(p) ?? p) }
       this.reseatedCount = moved.size
       this.keep(['p'])
     }
-    this.noteSeats(placed)
+    this.noteSeats()
     return !!moved?.size
   }
 
@@ -792,9 +805,14 @@ export class BuildMode {
     this.undone = []
   }
 
-  /** The pieces as they stand in the world: without those waiting for a vehicle to drive clear. */
+  /**
+   * The pieces as they stand in the world: without those waiting for a vehicle to drive clear, and
+   * with one the ground has moved still where it was, under whoever is on it.
+   */
   private standing(): readonly BuildPiece[] {
-    return this.held.size ? this.now.p.filter(p => !this.held.has(p.id)) : this.now.p
+    if (!this.held.size) return this.now.p
+    const from = movedFrom(this.placed ?? [], this.now.p)
+    return this.now.p.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
   }
 
   private refuse(text: string): void {
@@ -930,8 +948,11 @@ export class BuildMode {
   // -------------------------------------------------------------------------------------------
   // Where the cursor points
 
+  /** The top of the ground, or of the water over it at rest: a wave passing under a base moves nothing. */
   private surface(x: number, z: number): number {
-    const liquid = this.host.liquidHeightAt(x, z)
+    const { liquidKindAt: kindAt, liquidLevelAt: levelAt } = this.host
+    // Sea ice is ground, and has a level still.
+    const liquid = !levelAt ? this.host.liquidHeightAt(x, z) : kindAt?.(x, z) === null ? -Infinity : levelAt(x, z)
     return Math.max(this.host.heightAt(x, z), Number.isFinite(liquid) ? liquid + 0.3 : -Infinity)
   }
 
@@ -977,8 +998,12 @@ export class BuildMode {
   /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */
   private get size(): number { return this.host.worldSize?.() ?? 0 }
 
+  /** What a floor is set down on: as `underneath`, and over water clear of its waves. */
+  private readonly clear = (x: number, z: number, bed?: boolean): number =>
+    bed ? this.underneath(x, z, bed) : Math.max(this.surface(x, z), (this.host.liquidCrestAt?.(x, z) ?? -Infinity) + 0.3)
+
   /** Height that seats a footprint on the ground (seating.ts). */
-  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, (px, pz) => this.surface(px, pz)) }
+  private seat(x: number, z: number, radius: number, whole: boolean): number { return seatHeight(x, z, radius, whole, this.clear) }
 
   /**
    * Where a seabed dome stands at (x, z): on the highest sea floor under its footprint, so no leg
@@ -1100,10 +1125,10 @@ export class BuildMode {
    * of a room without builds leaves all wait like this, and come in once the vehicle has driven
    * clear. In a room everybody's own game keeps pieces off them, so nobody waits for another player.
    */
-  private waiting(): ReadonlySet<number> {
+  private waiting(bots = this.host.bots?.() ?? []): ReadonlySet<number> {
     if (!this.shown || !this.placed) return new Set()
     const own = this.host.vehicle?.()
-    return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...(this.host.bots?.() ?? [])], this.size, (x, z) => this.host.heightAt(x, z))
+    return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
@@ -1112,8 +1137,7 @@ export class BuildMode {
     const now = this.waiting()
     if ([...this.held].some(id => !now.has(id))) this.apply()
     if (!this.held.size || !this.opened) return
-    const own = this.host.vehicle?.()
-    if (own && this.now.p.some(p => this.held.has(p.id) && blockedByVehicle(p, [own], this.size, (x, z) => this.host.heightAt(x, z)))) {
+    if (this.waiting([]).size) {
       this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
     } else if (this.held !== this.toldHeld) this.refuse('A bot is where some pieces go. They appear once it has driven off.')
     this.toldHeld = this.held
@@ -1346,7 +1370,7 @@ export class BuildMode {
   private placeLinked(hit: Hit | null): void {
     if (!hit) return
     const { x, z } = { x: this.snap(hit.x), z: this.snap(hit.z) }
-    const all = settled(placeBlueprint(this.linked!, { x, y: hit.y, z }, this.yaw, this.nextId), this.underneath).map(p => {
+    const all = settled(placeBlueprint(this.linked!, { x, y: hit.y, z }, this.yaw, this.nextId), this.linked!.clear, this.clear).map(p => {
       // Both ends of a ramp go round the world together.
       const dx = wrapCoord(p.x, this.size) - p.x, dz = wrapCoord(p.z, this.size) - p.z
       return { ...p, x: p.x + dx, z: p.z + dz, ...(p.x2 === undefined ? {} : { x2: p.x2 + dx, z2: p.z2! + dz }) }
@@ -1366,7 +1390,7 @@ export class BuildMode {
 
   /** Put a link to everything built here on the clipboard. */
   private async copyLink(): Promise<void> {
-    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, location.origin, location.pathname)
+    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.clear), location.origin, location.pathname)
     try {
       await navigator.clipboard.writeText(link)
       this.refuse('Link copied. Whoever opens it finds this base in their Build card, ready to set down.')

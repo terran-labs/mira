@@ -4,12 +4,13 @@
  * their base in the next version of the game:
  *  - a floor buried in a hill that grew, or left standing in the air over one that went;
  *  - a tower that came off its deck, or a bridge that no longer meets it;
- *  - a base that creeps upward each time a slider is moved up and back.
+ *  - a base that creeps upward each time a slider is moved up and back;
+ *  - the lower of two gates up in the air over one spot jumping into the upper one.
  */
 import { describe, expect, it } from 'vitest'
 import { liftedPiece, type WirePiece } from '../../shared/buildState'
 import { BUILD_RAMP_TAN, STOREY, type BuildPiece } from '../../src/build/playerBase'
-import { MOVED, brushwork, reseated, seatHeight, takeSeats } from '../../src/build/seating'
+import { MOVED, brushwork, reseated, reseatedToo, seatHeight, takeSeats } from '../../src/build/seating'
 
 type Ground = (x: number, z: number) => number
 let id = 0
@@ -82,6 +83,35 @@ describe('a base on ground that has moved', () => {
     for (let i = 0; i < 6; i++) { const moved = reseated(now, seats, i % 2 ? flat : hill); now = now.map(p => moved.get(p) ?? p) }
     expect(heights(now)).toEqual(heights(base))
   })
+})
+
+describe('two of a kind over one spot', () => {
+  const pair = (more: Partial<BuildPiece>[]) => [piece('gate', 0, 30, more[0]), piece('gate', 0, 55, more[1])]
+
+  it('each keep their own height over the ground', () => {
+    const gates = pair([{ seed: 1 }, { seed: 2 }])
+    for (const order of [gates, [...gates].reverse()]) {
+      expect(after(order, flat, flat)).toEqual(order)
+      expect(heights(after(order, flat, () => 42))).toEqual(order.map(p => p.y + 12))
+    }
+  })
+
+  it('stay where they are when a save from before seeds cannot tell them apart', () => {
+    const gates = pair([{}, {}])
+    expect(heights(after(gates, flat, flat))).toEqual([30, 55])
+    expect(heights(after(gates, flat, () => 42))).toEqual([30, 55])
+    // With one of them gone the other is nobody else's, and goes with the ground again.
+    const left = [gates[1]], seats = takeSeats(left, takeSeats(gates, null, '', flat), '', flat)
+    expect(reseated(left, seats, () => 42).get(gates[1])?.y).toBe(67)
+  })
+})
+
+it('what was taken away goes with what it stood on, and by its own ground where that is gone too', () => {
+  const [pad, terrace, spire] = village(), lone = piece('pad', 300, 33)
+  const seats = takeSeats([pad, terrace, spire, lone], null, '', flat), hill: Ground = x => x > 200 ? 25 : 41
+  const standing = [pad, terrace], moved = reseated(standing, seats, hill)
+  const too = reseatedToo([spire, lone], standing, moved, seats, hill)
+  expect([too.get(spire)?.y, too.get(lone)?.y]).toEqual([spire.y + 11, 28])
 })
 
 it('a seabed dome goes with the sea\'s floor, which rises under water that has not', () => {
