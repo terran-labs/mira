@@ -159,7 +159,7 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
 export function ventWorm(lod: VentDetail): T.BufferGeometry {
   const m = new Surface('worm')
   // Flared mineral foot, small accretion ridges, rolled lip and dark inner wall.
-  const stalk = [[0, .101], [.062, .069], [.17, .059], [.33, .056], [.47, .063],
+  const stalk = [[0, .081], [.062, .066], [.17, .059], [.33, .056], [.47, .063],
     [.5, .059], [.65, .068], [.723, .073], [.743, .086], [.754, .078], [.733, .06]]
   const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 9, 10] : [0, 2, 5, 9]).map(i => stalk[i])
   m.sweep([10, 7, 6][lod], rings.length - 1, (_, c, s, i) => {

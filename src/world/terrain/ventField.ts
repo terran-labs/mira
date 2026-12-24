@@ -5,6 +5,14 @@ import { lanternMinnow, ventShrimp, ventWorm, type VentDetail } from './ventShap
 
 export const FIELD_CAPACITY = 12
 
+/** Three's BufferNode supports dynamic element lookup, omitted by the current declarations. */
+export function ventRow(data: T.TypedArray, index: T.Node<'uint'>): T.Node<'vec4'> {
+  const table = buffer(data, 'vec4', data.length / 4) as unknown as {
+    element(i: T.Node<'uint'>): T.Node<'vec4'>
+  }
+  return table.element(index)
+}
+
 /** A field instance draws one ordinal (e.g. the second shrimp and second fish) from
  * every visible vent. Repeat the small meshes across vent slots, never across animals.
  * Index order is M...M N F...F M...M. A contiguous slice covers every possible mix:
@@ -49,7 +57,7 @@ export function ventField(worms: boolean) {
 
   const slots = new Float32Array((2 * cap + 1) * 4)
   const part = attribute(name, 'vec4')
-  const row = buffer(slots, 'vec4' as const, slots.length / 4).element(uint(part.w))
+  const row = ventRow(slots, uint(part.w))
   const offset = worms ? float(instanceIndex) : float(instanceIndex).mul(2).add(part.x)
   // A shallow shore can exclude an individual worm. Never read the next vent in its place.
   const index = uint(row.x.add(offset.min(row.y.sub(1).max(0))))

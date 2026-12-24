@@ -32,7 +32,6 @@ import {
   renderGroup,
   sin,
   smoothstep,
-  buffer,
   uniform,
   uniformArray,
   vec3,
@@ -48,7 +47,7 @@ import { curveOntoSpring } from './mushroomBendNode'
 import { waterTime } from '../water/seaWaves'
 import { nightVisNode } from './bioGlow'
 import { ventWorm } from './ventShapes'
-import { chooseVentDetail, FIELD_CAPACITY, ventField, ventVisitors, type FieldSite } from './ventField'
+import { chooseVentDetail, FIELD_CAPACITY, ventField, ventRow, ventVisitors, type FieldSite } from './ventField'
 import type { TerrainMaterial } from './material'
 import { BED_ROUGHNESS, bedShareNode, blendU } from './vegBlend'
 import { hash2 } from './noise'
@@ -622,8 +621,8 @@ export class VentFauna {
     })
     this.wormMat.name = 'vent-tubeworms'
     this.wormMat.userData.leanFog = 'underwater'
-    const wOrig = buffer(this.wormOrigin.array, 'vec4' as const, MAX_WORMS).element(this.worms.index) // x, y, z, height
-    const wPose = buffer(this.wormPose.array, 'vec4' as const, MAX_WORMS).element(this.worms.index) // yaw, leanX, leanZ, phase
+    const wOrig = ventRow(this.wormOrigin.array, this.worms.index) // x, y, z, height
+    const wPose = ventRow(this.wormPose.array, this.worms.index) // yaw, leanX, leanZ, phase
     const wPart = this.worms.part
     const wCy = cos(wPose.x).toVar()
     const wSy = sin(wPose.x).toVar()
@@ -716,9 +715,9 @@ export class VentFauna {
     this.creatureMat.name = 'vent-creatures'
     this.creatureMat.userData.leanFog = 'underwater'
     const { index, part, valid } = this.swimmers
-    const center = buffer(this.critCenter.array, 'vec4' as const, MAX_CREATURES).element(index)
-    const orbit = buffer(this.critOrbit.array, 'vec4' as const, MAX_CREATURES).element(index)
-    const traits = buffer(this.critTint.array, 'vec4' as const, MAX_CREATURES).element(index)
+    const center = ventRow(this.critCenter.array, index)
+    const orbit = ventRow(this.critOrbit.array, index)
+    const traits = ventRow(this.critTint.array, index)
     const fish = part.x
     const phase = traits.y
     const local = attribute('position', 'vec3')
@@ -740,7 +739,7 @@ export class VentFauna {
     const along = tangent.mul(orbit.y.sign())
     const lookAt = cameraPosition.sub(origin)
     const range = lookAt.length()
-    const visitor = buffer(this.visitors, 'vec4' as const, FIELD_CAPACITY).element(this.swimmers.vent)
+    const visitor = ventRow(this.visitors, this.swimmers.vent)
     const target = visitor.xyz.sub(origin)
     const reach = target.length()
     const interest = smoothstep(.83, .97, sin(cycle.mul(18).add(phase)))
