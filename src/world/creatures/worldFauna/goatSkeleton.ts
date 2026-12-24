@@ -36,13 +36,11 @@ export function goatSkeleton(root: THREE.Group, legs: readonly LegSpec[], hipHei
     const lower = joint(root, side + (spec.fore ? 'forearm' : 'gaskin'))
     const cannon = joint(root, side + 'cannon')
     const foot = joint(root, side + 'hoof')
-    const pivot = joint(root, side + 'socket', spec.hipX, spec.hipY, spec.hipZ)
-    const limb = { blade, pivot, upper, lower, cannon, foot }
+    const limb = { blade, upper, lower, cannon, foot }
     standLeg(limb, spec)
     // Preserve the solver's square stance while building the parent chain.
     const girdle = blade ?? pelvis
-    girdle.attach(pivot)
-    pivot.attach(upper)
+    girdle.attach(upper)
     upper.attach(lower)
     lower.attach(cannon)
     cannon.attach(foot)

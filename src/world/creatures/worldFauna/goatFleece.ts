@@ -39,7 +39,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
         uv.setXY(i, uv.getX(i) * .4, uv.getY(i) + .04 * curl + .013 * tuft)
       }
       // Leave the distant contour alone. Light ridges and warmer roots read through the mipmaps.
-      const ripple = length * relief * (level === 0 ? .092 : level === 1 ? .052 : 0)
+      const ripple = length * relief * (level === 0 ? .092 : level === 1 ? .052 : 0) * (trunk ? 1 - smooth(x, .49, .6) : 1)
       position.setXYZ(i, x + n.x * ripple, y + n.y * ripple, z + n.z * ripple)
       const tint = 1 + (level === 0 ? .19 : .098) * relief
       color.setXYZ(i, color.getX(i) * tint, color.getY(i) * tint, color.getZ(i) * tint)
@@ -56,7 +56,9 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       b.fromBufferAttribute(position, index.getX(k + 1))
       c.fromBufferAttribute(position, index.getX(k + 2))
       const edge = Math.abs(normal.getY(index.getX(k)))
-      if (!chin || a.y < -.168) area += b.sub(a).cross(c.sub(a)).length() * (side ? .34 + edge : 1)
+      if ((!chin || a.y < -.168) && (!trunk || a.x < .585) && (!lean || a.y > .24)) {
+        area += b.sub(a).cross(c.sub(a)).length() * (side ? .34 + edge : 1)
+      }
       areas[k / 3] = area
     }
     if (!area) return
