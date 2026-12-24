@@ -226,6 +226,13 @@ interface Player {
    * This is presence in play and nothing else: `info.play` is the bots preference, a separate fact.
    */
   inLobby: boolean
+  /**
+   * Counts every change to what a wake must not forget: `info` as the player set it (vehicle,
+   * configuration, colours, trim, name, bots preference, location, role, mute) and the driving
+   * word above. A transport compares it per message and rewrites what it keeps with the socket
+   * (profileVersionOf, #946). A cheap number, so the check costs nothing on a state.
+   */
+  profileVersion: number
   /** Launch analytics: this player's session (server/analytics.ts), or null for none. */
   session?: SessionRecord | null
   /** Bumped when the session's pause or vehicle changes, for a transport keeping a copy. */
@@ -745,6 +752,7 @@ export class Room {
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
+          if (player.raceDriving !== msg.driving || player.inLobby === msg.driving) player.profileVersion++
           player.raceDriving = msg.driving
           player.inLobby = !msg.driving
           if (!msg.driving) this.withdrawRace(player.info.id)
@@ -1223,6 +1231,19 @@ export class Room {
     return p ? this.isPaused(p) : false
   }
 
+  /**
+   * What a transport keeps with the socket beside `info` so a wake forgets nothing the player
+   * changed since hello (#946): a version that moves whenever `info` or the driving word does,
+   * and that word itself (undefined until the client has said either way). -1 for no player.
+   */
+  profileVersionOf(peer: Peer): number {
+    return this.players.get(peer)?.profileVersion ?? -1
+  }
+  drivingOf(peer: Peer): boolean | undefined {
+    const p = this.players.get(peer)
+    return !p ? undefined : p.raceDriving ? true : p.inLobby ? false : undefined
+  }
+
   /** Base64-encoded last binary vehicle state for hibernation recovery (adopt). */
   stateOf(peer: Peer): string | undefined {
     const p = this.players.get(peer)
@@ -1349,7 +1370,7 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }, driving?: boolean): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1371,6 +1392,17 @@ export class Room {
         held.lastStateAt = this.now()
       }
       held.droppedAt = undefined
+      // The socket's copy is written with the very message that changed it; the roster only at
+      // the room's next save. What the player set themselves comes from the socket (#946).
+      held.info.kind = cleanKind(info.kind) ?? held.info.kind
+      const heldVcfg = vcfgOf(info.vcfg).vcfg
+      if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
+      held.info.colors = cleanColors(info.colors) ?? held.info.colors
+      const heldTrim = cleanTrim(info.trim)
+      if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
+      if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
+      if (info.play === false) held.info.play = false; else delete held.info.play
+      if (driving !== undefined) { held.raceDriving = driving; held.inLobby = !driving }
       const kept = cleanSession(session)
       if (kept) held.session = kept
       else if (held.session) sessionPaused(held.session, this.now(), this.isPaused(held))
@@ -1391,6 +1423,8 @@ export class Room {
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
     player.pausedBefore = paused === true
+    // Said before the sleep and kept with the socket: the client says it again only on a change.
+    if (driving !== undefined) { player.raceDriving = driving; player.inLobby = !driving }
     if (adoptedState) {
       player.lastState = adoptedState
       player.lastStateAt = this.now()
@@ -1525,6 +1559,7 @@ export class Room {
       }
       if (msg.play === false) player.info.play = false
       else delete player.info.play
+      player.profileVersion++
       player.page = page
       if (role !== player.info.role || !this.nameAllowed(player.info.name, role)) {
         player.info.role = role
@@ -1947,6 +1982,7 @@ export class Room {
     player.info.name = n
     if (mayPlay) delete player.info.play
     else player.info.play = false
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
   }
 
@@ -2731,6 +2767,7 @@ export class Room {
     player.shareLocation = share
     delete player.info.country; delete player.info.region
     if (share) Object.assign(player.info, locationOf(this.geo.get(peer)))
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
     this.persist()
   }
@@ -2752,6 +2789,7 @@ export class Room {
     if (!target || typeof muted !== 'boolean' || !canModerate(this.moderator(actor), this.moderator(target), this.kind()).ok) return
     if (Boolean(target.info.muted) === muted) return
     if (muted) target.info.muted = true; else delete target.info.muted
+    target.profileVersion++
     for (const key of this.mutedKeys(target)) {
       if (muted) {
         this.roomMuted.delete(key)
@@ -2998,7 +3036,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, profileVersion: 0, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 
