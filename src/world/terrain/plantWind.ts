@@ -20,7 +20,7 @@
  * for the planet curve.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, cameraViewMatrix, float, max, modelPosition, modelWorldMatrix, positionLocal, renderGroup, sin, smoothstep, uniform, vec3, vec4 } from 'three/tsl'
+import { Fn, cameraViewMatrix, float, modelPosition, modelWorldMatrix, positionLocal, renderGroup, sin, uniform, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { batchCurvePivot } from '../curve'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
@@ -93,33 +93,68 @@ const TIP_FLUTTER = 0.05
 /** Metres out from the stem at which a branch tip flutters in full. */
 const TIP_REACH = 2.5
 
+/** The arithmetic the sway needs, over plain numbers or over shader nodes. */
+interface Maths<T> {
+  k(n: number): T
+  add(a: T, b: T): T
+  sub(a: T, b: T): T
+  mul(a: T, b: T): T
+  div(a: T, b: T): T
+  sin(a: T): T
+  abs(a: T): T
+  min(a: T, b: T): T
+  max(a: T, b: T): T
+}
+const NUMBERS: Maths<number> = {
+  k: n => n, add: (a, b) => a + b, sub: (a, b) => a - b, mul: (a, b) => a * b, div: (a, b) => a / b,
+  sin: Math.sin, abs: Math.abs, min: Math.min, max: Math.max,
+}
+const NODES: Maths<N> = {
+  k: n => float(n), add: (a, b) => a.add(b), sub: (a, b) => a.sub(b), mul: (a, b) => a.mul(b), div: (a, b) => a.div(b),
+  sin: a => sin(a), abs: a => a.abs(), min: (a, b) => a.min(b), max: (a, b) => a.max(b),
+}
+
 /**
- * The sway of one point of a plant, in world metres: the same arithmetic as the shader below,
- * for tests and for anything on the CPU that must follow a swaying plant.
- * `h` is metres above the root, `reach` metres out from the stem, `leaf` 1 on foliage and 0 on
- * wood, `rootX`/`rootZ` the root's place, `phase`/`clock` the wind's clocks.
+ * The sway of one point of a plant, in world metres. Written once over `Maths`, so the shader
+ * (applyPlantWind) and the CPU (plantSway, which the tests hold) are the same expression and
+ * cannot drift apart. `h` is metres above the root, `reach` metres out from the stem, `leaf` 1 on
+ * foliage and 0 on wood, `rootX`/`rootZ` the root's place, `phase`/`clock` the wind's clocks.
  */
+function swayOf<T>(
+  m: Maths<T>, h: T, reach: T, leaf: T, flex: T, amp: T,
+  dirX: T, dirZ: T, rootX: T, rootZ: T, phase: T, clock: T,
+): { x: T; y: T; z: T } {
+  const { k, add, sub, mul, div, sin: sine, abs, min, max } = m
+  const up = max(h, k(0))
+  const give = mul(flex, amp)
+  // A stem barely gives near its foot: the bend grows as up * up / (up + STIFF_FOOT).
+  const bend = mul(mul(div(mul(up, up), add(up, k(STIFF_FOOT))), k(GIVE)), give)
+  // The gust front the ground cover leans in (groundcover.ts): the same expression of place and phase.
+  const gust = add(mul(sine(sub(mul(add(mul(rootX, dirX), mul(rootZ, dirZ)), k(0.08)), phase)), k(0.5)), k(0.5))
+  const own = add(mul(rootX, k(0.37)), mul(rootZ, k(0.29)))
+  // A lean downwind that deepens in the gust, a swing about it, and a smaller one across.
+  const down = mul(bend, add(add(k(0.35), mul(gust, k(0.65))), mul(sine(add(mul(clock, k(1.1)), own)), k(0.45))))
+  const cross = mul(mul(bend, k(0.3)), sine(add(mul(clock, k(0.75)), mul(own, k(1.7)))))
+  // Foliage out along a branch flutters: nothing at the stem, in full at TIP_REACH, nothing at ground level.
+  const t = min(div(max(reach, k(0)), k(TIP_REACH)), k(1))
+  const far = mul(mul(t, t), sub(k(3), mul(t, k(2))))
+  const tip = mul(mul(mul(mul(far, leaf), min(up, k(1))), mul(k(TIP_FLUTTER), give)), add(k(0.4), mul(gust, k(0.6))))
+  const flutter = mul(tip, sine(add(add(add(mul(clock, k(2.6)), own), mul(up, k(0.9))), mul(reach, k(1.3)))))
+  const bob = mul(mul(tip, k(0.7)), sine(add(add(mul(clock, k(1.95)), own), mul(reach, k(1.9)))))
+  return {
+    x: add(sub(mul(dirX, down), mul(dirZ, cross)), mul(dirX, flutter)),
+    // A bent stem's tip dips a little; a branch tip bobs.
+    y: add(mul(mul(abs(down), k(-0.25)), min(div(up, k(12)), k(1))), bob),
+    z: add(add(mul(dirZ, down), mul(dirX, cross)), mul(dirZ, flutter)),
+  }
+}
+
+/** The sway on the CPU: the shader's own expression (swayOf) over numbers, for tests and for anything that must follow a swaying plant. */
 export function plantSway(
   h: number, reach: number, leaf: number, flex: number, amp: number,
   dirX: number, dirZ: number, rootX: number, rootZ: number, phase: number, clock: number,
-  out = { x: 0, y: 0, z: 0 },
 ): { x: number; y: number; z: number } {
-  const up = Math.max(0, h)
-  const bend = up * up / (up + STIFF_FOOT) * GIVE * flex * amp
-  const along = rootX * dirX + rootZ * dirZ
-  const gust = Math.sin(along * 0.08 - phase) * 0.5 + 0.5
-  const own = rootX * 0.37 + rootZ * 0.29
-  // A lean downwind that deepens in the gust, a swing about it, and a smaller one across.
-  const down = bend * (0.35 + 0.65 * gust + 0.45 * Math.sin(clock * 1.1 + own))
-  const cross = bend * 0.3 * Math.sin(clock * 0.75 + own * 1.7)
-  const t = Math.min(1, Math.max(0, reach / TIP_REACH))
-  const tip = t * t * (3 - 2 * t) * leaf * Math.min(1, up) * TIP_FLUTTER * flex * amp * (0.4 + 0.6 * gust)
-  const flutter = Math.sin(clock * 2.6 + own + up * 0.9 + reach * 1.3)
-  out.x = dirX * down - dirZ * cross + dirX * tip * flutter
-  out.z = dirZ * down + dirX * cross + dirZ * tip * flutter
-  // A bent stem's tip dips a little; a branch tip bobs.
-  out.y = -0.25 * Math.abs(down) * Math.min(1, up / 12) + tip * 0.7 * Math.sin(clock * 1.95 + own + reach * 1.9)
-  return out
+  return swayOf(NUMBERS, h, reach, leaf, flex, amp, dirX, dirZ, rootX, rootZ, phase, clock)
 }
 
 /**
@@ -171,21 +206,10 @@ export function applyPlantWind(material: THREE.Material, options: PlantWindOptio
     const root = Fn((_: unknown[], b: { object: THREE.Object3D }) =>
       b.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)() as N
     const dir = windDir as N
-    const v3 = vec3 as N
-    const up = max(world.y.sub(root.y), 0).toVar()
-    const out = world.xz.sub(root.xz).length()
-    const bend = up.mul(up).div(up.add(STIFF_FOOT)).mul(GIVE).mul(flex).mul(plantAmp)
-    const gust = sin(root.x.mul(dir.x).add(root.z.mul(dir.y)).mul(0.08).sub(gustPhase)).mul(0.5).add(0.5).toVar()
-    const own = root.x.mul(0.37).add(root.z.mul(0.29)).toVar()
-    const down = bend.mul(gust.mul(0.65).add(0.35).add(sin(swingClock.mul(1.1).add(own)).mul(0.45))).toVar()
-    const cross = bend.mul(0.3).mul(sin(swingClock.mul(0.75).add(own.mul(1.7))))
-    let sway = v3(dir.x.mul(down).sub(dir.y.mul(cross)), down.abs().mul(-0.25).mul(up.div(12).min(1)), dir.y.mul(down).add(dir.x.mul(cross))) as N
-    if (options.leaf) {
-      const tip = smoothstep(0, TIP_REACH, out).mul(options.leaf).mul(up.min(1)).mul(TIP_FLUTTER).mul(flex).mul(plantAmp).mul(gust.mul(0.6).add(0.4)).toVar()
-      const flutter = sin(swingClock.mul(2.6).add(own).add(up.mul(0.9)).add(out.mul(1.3)))
-      sway = sway.add(v3(dir.x.mul(tip).mul(flutter), tip.mul(0.7).mul(sin(swingClock.mul(1.95).add(own).add(out.mul(1.9)))), dir.y.mul(tip).mul(flutter)))
-    }
-    return base.add(cameraViewMatrix.mul(vec4(sway, float(0))).xyz)
+    const up = world.y.sub(root.y).toVar(), reach = world.xz.sub(root.xz).length().toVar()
+    const sway = swayOf(NODES, up, reach, options.leaf ?? float(0), flex, plantAmp as N, dir.x, dir.y, root.x, root.z, gustPhase as N, swingClock as N)
+    const offset = (vec3 as N)(sway.x, sway.y, sway.z)
+    return base.add(cameraViewMatrix.mul(vec4(offset, float(0))).xyz)
   }
   m.needsUpdate = true
 }

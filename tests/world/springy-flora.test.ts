@@ -300,24 +300,25 @@ it('keeps bushes passable with spring physics off and removes their colliders wh
   }
 })
 
-// The large plants' wind (#864, terrain/plantWind.ts). A root that moved would tear a plant off the
+// The large plants' wind (#864, terrain/plantWind.ts). plantSway is the shader's own expression run over
+// numbers (one function, swayOf), so this holds the arithmetic; it does not prove the shader compiles. A root that moved would tear a plant off the
 // ground, a non-finite sway would throw its vertices away, and a wind that ran while paused would
 // move a still (#796).
 it('wind never moves a plant at its root, and stays finite at its strongest', async () => {
   const { PLANT_FLEX, plantSway } = await import('../../src/world/terrain/plantWind')
-  const flexes = [0, ...Object.values(PLANT_FLEX), 3], out = { x: 0, y: 0, z: 0 }
+  const flexes = [0, ...Object.values(PLANT_FLEX), 3]
   // The strongest the registry allows: a gale (1.6) at flora.windStrength 3.
   const amp = 1.6 * 3
   for (const flex of flexes) for (let k = 0; k < 40; k++) {
     const phase = k * 0.31, clock = k * 3.7, rx = k * 97.3 - 1900, rz = 1300 - k * 61.1
     for (const leaf of [0, 1]) {
-      plantSway(0, 0, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+      let out = plantSway(0, 0, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock)
       expect(Math.hypot(out.x, out.y, out.z)).toBe(0)
       // A branch tip at ground level is still rooted.
-      plantSway(0, 6, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+      out = plantSway(0, 6, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock)
       expect(Math.hypot(out.x, out.y, out.z)).toBe(0)
       for (const h of [0.5, 4, 20, 60]) for (const reach of [0, 1, 8]) {
-        plantSway(h, reach, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+        out = plantSway(h, reach, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock)
         expect(Number.isFinite(out.x + out.y + out.z)).toBe(true)
         // It sways; it does not fold: never further than its own height.
         expect(Math.hypot(out.x, out.y, out.z)).toBeLessThan(h)
