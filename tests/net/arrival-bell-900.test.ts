@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Room, type Peer } from '../../server/room'
-import { BELL_CAP, BELL_MS, BELL_QUIET_MS, BellList, cleanDevice, type Arrival, type Bell, type Rung } from '../../server/arrivalBell'
+import { BELL_CAP, BELL_MS, BELL_QUIET_MS, BellList, cleanBellDevice, type Arrival, type Bell, type Rung } from '../../server/arrivalBell'
 import { ALERT_LIFE_S, apnsConfig, apnsJwt, arrivalRequest, createBellRinger, JWT_REUSE_MS, rungOf } from '../../server/apns'
 import { encodeState, PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { emptyInputLike } from './helpers'
@@ -126,7 +126,7 @@ describe('a bell in a private world', () => {
     const owner = join('Aubrey')
     for (const device of ['', 'zz'.repeat(32), 'ab'.repeat(8), 7, null]) r.receive(owner, bell(true, device as string))
     expect(saved).toEqual([])
-    expect(cleanDevice(` ${DEVICE.toUpperCase()} `)).toBe(DEVICE)
+    expect(cleanBellDevice(` ${DEVICE.toUpperCase()} `)).toBe(DEVICE)
   })
 })
 

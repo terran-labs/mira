@@ -21,7 +21,7 @@ import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRe
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
 import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
-import { BellList, cleanDevice, isBellApp, type Bell, type BellRinger } from './arrivalBell'
+import { BellList, cleanBellDevice, isBellApp, type Bell, type BellRinger } from './arrivalBell'
 import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
@@ -2747,7 +2747,7 @@ export class Room {
 
   private onBell(peer: Peer, player: Player, msg: { on?: unknown; device?: unknown; app?: unknown; sandbox?: unknown }): void {
     if (!this.offersBell() || player.heldUntil) return
-    const device = cleanDevice(msg.device)
+    const device = cleanBellDevice(msg.device)
     if (!device) return
     if (msg.on === true) {
       const app = isBellApp(msg.app) ? msg.app : 'cc.mira.app'

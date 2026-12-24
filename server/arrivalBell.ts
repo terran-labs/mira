@@ -38,7 +38,7 @@ export type Rung = 'ok' | 'gone' | 'failed'
 export type BellRinger = (bell: Bell, arrival: Arrival) => Promise<Rung>
 
 /** A device address off the wire: lower-case hex of a sane length, or null. */
-export function cleanDevice(x: unknown): string | null {
+export function cleanBellDevice(x: unknown): string | null {
   if (typeof x !== 'string') return null
   const s = x.trim().toLowerCase()
   return /^[0-9a-f]{64,200}$/.test(s) ? s : null
@@ -99,7 +99,7 @@ export class BellList {
 
 function isBell(x: unknown): x is Bell {
   const b = x as Bell
-  return !!b && cleanDevice(b.device) === b.device && isBellApp(b.app)
+  return !!b && cleanBellDevice(b.device) === b.device && isBellApp(b.app)
     && typeof b.until === 'number' && Number.isFinite(b.until)
     && (b.sandbox === undefined || b.sandbox === true)
     && (b.rangAt === undefined || (typeof b.rangAt === 'number' && Number.isFinite(b.rangAt)))
