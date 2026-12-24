@@ -1453,9 +1453,17 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
       valeBase = new Float64Array(fineCount)
       for (let k = 0; k < fineCount; k++) if (dist[k] === 0 && geo[k] < Infinity) valeBase[k] = T.valeMax * (1 - Math.exp(-T.valeGrade * geo[k] / T.valeMax))
-      // The meadow's own level: the low end of the floor field round the ring and the pads.
+      // The meadow's own level: the low end of the ground along the rim of the ring and the pads'
+      // clearings, where the valleys leave it. (The floor field over the whole kept disc stood 15 m
+      // higher on seed 349433, the horn's hills lifting it, and the valleys met the meadow at a bank.)
       const levels: number[] = []
-      for (let k = 0; k < fineCount; k++) if (meadow[k]) levels.push(floor[k])
+      for (let k = 0; k < fineCount; k++) {
+        if (!meadow[k]) continue
+        const i = k % fineN, j = (k - i) / fineN
+        let rim = false
+        for (let n = 0; n < 4; n++) if (!meadow[wrapIndex(j + DJ[n], fineN) * fineN + wrapIndex(i + DI[n], fineN)]) rim = true
+        if (rim) levels.push(source[k])
+      }
       levels.sort((a, b) => a - b)
       valeLevel = levels.length ? levels[Math.floor(levels.length * 0.2)] : 0
     }
