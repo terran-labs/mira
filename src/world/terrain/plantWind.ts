@@ -171,6 +171,7 @@ export function applyPlantWind(material: THREE.Material, options: PlantWindOptio
     const root = Fn((_: unknown[], b: { object: THREE.Object3D }) =>
       b.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)() as N
     const dir = windDir as N
+    const v3 = vec3 as N
     const up = max(world.y.sub(root.y), 0).toVar()
     const out = world.xz.sub(root.xz).length()
     const bend = up.mul(up).div(up.add(STIFF_FOOT)).mul(GIVE).mul(flex).mul(plantAmp)
@@ -178,11 +179,11 @@ export function applyPlantWind(material: THREE.Material, options: PlantWindOptio
     const own = root.x.mul(0.37).add(root.z.mul(0.29)).toVar()
     const down = bend.mul(gust.mul(0.65).add(0.35).add(sin(swingClock.mul(1.1).add(own)).mul(0.45))).toVar()
     const cross = bend.mul(0.3).mul(sin(swingClock.mul(0.75).add(own.mul(1.7))))
-    let sway = vec3(dir.x.mul(down).sub(dir.y.mul(cross)), down.abs().mul(-0.25).mul(up.div(12).min(1)), dir.y.mul(down).add(dir.x.mul(cross))) as N
+    let sway = v3(dir.x.mul(down).sub(dir.y.mul(cross)), down.abs().mul(-0.25).mul(up.div(12).min(1)), dir.y.mul(down).add(dir.x.mul(cross))) as N
     if (options.leaf) {
       const tip = smoothstep(0, TIP_REACH, out).mul(options.leaf).mul(up.min(1)).mul(TIP_FLUTTER).mul(flex).mul(plantAmp).mul(gust.mul(0.6).add(0.4)).toVar()
       const flutter = sin(swingClock.mul(2.6).add(own).add(up.mul(0.9)).add(out.mul(1.3)))
-      sway = sway.add(vec3(dir.x.mul(tip).mul(flutter), tip.mul(0.7).mul(sin(swingClock.mul(1.95).add(own).add(out.mul(1.9)))), dir.y.mul(tip).mul(flutter)))
+      sway = sway.add(v3(dir.x.mul(tip).mul(flutter), tip.mul(0.7).mul(sin(swingClock.mul(1.95).add(own).add(out.mul(1.9)))), dir.y.mul(tip).mul(flutter)))
     }
     return base.add(cameraViewMatrix.mul(vec4(sway, float(0))).xyz)
   }
