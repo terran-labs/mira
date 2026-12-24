@@ -41,6 +41,8 @@ export interface FissureStone {
   form: 6 | 7
   solid: boolean
   rank: number
+  /** Colour multiplier (ShoreBoulders.ts GraniteInstance.tone): these stones are darker than fresh talus. */
+  tone: number
 }
 
 export const FISSURE_DRESSING = {
@@ -230,6 +232,8 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
       yaw: c * 6.2832, pitch: (d - 0.5) * (solid ? 0.5 : 0.9), roll: (a - 0.5) * (solid ? 0.6 : 0.9),
       form: b < (block ? 0.31 : 0.5) ? 6 : 7, kind: r < D.chip ? 1 : 0,
       solid, rank: solid ? 0 : c * 0.76,
+      // Mid to dark granite, each stone a little different: fresh pale stone drew the eye off the wall.
+      tone: 0.66 + 0.16 * d,
     }
   }
   const cellAt = (x: number, z: number) => bed[index(Math.round((x + half) / cell), Math.round((z + half) / cell))]
