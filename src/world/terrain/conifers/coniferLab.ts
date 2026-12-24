@@ -115,7 +115,7 @@ async function main() {
   const tree = shrub === 'redwood'
   const log = shrub === 'log'
   const fern = shrub === 'fern'
-  const model = (level: 'hero' | 'mid' | 'detail') => log ? redwoodLog(seed, level, look)
+  const model = (level: 'hero' | 'mid' | 'detail' | 'far') => log ? redwoodLog(seed, level === 'far' ? 'mid' : level, look)
     : redwoodTree(age === 'old' || age === 'young' ? age : 'giant', seed, level, look)
   const spec = tree || log || fern ? { height: tree ? 62 : log ? 4 : 1.5 } : riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
@@ -227,6 +227,14 @@ async function main() {
     camera.position.set(0.65, 1.6, view === 'up' ? 3.5 : 6)
     camera.lookAt(0, view === 'up' ? 14 : 1.96, 0)
     shadowSpan = view === 'up' ? 66 : 13
+  } else if (tree && view === 'compare') {
+    // Same pose at 300 m. The third tree uses the chosen impostor frame resolution.
+    place(mid, -38, -300)
+    place(model('far'), 0, -300)
+    impostorAt(38, -300)
+    camera.position.set(0, 2, 0)
+    camera.lookAt(0, 31, -300)
+    camera.fov = 30
   } else if (tree && (view === 'whole' || view === 'levels')) {
     place(hero, view === 'levels' ? -18 : 0, 0)
     if (view === 'levels') {
