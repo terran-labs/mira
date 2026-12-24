@@ -19,7 +19,7 @@ export function createBody(seed: number, levels: readonly Detail[], bell: Bell, 
   const light = AMBER.mul(pulse).mul((stand ? dusk : nightVisNode).mul(.76).add(.028))
   const flesh = new MeshStandardNodeMaterial({ vertexColors: true, metalness: 0, roughness: .51 })
   const husk = new MeshStandardNodeMaterial({ transparent: true, depthWrite: false, roughness: .62 })
-  flesh.name = 'Waft heart and sleeves'
+  flesh.name = 'Waft eyes and hands'
   husk.name = 'Waft folded mantle'
   // The glint stays small. Thin tissue transmits more near the middle of
   // the bell and less where we look through it along the edge.

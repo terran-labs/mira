@@ -581,7 +581,8 @@ export class Grottos implements System {
       const glow = float(0).toVar()
       If(source.w.greaterThan(0), () => {
         const delta = positionWorld.sub(source.xyz)
-        glow.assign(smoothstep(.2, 7, delta.dot(delta)).oneMinus().mul(source.w).mul(nightVisNode))
+        const facing = smoothstep(-.15, .85, normalWorld.y)
+        glow.assign(smoothstep(.25, 3.75, delta.dot(delta)).oneMinus().mul(facing).mul(source.w).mul(nightVisNode))
       })
       return glow
     })().toVarying('vWaftLight')
@@ -645,7 +646,7 @@ export class Grottos implements System {
         })
         res.assign(vGrottoEmber.xyz.mul(gillLight.add(rimLight).add(domeLight).add(stalkLight)))
       })
-      return res.add(vec3(.23, .107, .032).mul(borrowed))
+      return res.add(vec3(.72, .335, .101).mul(borrowed))
     })(), vec3(0))
 
     this.material.positionNode = mushroomBendNode(bio, pattern.w)

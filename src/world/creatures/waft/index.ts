@@ -4,6 +4,7 @@ import { solidGeometry } from '../../terrain/BenthicReef'
 import { buildGrottoShroom } from '../../terrain/grottoShapes'
 import { createBody } from './body'
 import { workingCap } from './cap'
+import { REST_HEIGHT, WORK_HEIGHT } from './rig'
 import type { Bell, Detail } from './shape'
 
 const moments = [
@@ -36,7 +37,7 @@ export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk
   cap.add(mushroom.position)
   const source = uniform(new Vector3())
   const d = positionWorld.sub(source)
-  material.emissiveNode = gardener.light.mul(smoothstep(.2, 6, d.dot(d)).oneMinus()).mul(.46)
+  material.emissiveNode = gardener.light.mul(smoothstep(.25, 3.75, d.dot(d)).oneMinus()).mul(.9)
   root.add(mushroom, gardener.root)
 
   function update(seconds: number, visitor?: Vector3, night = 0) {
@@ -44,7 +45,7 @@ export function createWaftStudy(seed: number, detail: Detail, bell: Bell = 'husk
     const work = MathUtils.smoothstep(t, 4, 9) * (1 - MathUtils.smoothstep(t, 17, 21))
     const watch = MathUtils.smoothstep(t, 18, 21) * (1 - MathUtils.smoothstep(t, 24, 27))
     const { task, root: body } = gardener
-    body.position.set(.1 * Math.sin(t * Math.PI / 14), cap.y + 1.68 - .70 * work + .036 * Math.sin(seconds * .94), 0)
+    body.position.set(.1 * Math.sin(t * Math.PI / 14), cap.y + MathUtils.lerp(REST_HEIGHT, WORK_HEIGHT, work) + .036 * Math.sin(seconds * .94), 0)
     const toward = visitor ? Math.atan2(visitor.x - body.position.x, visitor.z) : .51
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)

@@ -86,7 +86,7 @@ describe('the Waft on the stand', () => {
     let expected: number[] | undefined
     for (const detail of ['near', 'phone', 'middle', 'far'] as const) {
       const study = createWaftStudy(51, detail)
-      const mesh = study.root.getObjectByName('Waft heart and sleeves') as SkinnedMesh
+      const mesh = study.root.getObjectByName('Waft eyes and hands') as SkinnedMesh
       const mantle = study.root.getObjectByName('Waft folded mantle') as SkinnedMesh
       try {
         expect(trackedAcrossWater().has(mantle)).toBe(true)
