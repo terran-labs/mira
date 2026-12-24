@@ -239,7 +239,7 @@ function growLeg(body: Sculpt, root: THREE.Group, b: Build, limb: ReturnType<typ
 
 // The socket follows a grid of body rings. Round its stair steps into the arm
 // before growing hair. The two copies of a rim point must move together.
-function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
+function softenRoots(surface: THREE.BufferGeometry, cub: boolean, level: number, mobile: boolean) {
   const { position, normal } = surface.attributes
   const index = surface.index!.array
   const id = new Int32Array(position.count).fill(-1), same = new Map<number, number>()
@@ -256,8 +256,12 @@ function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
     softness[i] = (1 - smooth(dx, .22, .36)) * (1 - smooth(Math.abs(height - .66), .15, .3))
   }
   const sums = new Float32Array(3 * position.count), count = new Uint16Array(position.count)
-  // Average across both sides, retaining a strip of full volume above and below.
+  // The neighbours of a four-sided leg are a quarter turn away. Averaging
+  // as far towards them as on the close skin all but closes the ring.
+  // Scale the displacement with the square of the sampling density.
+  const density = (level === 2 ? 4 : level === 1 ? 6 : mobile ? 8 : 11) / 11
   for (const attr of [position, position, position, normal, normal]) {
+    const gain = attr === normal ? .68 : .68 * density * density
     sums.fill(0)
     count.fill(0)
     for (let k = 0; k < index.length; k++) {
@@ -273,7 +277,7 @@ function softenRoots(surface: THREE.BufferGeometry, cub: boolean) {
       const i = id[k]
       if (i < 0 || count[i] === 0) continue
       next.fromArray(sums, i * 3).divideScalar(count[i])
-      before.fromBufferAttribute(attr as THREE.BufferAttribute, k).lerp(next, .68 * softness[k])
+      before.fromBufferAttribute(attr as THREE.BufferAttribute, k).lerp(next, gain * softness[k])
       if (attr === normal) before.normalize()
       attr.setXYZ(k, before.x, before.y, before.z)
     }
@@ -316,7 +320,7 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
   const brisket = b.cub ? .55 : .68
   const length = .064 * b.shag
   return ivoryGroom(ctx, {
-    hairs: [2392, 364, 0, 0], length,
+    hairs: [2336, 322, 0, 0], length,
     under(p, uv, _normal, shade, level) {
       const { x, y } = p, z = Math.abs(p.z)
       const cheek = Math.max(0, x - poll.x + .02), paw = Math.max(0, .19 - y)
@@ -333,14 +337,20 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       shade.multiplyScalar(1 + (level ? .046 : .078) * fur * (.64 * wave + .36 * tuft))
     },
     thick(p, n) {
-      const mask = smooth(p.y, .045, .19) * (1 - smooth(p.x, poll.x, poll.x + .125))
+      const face = smooth(p.x, poll.x - .065, poll.x + .08)
+      if (face) {
+        const x = (p.x - poll.x) / b.head, y = (p.y - poll.y) / b.head
+        const eye = Math.hypot(x - .161, y - .038)
+        return (1 - smooth(x, .275, .32)) * smooth(eye, .032 * eyeSize(b), .057 * eyeSize(b)) * (.46 + .49 * face)
+      }
+      const mask = smooth(p.y, .045, .19)
       // Spend the close coat where it breaks the outline in profile.
       const edge = smooth(Math.abs(n.z), .18, .94)
       return mask * (.08 + (1 - edge) ** 2)
     },
     lie(p, n, random, along, hair) {
       const crown = smooth(n.y, .36, .92)
-      const head = smooth(p.x, poll.x - .275, poll.x + .118)
+      const head = smooth(p.x, poll.x - .215, poll.x + .15)
       const ruff = smooth(p.x, brisket - .23, brisket) * (1 - head)
       const lower = 1 - smooth(p.y, brisket - .18, brisket + .12)
       const fore = smooth(p.x, .12, .32)
@@ -359,9 +369,50 @@ function bearCoat(ctx: Coat, b: Build, poll: THREE.Vector3) {
       hair.lift = (.81 + .13 * fringe) * (1 - .21 * head)
       const fall = 1 + lower * (.12 + .21 * fore) + .37 * fringe + .22 * b.ruff * ruff
       const short = (.14 + .86 * smooth(p.y, .06, .32)) * (1 - .82 * head)
-      return Math.min(.134, length * fall * (.67 + .66 * random())) * short
+      const variation = .67 + .66 * random()
+      const cheeks = smooth(p.x, poll.x - .072, poll.x + .095)
+      const facialHair = .012 + .019 * belly + .008 * Math.abs(n.z)
+      return THREE.MathUtils.lerp(Math.min(.134, length * fall * variation) * short, facialHair * variation, cheeks)
     },
   })
+}
+
+const eyeSize = (b: Build) => b.cub ? 1.28 : 1
+const eyeDepth = (b: Build) => .106 + .014 * (b.muzzle - 1)
+
+// The front corners rise a little towards the bridge of the nose. The
+// upper and lower arcs share a rim with the cheek, even during a blink.
+function eyeSocket(b: Build, poll: THREE.Vector3, side: number) {
+  const way = V(.54, .29, .79 * side).normalize()
+  const axis = V(.84, .09, -.61 * side).projectOnPlane(way).normalize()
+  const up = V().crossVectors(way, axis).multiplyScalar(side).normalize()
+  const at = V(.161, .038, side * eyeDepth(b)).multiplyScalar(b.head).add(poll)
+  const scale = b.head * eyeSize(b)
+  return { at, way, across: .041 * scale, along: .05 * scale, up, scale, axis }
+}
+
+function growLids(body: Sculpt, root: THREE.Group, { head, lids }: BearSkeleton, socket: ReturnType<typeof eyeSocket>, b: Build) {
+  const { at, way, axis, up, scale } = socket
+  const delta = V()
+  const eyelid: Hold = {
+    root, bones: [head, lids],
+    weigh(p, amount, shares) {
+      delta.subVectors(p, at).divideScalar(scale)
+      const height = delta.dot(up)
+      const width = delta.dot(axis)
+      const move = smooth(height, 0, .018) * (1 - smooth(width * width + height * height, .00037, .00079))
+      shares.set(lids, amount * move)
+      shares.set(head, amount * (1 - move))
+    },
+  }
+  const row = (depth: number, width: number, height: number) =>
+    [...at.clone().addScaledVector(way, depth * scale).toArray(), width * scale, height * scale]
+  body.over(eyelid).limb(socket, [row(.001, .034, .028), row(.009, .024, .017), row(.01, .022, .015)],
+    (p, h, f, t) => {
+      // Tuck the inner edge behind the cornea.
+      if (t === 1) p.addScaledVector(way, -.009 * scale)
+      return mix(b.coat, skin, smooth(t, .12, .82))
+    }, { rings: 8, nearRings: 10, steps: 1, fixedUp: [axis.x, axis.y, axis.z] })
 }
 
 function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, legs: readonly LegSpec[]) {
@@ -383,6 +434,7 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     return { at: V(hide.legs[i].x, hipY - (b.cub ? .298 : .283), s * .238),
       way: V(0, -.77, .64 * s), along: (fore ? .238 : .234) * b.leg, across: .205 * b.leg }
   })
+  const eyes = sides.map(s => eyeSocket(b, poll, s))
   body.loft(outline(b, poll), (p, h, f) => {
     const x = (p.x - poll.x) / b.head, y = (p.y - poll.y) / b.head
     const shade = 1 - smooth(h, -.95, .18)
@@ -392,11 +444,12 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
     const orbit = ((x - .159) / .055) ** 2 + ((y - .038) / .041) ** 2
     const mask = mix(flank, muzzleSkin, (.18 + b.mask) * smooth(x, .166, bridge(.328, b)))
     return mix(mask, umber, .8 * (1 - smooth(orbit, .2, 1.52)) * smooth(Math.abs(f), .66, .95))
-  }, { rings: 20, nearRings: 24, steps: 2, fixedUp: [0, 1, 0], sockets })
+  }, { rings: 20, nearRings: 24, steps: 2, fixedUp: [0, 1, 0], sockets: [...sockets, ...eyes] })
+  for (const eye of eyes) growLids(body, root, bones, eye, b)
   legs.forEach((spec, i) => growLeg(body, root, b, hide.legs[i], spec, sockets[i]))
   const comb = bearCoat(ctx, b, poll)
   body.finish(true, (surface, level) => {
-    softenRoots(surface, b.cub)
+    softenRoots(surface, b.cub, level, ctx.mobile)
     comb(surface, level)
   })
 
@@ -411,7 +464,7 @@ function bearBody(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build, l
 }
 
 function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
-  const { head, ears, lids, gaze, jaw } = bones
+  const { head, ears, gaze, jaw } = bones
   const x = (a: number) => bridge(a, b)
   const muzzle = new Sculpt(ctx, head, 'Muzzle', true, fixed(root, head))
   muzzle.loft([[x(.302), -.027, 0, .034, .044], [x(.328), -.037, 0, .038, .056],
@@ -451,21 +504,33 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
     }))
   }
   muzzle.finish()
-  chin.finish()
+  chin.finish(true, ivoryGroom(ctx, {
+    hairs: [48, 16, 0, 0], length: .022,
+    thick: (p, n) => smooth(-n.y, .1, .78) * (1 - smooth(p.x, .19, .26)),
+    lie(p, n, random, along, hair) {
+      along.set(-1, -.34, .2 * (random() - .5)).normalize()
+      hair.spread = .74
+      return .014 + .017 * random()
+    },
+  }))
 
-  // The upper lid travels over a round eye. Its upper edge stays attached to the brow.
-  const hood = new Sculpt(ctx, head, 'Upper lids', false, strand(root, head, [
-    { bone: lids, at: position(lids, root).add(V(0, .029 * b.head)), way: V(0, -1), soft: .012 * b.head },
-  ]))
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
+  const size = eyeSize(b)
   for (const s of sides) {
-    glass.oval([0, 0, s * .102], [.024, .014, .018], 0x271e1a, -.055, 9)
-    glass.oval([.009, 0, s * .112], [.012, .011, .01], 0x090808, 0, 6, 'only')
-    hood.loft([[.146, .083, s * .068, .022, .009], [.15, .068, s * .091, .026, .011],
-      [.155, .056, s * .102, .026, .012], [.161, .049, s * .112, .025, .007]],
-    (p, h, f, t) => mix(b.coat, umber, .62 * smooth(t, .74, 1)), { rings: 7, steps: 2, grain: 5, near: 'only', fixedUp: [1, 0, -s * .61] })
+    const { axis, up, way } = eyeSocket(b, V(), s)
+    const eye = (length: number, height: number, depth: number, forward: number, tint: number, pupil: boolean) => {
+      const center = V(0, 0, s * eyeDepth(b)).addScaledVector(way, size * forward)
+      const slices = ctx.mobile || pupil ? 4 : 6
+      const rows = Array.from({ length: slices + 1 }, (_, i) => {
+        const angle = Math.PI * i / slices, r = size * Math.sin(angle)
+        const point = center.clone().addScaledVector(axis, -size * length * Math.cos(angle))
+        return [point.x, point.y, point.z, height * r, depth * r]
+      })
+      glass.loft(rows, tint, { steps: 1, rings: pupil ? 6 : 9, near: pupil ? 'only' : false, fixedUp: [up.x, up.y, up.z] })
+    }
+    eye(.025, .019, .014, -.002, b.cub ? 0x171312 : 0x30211a, false)
+    eye(.014, .013, .006, .007, 0x080708, true)
   }
-  hood.finish()
   glass.finish()
   // When the bear lowers its head the chin reaches the snow before
   // the nose pad. Aim from the lower lip between them.
@@ -617,7 +682,9 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     })
     else flag.spread(0, 0)
     const blink = smooth(Math.cos(t * 1.24 + .18 * Math.sin(t * .7) + quirk), .992, .99992)
-    lids.position.y = .038 - .029 * (near ? Math.max(blink, .9 * w.rest) : 0)
+    const close = near ? Math.max(blink, w.rest) * eyeSize(b) : 0
+    lids.position.set(.161 + .014 * close, .038 - .029 * close, 0)
+    lids.scale.z = 1 + .154 * close
     gaze.position.z = -.004 * Math.tanh(3 * (follow('eyes', 0) - yaw))
     jaw.rotation.z = near ? -.025 * sniff * Math.max(0, Math.sin(t * 5)) - .07 * play : 0
     for (const [i, ear] of ears.entries()) {
