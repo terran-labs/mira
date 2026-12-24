@@ -140,6 +140,35 @@ describe('Glacial polar bears', () => {
     }
   })
 
+  it('keeps the whole muzzle above the snow when sniffing across a dip', () => {
+    for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
+      const { run, bear, meshes, dispose } = build(info)
+      const root = bear.rig.root, poll = root.getObjectByName('Poll')!
+      const point = new THREE.Vector3(), world = new THREE.Matrix4()
+      const face = root.worldToLocal(poll.getWorldPosition(point)).x
+      const close = meshes.filter(m => m.name.includes(', near '))
+      for (const grade of [-.27, 0, .27]) {
+        let low = Infinity
+        for (const dip of [.024, .025]) {
+          const ground = (x: number, z: number) => grade * x + .08 * z
+            - dip * THREE.MathUtils.smoothstep(x / info.spec.scale, .6, .86)
+          run({ feed: 1 }, 2.7, ground)
+          // On a descent the chin can be under the ice even with the nose clear.
+          for (const mesh of close) {
+            const { position } = mesh.geometry.attributes, place = skinPlacer(mesh, world)
+            for (let i = 0; i < position.count; i++) {
+              if (position.getX(i) <= face) continue
+              place(i, point)
+              low = Math.min(low, point.y - ground(point.x, point.z))
+            }
+          }
+        }
+        expect(Number.isFinite(low) && low >= 0, info.name).toBe(true)
+      }
+      dispose()
+    }
+  })
+
   it('hands a sloping stance to a reach without a jump at the wrist or hock', () => {
     const slope = (x: number, z: number) => .14 * x + .2 * z
     for (const info of BEAR_FAMILIES[0].slice(0, 2)) {

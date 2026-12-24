@@ -428,7 +428,9 @@ function bearFace(ctx: Coat, root: THREE.Group, bones: BearSkeleton, b: Build) {
   }
   hood.finish()
   glass.finish()
-  return V(x(.344), -.087)
+  // When the bear lowers its head the chin reaches the snow before
+  // the nose pad. Aim from the lower lip between them.
+  return V(x(.318), -.147)
 }
 const clamp01 = (x: number) => x > 0 ? (x < 1 ? x : 1) : 0
 const ease = (x: number) => { const c = clamp01(x); return c * c * (3 - 2 * c) }
@@ -567,7 +569,7 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     if (w.roll) desired.premultiply(lean.setFromAxisAngle(ahead.set(1, 0, 0), roll))
     desired.premultiply(turn.invert())
     const noseDown = smooth(sniff, .58, 1)
-    mouthToGround(neck, head, nose, desired, 1.18, rig.tread ?? flat, noseDown, .028 + .006 * Math.sin(t * 4))
+    mouthToGround(neck, head, nose, desired, 1.18, rig.tread ?? flat, noseDown, .034 + .005 * Math.sin(t * 4))
     if (!far) flag.trail(t, .11, (time, trail) => {
       trail.y = .12 * pace * Math.sin(cycle - .82) + .11 * Math.sin(time * 1.19 + quirk) + .45 * w.sit
       trail.z = -.39 * lying - .3 * w.sit + .05 * Math.sin(time * 2.3 + quirk)
