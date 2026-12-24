@@ -15,7 +15,8 @@
  *     --answer <key> "<answer>"   record what became of something the owner asked for, and stop there:
  *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key.
  *                       For a Nexus job that hid a failure the key is the job, and the answer is
- *                       "proof ...", "passed ...", "dropped ..." or "no fault ..."
+ *                       "proof ...", "passed ...", "dropped ...", "no fault ..." or, for one the page took as
+ *                       deliberate, "real ..."
  *     --host-state <folder>   Vorteo's state, default $PASEO_HOME or ~/.local/share/vorteo-host/state/host
  *
  * It reads: unmerged remote branches (tools/unshipped-report.mjs), accepted tips (tools/accepted.mjs),
@@ -147,6 +148,32 @@ async function walkWorktrees(root, common, always) {
   return { from: 'walk', at: Date.now(), rows: rows.filter(Boolean), looked: recent.length, total: trees.length }
 }
 
+/**
+ * Whether commit `b` contains commit `a`, for commits among `tips`: (a, b) => boolean. The graph is read
+ * once, down to where main is, because asking git about each pair took minutes. A commit this checkout
+ * lacks, or one already on main, is contained by nothing but itself.
+ */
+export function containment(root, tips) {
+  const ask = (args, input) => execFileSync('git', args, { cwd: root, input, encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['pipe', 'pipe', 'ignore'] })
+  const unique = [...new Set(tips.filter(Boolean))]
+  const here = unique.length ? ask(['cat-file', '--batch-check=%(objectname) %(objecttype)'], unique.join('\n')).split('\n').filter((l) => l.endsWith(' commit')).map((l) => l.split(' ')[0]) : []
+  const children = new Map()
+  if (here.length) for (const line of ask(['rev-list', '--parents', '--stdin'], [...here, '--not', 'origin/main'].join('\n')).split('\n')) {
+    const [commit, ...parents] = line.split(' ')
+    for (const p of parents) children.has(p) ? children.get(p).push(commit) : children.set(p, [commit])
+  }
+  const above = new Map()
+  return (a, b) => {
+    if (a === b) return true
+    if (!above.has(a)) {
+      const seen = new Set(), queue = [a]
+      while (queue.length) for (const c of children.get(queue.pop()) ?? []) if (!seen.has(c)) { seen.add(c); queue.push(c) }
+      above.set(a, seen)
+    }
+    return above.get(a).has(b)
+  }
+}
+
 /** Which of these issues name one of their branches or its tip, from their text on GitHub. */
 async function issueText(root, numbers) {
   const [owner, name] = await repoOf(root)
@@ -245,7 +272,8 @@ async function readRecord({ root, common, out, state, memory, answers, noWalk })
   record.jobs = jobsFresh ? collector.rows.map((j) => ({ ...j, endedAt: time(j.endedAt) })) : []
   // The queue's record goes back 48 hours. A failure nobody has answered is remembered for longer.
   const seen = new Set(record.jobs.map((j) => j.job))
-  record.hidden = hiddenFailures([...record.jobs, ...(memory.hidden ?? []).filter((j) => !seen.has(j.job))].sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0)), { settled: answers, holds: (commit, later) => commit === later || carries(root, later, commit) })
+  const jobs = [...record.jobs, ...(memory.hidden ?? []).filter((j) => !seen.has(j.job))]
+  record.hidden = (await part('the Nexus jobs', false, async () => hiddenFailures(jobs, { settled: answers, holds: containment(root, jobs.map((j) => j.tip)) }))) ?? memory.hidden ?? []
 
   const list = await accepted
   record.accepted = list?.map((a) => ({ ...a, seenAt: memory.accepted?.[a.branch]?.sha === a.sha ? memory.accepted[a.branch].seenAt : null,
@@ -300,8 +328,8 @@ async function main(argv) {
   if (existsSync(answersFile)) answers = JSON.parse(readFileSync(answersFile, 'utf8'))
   if (flag('--answer')) {
     const key = value('--answer'), text = argv[argv.indexOf('--answer') + 2]
-    const good = /^[0-9a-f]{8}:\d+$/.test(key ?? '') ? parseAnswer(text) : /^\d{4}-\d{6}-[a-z]+-[0-9a-f]{9}(~\d+)?$/.test(key ?? '') && /^(proof|passed|dropped|no fault)[\s:]+\S/.test(text ?? '')
-    if (!good) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."\n       --answer <Nexus job> "proof ..." | "passed ..." | "dropped ..." | "no fault ..."'); return 2 }
+    const good = /^[0-9a-f]{8}:\d+$/.test(key ?? '') ? parseAnswer(text) : /^\d{4}-\d{6}-[a-z]+-[0-9a-f]{9}(~\d+)?$/.test(key ?? '') && /^(proof|passed|dropped|no fault|real)[\s:]+\S/.test(text ?? '')
+    if (!good) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."\n       --answer <Nexus job> "proof ..." | "passed ..." | "dropped ..." | "no fault ..." | "real ..."'); return 2 }
     writeFileSync(`${answersFile}.draft`, JSON.stringify({ ...answers, [key]: text }, null, 1), { mode: 0o600 })
     renameSync(`${answersFile}.draft`, answersFile)
     console.log(`Recorded for ${key}: ${text}`)
@@ -341,8 +369,8 @@ async function main(argv) {
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, hidden, accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
-    memory: { nudged, accepted, hidden: (record.hidden ?? []).filter((h) => h.verdict === 'open'), asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
+    problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    memory: { nudged, accepted, hidden: (record.hidden ?? []).filter((h) => h.verdict === 'open').map(({ tail, ...h }) => h), asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) {
     writeFileSync(`${file}.draft`, text, { mode: 0o600 })
     renameSync(`${file}.draft`, file)

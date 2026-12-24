@@ -96,20 +96,23 @@ export function traceOf(branch, record, options = DEFAULTS) {
 }
 
 /**
- * Nexus jobs that ended as passed (rc 0) although a test in them failed: on 24 December 2026 there had
- * been 65 in two days, and four of the real failures had no later pass. Each comes back as 'meant' (its
- * own words say so), 'passed' (a later pass covers every failed file), 'settled' (somebody wrote down
- * what it was) or 'open'. Job names prove nothing: matching on them cleared one of those four.
+ * Nexus jobs that ended as passed (rc 0) although a test in them failed: 132 of them in the two days to
+ * 24 December 2026. Each comes back as 'meant' (its own words say so), 'passed' (a later pass covers every
+ * failed file), 'settled' (somebody wrote down what it was) or 'open'. What a job proves is `passedTests`,
+ * which the collector takes from its log. Its name and its command prove nothing: a run may skip most of
+ * a file it names, and matching on names cleared a failure that was still there. A failure whose files
+ * are not known needs a later pass of everything.
+ * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate
  * @param holds (commit, later) whether `later` contains `commit`
  */
 export function hiddenFailures(jobs, { settled = {}, holds }) {
-  // A test filter covers a file when it is part of the file's path; '*' is a whole run.
-  const covers = (pass, files) => files.every((f) => pass.tests?.some((t) => t === '*' || (f !== '*' && f.includes(t))))
-  const passes = jobs.filter((j) => j.state === 'passed' && !j.meantToFail)
+  const covers = (passed, files) => passed.includes('*') || (files.length > 0 && files.every((f) => passed.includes(f)))
+  const passes = jobs.filter((j) => j.state === 'passed' && j.passedTests?.length)
   return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
-    const files = j.failedTests?.length ? j.failedTests : j.tests ?? []
-    const later = files.length ? passes.find((p) => p.endedAt > j.endedAt && covers(p, files) && holds(j.tip, p.tip)) : null
-    return { ...j, files, by: later?.job ?? null, verdict: settled[j.job] ? 'settled' : j.meantToFail ? 'meant' : later ? 'passed' : 'open' }
+    const files = j.failedTests ?? [], said = settled[j.job]
+    if (said && !/^real\b/.test(said)) return { ...j, files, verdict: 'settled' }
+    if (j.meantToFail && !said) return { ...j, files, verdict: 'meant' }
+    return { ...j, files, verdict: passes.some((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && holds(j.tip, p.tip)) ? 'passed' : 'open' }
   })
 }
 
@@ -235,8 +238,9 @@ export function judge(record, overrides = {}) {
     const branch = h.branch ?? on?.branch.replace(/^origin\//, '') ?? null, tip = h.tip?.slice(0, 9) ?? null, issue = h.issue ?? on?.issue ?? null
     add({ key: `hidden:${h.job}`, issue, title: on?.title ?? '', branch, tip, sha: h.tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
       reasons: [{ kind: 'hidden-failure', text: `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : ''}.` }],
-      notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`].filter(Boolean),
-      next: `Run it again on the branch's tip. If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."` })
+      notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
+        h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
+      next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."` })
   }
 
   const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }

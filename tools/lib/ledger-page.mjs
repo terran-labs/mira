@@ -73,6 +73,7 @@ ${data.actions.length ? `<h2>Done by this run</h2><ul>${data.actions.map((a) => 
 ${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, park it (label its issue later, or write what is left in a Left-behind trailer on its tip), or drop it.', red.filter((r) => stops.has(r.key)), true)}
 ${fold('Red, more recent', '', red.filter((r) => !stops.has(r.key)), true)}
 ${SECTIONS.map(([level, title, note]) => fold(title, note, of(level))).join('\n')}
+${data.meant?.length ? `<details><summary>Nexus failures taken as deliberate <span class="n">${data.meant.length}</span></summary><p class="dim">Each job said so in the words quoted here. If one was a real failure: node tools/lost-work-ledger.mjs --answer 1224-093409-run-3c2d797ad "real ..."</p><ul>${data.meant.map((j) => `<li>${j.issue ? `#${j.issue} ` : ''}${esc(j.job)} <span class="dim">${esc(j.words)}</span></li>`).join('')}</ul></details>` : ''}
 ${data.asks ? `<h2 id="asks">What the owner asked for, last seven days</h2>
 <p>${asks.length - unanswered.length} of ${asks.length} are on an issue that is moving, shipped or answered. ${unanswered.length} are not.</p>
 ${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-work-ledger.mjs --answer 4d899dad:1041 "#1012" (or "card ...", "answered ...", "not work ...").</p>` : ''}

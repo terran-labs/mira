@@ -137,20 +137,24 @@ test('red: a finished Nexus job whose thread has not worked since', () => {
   assert.equal(judge(record({ threads: [thread()], jobs: [{ ...job, state: 'replaced' }] })).rows.length, 0)
 })
 
-// Bug: Nexus called 65 jobs passed in two days although a test in them had failed; four had no later pass.
+// Bug: Nexus called 132 jobs passed in two days although a test in them had failed. #1004's was one of them.
 test('red: a job that reported a pass while a test failed, until a later pass of the same files or a word about it', () => {
   const FILE = 'tests/world/arrive-in-daylight-1004.test.ts'
-  const failed = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: 'c'.repeat(40), state: 'failed', rc: 0, endedAt: NOW - 8 * H, name: '1004-tests', text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [FILE], meantToFail: null }
-  const pass = (over) => ({ ...failed, job: 'later', state: 'passed', endedAt: NOW - H, tip: 'd'.repeat(40), tests: ['arrive-in-daylight'], failedTests: [], ...over })
+  const failed = { job: '1224-093409-run-3c2d797ad', issue: 1004, branch: null, tip: 'c'.repeat(40), state: 'failed', rc: 0, endedAt: NOW - 8 * H, name: '1004-tests', text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [FILE], passedTests: [], meantToFail: null }
+  const pass = (over) => ({ ...failed, job: 'later', state: 'passed', endedAt: NOW - H, tip: 'd'.repeat(40), failedTests: [], passedTests: ['tests/a.test.ts', FILE], ...over })
   const verdict = (jobs, more = {}) => hiddenFailures(jobs, { holds: () => true, ...more })[0].verdict
   assert.equal(verdict([failed]), 'open')
   assert.equal(verdict([failed, pass()]), 'passed')
-  assert.equal(verdict([failed, pass({ tests: ['*'] })]), 'passed')
-  // None of these is a pass of that work: another file, a run before it, a proof, a commit without it, fields that cannot say.
-  for (const over of [{ tests: ['tests/net'] }, { endedAt: NOW - 9 * H }, { meantToFail: 'WANT_FAIL' }, { tests: null }, { tests: undefined }]) assert.equal(verdict([failed, pass(over)]), 'open', JSON.stringify(over))
+  assert.equal(verdict([failed, pass({ passedTests: ['*'] })]), 'passed')
+  // None of these is a pass of that work: another file, a run before it, one that only names the file, one that failed too, a record without the field.
+  for (const over of [{ passedTests: ['tests/a.test.ts'] }, { endedAt: NOW - 9 * H }, { tests: [FILE], passedTests: [] }, { state: 'failed' }, { passedTests: undefined }]) assert.equal(verdict([failed, pass(over)]), 'open', JSON.stringify(over))
   assert.equal(verdict([failed, pass()], { holds: () => false }), 'open')
-  assert.equal(verdict([{ ...failed, tests: null, failedTests: [] }, pass({ tests: ['*'] })]), 'open')
-  assert.equal(verdict([{ ...failed, meantToFail: 'should fail' }]), 'meant')
+  // Nobody knows which files failed: only a pass of everything will do.
+  assert.equal(verdict([{ ...failed, failedTests: [] }, pass()]), 'open')
+  assert.equal(verdict([{ ...failed, failedTests: [] }, pass({ passedTests: ['*'] })]), 'passed')
+  const meant = { ...failed, meantToFail: 'should fail' }
+  assert.equal(verdict([meant]), 'meant')
+  assert.equal(verdict([meant], { settled: { [failed.job]: 'real: it failed for another reason' } }), 'open')
   assert.equal(verdict([failed], { settled: { [failed.job]: 'proof of the old code' } }), 'settled')
   assert.deepEqual(hiddenFailures([{ ...failed, rc: 1 }], { holds: () => true }), [])
   // The queue did not record the branch: the tip names it. A thread working on it does not make it green.
@@ -299,11 +303,16 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual(disk(), ['On this disk only: 1 changed file not committed.'])
 
     // A hidden failure outlives the two days the queue's record goes back, and goes when somebody says what it was.
-    const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: 'fix/12-nobody', tip: git('rev-parse', 'fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [] }
+    const job = { job: '1224-093409-run-3c2d797ad', issue: 12, branch: 'fix/12-nobody', tip: git('rev-parse', 'fix/12-nobody'), state: 'failed', rc: 0, endedAt: old, text: 'rc=0, but tests failed', tests: ['tests/world'], failedTests: [], passedTests: [], meantToFail: null }
     const collected = (...rows) => writeFileSync(join(out, 'nexus-collector.json'), JSON.stringify({ version: 1, at: new Date().toISOString(), goodAt: new Date().toISOString(), ok: true, problem: null, rows }))
     const hidden = async () => { await ledger('--no-walk'); return data().rows.filter((r) => r.key.startsWith('hidden:')).length }
     collected(job); assert.equal(await hidden(), 1)
     collected(); assert.equal(await hidden(), 1)
+    // A pass of everything clears it on a commit that contains the failing one, and on no other.
+    const pass = (tip) => ({ ...job, job: '1224-120000-run-aaaaaaaaa', tip, state: 'passed', endedAt: new Date().toISOString(), passedTests: ['*'] })
+    collected(job, pass(git('rev-parse', 'main'))); assert.equal(await hidden(), 1)
+    collected(job, pass(git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'more'))); assert.equal(await hidden(), 0)
+    collected(job); assert.equal(await hidden(), 1)
     assert.equal((await ledger('--answer', job.job, 'whatever')).status, 2)
     assert.equal((await ledger('--answer', job.job, 'no fault: a check of the older base')).status, 0)
     assert.equal(await hidden(), 0)
