@@ -174,7 +174,7 @@ export interface ArchSea {
 export interface ArchTally {
   /**
    * Places by why they were refused, square on: `beaten` where a better one was already found, `ok`
-   * for those scored in full.
+   * for those scored in full. Places the search never came to are not counted.
    */
   around: Record<string, number>
 }
@@ -433,6 +433,12 @@ const STAGES: readonly Stage[] = [
   { pass: 3, near: 105, far: ARCH_WIDE },
 ]
 
+/** What a place costs by its map position alone: how far, how far off the landing's own heading, and the turn. */
+const placeCost = (align: number, turnSin: number, dist: number, tie: number): number =>
+  (1 - align) * BEHIND_COST * 0.5 + Math.abs(turnSin) * TURN_COST + Math.abs(dist - WANTED) * METRE_COST + tie
+/** How well a place lies in the direction the landing faces, in sixteenths (see the header). `lx`, `lz`: the way to the landing. */
+const alignOf = (lx: number, lz: number, faceX: number, faceZ: number): number => Math.round((-lx * faceX - lz * faceZ) * 16) / 16
+
 /**
  * Score one place for one stage, the arch standing at one of the TURNS to the landing, or return
  * Infinity where the stage rules it out. Lower is better. Fills `out` with what the site would be.
@@ -455,8 +461,7 @@ function consider(
   const nx = lx * turnCos - lz * turnSin, nz = lx * turnSin + lz * turnCos
   const rx = -nz, rz = nx
   const last = pass === 3
-  // How well the site lies in the direction the landing faces, in sixteenths (see the header).
-  const align = Math.round((-lx * faceX - lz * faceZ) * 16) / 16
+  const align = alignOf(lx, lz, faceX, faceZ)
   const inFront = align >= AHEAD_ALIGN
   const proudCap = pass === 3 ? Infinity : inFront ? ARCH_DECK_MAX_PROUD_AHEAD : ARCH_DECK_MAX_PROUD
   const out_ = (why: string): number => {
@@ -506,13 +511,7 @@ function consider(
   }
 
   // What is known without walking the ground round it. The rest only ever adds to a score.
-  const known = penalty
-    + (1 - align) * BEHIND_COST * 0.5
-    + Math.abs(turnSin) * TURN_COST
-    + relief * 4
-    + Math.abs(dist - WANTED) * METRE_COST
-    + (wet ? depth * 3 : 0)
-    + tie
+  const known = placeCost(align, turnSin, dist, tie) + penalty + relief * 4 + (wet ? depth * 3 : 0)
   if (known >= beat) return out_('beaten')
   penalty = 0
 
@@ -633,17 +632,31 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const best: Candidate = { ...trial }
   let found: Stage | null = null
   for (const stage of STAGES) {
+    // Every place and turn of the ring, those that cost least by position alone first: a good site is
+    // met early, and the search ends where position alone costs more than the best one found.
     const reachCells = Math.ceil(stage.far / LATTICE) + 1
+    const xs: number[] = [], zs: number[] = [], ties: number[] = [], costs: number[] = []
     for (let iz = -reachCells; iz <= reachCells; iz++) {
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
-        const tie = hash32(salt, ix, iz) / 4294967296
-        for (let turn = 0; turn < TURNS.length; turn++) {
-          const score = consider(ground, stage, turn, x, z, tie, faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
-          if (score < best.score) Object.assign(best, trial)
-          if (trial.blocked) break
-        }
+        const toX = wrapCoord(lx - x, size), toZ = wrapCoord(lz - z, size)
+        const dist = Math.sqrt(toX * toX + toZ * toZ)
+        if (!(dist >= stage.near && dist <= stage.far)) continue
+        const tie = hash32(salt, ix, iz) / 4294967296, align = alignOf(toX / dist, toZ / dist, faceX, faceZ)
+        xs.push(x); zs.push(z); ties.push(tie)
+        for (const [, turnSin] of TURNS) costs.push(placeCost(align, turnSin, dist, tie))
       }
+    }
+    const order = Uint32Array.from(costs, (_, i) => i).sort((a, b) => costs[a] - costs[b] || a - b)
+    const blocked = new Uint8Array(xs.length)
+    for (let n = 0; n < order.length; n++) {
+      const place = Math.floor(order[n] / TURNS.length), turn = order[n] % TURNS.length
+      if (blocked[place]) continue
+      // A hair of slack: a score adds the same terms in another order.
+      if (costs[order[n]] - 1e-9 >= best.score) break
+      const score = consider(ground, stage, turn, xs[place], zs[place], ties[place], faceX, faceZ, trial, best.score, stage === STAGES[0] && turn === 0 ? tally : undefined)
+      if (score < best.score) Object.assign(best, trial)
+      if (trial.blocked) blocked[place] = 1
     }
     if (best.score < Infinity) { found = stage; break }
   }
