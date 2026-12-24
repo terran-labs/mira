@@ -99,6 +99,10 @@ try {
   const status = await (await fetch(`${origin}/status`)).json()
   assert.deepEqual(status, { rooms: 3, players: 5 })
   console.log('PASS every room is counted, as three rooms and five players')
+  // The room object judges each seat by its own release, read from its own assets. If that read
+  // did not work inside a room object on the real runtime, the judge would be asleep.
+  assert.ok(logs.includes(`"judged":"${CURRENT}"`), 'a room object read its own release')
+  console.log('PASS room objects read their own release and judged each seat')
   console.log('RELEASE ROOMS OK')
 } catch (error) { console.error(logs.slice(-4000)); throw error }
 finally { for (const ws of sockets) ws.terminate(); await stop(); await rm(work, { recursive: true, force: true }) }
