@@ -11,9 +11,11 @@
  *
  * No failure here may cost more than that one request. Boot is the worst moment to judge a worker:
  * its script is still being fetched on a cold cache beside the physics download and the shader
- * compile, so silence means slow far more often than dead. A boot request that times out falls
- * back alone and the worker stays for every later world; only an error event, which proves it
- * cannot run, gives it up. Its late answer comes back under a key no other request listens for.
+ * compile, so silence means slow far more often than dead. A boot request that times out ends
+ * that worker, so the abandoned job does not run beside the main thread's own build or stand in
+ * the queue ahead of the first dive, and hands back "none yet": the terrain makes a fresh worker
+ * on its next request. Only an error event, which proves a worker cannot run here, hands back
+ * "never" for the visit.
  *
  * Only the ground is asked for, never the far chunks. Their level comes from the graphics level,
  * whose preset reaches the registry during game.init (QualityController.initialize, after the
@@ -30,22 +32,18 @@ export function terrainKey(seed: number, settings: TerrainSettings): string { re
 
 export interface BootTerrain {
   key: string
-  /** The worker, to keep for later worlds; null only once an error event has shown it cannot run. */
-  worker: Worker | null
+  /**
+   * The worker, to keep for later worlds. Undefined is "none yet": this one was ended after a boot
+   * timeout and the terrain makes another when it next needs one. Null is "never this visit": an
+   * error event or a failed post showed a worker cannot run.
+   */
+  worker: Worker | null | undefined
   /** The world, or null when the terrain must generate it itself. Never rejects. */
   result: Promise<TerrainResult | null>
 }
 
 /** A settled request: what the terrain's constructor takes. */
 export type BootGround = Omit<BootTerrain, 'result'> & { result: TerrainResult | null }
-
-/**
- * The boot request's key on the wire. A boot request that timed out may still be answered much
- * later; under the world's own key that answer could be taken by a later request for the same
- * world, which asked for far chunks and would get a world without them. Nothing else ever
- * listens for this one.
- */
-const bootWireKey = (key: string) => `boot:${key}`
 
 /** `timeoutMs`: how long the worker may stay silent on this request (for tests; the game uses the default). */
 export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): BootTerrain | null {
@@ -56,16 +54,18 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): B
   const boot: BootTerrain = { key: terrainKey(seed, settings), worker, result: Promise.resolve(null) }
   // Remember the last world (#872): this ground-only request is answered from any kept copy of
   // the same world, without that copy's far chunks (worldStore.ts).
-  boot.result = requestTerrain(worker, bootWireKey(boot.key), seed, settings, timeoutMs, undefined, rememberWorld.value > 0.5).then(result => {
+  boot.result = requestTerrain(worker, boot.key, seed, settings, timeoutMs, undefined, rememberWorld.value > 0.5).then(result => {
     if ('data' in result) return result
     if ('broken' in result) {
+      // Either way this instance is ended: its job is abandoned and must not run on. An error is
+      // "never this visit"; a timeout is only "none yet" and leaves no late answer behind.
+      worker.terminate()
       if (result.dead === 'error') {
         console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
-        worker.terminate()
         boot.worker = null
       } else {
-        // Slow, not broken: this world is generated on the main thread, the worker is kept.
         console.warn('Terrain worker not ready for the first world; generating it on the main thread.', result.broken)
+        boot.worker = undefined
       }
     } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
     return null
