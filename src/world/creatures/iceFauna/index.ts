@@ -5,8 +5,9 @@
  * slope off the frozen sea, dither at the brow and toboggan down in a cascade; Weddell seals lounging
  * on the ice; and a pair of arctic foxes on a playful round near the shore (plan.ts).
  *
- * Draws: every animal goes through one FaunaBatch with the land animals' two shared materials, so no
- * new pipeline is compiled. Everything is built and added under the loading cover.
+ * Draws: two FaunaBatches. The penguins and seals wear the ice skin (skin.ts: the land coat with no
+ * hair texture), the foxes the land animals' fur coat; both share one polished material for eyes. So
+ * the family adds one material, the skin. Everything is built and added under the loading cover.
  *
  * Time: every pose is read at `shown`, which follows the room clock (`dayNow()`) and stops with the
  * game. While the game is paused or an Ultra Shot is capturing nothing moves (#796).
@@ -35,6 +36,7 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
+import { iceSkin } from './skin'
 import { buildFox, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose } from './models'
 import { planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from './pose'
@@ -113,10 +115,16 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   }
   current()
 
-  const palette = materials(mobile)
-  const batch = new FaunaBatch()
-  const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x1ce) }
-  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P): Animal<P> => {
+  // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
+  // the skin palette's polished material for eyes, so the family adds exactly one material (the
+  // skin) to what the land animals use; both are built here, under the loading cover.
+  const skin = iceSkin(mobile)
+  const fur = materials(mobile)
+  const smoothBatch = new FaunaBatch(), furBatch = new FaunaBatch()
+  const random = randomStream(data.seed ^ 0x1ce)
+  const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
+  const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
+  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, coat: Coat = smooth): Animal<P> => {
     const { model, root } = build(coat, scale)
     const holder = new THREE.Group()
     holder.name = name
@@ -129,8 +137,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const penguins: Animal<PenguinPose>[][] = plan.files.map((f, i) =>
     f.members.map((m, k) => make(buildPenguin, m.scale, `Penguin ${i}.${k}`, newPenguinPose())))
   const seals = plan.seals.map((s, i) => make(buildSeal, s.scale, `Weddell seal ${i}`, newSealPose()))
-  const foxes = plan.foxes.flatMap((r, i) => [0, 1].map(w => make(buildFox, r.scales[w], `Arctic fox ${i}.${w}`, newFoxPose())))
-  batch.build(group, palette.fur, palette.polished, !mobile)
+  const foxes = plan.foxes.flatMap((r, i) => [0, 1].map(w => make(buildFox, r.scales[w], `Arctic fox ${i}.${w}`, newFoxPose(), furred)))
+  smoothBatch.build(group, skin.fur, skin.polished, !mobile)
+  furBatch.build(group, fur.fur, skin.polished, !mobile)
 
   // Force fields, as the other families keep them.
   const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
@@ -166,7 +175,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
-    yield* batch.warmMeshes(camera)
+    yield* smoothBatch.warmMeshes(camera)
+    yield* furBatch.warmMeshes(camera)
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
@@ -181,7 +191,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     for (const file of penguins) for (const a of file) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
-    batch.sync()
+    smoothBatch.sync(); furBatch.sync()
   }
 
   /** The nearest slow person within range of (x, z): their position, or undefined. */
@@ -310,7 +320,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
       a.model.pose(a.pose, shown)
     }
-    batch.sync()
+    smoothBatch.sync(); furBatch.sync()
   }
 
   // Bots and gear keep clear of each animal where it was last drawn.
@@ -337,7 +347,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const handle: IceFaunaHandle = {
     update,
     plan: current,
-    triangles: () => batch.triangles,
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
     dispose(): void {
       if (active === handle) active = null
       disposed = true
@@ -347,8 +357,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       for (const a of [...seals, ...foxes]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
-      batch.dispose()
-      palette.dispose()
+      smoothBatch.dispose()
+      furBatch.dispose()
+      skin.dispose()
+      fur.dispose()
       scene.remove(group)
     },
   }

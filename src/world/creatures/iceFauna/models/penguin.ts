@@ -12,23 +12,23 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   root.scale.setScalar(scale)
   const body = joint(root,'body')
   const head = joint(body,'head',.018,.219)
-  const eyes = joint(head,'eyes',.055,.083)
+  const eyes = joint(head,'eyes',.045,.081)
   const jaw = joint(head,'jaw',.076,.057)
   const nose = joint(head,'nose',.168,.069)
 
   const suit = new Sculpt(ctx,body,'Adélie bib')
-  const skin = { grain: .08, steps: 2, rings: 16 }
+  const skin = { grain: .08, steps: 2, rings: 12 }
   suit.loft([
     [-.051,-.285,0,.019,.031],[-.027,-.251,0,.078,.086],[-.012,-.181,0,.13,.117],
-    [0,-.071,0,.158,.135],[0,.029,0,.154,.136],[.003,.122,0,.136,.122],
-    [.012,.19,0,.106,.1],[.018,.23,0,.089,.088],[.021,.277,0,.036,.041],
-  ], p => p.x > -.014 + Math.max(0,p.y-.085)*.51 && p.y < .224 ? snow : night, skin)
+    [0,-.071,0,.158,.135],[0,.029,0,.154,.136],[.015,.126,0,.136,.122],
+    [.018,.219,0,.106,.102],[.018,.258,0,.09,.09],[.018,.302,0,.045,.046],
+  ], p => p.x > -.014 + Math.max(0,p.y-.085)*.51 && p.y < .186-.044*(p.z/.11)**2 ? snow : night, skin)
   suit.finish()
   const cap = new Sculpt(ctx,head,'Velvet hood')
   cap.loft([
-    [-.003,-.054,0,.025],[0,-.013,0,.092],[.013,.049,0,.104,.1],[.022,.095,0,.091,.089],
-    [.022,.14,0,.058,.061],[.021,.16,0,.012],
-  ], black, { ...skin, rings: 14 })
+    [0,-.082,0,.047],[0,-.042,0,.091],[0,0,0,.106,.102],[0,.05,0,.102,.1],
+    [.009,.095,0,.091,.09],[.015,.14,0,.061,.062],[.016,.16,0,.012],
+  ], black, skin)
   cap.loft([[.071,.072,0,.024,.031],[.106,.073,0,.019,.025],[.15,.071,0,.011,.015],[.168,.068,0,.004]],
     p => p.x > .146 ? horn : night, { ...skin, rings: 8 })
   cap.finish()
@@ -37,8 +37,10 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   bill.finish()
   const glints = new Sculpt(ctx,eyes,'White eye rings',true)
   for (const s of sides) {
-    glints.oval([0,0,s*.086],[.0109,.0109,.005],white,0,7)
-    glints.oval([.001,0,s*.089],[.0076,.0077,.005],0x08111e,0,6)
+    // A single domed disc keeps the white rim visible through a blink.
+    glints.loft([[0,0,s*.071,.011],[0,0,s*.092,.017],
+      [0,0,s*.094,.0105],[0,0,s*.097,.002]],
+    (_, _top, _side, t) => t < .6 ? snow : night, {axis:[1,0,0],rings:12,steps:3})
   }
   glints.finish()
   const tail = new Sculpt(ctx,joint(body,'tail',-.058,-.222),'Stiff tail')
@@ -48,12 +50,14 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     const wing = joint(body,s < 0 ? 'flipperL' : 'flipperR',0,.133,.109*s)
     const foot = joint(body,s < 0 ? 'footL' : 'footR',-.025,-.244,.058*s)
     const blade = new Sculpt(ctx,wing,'White edged flipper')
-    blade.loft([[0,.025,0,.026,.016],[0,-.032,s*.025,.053,.018],[-.026,-.121,s*.041,.047,.012],
-      [-.075,-.222,s*.046,.026,.008],[-.113,-.265,s*.04,.003]],
-    (p,top) => s*p.z < .032 && top > -.78 ? snow : night, {...skin,rings:10})
+    blade.loft([[0,.027,0,.031,.017],[0,-.028,s*.025,.054,.021],
+      [-.018,-.088,s*.042,.066,.019],[-.044,-.155,s*.048,.062,.016],
+      [-.072,-.215,s*.049,.047,.012],[-.09,-.246,s*.048,.029,.01],
+      [-.098,-.258,s*.046,.008,.005]],
+    (_,top) => top < -.76 ? snow : night, {...skin,rings:10})
     blade.finish()
     const web = new Sculpt(ctx,foot,'Webbed toes')
-    web.loft([[-.033,-.022,0,.018,.023],[0,-.045,0,.029,.03],[.048,-.063,s*.009,.013,.043],
+    web.loft([[-.028,-.023,0,.021,.026],[.025,-.057,s*.007,.021,.04],
       [.116,-.065,s*.021,.008,.047],[.131,-.065,s*.023,.004,.031]],pink,{...skin,rings:8,steps:1})
     web.finish()
     return { s, wing, foot }
@@ -69,7 +73,12 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       for (const {s,wing,foot} of limbs) {
         const step = s * gait * Math.cos(p.stride)
         const spread = Math.max(unit(p.flipperSpread),display)
-        wing.rotation.set(-s*spread*1.44, -s*signed(p.flap)*.82, -.14*step, 'YXZ')
+        // Once the body tips forward, its X axis points down. Roll the
+        // paddle flat first, then sweep it out without lifting the tip.
+        const stroke = signed(p.flap)
+        const sweep = (1-prone)*spread*1.44 + prone*(.07+.47*spread)
+        const roll = (1-prone)*(-stroke*.82) + prone*(1.25-.34*stroke)
+        wing.rotation.set(-s*sweep, s*roll, -.14*step, 'XYZ')
         foot.rotation.z = -.31*step - 1.48*prone + s*.38*prone*unit(p.kick)*Math.sin(p.kickPhase)
         foot.position.y = -.244 + .047*Math.max(0,step)
       }

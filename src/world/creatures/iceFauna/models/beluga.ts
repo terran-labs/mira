@@ -1,5 +1,6 @@
 import { Group, Vector3 } from 'three/webgpu'
 import { Sculpt, joint, sides, color, mix, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { section } from './spine'
 import { look, signed, unit } from './face'
 import type { IceBuilder, IceModelBuild, WhalePose } from './types'
 
@@ -38,26 +39,26 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     }
   }
 
+  const profile = [
+    [-1.36-stock-.089,0,.014,.014],[-1.36-stock,0,.067,.079],[-1.36-stock*.73,0,.115,.092],
+    [-1.36-stock*.39,0,.177,.131],[-1.36,0,.229,.183],[-1.153,0,.277,.233],
+    [-.941,0,.322,.289],[-.73,0,.373,.349],[-.53,0,.427,.405],[-.306,0,.491,.469],
+    [0,0,.533,.517],[.32,0,.526,.509],[.595,0,.484,.478],[.825,0,.414,.408],
+    [.99,0,tusk ? .38 : .355,.369],[1.185,0,tusk ? .37 : .318,.35],
+    [1.348,0,tusk ? .346 : .284,.326],[1.508,-.054,tusk ? .294 : .208,.265],
+    [1.627,-.095,tusk ? .194 : .136,.183],[tusk ? 1.712 : 1.725,-.113,.087,.111],
+    [tusk ? 1.744 : 1.771,-.123,.041,.063],
+  ]
   const trunk = new Sculpt(ctx,chest,'Low Arctic ridge')
-  trunk.loft([
-    [-.858,0,0,.052],[-.747,0,0,.304,.287],[-.53,0,0,.427,.405],[-.306,0,0,.491,.469],
-    [0,0,0,.533,.517],[.32,0,0,.526,.509],[.595,0,0,.489,.478],
-    [.825,0,0,.413,.397],[.99,0,0,.355,.36],[1.119,0,0,.275,.287],[1.23,0,0,.052],
-  ],coat(0),skin)
+  trunk.loft(section(profile,8,14,0),coat(0),skin)
   trunk.loft([[-.52,.403,0,.012,.026],[-.36,.481,0,.031,.05],[-.14,.513,0,.047,.056],
     [.041,.526,0,.036,.042],[.246,.515,0,.009,.021]],coat(0),{...skin,rings:10,steps:2})
   trunk.finish()
   const loin = new Sculpt(ctx,tail1,'Arched loin')
-  loin.loft([
-    [-1.02,0,0,.036],[-.96,0,0,.16,.12],[-.83,0,0,.229,.183],[-.623,0,0,.284,.224],
-    [-.332,0,0,.344,.309],[0,0,0,.427,.405],[.18,0,0,.341,.327],[.305,0,0,.027],
-  ],coat(-.53),{...skin,rings:20,steps:2})
+  loin.loft(section(profile,4,8,-.53),coat(-.53),{...skin,steps:2})
   loin.finish()
   const keel = new Sculpt(ctx,tail2,'Tail stock')
-  keel.loft([
-    [-stock-.089,0,0,.014],[-stock,0,0,.067,.079],[-stock*.73,0,0,.105,.092],
-    [-stock*.39,0,0,.177,.122],[0,0,0,.229,.183],[.133,0,0,.18,.153],[.194,0,0,.022],
-  ],coat(-1.36),{...skin,rings:20,steps:2})
+  keel.loft(section(profile,0,4,-1.36),coat(-1.36),{...skin,steps:2})
   keel.finish()
   const edge: Paint = (_,top,side,t) => tusk ? mix(blue,slate,smooth(top,-.91,.42)+.21*side*side)
     : mix(cream,blue,.47*side*side + .39*t)
@@ -81,12 +82,7 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   })
   lobes.finish()
   const skull = new Sculpt(ctx,head,'Short whale muzzle')
-  skull.loft([
-    [-.25,0,0,.029],[-.166,0,0,.29,.294],[0,0,0,.355,.36],
-    [.195,-.012,0,tusk ? .37 : .318,.357],[.358,-.026,0,tusk ? .346 : .284,.326],
-    [.518,-.054,0,tusk ? .294 : .208,.265],[.637,-.095,0,tusk ? .194 : .136,.183],
-    [tusk ? .722 : .735,-.113,0,.087,.111],[tusk ? .754 : .781,-.123,0,.041,.063],
-  ],coat(.99),skin)
+  skull.loft(section(profile,14,20,.99),coat(.99),skin)
   if (melon) {
     const dome = new Sculpt(ctx,melon,'Flexible melon')
     dome.loft([[-.207,-.011,0,.046],[-.141,.012,0,.192,.209],[.022,.026,0,.234,.301],
