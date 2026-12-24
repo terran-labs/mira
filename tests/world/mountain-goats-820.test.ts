@@ -818,7 +818,12 @@ it('make up their mind which way to go round, and do not dither', () => {
       if (ux * vx + uz * vz < 0) turns++
       vx = ux; vz = uz
     }
-    expect(turns, `times it turned back, a goat of ${scale} ${place} m off the middle of ${width} m of ledge ${rock ? 'under rock' : 'on a ridge'}, a vehicle at ${speed} m/s that stops ${line} m off it`).toBeLessThan(4)
+    const label = `a goat of ${scale} ${place} m off the middle of ${width} m of ledge ${rock ? 'under rock' : 'on a ridge'}, a vehicle at ${speed} m/s that stops ${line} m off it`
+    expect(turns, `times it turned back, ${label}`).toBeLessThan(4)
+    // And it got somewhere: on its feet, on the ledge, beside the vehicle and not in it.
+    expect(ride.lift, `still in the air, ${label}`).toBe(0)
+    expect(Math.hypot(ride.x, place + ride.z - line), `metres from the middle of the vehicle, ${label}`).toBeGreaterThan(.75 * hull)
+    expect(Math.min(width / 2 + place + ride.z, rock ? Infinity : width / 2 - place - ride.z), `metres inside the brink, ${label}`).toBeGreaterThan(0)
   }
 })
 
