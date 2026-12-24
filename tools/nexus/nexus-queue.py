@@ -249,7 +249,9 @@ def stale(tips_file):
         if tip and not git('rev-parse', '-q', '--verify', tip + '^{commit}'):
             rows.append(('stale?', j, f"{j['branch']} has moved to {tip[:9]}, which is not on Nexus"))
         elif tip and behind(c, tip):
-            rows.append(('stale', j, f"{git('rev-list', '--count', c + '..' + tip)} commits behind {j['branch']}"))
+            # Nobody builds on a release branch, so a job on an older commit of one is the "before" of a comparison.
+            base = j['branch'].startswith('release/')
+            rows.append(('base?' if base else 'stale', j, f"{git('rev-list', '--count', c + '..' + tip)} commits behind {j['branch']}" + (': the base of a comparison?' if base else '')))
         elif tip and behind(tip, c):
             rows.append(('ahead', j, f"ahead of {j['branch']}: not pushed yet"))
         elif newer:
