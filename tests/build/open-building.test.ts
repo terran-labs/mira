@@ -161,7 +161,9 @@ describe('what a guest may not do', () => {
     open(host)
     say(sam, { type: 'reset' }); settle(host, sam)
     expect(host.peer.of('reset').length).toBe(2)
-    expect(join('Last').welcome.params[buildEveryone.def.id]).toBe(true)
+    say(host, { type: 'build', h: 'p', w: KEY, q: 50, i: 0, n: 1, d: [] })
+    say(sam, { type: 'build-edit', h: 'p', w: KEY, q: 60, add: [pad(300)], drop: [] })
+    expect(xs(join('Last'))).toEqual([300])
   })
 
   it('fill the world, alone or between them, and whoever started it can still build', () => {
