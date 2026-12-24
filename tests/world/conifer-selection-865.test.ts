@@ -62,13 +62,17 @@ function drive(view: ConiferView, steps: number) {
   const frustum = new THREE.Frustum()
   const projection = new THREE.Matrix4()
   const r = stream(7)
-  const total = { old: { sorts: 0, sorted: 0 }, next: { sorts: 0, sorted: 0 }, hero: 0, drawn: 0 }
+  const zero = () => ({ sorts: 0, sorted: 0, written: 0, uploads: 0 })
+  const total = { old: zero(), next: zero(), hero: 0, drawn: 0, wrapped: 0 }
   let heading = 0
   camera.position.set(0, 12, 0)
   for (let step = 0; step < steps; step++) {
     // A drive with turns, two jumps across the map and a run across the world seam.
     heading += (r() - 0.5) * 0.25
     if (step === 60 || step === 130) camera.position.set((r() - 0.5) * SIZE, 12, (r() - 0.5) * SIZE)
+    // The seam run starts close to the edge of the world and drives straight over it.
+    if (step === 150) { camera.position.set(SIZE / 2 - 60, 12, 40); heading = Math.PI / 2 }
+    if (step > 150) heading = Math.PI / 2 + (r() - 0.5) * 0.05
     const pace = step > 150 ? 9 : 1.2
     camera.position.x += Math.sin(heading) * pace
     camera.position.z += Math.cos(heading) * pace
@@ -80,8 +84,11 @@ function drive(view: ConiferView, steps: number) {
     const cull = step % 10 === 9 ? null : frustum
     old.update(camera, cull, view)
     next.update(camera, cull, view)
-    total.old.sorts += old.work.sorts; total.old.sorted += old.work.sorted
-    total.next.sorts += next.work.sorts; total.next.sorted += next.work.sorted
+    for (const key of ['sorts', 'sorted', 'written', 'uploads'] as const) {
+      total.old[key] += old.work[key]
+      total.next[key] += next.work[key]
+    }
+    if (Math.abs(camera.position.x) > SIZE / 2) total.wrapped++
 
     const a = meshes(old), b = meshes(next)
     expect(b.length).toBe(a.length)
@@ -117,5 +124,10 @@ describe('conifer selection without the per-frame sort (#865)', () => {
     if (view.heroCount > 0) expect(total.hero).toBeGreaterThan(0)
     expect(total.old.sorts).toBe(220)
     expect(total.next.sorted).toBeLessThan(total.old.sorted)
+    console.log(`#865 ${_name}: matrices written before ${total.old.written}, after ${total.next.written}; mesh buffers sent before ${total.old.uploads}, after ${total.next.uploads}`)
+    // The path really crossed the seam, where kept trees must be rewritten.
+    expect(total.wrapped).toBeGreaterThan(10)
+    expect(total.next.written).toBeLessThan(total.old.written)
+    expect(total.next.uploads).toBeLessThanOrEqual(total.old.uploads)
   })
 })

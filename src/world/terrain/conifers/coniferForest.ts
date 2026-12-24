@@ -152,8 +152,15 @@ export class ConiferForest {
    * hold the two side by side.
    */
   referenceSort = false
-  /** Sorting done by the last update: how many sorts ran and how many trees they held. */
-  readonly work = { sorts: 0, sorted: 0 }
+  /**
+   * Work done by the last update: how many sorts ran, how many trees they held, how many
+   * tree matrices were written and how many meshes had their instance buffers sent again.
+   */
+  readonly work = { sorts: 0, sorted: 0, written: 0, uploads: 0 }
+  /** Which copy of the wrapped world each tree was last drawn in, and whether that changed. */
+  private readonly wrapX: Int16Array
+  private readonly wrapZ: Int16Array
+  private readonly moved: Uint8Array
   private readonly m = new THREE.Matrix4()
   private readonly q = new THREE.Quaternion()
   private readonly p = new THREE.Vector3()
@@ -170,6 +177,9 @@ export class ConiferForest {
     this.count = trees.length
     this.data = new Float32Array(trees.length * STRIDE)
     this.dist = new Float32Array(trees.length)
+    this.wrapX = new Int16Array(trees.length)
+    this.wrapZ = new Int16Array(trees.length)
+    this.moved = new Uint8Array(trees.length)
     this.uniforms.worldSize.value = worldSize
     this.cellsPerSide = Math.max(1, Math.round(worldSize / CELL))
     trees.forEach((t, i) => {
@@ -320,7 +330,7 @@ export class ConiferForest {
       if (list) this.visit(list, cam, frustum, view.shadows, reach)
     }
     const work = this.work
-    work.sorts = work.sorted = 0
+    work.sorts = work.sorted = work.written = work.uploads = 0
     // Nothing below needs the trees in reach in distance order: a tree that keeps its level
     // keeps its slot wherever it stands in the list. Only the trees entering a mesh take slots
     // nearest first, and they are sorted where they enter (a few on most frames, none on many).
@@ -393,7 +403,12 @@ export class ConiferForest {
       for (const i of want) {
         const slot = slots.of.get(i)
         if (slot === undefined) { fresh.push(i); continue }
+        // A tree that keeps its slot has the same matrix as last time unless the camera
+        // crossed the seam and it is now drawn a world's width away. Writing it again only
+        // sent an unchanged buffer to the GPU on every camera move.
+        if (!this.moved[i] && !this.referenceSort) continue
         this.place(mesh, slot, i, cam)
+        work.written++
         dirty = true
       }
       // Entering trees take free slots nearest first, ties in the order they were visited
@@ -413,6 +428,7 @@ export class ConiferForest {
         const t = d[i * STRIDE + 6]
         mesh.setColorAt(slot, this.c.setRGB(t, t * 0.98, t * 0.94))
         this.place(mesh, slot, i, cam)
+        work.written++
         dirty = true
       }
       // Give back trailing empty slots so the draw does not grow without end.
@@ -421,6 +437,7 @@ export class ConiferForest {
       // An empty level is not drawn at all (no zero-count draw, one draw call fewer).
       mesh.visible = mesh.count > 0
       if (!dirty || !mesh.count) continue
+      work.uploads++
       mesh.instanceMatrix.clearUpdateRanges()
       mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16)
       mesh.instanceMatrix.needsUpdate = true
@@ -436,7 +453,8 @@ export class ConiferForest {
     for (const i of list) {
       const o = i * STRIDE
       let dx = d[o] - cam.x, dz = d[o + 2] - cam.z
-      if (size > 0) { dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size) }
+      let kx = 0, kz = 0
+      if (size > 0) { kx = Math.round(dx / size); kz = Math.round(dz / size); dx -= size * kx; dz -= size * kz }
       const v = this.variants[d[o + 7]]
       // The material and billboard dissolve by distance to the trunk root.
       // Only culling and shadows need the scaled crown's centre and radius.
@@ -448,6 +466,11 @@ export class ConiferForest {
         this.sphere.radius = radius
         if (!frustum.intersectsSphere(this.sphere)) continue
       }
+      // The same rounding `place` uses. A tree gathered on the last update too (every tree
+      // that kept a slot was) compares against the copy it was drawn in then.
+      this.moved[i] = kx !== this.wrapX[i] || kz !== this.wrapZ[i] ? 1 : 0
+      this.wrapX[i] = kx
+      this.wrapZ[i] = kz
       this.dist[i] = dist
       this.order.push(i)
     }
