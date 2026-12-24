@@ -34,12 +34,15 @@
 //   manifest with its `head`, its `sha256` and the `base` commits it needs. To restore, compare the
 //   sha256 first, then in a clone that has the base: git fetch <file>.bundle rescued:refs/heads/<name>.
 //   A bundle carries whole commits, so when one of them holds what looks like a secret, or a binary
-//   nobody can search for one, there is no bundle.
+//   nobody can search for one, there is no bundle. What the same file on origin's main says already is no
+//   secret, and neither are two names in two files (HARMLESS). The output counts what passed for such a reason.
 //   Files: one tar of those that are new or changed since the last copy, beside a manifest that says
 //   which tar holds every file. A file that is byte for byte on main or a release branch is not sent:
 //   the manifest names its `blob`. To restore, check out the manifest's `head`, unpack the tars it names
 //   from oldest to newest, git cat-file blob <blob> for the others, then remove the files under `deleted`.
-// Files that git ignores are listed and not copied; build output and caches are only counted. Files
+// Files that git ignores are listed and not copied; build output and caches are only counted. What a browser
+// test left under output/playwright/ is build output too, unless it is a script, and each such folder is named
+// with its count and size. Files
 // named like secrets are listed and never opened. A file that holds something shaped like a key or
 // token, or a binary nobody can search, is left out too, and only its name is ever shown.
 // In some places this tool opens no file, not even to search it, and shows only how many there are, their
@@ -85,6 +88,9 @@ const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_
 /** Build output or a cache: a source map, a name in BUILD, or a folder like dist-build1/ or .vite-glass-cache/. A file may be called dist-fade.ts. */
 const isJunk = (path) => /\.(js|mjs|css)\.map$/.test(path) || path.split('/').some((part, i, all) => BUILD.has(part) || (i < all.length - 1 && /^dist[-_.]|^\.[\w.-]*cache$/i.test(part)))
 
+/** The folder of browser test output that a new file lies in, or null. A script there is somebody's work, so it is kept like any other. */
+const testOutput = (path) => (/\.([cm]?[jt]s|[jt]sx|py|sh)$/i.test(path) ? null : /^(?:.*?\/)?output\/playwright(?=\/)/.exec(path)?.[0] ?? null)
+
 const SECRET_FILE = /^\.env|\.env(\.|$)|^\.dev\.vars|^creator-links|^\.(netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)$|^service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
 const KEY_HOLDER = new Set(['', '.txt', '.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.plist', '.csv', '.log', '.xml'])
@@ -103,6 +109,38 @@ const SECRET_TEXT = [
 ].join('|')
 /** A file in UTF-16 has a zero byte beside every letter. */
 export const holdsSecret = (text) => new RegExp(SECRET_TEXT).test(text.replaceAll('\0', ''))
+
+/**
+ * Everything in this text that looks like a secret, each with its name and its whole value. A pattern stops
+ * after as many characters as it needs, so by its match alone two keys that begin alike would be the same.
+ */
+function secretsIn(text) {
+  const found = new Map(), next = new RegExp(SECRET_TEXT, 'g')
+  for (let m; (m = next.exec(text)); next.lastIndex = m.index + 1) {
+    let from = m.index, to = from + m[0].length
+    while (from > 0 && /[\w$-]/.test(text[from - 1])) from--
+    if (!/["'`]/.test(text[to - 1])) while (to < text.length && /[^\s"'`]/.test(text[to])) to++
+    found.set(from, text.slice(from, to))
+  }
+  return [...found.values()]
+}
+
+/** Names that look like a secret's and are none: each in its one file, and only with a value of this kind (the coordinator, 24 December 2026). */
+const HARMLESS = [
+  { path: 'dashboard/stats.json', is: /^tokens"[ \t]*:[ \t]*\d{1,12}[,}\]]*$/, why: '"tokens" counts usage there' },
+  { path: 'src/ui/galaxy/presence.ts', is: /^credentials[ \t]*:[ \t]*'(omit|same-origin|include)'$/, why: '"credentials" is an option of fetch there' },
+]
+
+/**
+ * Why everything in this file that looks like a secret is none, one reason for each, or null when only one
+ * of them has no reason. `onMain` is the text of the same file on origin's main, which everybody can read.
+ */
+export function harmless(path, text, onMain) {
+  if (/\0|-----BEGIN/.test(text)) return null // a pattern sees no more of such a key than its first line
+  const known = new Set(secretsIn(onMain))
+  const why = secretsIn(text).map((s) => (known.has(s) ? "the same file on origin's main has it too" : HARMLESS.find((h) => h.path === path && h.is.test(s))?.why))
+  return why.length && why.every(Boolean) ? why : null
+}
 
 // Binaries in which a search of the bytes finds text that was put there: pictures, sound, film, glTF meshes, and text in UTF-16.
 const OPEN = /^(?:\x89PNG|\xff\xd8\xff|GIF8|glTF|RIFF|OggS|fLaC|ID3|\x1aE\xdf\xa3|....ftyp|\xff\xfe|\xfe\xff)/s
@@ -135,7 +173,7 @@ export function looksSecret(path, known = false) {
 
 /** What the backup does with one uncommitted file. `known` is true for a file git already tracks. */
 export function sortFile({ path, size, known }) {
-  if (!known && isJunk(path)) return 'buildOutput'
+  if (!known && (isJunk(path) || testOutput(path))) return 'buildOutput'
   if (looksSecret(path, known)) return 'secretLike'
   return size > TOO_LARGE ? 'tooLarge' : 'keep'
 }
@@ -203,12 +241,12 @@ const UNCHECKED = 'its unpushed files could not be checked for secrets'
  * Why these unpushed commits may not leave this Mac at all, not even for the private folder, or null.
  * `adds` are the files they add, `sizes` their bytes by blob, `published` the paths already on the public
  * release line. `checked` holds the blobs with a secret in them, the blobs that are text, the `sealed`
- * ones that may hide a secret from a search, and whether a message holds one. It is null when the search
- * did not finish.
+ * ones that may hide a secret from a search, the `excused` files in which it is none, by blob and path, and
+ * whether a message holds one. It is null when the search did not finish.
  */
 export function mustStay({ adds, sizes, published, checked }) {
   if (!checked) return UNCHECKED
-  return adding(adds, (a) => looksSecret(a.path, published.has(a.path)) || checked.secret.has(a.blob), 'what looks like a secret')
+  return adding(adds, (a) => looksSecret(a.path, published.has(a.path)) || (checked.secret.has(a.blob) && !checked.excused?.has(`${a.blob} ${a.path}`)), 'what looks like a secret')
     ?? (checked.message ? 'the message of an unpushed commit holds what looks like a secret' : null)
     ?? adding(adds, (a) => !a.repository && !(sizes.get(a.blob) <= TOO_LARGE), 'a file over 50 MB') // or one whose size nobody could read
     ?? adding(adds, (a) => !a.repository && (SEALED.test(a.path) || checked.sealed.has(a.blob)), 'packed or binary files that cannot be searched for secrets')
@@ -382,7 +420,7 @@ async function readFiles(path, worktrees, places, leftOut = {}) {
   const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
   const real = realpathSync.native(path), closed = (name) => placeOf(join(real, name), places) ?? (/^\.runtime(\/|$)/.test(name) ? join(path, '.runtime') : undefined)
   // What git ignores is not copied, only named. A folder that is ignored whole is one name, and so is a closed place.
-  const files = [], skipped = { ignored: [...new Set(status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)).map((p) => closed(p) ?? p))], places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], closedCopies: 0, buildOutput: status.ignored.filter(isJunk).length }
+  const files = [], skipped = { ignored: [...new Set(status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !isJunk(p)).map((p) => closed(p) ?? p))], places: {}, secretLike: [], sealed: [], tooLarge: [], otherRepositories: [], unreadable: [], closedCopies: 0, buildOutput: status.ignored.filter(isJunk).length, testOutput: {} }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
@@ -402,7 +440,15 @@ async function readFiles(path, worktrees, places, leftOut = {}) {
       const before = leftOut[name], kind = before?.size === file.size && before.mtime === file.mtime ? before.why : sortFile(file)
       if (kind === 'keep') files.push(file)
       else if (Array.isArray(skipped[kind])) skipped[kind].push(name)
-      else skipped[kind]++
+      else {
+        skipped[kind]++
+        const folder = testOutput(name)
+        if (folder) {
+          const count = skipped.testOutput[join(path, folder)] ??= { files: 0, bytes: 0 }
+          count.files++
+          count.bytes += file.size
+        }
+      }
       if (kind === 'keep') newest = Math.max(newest, file.mtime) // what is left out is listed under `skipped`
     }
   }
@@ -564,7 +610,7 @@ async function survey(main, only, index, save, places) {
 
   // Only the names of blobs that match come back, never their text.
   let secret = null, text = null
-  const sealed = new Set()
+  const sealed = new Set(), excused = new Set(), allowed = new Map()
   try {
     // 6 s against 33 for -E over 3,436 files, but not every git is built with it.
     const secrets = async () => { try { return await matching(main, blobs, ['-P', '-e', SECRET_TEXT]) } catch { return matching(main, blobs, ['-E', '-e', SECRET_TEXT]) } }
@@ -573,6 +619,23 @@ async function survey(main, only, index, save, places) {
     for (const blob of blobs.filter((b) => !text.has(b) && sizes.get(b) > 0 && sizes.get(b) <= TOO_LARGE)) {
       const said = searched('', await git(main, ['cat-file', 'blob', blob], { encoding: 'latin1' }))
       if (said) ({ secret, sealed })[said].add(blob)
+    }
+    // Without origin's main, or for a large file, there is no excuse.
+    const tip = origin?.tips.get('main'), judged = new Set()
+    if (onOrigin.has(tip)) for (const { path, blob } of [...commits.values()].flatMap((c) => c.adds)) {
+      const file = `${blob} ${path}`
+      if (!secret.has(blob) || !text.has(blob) || !(sizes.get(blob) <= MB) || judged.has(file)) continue
+      judged.add(file)
+      const there = await local('git', ['--no-optional-locks', '-C', main, 'cat-file', 'blob', `${tip}:${path}`], { encoding: 'latin1' })
+      const reasons = harmless(path, await git(main, ['cat-file', 'blob', blob], { encoding: 'latin1' }), there.code ? '' : there.out)
+      if (!reasons) continue
+      excused.add(file)
+      for (const why of reasons) {
+        const count = allowed.get(`${path} ${why}`) ?? { path, why, times: 0, versions: new Set() }
+        count.times++
+        count.versions.add(blob)
+        allowed.set(`${path} ${why}`, count)
+      }
     }
   } catch (e) {
     secret = null
@@ -591,7 +654,7 @@ async function survey(main, only, index, save, places) {
     const own = read.get(path), unpushed = reach.get(branch) ?? unpushedFrom(head, commits)
     if (!unpushed.size && !shutHere && !own?.changed.length && !own?.untracked.length && !own?.deleted.length) continue
     const copy = index.copies[path], still = own?.files.filter((f) => !isHeld(f, copy?.files[f.path])).length ?? 0
-    const checked = secret && text && { secret, text, sealed, message: [...unpushed].some((h) => telling.has(h)) }
+    const checked = secret && text && { secret, text, sealed, excused, message: [...unpushed].some((h) => telling.has(h)) }
     const given = { adds: [...unpushed].flatMap((h) => commits.get(h).adds), sizes, published, checked }
     let held = null, command = null
     if (shutHere) held = itself ? CLOSED : ON_CLOSED
@@ -622,7 +685,7 @@ async function survey(main, only, index, save, places) {
   const counted = rows.filter((r) => r.closed).flatMap((r) => Object.values(r.skipped?.places ?? {})), sum = (what) => counted.reduce((n, k) => n + k[what], 0)
   // `copies` are the commits that match a closed one, `withCopies` all that stay here because of them.
   const byRule = { places: places.length, worktrees: theirs.length, commits: kept.size, files: sum('files'), bytes: sum('bytes'), copies: copied.copies.length, withCopies: [...second].filter((c) => !open.has(c) && !kept.has(c)).length, without: copied.without }
-  return { rows, byRule, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
+  return { rows, byRule, problems, allowed: [...allowed.values()].map((a) => ({ ...a, versions: a.versions.size })), notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -851,7 +914,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  const { rows, byRule, problems, notWorktrees, unreadable, total, read, unseen } = found, told = { problems, leftOut: [] }
+  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, unseen } = found, told = { problems, leftOut: [] }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (BACKUP) await backup(found, main, index, save, told)
   save()
@@ -878,6 +941,7 @@ async function main() {
   console.log(`commits on no remote: ${rows.filter((r) => r.unpushed).length} branches or worktrees, ${rows.filter((r) => r.push === 'ready').length} ready to push, ${rows.filter((r) => r.push === 'held').length} held`)
   for (const [why, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  held ${String(n).padStart(4)}  ${why}`)
   if (unseen) console.log(`  not compared: ${unseen} branches deleted on origin whose last commit was never on this Mac. A part of one of them would not be noticed`)
+  for (const a of allowed) console.log(`  allowed: ${a.times} in ${a.versions} versions of ${a.path} that look like a secret and are none: ${a.why}`)
   console.log(`  ${rows.filter((r) => r.bundledAt).length} have their commits saved on Nexus, ${rows.filter((r) => r.unpushed && !r.bundledAt && !r.bundleHeld).length} have not, ${rows.filter((r) => r.bundleHeld).length} must stay on this Mac`)
   byRule.fileCopies = sum((r) => r.skipped?.closedCopies ?? 0)
   console.log(`  closed places: ${byRule.places}, with ${byRule.worktrees} worktrees, ${byRule.commits} commits${flag('--commits') ? '' : ` and ${byRule.files} files, ${Math.ceil(byRule.bytes / MB)} MB,`} that stay on this Mac only`)
@@ -888,6 +952,7 @@ async function main() {
     console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
     console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
     console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.sealed.length ?? 0)} that cannot be searched, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => Object.values(r.skipped?.places ?? {}).reduce((n, p) => n + p.files, 0))} in places that are never opened, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
+    for (const [folder, n] of rows.flatMap((r) => Object.entries(r.skipped?.testOutput ?? {}))) console.log(`    browser test output, not copied: ${n.files} files, ${(n.bytes / MB).toFixed(1)} MB, in ${folder}`)
   }
   for (const u of unreadable) console.error(`NOT READ  ${u.path}: ${u.why}`)
   for (const l of told.leftOut) console.error(`NOT SAVED  ${l}`)
@@ -899,7 +964,7 @@ async function main() {
   }
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
-  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, notWorktrees, unreadable, closed: byRule, rows })
+  if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, notWorktrees, unreadable, closed: byRule, allowed, rows })
   if (!ok || told.leftOut.length) process.exitCode = 1
 }
 
