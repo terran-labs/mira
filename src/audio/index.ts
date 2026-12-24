@@ -98,7 +98,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { botTunes, hornConvoy } from './params'
-import { HornBandPlayer, hornTune, type HornPlayer, type HornSound } from './hornTunes'
+import { HornBandPlayer, hornTune, replyLift, type HornPlayer, type HornSound } from './hornTunes'
 import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
@@ -1344,17 +1344,22 @@ export class GameAudio implements System {
   private readonly tunes = new HornBandPlayer()
   private readonly tuneOptions: CueOptions = {}
   private tunesAt = 0
-  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds) => this.tuneNote(player, degree, upper, time, seconds)
-  private tuneNote(player: HornPlayer, degree: number, upper: number, time: number, seconds: number): void {
+  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds, alone) => this.tuneNote(player, degree, upper, time, seconds, alone)
+  private tuneNote(player: HornPlayer, degree: number, upper: number, time: number, seconds: number, alone: boolean): void {
     const at = player(), o = this.tuneOptions
     if (!at || !finitePos(at)) return
     // The band is near somebody, not always near this listener.
-    const size = this.worldSize(), here = this.position
-    const dx = (size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, dy = at.y - here.y, dz = (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z
-    if (!(dx * dx + dy * dy + dz * dz < TUNE_REACH * TUNE_REACH)) return
+    const away = this.distanceTo(at)
+    if (!(away < TUNE_REACH)) return
+    const first = alone ? this.tunes.first?.() : undefined
     o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
-    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL
+    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
+  }
+  /** Metres from the listener to the nearest image of `at`. */
+  private distanceTo(at: Position): number {
+    const size = this.worldSize(), here = this.position
+    return Math.hypot((size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, at.y - here.y, (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z)
   }
   /** With no music, G major: the pitch the plain horn has then. */
   private tuneHz(degree: number): number {

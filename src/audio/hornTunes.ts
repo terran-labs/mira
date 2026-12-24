@@ -101,8 +101,8 @@ export function pickHornTune(random: number, last: number, month: number): numbe
   return open[Math.min(open.length - 1, Math.max(0, Math.floor(random * open.length)))]
 }
 
-/** The least time between two notes, seconds: closer and one honk runs into the next. */
-export const NOTE_GAP = .19
+/** The least time between two notes, seconds: closer and one honk runs into the next. A little more, and several worlds play Jingle Bells at half its pace. */
+export const NOTE_GAP = .15
 /** The longest a horn is held, seconds. */
 const HOLD_MAX = .6
 
@@ -128,8 +128,20 @@ export function stepsPerBeat(tune: HornTune, step: number): number {
 
 /** One bot: where its horn is now, or undefined when it has gone or is not to be heard. */
 export type HornPlayer = () => { x: number; y: number; z: number } | undefined
-/** Sound one horn: whose, its two notes as scale degrees, when on the audio clock, and for how long. */
-export type HornSound = (player: HornPlayer, degree: number, upper: number, time: number, seconds: number) => void
+/** Sound one horn: whose, its two notes as scale degrees, when on the audio clock, for how long, and whether it carries the tune alone. */
+export type HornSound = (player: HornPlayer, degree: number, upper: number, time: number, seconds: number, alone: boolean) => void
+
+/** The most a reply is lifted, and how far under the first bot's horn it may be before it is: 4 dB. */
+const REPLY = 10 ** (4 / 20)
+/**
+ * How much to lift a reply so that the melody is not lost with distance as it passes down the
+ * line: by ear, the third bot's part vanished behind the music. Not for the notes everyone plays,
+ * which carry anyway. Distances in metres from the listener, the first bot's and this one's.
+ */
+export function replyLift(first: number, own: number): number {
+  const loud = (metres: number): number => 8 / Math.max(8, metres) // The positioned cues' own falloff.
+  return Math.min(REPLY, Math.max(1, loud(first) / REPLY / loud(own)))
+}
 
 /** Times one tune, a sixteenth at a time. It keeps no clock of its own: the music's steps drive it. */
 export class HornBandPlayer {
@@ -144,6 +156,8 @@ export class HornBandPlayer {
   private seconds = 0
 
   get playing(): boolean { return this.tune !== null }
+  /** The first bot in line, who leads. */
+  get first(): HornPlayer | undefined { return this.players[0] }
 
   start(tune: HornTune | null, players: readonly HornPlayer[], startAt: number): void {
     if (!tune || !players.length || !Number.isFinite(startAt)) return
@@ -166,11 +180,11 @@ export class HornBandPlayer {
     while (this.next < tune.notes.length && tune.notes[this.next][0] * this.perBeat <= this.count) {
       const [, degree, length, part] = tune.notes[this.next++]
       const hold = Math.min(HOLD_MAX, Math.max(NOTE_GAP, length * this.perBeat * seconds * .8)), n = this.players.length
-      if (part !== ALL) sound(this.players[part % n], degree, degree + 2, time, hold)
+      if (part !== ALL) sound(this.players[part % n], degree, degree + 2, time, hold, true)
       // Together, three horns share the chord on this note: its lower two notes, its upper two, and its outer two.
       else for (let i = 0; i < n && i < 3; i++) {
         const low = i === 1 ? degree + 2 : i === 2 ? degree - 3 : degree
-        sound(this.players[i], low, i === 2 ? degree : low + 2, time, hold)
+        sound(this.players[i], low, i === 2 ? degree : low + 2, time, hold, false)
       }
     }
     this.count++

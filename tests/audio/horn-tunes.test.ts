@@ -36,6 +36,14 @@ describe('horn tunes', () => {
     }
   })
 
+  // Bug caught: a tune at half its pace, which sounded like somebody honking for attention (by ear, on the ice world).
+  it('stays near its own pace at the tempo of every world', () => {
+    for (const { tune } of heard) if (tune.beat > .15) for (const theme of themes) for (const bpm of [theme.restBpm, theme.cruiseBpm]) {
+      const pace = stepsPerBeat(tune, 15 / bpm) * 15 / bpm / tune.beat
+      expect(pace, `${tune.title} at ${bpm}`).toBeGreaterThan(.6); expect(pace, `${tune.title} at ${bpm}`).toBeLessThan(1.7)
+    }
+  })
+
   // Bug caught: a note given to a bot that is not there, so the tune has holes.
   it('plays every note of the melody whatever the size of the band', () => {
     for (let index = 0; index < HORN_TUNES.length; index++) for (let bots = 1; bots <= TUNE_BAND_MAX; bots++) {
@@ -95,6 +103,18 @@ describe('horn tunes in the game', () => {
     audio.hornTune(1, [seat(900), seat(2)], 0); run(audio, context, 12)
     expect(audio.notes.length).toBeGreaterThan(0)
     expect(audio.notes.every((n: any) => n.x === 2)).toBe(true)
+  })
+
+  // Bug caught: the melody fading out as it passes down the line, so nobody can name the tune.
+  it('keeps a reply within hearing of the first bot, and leaves the lead and the endings alone', () => {
+    const { audio, context } = fixture()
+    audio.hornTune(4, [seat(8), seat(14), seat(24)], 0); run(audio, context, 12)
+    const by = (x: number) => audio.notes.filter((n: any) => n.x === x).map((n: any) => n.level) as number[]
+    const lead = by(8)[0], near = by(14), far = by(24)
+    expect(new Set(by(8)).size).toBe(1)
+    const db = (level: number, metres: number) => 20 * Math.log10(level / lead * 8 / metres)
+    expect(db(near[0], 14)).toBeGreaterThanOrEqual(-4.01); expect(db(far[0], 24)).toBeCloseTo(-5.54, 1)
+    expect(near.at(-1)).toBe(lead); expect(far.at(-1)).toBe(lead)
   })
 
   // Bug caught: the end of a tune blurted out minutes later, when you come back from a pause.
