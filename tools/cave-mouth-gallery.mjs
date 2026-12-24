@@ -137,6 +137,8 @@ try {
           const s = window.mira, forced = Number(s.params.get('gfx.profile')?.value), lut = Number(s.params.get('sky.viewLut')?.value)
           return { agentMobile: /Mobile/.test(navigator.userAgent), touch: navigator.maxTouchPoints, forced, viewLut: lut, profile: forced === 1 && lut > 0 ? 'mobile' : forced === 2 || !(lut > 0) ? 'desktop' : 'unknown' }
         })
+        // The device class is the user agent's alone (src/core/device.ts): the phone page must carry the phone's.
+        if (phone && !(row.device.agentMobile && row.device.touch > 0)) throw new Error('the phone page does not carry a phone user agent and touch')
         if (phone && row.device.profile !== 'mobile') throw new Error(`the game runs its ${row.device.profile} profile on a phone page (gfx.profile ${row.device.forced}, sky.viewLut ${row.device.viewLut})`)
         if (!phone && row.device.profile !== 'desktop') throw new Error(`the game runs its ${row.device.profile} profile on a desktop page`)
         let parkedAt = ''
