@@ -153,6 +153,9 @@ export const GEOMORPH = {
   troughGaps: 0.4,
   /** How much further in the grass runs at a gap, as a share of the massif's width. */
   gapReach: 0,
+  /** Narrow ramps through the wall in place of broad gaps (0 broad gaps): half the width of the
+   * band of the gap noise about zero that is left unwalled. */
+  troughRamp: 0,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -1248,7 +1251,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         let walled = 0
         if (T.trough > 0) {
           const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
-          walled = smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+          // Either broad gaps (a share of the edge is unwalled), or narrow ramps: the wall runs
+          // nearly all the way round and a ramp climbs through it wherever the noise crosses zero,
+          // so a massif keeps its face from the valley and a Buggy still finds a way up every
+          // couple of hundred metres.
+          walled = T.troughRamp > 0 ? smoothstep(T.troughRamp, 3 * T.troughRamp, gap < 0 ? -gap : gap) : smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
         if (t3 > 0.85) t3 = 0.85
