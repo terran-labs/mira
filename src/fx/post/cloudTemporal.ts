@@ -30,14 +30,20 @@ export function cloudJitterPhase(x: number, y: number): number {
 }
 
 /**
- * 4-frame Van der Corput sub-step offset inside one [0, 0.25) Bayer cell: {0, 0.125, 0.0625, 0.1875}
- * (cloudMarchJitter's CPU twin, #824). Together with the 2x2 spatial Bayer cell, four frames visit all
- * 16 evenly spaced phases in [0, 1) without static march-slice banding and without the 17.94-frame
- * travelling ripple caused by 4 * 0.61803398875 = 2.4721 resonating with 0.5.
+ * The march offset added on drawn frame `frame`: {0, 0.5, 0.25, 0.75}, the 2-bit Van der Corput sequence
+ * over the whole step (cloudMarchJitter's CPU twin, #824).
+ *
+ * It has to span the whole step. A pixel's phase is its Bayer cell plus this offset, so with these four
+ * values every pixel visits the same four phases {0, 0.25, 0.5, 0.75} in four frames, whichever cell it
+ * sits in: the history converges every pixel to the same average and no pattern is left. An offset kept
+ * inside a quarter step (the first #824 revision) gave each cell its own quarter of the step for good,
+ * which history cannot average away: a fixed 2x2 checker in far cloud. The exact period of four also
+ * leaves no slow beat, where the golden-ratio turn it replaces drifted through a 4.2 frame cycle whenever
+ * the frame cap halved the frame count.
  */
 export function cloudJitterTemporalOffset(frame: number): number {
   const f = Math.floor(frame) & 3
-  return (f & 1) * 0.125 + ((f >> 1) & 1) * 0.0625
+  return (f & 1) * 0.5 + ((f >> 1) & 1) * 0.25
 }
 
 /**
@@ -62,13 +68,13 @@ export class CloudJitterClock {
 const jitterClock = new CloudJitterClock()
 
 export function cloudMarchJitter(): N {
-  // Exact 2x2 Bayer stratification ({0, 0.25, 0.5, 0.75}) with a 4-frame Van der Corput sub-step inside
-  // [0, 0.25) (#556, #824). Every 3x3 [1,2,1]x[1,2,1] tent neighbourhood below weighs the four spatial
-  // phases equally, and four frames cover all 16 sub-step phases uniformly without low-frequency beats.
+  // Exact 2x2 Bayer stratification ({0, 0.25, 0.5, 0.75}) turned through the same four phases over four
+  // drawn frames (#556, #824). In any one frame every 3x3 [1,2,1]x[1,2,1] tent neighbourhood below weighs
+  // the four phases equally; over four frames every single pixel has taken all four.
   const cell = floor(screenCoordinate.xy)
   return fract(cell.x.mul(0.5).add(cell.y.mul(0.75)).add(jitterOffset))
 }
-/** post.cloudJitterTurn: 1 steps the march offset across the 4-frame sub-cell sequence, 0 holds it. */
+/** post.cloudJitterTurn: 1 steps the march offset through its four-frame sequence, 0 holds it. */
 const jitterOffset = uniform(0).onRenderUpdate((frame: N) => jitterClock.offset(frame.frameId) * postCloudJitterTurn.value)
 
 // Store linear eye depth in the history depth attachment. Saturation denotes distant sky.

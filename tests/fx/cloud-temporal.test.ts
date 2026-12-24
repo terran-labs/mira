@@ -180,23 +180,24 @@ it('adapts cloud march stride to clipped rays and gathers samples strictly insid
   }
 })
 
-it('covers all 16 sub-step phases uniformly over 4 frames with no low-frequency beat (#824)', () => {
-  const offsets = [0, 1, 2, 3].map(cloudJitterTemporalOffset)
-  expect(offsets).toEqual([0, 0.125, 0.0625, 0.1875])
-  // Repeats with exact period 4 so no low-frequency travelling wave can form.
+// Bug this catches: a time offset that stays inside part of the step leaves each Bayer cell marching its own
+// slice for good. History then settles each pixel on a different value: a fixed checker in far cloud (#824).
+it('takes every pixel through the same march phases, whichever Bayer cell it is in (#824)', () => {
+  expect([0, 1, 2, 3].map(cloudJitterTemporalOffset)).toEqual([0, 0.5, 0.25, 0.75])
+  // Exact period 4: no slow beat for a travelling ripple to form on.
   for (let f = 0; f < 32; f++) expect(cloudJitterTemporalOffset(f)).toBe(cloudJitterTemporalOffset(f + 4))
-  // Together with the 2x2 Bayer cell, 4 consecutive frames visit every 1/16 phase exactly once.
-  const allPhases: number[] = []
-  for (let f = 0; f < 4; f++) {
-    const dt = cloudJitterTemporalOffset(f)
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
-      const p = cloudJitterPhase(x, y) + dt
-      allPhases.push(p - Math.floor(p))
-    }
+  const phase = (x: number, y: number, f: number) => {
+    const p = cloudJitterPhase(x, y) + cloudJitterTemporalOffset(f)
+    return p - Math.floor(p)
   }
-  allPhases.sort((a, b) => a - b)
-  expect(allPhases).toHaveLength(16)
-  for (let i = 0; i < 16; i++) expect(allPhases[i]).toBeCloseTo(i / 16, 12)
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+    // Over four frames, one pixel: the whole step in even quarters, so its average matches its neighbours'.
+    expect([0, 1, 2, 3].map(f => phase(x, y, f)).sort()).toEqual([0, 0.25, 0.5, 0.75])
+  }
+  for (let f = 0; f < 4; f++) {
+    // In one frame, one 2x2 cell: still all four phases, so the tent mean cancels the stipple without history.
+    expect([[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => phase(x, y, f)).sort()).toEqual([0, 0.25, 0.5, 0.75])
+  }
 })
 
 it('steps the march once per drawn frame, whatever the frame cap skips (#824)', () => {
@@ -208,7 +209,7 @@ it('steps the march once per drawn frame, whatever the frame cap skips (#824)', 
       expect(clock.offset(100 + i * stride)).toBe(offset) // a second cloud pass in the same frame
       return offset
     })
-    expect(seen).toEqual([0, 0.125, 0.0625, 0.1875])
+    expect(seen).toEqual([0, 0.5, 0.25, 0.75])
   }
 })
 
