@@ -99,7 +99,8 @@ class RestoredOverlap {
   }
 
   private unhook(): void {
-    for (const [handle, was] of this.hooked) this.world.getCollider(handle)?.setActiveHooks(was)
+    // A world that has been freed took its colliders with it.
+    if (this.world.colliders) for (const [handle, was] of this.hooked) this.world.getCollider(handle)?.setActiveHooks(was)
     this.hooked.clear()
   }
 
@@ -178,6 +179,9 @@ export function holdRestoredOverlap(world: RAPIER.World, vehicle: RestoredVehicl
   current?.dispose()
   current = new RestoredOverlap(world, vehicle)
 }
+
+/** Leaving the world or the session: whatever was let go of is solid again. */
+export function endRestoredOverlap(): void { current?.dispose(); current = null }
 
 /** Before each physics step. Null unless this world has a restored vehicle still inside something. */
 export function restoredOverlapStep(world: RAPIER.World): ReturnType<RestoredOverlap['filter']> {

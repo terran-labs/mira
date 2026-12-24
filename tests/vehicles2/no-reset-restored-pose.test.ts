@@ -6,11 +6,11 @@
  * stays a ghost after the vehicle has left it; a vehicle dropped through the ground, a deck or a
  * cave tile because that was let go of too.
  */
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { stepPhysicsWorld } from '../../src/core/Game'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
-import { holdRestoredOverlap, markGround, restoredOverlapCount } from '../../src/core/restoredOverlap'
+import { endRestoredOverlap, holdRestoredOverlap, markGround, restoredOverlapCount } from '../../src/core/restoredOverlap'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { graniteSurface } from '../../src/world/terrain/graniteBoulders/collision'
@@ -18,6 +18,7 @@ import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
+afterEach(endRestoredOverlap)
 const KINDS: VehicleKind[] = VEHICLE_KINDS.map(v => v.kind)
 /** The deepest a level approach went into a new rock past the old box, metres, with a little over. */
 const WORST = 1.3

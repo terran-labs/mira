@@ -60,7 +60,7 @@ describe('solid Mars rocks', () => {
   })
 
   // Saved worlds: a rock may change its shape, never where it stands, how it is turned or its size.
-  it.each([[1, ''], [4, ''], [42, ''], [4242, '']])('stand exactly where they stood in world %i', (seed, was) => {
+  it.each([[1, '11cf0c594aadc4ec'], [4, '8560013bab848cc5'], [42, 'f19b32d5a4b56538'], [4242, '544a9c7950028a82']])('stand exactly where they stood in world %i', (seed, was) => {
     applyPlanet('ares', seed)
     const data = sharedTerrain(seed, currentTerrainSettings())
     const rows = plantMarsRocks(data, new HeightSampler(data)).flatMap(r => [r.x, r.y, r.z, r.yaw, r.pitch, r.roll, r.sx, r.sy, r.sz, r.radius, r.variant, Number(r.solid)])
