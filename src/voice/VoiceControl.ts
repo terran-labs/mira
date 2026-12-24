@@ -135,6 +135,26 @@ export class VoiceControl {
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
+  /**
+   * The page is hidden: another tab, another app, or a locked phone. The player cannot hear the
+   * room then (the game's sound stops with the page), so their microphone must not send. It is
+   * muted under this flag, apart from the player's own mute (`keptMute`), which is what comes
+   * back when the page does. The game loop does not run while hidden, hence a listener.
+   */
+  private away = false
+  private readonly onVisibility = () => {
+    const away = document.hidden === true
+    if (away === this.away) return
+    this.away = away
+    this.applyMute()
+  }
+  /** The mute the session should have now: the player's own, or the hidden page's. */
+  private get wantMute(): boolean { return this.keptMute || this.away }
+  private applyMute(): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
+    if (session.state.muted !== this.wantMute) session.setMuted(this.wantMute)
+  }
   private readonly onKeyDown = (event: KeyboardEvent) => {
     if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     if (event.code !== 'KeyM') return
@@ -191,6 +211,8 @@ export class VoiceControl {
     this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
     window.addEventListener('pagehide', this.pageExit)
     window.addEventListener('keydown', this.onKeyDown)
+    document.addEventListener('visibilitychange', this.onVisibility)
+    this.away = document.hidden === true
     this.render()
   }
 
@@ -224,7 +246,7 @@ export class VoiceControl {
     if (!returning) { this.keptMute = false; this.keptChannel = DEFAULT_VOICE_CHANNEL }
     try {
       const session = this.session = new VoiceSession({
-        muted: this.keptMute,
+        muted: this.wantMute,
         listenOnly: this.host.switches.listenOnly,
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
@@ -396,8 +418,7 @@ export class VoiceControl {
     if (!this.renewing) return
     this.renewing = false
     // A mute tapped during the renewal holds on the new session.
-    const session = this.session
-    if (session && session.state.status === 'live' && session.state.muted !== this.keptMute && !this.host.switches.listenOnly) session.setMuted(this.keptMute)
+    this.applyMute()
     this.render()
   }
 
@@ -459,13 +480,13 @@ export class VoiceControl {
     if (this.renewing && !this.host.switches.listenOnly) {
       // Between two sessions: the tap must not be lost, and the microphone must never open unmuted after it.
       this.keptMute = !this.keptMute
-      s?.setMuted(this.keptMute)
+      s?.setMuted(this.wantMute)
       setText(this.mic, this.keptMute ? 'Unmute mic' : 'Mute mic')
       return
     }
     if (!s || s.state.status !== 'live' || this.host.switches.listenOnly) return
-    s.setMuted(!s.state.muted)
-    this.keptMute = s.state.muted
+    this.keptMute = !this.keptMute
+    s.setMuted(this.wantMute)
   }
 
   private sendMutes(): void {
@@ -659,6 +680,7 @@ export class VoiceControl {
     this.unsubscribe()
     window.removeEventListener('pagehide', this.pageExit)
     window.removeEventListener('keydown', this.onKeyDown)
+    document.removeEventListener('visibilitychange', this.onVisibility)
     this.stop()
     this.readout.dispose()
     this.chip.remove()

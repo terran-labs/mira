@@ -381,3 +381,64 @@ describe('voice comes back by itself', () => {
     expect(c.vc.isSpeaking(2)).toBe(true)
   })
 })
+
+// A hidden page (another tab, another app, a locked phone) cannot hear the room, so its
+// microphone must not send. The bug: a phone locked in a pocket with a live microphone, and
+// others hearing a player marked PAUSED. The player's own mute is a separate choice and is what
+// comes back with the page.
+describe('a hidden page stops the microphone', () => {
+  const hide = (hidden: boolean) => {
+    ;(document as unknown as { hidden: boolean }).hidden = hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('mutes a live microphone while the page is hidden and opens it again on return', async () => {
+    const c = await turnedOn()
+    const session = made.at(-1)!
+    expect(session.state.muted).toBe(false)
+    hide(true)
+    expect(session.state.muted).toBe(true)
+    hide(false)
+    expect(session.state.muted).toBe(false)
+    c.vc.dispose()
+  })
+
+  it('leaves a player who had muted still muted after the page returns', async () => {
+    const c = await turnedOn()
+    c.mute()
+    hide(true)
+    hide(false)
+    expect(made.at(-1)!.state.muted).toBe(true)
+    c.vc.dispose()
+  })
+
+  it('starts muted when voice comes back while the page is hidden, and opens only on return', async () => {
+    const c = await turnedOn()
+    hide(true)
+    c.vc.detach(); c.vc.attach('alpha')
+    await c.frame(true, 5_000) // a frame can still tick on a hidden page in some browsers
+    expect(c.live()).toBe(1)
+    const back = made.at(-1)!
+    expect(back).not.toBe(made[0])
+    expect(back.options.muted).toBe(true) // from the session's first moment
+    expect(back.state.muted).toBe(true)
+    hide(false)
+    expect(back.state.muted).toBe(false)
+    c.vc.dispose()
+  })
+
+  it('keeps a renewal that lands on a hidden page muted', async () => {
+    const c = await turnedOn()
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    hide(true)
+    made.at(-1)!.answerBytes = VOICE_RENEW_HARD_BYTES
+    await c.frame()
+    for (let i = 0; i < 10 && c.live() === 0; i++) await c.frame()
+    expect(c.live()).toBe(1)
+    expect(made.at(-1)).not.toBe(made[0])
+    expect(made.at(-1)!.state.muted).toBe(true)
+    hide(false)
+    expect(made.at(-1)!.state.muted).toBe(false)
+    c.vc.dispose()
+  })
+})
