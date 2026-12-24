@@ -67,11 +67,12 @@ import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { type TerrainData, generateTerrain } from './generate'
+import { type TerrainData, generateTerrain, passesForWorld } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
+import { beginMaking, finishMaking } from './worldMaking'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -1104,6 +1105,8 @@ export class ProceduralTerrain implements Terrain {
     try {
       const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
+      // For the dive to draw the world as it is made (#873): the stages this build will report.
+      beginMaking(key, [...passesForWorld({ settings }).map(pass => pass.name), 'openings'])
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
@@ -1111,6 +1114,7 @@ export class ProceduralTerrain implements Terrain {
       // that could not run or went silent is not used again.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         this.preparing.delete(key)
+        finishMaking(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)

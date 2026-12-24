@@ -58,6 +58,7 @@ import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../..
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
+import { makingNow, watchWorldMade } from '../../world/terrain/worldMaking'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
 import type { PlanetRelief } from '../../world/planetMap'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -1997,6 +1998,7 @@ uniform vec4 uPathN[${MAX}];        // each orbit's plane normal, and its long h
 uniform vec3 uPathShift[${MAX}];    // per-world layout correction in the original orbit coordinates
 uniform vec4 uPathP[${MAX}];        // the direction of its nearest point to the sun, and its eccentricity
 uniform highp sampler2DArray uMaps; uniform sampler2D uClose; uniform int uCloseIndex;
+uniform vec2 uMaking;               // x: the world being made as the view dives to it (-1 none), y: how much of it is made (#873)
 out vec4 color;
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 x) {
@@ -2034,6 +2036,8 @@ ${GLOW_GLSL}
 uniform float uPulse[${MAX}];      // the lobby at rest: each world's breath of its own glow (idlePulse.ts)
 uniform vec3 uPulseColour[${MAX}];
 float hermite(float x, float e0, float invSpan) { float t = clamp((x - e0) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+// A world being made gets its weather last (#873): 0 until the final fifth of the build, 1 for every other world.
+float weatherMade(int i) { return float(i) == uMaking.x ? smoothstep(0.80, 1.0, clamp(uMaking.y, 0.0, 1.0)) : 1.0; }
 float invHermite(float x, float e1, float invSpan) { float t = clamp((e1 - x) * invSpan, 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 #ifndef MARK_ONLY
 // Use the same twilight response on both sides of the visible limb.
@@ -2158,7 +2162,7 @@ void main() {
       if (C > 0.0 && cs > 0.0 && mu > -0.05) {
         vec3 sunT = L - d * mu;
         vec3 ds = normalize(d + sunT * ((0.55 * A + 0.7 * C) / uWorld[i].w) / max(mu, 0.2));
-        tuftShadow = 0.35 * tuftField(i, B, ds) * cs;
+        tuftShadow = 0.35 * tuftField(i, B, ds) * cs * weatherMade(i);
       }
     }
     if (m.y > 0.0 && m.y < tuftT) {
@@ -2177,7 +2181,7 @@ void main() {
       float tuftFacing = 0.3 + 0.7 * clamp(dot(dt, -ray), 0.0, 1.0);
       tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim)
         + albedo * vec3(0.72, 0.82, 1.0) * uNight * 0.175 * tuftFacing * (1.0 - dayT);
-      tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs;
+      tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs * weatherMade(i);
       tuftT = m.y;
     }
   }
@@ -2358,8 +2362,23 @@ void main() {
       float land = hermite(h + (detail - 0.5) * 0.12 - (0.5 + (0.5 - look.w) * 0.42), -0.02, 25.0);
       surface = mix(uSea[found] * (0.85 + 0.3 * detail), uLand[found] * (0.75 + 0.5 * detail), land); wet = 1.0 - land;
     }
+    // A world being made (#873): bare rock first, then water finds the low ground, then its
+    // colour spreads over the land in patches, and its weather last. One number drives it, the
+    // share of the real build that is done, so every stage fades in and none arrives early.
+    float made = 1.0;
+    if (float(found) == uMaking.x && uKind[found].x < 1.5) {
+      made = clamp(uMaking.y, 0.0, 1.0);
+      float patch = fbm(g * 3.4 + uKind[found].w + 4.0);
+      float lum = dot(surface, vec3(0.3, 0.59, 0.11));
+      vec3 rock = mix(vec3(0.10, 0.095, 0.09), vec3(0.46, 0.43, 0.40), clamp(lum * 1.25 + (patch - 0.5) * 0.25, 0.0, 1.0));
+      float flood = smoothstep(0.16, 0.40, made);
+      float alive = smoothstep(0.0, 0.14, made - 0.40 - patch * 0.42);
+      // Dry sea beds sit darker than the land until the water comes.
+      surface = mix(rock * mix(1.0, 0.55, wet), surface, mix(alive, flood, wet));
+      wet *= flood;
+    }
     // Weather: cloud only where the world has it, as much as it has, drifting slowly.
-    float cover = look.x, cloud = 0.0;
+    float cover = look.x * weatherMade(found), cloud = 0.0;
     if (cover > 0.0 && uKind[found].x < 1.5) {
       float f = fbm(g * 3.2 + vec3(uTime * 0.02, 0.0, uTime * 0.013) + 9.0 + uKind[found].w);
       // Thin cloud on a clear world, a mottled, still translucent deck on a murky one.
@@ -2716,7 +2735,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uMaking', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -3401,7 +3420,7 @@ export class Galaxy {
     // world landing, perf/smooth-entry's ascend): it kindles again, once, from here.
     if (this.leaving !== null && !this.reduced?.matches) this.returning = this.present.now
     const keepDive = fadeDive && !this.reduced?.matches && this.dive > 0
-    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0
+    this.leaving = null; this.arriving = 0; this.arrived = false; this.diving = false; if (!keepDive) { this.dive = 0; this.diveLook = null }; this.flight = undefined; this.flightDone = false; this.blur = 0; this.watching = null; this.madeShown = 1
     if (this.away) this.startReturn() }
   private surfaceBodies(withColor = true) {
     const worlds = this.options.worlds.filter(world => world.roomPhase === undefined)
@@ -3426,6 +3445,11 @@ export class Galaxy {
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
     this.diveLook = this.lookOf(targetWorld)
+    // The shell asked the worker for this world a moment ago (Shell.prepareDescentTerrain), if it
+    // needs building at all: then the planet starts as bare rock and fills in as it is made.
+    const making = watchWorldMade.value > 0.5 ? makingNow() : null
+    this.watching = making && !making.finished && performance.now() - making.begun < 500 ? making.key : null
+    this.madeShown = this.watching === null ? 1 : 0
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
     // across the system to the world, round to its lit side, and down into its air.
@@ -3504,6 +3528,12 @@ export class Galaxy {
   private shownHeld = false
   /** How hard the frame is smeared toward the centre this frame (0 for none). */
   private blur = 0
+  /**
+   * Watch your world being made (#873): the build this dive is waiting on (its key), and how
+   * much of the world the planet shows as made. Null when the dive is to a world already built.
+   */
+  private watching: string | null = null
+  private madeShown = 1
 
   /** The galaxy's canvas and context, before it is in the page. */
   private static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
@@ -4024,6 +4054,15 @@ export class Galaxy {
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
       this.yaw = f.yaw + turn(f.yaw, this.facing) * travel; this.pitch = mix(f.pitch, latitude, travel)
       this.dive = smootherstep((t - 0.66) / 0.34)
+      if (this.watching !== null && !f.reverse) {
+        // As much as is really made, and no more than the approach has had time to show: on a
+        // fast machine the stages play out over the flight, on a slow one they wait for the work.
+        const making = makingNow()
+        const real = making && making.key === this.watching ? making.made : 1
+        const want = Math.min(real, smootherstep((t - 0.05) / 0.58))
+        this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-9 * Math.max(0, this.step))))
+        if (want >= 1 && this.madeShown > 0.999) this.madeShown = 1
+      }
       // Smear in proportion to how fast the view is closing: the change in log distance per second.
       const seconds = Math.max(0.001, (now - f.at) / 1000)
       this.blur = mix(this.blur, Math.min(0.16, Math.abs(Math.log(f.last / this.reach)) / seconds * 0.05), 0.5)
@@ -4685,6 +4724,7 @@ export class Galaxy {
     const relief = this.reliefFrame
     // The frame's uniforms, for this pass and the wordmark's own full-resolution one.
     const setFrame = (gl: WebGL2RenderingContext, u: Record<string, WebGLUniformLocation | null>, width: number, height: number, bindField: () => void, crisp: number) => {
+      gl.uniform2f(u.uMaking, this.watching !== null && this.chosen >= 0 ? this.chosen : -1, this.madeShown)
       gl.uniform1i(u.uCloseIndex, this.closeIndex); gl.uniform1f(u.uRays, sunRays.value); gl.uniform2f(u.uBurst, reveal.burst[0], reveal.burst[1]); gl.uniform4fv(u.uTrail, trailView); gl.uniform1f(u.uSpread, reveal === SETTLED ? 1 : reveal.spread)
       gl.uniform1i(u.uMarkMode, mark.placement ? mark.mode : 0); gl.uniform1f(u.uMarkCrisp, crisp); gl.uniform2f(u.uMarkOrigin, 0, 0); gl.uniform1f(u.uMarkSolid, wordmarkSolid.value ? 1 : 0); { const m = metalUniforms(); gl.uniform4fv(u.uMetalA, m[0]); gl.uniform4fv(u.uMetalB, m[1]); gl.uniform4fv(u.uMetalC, m[2]); gl.uniform4fv(u.uMetalD, m[3]) }
       if (mark.placement) {
