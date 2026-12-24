@@ -60,6 +60,8 @@ export const BENCH_TRAVERSES = {
   landBand: 0.25,
   /** The Buggy's tested climb, for the pad flood. */
   climb: 0.249,
+  /** Rounds of starts: each round starts from ground the rounds before it opened. */
+  rounds: 5,
   /** Roads this high over the pad (m) may be crossed but not followed, for at most roadCross cells in a row. */
   roadLift: 15,
   roadCross: 7,
@@ -156,39 +158,48 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   // roadCross road cells in a row (#1009's measure, tools/alpine-landform-stats.ts flood(noRoad)), so a way
   // up never hangs on a road. Valley-floor roads stay open: the pads sit on them.
   const roadAbove = (options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0) + T.roadLift
-  const flood = (): Uint8Array => {
-    const out = new Uint8Array(n * n), run = new Uint8Array(n * n), q = new Int32Array(span * span)
+  const run = new Uint8Array(n * n), queue = new Int32Array(n * n)
+  // Ring box in grid indices on the wrapping lattice: i within [i0, i0 + w], j within [j0, j0 + h].
+  type Box = { i0: number; j0: number; w: number; h: number }
+  const inBox = (b: Box, i: number, j: number) => wrapI(i - b.i0) <= b.w && wrapI(j - b.j0) <= b.h
+  /** Spread `out` from `seeds` (vertices already set in it) over ground a vehicle holds, inside `box` if given. */
+  const spread = (out: Uint8Array, seeds: ArrayLike<number>, box?: Box): void => {
     let a = 0, b = 0
-    for (const p of options.pads) {
-      const k = cellOf(p.x, p.z), i = k % n, j = (k - i) / n
-      if (!out[k]) { out[k] = 1; q[b++] = j * span + i }
-    }
+    for (let s = 0; s < seeds.length; s++) queue[b++] = seeds[s]
     while (a < b) {
-      const s = q[a++], i = s % span, j = (s - i) / span, y = at(i, j), from = j * n + i
+      const from = queue[a++], i = from % n, j = (from - i) / n, y = heights[from]
       for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
         if (!di && !dj) continue
         const ii = wrapI(i + di), jj = wrapI(j + dj), r = jj * n + ii
-        if (out[r] || options.water?.[r]) continue
+        if (out[r] || options.water?.[r] || (box && !inBox(box, ii, jj))) continue
         const onRoad = options.roads?.[r] && heights[r] >= roadAbove
         if (onRoad && run[from] >= T.roadCross) continue
         if (Math.abs(heights[r] - y) > T.climb * cell * (di && dj ? Math.SQRT2 : 1)) continue
         const sx = (at(ii + 1, jj) - at(ii - 1, jj)) / (2 * cell), sz = (at(ii, jj + 1) - at(ii, jj - 1)) / (2 * cell)
         if (sx * sx + sz * sz > T.climb * T.climb) continue
-        out[r] = 1; run[r] = onRoad ? run[from] + 1 : 0; q[b++] = jj * span + ii
+        out[r] = 1; run[r] = onRoad ? run[from] + 1 : 0; queue[b++] = r
       }
     }
+  }
+  const flood = (): Uint8Array => {
+    const out = new Uint8Array(n * n), seeds: number[] = []
+    for (const p of options.pads) { const k = cellOf(p.x, p.z); if (!out[k]) { out[k] = 1; run[k] = 0; seeds.push(k) } }
+    spread(out, seeds)
     return out
   }
-  let reach = flood()
+  const reach = flood()
   const padY = options.pads.length ? height(options.pads[0].x, options.pads[0].z) : 0
 
   // Starts: reachable ground high enough up, with a face rising behind it.
   type Start = { x: number; z: number; y: number; ux: number; uz: number }
+  const tried = new Uint8Array(n * n)
+  let startCount = 0
+  const findStarts = (): Start[] => {
   const starts: Start[] = []
   const steps = Math.max(1, Math.round(size / T.lattice))
   for (let b = 0; b < steps; b++) for (let a = 0; a < steps; a++) {
     const x = -half + (a + 0.5) * size / steps, z = -half + (b + 0.5) * size / steps
-    if (!reach[cellOf(x, z)]) continue
+    if (!reach[cellOf(x, z)] || tried[cellOf(x, z)]) continue
     const y = height(x, z)
     if (y < padY + T.startRise || kept(x, z, 20)) continue
     // The face: within 8 to 40 m uphill (the massif's fall over 80 m) the ground must already be steep. A single
@@ -204,6 +215,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   }
   // Highest first: the higher a start, the more of the rock its traverse opens.
   starts.sort((p, q) => q.y - p.y)
+  startCount += starts.length
+  return starts
+  }
 
   const carvedFloor = new Float32Array(n * n).fill(NaN)
   const taken: number[] = []
@@ -212,8 +226,27 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     return false
   }
 
-  for (const s of starts) {
+  /** The traverse's cells and its cut, as a box on the lattice with room for the flood to come round. */
+  const boxAround = (pts: number[]): Box => {
+    const pad = 32 + T.maxCut / T.wall
+    const x0 = pts[0], z0 = pts[1]
+    let minX = 0, maxX = 0, minZ = 0, maxZ = 0
+    for (let p = 0; p < pts.length; p += 4) {
+      const dx = wrapD(pts[p] - x0), dz = wrapD(pts[p + 1] - z0)
+      minX = Math.min(minX, dx); maxX = Math.max(maxX, dx); minZ = Math.min(minZ, dz); maxZ = Math.max(maxZ, dz)
+    }
+    const i0 = Math.floor((x0 + minX - pad + half) / cell), j0 = Math.floor((z0 + minZ - pad + half) / cell)
+    const w = Math.min(span - 1, Math.ceil((maxX - minX + 2 * pad) / cell)), h = Math.min(span - 1, Math.ceil((maxZ - minZ + 2 * pad) / cell))
+    return { i0: wrapI(i0), j0: wrapI(j0), w, h }
+  }
+  // In rounds: ground a traverse opens holds the next round's starts, so climbs chain up the massif instead of
+  // all starting from what the pad reached before any was cut (none then got above about 75 m).
+  const local = new Uint8Array(n * n)
+  for (let round = 0; round < T.rounds && traverses.length < T.maxTraverses; round++) {
+  const placedBefore = traverses.length
+  for (const s of findStarts()) {
     if (traverses.length >= T.maxTraverses) break
+    tried[cellOf(s.x, s.z)] = 1
     if (near(s.x, s.z, T.spacing)) continue
     high = s.y >= padY + 60
     if (high) why['high.tried'] = (why['high.tried'] ?? 0) + 1
@@ -225,11 +258,26 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     if (!best) continue
     const kept0 = carve(best.pts, best.shape)
     if (!kept0) { fail('carveUndone'); continue }
-    // The landing must be reached by the pad flood on the carved ground, or the whole traverse is undone.
-    const nextReach = flood()
+    // The landing must be reached on the carved ground, or the whole traverse is undone. Checked by a flood
+    // round the traverse from the ground already reached there (reached locally is reached), then the new
+    // ground is spread into the world's reach: a whole-world flood per candidate cost about a second a world.
     const lx = best.pts[best.pts.length - 4], lz = best.pts[best.pts.length - 3]
-    if (!nextReach[cellOf(lx, lz)]) { undo(kept0); fail('unreached'); continue }
-    reach = nextReach
+    const box = boxAround(best.pts)
+    const seeds: number[] = []
+    for (let dj = 0; dj <= box.h; dj++) for (let di = 0; di <= box.w; di++) {
+      const k = wrapI(box.j0 + dj) * n + wrapI(box.i0 + di)
+      if (reach[k]) { local[k] = 1; run[k] = 0; seeds.push(k) }
+    }
+    spread(local, seeds, box)
+    const landed = local[cellOf(lx, lz)] === 1
+    const opened: number[] = []
+    for (let dj = 0; dj <= box.h; dj++) for (let di = 0; di <= box.w; di++) {
+      const k = wrapI(box.j0 + dj) * n + wrapI(box.i0 + di)
+      if (landed && local[k] && !reach[k]) { reach[k] = 1; opened.push(k) }
+      local[k] = 0
+    }
+    if (!landed) { undo(kept0); fail('unreached'); continue }
+    spread(reach, opened)
     for (const k of kept0.cells) clear[k] = 1
     for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
     // The path as the bench ground reads it: each point's floor as a disc, centred between its bitten
@@ -242,13 +290,15 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     }
     traverses.push({ path, x0: s.x, z0: s.z, x: lx, z: lz, y: best.pts[best.pts.length - 2], end: best.end })
   }
+  if (traverses.length === placedBefore) break
+  }
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
   if (options.timings) {
     const label = 'benchTraverses'
     options.timings[label] = performance.now() - t0
     options.timings[label + '.count'] = traverses.length
-    options.timings[label + '.starts'] = starts.length
+    options.timings[label + '.starts'] = startCount
     for (const r in why) options.timings[label + '.why.' + r] = why[r]
   }
   return { traverses, clear }
