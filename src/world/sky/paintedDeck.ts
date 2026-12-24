@@ -108,7 +108,11 @@ export const PAINTED_HIGH_SUN = 0.6
  * cloudTurnAt), which this makes one whole tile, so its wrap reads the same texel.
  */
 export function deckChurn(turn: number): number { return turn * 0.004 }
-export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.45], [0.58, 0.55]]
+/**
+ * Look 2. The lower tap stood at 0.2, and in the dusk frames of issue 954 most of the march's clouds were missing
+ * from this look while looks 1 and 3, tapping at 0.35 and 0.4, drew them. A trial value, to judge from frames.
+ */
+export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.35, 0.45], [0.58, 0.55]]
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
