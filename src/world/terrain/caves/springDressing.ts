@@ -12,7 +12,14 @@ import type { HeightSampler } from '../sampler'
 import { centreline, floorAt, toWorld, type CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
 import { terrainSurfaceAt } from './realHoles'
-import { springBrow, type SpringStone as Stone } from './springBrow'
+import { springBrow } from './springBrow'
+
+interface Stone {
+  pose: Matrix4
+  ground: number
+  water: number
+  light: number
+}
 
 // Look down from inside the slot. The uncut heightfield may be the roof many metres above
 // the bed. Use the actual triangle under the stone, including the seam with the open hill.
@@ -37,10 +44,10 @@ function bankAt(mesh: CavernVolume['rock'] | CavernVolume['ground'], x: number, 
 
 // Surveyed springs keep this same trimesh while the two visual levels trade places.
 // The closed coarse hull follows the same weathered surface as its finer sibling.
-function addBlocks(collider: CavernVolume['collider'], shape: BufferGeometry, blocks: Stone[]) {
+function addBlocks(collider: CavernVolume['collider'], shape: BufferGeometry, blocks: Stone[], rim?: BufferGeometry) {
   const pos = shape.getAttribute('position'), idx = shape.getIndex()!
-  const vertices = new Float32Array(collider.vertices.length + 3 * pos.count * blocks.length)
-  const indices = new Uint32Array(collider.indices.length + idx.count * blocks.length)
+  const vertices = new Float32Array(collider.vertices.length + 3 * pos.count * blocks.length + (rim?.getAttribute('position').array.length ?? 0))
+  const indices = new Uint32Array(collider.indices.length + idx.count * blocks.length + (rim?.index?.count ?? 0))
   vertices.set(collider.vertices)
   indices.set(collider.indices)
   const point = new Vector3()
@@ -49,6 +56,11 @@ function addBlocks(collider: CavernVolume['collider'], shape: BufferGeometry, bl
     const base = vi / 3
     for (let i = 0; i < pos.count; i++, vi += 3) point.fromBufferAttribute(pos, i).applyMatrix4(pose).toArray(vertices, vi)
     for (let i = 0; i < idx.count; i++) indices[ii++] = base + idx.getX(i)
+  }
+  if (rim) {
+    vertices.set(rim.getAttribute('position').array, vi)
+    for (let i = 0; i < rim.index!.count; i++) indices[ii++] = vi / 3 + rim.index!.getX(i)
+    rim.dispose()
   }
   collider.vertices = vertices
   collider.indices = indices
@@ -63,7 +75,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
   const { jointing, along, across } = survey
   const ice = data.settings.look === LOOK_GLACIAL
   const form = jointing < 0.55 ? 6 : 7
-  const large = weatheredGranite(form, 1), distant = weatheredGranite(form, 0)
+  const large = weatheredGranite(form, 3), distant = weatheredGranite(form, 0)
   // Granite forms are scaled by their longest radius. Use the actual joint extents for
   // fallen beds so that thickness is independent of span. Both levels use the same box.
   large.computeBoundingBox()
@@ -167,8 +179,8 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     }
   }
 
-  blocks.push(...springBrow(c, volume.rock, large, distant))
-  addBlocks(volume.collider, distant, blocks)
+  const rim = springBrow(data, c, near, far)
+  addBlocks(volume.collider, distant, blocks, rim?.collision)
   const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)
   let owners = 0
@@ -196,8 +208,8 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     return geo.getIndex()!.count / 3 * list.length
   }
   const totals = {
-    near: batch(near, 'fall', large, blocks) + batch(near, 'talus', chips, talus) + batch(near, 'cobbles', round, gravel),
-    far: batch(far, 'fall-far', distant, blocks),
+    near: (rim?.near ?? 0) + batch(near, 'fall', large, blocks) + batch(near, 'talus', chips, talus) + batch(near, 'cobbles', round, gravel),
+    far: (rim?.far ?? 0) + batch(far, 'fall-far', distant, blocks),
   }
   if (!owners) material.dispose()
   return totals

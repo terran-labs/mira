@@ -5,8 +5,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { MIN_SPRING_CAVE_ARCH_HEIGHT } from '../../src/world/terrain/springCaveLayout'
-import { centreline, floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, CLEAR_LANE_TOP, floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { dressSpring } from '../../src/world/terrain/caves/springDressing'
@@ -37,11 +36,13 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
         const distance = Math.abs(t - centreline(c, s))
         const height = p.y - floorAt(c, s)
         if (distance < 3.4) headroom = Math.min(headroom, height)
-        if (height < MIN_SPRING_CAVE_ARCH_HEIGHT) clearance = Math.min(clearance, distance)
+        if (height < CLEAR_LANE_TOP + 0.6) clearance = Math.min(clearance, distance)
       }
       for (let i = start; i < collider.vertices.length; i += 3) check(point.fromArray(collider.vertices, i))
       function measure(level: Mesh) {
-        let tris = 0, draws = 0
+        let tris = (level.geometry.index?.count ?? 0) / 3, draws = 0
+        const rim = level.geometry.getAttribute('position')
+        if (rim) for (let k = 0; k < rim.count; k++) check(point.fromBufferAttribute(rim, k))
         for (const mesh of level.children as InstancedMesh[]) {
           const pos = mesh.geometry.getAttribute('position')
           tris += mesh.geometry.index!.count / 3 * mesh.count
@@ -59,8 +60,8 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       const solid = (collider.indices.length - initial) / 3
       console.info(planet, seed, c.seed, { close, distant, solid, clearance, headroom })
       expect(clearance).toBeGreaterThanOrEqual(3.4)
-      expect(headroom).toBeGreaterThanOrEqual(MIN_SPRING_CAVE_ARCH_HEIGHT)
-      expect(close.tris).toBeLessThanOrEqual(2860)
+      expect(headroom).toBeGreaterThanOrEqual(CLEAR_LANE_TOP + 0.6)
+      expect(close.tris).toBeLessThanOrEqual(3840)
       expect(close.draws).toBeLessThanOrEqual(3)
       expect(distant.tris).toBeLessThanOrEqual(880)
       expect(distant.draws).toBeLessThanOrEqual(1)
