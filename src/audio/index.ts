@@ -19,10 +19,29 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
-import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
-import { hornGap, hornLevel } from './params'
-/** The least time between two horns from one vehicle, in seconds, as shipped (`audio.hornGap`): a held key cannot machine-gun it. */
-export const HORN_GAP = hornGap.def.default
+import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
+import { HORN_LONGEST, HornVoice } from './HornVoice'
+import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
+import { hornLevel } from './params'
+/** The local player's place among the horns sounding. Players in a room are numbered from 1. */
+const OWN_HORN = 0
+/** The most horns held at once that are worth hearing: a crowd leaning on them must leave room for everything else. */
+const HORNS_AT_ONCE = 6
+interface HeldHorn {
+  voice: HornVoice
+  /** Its pitch as pressed, Hz, kept to while no music is playing here. */
+  sent: number
+  /** The chord it is on now. */
+  root: number
+  minor: boolean
+  /** Which part of the chord it takes (`convoyHorn`). */
+  part: number
+  /** Where it is, for another player's. */
+  at?: () => Position | undefined
+  node: AudioNode
+}
+/** Another player's pitch, held to the range a horn has. */
+const heardHorn = (hz: number): number => Number.isFinite(hz) ? Math.min(HORN_HZ_MAX, Math.max(HORN_HZ_MIN, hz)) : HORN_HZ
 /**
  * Musical convoy (#869): the two notes of horn number `voice` on a chord whose root is `rootHz`.
  * Three horns share the chord between them: the root and its third (the plain horn), the third
@@ -36,6 +55,10 @@ export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: 
   else { into.hz = rootHz; into.ratio = third }
   return into
 }
+/** A bot tune's notes against a single horn: a run of them is heard as louder than one. */
+const TUNE_LEVEL = .8
+/** Metres past which a bot tune's horn is too faint to be worth making. */
+const TUNE_REACH = 250
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -93,7 +116,10 @@ import { newBaseHumSample, type BaseHumSample } from '../world/architecture/base
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
-import { hornConvoy } from './params'
+import { botTunes, hornConvoy } from './params'
+import { HornBandPlayer, hornTune, replyLift, type HornPlayer, type HornSound } from './hornTunes'
+import { MODES } from './score/Composer'
+import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
@@ -646,6 +672,7 @@ export class GameAudio implements System {
       this.rollingSample = undefined
       this.score?.resetTravel?.()
       this.stopRoomArrival?.()
+      this.endHorns()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
       for (const listener of this.loadingListeners) listener(true)
@@ -760,6 +787,7 @@ export class GameAudio implements System {
   pause(seconds = AUDIO_BG_FADE_OUT): void {
     if (this.paused || this.disposed) return
     this.paused = true
+    this.endHorns()
     this.offResumeState?.(); this.offResumeState = undefined
     this.rollingSample = undefined
     this.score?.resetTravel?.()
@@ -817,6 +845,7 @@ export class GameAudio implements System {
       return
     }
     if (this.silenced) {
+      this.endHorns()
       this.hushTimer = setTimeout(() => { if (this.silenced && !this.paused && !this.disposed) { this.hushed = true; void context.suspend()?.catch(() => {}) } }, 200)
     } else if (this.hushed || context.state !== 'running') {
       this.hushed = false
@@ -988,10 +1017,19 @@ export class GameAudio implements System {
     const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(position.x, this.position.x, size) : position.x
     const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(position.z, this.position.z, size) : position.z
     const panner = this.context!.createPanner()
-    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = 8; panner.maxDistance = 600; panner.rolloffFactor = 1
+    panner.panningModel = panningModel(); panner.distanceModel = 'inverse'; panner.refDistance = CUE_NEAR; panner.maxDistance = 600; panner.rolloffFactor = 1
     panner.positionX.value = sx; panner.positionY.value = position.y; panner.positionZ.value = sz
     panner.connect(bus)
     return { node: panner, dispose: () => panner.disconnect() }
+  }
+  /** Move an `output` to where its sound is now, at its nearest image on a wrapping world. */
+  private placePanner(node: AudioNode, at: Position): void {
+    const panner = node as Partial<PannerNode>
+    if (!panner.positionX || !panner.positionY || !panner.positionZ || !finitePos(at)) return
+    const size = this.worldSize()
+    panner.positionX.value = size > 0 && Number.isFinite(this.position.x) ? nearestImage(at.x, this.position.x, size) : at.x
+    panner.positionY.value = at.y
+    panner.positionZ.value = size > 0 && Number.isFinite(this.position.z) ? nearestImage(at.z, this.position.z, size) : at.z
   }
   /**
    * The tag beam, the tagged confirmation and a vehicle materializing. For materialize,
@@ -1142,13 +1180,7 @@ export class GameAudio implements System {
       this.scrapes.set(other, scrape = { voice, panner, at: now })
     }
     scrape.at = now
-    const node = scrape.panner.node as Partial<PannerNode>
-    if (node.positionX && node.positionY && node.positionZ && finitePos(pair.at)) {
-      const size = this.worldSize()
-      const sx = size > 0 && Number.isFinite(this.position.x) ? nearestImage(pair.at.x, this.position.x, size) : pair.at.x
-      const sz = size > 0 && Number.isFinite(this.position.z) ? nearestImage(pair.at.z, this.position.z, size) : pair.at.z
-      node.positionX.value = sx; node.positionY.value = pair.at.y; node.positionZ.value = sz
-    }
+    this.placePanner(scrape.panner.node, pair.at)
     scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
@@ -1255,51 +1287,55 @@ export class GameAudio implements System {
     if(this.context?.state!=='running'||this.cueStops.size>=limit)return
     if(cue==='tag')this.score?.combat(.5)
     else if(cue==='capture'||cue==='win')this.score?.accent(cue==='win'?1:.6)
+    const route = this.cueRoute(cue, position, remote)
+    if (!route) return
+    let stop:()=>void
+    stop=synthCue(this.context,route.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);route.dispose()},options)
+    this.cueStops.add(stop)
+  }
+  /** Where a cue goes: through the air and from its position when it has one. Null when it could not be heard. */
+  private cueRoute(cue: Cue, position: Position | undefined, remote: boolean): { node: AudioNode; dispose(): void } | null {
     const external = audioAtmosphericAcoustics.value && position && (remote || AIR_CUES.has(cue)) && this.airMix
     const volume = external ? cuesVolume.value : 1
-    if (volume <= 0 || (position && cuesVolume.value <= 0 && this.cueBus?.gain.value === 0)) return
+    if (volume <= 0 || (position && cuesVolume.value <= 0 && this.cueBus?.gain.value === 0)) return null
     // Gear cues have several independently-shaped envelopes. Trim the completed one-shot,
     // rather than changing the splash's size or only one of a thunderclap's peaks.
-    const trim = external ? this.context.createGain() : undefined
+    const trim = external ? this.context!.createGain() : undefined
     if (trim && external) { trim.gain.value = volume; trim.connect(external.filter) }
     const bus = trim ?? (!position && UI_CUES.has(cue) ? (this.uiCueBus ?? this.cueBus!) : this.cueBus!)
     const out = position ? this.output(position, bus) : { node: bus, dispose() {} }
-    let stop:()=>void
-    stop=synthCue(this.context,out.node,cue,this.engine!.noise,()=>{this.cueStops.delete(stop);out.dispose();trim?.disconnect()},options)
-    this.cueStops.add(stop)
+    return { node: out.node, dispose() { out.dispose(); trim?.disconnect() } }
   }
   /**
-   * Sound the local vehicle's horn (#847): two notes pitched from the chord the music is on,
-   * so it plays in key, or a fixed pitch with the music off. At most one every `audio.hornGap`
-   * seconds, and at a level that leaves the motor in front.
+   * The local vehicle's horn (#847, #1039): two notes pitched from the chord the music is on, so
+   * it plays in key, or a fixed pitch with the music off. It sounds from here until `hornUp`, at
+   * a level that leaves the motor in front.
    *
    * A player who has muted their own sound still honks for everyone else: the horn is something
    * you say to other players, and they have not muted you.
    */
-  horn(): void {
-    const context = this.context
-    if (this.paused) return
+  hornDown(): void {
+    const running = this.context?.state === 'running'
+    if (this.paused || (!running && !this.silenced)) return
+    this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
-    if (context?.state !== 'running') {
-      // Muted, the audio clock is stopped, so the gap is kept on the wall clock instead.
-      if (!this.silenced) return
-      const wall = performance.now() / 1000
-      if (wall - this.mutedHornAt < hornGap.value) return
-      this.mutedHornAt = wall
-      this.onHornSounded?.(hz)
-      return
-    }
-    const now = context.currentTime
-    if (now - this.hornAt < hornGap.value) return
-    this.hornAt = now
-    convoyHorn(hornConvoy.value ? this.hornVoice?.() ?? 0 : 0, hz, this.score?.hornMinor === true, this.hornOptions)
-    this.hornOptions.level = hornLevel.value
-    this.cue('horn', undefined, this.hornOptions)
-    this.onHornSounded?.(hz)
+    this.hornDownAt = performance.now()
+    if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
+    this.onHornDown?.(hz)
   }
-  private mutedHornAt = -Infinity
-  /** Called each time the local horn sounds, or would have with the sound unmuted, with its pitch: networking relays it from here. */
-  onHornSounded?: (hz: number) => void
+  /** The horn's key, its row or the finger on the vehicle was let go. A tap still sounds a whole toot. */
+  hornUp(): void {
+    if (this.hornDownAt === undefined) return
+    const ms = performance.now() - this.hornDownAt
+    this.hornDownAt = undefined
+    this.heldHorns?.get(OWN_HORN)?.voice.release()
+    this.onHornUp?.(ms)
+  }
+  private hornDownAt?: number
+  /** Called as the local horn starts, or would have with the sound unmuted, with its pitch: networking relays it from here. */
+  onHornDown?: (hz: number) => void
+  /** Called as it is let go, with how long it was held, ms. */
+  onHornUp?: (ms: number) => void
   /**
    * Which part of the chord this player's horn takes in a musical convoy (#869): networking
    * answers with their place among the people in the room, the same place others hear them by.
@@ -1312,17 +1348,122 @@ export class GameAudio implements System {
    * for them too; with the music off it sounds at the sender's pitch. Follows the air, the
    * cue limit, pause and mute like any other positioned cue. `voice` is the sender's place
    * among the people in the room: in a musical convoy (#869) it picks their part of the chord.
+   *
+   * This is the single toot of a game from before horns were held (#1039).
    */
   remoteHorn(position: Position, hz: number, voice = 0): void {
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
-    const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
-    convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? sent, this.score?.hornMinor === true, this.remoteHornOptions)
+    convoyHorn(hornConvoy.value ? voice : 0, this.score?.hornHz ?? heardHorn(hz), this.score?.hornMinor === true, this.remoteHornOptions)
     this.remoteHornOptions.level = hornLevel.value
     this.cue('horn', position, this.remoteHornOptions, true)
   }
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
-  private hornAt = -Infinity
-  private readonly hornOptions: CueOptions = { hz: HORN_HZ }
+  /**
+   * Bots play tune `tune` on their horns together (issue 1023), starting `wait` seconds from
+   * now: `players` says where each one's horn is, first in line first. In the key and time of
+   * this listener's own music, or the tune's own with the music off. Each note is a horn like
+   * any other: placed at its vehicle, thinned by the air, and dropped at the cue limit.
+   */
+  hornTune(tune: number, players: readonly HornPlayer[], wait = 0): void {
+    const context = this.context
+    if (!botTunes.value || !this.enabled || this.paused || context?.state !== 'running') return
+    const theme = this.score?.playing ? worldThemeFor(this.score.soundscape) : null
+    this.tunesAt = performance.now()
+    this.tunes.start(hornTune(tune, theme), players, context.currentTime + Math.max(0, wait))
+  }
+  private readonly tunes = new HornBandPlayer()
+  private readonly tuneOptions: CueOptions = {}
+  private tunesAt = 0
+  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds, alone) => this.tuneNote(player, degree, upper, time, seconds, alone)
+  private tuneNote(player: HornPlayer, degree: number, upper: number, time: number, seconds: number, alone: boolean): void {
+    const at = player(), o = this.tuneOptions
+    if (!at || !finitePos(at)) return
+    // The band is near somebody, not always near this listener.
+    const away = this.distanceTo(at)
+    if (!(away < TUNE_REACH)) return
+    const first = alone ? this.tunes.first?.() : undefined
+    o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
+    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
+    this.cue('horn', at, o, true)
+  }
+  /** Metres from the listener to the nearest image of `at`. */
+  private distanceTo(at: Position): number {
+    const size = this.worldSize(), here = this.position
+    return Math.hypot((size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, at.y - here.y, (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z)
+  }
+  /** With no music, G major: the pitch the plain horn has then. */
+  private tuneHz(degree: number): number {
+    return this.score?.degreeHz(degree) ??
+      HORN_HZ * 2 ** ((MODES.major[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)) / 12)
+  }
+  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound)
+  /** Each frame, before the music schedules its next sixteenths. */
+  private updateTunes(now: number): void {
+    const score = this.score, playing = this.tunes?.playing === true
+    if (playing) {
+      // A pause, a mute or a hidden tab stops the frames that call this. Whoever was playing has
+      // long moved on by the time they return, so the tune is over rather than picked up again.
+      const wall = performance.now(), away = wall - this.tunesAt > 1500
+      this.tunesAt = wall
+      if (away || !this.enabled || !botTunes.value) { this.tunes.stop(); return }
+    }
+    if (score) score.onStep = playing ? this.tuneStep : undefined
+    if (playing && !score?.playing) this.tunes.free(now, .1, this.tuneSound)
+  }
+  /**
+   * Player `from` is holding their horn (#1039): heard from wherever `at` says their vehicle is,
+   * until `remoteHornUp`, until `at` has no answer (they left, or were muted here), or until the
+   * longest a room passes on, whichever comes first.
+   */
+  remoteHornDown(from: number, at: () => Position | undefined, hz: number, voice = 0): void {
+    if (this.context?.state !== 'running' || this.paused || !this.enabled) return
+    this.holdHorn(from, heardHorn(hz), voice, HORN_HOLD_MS / 1000, at)
+  }
+  /** They let go, having held it for `ms`: it sounds that long here however the messages were delayed on the way. */
+  remoteHornUp(from: number, ms: number): void {
+    const voice = this.heldHorns?.get(from)?.voice
+    voice?.release(voice.startedAt + ms / 1000)
+  }
+  /** Every horn sounding now, by whose it is. */
+  private readonly heldHorns = new Map<number, HeldHorn>()
+  private holdHorn(from: number, hz: number, part: number, longest: number, at?: () => Position | undefined): void {
+    this.heldHorns.get(from)?.voice.release()
+    const position = at?.()
+    // Your own horn always sounds. Another's gives way like any cue, and to the horns already going.
+    if (at ? !position || this.cueStops.size >= 16 || this.heldHorns.size >= HORNS_AT_ONCE : this.cueStops.size >= TRANSIENT_LIMIT) return
+    const route = this.cueRoute('horn', position, at !== undefined)
+    if (!route) return
+    const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }
+    const note: CueOptions = convoyHorn(horn.part, horn.root, horn.minor, {})
+    note.level = hornLevel.value
+    const stop = () => horn.voice.stop()
+    horn.voice = new HornVoice(this.context!, route.node, note, longest, () => {
+      this.cueStops.delete(stop); route.dispose()
+      if (this.heldHorns.get(from) === horn) this.heldHorns.delete(from)
+    })
+    this.cueStops.add(stop); this.heldHorns.set(from, horn)
+  }
+  /** Each frame: a held horn stays with its vehicle, and with the chord as the music moves on. */
+  private updateHorns(): void {
+    if (!this.heldHorns?.size) return
+    for (const horn of this.heldHorns.values()) {
+      if (horn.at) {
+        const at = this.enabled ? horn.at() : undefined
+        if (!at) { horn.voice.release(); continue }
+        this.placePanner(horn.node, at)
+      }
+      const root = this.score?.hornHz ?? horn.sent, minor = this.score?.hornMinor === true
+      if (root === horn.root && minor === horn.minor) continue
+      horn.root = root; horn.minor = minor
+      horn.voice.retune(convoyHorn(horn.part, root, minor, this.hornNote))
+    }
+  }
+  private readonly hornNote: CueOptions = {}
+  /** Let go of every horn: the game paused, went quiet, or left for another world. */
+  private endHorns(): void {
+    this.hornUp()
+    for (const horn of this.heldHorns?.values() ?? []) horn.voice.release()
+  }
   private stopCreatureSounds?: () => void
   private hoovesAt = -Infinity
   private loonAt = -Infinity
@@ -1781,6 +1922,7 @@ export class GameAudio implements System {
         voice.engine.update(this.readVehicle(v,remoteMotion,false,runEvents),this.enabled,now);if(runEvents)this.vehicleEvents(v,true,now,this.remoteVel)
       }
     }
+    this.updateHorns()
     const archDraft=this.enabled&&localAlive&&this.localVel?(this.terrain?.archDraftIntensity?.(this.local!.object.position,this.localVel)??0):0
     const worldExtras: WorldAudioMix = this.worldExtras ??= {}
     worldExtras.waterfall=this.waterfallNear;worldExtras.archDraft=archDraft
@@ -1852,6 +1994,7 @@ export class GameAudio implements System {
     heard.lava=this.lavaNear;heard.convoy=this.convoy;heard.relief=this.relief;heard.wind=submerged>0?0:wind
     heard.air=transmission
     heard.biome=biome
+    this.updateTunes(now)
     this.score?.update(heard,now)
     this.syncNowPlaying()
     let submergeDepth: number
