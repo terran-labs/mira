@@ -2,7 +2,7 @@ import { Group, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
-import { lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
+import { entryTapPipelines, lobbyVehiclePreload, lobbyWorldPreload } from '../../src/core/quality'
 import { defaultForChannel } from '../../shared/params'
 import { drawLobbyLook, warmVehicleLooks } from '../../src/core/lobbyWarm'
 import { curveParam, syncCurveObject } from '../../src/world/curve'
@@ -45,6 +45,21 @@ it('keeps a cold world hidden and paced behind the planet pan, including paused 
   expect(game.canvas.style.visibility).toBe('')
   expect(game.worldDrawDue()).toBe(true)
   expect(game.coveredTickSkipped()).toBe(false)
+})
+
+// The bug this catches: the #904 experiment leaking into ordinary play, where a lobby tap would
+// start graphics work during the dive on every player's device before the owner has tried it.
+it('a lobby tap requests no pipelines while gfx.entryTapPipelines is at its default', () => {
+  expect(entryTapPipelines.def.default).toBe(false)
+  expect(defaultForChannel(entryTapPipelines.def, 'beta')).toBe(defaultForChannel(entryTapPipelines.def, 'production'))
+  const game = flightGame()
+  game.holdDraws = true
+  const forRenderer = vi.spyOn(CoveredPipelines, 'forRenderer')
+  game.requestTapPipelines()
+  game.stopTapPipelines()
+  expect(forRenderer).not.toHaveBeenCalled()
+  expect(game.renderer.render).not.toHaveBeenCalled()
+  expect(game.tapPasses ?? []).toHaveLength(0)
 })
 
 it('a tap between startup pipeline slices discards the stale meshes even if the flight is cancelled', async () => {
