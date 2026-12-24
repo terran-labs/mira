@@ -58,6 +58,8 @@ export function glaciatedTuning(s: RangeSettings) {
     iceWear: 8 * ice,
     iceSteps: ice > 0 ? 10 : 0,
     iceReach: 4 + Math.round(4 * ice),
+    // More ice: more of the shoulder's head is cut into cirques, and wider ones.
+    cirque: ice,
   }
 }
 

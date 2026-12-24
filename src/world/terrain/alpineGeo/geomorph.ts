@@ -128,6 +128,14 @@ export const GEOMORPH = {
   shoulderRise: 0.06,
   /** Half-width (m) of a massif that carries a full-height peak. */
   massifRun: 300,
+  /** How far the flanks' distance in is varied along the range (spurs and gullies between them), and
+   * the lowest share of the way to full height a crest reaches (its cols). */
+  spur: 0,
+  crestLow: 1,
+  /** Cirques (0 none to 1): how many of the sites at the head of the shoulder are carved, and how
+   * wide, on a grid of cirqueSpacing metres. */
+  cirque: 0,
+  cirqueSpacing: 200,
   /** Valleys narrower than about this (m) are closed into the range, where the blurred crag
    * cover passes massLevel. */
   massClose: 32,
@@ -171,9 +179,17 @@ export const GLACIATED = {
   erodibility: 0.008,
   channelArea: 7000,
   glacial: 0,
-  steps32: 30,
-  steps16: 10,
+  steps32: 0,
+  steps16: 0,
   steps8: 3,
+  spur: 0.22,
+  crestLow: 0.74,
+  cirque: 0.6,
+  footRise: 0.06,
+  wallShare: 0.2,
+  wallRise: 0.38,
+  shoulderShare: 0.24,
+  shoulderRise: 0.04,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -187,6 +203,13 @@ export const GLACIATED = {
 type Tuning = { -readonly [K in keyof typeof GEOMORPH]: (typeof GEOMORPH)[K] extends readonly number[] ? readonly number[] : number }
 
 const SQRT2 = Math.SQRT2
+/** A hash of two lattice coordinates and a seed, 0 to 1. */
+const hash01 = (a: number, b: number, seed: number) => {
+  let h = Math.imul(a, 374761393) + Math.imul(b, 668265263) + Math.imul(seed, 1274126177) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  h ^= h >>> 16
+  return (h >>> 0) / 4294967296
+}
 const INV_SQRT2 = 1 / Math.SQRT2
 
 const clamp = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi : x)
@@ -1066,6 +1089,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   if (!(topBroad > 1)) return null
   const gain = T.glaciate ? T.summit / topBroad : 0.82 * topSource / topBroad
   const target = new Float64Array(fineCount)
+  /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
+  const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
   // the lake basins and the pads' approaches stay open.
   const inside = new Float64Array(fineCount)
@@ -1155,6 +1180,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
     const width = blur(crest, fineN, 6, 2)
+    const headSite = new Uint8Array(fineCount)
+    const crestGap = new Float64Array(fineCount)
     const pSeed = subSeed(options.seed, 1009)
     const invRun = 1 / T.massifRun
     for (let j = 0; j < fineN; j++) {
@@ -1165,7 +1192,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const wHere = width[k] > d ? width[k] : d
         if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
         const xN = (i * fineCell) / size
-        const run = 0.85 + 0.3 * pperlin(xN * 3, zN * 3, pSeed, 3, 3)
+        // How far up its profile a crest gets drifts along the range: full height at a summit, down
+        // to the shoulder at a col, which is where a pass crosses.
+        const runRaw = 0.5 + 0.9 * pperlin(xN * 5, zN * 5, pSeed, 5, 5)
+        const run = T.crestLow + (1 - T.crestLow) * (runRaw < 0 ? 0 : runRaw > 1 ? 1 : runRaw)
+        const spur = 1 + T.spur * pperlin(xN * 14, zN * 14, pSeed + 5, 14, 14)
         const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
         const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
         // A wide massif carries a full-height peak; a narrow one is a lower ridge of the same build.
@@ -1173,6 +1204,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         if (w > 1.25) w = 1.25
         const peak = T.summit * (0.5 * w + 0.5 * w * (2 - (w > 1 ? 1 : w)))
         let t = d * run / wHere
+        // Spurs and the gullies between them on the flanks, fading out toward the crest line.
+        t *= 1 + (spur - 1) * (1 - t)
         if (t > 1) t = 1
         // Footslope, trough wall, shoulder, summit rock, as shares of the way in and of the height.
         const t1 = T.footShare
@@ -1186,10 +1219,58 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         else if (t < t3) p = h2 + (h3 - h2) * (t - t2) / (t3 - t2)
         else p = h3 + (1 - h3) * (t - t3) / (1 - t3)
         target[k] = peak * p
+        // A cirque can be cut where the shoulder meets the summit rock, if enough rock stands over it.
+        if (t > t3 - 0.08 && t < t3 + 0.02 && peak * (run > t3 ? (1 - h3) * (run - t3) / (1 - t3) : 0) > 26) headSite[k] = 1
+        crestGap[k] = (wHere - d) > 0 ? wHere - d : 0
       }
     }
     const shaped = blur(target, fineN, 1, 2)
     for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    if (T.cirque > 0) {
+      // Cirques: one site at most per grid square, chosen by hash among the cells at the head of the
+      // shoulder. Each is an armchair: a floor at the shoulder's height that the Buggy can stand on,
+      // and a headwall where the cut fades back into the summit rock. Two cut back to back leave an
+      // arete between them, three leave a horn.
+      const grid = Math.max(8, Math.round(T.cirqueSpacing / fineCell))
+      const squares = Math.ceil(fineN / grid)
+      const before = Float64Array.from(target)
+      for (let gj = 0; gj < squares; gj++) {
+        for (let gi = 0; gi < squares; gi++) {
+          let best = -1, bestHash = -1
+          const j1 = Math.min(fineN, (gj + 1) * grid), i1 = Math.min(fineN, (gi + 1) * grid)
+          for (let j = gj * grid; j < j1; j++) {
+            for (let i = gi * grid; i < i1; i++) {
+              const k = j * fineN + i
+              if (!headSite[k]) continue
+              const hsh = hash01(i, j, pSeed + 11)
+              if (hsh > bestHash) { bestHash = hsh; best = k }
+            }
+          }
+          if (best < 0 || hash01(gi, gj, pSeed + 12) > 0.3 + 0.7 * T.cirque) continue
+          const ci = best % fineN, cj = (best - ci) / fineN
+          let radius = (50 + 60 * hash01(gi, gj, pSeed + 13)) * (0.7 + 0.5 * T.cirque)
+          const room = 0.95 * crestGap[best]
+          if (radius > room) radius = room
+          if (radius < 32) continue
+          const floorY = before[best]
+          const reach = Math.ceil(radius / fineCell)
+          for (let dj = -reach; dj <= reach; dj++) {
+            const j = ((cj + dj) % fineN + fineN) % fineN
+            for (let di = -reach; di <= reach; di++) {
+              const r = Math.sqrt(di * di + dj * dj) * fineCell
+              if (r >= radius) continue
+              const k = j * fineN + ((ci + di) % fineN + fineN) % fineN
+              // The floor rises a little toward its walls, so it drains to its lip and can hold a tarn.
+              const cut = before[k] - (floorY + 0.05 * r)
+              if (!(cut > 0)) continue
+              const v = before[k] - cut * (1 - smoothstep(0.5, 1, r / radius))
+              if (v < target[k]) target[k] = v
+            }
+          }
+          cirques.push({ i: ci, j: cj, floor: floorY, radius })
+        }
+      }
+    }
   } else {
     for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
   }
@@ -1261,6 +1342,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   let iceCover: Float64Array | null = null, iceN = 0
   for (let level = 0; T.streamPower && level < levels.length; level++) {
     const { factor, steps } = levels[level]
+    // The glaciated range is shaped by its profile: a level it asks no steps of is not run, so the
+    // profile reaches the 8 m lattice whole instead of through a 32 m copy of itself.
+    if (T.glaciate && steps === 0) continue
     const depth = levels.length - 1 - level
     const n = fineN / factor, c = fineCell * factor
     const lFloor = floors[depth], lTarget = targets[depth]
