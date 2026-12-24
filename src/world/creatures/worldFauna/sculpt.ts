@@ -8,6 +8,18 @@ import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
 export type Ground = (x: number, z: number) => number
+/**
+ * Where a limb grows out of a body: an ellipse of the body's skin, seen along the way the limb leaves it, in the
+ * part's frame. The loft that is given it leaves that skin out, and `Sculpt.limb` grows from the rim.
+ */
+export interface Socket {
+  at: THREE.Vector3
+  /** The way the limb leaves the body. Any length. */
+  way: THREE.Vector3
+  /** Half its size along the body (+X, square to `way`) and across that, metres. */
+  along: number
+  across: number
+}
 export interface Coat {
   mobile: boolean
   /** When set, every sculpted part joins this shared draw instead of becoming its own mesh. */
@@ -23,6 +35,12 @@ interface LoftOptions {
   coat?: number
   grain?: number
   axis?: [number, number, number]
+  /**
+   * Hold every section upright: its height runs this way and its width square to it, however the line turns. For a
+   * deep body on a line that rises, where sections square to the line would cross each other on the inside of the
+   * bend. Without it each section stands square to the line.
+   */
+  fixedUp?: [number, number, number]
   direction?: number
   /** Left out at the far level: too small to see from there. */
   near?: boolean
@@ -37,6 +55,8 @@ interface LoftOptions {
   shagDensity?: number
   /** A lock's width against the modelled one. Narrow locks read as hair, broad ones as scales. */
   shagWidth?: number
+  /** Openings for the limbs that grow from this loft. */
+  sockets?: readonly Socket[]
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -230,7 +250,19 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1 }: LoftOptions) {
+  /**
+   * A loft that grows out of a socket left open by an earlier loft of this same part. Its first ring is joined to
+   * the socket's rim by skin: the rim's points and normals are the body's own, so nothing shows where the limb
+   * begins and nothing opens when it moves. Shape the fold with the first few stations. With `over(hold)` before
+   * it, the limb follows its own bones; the rim keeps the body's.
+   */
+  limb(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.worn) return
+    for (const level of this.batch ? [0, 1, 2] : [0]) this.loftAt(level, points, paint, options, socket)
+    this.b = this.builds[0]
+  }
+
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -256,6 +288,7 @@ export class Sculpt {
     const first = this.b.positions.length / 3
     let previousRing = first
     if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
+    const faces: number[][] = []
     let travel = 0
     let loopSize = .025
     for (let i = 0; i < rows.length; i++) {
@@ -270,8 +303,7 @@ export class Sculpt {
       const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
       sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
-      sUp.crossVectors(sSide, sTangent).normalize()
-      sSide.crossVectors(sTangent, sUp).normalize()
+      stand(fixedUp)
       travel += center.distanceTo(prev)
       const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
       const start = this.b.positions.length / 3
@@ -287,7 +319,8 @@ export class Sculpt {
         if (i && k) {
           const end = start + k
           const base = previousRing + k - 1
-          this.b.indices.push(base, base + 1, end, base, end, end - 1)
+          if (sockets) faces.push([base, base + 1, end, end - 1])
+          else this.b.indices.push(base, base + 1, end, base, end, end - 1)
         }
       }
       previousRing = start
@@ -322,10 +355,50 @@ export class Sculpt {
     }
     // The middle distance keeps a quarter of the locks, so a shaggy outline does not turn smooth
     // at the step from the near level. The far level is too small on screen to show any.
-    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth)
-    const last = this.b.positions.length / 3 - count - 1
+    if (shag && level < 2) this.shag(centers, rows, shadeAt, shag, shagDensity * (level ? .25 : this.mobile ? .35 : 1), axis, direction, grain, shagWidth, fixedUp)
+    if (sockets) this.b.open(faces, sockets, count)
+    if (from) this.graft(from, first, count, wraps, grain)
+    // A rigid part with long hair closes its far end over its last hairs and not over its last ring. That is how the
+    // Yeti looks today, so it stays until they are rebuilt. A skin closes over its ring.
+    const last = this.hold ? previousRing : this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
-      this.b.indices.push(first, first+i+1, first+i, last, last+i, last+i+1)
+      if (!from) this.b.indices.push(first, first+i+1, first+i)
+      this.b.indices.push(last, last+i, last+i+1)
+    }
+  }
+
+  /** Join a limb's first ring to the rim of its socket with a strip of skin, round both at once. */
+  private graft(socket: Socket, ring: number, count: number, wraps: number, grain: number) {
+    const b = this.b, rim = b.rims.get(socket)
+    if (!rim) throw new Error(`${this.name} has no open socket for this limb: give it to an earlier loft of the same part`)
+    b.rims.delete(socket)
+    const { along, across } = facing(socket), p = new V(), middle = new V()
+    const at = (i: number) => p.fromArray(b.positions, i * 3)
+    for (let k = 0; k < count; k++) middle.addScaledVector(at(ring + k), 1 / count)
+    // Both loops run the same way round. Start the rim beside the ring's own seam, then measure each round from there.
+    const angle = (i: number, from: THREE.Vector3) => { at(i).sub(from); return Math.atan2(p.dot(across), p.dot(along)) }
+    const near = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), start = angle(ring, middle)
+    let begin = 0
+    for (let j = 1; j < rim.length; j++) if (Math.abs(near(angle(rim[j], socket.at) - start)) < Math.abs(near(angle(rim[begin], socket.at) - start))) begin = j
+    const unroll = (loop: number[], from: THREE.Vector3) => {
+      let turn = near(angle(loop[0], from) - start), last = angle(loop[0], from)
+      return loop.map(i => { const now = angle(i, from); turn += near(now - last); last = now; return turn })
+    }
+    const loop = [...rim.slice(begin), ...rim.slice(0, begin + 1)]
+    const rimTurn = unroll(loop, socket.at), ringTurn = Array.from({ length: count + 1 }, (_, k) => tau * k / count)
+    // The rim's points again, for the limb: the same place, colour, bones and normal, and the limb's own run of hair.
+    const edge = b.positions.length / 3
+    loop.forEach((i, j) => {
+      at(i)
+      b.positions.push(p.x, p.y, p.z)
+      b.colors.push(b.colors[i * 3], b.colors[i * 3 + 1], b.colors[i * 3 + 2])
+      b.uv.push(-at(i).distanceTo(at(ring).clone()) * grain * 3, rimTurn[j] / tau * wraps)
+      if (this.hold) for (let k = 0; k < 4; k++) { b.slots.push(b.slots[i * 4 + k]); b.weights.push(b.weights[i * 4 + k]) }
+      b.welds.push([i, edge + j])
+    })
+    for (let j = 0, k = 0; j < loop.length - 1 || k < count;) {
+      if (k === count || (j < loop.length - 1 && rimTurn[j + 1] <= ringTurn[k + 1])) { b.indices.push(edge + j, edge + j + 1, ring + k); j++ }
+      else { b.indices.push(edge + j, ring + k + 1, ring + k); k++ }
     }
   }
 
@@ -347,15 +420,14 @@ export class Sculpt {
 
   // Locks are laid after the skin so its rings stay contiguous. Each falls the way hair does:
   // down, where the surface lets it, and along the part where the surface faces the sky or the ground.
-  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number, width: number) {
+  private shag(centers: THREE.Vector3[], rows: number[][], shadeAt: Paint, length: number, density: number, axis: LoftOptions['axis'], direction: number, grain: number, width: number, fixedUp: LoftOptions['fixedUp']) {
     const n = new V(), flow = new V(), across = new V(), root = new V(), p = new V(), shade = new THREE.Color()
     if (axis) sSide.set(axis[0], axis[1], axis[2]); else sSide.set(0, 0, 1)
     for (let i = 1; i < rows.length - 1; i++) {
       const center = centers[i], prev = centers[i - 1], next = centers[i + 1]
       sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
-      sUp.crossVectors(sSide, sTangent).normalize()
-      sSide.crossVectors(sTangent, sUp).normalize()
+      stand(fixedUp)
       const rh = Math.max(.00005, rows[i][3]), rw = Math.max(.00005, rows[i][4])
       const span = next.distanceTo(prev) * .5, along = i / (rows.length - 1)
       // This row's band of skin, and the locks it is owed; the fraction left over is a chance of one more.
@@ -404,6 +476,8 @@ export class Sculpt {
   }
 
   private geometry(build: Build): THREE.BufferGeometry {
+    // A limb too small for this level left its socket open.
+    for (const rim of build.rims.values()) for (let j = 1; j < rim.length - 1; j++) build.indices.push(rim[0], rim[j], rim[j + 1])
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(build.positions, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(build.colors, 3))
@@ -419,6 +493,15 @@ export class Sculpt {
       sNormA.fromBufferAttribute(normals, left).add(sNormB.fromBufferAttribute(normals, right)).normalize()
       normals.setXYZ(left, sNormA.x, sNormA.y, sNormA.z)
       normals.setXYZ(right, sNormA.x, sNormA.y, sNormA.z)
+    }
+    // Points of a rim are met by both skins, and a rim that closes on itself meets one of them twice.
+    const joined = new Map<number, number[]>()
+    for (const [body, limb] of build.welds) joined.set(body, [...(joined.get(body) ?? [body]), limb])
+    for (const group of joined.values()) {
+      sNormA.set(0, 0, 0)
+      for (const i of group) sNormA.add(sNormB.fromBufferAttribute(normals, i))
+      sNormA.normalize()
+      for (const i of group) normals.setXYZ(i, sNormA.x, sNormA.y, sNormA.z)
     }
     for (const [idx,n] of build.fringe) {
       for (let k = idx; k < idx+3; k++) normals.setXYZ(k,n.x,n.y,n.z)
@@ -470,6 +553,79 @@ class Build {
   /** Four bones a vertex and their weights, for a part with a hold. */
   readonly slots: number[] = []
   readonly weights: number[] = []
+  /** Openings still waiting for a limb: the points round each, in the order a face over it would have. */
+  readonly rims = new Map<Socket, number[]>()
+  /** A body's point and the limb's copy of it. */
+  readonly welds: [number, number][] = []
+
+  /** Lay a loft's four sided faces, `count` to a ring, all but those inside a socket. */
+  open(faces: readonly number[][], sockets: readonly Socket[], count: number) {
+    const p = new V(), rel = new V(), first = faces[0][0]
+    const middle = (face: readonly number[]) => {
+      p.set(0, 0, 0)
+      for (const i of face) p.addScaledVector(rel.fromArray(this.positions, i * 3), .25)
+      return p
+    }
+    // The first and last points of a ring are one place.
+    const id = (i: number) => (i - first) % (count + 1) === count ? i - count : i
+    const taken = new Set<readonly number[]>()
+    for (const socket of sockets) {
+      const { way, along, across } = facing(socket)
+      const off = (face: readonly number[]) => {
+        rel.subVectors(middle(face), socket.at)
+        // Only this side of the body: the skin beyond the other flank lies in the same ellipse.
+        return rel.dot(way) < -Math.max(socket.along, socket.across) ? Infinity : Math.hypot(rel.dot(along) / socket.along, rel.dot(across) / socket.across)
+      }
+      const free = faces.filter(face => !taken.has(face)), nearest = free.reduce((a, b) => off(b) < off(a) ? b : a)
+      let inside = free.filter(face => off(face) < 1), rim = around(inside, id)
+      // Too coarse a level for the ellipse: one face, the nearest, is always a clean opening.
+      if (!rim) rim = around(inside = [nearest], id)!
+      for (const face of inside) taken.add(face)
+      this.rims.set(socket, rim)
+    }
+    for (const face of faces) if (!taken.has(face)) this.indices.push(face[0], face[1], face[2], face[0], face[2], face[3])
+  }
+}
+
+/** A section's height and width directions, from the line's way through it and the width before it. */
+function stand(fixedUp?: LoftOptions['fixedUp']) {
+  if (fixedUp) {
+    sUp.fromArray(fixedUp).normalize()
+    // Where the line runs straight up, the width before it still stands.
+    if (Math.abs(sUp.dot(sTangent)) > .995) sSide.addScaledVector(sUp, -sSide.dot(sUp)).normalize()
+    else sSide.crossVectors(sTangent, sUp).normalize()
+    return
+  }
+  sUp.crossVectors(sSide, sTangent).normalize()
+  sSide.crossVectors(sTangent, sUp).normalize()
+}
+
+/** A socket's own directions: the way out, along the body, and across it, right handed. */
+function facing({ way: out }: Socket) {
+  const way = out.clone().normalize(), along = new V(1, 0, 0).addScaledVector(way, -way.x)
+  if (along.lengthSq() < 1e-4) along.set(0, 1, 0).addScaledVector(way, -way.y)
+  along.normalize()
+  return { way, along, across: new V().crossVectors(way, along) }
+}
+
+/** The points round a patch of faces, in the faces' own order, or nothing when it is not one patch without a hole. */
+function around(faces: readonly (readonly number[])[], id: (i: number) => number): number[] | undefined {
+  const edges = new Map<string, [number, number]>()
+  for (const face of faces) face.forEach((a, k) => { const b = face[(k + 1) % face.length]; if (id(a) !== id(b)) edges.set(`${id(a)} ${id(b)}`, [a, b]) })
+  const next = new Map<number, number>()
+  for (const [a, b] of edges.values()) if (!edges.has(`${id(b)} ${id(a)}`)) {
+    if (next.has(id(a))) return
+    next.set(id(a), b)
+  }
+  if (!next.size) return
+  const rim: number[] = [], start = next.keys().next().value!
+  for (let at = start; ;) {
+    const to = next.get(at)!
+    rim.push(to)
+    at = id(to)
+    if (at === start) break
+  }
+  return rim.length === next.size ? rim : undefined
 }
 
 function solid(value: THREE.ColorRepresentation): Paint {
