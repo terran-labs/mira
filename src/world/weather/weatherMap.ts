@@ -25,7 +25,7 @@ import { liftShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
+import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherPictureSteps, weatherStormCloud, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
@@ -760,7 +760,7 @@ export function createWeatherMap(
     move,
     // The settings veil goes by here and not by discover(): while weather is still being laid out, or has no reader yet,
     // the shader is built.
-    draw(renderer) { if (moving && weatherPictureRead()) pass?.draw(renderer); else pass?.discover(renderer) },
+    draw(renderer) { if (moving && weatherPictureRead()) pass?.draw(renderer, weatherPictureSteps.value); else pass?.discover(renderer) },
     discover(renderer) { pass?.discover(renderer) },
     refeed(atOnce) {
       if (!moving || disposed) return

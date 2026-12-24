@@ -3,6 +3,7 @@
  * systems over the land where the room's clock says they are (weatherMix.ts mixWeather). Its target is the texture
  * the clouds, their shadows and the air read. The target is drawn only when the systems have gone a step on and
  * something reads it (weatherMap.ts weatherPictureRead), and with the systems standing still there is no pass at all.
+ * How long a step that is, weather.pictureSteps says.
  *
  * Its shader is built by `discover`, behind a cover: weatherMap.ts makes the pass as the settings veil goes up, or
  * with the world, before there is any weather to draw. Worlds, targets and sizes come and go without another build:
@@ -20,7 +21,7 @@ import {
 import { Fn, float, texture, uniform, uv, vec4 } from 'three/tsl'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import type { MovingWeather } from './movingWeather'
-import { type SystemSlots, mixWeather, slotsOf, systemsAt } from './weatherMix'
+import { CARRY_STEPS, type SystemSlots, mixWeather, slotsOf, systemsAt } from './weatherMix'
 import { NODES } from './weatherStateNodes'
 
 type N = any // TSL node
@@ -34,8 +35,11 @@ export interface WeatherPass {
   load(weather: Pick<MovingWeather, 'fields' | 'carry'>): void
   /** Build the shader, behind a cover. Draws nothing anybody reads. */
   discover(renderer: WebGPURenderer): void
-  /** Bring the target up to the weather's carry. Costs nothing when it is there. */
-  draw(renderer: WebGPURenderer): void
+  /**
+   * Bring the target up to the weather's carry, if that has gone a whole `often`th of a cell on from the one it was drawn
+   * for. Costs nothing otherwise. Counted in the way gone and not in frames, a change is as big on a slow device as on a fast one.
+   */
+  draw(renderer: WebGPURenderer, often?: number): void
   dispose(): void
 }
 
@@ -138,10 +142,12 @@ export function createWeatherPass(cells: number): WeatherPass {
       // Nothing was drawn if the build is still on its way.
       drawnX = drawnZ = NaN
     },
-    draw(renderer) {
+    draw(renderer, often = CARRY_STEPS) {
       if (disposed || !weather) return
-      const { x, z } = weather.carry
-      if (x === drawnX && z === drawnZ) return
+      const { x, z } = weather.carry, dx = x - drawnX, dz = z - drawnZ
+      // The carry takes whole steps, and comes round at the tile's edge. A target nobody has drawn yet is NaN away: never less.
+      const gone = Math.round(Math.hypot(dx - Math.round(dx), dz - Math.round(dz)) * target.width * CARRY_STEPS)
+      if (gone < Math.max(1, CARRY_STEPS / often)) return
       discovered = true
       carry.set(x, z)
       render(renderer)

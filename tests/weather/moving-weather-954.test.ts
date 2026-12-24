@@ -10,6 +10,7 @@
  *  - Ground wets after the rain comes and dries after it has gone, and it is the rain that fell there.
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
  *  - Nothing draws a sky nobody reads, and whoever starts to read it is never shown an old one.
+ *  - How often a device draws the sky is nobody's weather: rain, mist and wet ground are the same.
  */
 import {
   DataTexture, GLSLNodeBuilder, type Material, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, WGSLNodeBuilder, WebGPURenderer,
@@ -24,11 +25,11 @@ import { postCloudFogBridge, postClouds } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
-import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
+import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherPictureSteps, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
-import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
+import { CARRY_STEPS, type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
 import { type Arithmetic, NUMBERS, mapRain, weatherColumn } from '../../src/world/weather/weatherState'
@@ -47,7 +48,7 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, weatherPictureSteps, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
@@ -305,6 +306,26 @@ describe('the pass', () => {
     pass.dispose()
   })
 
+  // A step too long is a sky that stands still and jumps, and one too short is a pass nobody saved.
+  it('is drawn in steps as long as was asked for, on a slow device as on a fast one, and over the tile\'s edge', () => {
+    const pass = createWeatherPass(CELLS), { renderer, drawn } = notebook(), weather = { fields: runSteps(layersOf(6).fields!()), carry: { x: 0, z: 0 } }
+    const heading = 0.7, cell = SIZE / CELLS, fine = cell / CARRY_STEPS, round = SIZE / Math.cos(heading), edge = Math.round(T0 * 4 / round) * round
+    for (const often of [64, 16, 8, 4]) for (const move of [0.05, 0.4]) {
+      let shortest = Infinity, longest = 0, last = edge - 2 * cell
+      const go = (metres: number) => { const was = drawn.length; carriedTo(metres, heading, SIZE, CELLS, weather.carry); pass.draw(renderer, often); return drawn.length > was }
+      pass.load(weather)
+      expect(go(last)).toBe(true)
+      for (let metres = last + move; metres < edge + 2 * cell; metres += move) {
+        if (go(metres)) { shortest = Math.min(shortest, metres - last); last = metres }
+        longest = Math.max(longest, metres - last)
+      }
+      // The systems themselves go in whole fine steps, so either may be out by one.
+      expect(longest, `${often} a cell, ${move} m a frame`).toBeLessThan(cell / often + fine)
+      expect(shortest, `${often} a cell, ${move} m a frame`).toBeGreaterThan(cell / often - fine)
+    }
+    pass.dispose()
+  })
+
   // On WebGL 2 a target lies upside down in memory. Three.js turns the read by what is bound, so one shader serves both.
   it('is read the right way up on WebGL 2, and so are the bytes it takes the place of', () => {
     const pass = createWeatherPass(CELLS), node = texture(new DataTexture(new Uint8Array(4), 1, 1)) as unknown as { value: unknown; _flipYUniform: { value: boolean; update(frame: object): void } | null; sample(at: unknown): unknown }
@@ -346,12 +367,15 @@ describe('the map in play while they travel', () => {
 
   it('moves the sky and nothing else, through a slow frame too, and a newcomer sees the same sky, mist and wet ground', () => {
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
+    // One who draws it seldom stands in the same weather as one who draws every step.
+    set(weatherPictureSteps, 4)
     const a = enter(), { version, layout, texture: drawn } = a.wm, before = sky(a.wm.moving!.fields, a.wm.moving!.carry, 5)
     a.play(10); a.frame(1); a.play(13)
     expect([a.wm.version, a.wm.layout]).toEqual([version, layout])
     expect(a.wm.texture).toBe(drawn)
     expect(same(sky(a.wm.moving!.fields, a.wm.moving!.carry, 5), before)).toBe(false)
     for (let i = 0; i < 4; i++) a.frame(0)
+    set(weatherPictureSteps, 64)
     const b = enter()
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
