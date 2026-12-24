@@ -13,6 +13,7 @@
  *  5. B leaves voice: B's connection closes and its mic stops; A drops B's subscription
  *  6. A leaves: A's connection closes
  * With --relay both pages use ?voicerelay=1 and the selected ICE pair must be a TURN relay.
+ * Gives up after four minutes, so a page that stops answering cannot hold up a release.
  * Prints byte counts per direction; no SDP, address or credential is printed.
  */
 import './lib/legacy-env.mjs'
@@ -28,6 +29,11 @@ const failures = []
 const check = (ok, line) => { console.log(`VOICE ${ok ? 'PASS' : 'FAIL'} ${line}`); if (!ok) failures.push(line) }
 const browsers = []
 const consoleLines = []
+setTimeout(async () => {
+  console.log('VOICE FAIL no result within four minutes')
+  await Promise.race([Promise.allSettled(browsers.map((b) => b.close())), wait(10000)])
+  process.exit(1)
+}, 240000).unref()
 
 async function open(name) {
   const browser = await chromium.launch({

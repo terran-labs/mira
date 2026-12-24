@@ -14,7 +14,7 @@ import { stampSwappableTexture } from '../../core/textureLifecycle'
 import { ATMO_LUT_SIZE, ATMO_MAX_STEPS, LOCAL_SUN, MIE_SCALE_SHARE, RAYLEIGH_SCALE_SHARE, SUN_PATH_ALT_COMPRESS, SUN_PATH_MS_CAP, SUN_PATH_MS_GAIN, SUN_PATH_MS_START, SUN_PATH_OZONE_G, atmoLive, type AtmoLut } from './planetaryAtmo'
 import { duskLiftU, lightSpreadU, spreadUp } from './terminatorNodes'
 import { CUTOFF_ANGLE } from './skyMath'
-import { SHADE_CELLS, terrainShadeCeiling } from '../weather/terrainShade'
+import { SKY_SHADE_CELLS } from '../weather/skyShade'
 import { limbEasedHeight } from '../curve'
 
 type N = any // TSL node
@@ -129,7 +129,7 @@ sunLutTexture.needsUpdate = true
 const sunLutNode: N = texture(sunLutTexture)
 
 // Shafts in the planet's air (issue 387, sky.limbShafts). Each step of a sky ray asks whether
-// the sun reaches it: the land's shadow stands over it (the terrain shade, weather/terrainShade.ts)
+// the sun reaches it: the land's shadow stands over it (the sky's own shade map, weather/skyShade.ts)
 // or a cloud lies between it and the sun (the weather map, weather/weatherMap.ts). A step in
 // shade scatters less, so the light between mountains and cloud shows as shafts through the
 // shell, from under it and from orbit. Both maps lie on the flat tile, so a step's place on the
@@ -233,10 +233,10 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
 }
 
 /** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor and `cloudMost` sky.shaftCloudShade. */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7 }
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7, blend: 1 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
-// Match the real terrainShade texture's filter and wrap state BEFORE texture() builds the
+// Match the real shade map's filter and wrap state BEFORE texture() builds the
 // sky-dome WGSL: Three.js r187 treats a NearestFilter DataTexture as unfilterable and permanently
 // compiles integer textureLoad + ClampToEdge instead of hardware-filtered textureSampleLevel (#809).
 blankHalf.magFilter = blankHalf.minFilter = LinearFilter
@@ -254,6 +254,12 @@ const weatherNode: N = texture(blankByte)
 const shadeValue = new Vector4(), shade2Value = new Vector4()
 const shadeU: N = liveU(shadeValue, () => shadeValue.set(atmoShade.strength, atmoShade.invSize, atmoShade.camX, atmoShade.camZ))
 const shade2U: N = liveU(shade2Value, () => shade2Value.set(atmoShade.top, atmoShade.cloud, atmoShade.cloudHeight, atmoShade.weatherInvSize))
+/** The sky's shade glides from the working out before (red) to the latest (green): weather/skyShade.ts. */
+const shadeBlendU: N = liveU(1, () => atmoShade.blend)
+const shadeCeiling = (uv: N): N => {
+  const cell = shadeNode.sample(uv).level(float(0)).toVar() as N
+  return mix(cell.r, cell.g, shadeBlendU)
+}
 const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
 const shadeSkyFloorU: N = liveU(0, () => atmoShade.skyFloor)
 const shadeCloudMostU: N = liveU(0.7, () => atmoShade.cloudMost)
@@ -271,7 +277,7 @@ export function spaceSunCrisp(setting: number, air: number): number {
 export const spaceSunU: N = liveU(0, () => atmoShade.crisp)
 
 /**
- * Hand the shader the world's packed terrain shade and cloud cover maps.
+ * Hand the shader the sky's shade map (weather/skyShade.ts) and the cloud cover map.
  * A swap of textures, never a shader build. Null for none.
  */
 export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture | null): void {
@@ -440,7 +446,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const shaftOn = includeLimbShafts ? shadeU.x.greaterThan(0.001).toVar() as N : null
       // The land's shadow: one cell of the shade map in metres (shadeU.y is 1 / world size). The step's own
       // length is covered by shaftLandStep, the share of the step clear of the shadow (#823).
-      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), float(1 / SHADE_CELLS).div(max(shadeU.y, 1e-9))).toVar() as N : null
+      const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), float(1 / SKY_SHADE_CELLS).div(max(shadeU.y, 1e-9))).toVar() as N : null
       const halfDs = ds.mul(0.5).toVar() as N
       // The cloud deck's base is still read at each step's middle. Along steep upward rays dh = ds * |mu| can
       // exceed 2 * (ds * SHAFT_STEP_SOFT), slicing it into concentric shells; widen its fade with |mu| (#809).
@@ -536,7 +542,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                   const pyEnd = max(rc.add(direction.y.mul(tt)), 1.0)
                   const angEnd = atan(dirFlat.mul(tt).div(pyEnd)).toVar() as N
                   const at = vec2(shadeU.z.add(shaftDirR.x.mul(angEnd)), shadeU.w.add(shaftDirR.y.mul(angEnd)))
-                  return hh.sub(limbEasedHeight(terrainShadeCeiling(shadeNode, at.mul(shadeU.y).add(0.5)), angEnd))
+                  return hh.sub(limbEasedHeight(shadeCeiling(at.mul(shadeU.y).add(0.5)), angEnd))
                 }
                 lit.assign(shaftLandStepNode(clearAt(tA, hA), clearAt(tB, hB), shaftSoft))
               })

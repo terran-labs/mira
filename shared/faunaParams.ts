@@ -6,7 +6,7 @@
  * No renderer imports here.
  */
 import { defineParam } from './params'
-import { GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, GOAT_BANDS_MAX, GOATS_PER_BAND } from './creatureEvents'
+import { GOAT_BANDS_MAX, GOATS_PER_BAND } from './creatureEvents'
 
 const C = { group: 'World: Animals', scope: 'client' as const }
 const W = { group: 'World: Animals', scope: 'world' as const }
@@ -48,20 +48,15 @@ export const goatLinger = defineParam<number>({
   ...W, id: 'fauna.goatLinger', label: 'Mountain goat pause (scale)', default: 1, min: 0.4, max: 3, step: 0.1, deferred: true,
 })
 /**
- * A goat in a vehicle's way walks off its line, never faster than `goatPace`. What a faster vehicle
- * gets is an earlier start: the goat sets off when the vehicle is `goatAside` metres plus
- * `goatAhead` seconds of its travel away. The room checks a step aside against the vehicle that
- * caused it (`creatureTripReach`), which is what bounds both.
+ * A goat in a vehicle's way steps off its line at a walk, this many seconds before the vehicle would reach
+ * it. Late on purpose: one that sets off while the vehicle is still well away looks as if it is fleeing.
  */
-export const goatAside = defineParam<number>({
-  ...W, id: 'fauna.goatAside', label: 'Mountain goats make way at (m)', default: 5, min: 2, max: GOAT_ASIDE_MAX, step: 0.5,
-})
 export const goatAhead = defineParam<number>({
-  ...W, id: 'fauna.goatAhead', label: 'Mountain goats make way ahead by (s)', default: 6, min: 2, max: GOAT_AHEAD_MAX, step: 0.5,
+  ...W, id: 'fauna.goatAhead', label: 'Mountain goats make way ahead by (s)', default: 2.4, min: 1, max: 5, step: 0.1,
 })
-/** Metres a second for a full grown billy; a kid is slower by the root of its size. */
+/** Scales how briskly a goat steps aside and walks back. On foot none goes faster than 2 m/s, whatever this says. */
 export const goatPace = defineParam<number>({
-  ...W, id: 'fauna.goatPace', label: 'Mountain goats make way at a walk of (m/s)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
+  ...W, id: 'fauna.goatPace', label: 'Mountain goats make way at a pace of (scale)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
 })
 /** A vehicle slower than this is as good as parked, and nobody moves for it, m/s. */
 export const goatHeed = defineParam<number>({
