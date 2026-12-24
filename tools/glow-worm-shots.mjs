@@ -56,7 +56,7 @@ const chooseCave = ({ pick }) => {
     // Submerged to the roof is a sea cave, not a cave with a pool.
     if (wet && level > mid[1] + c.chamberHeight - 2.5) continue
     const score = (pick === 'water' && wet ? 1000 : 0) + c.chamberLong + c.chamberHeight + (deep - c.portal) * 0.5
-    if (!best || score > best.score) best = { score, wet, level: wet ? level : null, deep, portal: c.portal, height: c.chamberHeight, long: c.chamberLong, mid, back: at(Math.max(c.portal + 9, deep - c.chamberLong - 4)), door: at(c.portal + 3), mouth: at(c.portal - 5), dir: [c.dirX, c.dirZ] }
+    if (!best || score > best.score) best = { score, wet, level: wet ? level : null, deep, portal: c.portal, height: c.chamberHeight, long: c.chamberLong, mid, back: at(Math.max(c.portal + 9, deep - c.chamberLong - 4)), door: at(c.portal + 3), mouth: at(c.portal - 5), park: at(c.portal - 18), dir: [c.dirX, c.dirZ] }
   }
   return best
 }
@@ -112,13 +112,30 @@ try {
       row.cave = cave
       if (!cave) throw new Error(`no chambered cave on ${world}`)
       const heading = Math.atan2(-cave.dir[0], -cave.dir[1])
+      const mirror = flag('mirror', '')
+      if (mirror !== '') await page.evaluate((v) => window.mira.params.set('gfx.glowWormMirror', v), Number(mirror))
+      // The buggy waits outside, behind the mouth camera, long enough for its arrival to finish:
+      // inside, its arrival light would be the brightest thing in a dark cave.
+      const eye = [cave.back[0], cave.back[1] + 1.7, cave.back[2]]
+      await pose(page, errors, eye, [cave.mid[0], cave.mid[1] + cave.height * 0.7, cave.mid[2]], cave.park, heading)
+      await ticks(page, 600)
+      let aim = [cave.mid[0], cave.mid[1] + cave.height * 0.62, cave.mid[2]]
       for (const look of looks) {
         const names = ['wide', 'close', 'lamps', 'mouth'].map((k) => `${out}/look${look}-${size}-${k}.png`)
         if (names.every((p) => existsSync(p))) continue
+        if (look === 0 && existsSync(names[0]) && existsSync(names[3])) continue
         await page.evaluate((look) => { const p = window.mira.params; p.set('caves.glowWorms', look); p.set('light.headlights', false) }, look)
-        // Park at the door, nose in, and let the colony be planned and built.
-        const eye = [cave.back[0], cave.back[1] + 1.7, cave.back[2]]
-        await pose(page, errors, eye, [cave.mid[0], cave.mid[1] + cave.height * 0.7, cave.mid[2]], cave.door, heading)
+        if (look === 0) {
+          // No glow worms: the same cave and poses, to tell what is theirs from what is the cave's.
+          await pose(page, errors, eye, aim, null, heading)
+          await ticks(page, 240)
+          if (!existsSync(names[0])) { await page.screenshot({ path: names[0] }); row.shots.push(names[0]) }
+          await pose(page, errors, [cave.mouth[0], cave.mouth[1] + 1.9, cave.mouth[2]], [cave.mid[0], cave.mid[1] + cave.height * 0.55, cave.mid[2]], null, heading)
+          await ticks(page, 120)
+          if (!existsSync(names[3])) { await page.screenshot({ path: names[3] }); row.shots.push(names[3]) }
+          continue
+        }
+        await pose(page, errors, eye, aim, null, heading)
         await page.waitForFunction(() => window.mira.terrain.glowWorms.built.length > 0, null, { timeout: 90000 })
           .catch(() => errors.push(`look ${look}: no colony was built`))
         const survey = await page.evaluate(() => window.mira.terrain.glowWorms.survey().map(({ lights, middle, knot, water }) => ({ lights, middle, knot, water })))
@@ -127,13 +144,14 @@ try {
         if (!colony) continue
         // Wide: low, looking up the chamber, the roof's lights in the upper two thirds.
         const m = colony.middle
-        const aim = [m[0], cave.mid[1] + (m[1] - cave.mid[1]) * 0.62, m[2]]
+        aim = [m[0], cave.mid[1] + (m[1] - cave.mid[1]) * 0.62, m[2]]
+        row.survey = { middle: m, knot: colony.knot, water: colony.water, eye }
         await pose(page, errors, eye, aim, null, heading)
         await ticks(page, 240)
         if (!existsSync(names[0])) { await page.screenshot({ path: names[0] }); row.shots.push(names[0]) }
-        // Close: a metre and a bit from the densest knot, a little below it, looking up at it.
+        // Close: a metre and a bit under the densest knot, a step back from it, looking up at it.
         const k = colony.knot
-        const near = [k[0] - cave.dir[0] * 1.1, k[1] - 0.75, k[2] - cave.dir[1] * 1.1]
+        const near = [k[0] - cave.dir[0] * 0.55, k[1] - 1.25, k[2] - cave.dir[1] * 0.55]
         await pose(page, errors, near, [k[0], k[1] - 0.12, k[2]], null, heading)
         await ticks(page, 120)
         if (!existsSync(names[1])) { await page.screenshot({ path: names[1] }); row.shots.push(names[1]) }
@@ -143,9 +161,11 @@ try {
         if (!existsSync(names[3])) { await page.screenshot({ path: names[3] }); row.shots.push(names[3]) }
         // Lamps: the wide pose again with the headlamps on, after the roof has had time to answer.
         await page.evaluate(() => window.mira.params.set('light.headlights', true))
-        await pose(page, errors, eye, aim, null, heading)
-        await ticks(page, 600)
+        await pose(page, errors, eye, aim, cave.door, heading)
+        await ticks(page, 720)
         if (!existsSync(names[2])) { await page.screenshot({ path: names[2] }); row.shots.push(names[2]) }
+        await pose(page, errors, eye, aim, cave.park, heading)
+        await ticks(page, 600)
       }
       row.builtInPlay = await page.evaluate(() => window.__built)
     } catch (e) { errors.push(`capture: ${e.message}`) }
@@ -159,7 +179,7 @@ try {
 }
 for (const r of report) {
   if (r.errors.length || r.builtInPlay?.length) failed = true
-  console.log(`${r.world} ${r.size} gfx ${r.gfx}: hosts ${r.hosts} cave ${JSON.stringify(r.cave && { wet: r.cave.wet, level: r.cave.level, height: r.cave.height })} colonies ${JSON.stringify(r.colonies)} frames ${r.shots.length} built in play ${r.builtInPlay?.length ?? 'not counted'} errors ${r.errors.length}`)
+  console.log(`${r.world} ${r.size} gfx ${r.gfx}: hosts ${r.hosts} cave ${JSON.stringify(r.cave && { wet: r.cave.wet, level: r.cave.level, height: r.cave.height })} colonies ${JSON.stringify(r.colonies)} survey ${JSON.stringify(r.survey ?? null)} frames ${r.shots.length} built in play ${r.builtInPlay?.length ?? 'not counted'} errors ${r.errors.length}`)
   for (const b of (r.builtInPlay ?? []).slice(0, 10)) console.log(`  built: ${b}`)
   for (const e of r.errors.slice(0, 6)) console.log(`  ${e.slice(0, 300)}`)
 }
