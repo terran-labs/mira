@@ -1200,7 +1200,7 @@ export function createEnvironment(
     // Orbital Sky Phase 2 (issue 387). Shafts in the planet's air: the sky's march reads the land's
     // shadow and the weather map (atmoNodes.ts). Only with the planet's air and the sun up, and
     // only where the level gives it a strength: off, nothing is swept and the march skips it.
-    const shafts = planetary && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
+    const shafts = planetary && atmo.air > 0 && sun[1] > 0.004 ? Math.max(0, Math.min(1, skyLimbShafts.value)) * Math.min(1, sun[1] / 0.03) : 0
     atmoShade.strength = shafts
     atmoShade.skyFloor = Math.max(0, Math.min(1, skyShaftSkyFloor.value))
     atmoShade.cloudMost = Math.max(0, Math.min(1, skyShaftCloudShade.value))
