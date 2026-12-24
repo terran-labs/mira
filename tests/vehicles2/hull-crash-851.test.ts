@@ -24,7 +24,11 @@ function fly(kind: VehicleKind, wall: boolean) {
   return null
 }
 
-it.each(VEHICLE_KINDS.map(v => v.kind))('%s hits a wall in the air and it is a crash; a jerk in the open is not', kind => {
+const kinds = VEHICLE_KINDS.map(v => v.kind)
+// Not Rey: the shield turns the board back from a wall before anything touches.
+it.each(kinds.filter(kind => kind !== 'rey'))('%s hits a wall in the air and it is a crash', kind => {
   expect(fly(kind, true)?.crash).toBe(true)
+})
+it.each(kinds)('%s is jerked by a tow in the open and it is not a crash', kind => {
   expect(fly(kind, false)).toEqual({ step: 20, crash: false })
 })

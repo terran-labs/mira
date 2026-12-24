@@ -179,9 +179,6 @@ export const VehicleHidden = {
 } as const
 export type VehicleHidden = typeof VehicleHidden[keyof typeof VehicleHidden]
 
-/** A contact point closer than this (m) is touching; further ones are only predicted. */
-const HULL_TOUCH = 0.05
-
 export abstract class Vehicle implements System {
   private readonly surfaceResponse: VehicleSurfaceResponse
   /**
@@ -1161,7 +1158,8 @@ export abstract class Vehicle implements System {
 
   /**
    * Whether any part of it was against something solid in the last physics step: the ground, a wall,
-   * another hull. It walks every contact, so ask when something has happened, not on every step.
+   * another hull. Rapier lists contacts from 2 cm off, and still lists the one a hull has just
+   * bounced from. It walks every contact, so ask when something has happened, not on every step.
    */
   touchingSolid(): boolean {
     const world = this.game.world, body = this.body
@@ -1170,9 +1168,7 @@ export abstract class Vehicle implements System {
       const collider = body.collider(i)
       world.contactPairsWith(collider, other => {
         if (touching || other.parent()?.handle === body.handle) return
-        world.contactPair(collider, other, manifold => {
-          for (let c = manifold.numContacts() - 1; c >= 0 && !touching; c--) touching = manifold.contactDist(c) < HULL_TOUCH
-        })
+        world.contactPair(collider, other, manifold => { if (manifold.numContacts() > 0) touching = true })
       })
     }
     return touching
