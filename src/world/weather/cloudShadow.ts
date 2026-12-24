@@ -27,7 +27,7 @@
 import { Vector2, Vector3 } from 'three/webgpu'
 import { Fn, If, clamp, float, positionWorld, renderGroup, smoothstep, texture, texture3D, time, uniform, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
-import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
+import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, landShare, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
 import type { Texture } from 'three/webgpu'
@@ -298,7 +298,7 @@ export function updateCloudShadow(f: CloudShadowFrame): void {
   ;(uShade.value as Vector3).set(
     safeCover * (1 - 0.9 * weatherAmount),
     safeCover * 1.8 * weatherAmount,
-    weatherAmount * LIFT_COVER * Math.min(safePlanetCover, 1),
+    weatherAmount * LIFT_COVER * landShare(safePlanetCover, safeCover),
   )
   const atlas = bakedCloudAtlas()
   if (shapeNode && atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape

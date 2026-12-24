@@ -3,14 +3,14 @@
  * makes one and updates it once a frame.
  */
 import { sunSpatialScale, worldSeed } from '../../../shared/params'
-import { deckThickness, strataFor } from '../../fx/post/cloudLook'
+import { deckThickness, landShare, strataFor } from '../../fx/post/cloudLook'
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudWeather } from '../../fx/post/params'
 import { currentHour } from '../sky/dayCycle'
 import { solarCoordinates } from '../sky/skyMath'
 import { sunTilt } from '../sky/skyParams'
 import type { Terrain } from '../Terrain'
 import { type FogMap, fogAllDay, fogBanks, fogCoast, fogValley } from './fogMap'
-import { atmosphereValue } from './params'
+import { atmosphereValue, weatherCapCloud } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherState, createWeatherState } from './weatherState'
 import { showWeather } from './weatherStateNodes'
@@ -33,7 +33,7 @@ type OwnDeck = Pick<WeatherDeck, 'amount' | 'spread' | 'base' | 'thickness'>
 /** The state of the world in play: the deck as cloudStrata.ts lays it out, the wind, the banks and the hour. */
 export function createWorldWeather({ terrain, clouds, weatherMap, fog }: WeatherWorld): WeatherState {
   const wind = {} as WindFrame, place = { longitude: 0, latitude: 0 }
-  const deck: WeatherDeck = { cover: 0, planetCover: 0, amount: 1, usualKind: 0.5, spread: 0, base: 0, thickness: 0 }
+  const deck: WeatherDeck = { cover: 0, planetCover: 0, landShare: 0, local: 0, amount: 1, usualKind: 0.5, spread: 0, base: 0, thickness: 0 }
   const own: OwnDeck = { amount: 1, spread: 0, base: 0, thickness: 0 }
   const banks = { strength: 0, coast: 0, valley: 0, allDay: 0 }
   const law: DriftLaw = { speed: 0, storminess: 0, heading: 0, seed: 0, cells: 1 }
@@ -61,6 +61,7 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
       const strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
       frame.map = weatherMap.map; frame.moving = weatherMap.moving; frame.fog = fog.map; frame.air = Math.max(0, atmosphereValue())
       deck.cover = Math.min(1, clouds.coverage * strata.cumulus); deck.planetCover = clouds.coverage
+      deck.landShare = landShare(deck.planetCover, deck.cover); deck.local = weatherCapCloud.value > 0 ? 1 : 0
       deck.usualKind = clamp01(0.1 + 0.42 * Math.min(1, strata.billow) + 0.4 * strata.anvil)
       lay(deck, strata, false); lay(own, strata, true)
       banks.strength = fogBanks.value; banks.coast = fogCoast.value; banks.valley = fogValley.value; banks.allDay = fogAllDay.value

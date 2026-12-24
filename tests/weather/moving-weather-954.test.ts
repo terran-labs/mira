@@ -6,7 +6,7 @@
  *  - What the graphics card draws is what the CPU says stands there, on both backends.
  *  - The systems travel and the land's own cloud does not: a cap never leaves its peak.
  *  - No cloud is ever cut off by the bound on its columns.
- *  - Ground wets after the rain comes and dries after it has gone.
+ *  - Ground wets after the rain comes and dries after it has gone, and it is the rain that fell there.
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
  */
 import {
@@ -17,18 +17,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
 import { EXTREME_MARGIN, columnExtremes } from '../../src/fx/post/cloudColumns'
+import { landShare } from '../../src/fx/post/cloudLook'
 import { postCloudFogBridge } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
-import { type ColumnTable, type MovingWeather, movingSteps } from '../../src/world/weather/movingWeather'
-import { adoptSystemSpeed, weatherOrographic, weatherSystemSpeed } from '../../src/world/weather/params'
+import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
+import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
 import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
-import { type Arithmetic, NUMBERS, mapRain } from '../../src/world/weather/weatherState'
+import { type Arithmetic, NUMBERS, mapRain, weatherColumn } from '../../src/world/weather/weatherState'
 import { setWeatherClock } from '../../src/world/weather/wind'
 
 const SIZE = 4000, T0 = 1.79e9
@@ -42,14 +43,14 @@ function until(done: () => boolean): number {
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
 /** Moving weather by itself, joined at `t`. Look 6 is storm cells, 3 a great spiral, 0 fronts and a volcano's plume. */
-function join(t: number, look = 6, speed = 4): { m: MovingWeather; copy: Uint8Array } {
+function join(t: number, look = 6, speed = 4, ground: Pick<WeatherTrack, 'wetting' | 'drying' | 'rule'> = { wetting: 45, drying: 240, rule: null }): { m: MovingWeather; copy: Uint8Array } {
   const layers = layersOf(look), copy = new Uint8Array(CELLS * CELLS * 4)
-  const m = runSteps(movingSteps(layers, runSteps(layers.fields!()), { speed, heading: 0.7, wetting: 45, drying: 240 }, null, () => t))
+  const m = runSteps(movingSteps(layers, runSteps(layers.fields!()), { speed, heading: 0.7, ...ground }, null, () => t))
   m.copy(copy)
   return { m, copy }
 }
@@ -239,6 +240,25 @@ describe('travelling systems', () => {
     let last = w.m.soakAt(300, -200, T0)
     for (let t = T0 + 2; t < T0 + 240; t += 2) { const held = w.m.soakAt(300, -200, t); expect(Math.abs(held - last)).toBeLessThan(0.1); expect(held).toBeGreaterThanOrEqual(0); expect(held).toBeLessThanOrEqual(1); last = held }
   })
+
+  it('wet the ground with the rain the cloud over it let fall, under cap cloud', () => {
+    weatherCapCloud.value = 0.3
+    const cover = 0.3, rule = { cover, landShare: landShare(0.3, cover), local: 1 }
+    const deck = { ...rule, planetCover: 0.3, amount: 1, usualKind: 0.5, spread: 1, base: 300, thickness: 160 }
+    // Ground that wets and dries at once holds the rain of the moment, where a layout of the soak falls on it.
+    const span = KEY_METRES * SOAK_KEYS / 4, t = Math.ceil(T0 / span) * span
+    let fell = 0
+    for (const look of [2, 6]) {
+      const { m } = join(t, look, 4, { wetting: 0.01, drying: 0.01, rule }), n = m.soak.cells
+      for (let i = 0; i < n * n; i += 7) {
+        const ix = i % n, iz = (i - ix) / n, place = (c: number) => ((c * 2 + 1.5) / CELLS - 0.5) * SIZE
+        const rain = weatherColumn(m.sampleAt(place(ix), place(iz), t, { coverage: 0, kind: 0, moisture: 0, lift: 0 }), deck).rain
+        expect(Math.abs(m.soakAt(((ix + 0.5) / n - 0.5) * SIZE, ((iz + 0.5) / n - 0.5) * SIZE, t) - rain)).toBeLessThan(0.51 / 255)
+        fell = Math.max(fell, rain)
+      }
+    }
+    expect(fell).toBeGreaterThan(0.1)
+  })
 })
 
 /** A renderer that only notes what it is asked to draw, and into what. */
@@ -349,7 +369,7 @@ describe('the map in play while they travel', () => {
   it('is never laid out whole in a frame of play, whichever weather setting is moved', () => {
     room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
     const a = enter()
-    for (const change of [() => set(weatherOrographic, 0.5), () => set(weatherOrographic, 0.4), () => set(weatherSystemSpeed, 5), () => set(weatherSynoptic, 0)]) {
+    for (const change of [() => set(weatherOrographic, 0.5), () => set(weatherOrographic, 0.4), () => set(weatherSystemSpeed, 5), () => set(weatherCapCloud, 0.3), () => set(weatherSynoptic, 0)]) {
       const { version } = a.wm
       change()
       a.frame(1 / 64)

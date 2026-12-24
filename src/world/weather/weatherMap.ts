@@ -20,14 +20,16 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
-import { strataFor } from '../../fx/post/cloudLook'
+import { landShare, strataFor } from '../../fx/post/cloudLook'
 import type { Terrain } from '../Terrain'
 import { seaLevel } from '../seaLevel'
 import { weatherSynoptic } from '../../../shared/previewParams'
-import { sharedWeather, systemSpeed, weatherDrying, weatherOrographic, weatherWetting, weatherWindTerrain } from './params'
+import { cloudCoverage } from '../sky/skyParams'
+import { atmosphereValue, sharedWeather, systemSpeed, weatherCapCloud, weatherDrying, weatherOrographic, weatherWetting, weatherWindTerrain } from './params'
 import { type SynopticSystems, placeSystems, sampleSystems } from './synoptic'
 import { WIND_PARAM_IDS, prevailingWindBaseHeading, weatherTime } from './wind'
 import { type MovingWeather, SOAK_CELLS, type WeatherTrack, movingSteps } from './movingWeather'
+import type { RainRule } from './weatherState'
 import { SLICE_ROWS, runSteps, workFor } from './steps'
 import type { WeatherFields } from './weatherMix'
 import { type MapTexture, type WeatherPass, createWeatherPass } from './weatherPass'
@@ -558,6 +560,17 @@ export function neutralWeatherTexture(): THREE.DataTexture {
   return neutral ??= mapTexture(new Uint8Array([128, 128, 128, 0]), 1, 'Weather map, even')
 }
 
+/**
+ * What the rain the ground remembers answers to with cap cloud on. It is the deck of worldWeather.ts, taken from the settings
+ * themselves: the first soak is laid out before there is a sky to ask.
+ */
+export function rainRule(): RainRule | null {
+  if (!(weatherCapCloud.value > 0)) return null
+  const air = atmosphereValue(), planet = air > 0 ? cloudCoverage.value : 0
+  const cover = Math.min(1, planet * strataFor(Math.round(Number(params.get('terrain.look')?.value ?? 2)), air).cumulus)
+  return { cover, landShare: landShare(planet, cover), local: 1 }
+}
+
 /** The weather map at run time: built for the terrain, rebuilt in place when it regenerates. */
 export function createWeatherMap(
   terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>,
@@ -596,7 +609,7 @@ export function createWeatherMap(
   }
   /** Where the systems go, or null when they stand still or there are none. */
   const track = (): WeatherTrack | null => speed > 0 && weatherSynoptic.value > 0
-    ? { speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value } : null
+    ? { speed, heading: prevailingWindBaseHeading(), wetting: weatherWetting.value, drying: weatherDrying.value, rule: rainRule() } : null
   /** `whole` is a build done at once: the bridge gives weather that stands still its share of the fog afterwards, as it always did. */
   function* work(targetCells: number, whole: boolean, known?: WeatherLayers): Generator<void, Built> {
     const layers = known ?? (yield* begin(targetCells)), { size, fields } = layers, way = track()
@@ -712,7 +725,9 @@ export function createWeatherMap(
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()
     else if (id === weatherWindTerrain.def.id) change(resolveCells(), false, true)
     else if (id === WIND_PARAM_IDS.direction && (weatherWindTerrain.value > 0 || speed > 0)) change(resolveCells(), false, true)
-    else if (id === weatherWetting.def.id || id === weatherDrying.def.id) again()
+    else if (id === weatherWetting.def.id || id === weatherDrying.def.id || id === weatherCapCloud.def.id) again()
+    // The planet's cover and air are only in the ground's memory where its rain answers to the cover over the place.
+    else if (weatherCapCloud.value > 0 && (id === cloudCoverage.def.id || id === 'world.atmosphere')) again()
   })
   const unsubscribe = () => { unsubscribeTerrain(); unsubscribeSetting() }
   const made: WeatherMap = {

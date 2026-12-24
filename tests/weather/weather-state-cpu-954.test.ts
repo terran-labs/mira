@@ -17,7 +17,7 @@ it('answers with no renderer loaded', async () => {
   const { weatherAt } = await import('../../src/world/weather/weatherState')
   const w = weatherAt({
     map: { data: new Uint8Array([230, 220, 200, 0]), cells: 1, size: 2000 }, fog: null, air: 1,
-    deck: { cover: 0.6, planetCover: 0.6, amount: 1, usualKind: 0.5, spread: 1, base: 300, thickness: 160 },
+    deck: { cover: 0.6, planetCover: 0.6, landShare: 0.6, local: 0, amount: 1, usualKind: 0.5, spread: 1, base: 300, thickness: 160 },
     wind: { seed: 1, wrap: 2000, sea: 0, top: 180, storminess: 0.5, speed: 16, gustiness: 0.5, direction: 0, atmosphere: 1 },
     banks: { strength: 0, coast: 0, valley: 0, allDay: 0 }, hourAt: () => 12,
   }, 10, 20, 1.79e9)

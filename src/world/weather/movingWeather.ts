@@ -25,7 +25,7 @@ import { SLICE_ROWS, type Tally, workFor } from './steps'
 import type { WeatherFeeder, WeatherLayers } from './weatherMap'
 import { type Carry, type ColumnTable, type WeatherFields, carriedTo, columnSteps, mixCell } from './weatherMix'
 import type { WeatherMapData, WeatherSample } from './weatherSample'
-import { mapRain } from './weatherState'
+import { type RainRule, mapRain } from './weatherState'
 
 export type { ColumnTable } from './weatherMix'
 
@@ -53,6 +53,8 @@ export interface WeatherTrack {
   speed: number; heading: number
   /** Seconds in which the ground wets and dries. */
   wetting: number; drying: number
+  /** What the rain answers to where that is the cover over the place (weather.capCloud). Null, and the planet's say is put in by whoever reads the soak. */
+  rule: RainRule | null
 }
 
 interface Key { data: Uint8Array; mist: Float32Array | null }
@@ -78,6 +80,8 @@ export interface MovingWeather {
   readonly leg: number
   /** The ground's memory of rain, 0 to 255 in the first of four bytes. Shares the mist's revision. */
   readonly soak: WeatherMapData
+  /** The rule its rain was worked out under, which is not today's for the while a new one takes to lay out (weatherState.ts soakLet). */
+  readonly rule: RainRule | null
   /** The mist and the soak here are of another time altogether, and have to be laid out again. */
   readonly lost: boolean
   /**
@@ -132,7 +136,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
   const rainAt = (i: number, at: number): number => {
     const ix = i % SOAK_CELLS, iz = (i - ix) / SOAK_CELLS
     mixCell(fields, Math.floor((ix + 0.5) * stride), Math.floor((iz + 0.5) * stride), carryTo(at * SOAK_KEYS * KEY_METRES, there), one, 0)
-    return Math.round(255 * mapRain(one[0] / 255, one[1] / 255, one[2] / 255))
+    return Math.round(255 * mapRain(one[0] / 255, one[1] / 255, one[2] / 255, one[3] / 255, track.rule))
   }
   /** From the steady state of the oldest rain looked back on, through every one since. */
   const remember = (rain: (at: number) => number, at: number): number => {
@@ -199,7 +203,7 @@ export function* movingSteps(layers: WeatherLayers, own: WeatherFields, track: W
 
   const corner = new Uint8Array(4), both: readonly [ColumnTable, ColumnTable] = [columns, columns]
   return {
-    layers, fields, carry, tally, soak, columns: both, leg: 0,
+    layers, fields, carry, tally, soak, rule: track.rule, columns: both, leg: 0,
     shows: t => right && timeOf(t) === shown,
     get mist() { return mist },
     get mistRevision() { return mistRevision },
