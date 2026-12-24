@@ -233,7 +233,9 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const weathered = mix(mix(mix(stone, u.streakColor, streak.mul(0.8)), u.patchColor, patch), u.settleColor.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
     const ground = mix(weathered, u.groundColor.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil)
     // A lit glyph is bright metal by day as well as a light by night.
-    const col: N = mix(ground, mix(vec3(1, 1, 1), u.accent, 0.35), lit.mul(isGlyph))
+    // A tile is its destination biome's colour: a tenth of it unlit, so the row stays quiet, all of it lit.
+    const tiled = mix(ground, ground.mul(mix(float(0.1), float(1), lit)), isTile)
+    const col: N = mix(tiled, mix(vec3(1, 1, 1), u.accent, 0.2), lit.mul(isGlyph))
 
     // A controlled sheen: satin on the faces, a brighter line on each sharp edge, a mirror on the cut.
     const dressed = mix(float(0.5), float(0.08), gloss).add(mid.mul(0.04)).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).sub(arris.mul(0.1))
@@ -253,13 +255,14 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
   material.emissiveNode = skipInNormalsPrePass((Fn(() => {
     // The sign: unlit marks are dark, the destination's glyph is bright and its tile glows softly.
     const glyph = isGlyph.mul(mix(u.glow.z, u.glow.y, lit))
-    const tile = isTile.mul(lit).mul(0.55)
+    // The lit tile glows in its own biome colour, the icon on it near white.
+    const tile = attribute('color', 'vec3').mul(isTile.mul(lit).mul(0.8))
     const back = between(mark, MARK_PLATE_BACK - 0.5, MARK_PLATE_BACK + 0.5)
     const forward = between(mark, MARK_PLATE_FORWARD - 0.5, MARK_PLATE_FORWARD + 0.5)
     const plates = back.mul(u.pulse.x.mul(3).add(0.5)).add(forward.mul(u.pulse.y.mul(3).add(0.5)))
     const letter = between(mark, MARK_LETTER - 0.5, MARK_LETTER + 0.5).mul(0.12)
     const seam = glowAttr.mul(2.1)
-    return u.accent.mul(seam.add(glyph).add(tile).add(plates).add(letter)).mul(u.glow.x)
+    return u.accent.mul(seam.add(plates).add(letter)).add(mix(u.accent, vec3(1, 1, 1), lit.mul(0.6)).mul(glyph)).add(tile).mul(u.glow.x)
   }) as N)(), vec3(0))
   // The lit glyph and its tile stand proud of the face they are on (the sign is on the two faces
   // across z). Unlit ones stay flush.

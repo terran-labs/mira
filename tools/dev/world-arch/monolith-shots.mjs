@@ -22,7 +22,8 @@
  * hour `auto` is the afternoon hour at which the sun stands about ten degrees up.
  *
  * A take FAILS (its file is named -FAILED and the job exits 3) when the monument's bounds do not
- * project inside a wide, approach or far frame, or when hiding the arch changes no draw call.
+ * project inside a wide, approach or far frame, when hiding the arch changes no draw call, or
+ * when the wide frame does not hold the buggy standing level on the deck.
  * The world wraps: before each frame the arch is moved to the image of its site nearest the
  * camera. The HUD and every other DOM layer are hidden. The buggy is given four seconds to rest
  * before the first frame of a look. Writes shots.json beside the PNGs.
@@ -176,12 +177,13 @@ const stand = ({ look, worldLook, name }) => {
   window.archYaw = yaw
   window.archImage = { x: 0, z: 0 }
   // The buggy on the forecourt, left of the approach line and clear of the floor plates, nose to the door.
-  const car = world(-10.5, 10.5)
+  // Near the forecourt's front left corner, so the wide camera sees it over the deck's edge.
+  const car = world(-12.5, 12)
   s.player.teleport(new V(car.x, site.y + 1.1, car.z), yaw + Math.PI)
   // How far the ground falls away under the deck: what the plinth has to make up.
   let low = 0
   for (const [lx, lz] of [[-16, 15], [16, 15], [-16, -7], [16, -7], [0, 15], [0, -7]]) low = Math.min(low, ground(lx, lz))
-  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
+  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, terraces: built.terraces, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
 }
 
 /** Runs in the page: aim the camera for a shot and choose the detail level for its distance. */
@@ -205,7 +207,8 @@ const aim = ({ shot, look }) => {
   const c = window.archWorld(spec.cam[0], spec.cam[2]), t = window.archWorld(spec.at[0], spec.at[2])
   const surface = (x, z) => Math.max(s.terrain.heightAt(x, z), s.terrain.liquidHeightAt?.(x, z) ?? -Infinity)
   const targetY = site.y + spec.at[1]
-  let y = spec.cam[1] === 'eye' ? surface(c.x, c.z) + 1.6 : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
+  // Driver's eye height, and for the wide frame never below the deck, so the buggy on it is not hidden by its edge.
+  let y = spec.cam[1] === 'eye' ? Math.max(surface(c.x, c.z) + 1.6, shot === 'wide' ? site.y + 1.6 : -Infinity) : Math.max(surface(c.x, c.z) + 1.2, site.y + spec.cam[1])
   // Raise the camera until no ground stands between it and what it looks at.
   let raised = 0
   for (; raised < 240; raised += 3) {
@@ -259,9 +262,11 @@ const check = async () => {
   built.group.visible = true; await frame()
   const level = built.lods.findIndex(m => m.visible)
   const body = s.player.body, q = body?.rotation?.(), at = body?.translation?.()
+  const car = at ? new V(at.x + window.archImage.x, at.y, at.z + window.archImage.z).project(cam) : null
   return {
     camera: [cam.position.x, cam.position.y, cam.position.z].map(v => +v.toFixed(1)), image: window.archImage,
     inside, behind, reach: [+maxX.toFixed(2), +maxY.toFixed(2)], draws: shown - hidden, level,
+    buggyInFrame: car ? Math.abs(car.x) <= 0.95 && Math.abs(car.y) <= 0.95 && car.z < 1 : null,
     buggyUp: q ? +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3) : null,
     buggyAboveFoot: at ? +(at.y - site.y).toFixed(2) : null,
   }
@@ -339,12 +344,14 @@ try {
             await page.evaluate(check)
             await ticks(page, 50)
             const seen = await page.evaluate(check)
-            const ok = seen.draws > 0 && (!FRAMED.has(shot) || seen.inside)
+            // The wide frame must also hold the buggy, standing level on the deck.
+            const buggyOk = shot !== 'wide' || (seen.buggyInFrame === true && seen.buggyUp > 0.97 && seen.buggyAboveFoot > 0.2)
+            const ok = seen.draws > 0 && (!FRAMED.has(shot) || seen.inside) && buggyOk
             const file = `${out}/${planet}-${sizeName}-${label}-${LOOK_NAMES[look]}-${shot}${ok ? '' : '-FAILED'}.png`
             await page.screenshot({ path: file })
             if (!ok) failed++
             report.push({ file, planet, seed, size: sizeName, label, hour, look, shot, ok, ...aimed, ...seen })
-            console.log(`SHOT ${file} ok=${ok} inside=${seen.inside} draws=${seen.draws} level=${seen.level} distance=${aimed.distance} raised=${aimed.raised} wanted=${aimed.wanted.join(',')} camera=${seen.camera.join(',')} image=${seen.image.x},${seen.image.z} reach=${seen.reach.join(',')} buggyUp=${seen.buggyUp} buggyAboveFoot=${seen.buggyAboveFoot}`)
+            console.log(`SHOT ${file} ok=${ok} inside=${seen.inside} draws=${seen.draws} level=${seen.level} distance=${aimed.distance} raised=${aimed.raised} wanted=${aimed.wanted.join(',')} camera=${seen.camera.join(',')} image=${seen.image.x},${seen.image.z} reach=${seen.reach.join(',')} buggyInFrame=${seen.buggyInFrame} buggyUp=${seen.buggyUp} buggyAboveFoot=${seen.buggyAboveFoot}`)
           }
           // What the cheap switches build, from the forecourt.
           await page.evaluate(aim, { shot: 'sign', look })
@@ -361,7 +368,7 @@ try {
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const row = { planet, seed, size: sizeName, label, hour, look: LOOK_NAMES[look], ...placed, buggySpeedAtFirstFrame: rest, ...stats, buildModules: after.modules - before.modules, buildPipelines: after.pipelines - before.pipelines, counted: after.counted, errors: errors.splice(0) }
           report.push(row)
-          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} buildMs=${placed.buildMs} colliders=${placed.colliders} top=${placed.top.toFixed(1)} frontLit=${placed.frontLit} deckAboveLowestGround=${placed.deckAboveLowestGround} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
+          console.log(`RESULT ${planet} ${sizeName} ${label} ${LOOK_NAMES[look]} triangles=${placed.triangles.join('/')} buildMs=${placed.buildMs} colliders=${placed.colliders} top=${placed.top.toFixed(1)} frontLit=${placed.frontLit} deckAboveLowestGround=${placed.deckAboveLowestGround} terraces=${placed.terraces} switchPipelines=${stats.switchPipelines} switchModules=${stats.switchModules} buildPipelines=${row.buildPipelines} buggySpeed=${rest} errors=${row.errors.length}`)
           for (const e of row.errors) console.log(`  ${e.slice(0, 300)}`)
         }
       }

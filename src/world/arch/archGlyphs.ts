@@ -11,6 +11,7 @@
  */
 import type { RecipeId } from '../../../shared/recipes'
 import { biomeGlyph } from '../../ui/galaxy/biomeGlyphs'
+import { PLANETS } from '../planetRecipes'
 
 /** One open or closed polyline. Points are in the unit square, centred: x right, y up, -0.5..0.5. */
 export interface Stroke {
@@ -257,4 +258,17 @@ function mix32(n: number): number {
 export function archDesignation(worldName: string, seed: number): string {
   const name = worldName.toUpperCase().replace(/[^A-Z0-9 ]/g, '').trim().slice(0, 14) || 'WORLD'
   return `${name}-${String(mix32(seed | 0) % 10000).padStart(4, '0')}`
+}
+
+const srgbToLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
+
+/**
+ * A biome's own colour, linear RGB: the land swatch of its planet card (`planetRecipes.ts`), the
+ * same number the lobby's cards colour that world with. The lit tile on the sign carries it, so
+ * the sign leads with the coloured biome and its icon as the cards do (#1031). No palette is
+ * kept here. A recipe with no card is a neutral grey.
+ */
+export function biomeColour(recipe: RecipeId): [number, number, number] {
+  const hex = PLANETS.find(p => p.id === recipe)?.swatch[0] ?? 0x8c8c8e
+  return [srgbToLinear(((hex >> 16) & 255) / 255), srgbToLinear(((hex >> 8) & 255) / 255), srgbToLinear((hex & 255) / 255)]
 }
