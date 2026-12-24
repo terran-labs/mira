@@ -49,12 +49,23 @@ export const WEATHER_GROUND_CELLS = 64
 export const WEATHER_MIN_RELIEF = 60
 
 /**
- * Target WeatherMap resolution (#151): 128x128 when GPU clouds, cloud shadows, and limb shafts
- * are all off (4x fewer cells across the 7 tileNoise passes + sampleSystems), 256x256 otherwise.
+ * Everything on the GPU that reads the map's picture, by the setting that turns it on. Whoever starts to read
+ * `WeatherMap.texture` adds a line here and nowhere else: the map's size and travelling weather's pass both ask
+ * weatherPictureRead(), and a reader left out of it would be shown a sky from some time ago.
  */
-export function weatherMapTargetCells(clouds: number, cloudShadows: number, limbShafts: number): number {
-  return clouds > 0 || cloudShadows > 0 || limbShafts > 0 ? WEATHER_MAP_CELLS : WEATHER_MAP_COARSE_CELLS
-}
+export const WEATHER_PICTURE_READERS: readonly string[] = [
+  'post.clouds', // the clouds themselves, marched (src/fx/post/cloudStrata.ts)
+  'weather.cloudShadows', // their shade on land and sea (cloudShadow.ts)
+  'sky.limbShafts', // shafts in the planet's air (src/world/sky/atmoNodes.ts)
+]
+/** Whether anything on the GPU reads the map's picture. Mist, falling weather and wet ground do not: they come from the CPU. */
+export const weatherPictureRead = (): boolean => WEATHER_PICTURE_READERS.some(id => Number(params.get(id)?.value ?? 0) > 0)
+
+/**
+ * Target WeatherMap resolution (#151): 128x128 when nothing on the GPU reads the map (4x fewer
+ * cells across the 7 tileNoise passes + sampleSystems), 256x256 otherwise.
+ */
+export const weatherMapTargetCells = (): number => weatherPictureRead() ? WEATHER_MAP_CELLS : WEATHER_MAP_COARSE_CELLS
 
 export interface WeatherGround {
   size: number
@@ -106,7 +117,10 @@ export interface WeatherMap {
    * (params.ts systemSpeed). `hold` leaves the mist's next layout alone this frame. Nothing while systems stand still.
    */
   move(now: number, hold?: boolean): void
-  /** Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still. */
+  /**
+   * Before the world is drawn: draw moving weather where move() carried it. Nothing while systems stand still, or while
+   * nothing reads the picture (weatherPictureRead). On the frame something starts to, this is where it catches up.
+   */
   draw(renderer: THREE.WebGPURenderer): void
   /** Behind a cover: build the shader draw() needs, if this world's systems travel or are about to. */
   discover(renderer: THREE.WebGPURenderer): void
@@ -744,8 +758,9 @@ export function createWeatherMap(
     get mistRevision() { return mistRevision },
     soakTexture,
     move,
-    // The settings veil goes by here and not by discover(): while weather is still being laid out, the shader is built.
-    draw(renderer) { if (moving) pass?.draw(renderer); else pass?.discover(renderer) },
+    // The settings veil goes by here and not by discover(): while weather is still being laid out, or has no reader yet,
+    // the shader is built.
+    draw(renderer) { if (moving && weatherPictureRead()) pass?.draw(renderer); else pass?.discover(renderer) },
     discover(renderer) { pass?.discover(renderer) },
     refeed(atOnce) {
       if (!moving || disposed) return

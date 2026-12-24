@@ -9,6 +9,7 @@
  *  - A storm may bring cloud of its own, and never fog.
  *  - Ground wets after the rain comes and dries after it has gone, and it is the rain that fell there.
  *  - Turned off, the weather is the weather it was, to the byte, and there is no pass.
+ *  - Nothing draws a sky nobody reads, and whoever starts to read it is never shown an old one.
  */
 import {
   DataTexture, GLSLNodeBuilder, type Material, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, WGSLNodeBuilder, WebGPURenderer,
@@ -19,14 +20,14 @@ import { params } from '../../shared/params'
 import { weatherSynoptic } from '../../shared/previewParams'
 import { EXTREME_MARGIN, columnExtremes } from '../../src/fx/post/cloudColumns'
 import { liftShare } from '../../src/fx/post/cloudLook'
-import { postCloudFogBridge } from '../../src/fx/post/params'
+import { postCloudFogBridge, postClouds } from '../../src/fx/post/params'
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'
 import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
-import { createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
+import { WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
 import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
@@ -38,13 +39,15 @@ const hills = { size: SIZE, heightAt: (x: number, z: number) => 60 + 120 * Math.
 const same = (a: ArrayBufferView, b: ArrayBufferView) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).equals(Buffer.from(b.buffer, b.byteOffset, b.byteLength))
 /** Change a setting as the game does. Writing its value tells nobody, and no build starts. Environment.ts adopts the speed. */
 const set = (p: { def: { id: string } }, value: number) => { params.set(p.def.id, value); adoptSystemSpeed() }
+/** The setting of everything that reads the picture on the GPU. A reader whose setting nobody has declared would count as never there. */
+const READERS = WEATHER_PICTURE_READERS.map(id => { const p = params.get(id); if (!p) throw new Error(`no setting ${id}`); return p })
 /** Go on until it is done, and say how often it was not. What never starts or never ends fails here instead of hanging the run. */
 function until(done: () => boolean): number {
   for (let i = 0; i < 20000; i++) if (done()) return i
   throw new Error('still not done after 20,000 goes')
 }
 
-afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge]) p.value = p.def.default; adoptSystemSpeed() })
+afterEach(() => { vi.restoreAllMocks(); for (const p of [weatherCapCloud, weatherStormCloud, weatherSystemSpeed, weatherSynoptic, weatherOrographic, postCloudFogBridge, ...READERS]) p.value = p.def.default; adoptSystemSpeed() })
 
 const CELLS = 128, LOOKS = SYNOPTIC.map((_, look) => look)
 const layersOf = (look: number) => runSteps(weatherLayerSteps(hills, 7, look, 0, CELLS, true, 1, 0.7))
@@ -442,6 +445,39 @@ describe('the map in play while they travel', () => {
     a.settle(); a.wm.draw(renderer)
     expect(drawn).toHaveLength(3)
     expect(a.wm.texture).toBe(bytes)
+    a.wm.dispose()
+  })
+
+  it('draws no sky while nothing reads it, and the first frame anything does it is whole and of that moment', () => {
+    const { drawn, renderer } = notebook()
+    room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
+    for (const p of READERS) set(p, 0)
+    const a = enter()
+    /** A frame as the game draws it. Says how often the pass drew. */
+    const shown = (dt: number) => { const was = drawn.length; a.frame(dt); a.wm.draw(renderer); return drawn.length - was }
+    // The shader is built all the same, once and behind whatever cover the world came up under: no reader waits for it in play.
+    a.wm.discover(renderer)
+    expect(drawn).toHaveLength(1)
+    for (const p of READERS) {
+      for (let i = 0; i < 10; i++) expect(shown(1), `nothing reads, before ${p.def.id}`).toBe(0)
+      set(p, 1)
+      // Read for the first time with no time gone by: only a sky left behind can want drawing.
+      expect(shown(0), p.def.id).toBe(1)
+      expect(drawn[drawn.length - 1].target!.texture).toBe(a.wm.texture)
+      // Asked again it has nothing to do, for the sky it holds is this moment's.
+      expect(shown(0), p.def.id).toBe(0)
+      expect(shown(1), p.def.id).toBe(1)
+      set(p, 0)
+    }
+    // Laid out anew while nobody looked: the reader still gets the new sky, in the texture it was handed.
+    set(weatherOrographic, 0); a.settle(); a.wm.draw(renderer)
+    const unread = drawn.length
+    a.wm.ensureResolution()
+    const held = a.wm.texture
+    set(postClouds, 1)
+    expect(shown(0)).toBe(1)
+    expect(drawn).toHaveLength(unread + 1)
+    expect(drawn[unread].target!.texture).toBe(held)
     a.wm.dispose()
   })
 })

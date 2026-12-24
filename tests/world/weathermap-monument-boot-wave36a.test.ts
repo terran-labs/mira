@@ -9,6 +9,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
+import { postClouds } from '../../src/fx/post/params'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -18,6 +19,7 @@ import { worldArchitecture } from '../../src/world/terrain/architectureLayout'
 import {
   WEATHER_MAP_CELLS,
   WEATHER_MAP_COARSE_CELLS,
+  WEATHER_PICTURE_READERS,
   buildWeatherMap,
   createWeatherMap,
   sampleWeatherMap,
@@ -30,7 +32,7 @@ beforeAll(initPhysics)
 afterEach(() => {
   applyPlanet('volcanic', 1, { nameSeed: 0 })
   worldArchitecture.value = worldArchitecture.def.default
-  params.set(weatherSynoptic.def.id, weatherSynoptic.def.default)
+  for (const id of [weatherSynoptic.def.id, ...WEATHER_PICTURE_READERS]) params.set(id, params.get(id)!.def.default)
 })
 
 function torusDist(ax: number, az: number, bx: number, bz: number, size: number): number {
@@ -42,11 +44,14 @@ function torusDist(ax: number, az: number, bx: number, bz: number, size: number)
 }
 
 describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
-  it('selects 128x128 when clouds, cloudShadows, and limbShafts are all off and 256x256 if any is on', () => {
-    expect(weatherMapTargetCells(0, 0, 0)).toBe(WEATHER_MAP_COARSE_CELLS)
-    expect(weatherMapTargetCells(1, 0, 0)).toBe(WEATHER_MAP_CELLS)
-    expect(weatherMapTargetCells(0, 0.5, 0)).toBe(WEATHER_MAP_CELLS)
-    expect(weatherMapTargetCells(0, 0, 0.25)).toBe(WEATHER_MAP_CELLS)
+  it('selects 128x128 when nothing on the GPU reads the map and 256x256 if anything does', () => {
+    for (const id of WEATHER_PICTURE_READERS) params.set(id, 0)
+    expect(weatherMapTargetCells()).toBe(WEATHER_MAP_COARSE_CELLS)
+    for (const id of [postClouds.def.id, 'weather.cloudShadows', 'sky.limbShafts']) {
+      params.set(id, 0.5)
+      expect(weatherMapTargetCells(), id).toBe(WEATHER_MAP_CELLS)
+      params.set(id, 0)
+    }
   })
 
   it('builds at 128x128 with matching world sampling and swaps to a fresh 256x256 DataTexture on upgrade', () => {
@@ -54,8 +59,8 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
       size: 2048,
       heightAt: (x: number, z: number) => 120 * Math.exp(-((x - 300) ** 2 + (z + 200) ** 2) / (2 * 220 * 220)),
     }
-    let clouds = 0, shadows = 0, shafts = 0
-    const wm = createWeatherMap(terrain, () => weatherMapTargetCells(clouds, shadows, shafts))
+    for (const id of WEATHER_PICTURE_READERS) params.set(id, 0)
+    const wm = createWeatherMap(terrain, weatherMapTargetCells)
     const defaultWm = createWeatherMap(terrain)
     try {
       // Standalone default stays 256x256.
@@ -94,7 +99,7 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
       expect(wm.version).toBe(vBefore)
 
       // Enabling clouds (or cloudShadows or limbShafts) immediately upgrades to a fresh 256x256 DataTexture.
-      clouds = 1
+      params.set(postClouds.def.id, 1)
       expect(wm.ensureResolution()).toBe(true)
       expect(wm.map.cells).toBe(256)
       expect(wm.texture.image.width).toBe(256)

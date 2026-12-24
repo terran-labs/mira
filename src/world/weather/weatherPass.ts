@@ -1,8 +1,8 @@
 /**
  * Travelling weather's picture (#954): a pass the size of the weather map, drawn before the world, that puts the
  * systems over the land where the room's clock says they are (weatherMix.ts mixWeather). Its target is the texture
- * the clouds, their shadows and the air read. The target is drawn only when the systems have gone a step on, and
- * with the systems standing still there is no pass at all.
+ * the clouds, their shadows and the air read. The target is drawn only when the systems have gone a step on and
+ * something reads it (weatherMap.ts weatherPictureRead), and with the systems standing still there is no pass at all.
  *
  * Its shader is built by `discover`, behind a cover: weatherMap.ts makes the pass as the settings veil goes up, or
  * with the world, before there is any weather to draw. Worlds, targets and sizes come and go without another build:
@@ -142,6 +142,7 @@ export function createWeatherPass(cells: number): WeatherPass {
       if (disposed || !weather) return
       const { x, z } = weather.carry
       if (x === drawnX && z === drawnZ) return
+      discovered = true
       carry.set(x, z)
       render(renderer)
       drawnX = x; drawnZ = z
