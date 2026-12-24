@@ -177,6 +177,11 @@ export class GameAudio implements System {
   private labMusic?: GainNode
   private effects?: GainNode
   private engineBus?: GainNode
+  /**
+   * Weather wind and landmark voices reach the world output through here. They have no slider of
+   * their own, so this bus sits at unity and carries only the dip under speech (#854).
+   */
+  private ambientBus?: GainNode
   private engine?: Engine
   private cavernAcoustics?: CavernAcoustics
   private cueBus?: GainNode
@@ -525,7 +530,9 @@ export class GameAudio implements System {
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
-    this.engineBus = context.createGain(); this.engineBus.connect(this.worldOut)
+    // The player's own motor has no volume slider: its bus sits at unity and carries only the dip
+    // under speech (#854), applied here once, ahead of both the output and the cavern send.
+    this.engineBus = context.createGain(); this.engineBus.gain.value = this.duck(); this.engineBus.connect(this.worldOut)
     this.engine = new Engine(context, this.engineBus)
     this.cavernAcoustics = new CavernAcoustics(context, this.worldOut, this.engine.noise)
     this.engineBus.connect(this.cavernAcoustics.input)
@@ -533,8 +540,9 @@ export class GameAudio implements System {
     this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
-    this.weatherWind = new WeatherWind(context, this.worldOut)
-    this.landmark = new LandmarkVoice(context, this.worldOut)
+    this.ambientBus = context.createGain(); this.ambientBus.gain.value = this.duck(); this.ambientBus.connect(this.worldOut)
+    this.weatherWind = new WeatherWind(context, this.ambientBus)
+    this.landmark = new LandmarkVoice(context, this.ambientBus)
     this.unlockCost.voices = lap()
   }
   /** Release every node of the mix. The context itself is closed by the caller. */
@@ -554,8 +562,8 @@ export class GameAudio implements System {
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
-    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
-    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
+    for(const bus of [this.master,this.worldOut,this.music,this.labMusic,this.effects,this.engineBus,this.ambientBus,this.cueBus,this.uiCueBus,this.worldBus,this.remoteBus])bus?.disconnect()
+    this.master=this.worldOut=this.music=this.labMusic=this.effects=this.engineBus=this.ambientBus=this.cueBus=this.uiCueBus=this.worldBus=this.remoteBus=undefined
     if (this.acoustics) {
       this.acoustics.cavernEnclosure = 0; this.acoustics.cavernScale = 0; this.acoustics.windAtten = 1
       this.acoustics.reverbWet = 0; this.acoustics.ventProx = 0; this.acoustics.seaCaveEnclosure = 0
@@ -825,6 +833,8 @@ export class GameAudio implements System {
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(this.musicLevel() * duck, now, time)
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, time)
+    this.engineBus?.gain.setTargetAtTime(duck, now, time)
+    this.ambientBus?.gain.setTargetAtTime(duck, now, time)
     this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck, now, time)
     this.remoteBus!.gain.setTargetAtTime(remoteVolume.value * duck, now, time)
   }
@@ -850,6 +860,8 @@ export class GameAudio implements System {
     this.mixedFor = this.enabled
     this.syncHush(); this.syncScore()
     this.effects!.gain.setTargetAtTime(effectsVolume.value * duck, now, 0.03)
+    this.engineBus?.gain.setTargetAtTime(duck, now, 0.03)
+    this.ambientBus?.gain.setTargetAtTime(duck, now, 0.03)
     this.cueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.uiCueBus!.gain.setTargetAtTime(cuesVolume.value,now,.03)
     this.worldBus!.gain.setTargetAtTime(worldVolume.value * duck,now,.03)
