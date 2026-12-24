@@ -87,6 +87,6 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(scatter?.length && keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(sculpt?.length ? { sculpt: [...sculpt] } : {}), ...(hasPaths(paths) ? { paths, pathTuning: pathTuning() } : {}), ...(scatter?.length ? { scatter: [...scatter] } : {}), ...(keepOut?.length ? { scatterKeepOut: [...keepOut] } : {}) }) } catch (error) { finish({ broken: String(error) }) }
   })
 }

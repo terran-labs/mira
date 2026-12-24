@@ -40,7 +40,9 @@ const NO_SCATTER: readonly ScatterStamp[] = []
  * The pieces built in this world as ground painted trees keep off (scatter.ts KeepOut), read from
  * the build save itself so the first generation of a reload already knows them.
  */
-export function keepOutFor(key: string): readonly KeepOut[] {
+export function keepOutFor(key: string, othersInRoom = 0): readonly KeepOut[] {
+  // In company the world is exactly what its seed makes for everyone: no built piece moves a tree.
+  if (!buildAllowed(othersInRoom)) return []
   let raw: unknown = null
   try { raw = JSON.parse(localStorage.getItem(BUILD_STORE + key) ?? 'null') } catch { raw = null }
   const out: KeepOut[] = []
@@ -48,7 +50,7 @@ export function keepOutFor(key: string): readonly KeepOut[] {
   // The player's own vehicle (#542 review, finding 4e): no painted trunk is planted on it or within
   // reach of it. Read live from the game; absent before the first world has a vehicle.
   const v = vehicleAt()
-  if (v) out.push({ x: v.x, z: v.z, x2: v.x, z2: v.z, r: VEHICLE_REACH })
+  if (v) out.push({ x: v.x, z: v.z, x2: v.x, z2: v.z, r: VEHICLE_REACH, vehicle: true })
   return out
 }
 

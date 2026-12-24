@@ -65,7 +65,7 @@ scope.onmessage = event => {
     const start = performance.now()
     // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
-    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter, ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) } : {}) })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}) })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null

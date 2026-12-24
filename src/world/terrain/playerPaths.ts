@@ -322,7 +322,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
       const p = course.points[0]
       const pond = pourPond(data, g, p.x, p.z, p.g - 0.15, tuning)
       fitPond(g, pond)
-      data.lava.pools.push(pond)
+      data.lava.pools.push({ ...pond, x: intoTile(pond.x, data.size), z: intoTile(pond.z, data.size), player: true })
     }
     return null
   }
@@ -417,7 +417,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
     bounds: { minX: minX - ox, maxX: maxX - ox, minZ: minZ - oz, maxZ: maxZ - oz },
   } : river
   data.lava.rivers.push(placed)
-  if (pushPool) data.lava.pools.push({ ...pool, x: intoTile(pool.x, data.size), z: intoTile(pool.z, data.size) })
+  if (pushPool) data.lava.pools.push({ ...pool, x: intoTile(pool.x, data.size), z: intoTile(pool.z, data.size), player: true })
   return placed
 }
 

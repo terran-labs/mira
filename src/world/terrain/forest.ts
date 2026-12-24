@@ -301,9 +301,14 @@ export const forestPass: TerrainPass = {
     // only; from revision 2 (#762, Option B) lakes and shores are driven by every freshwater WaterBody.
     const glacial = isFreshwaterWorld(data) && designed
     const multiLake = isFreshwaterWorld(data) && !designed && isMultiLakeWorld(data)
-    const freshwaterLakes = multiLake ? freshwaterLakesOf(data) : []
+    // The world's own water lays out its lakeside groves, bank willows and cove trees. Water the
+    // player poured (#542) does not: a pond by the arrival pad once filled the meadow, the player's
+    // plaza and their gates with a 95 m grove. Player pools still keep roots dry (playerPools below).
+    const playerPools = data.lava.pools.filter(p => p.player)
+    const natural = playerPools.length ? { ...data, lava: { ...data.lava, pools: data.lava.pools.filter(p => !p.player) } } : data
+    const freshwaterLakes = multiLake ? freshwaterLakesOf(natural) : []
     const sierraStand = multiLake
-      ? sierraMultiLakeStandField(data, maskSeed)
+      ? sierraMultiLakeStandField(natural, maskSeed)
       : sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
@@ -313,7 +318,7 @@ export const forestPass: TerrainPass = {
         ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
         ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
       ] : []),
-    ] : multiLake ? sierraMultiLakeShoreSites(data, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    ] : multiLake ? sierraMultiLakeShoreSites(natural, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -449,7 +454,7 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = multiLake ? freshwaterBankCover(data, x, y, z) : sierraBankCover(x, y, z, frame)
+          bank = multiLake ? freshwaterBankCover(natural, x, y, z) : sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
             // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
@@ -642,6 +647,15 @@ export const forestPass: TerrainPass = {
                 wetLake = true
                 break
               }
+            }
+            if (wetLake) continue
+            // A player's pond lays out no grove (natural, above) but no trunk stands in its water.
+            for (let pi = 0; pi < playerPools.length && !wetLake; pi++) {
+              const p = playerPools[pi]
+              let pdx = x - p.x; if (pdx > half) pdx -= worldSize; else if (pdx < -half) pdx += worldSize
+              let pdz = z - p.z; if (pdz > half) pdz -= worldSize; else if (pdz < -half) pdz += worldSize
+              const reach = p.radius + dryFoot + 1
+              if (pdx * pdx + pdz * pdz < reach * reach && y < p.surface + SIERRA_PLANT_HEIGHT + 0.5) wetLake = true
             }
             if (wetLake) continue
           } else {

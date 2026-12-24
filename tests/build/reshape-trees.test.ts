@@ -1,0 +1,104 @@
+/**
+ * The world's own trees under build mode (#542). Bugs these catch:
+ *  - pouring a small pond planted a wood across the meadow round it, over the player's plaza and
+ *    gates: the forest laid out a lakeside grove (95 m) round the player's pond as round a real lake
+ *    (capture of feat/542-build-all at 9737f2fe4, Alpine, after five land stamps);
+ *  - a generated tree stood on a player's deck, plaza or ramp;
+ *  - a pond poured onto the arrival pad drowned it.
+ * Reshaping changes tree placement only within reach of the reshaped ground, and no tree stands
+ * inside a built piece's footprint.
+ */
+import { describe, expect, it } from 'vitest'
+import { PLANETS } from '../../src/world/planets'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { SCULPT, pondCoversPad } from '../../src/world/terrain/sculpt'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
+import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { wrapDelta } from '../../shared/wrap'
+
+const SEED = 4
+const settings = () => settingsForRecipe(PLANETS.find(p => p.id === 'alpine')!)
+const OPTS = { resolution: 257 }
+const plain = generateTerrain(SEED, settings(), OPTS)
+const far = (d: TerrainData, ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax, bx, d.size), wrapDelta(az, bz, d.size))
+const treesOf = (d: TerrainData) => {
+  const out = new Map<string, number>()
+  for (let i = 0; i < d.trees.length; i += TREE_STRIDE) out.set(`${d.trees[i].toFixed(2)},${d.trees[i + 2].toFixed(2)}`, d.trees[i + 4])
+  return out
+}
+/** Dry ground with trees about it, well clear of roads and water. */
+function site(d: TerrainData): { x: number; z: number } {
+  const half = d.size / 2
+  for (let i = 0; i < d.trees.length; i += TREE_STRIDE * 3) {
+    const x = d.trees[i], z = d.trees[i + 2]
+    const gi = Math.round((z + half) / d.cell) * d.resolution + Math.round((x + half) / d.cell)
+    if (d.roadDist[gi] > 80 && d.trees[i + 1] > 10) return { x, z }
+  }
+  throw new Error('no wooded dry site on the test world')
+}
+
+describe('the world\'s own trees under build mode', () => {
+  it('a poured pond changes trees only within reach of the ground it reshaped', () => {
+    expect(plain.trees.length).toBeGreaterThan(0)
+    const at = site(plain)
+    const ponded = generateTerrain(SEED, settings(), {
+      ...OPTS, sculpt: [{ t: SCULPT.carve, x: at.x, z: at.z, r: 40, a: 12 }, { t: SCULPT.pond, x: at.x, z: at.z, r: 30, a: 0 }],
+    })
+    expect(ponded.lava.pools.length, 'the pond poured').toBe(plain.lava.pools.length + 1)
+    const before = treesOf(plain), after = treesOf(ponded)
+    // Reach of the reshape: the carve's 40 m radius and a tree's crown and footing beyond it.
+    const reach = 40 + 12
+    for (const [key, species] of before) {
+      const [x, z] = key.split(',').map(Number)
+      if (far(plain, x, z, at.x, at.z) < reach) continue
+      expect(after.get(key), `tree at ${key} moved by a pond ${far(plain, x, z, at.x, at.z).toFixed(0)} m away`).toBe(species)
+    }
+    for (const key of after.keys()) {
+      const [x, z] = key.split(',').map(Number)
+      if (far(plain, x, z, at.x, at.z) < reach) continue
+      expect(before.has(key), `tree at ${key} planted by a pond ${far(plain, x, z, at.x, at.z).toFixed(0)} m away`).toBe(true)
+    }
+  })
+
+  it('pours no pond over the arrival pad, but one near it', () => {
+    const pad = plain.layout.spawns[0]
+    expect(pad, 'the test world has an arrival pad').toBeTruthy()
+    const on = generateTerrain(SEED, settings(), { ...OPTS, sculpt: [{ t: SCULPT.carve, x: pad.x, z: pad.z, r: 30, a: 10 }, { t: SCULPT.pond, x: pad.x, z: pad.z, r: 20, a: 0 }] })
+    expect(on.lava.pools.length, 'no pond on the pad').toBe(plain.lava.pools.length)
+    for (const p of on.lava.pools) expect(far(on, p.x, p.z, pad.x, pad.z)).toBeGreaterThan(p.radius)
+    expect(pondCoversPad(plain, pad.x, pad.z, 20)).toBe(true)
+    expect(pondCoversPad(plain, pad.x + 60, pad.z, 20)).toBe(false)
+  })
+
+  it('says whether a tree stands inside a keep-out, as the keep-off would find it', () => {
+    const at = site(plain)
+    expect(treeInsideKeepOut(plain, { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 })).toBe(true)
+    const built = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [{ x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 }] })
+    expect(treeInsideKeepOut(built, { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 })).toBe(false)
+  })
+
+  it('keeps every generated tree off the built pieces, leaves the rest, and moves nothing for the vehicle', () => {
+    const at = site(plain)
+    const deck: KeepOut = { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 20 }
+    const ramp: KeepOut = { x: at.x + 60, z: at.z, x2: at.x + 120, z2: at.z, r: 4.8 }
+    const built = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [deck, ramp] })
+    for (let i = 0; i < built.trees.length; i += TREE_STRIDE) {
+      const x = built.trees[i], z = built.trees[i + 2], trunk = built.trees[i + 3] * SceneryCatalog.tree.radius
+      expect(far(built, x, z, deck.x, deck.z)).toBeGreaterThan(deck.r + trunk)
+      const t = Math.max(0, Math.min(1, wrapDelta(ramp.x, x, built.size) / 60))
+      expect(Math.hypot(wrapDelta(ramp.x, x, built.size) - 60 * t, wrapDelta(ramp.z, z, built.size))).toBeGreaterThan(ramp.r + trunk)
+    }
+    expect(built.trees.length).toBeLessThan(plain.trees.length)
+    // Trees well away from both pieces are exactly as the seed made them.
+    const before = treesOf(plain), after = treesOf(built)
+    for (const [key, species] of before) {
+      const [x, z] = key.split(',').map(Number)
+      if (far(plain, x, z, at.x + 60, at.z) < 100) continue
+      expect(after.get(key)).toBe(species)
+    }
+    const vehicleOnly = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [{ ...deck, vehicle: true }] })
+    expect(Array.from(vehicleOnly.trees)).toEqual(Array.from(plain.trees))
+  })
+})

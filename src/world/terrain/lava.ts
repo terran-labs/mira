@@ -55,6 +55,11 @@ export interface LavaPool {
   /** A landing basin that a continuous Archipelago cascade passes through on its way downhill (#571). */
   cascadeShelf?: true
   hotSpring?: boolean
+  /**
+   * Poured by the player (a pond, or the pool a player's river ends in, #542). Water like any other,
+   * but the world's own scenery is not laid out round it: the forest plants no lakeside grove there.
+   */
+  player?: true
   x: number
   z: number
   radius: number

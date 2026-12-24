@@ -21,6 +21,7 @@
 import type { TerrainData, TerrainPass } from './generate'
 import { carveLake } from './inlandLakes'
 import { wrapCoord } from '../../../shared/wrap'
+import { PAD_VEGETATION_CLEAR } from './roadConstants'
 
 export const SCULPT = { raise: 0, carve: 1, level: 2, smooth: 3, pond: 4 } as const
 export type SculptKind = (typeof SCULPT)[keyof typeof SCULPT]
@@ -44,6 +45,13 @@ export const MAX_PONDS = 24
 export const MIN_POND = 18
 /** A pond keeps this far from a road's centre line, m, so no road is drowned or undercut. */
 const POND_ROAD_CLEAR = 10
+/** A pond's water keeps this far beyond an arrival pad's staging surface (PAD_VEGETATION_CLEAR), m. */
+export const POND_PAD_CLEAR = 4
+/** Whether a pond of radius `r` at (x, z) would cover an arrival pad: the dock says so (BuildMode). */
+export function pondCoversPad(data: Pick<TerrainData, 'layout' | 'size'>, x: number, z: number, r: number): boolean {
+  const radius = Math.max(MIN_POND, r)
+  return !!data.layout?.spawns?.some(p => Math.hypot(wrapCoord(x - p.x, data.size), wrapCoord(z - p.z, data.size)) < radius + PAD_VEGETATION_CLEAR + POND_PAD_CLEAR)
+}
 /** Hand shaping never lifts or digs the ground past this many metres from where the planet put it. */
 const MAX_CHANGE = 220
 
@@ -193,6 +201,9 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
       }
     }
     if (road) continue
+    // Nor over an arrival pad: its water stays clear of the pad's staging surface by POND_PAD_CLEAR (#542).
+    // Near home is fine; on the pad, where a player arrives, it is not.
+    if (pondCoversPad(data, s.x, s.z, s.r)) continue
     const surface = rim - 0.5
     const depth = Math.max(3, Math.min(14, radius * 0.15))
     carveLake(data, { x: s.x, z: s.z, radius, surface, depth, primary: false, keepAbove: 5 }, data.seed)
@@ -206,7 +217,7 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
       if (!wet) continue
     }
     // Into the tile: the water is found by distance to the pool's centre, so a centre past the edge left a dry hole.
-    data.lava.pools.push({ x: wrapCoord(s.x, size), z: wrapCoord(s.z, size), radius, surface })
+    data.lava.pools.push({ x: wrapCoord(s.x, size), z: wrapCoord(s.z, size), radius, surface, player: true })
     made++
   }
 }

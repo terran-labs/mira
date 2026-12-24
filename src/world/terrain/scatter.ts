@@ -77,18 +77,70 @@ let source: (() => readonly ScatterStamp[]) | null = null
  * (playerBase.ts pieceFootprint), as capsules from (x, z) to (x2, z2) of radius r. They are an
  * input to the scatter pass only and never stored on the terrain data.
  */
-export interface KeepOut { readonly x: number; readonly z: number; readonly x2: number; readonly z2: number; readonly r: number }
+export interface KeepOut {
+  readonly x: number; readonly z: number; readonly x2: number; readonly z2: number; readonly r: number
+  /** The player's vehicle: painted trees keep off it; the world's own trees are not moved for it. */
+  readonly vehicle?: true
+}
 let keepOutSource: (() => readonly KeepOut[]) | null = null
 export function setScatterKeepOutSource(read: (() => readonly KeepOut[]) | null): void { keepOutSource = read }
 export function currentKeepOut(): readonly KeepOut[] {
   try { return keepOutSource?.() ?? [] } catch { return [] }
 }
-/** Part of the cache key, only where painted trees exist: pieces move nothing else. */
+/**
+ * Part of the cache key. Built pieces always count: the world's own trees keep off them
+ * (keepOffPass). The vehicle counts only where painted trees exist, the only plants it moves.
+ */
 export function keepOutKey(stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[]): string {
-  if (!keepOut.length || !stamps.some(s => s.k === SCATTER.trees)) return ''
+  const painted = stamps.some(s => s.k === SCATTER.trees)
+  const counted = keepOut.filter(k => painted || !k.vehicle)
+  if (!counted.length) return ''
   let h = 2166136261
-  for (const k of keepOut) for (const v of [k.x, k.z, k.x2, k.z2, k.r]) { h ^= Math.round(v * 10) | 0; h = Math.imul(h, 16777619) }
-  return `k${keepOut.length}.${(h >>> 0).toString(36)}`
+  for (const k of counted) for (const v of [k.x, k.z, k.x2, k.z2, k.r]) { h ^= Math.round(v * 10) | 0; h = Math.imul(h, 16777619) }
+  return `k${counted.length}.${(h >>> 0).toString(36)}`
+}
+
+/**
+ * The world's own trees keep off the pieces the player built (#542): no generated trunk stands on a
+ * deck, a plaza, a ramp or in a gate, on the first generation or after any reshape. Runs straight
+ * after the forest. Painted trees keep off them in applyScatter; the vehicle is not a piece here.
+ * Removing trees never reorders the rest: each keeps its own slot and so its look.
+ */
+export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): void {
+  const pieces = keepOut.filter(k => !k.vehicle)
+  if (!pieces.length || !data.trees.length) return
+  const { size } = data, t = data.trees, slots = data.treeOriginalSlots
+  const keep: number[] = []
+  for (let i = 0, j = 0; i < t.length; i += TREE_STRIDE, j++) {
+    const trunk = t[i + 3] * SceneryCatalog.tree.radius
+    let clear = true
+    for (const k of pieces) if (keepOutGap(k, t[i], t[i + 2], size) < k.r + trunk + KEEP_OUT_CLEAR) { clear = false; break }
+    if (clear) keep.push(j)
+  }
+  if (keep.length === t.length / TREE_STRIDE) return
+  const trees = new Float32Array(keep.length * TREE_STRIDE)
+  const original = new Uint16Array(keep.length)
+  keep.forEach((j, n) => { trees.set(t.subarray(j * TREE_STRIDE, j * TREE_STRIDE + TREE_STRIDE), n * TREE_STRIDE); original[n] = slots?.[j] ?? j })
+  data.trees = trees
+  data.treeOriginalSlots = original
+}
+
+/**
+ * True when any tree now standing would be taken away by keeping off `k` (the same clearance as
+ * keepOffPieces): build mode regenerates after a piece is placed only then. One pass over the tree
+ * list, about 14,000 entries at most; no allocation.
+ */
+export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size'>, k: KeepOut): boolean {
+  const t = data.trees, size = data.size
+  for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    if (keepOutGap(k, t[i], t[i + 2], size) < k.r + t[i + 3] * SceneryCatalog.tree.radius + KEEP_OUT_CLEAR) return true
+  }
+  return false
+}
+
+/** The pass that keeps the world's own trees off built pieces. */
+export function keepOffPass(keepOut: readonly KeepOut[]): TerrainPass {
+  return { name: 'keep-off-pieces', run: data => keepOffPieces(data, keepOut) }
 }
 /** Distance from (x, z) to a keep-out's centre line, on the wrapping world. */
 function keepOutGap(k: KeepOut, x: number, z: number, size: number): number {

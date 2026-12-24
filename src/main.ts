@@ -341,7 +341,7 @@ async function main(): Promise<void> {
     setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     setPathsSource(() => pathsInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     setScatterSource(() => scatterInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
-    setScatterKeepOutSource(() => keepOutFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`))
+    setScatterKeepOutSource(() => keepOutFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)

@@ -23,7 +23,7 @@
  * the determinism rules this file must follow.
  */
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
-import { scatterPass, type KeepOut, type ScatterStamp } from './scatter'
+import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { hasPaths, playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
@@ -1638,11 +1638,15 @@ export function playerPasses(base: TerrainPass[], options: Pick<GenerateOptions,
       passes = [...passes.slice(0, at), playerRiversPass(paths, options.pathTuning), ...passes.slice(at)]
     }
   }
-  if (options.scatter?.length) {
-    // Last: straight after the forest (every world ends with it), once every generated plant stands.
+  if (options.scatterKeepOut?.some(k => !k.vehicle)) {
+    // The world's own trees keep off the player's built pieces: straight after the forest.
     const forest = passes.indexOf(forestPass)
     const at = forest >= 0 ? forest + 1 : passes.length
-    passes = [...passes.slice(0, at), scatterPass(options.scatter, options.scatterKeepOut ?? []), ...passes.slice(at)]
+    passes = [...passes.slice(0, at), keepOffPass(options.scatterKeepOut), ...passes.slice(at)]
+  }
+  if (options.scatter?.length) {
+    // Last: after the forest (every world ends with it) and the keep-off, once every generated plant stands.
+    passes = [...passes, scatterPass(options.scatter, options.scatterKeepOut ?? [])]
   }
   return passes
 }
