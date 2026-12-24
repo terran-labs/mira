@@ -18,6 +18,13 @@ const CROWN_RADIUS: Partial<Record<number, number>> = {
   [SPECIES.broadleaf]: 3.8,
   [SPECIES.alpineKrum]: 2.2,
   [SPECIES.bush]: 1.2,
+  // Kinds of forest (#1044). A redwood's crown is measured: 8.7 to 9.5 m at unit height, a young one 6.5 m.
+  [SPECIES.redwood]: 9,
+  [SPECIES.redwoodYoung]: 6.5,
+  [SPECIES.alpinePine]: 3.6,
+  [SPECIES.aspen]: 2.6,
+  [SPECIES.cottonwood]: 4,
+  [SPECIES.willow]: 3.5,
 }
 
 type CanopyWorld = Pick<TerrainData, 'settings' | 'trees' | 'resolution' | 'cell' | 'size'>

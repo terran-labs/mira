@@ -69,6 +69,20 @@ export function coniferVariant(kind: ConiferKind, scale: number, hash: number, a
   return (hash >>> 3) & 1 ? V.fir2 : V.fir
 }
 
+/**
+ * Which variant draws a tree where the forest is planted by kind (#1044, forest.ts
+ * forestKindsPlanted). The species already says pine, aspen, cottonwood or willow, so nothing is
+ * rolled here but which of two firs: the drawn stem is the one the collider was planted for.
+ */
+export function plantedConiferVariant(kind: ConiferKind | 'sierraPine', scale: number, hash: number, altitude = 0): number {
+  if (kind === 'sierraPine') return V.sierraPine
+  if (kind === 'krum' || kind === 'alder' || kind === 'aspen' || kind === 'cottonwood' || kind === 'willow') return coniferVariant(kind, scale, hash, altitude)
+  if (scale < 0.5) return V.young
+  if (kind === 'pine') return V.hemlock
+  if (scale > 1.45 && ((hash >>> 5) & 3) !== 0) return V.old
+  return (hash >>> 3) & 1 ? V.fir2 : V.fir
+}
+
 /** One variant's base and detail meshes, grown. */
 export function growVariant(def: ConiferVariantDef, deep: boolean): { base: BufferGeometry; detail: BufferGeometry | null } {
   const limit = 6 / 1.15

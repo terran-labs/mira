@@ -37,6 +37,17 @@ export const SceneryCatalog = {
   alpineHemlock: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(3.5, 0.58, 0.4, 0.18) },
   alpineKrum: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(2.4, 0.35, 0.2, 0.65) },
   broadleaf: { ...feature(1, 0.4, { trunk: solid(), leaves: soft }), stem: trunk(3.4, 0.45, 0.3, 0) },
+  // Kinds of forest (#1044). A giant or old redwood is a tall stem with a foot round its flare: a
+  // cylinder 3 m tall, both scaled with the tree's girth. The drawn flare may pass the foot by half a
+  // metre below 1 m. A young redwood is slim and has no foot.
+  redwood: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(30, 2.0, 1.35, 0), foot: { height: 3, radius: 2.6 } },
+  redwoodYoung: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(24, 1.05, 0.7, 0) },
+  // The Sierra pine grows on the fir's stem. The bank broadleaves' drawn trunks (riparianTree.ts)
+  // cover a straight stem of the fir's girth; the willow leans out only above its collider.
+  alpinePine: { ...feature(1, 0.4, { trunk: solid(), needles: soft }), stem: trunk(4.2, 0.52, 0.37, 0.08) },
+  aspen: { ...feature(1, 0.4, { trunk: solid(), leaves: soft }), stem: trunk(4.2, 0.52, 0.37, 0) },
+  cottonwood: { ...feature(1, 0.4, { trunk: solid(), leaves: soft }), stem: trunk(4.2, 0.52, 0.37, 0) },
+  willow: { ...feature(1, 0.4, { trunk: solid(), leaves: soft }), stem: trunk(3.9, 0.52, 0.4, 0) },
   palm: { ...feature(1, 0.4, { trunk: solid(), fronds: soft }), stem: trunk(8.6, 0.36, 0.2, 2.1) },
   snag: { ...feature(1, 0.4, { trunk: solid() }), stem: trunk(6.2, 0.5, 0.12, 0) },
   bush: feature(1, 0.2, { branches: brush, leaves: soft }),

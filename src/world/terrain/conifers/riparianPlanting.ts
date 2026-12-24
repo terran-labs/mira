@@ -65,6 +65,12 @@ function willowLean(sampler: { heightAt(x: number, z: number): number }, x: numb
   return g < 0.3 ? null : { x: -gx / g, z: -gz / g }
 }
 
+/** The way a planted willow leans, toward the water (#1044): the yaw riparianKindFor gives a drawn one, or undefined on flat ground. */
+export function willowLeanYaw(ground: { heightAt(x: number, z: number): number }, x: number, z: number): number | undefined {
+  const downhill = willowLean(ground, x, z)
+  return downhill ? Math.atan2(-downhill.z, downhill.x) : undefined
+}
+
 /** The share of bank trees planted as broadleaves where the kind of forest plants them (#1044): riparianShare's default, fixed because planting is collision. */
 const PLANTED_BANK_SHARE = 0.68
 

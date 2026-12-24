@@ -14,6 +14,12 @@ const STEMS: Readonly<Record<number, { height: number; radius: number; tip: numb
   [SPECIES.cactus]: SceneryCatalog.cactus.stem,
   [SPECIES.palm]: SceneryCatalog.palm.stem,
   [SPECIES.snag]: SceneryCatalog.snag.stem,
+  [SPECIES.redwood]: SceneryCatalog.redwood.stem,
+  [SPECIES.redwoodYoung]: SceneryCatalog.redwoodYoung.stem,
+  [SPECIES.alpinePine]: SceneryCatalog.alpinePine.stem,
+  [SPECIES.aspen]: SceneryCatalog.aspen.stem,
+  [SPECIES.cottonwood]: SceneryCatalog.cottonwood.stem,
+  [SPECIES.willow]: SceneryCatalog.willow.stem,
 }
 
 const INV_255 = 1 / 255
@@ -28,6 +34,8 @@ export function solidTreeStemRadius(species: number, scale: number, hash: number
   const stem = STEMS[species]
   if (!stem) return 0
   const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
+  // A giant redwood is as wide as the foot round its flare (trees.ts plants that cylinder too).
+  if (species === SPECIES.redwood) return SceneryCatalog.redwood.foot.radius * girth
   const leanExtra = stem.lean > 0 ? Math.min(0.45, stem.lean * 0.25 * girth) : 0
   return Math.max(0.25, stem.radius * girth + leanExtra)
 }

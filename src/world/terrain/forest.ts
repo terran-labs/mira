@@ -89,6 +89,16 @@ export const SPECIES = {
 export const SPECIES_COUNT = Object.keys(SPECIES).length
 const BANK_SPECIES = { aspen: SPECIES.aspen, cottonwood: SPECIES.cottonwood, willow: SPECIES.willow } as const
 /** The zoned Sierra forest's tree kinds (sierraForest.ts SIERRA_ZONE_TREES) as species. */
+/**
+ * Whether a world's forest is planted by kind (#1044): the multi-lake Alpine landform. There a
+ * tree's species says what it is, redwood, pine, aspen, cottonwood or willow, and nothing about it
+ * is chosen when it is drawn, so its collider and its drawn stem agree.
+ */
+export function forestKindsPlanted(data: TerrainData): boolean {
+  return sierraForestActive(data) && alpineRevision(data.settings) >= 1 && isFreshwaterWorld(data)
+    && !usesGlacialBasinPasses(data) && isMultiLakeWorld(data)
+}
+
 const SIERRA_TREE_SPECIES: Record<SierraTreeKind, number> = { fir: SPECIES.alpineFir, hemlock: SPECIES.alpineHemlock, krum: SPECIES.alpineKrum }
 
 const GROVE_CORE = 25
@@ -424,7 +434,7 @@ export const forestPass: TerrainPass = {
     const willowMax = SIERRA_BANK_WILLOW_CHANCE * SIERRA_STAND_MAX * cover
     const endRow = cells + (headlandFirs?.length ? 1 : 0)
     // Kinds of forest (#1044): new multi-lake Alpine worlds only. At 0 nothing below this line differs.
-    const kinds = zoned && multiLake ? forestKindsOf(data) : undefined
+    const kinds = forestKindsPlanted(data) ? forestKindsOf(data) : undefined
     const kw = newKindWeights()
     /**
      * The pass's clearances for a tree planted outside the lattice: dry ground gentle enough to hold
@@ -822,6 +832,13 @@ export const forestPass: TerrainPass = {
               if (!tree) continue
               species = SIERRA_TREE_SPECIES[tree.kind]
               scale = tree.scale
+              if (kinds) {
+                // A Sierra pine among the firs and hemlocks, as the wood has always been drawn, now
+                // decided here: one tall fir in four and half the grown hemlocks.
+                const hp = hash2(cx, cz, seed + 2)
+                if (species === SPECIES.alpineFir ? scale > 1.05 && (hp & 3) === 0
+                  : species === SPECIES.alpineHemlock && scale >= 0.5 && ((hp >>> 2) & 1) === 1) species = SPECIES.alpinePine
+              }
             } else {
               species = stunted ? SPECIES.alpineKrum : pick < 0.57 ? SPECIES.alpineFir : SPECIES.alpineHemlock
               scale = growth * (y > 275 ? 0.78 : 1.04)

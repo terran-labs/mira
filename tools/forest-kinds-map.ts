@@ -131,7 +131,9 @@ function render(data: TerrainData, view?: { x: number; z: number; span: number; 
     if (!look) continue
     // A bank tree takes the bank's colour whatever its species: an aspen outside every clone is one.
     const bankAspen = t[i + 4] === SPECIES.aspen && !(forestKindWeights(tint, t[i], t[i + 2], tw).aspen > 0.02)
-    disc(t[i], t[i + 2], look.crown * t[i + 3], bankAspen ? [60, 200, 215] : look.rgb)
+    // A pine outside every park is one of the wood's own, a muted olive among the firs.
+    const woodPine = t[i + 4] === SPECIES.alpinePine && !(forestKindWeights(tint, t[i], t[i + 2], tw).pine > 0.02)
+    disc(t[i], t[i + 2], look.crown * t[i + 3], bankAspen ? [60, 200, 215] : woodPine ? [96, 118, 44] : look.rgb)
     if (t[i + 4] === SPECIES.redwood) disc(t[i], t[i + 2], REDWOOD_FLARE_RADIUS * t[i + 3], [60, 12, 8])
     if (t[i + 4] === SPECIES.redwoodYoung) disc(t[i], t[i + 2], REDWOOD_YOUNG_FOOT_RADIUS * t[i + 3], [60, 12, 8])
   }
@@ -161,12 +163,16 @@ function stats(data: TerrainData) {
     }
   }
   const redwoods: { x: number; z: number; flare: number }[] = []
+  const parkPines: { x: number; z: number; crown: number }[] = []
+  let woodPines = 0
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
     const look = LOOK[t[i + 4]]
     if (!look) continue
     let kind = look.kind
     // An aspen outside every clone is a bank tree.
     if (t[i + 4] === SPECIES.aspen && kinds && !(forestKindWeights(kinds, t[i], t[i + 2], w).aspen > 0.02)) kind = FOREST_KIND.bank
+    const woodPine = t[i + 4] === SPECIES.alpinePine && !(forestKindWeights(kinds, t[i], t[i + 2], w).pine > 0.02)
+    if (woodPine) { kind = FOREST_KIND.firHemlock; woodPines++ } else if (t[i + 4] === SPECIES.alpinePine) parkPines.push({ x: t[i], z: t[i + 2], crown: PINE_CROWN_RADIUS * t[i + 3] })
     trees[kind]++
     // Planted ground: under a crown or within 4 m of one.
     paint(masks[kind], t[i], t[i + 2], look.crown * t[i + 3] + 4)
@@ -180,8 +186,7 @@ function stats(data: TerrainData) {
     if (d < gap) gap = d
   }
   // Pines: the tightest pair, as a multiple of the sum of their crown radii.
-  const pinesAt: { x: number; z: number; crown: number }[] = []
-  for (let i = 0; i < t.length; i += TREE_STRIDE) if (t[i + 4] === SPECIES.alpinePine) pinesAt.push({ x: t[i], z: t[i + 2], crown: PINE_CROWN_RADIUS * t[i + 3] })
+  const pinesAt = parkPines
   let pineGap = Infinity
   for (let a = 0; a < pinesAt.length; a++) for (let b = a + 1; b < pinesAt.length; b++) {
     const d = Math.hypot(wrapDelta(pinesAt[a].x, pinesAt[b].x, size), wrapDelta(pinesAt[a].z, pinesAt[b].z, size)) / (pinesAt[a].crown + pinesAt[b].crown)
@@ -214,7 +219,7 @@ function stats(data: TerrainData) {
   })
   const clones = (kinds?.clones ?? []).map(c => c.trees ?? 0)
   const prospects = String(kinds?.prospects.groves.length ?? 0)
-  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, stumps: kinds?.stumps.length ?? 0 }
+  return { total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, stumps: kinds?.stumps.length ?? 0, woodPines }
 }
 
 const report: string[] = []
@@ -233,7 +238,7 @@ for (const seed of seeds) {
   for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${b.trees[k]} | ${b.ha[k].toFixed(2)} |`)
   lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
   lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
-  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}); tightest pair of pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Grove sites surveyed: ${b.prospects}.`)
   lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))
   console.log(lines.join('\n'))
