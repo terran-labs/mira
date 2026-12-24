@@ -25,23 +25,33 @@ beforeAll(initPhysics)
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 /** The owner's world first; the others only when it has fewer than two shelves. */
-const SEEDS = [894493, 2024, 555, 4242]
+const SEEDS = [894493, 2024, 555, 4242, 123, 42]
 const VEHICLES: readonly [VehicleKind, number, string][] = [['buggy', 0, 'Buggy'], ['omega', 0, 'Omega']]
 /** A careful climbing pace (m/s). */
 const PACE = 5
 
-type Site = { seed: number; data: TerrainData; ground: HeightSampler; shelf: GraniteShelf }
-function sites(): Site[] {
+type Site = { seed: number; data: TerrainData; ground: HeightSampler; shelf: GraniteShelf; kind: string }
+const worlds = new Map<number, { data: TerrainData; ground: HeightSampler }>()
+function worldOf(seed: number) {
+  let w = worlds.get(seed)
+  if (!w) {
+    applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    w = { data, ground: new HeightSampler(data) }
+    worlds.set(seed, w)
+  }
+  return w
+}
+/** The two benches of a kind with the shortest approaches, from the first worlds in SEEDS that have them. */
+function sites(kind: 'graniteShelves' | 'goatLedges'): Site[] {
   const out: Site[] = []
   const length = (s: GraniteShelf) => (s.path.length / 4 - s.approachStart) * 2
   for (const seed of SEEDS) {
     if (out.length >= 2) break
-    applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
-    const data = generateTerrain(seed, currentTerrainSettings())
-    sealSeam(data)
-    const ground = new HeightSampler(data)
-    const shelves = [...(data.graniteShelves ?? [])].sort((a, b) => length(a) - length(b))
-    for (const shelf of shelves.slice(0, 2 - out.length)) out.push({ seed, data, ground, shelf })
+    const { data, ground } = worldOf(seed)
+    const benches = [...(data[kind] ?? [])].sort((a, b) => length(a) - length(b))
+    for (const shelf of benches.slice(0, 2 - out.length)) out.push({ seed, data, ground, shelf, kind: kind === 'goatLedges' ? 'ledge' : 'shelf' })
   }
   return out
 }
@@ -69,10 +79,52 @@ function follow(h: ReturnType<typeof harness>, v: ReturnType<typeof createVehicl
   return false
 }
 
+/** A vehicle settled on the middle of a ledge's floor, facing out over its edge. */
+function v0(h: ReturnType<typeof harness>, kind: VehicleKind, config: number, here: Site, s: GraniteShelf) {
+  const k = Math.floor(s.approachStart / 2), px = s.path[4 * k], pz = s.path[4 * k + 1]
+  const [ox, oz] = outward(here, s, k)
+  const start = new THREE.Vector3(px, here.ground.heightAt(px, pz) + 1.4, pz)
+  const v = createVehicle(h.game, h.terrain, kind, start, 0, config, false)
+  v.isLocal = true
+  const q = v.body.rotation(), f0 = { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) }
+  v.teleport(start, Math.atan2(ox, oz) - Math.atan2(f0.x, f0.z))
+  h.step(v, 50)
+  return v
+}
+
+/** Unit vector across the floor at path point k toward its open (downhill) edge. */
+function outward(here: Site, s: GraniteShelf, k: number): [number, number] {
+  const px = s.path[4 * k], pz = s.path[4 * k + 1]
+  const tx = s.path[4 * k + 4] - s.path[4 * k - 4], tz = s.path[4 * k + 5] - s.path[4 * k - 3], tl = Math.hypot(tx, tz) || 1
+  const ox = -tz / tl, oz = tx / tl
+  return here.ground.heightAt(px + ox * 14, pz + oz * 14) < here.ground.heightAt(px - ox * 14, pz - oz * 14) ? [ox, oz] : [-ox, -oz]
+}
+
+/** Drive off a ledge over its outer edge: off the floor and well below it within 20 seconds. */
+function driveOff(h: ReturnType<typeof harness>, v: ReturnType<typeof createVehicle>, input: Input, here: Site, s: GraniteShelf, label: string): string[] {
+  const k = Math.floor(s.approachStart / 2), px = s.path[4 * k], pz = s.path[4 * k + 1], halfW = s.path[4 * k + 3]
+  const [ox, oz] = outward(here, s, k)
+  const tx = px + ox * 80, tz = pz + oz * 80
+  const fwd = () => { const q = v.body.rotation(); return { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) } }
+  for (let i = 0; i < 20 * 50; i++) {
+    const p = v.body.translation()
+    if (![p.x, p.y, p.z].every(Number.isFinite)) return [`${label}: non-finite position`]
+    if (Math.hypot(p.x - px, p.z - pz) > halfW + 6 && p.y < s.y - 3) return []
+    const f = fwd(), err = Math.atan2(Math.sin(Math.atan2(tx - p.x, tz - p.z) - Math.atan2(f.x, f.z)), Math.cos(Math.atan2(tx - p.x, tz - p.z) - Math.atan2(f.x, f.z)))
+    const vel = v.body.linvel()
+    input.state.y = Math.hypot(vel.x, vel.z) < PACE ? 1 : 0
+    input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
+    h.step(v)
+  }
+  return [`${label}: still on the ledge after 20 s`]
+}
+
 describe('granite shelves can be driven up, parked on and left (#820)', () => {
-  const world = sites()
-  it('the Alpine worlds have shelves with approaches', () => {
-    expect(world.length).toBe(2)
+  // Goat ledges (prototype) are 8 m wide on steep rock: a vehicle that drives onto one must leave it.
+  const shelves = sites('graniteShelves'), ledges = sites('goatLedges'), world = [...shelves, ...ledges]
+  it('the Alpine worlds have shelves and goat ledges with approaches', () => {
+    expect(shelves.length).toBe(2)
+    expect(ledges.length).toBe(2)
   })
   for (const [kind, config, name] of VEHICLES) {
     it(`${name}`, () => {
@@ -89,6 +141,13 @@ describe('granite shelves can be driven up, parked on and left (#820)', () => {
         terrain.liquidKindAt = () => null
         const input = new Input(new EventTarget() as unknown as Window)
         ;(h.game as unknown as { input: Input }).input = input
+        if (s.approachWidth === 0) {
+          // A goat ledge has no approach: a vehicle that lands on one (a jet, a grapple, a fall) must
+          // leave over its open outer edge under its own power.
+          faults.push(...driveOff(h, v0(h, kind, config, here, s), input, here, s, `${name} on seed ${site.seed} ledge ${index}`))
+          h.world.free()
+          continue
+        }
         const last = s.path.length / 4 - 1
         const footX = s.path[4 * last], footZ = s.path[4 * last + 1]
         const start = new THREE.Vector3(footX, here.ground.heightAt(footX, footZ) + 1.4, footZ)
@@ -98,7 +157,7 @@ describe('granite shelves can be driven up, parked on and left (#820)', () => {
         const q = v.body.rotation(), f0 = { x: -(2 * (q.x * q.z + q.w * q.y)), z: -(1 - 2 * (q.x * q.x + q.y * q.y)) }
         v.teleport(start, up - Math.atan2(f0.x, f0.z))
         h.step(v, 50)
-        const label = `${name} on seed ${site.seed} shelf ${index}`
+        const label = `${name} on seed ${site.seed} ${site.kind} ${index}`
         const middle = Math.floor(s.approachStart / 2)
         if (!follow(h, v, input, s, last, middle, (last - middle) * 2 / PACE * 2 + 20)) { faults.push(`${label}: did not reach the floor`); h.world.free(); continue }
         // Park: brake to a stop, then let go. On a level floor it must stay upright and still.
