@@ -1,12 +1,12 @@
 import { Group, MathUtils, Vector3 } from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth } from '../../worldFauna/sculpt'
-import type { MireBuilder, TreeFrogPose } from './types'
+import type { MireBuilder, MireModel, TreeFrogPose } from './types'
 
 const fern = color(0x4c922f), lime = color(0x97d64b), cream = color(0xfff3bc)
 const toe = color(0xf6b454), moss = color(0x34532b)
 const unit = (v: number) => MathUtils.clamp(v,0,1)
 
-export const buildTreeFrog: MireBuilder<TreeFrogPose> = (ctx, scale = 1) => {
+export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale = 1) => {
   const root = new Group()
   root.scale.setScalar(scale)
   const body = joint(root,'body')
@@ -72,7 +72,7 @@ export const buildTreeFrog: MireBuilder<TreeFrogPose> = (ctx, scale = 1) => {
     }
     web.finish()
     return {front,s,hip,knee,foot}
-  })
+  }))
   return {root,model:{
     length:.061,stand:.019,nose,halfExtents:new Vector3(.037,.023,.046),
     pose(p) {
