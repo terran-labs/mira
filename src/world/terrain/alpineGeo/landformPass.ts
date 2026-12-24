@@ -71,10 +71,10 @@ export function glaciatedTuning(s: RangeSettings) {
     // More rock: the faces begin further out on the massif, and more of their foot is cut into cirques.
     // (At half the massif's width in grass, measured from the air and from the arrival pad, the
     // range was a green plain with a few horns stood on it. A quarter is a range with shelves.)
-    alpShare: 0.345 - 0.25 * rock,
+    alpShare: 0.5 - 0.2 * rock,
     cirque: 0.25 + 0.65 * rock,
     // And the valley's walls stand taller.
-    trough: 20 + 48 * rock,
+    trough: 40 + 60 * rock,
   }
 }
 

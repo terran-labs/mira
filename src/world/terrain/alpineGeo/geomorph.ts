@@ -208,8 +208,15 @@ export const GLACIATED = {
   cirque: 0.6,
   bench: 1,
   alpShare: 0.5,
+  // A shelf a Buggy climbs to at 14 degrees, up to 70 m over the valley, with faces above it that
+  // may stand steeper than 50 degrees in the mean; and a wall on most of the range's edge. Measured
+  // from the arrival pad of seed 349433 against rock in sight over the trees and ground reached.
+  alpGrade: 0.25,
+  alpMax: 70,
+  wallGrade: 1.8,
+  troughGaps: 0.25,
   arete: 0.3,
-  trough: 44,
+  trough: 70,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,

@@ -33,15 +33,19 @@ const givenUrl = opt('url', '')
 /** The looks, as world settings over a fresh Alpine world. */
 const LOOKS = {
   today: 'terrain.alpineGeomorph=1',
-  a: 'terrain.alpineGeomorph=2,terrain.alpineSummit=210,terrain.alpineRock=0.85',
-  b: 'terrain.alpineGeomorph=2,terrain.alpineSummit=170,terrain.alpineRock=0.5',
-  c: 'terrain.alpineGeomorph=2,terrain.alpineSummit=135,terrain.alpineRock=0.15',
+  a: 'terrain.alpineGeomorph=2,terrain.alpineSummit=230,terrain.alpineRock=0.85',
+  b: 'terrain.alpineGeomorph=2,terrain.alpineSummit=200,terrain.alpineRock=0.5',
+  c: 'terrain.alpineGeomorph=2,terrain.alpineSummit=170,terrain.alpineRock=0.15',
 }
 /** Eye, the way it looks (x, z) and its pitch, and the field of view. */
 const POSES = {
   buggy: { eye: [-624, 19, 579], dir: [0.562, -0.827], pitch: 0.1, fov: 62 },
-  // Beside the arrival pad, looking across the meadow at the nearest range (not the horn).
-  meadow: { eye: [-520, 24, 40], dir: [-0.85, 0.53], pitch: 0.1, fov: 62 },
+  // From the arrival pad of seed 349433 at a driver's eye height, four ways: what the player has of
+  // the range on arriving, trees and all. (An earlier pose stood in a pond hollow and showed none.)
+  padN: { eye: [-460.5, 0, 31.4], dir: [0, -1], pitch: 0.1, fov: 70 },
+  padE: { eye: [-460.5, 0, 31.4], dir: [1, 0], pitch: 0.1, fov: 70 },
+  padS: { eye: [-460.5, 0, 31.4], dir: [0, 1], pitch: 0.1, fov: 70 },
+  padW: { eye: [-460.5, 0, 31.4], dir: [-1, 0], pitch: 0.1, fov: 70 },
   jet: { eye: [-170, 313, -465], dir: [0.81, 0.59], pitch: -0.3, fov: 70 },
   air: { eye: [-950, 430, 950], dir: [0.63, -0.77], pitch: -0.33, fov: 70 },
 }
