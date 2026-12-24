@@ -16,8 +16,15 @@ export const lobbyZoom = defineParam({ ...P, id: 'lobby.zoom', lobbyGroup: 'Came
 /** The same on a phone held upright, where the wordmark and the inner planets must stay on screen. */
 export const lobbyZoomPortrait = defineParam({ ...P, id: 'lobby.zoomPortrait', lobbyGroup: 'Camera', label: 'Lobby default zoom on a portrait phone', default: 0.68, min: 0.4, max: 1.5, step: 0.01 })
 export const detailsPanShare = defineParam({ ...P, id: 'lobby.detailsPanShare', lobbyGroup: 'Camera', label: 'Galaxy pan as a share of the open details panel height', default: 0.12, min: 0, max: 0.3, step: 0.01 })
-/** Minimum upward shift of the Sun and system when a bottom planet banner is open (share of screen height, #779). */
-export const detailsLiftMin = defineParam({ ...P, id: 'lobby.detailsLiftMin', lobbyGroup: 'Camera', label: 'Galaxy minimum upward shift when a planet card is open (share of screen height)', default: 0.22, min: 0, max: 0.35, step: 0.01 })
+/**
+ * With a planet card open, the wordmark and the worlds stand as one group in the room above the
+ * card. This is the share of that room's spare height left above the wordmark: 0.5 centres the
+ * group, so the band above the name matches the band between the worlds and the card (#1030). It
+ * replaced a fixed lift of 22% of the screen's height (#779), which knew neither the wordmark's
+ * height nor the card's and stood the group against the top of a tall window with a wide empty
+ * band above the card (the owner, 24 December 2026, at 1782 by 1036).
+ */
+export const detailsBalance = defineParam({ ...P, id: 'lobby.detailsBalance', lobbyGroup: 'Camera', label: 'Planet card open: share of the spare room left above the wordmark (0.5 centres the name and worlds above the card)', default: 0.5, min: 0.2, max: 0.8, step: 0.01 })
 /** Seconds for lobby camera framing, selection, and pan transitions to settle within 1% on a C2 spring (#779). */
 export const cameraEaseTime = defineParam({ ...P, id: 'lobby.cameraEaseTime', lobbyGroup: 'Camera', label: 'Lobby camera: seconds to glide smoothly between views', default: 1.55, min: 0.4, max: 4, step: 0.05 })
 /** Seconds without input before the view starts back to its default. */
@@ -57,17 +64,92 @@ export const selectFraming = defineParam({ ...P, id: 'lobby.select.framing', lob
 export const selectPitch = defineParam({ ...P, id: 'lobby.select.pitch', lobbyGroup: 'Camera', label: 'Selected world: view tilt above the plane (rad)', default: 0.16, min: 0.04, max: 0.6, step: 0.01 })
 export const selectZoom = defineParam({ ...P, id: 'lobby.select.zoom', lobbyGroup: 'Camera', label: 'Selected world: distance (share of the overview distance)', default: 1, min: 0.6, max: 1.4, step: 0.02 })
 export const selectYawMax = defineParam({ ...P, id: 'lobby.select.yawMax', lobbyGroup: 'Camera', label: 'Selected world: largest turn to clear a blocked world (rad)', default: 0.35, min: 0, max: 1, step: 0.05 })
+/**
+ * The seat (#1030, the owner, 24 December 2026: "When a planet is open, I think we should continue
+ * slowly rotating it into an advantageous position where it's near enough to the camera to get a
+ * great look without being like frontend center and blocking the sun ... Ensure any ongoing
+ * transitions are extremely slow and smooth and graceful."). With a card open the view makes one
+ * slow turn until the open world stands on the near side of the Sun, this far round from straight
+ * in front of it, on whichever side is nearer. The worlds keep circling and the view keeps turning
+ * with them, so the world then stays seated. lobby.select.yawMax is how far from the seat the view
+ * may stand to clear a crowded lap.
+ */
+export const selectSeatAngle = defineParam({ ...P, id: 'lobby.select.seatAngle', lobbyGroup: 'Camera', label: 'Selected world: its seat, round from straight in front of the Sun (rad)', default: 0.75, min: 0.3, max: 1.3, step: 0.05 })
+/** The turn's top speed, as a share of the worlds' own turn round the Sun. 0 leaves the world where it stands. */
+export const selectSeatSpeed = defineParam({ ...P, id: 'lobby.select.seatSpeed', lobbyGroup: 'Camera', label: 'Selected world: speed of the turn to its seat (share of the orbits\' own; 0 off)', default: 1, min: 0, max: 1, step: 0.05 })
+/** Seconds the turn takes to gather its top speed, and as gently to stop. */
+export const selectSeatEase = defineParam({ ...P, id: 'lobby.select.seatEase', lobbyGroup: 'Camera', label: 'Selected world: seconds for the turn to its seat to gather speed', default: 6, min: 1, max: 20, step: 0.5 })
+
+/**
+ * The turn of the view, rad, that stands a world at its nearer seat, the shorter way round.
+ * `bearing` is the world's angle round the Sun from the camera's own side: 0 straight in front of
+ * the Sun, positive to the right of it, pi behind it. The seats are `seat` either side of 0.
+ */
+export function seatTurn(bearing: number, seat: number): number {
+  const wrap = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle))
+  const right = wrap(bearing - seat), left = wrap(bearing + seat)
+  return Math.abs(right) <= Math.abs(left) ? right : left
+}
+
+/**
+ * One step of the slow turn to the seat: what to turn in `dt` seconds and the speed after it, with
+ * `remaining` rad still to go (signed) at `speed` rad/s (signed). The speed changes by at most
+ * `rate / ease` a second, never passes `rate`, and is held under what can still stop at the seat
+ * with that same gentle braking, so the turn ends exactly there and at rest. A speed carried the
+ * other way (a switch to another world mid-turn) is braked through zero the same way.
+ */
+export function seatGlideStep(remaining: number, speed: number, rate: number, ease: number, dt: number): { turn: number; speed: number } {
+  if (!(rate > 0) || !(dt > 0)) return { turn: 0, speed: rate > 0 ? speed : 0 }
+  const accel = rate / Math.max(0.1, ease), left = Math.abs(remaining), way = remaining < 0 ? -1 : 1
+  if (left < 1e-6 && Math.abs(speed) <= accel * dt) return { turn: remaining, speed: 0 }
+  const want = way * Math.min(rate, Math.sqrt(2 * accel * left))
+  const next = speed + Math.max(-accel * dt, Math.min(accel * dt, want - speed))
+  let turn = next * dt
+  // Never past the seat: the last step lands on it.
+  if (turn * way > left) turn = remaining
+  return { turn, speed: next }
+}
 export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 1.5, min: 0, max: 3, step: 0.05 })
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)
 
-/** Make room for the details card without pushing the globes into the wordmark or safe area. */
+/** What the open card's column measures before any pan, in host pixels (#1030). */
+export interface DetailsColumn {
+  /** The upper inset the wordmark may not pass. */
+  usableTop: number
+  /** The wordmark's ink top above the Sun: with a card open the two move as one. */
+  markAbove: number
+  sunY: number
+  /** The worlds' lowest reach below the Sun as drawn, with room for a name under it. */
+  sceneBelow: number
+  /** The card's resting top. */
+  cardTop: number
+}
+
+/**
+ * The upward pan that stands the group (wordmark over the Sun over the worlds) in the room between
+ * the upper inset and the card's top, with `share` of the spare height above the wordmark and the
+ * rest between the worlds and the card. Every term is measured, so it holds at any window size.
+ * Where the group is taller than the room the spare height is negative and split the same way; the
+ * clearances in lobbyDetailsPan then decide. 0 when the Sun already stands at or above its place:
+ * the pan never lowers the scene.
+ */
+export function lobbyDetailsBalancePan(column: DetailsColumn, share = detailsBalance.value): number {
+  const { usableTop, markAbove, sunY, sceneBelow, cardTop } = column
+  const spare = cardTop - usableTop - markAbove - sceneBelow
+  return Math.max(0, sunY - (usableTop + share * spare + markAbove))
+}
+
+/**
+ * Make room for the details card without pushing the globes into the wordmark or safe area.
+ * `balance` is the pan that balances the column (lobbyDetailsBalancePan); the scene always clears
+ * the card's resting top, and never rises past the room under the wordmark.
+ */
 export function lobbyDetailsPan(height: number, panelTop: number, sceneTop: number, sceneBottom: number,
-  usableTop: number, markHeight: number, sideRail: boolean, alreadyLifted = 0): number {
+  usableTop: number, markHeight: number, sideRail: boolean, balance = 0): number {
   const breathingRoom = Math.max(0, height - panelTop) * detailsPanShare.value
-  const desiredLift = sideRail ? 0 : Math.max(0, height * detailsLiftMin.value - Math.max(0, alreadyLifted))
-  const panelClearance = sideRail ? 0 : Math.max(sceneBottom + 24 - panelTop, desiredLift)
+  const panelClearance = sideRail ? 0 : Math.max(sceneBottom + 24 - panelTop, balance)
   // The name sits halfway from the upper inset to the highest visible limb.
   const headroom = sceneTop - usableTop - markHeight - 12
   return Math.max(0, Math.min(headroom, Math.max(breathingRoom, panelClearance)))

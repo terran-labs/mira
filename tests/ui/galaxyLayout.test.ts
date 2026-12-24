@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsPanShare, lobbyDetailsBalancePan, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness, ringGap, ringInnerRadius, ringMoonRoom, ringTaper, ringTilt } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
 import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitalPaths, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
@@ -75,16 +75,27 @@ describe('galaxy layout', () => {
     expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
   })
 
-  it('slides the desktop solar system up at least 20% of viewport height when a planet banner opens (#779)', () => {
-    const height = 900, panelTop = 445, top = 0, markHeight = 105
-    const sceneTop = 390, sceneBottom = 635
-    const pan = lobbyDetailsPan(height, panelTop, sceneTop, sceneBottom, top, markHeight, false)
-    expect(pan).toBeGreaterThanOrEqual(height * 0.2)
-    expect(sceneBottom - pan).toBeLessThan(panelTop)
-    expect(sceneTop - pan).toBeGreaterThan(top + markHeight)
-    // A portrait fit that already lifted the Sun by 26% does not double-stack the minimum lift.
-    const portraitAlready = lobbyDetailsPan(844, 388, 170, 360, 12, 54, false, 220)
-    expect(portraitAlready).toBeLessThan(80)
+  // The owner, 24 December 2026 (#1030): at 1782 by 1036 a fixed lift of 22% of the screen stood the
+  // wordmark and the Sun against the top with a wide empty band above the card.
+  it('centres the wordmark and the worlds in the room above the open card at any window size (#1030)', () => {
+    // [screen height, card top, ink above the Sun, reach below the Sun], as measured on the beta.
+    for (const [height, cardTop, markAbove, sceneBelow] of [[1036, 524, 269, 85], [900, 428, 234, 78], [720, 333, 187, 70], [1440, 928, 374, 104]] as const) {
+      const column = { usableTop: 0, markAbove, sunY: height / 2, sceneBelow, cardTop }
+      const pan = lobbyDetailsBalancePan(column, 0.5)
+      const sun = column.sunY - pan
+      expect(pan).toBeGreaterThan(0)
+      // The band above the name matches the band between the worlds and the card, and both exist.
+      expect(sun - markAbove).toBeCloseTo(cardTop - (sun + sceneBelow))
+      expect(sun - markAbove).toBeGreaterThan(0)
+      // A larger share leaves more room above the name: the group stands lower.
+      expect(lobbyDetailsBalancePan(column, 0.7)).toBeLessThan(pan)
+    }
+    // The pan never lowers the scene.
+    expect(lobbyDetailsBalancePan({ usableTop: 0, markAbove: 100, sunY: 150, sceneBelow: 50, cardTop: 600 }, 0.5)).toBe(0)
+    // The balance is a goal inside the clearances: the scene still clears the card's resting top and
+    // never rises past the room under the wordmark.
+    expect(lobbyDetailsPan(900, 445, 390, 635, 0, 105, false, 40)).toBe(635 + 24 - 445)
+    expect(lobbyDetailsPan(900, 445, 390, 635, 0, 105, false, 900)).toBe(390 - 105 - 12)
   })
 
   it('gives a side rail room without treating it as a full-width bottom blocker', () => {
