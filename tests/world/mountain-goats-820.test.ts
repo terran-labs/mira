@@ -22,7 +22,7 @@ import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '..
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
+import { applyBubbleRide, newBubbleRide, RAISE, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
@@ -755,7 +755,7 @@ it('come down beside a vehicle that lifted them and then stopped, and do not han
       if (halted && ride.lift > .05) aloft += FRAME
     }
     if (up) lifted++
-    expect(rise, 'm/s, picked up and not shot up').toBeLessThan(1.5)
+    expect(rise, 'm/s, picked up and not shot up').toBeLessThan(1.5 * RAISE)
     expect(aloft, `seconds in the air beside it, a goat of ${scale}, a hull of ${hull} m that stops ${stop} m on, ${line} m off its line`).toBeLessThan(2)
   }
   expect(lifted, 'picked up at all').toBeGreaterThan(5)

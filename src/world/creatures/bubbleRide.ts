@@ -130,8 +130,10 @@ const LAST = .5, GENTLY = 3
 const STEP = .18, RISE = .1
 /** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
 const OUT = 9, HOLD = .5
-/** How high it floats, metres, how fast it is raised to that, comes down into a drop it is carried over, and goes up a step in the rock, metres a second. */
-const LIFT = .3, RAISE = 1, SINK = 1.2, CLIMB = 4
+/** How high it floats, metres, how fast it comes down into a drop it is carried over, and goes up a step in the rock, metres a second. */
+const LIFT = .3, SINK = 1.2, CLIMB = 4
+/** How fast it is raised to that height, metres a second. */
+export const RAISE = 1
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
