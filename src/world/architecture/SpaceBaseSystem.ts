@@ -7,8 +7,13 @@
  *  3. Gently swirling procedural interior biosphere atmosphere mist (1 transparent draw, WATER_RENDER_ORDER)
  *  4. GPU-instanced fluttering glowing butterflies (1 transparent instanced draw, WATER_RENDER_ORDER)
  *
- * Zero mid-play GPU shader builds (#408): all 4 shared materials are built once in the constructor
- * and yielded through `precompileMeshes()` / `precompileQualityMeshes()`.
+ * Zero mid-play GPU shader builds (#408): all 4 shared materials are built once in the constructor,
+ * and each is drawn once in the covered entry preparation whatever the world holds. A world shows
+ * its own bases for that where it has them. For any of the four it does not show (a world with no
+ * bases, or none with a garden) a hidden stand-in of a few triangles is drawn instead
+ * (`warmStandIns`), because a player can place a deck, a dome or a garden in build mode on any
+ * world (#542). The build-in sweep and the night lights are branches of the solid and glass
+ * materials, so they are warm with them.
  */
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
@@ -153,6 +158,8 @@ export class SpaceBaseSystem implements System {
   private readonly entries: BaseEntry[] = []
   private playerBases: readonly SpaceBasePlacement[] = []
   private preview: THREE.Group | null = null
+  /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
+  private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -504,13 +511,15 @@ export class SpaceBaseSystem implements System {
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
+    // Set before the early return: a world with no bases of its own must not keep the last
+    // world's glass tint for the pieces a player then builds on it.
+    const look = this.sampler.data.settings.look
+    this.glassTint.value.set(paletteForLook(look).glass)
     if (placements.length === 0 && this.playerBases.length === 0) {
       this.group.visible = false
       return
     }
     this.group.visible = true
-    const look = this.sampler.data.settings.look
-    this.glassTint.value.set(paletteForLook(look).glass)
 
     for (let i = 0; i < placements.length; i++) this.buildEntry(placements[i], i, placements[i] === arrival, false)
     this.playerBases.forEach((p, i) => this.buildEntry(p, i, false, true))
@@ -950,18 +959,62 @@ export class SpaceBaseSystem implements System {
     }
   }
 
-  /** Covered entry warm-up (#408): yield one representative mesh per unique material. */
+  /**
+   * Covered entry warm-up (#408): one mesh per shared material, always all four. The world's own
+   * base is used where it draws that material; a hidden stand-in otherwise, so the first piece a
+   * player places on a world without bases builds no pipeline in view (#542).
+   */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.entries.length === 0) return
     const first = this.entries[0]
-    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]
+    const solid = first ? (first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]) : null
     const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[3])
     const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[3]) : null
-    if (glass) yield glass
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
-    if (mist) yield mist
     const butterflies = this.entries.find(e => e.butterflyMesh)?.butterflyMesh
-    if (butterflies) yield butterflies
+    yield solid ?? this.warmStandIns().solid
+    yield glass ?? this.warmStandIns().glass
+    yield mist ?? this.warmStandIns().mist
+    yield butterflies ?? this.warmStandIns().butterflies
+  }
+
+  /**
+   * A hidden few-triangle mesh for each shared material, built from the same buffers a real base
+   * uses so it compiles the same pipelines. It is never visible in play: only the covered
+   * preparation draw shows it. One small open dome is meshed at the lightest level of detail.
+   */
+  private warmStandIns(): NonNullable<SpaceBaseSystem['warm']> {
+    if (this.warm) return this.warm
+    const plan: SpaceBasePlan = {
+      archetype: 'geodesic-overpass', title: 'Warm-up', subtitle: '', seed: 1,
+      palette: paletteForLook(this.sampler.data.settings.look),
+      primitives: [{ kind: 'dome', x: 0, y: 0, z: 0, radius: 2, subdivisions: 1 }],
+      footprintRadius: 2, scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
+    }
+    const built = buildSpaceBaseGeometry(plan, 3, false)
+    const anchor = [{ x: 0, y: 0, z: 0, radius: 2, seed: 1, butterflies: 1, mistColor: plan.palette.mist }]
+    const group = new THREE.Group()
+    group.name = 'space-base-warm-up'
+    group.visible = false
+    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, renderOrder: number, receiveShadow: boolean): THREE.Mesh => {
+      const m = new THREE.Mesh(geometry, material)
+      m.castShadow = false
+      m.receiveShadow = receiveShadow
+      m.renderOrder = renderOrder
+      m.frustumCulled = false
+      if (renderOrder > 0) registerAcrossWater(m, 'above')
+      group.add(m)
+      return m
+    }
+    // The same shadow flags and draw order as buildEntry gives the real meshes.
+    this.warm = {
+      group,
+      solid: mesh(buildMergedSolidBuffer(built), this.solidMaterial, 0, true),
+      glass: mesh(buildGlassBuffer(built) ?? new THREE.BufferGeometry(), this.glassMaterial, 3, false),
+      mist: mesh(buildBiosphereMistGeometry(anchor) ?? new THREE.BufferGeometry(), this.mistMaterial, 1, false),
+      butterflies: mesh(buildBiosphereButterflyGeometry(anchor) ?? new THREE.BufferGeometry(), this.butterflyMaterial, 2, false),
+    }
+    this.scene.add(group)
+    return this.warm
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -980,6 +1033,14 @@ export class SpaceBaseSystem implements System {
   dispose(): void {
     this.setPreview(null)
     this.clear()
+    if (this.warm) {
+      this.scene.remove(this.warm.group)
+      for (const m of [this.warm.solid, this.warm.glass, this.warm.mist, this.warm.butterflies]) {
+        unregisterAcrossWater(m)
+        m.geometry.dispose()
+      }
+      this.warm = null
+    }
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()
     this.mistMaterial.dispose()
