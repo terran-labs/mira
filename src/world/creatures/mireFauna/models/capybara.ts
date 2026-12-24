@@ -18,7 +18,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const coat = { rings:16,steps:2,coat:.014,grain:2.7 }
   const barrel = new Sculpt(ctx,body,'Straw coat')
   barrel.loft([
-    [-.529,.001,0,.052],[-.478,.009,0,.172,.174],[-.359,.02,0,.222,.216],
+    [-.529,.001,0,.074],[-.512,.004,0,.125,.129],[-.475,.009,0,.171,.173],
+    [-.417,.014,0,.204,.201],[-.337,.017,0,.227,.223],
     [-.206,.007,0,.241,.245],[-.037,0,0,.24,.248],[.117,.002,0,.233,.231],
     [.244,.018,0,.217,.207],[.353,.05,0,.187,.173],[.421,.08,0,.132,.127],[.46,.089,0,.039],
   ],fur,coat)
@@ -29,7 +30,9 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
     [.137,.008,0,.196,.184],[.211,.004,0,.175,.168],[.272,-.008,0,.146,.149],
     [.336,-.011,0,.124,.126],[.364,-.012,0,.084,.093],
   ],(p,top,side,t) => mix(fur(p,top,side,t),cocoa,smooth(p.x,.231,.35)*.84),{...coat,coat:.009})
-  face.oval([.345,.058,0],[.032,.049,.101],cocoa,0,12)
+  // Spend the distant ring on the rump. Subdivide the nose only up close.
+  face.loft([[.313,.058,0,.009,.03],[.345,.058,0,.049,.101],
+    [.377,.058,0,.012,.039]],cocoa,{rings:12,steps:4})
   const gaze = new Sculpt(ctx,eyes,'Calm eyes',true)
   // Short profiles keep the brow and dark eye at distance. Extra subdivisions
   // round the same profiles up close without adding distant rings.
