@@ -194,8 +194,8 @@ export function sidesteps(home: CreatureSeat, p: Passing): [number, number][] {
   return spots
 }
 
-/** When a vehicle will be gone, and when it will at least have passed, in room time. */
-export interface Heed { gone: number; passed: number }
+/** When a vehicle will be gone, and when it will at least have passed, in room time; and whether the member would only be bounding near it, not in its way. */
+export interface Heed { gone: number; passed: number; bounding?: boolean }
 
 const at: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0 }
 
@@ -230,6 +230,6 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
     if (aside && doing && (doing.leg === aside.halt?.leg || doing.leg === aside.out) && reach >= clear) continue
     const gx = at.x - p.x - p.vx * ahead, gz = at.z - p.z - p.vz * ahead, gap = gx * gx + gz * gz
     if (off <= notice && gap < clear * clear && gx * p.vx + gz * p.vz > 0) return heed
-    if (ahead <= FORESIGHT && gap < (NEAR + EDGE) ** 2 && doing?.leg.gait.bound && !doing.leg.still) return heed
+    if (ahead <= FORESIGHT && gap < (NEAR + EDGE) ** 2 && doing?.leg.gait.bound && !doing.leg.still) return { ...heed, bounding: true }
   }
 }

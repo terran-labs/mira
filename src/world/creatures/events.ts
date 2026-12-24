@@ -157,8 +157,8 @@ export function planMakeWay(plan: CreaturePlan, planKey: number, group: number, 
     // Spots a pace apart have the same way back, so a few that fall short speak for the rest.
     if (asideUntil(best) >= heed.gone - .1 || ++tried === 3) break
   }
-  // It would set off back before the vehicle had passed.
-  const early = (trip?: CreatureVisit) => !trip || asideUntil(trip) < Math.min(heed.passed, start + 8)
+  // It would set off back into the vehicle's way before that had passed. Any stand at all is better than a bound.
+  const early = (trip?: CreatureVisit) => !trip || (!heed.bounding && asideUntil(trip) < Math.min(heed.passed, start + 8))
   // Nowhere to go: it stands where it is rather than bound off with the vehicle there.
   if (early(best)) best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: heed.gone })
   if (!best || early(best)) return
