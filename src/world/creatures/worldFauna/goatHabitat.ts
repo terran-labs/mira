@@ -96,6 +96,11 @@ export function goatLedgesOf(data: TerrainData): readonly GoatLedge[] {
   return (data as TerrainData & { graniteShelves?: readonly GoatLedge[] }).graniteShelves ?? []
 }
 
+/** The narrow ledges on the steep rock above the shelves (#928): too high for any vehicle, and just wide enough for a band. */
+export function highLedgesOf(data: TerrainData): readonly GoatLedge[] {
+  return (data as TerrainData & { goatLedges?: readonly GoatLedge[] }).goatLedges ?? []
+}
+
 export interface GoatTuning {
   /** Bands wanted, share of longer moves made at a bound, and a scale on how long they stand. */
   bands: number
@@ -180,11 +185,13 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   }
 
   const spots: Spot[] = []
-  const ledges = goatLedgesOf(data)
+  const shelves = goatLedgesOf(data), high = highLedgesOf(data), ledges = [...shelves, ...high]
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const add = (x: number, z: number, score: number, ledge?: GoatLedge) => { spots.push({ x, z, score, order: spots.length, ledge }) }
-  // Any shelf comes before any slope.
-  for (let k = 0; k < ledges.length; k++) add(ledges[k].x, ledges[k].z, 10 + luck(k, 1), ledges[k])
+  // Any shelf comes before any slope, and a drivable one before a ledge high on the rock. Of those, first the
+  // ones that somebody on a road can look up and see goats on.
+  for (let k = 0; k < shelves.length; k++) add(shelves[k].x, shelves[k].z, 10 + luck(k, 1), shelves[k])
+  for (let k = 0; k < high.length; k++) add(high[k].x, high[k].z, 5 + luck(k, 5) + 2 * clamp01(1 - (roadAt(high[k].x, high[k].z) - 40) / 160), high[k])
   const across = Math.max(1, Math.round(size / 32)), step = size / across
   for (let j = 0; j < across; j++) for (let i = 0; i < across; i++) {
     const k = j * across + i
