@@ -184,6 +184,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -364,6 +367,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
+  'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
