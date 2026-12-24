@@ -9,7 +9,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { normalize2, withinPolyline } from './raster'
 import { applyRouteSurfaces, monumentRoadGround, planMonumentApproach } from './architectureLayout'
-import { monumentRoadPlanner, type MonumentRoadPlanner } from './monumentRoad'
+import { MONUMENT_ROAD_PROBE, monumentRoadPlanner, type MonumentRoadNote, type MonumentRoadPlanner } from './monumentRoad'
 import { roadArrivalsOn } from './roadArrivals'
 import type { Road } from './roads'
 import { PLANET_ROAD_SURFACES } from './routeSurface'
@@ -278,7 +278,9 @@ export const monumentPass: TerrainPass = {
     let road = null as Road | null
     /** Set when no candidate on the world has a road: the monument then stands without one. */
     let roadless = false
-    const note = { road: -1, passed: 0, why: {} as Record<string, number>, mouth: 0 }
+    /** A tool's probe, null in every build (monumentRoad.ts): the one site tried before the rest. */
+    let only = routed ? MONUMENT_ROAD_PROBE.first : null
+    const note: MonumentRoadNote = { road: -1, passed: 0, why: {}, mouth: 0, tier: -1, rank: 0, tries: [] }
     type Tier = (typeof tiers)[number]
     const pickFrom = (list: readonly [number, number][], tier: Tier): MonumentPlacement | null => {
       const passing: ScoredCandidate[] = []
@@ -337,17 +339,23 @@ export const monumentPass: TerrainPass = {
       if (needsApproach && !roadless) {
         // Honour the usual seeded ordering within the preferred band. If the
         // first site is offshore, try the next dry, reachable clearing.
-        const ranked = passing.sort((a, b) =>
+        // (byScore is a tool's probe, off in every build: monumentRoad.ts.)
+        const byScore = routed && MONUMENT_ROAD_PROBE.byScore
+        const first = only
+        const ranked = (first ? passing.filter(c => (c.x - first.x) * (c.x - first.x) + (c.z - first.z) * (c.z - first.z) < 1) : passing).sort((a, b) =>
           Number(b.baseScore >= maxBase - 0.75) - Number(a.baseScore >= maxBase - 0.75) ||
+          (byScore && a.baseScore < maxBase - 0.75 ? b.baseScore - a.baseScore : 0) ||
           b.tieBreak - a.tieBreak)
         picked = null
-        for (const site of ranked) {
+        for (let rank = 1; rank <= ranked.length; rank++) {
+          const site = ranked[rank - 1]
           if (routed) {
             planner ??= monumentRoadPlanner(data, s, monumentRoadGround(data))
             road = planner.to({ ...site, radius })
-            if (road) { note.mouth = planner.mouth; picked = site; break }
+            if (road) { note.mouth = planner.mouth; note.tier = tiers.indexOf(tier); note.rank = rank; picked = site; break }
             note.passed++
             note.why[planner.why] = (note.why[planner.why] ?? 0) + 1
+            note.tries.push({ x: site.x, z: site.z, tier: tiers.indexOf(tier), rank, why: planner.why })
             continue
           }
           approach = planMonumentApproach(data, s, { ...site, radius })
@@ -402,6 +410,10 @@ export const monumentPass: TerrainPass = {
     return best
     }
     let best = place()
+    if (!best && only) {
+      only = null
+      best = place()
+    }
     // No candidate has a road within the limits: the monument still stands, where it would on a
     // kind with no approach, and nothing is cut to reach it.
     if (!best && routed) {

@@ -43,7 +43,24 @@ export interface MonumentRoadNote {
   why: Record<string, number>
   /** Points of the laid road, from its start, that run inside the reach of the road it leaves. */
   mouth: number
+  /**
+   * Where the site taken stood in the placer's own order: which tier of its rules gave it (0 is
+   * the strictest) and its place in that tier's ranked list (1 is the placer's first choice).
+   */
+  tier: number
+  rank: number
+  /** Every site tried and passed over, in order, with its tier, its rank there and why it has no road. */
+  tries: { x: number; z: number; tier: number; rank: number; why: string }[]
 }
+
+/**
+ * For tools/monument-road-sites.ts only, to print what other rules would give. No build writes
+ * this. `length`: the length limit as a multiple of the rule's. `byScore`: sites outside the
+ * placer's preferred band are tried best score first; the placer's own order there is the seeded
+ * tie break, which is no order of merit. `first`: a site (the classic placer's) tried before every
+ * other, through every tier, and the usual order only when it has no road.
+ */
+export const MONUMENT_ROAD_PROBE = { length: 1, byScore: false, first: null as { x: number; z: number } | null }
 
 declare module './generate' {
   interface TerrainData {
@@ -56,6 +73,16 @@ declare module './generate' {
 const POINTS_LEAST = 8
 /** The furthest a monument road may run inside the reach of the road it leaves, in 4 m points. */
 const MOUTH_MOST = 20
+/** Where the wheels of the widest builds run either side of the centre line, metres. */
+const WHEEL_LINE = 6
+/**
+ * The steepest a wheel line may be planned, rise over run: 12 degrees. On the inside of a bend
+ * the centre line's rise is made over a shorter run (a 20% grade round a 30 m bend is 25% on the
+ * inside wheel line, which is the 14 degrees a wheeled vehicle stands on), so the planner reads
+ * the wheel lines as well and keeps two degrees under that limit for what grading on 4 m cells
+ * adds. A straight road at the 20% cap (11.3 degrees) passes.
+ */
+const WHEEL_GRADE = 0.2126
 /** Road points are bucketed on a grid of this pitch, metres, to find the nearest one. */
 const BUCKET = 32
 
@@ -295,7 +322,7 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
     if (sq(last.x - tail.x) + sq(last.z - tail.z) > 1) points.push({ x: tail.x, y: 0, z: tail.z })
     else { last.x = tail.x; last.z = tail.z }
     if (points.length < POINTS_LEAST) return refuse('too short to hold a junction')
-    if ((points.length - 1) * 4 > 0.3 * data.size + site.radius) return refuse('longer than a monument road may be')
+    if ((points.length - 1) * 4 > MONUMENT_ROAD_PROBE.length * (0.3 * data.size + site.radius)) return refuse('longer than a monument road may be')
     // Round the corners off, then take the ground's height. Both ends stay where they are.
     smoothPlan(points, s, false, passes)
     for (let t = 2; t < points.length - 2; t++) {
@@ -334,6 +361,21 @@ export function monumentRoadPlanner(data: TerrainData, s: HeightSampler, open: (
       if (run < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-4) * run) return refuse('over the grade cap once smoothed')
       // Half way between the points as well: a rib 3 m wide stands between two of them.
       if (Math.abs((p.y + q.y) / 2 - s.heightAt((p.x + q.x) / 2, (p.z + q.z) / 2)) > MAX_EARTHWORK) return refuse('needs a cut or fill over 9 m')
+    }
+    // The wheel lines, across every pair of neighbouring segments: the steeper of the two grades
+    // over the run between the segments' middles, carried 6 m to either side by each segment's own
+    // normal. Straight, that run is the centre line's; on the inside of a bend it is shorter.
+    for (let t = 1; t < points.length - 1; t++) {
+      const a = points[t - 1], b = points[t], c = points[t + 1]
+      const l1 = Math.sqrt(sq(b.x - a.x) + sq(b.z - a.z)), l2 = Math.sqrt(sq(c.x - b.x) + sq(c.z - b.z))
+      const t1x = (b.x - a.x) / l1, t1z = (b.z - a.z) / l1, t2x = (c.x - b.x) / l2, t2z = (c.z - b.z) / l2
+      const steep = Math.max(Math.abs(b.y - a.y) / l1, Math.abs(c.y - b.y) / l2)
+      const mx = (c.x - a.x) / 2, mz = (c.z - a.z) / 2
+      const span = Math.sqrt(mx * mx + mz * mz)
+      for (const side of [-WHEEL_LINE, WHEEL_LINE]) {
+        const run = Math.sqrt(sq(mx - side * (t2z - t1z)) + sq(mz + side * (t2x - t1x)))
+        if (steep * span > WHEEL_GRADE * run) return refuse('too steep on a wheel line through a bend')
+      }
     }
     planner.mouth = mouth
     return { kind: 'plain', closed: false, width: ROAD_WIDTH, points, fords: [] }

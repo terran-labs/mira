@@ -13,8 +13,9 @@
  *  - on that road's centre line the monument pass neither cut nor filled past the outer roads'
  *    earthwork limit (the ground just before the pass against the ground just after);
  *  - the junction is the one #1060 asks for: no cell of another road's flat is moved, and no 4 m
- *    of the new road is steeper than a Buggy stands on, read on its centre line and, through the
- *    junction, 6 m either side.
+ *    of the new road, on its centre line or 6 m either side, is steeper than a wheeled vehicle
+ *    takes. That rule is written once, in tests/world/roadJunction.ts; the classic approach is
+ *    held to it in monument-approach-join-1060.test.ts and the routed road here.
  *
  * A world where no candidate site has a road within the limits keeps its monument without a
  * road (never the classic slot). That is not a fault a player meets, so it is not held here:
@@ -27,10 +28,10 @@
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { defaultPasses, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { ROAD_STEP_MOST_DEG } from '../../src/world/terrain/architectureLayout'
 import { MAX_EARTHWORK } from '../../src/world/terrain/roadArrivals'
-import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
-import { CLIMB_DEG } from '../../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { readJunction } from './roadJunction'
 
 const SEEDS = [349433, 894493, 4, 7, 42, 1337, 2024, 31415, 65537, 123456, 271828, 777777]
 /**
@@ -92,22 +93,9 @@ describe('no road runs along the floor of a slot to a dead end (#1009)', () => {
       expect(cut, `${where}: deepest cut the monument pass made on its road's centre line, at x ${Math.round(cutAt.x)} z ${Math.round(cutAt.z)}`).toBeLessThanOrEqual(MAX_EARTHWORK + READING)
       expect(fill, `${where}: deepest fill the monument pass made on its road's centre line`).toBeLessThanOrEqual(MAX_EARTHWORK + READING)
 
-      let flats = 0
-      for (let k = 0; k < after.length; k++) if (beside![k] <= ROAD_FLAT_HALF && Math.abs(after[k] - before![k]) > 0.01) flats++
-      expect(flats, `${where}: cells of other roads' flats the monument pass moved`).toBe(0)
-
-      let step = 0, stepAt = line[0]
-      for (let t = 0; t + 4 < line.length; t++) {
-        const p = line[t], q = line[t + 4]
-        // Either side as well through the junction (the first 60 m, where two flats meet at
-        // different heights unless the grading eases them); beyond it the flat is level across.
-        for (const side of t < 60 ? [-6, 0, 6] : [0]) {
-          const px = p.x - p.dz * side, pz = p.z + p.dx * side, qx = q.x - q.dz * side, qz = q.z + q.dx * side
-          const deg = Math.atan2(Math.abs(read(data, after, qx, qz) - read(data, after, px, pz)), Math.max(Math.hypot(qx - px, qz - pz), 1e-6)) * 180 / Math.PI
-          if (deg > step) { step = deg; stepAt = p }
-        }
-      }
-      expect(step, `${where}: steepest 4 m of the monument's road, near x ${Math.round(stepAt.x)} z ${Math.round(stepAt.z)}`).toBeLessThanOrEqual(CLIMB_DEG)
+      const junction = readJunction(data, road, before!, beside!)
+      expect(junction.flatsMoved, `${where}: cells of other roads' flats the monument pass moved`).toBe(0)
+      expect(junction.step, `${where}: steepest 4 m of the monument's road, ${junction.where}`).toBeLessThanOrEqual(ROAD_STEP_MOST_DEG)
     })
   }
 })
