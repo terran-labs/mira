@@ -452,6 +452,30 @@ runpy.run_path({script!r}, run_name='__main__')
         preview.terminate()
         self.assertEqual(other.wait(timeout=LIMIT), 0)
 
+    def test_a_rollback_by_hand_works_as_the_release_guide_says_and_waits_for_nothing(self):
+        # Its smoke test opens a browser, so heavy.sh refused it as a capture (#1050). Production is broken then: the
+        # lines in ops/RELEASE.md must run as they stand, and behind heavy.sh as well, past a full slot and a hold.
+        guide = (SCRIPT.parent.parent / 'ops/RELEASE.md').read_text()
+        lines = [line.split('#')[0].strip().replace('<n>', '3') for line in guide.splitlines() if line.startswith('    tools/rollback.sh')]
+        self.assertGreaterEqual(len(lines), 2, 'ops/RELEASE.md says how to roll back')
+        tools = self.root / 'tools'; tools.mkdir()
+        (tools / 'net-smoke.mjs').write_text("import { chromium } from 'playwright-core'\n")
+        for name in ('rollback.sh', 'domain.sh', 'other.sh'):
+            (tools / name).write_text(f'#!/bin/sh\necho "{name} ran with $*"\nexit 0\nnode tools/net-smoke.mjs https://example.com\n'); (tools / name).chmod(0o755)
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1'}
+        preview = self.heavy('sleep', LONG, env={**env, 'MIRA_HEAVY_NEEDS_MAC': 'owner-preview'})
+        self.until_taken('slot-1')
+        holder = self.start(['sleep', LONG])
+        subprocess.run(['sh', str(SCRIPT), 'hold', 'gate', str(holder.pid)], env=env, check=True, timeout=LIMIT)
+        run = lambda command: subprocess.run(['sh', '-c', command], cwd=self.root, env=env, capture_output=True, text=True, timeout=LIMIT)
+        for line in lines:
+            for command in (line, f'sh {SCRIPT} {line}', f'sh {SCRIPT} env A=1 sh {line}'):
+                out = run(command)
+                self.assertEqual((out.returncode, out.stdout), (0, f'rollback.sh ran with {line.partition(" ")[2]}\n'), f'{command}: {out.stderr}')
+        holder.terminate(); preview.terminate(); holder.wait(timeout=LIMIT); preview.wait(timeout=LIMIT)
+        self.assertEqual(run(f'sh {SCRIPT} tools/domain.sh check').returncode, 0, 'a check of the live address runs here too')
+        self.assertEqual(run(f'sh {SCRIPT} tools/other.sh').returncode, 2, 'any other script that opens a browser is refused')
+
     def test_one_heavy_and_one_fast_slot_by_default(self):
         env = {k: v for k, v in self.env.items() if k != 'MIRA_HEAVY_SLOTS'}
         out = subprocess.run(['sh', str(SCRIPT), 'status'], env=env, capture_output=True, text=True, timeout=LIMIT)

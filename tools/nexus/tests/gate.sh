@@ -34,6 +34,9 @@ wait
 mkdir -p "$H/kept"; mv "$H/mira-queue/done" "$H/kept/done"; mkdir "$H/mira-queue/done"; echo 9999 > "$H/load"; N=$(date +%s)
 J rel-named suite 0 release/beta-2 1; J rel-unnamed suite 1 release/beta-2 1; J own-suite suite 2 b 1; J run-d run 2 b 1
 for j in rel-named own-suite run-d; do python3 -I "$NEW" release $j >> "$H/named.txt" 2>&1; echo "$j $?" >> "$H/named.rc"; done
+# One that has started or ended is not a mistake: the command says so and ends 0. One that never was is.
+mkdir -p "$H/mira-queue/running"; for s in running done; do echo "{\"id\":\"rel-$s\",\"type\":\"suite\",\"branch\":\"release/beta-2\"}" > "$H/mira-queue/$s/rel-$s.json"; done
+for j in rel-running rel-done rel-never; do python3 -I "$NEW" release $j > "$H/late-$j.txt" 2>&1; echo "$j $?" >> "$H/late.rc"; done; rm "$H/mira-queue/running/rel-running.json" "$H/mira-queue/done/rel-done.json"
 NEXUS_RELEASE_WAITS_S=3 Q work --hours 0.006 --memory 40 > "$H/work2.log"
 mv "$H/mira-queue/done" "$H/kept/done2"; mv "$H/kept/done" "$H/mira-queue/done"
 echo "== past the gate"; grep started "$H/work2.log" | cut -c1-150; cat "$H/named.txt"
@@ -75,6 +78,7 @@ checks = {
     'a release suite that was named starts past the gate after its wait, and is told why': [p.stem for p in (h / 'kept/done2').glob('*.json')] == ['rel-named'] and 'rel-named rel-named started past the gate' in (h / 'work2.log').read_text() and 'past: the one-minute load' in (q / 'results/rel-named.txt').read_text(),
     'not before': (lambda j: j['started'] - j['added'] > 3)(json.loads((h / 'kept/done2/rel-named.json').read_text())),
     'nothing else passes it, and no other job can be named': (h / 'named.rc').read_text().split() == ['rel-named', '0', 'own-suite', '1', 'run-d', '1'] and all((q / f'waiting/{j}.json').exists() for j in ('rel-unnamed', 'own-suite', 'run-d')),
+    'naming one that has started or ended says so plainly and is no error, and one that never was is': (h / 'late.rc').read_text().split() == ['rel-running', '0', 'rel-done', '0', 'rel-never', '1'] and 'is running already' in (h / 'late-rel-running.txt').read_text() and 'has ended already' in (h / 'late-rel-done.txt').read_text() and not any('Traceback' in p.read_text() for p in h.glob('late-*.txt')),
     'the gate file is gone at the end': not (q / 'gate').exists(),
 }
 for name, ok in checks.items():

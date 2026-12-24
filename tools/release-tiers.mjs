@@ -122,6 +122,7 @@ export function readNexusCaveReport(result, { commit, tree = '' }) {
 export function nexusSuiteHowTo(commit, path) {
   return [
     `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add suite ${commit}`,
+    '              python3 ~/mira-runner/nexus-queue.py release <the id it prints>   (starts it within 15 minutes, however busy Nexus is)',
     '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
     `  then pull:  ~/mira-queue/suites/suite-${commit}.json from Nexus (node_transfer) to`,
     `              ${path}`,

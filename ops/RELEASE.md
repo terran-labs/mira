@@ -55,6 +55,20 @@ the gap, the dry run and the load gate, so queue the suite before you start it. 
 down and the coordinator has said so. The build, the deploy, the public address checks and the
 rollback stay on the Mac.
 
+- `release <id>` on a suite that has started or ended already is not a mistake. It says so and ends 0;
+  on a quiet Nexus a suite starts within seconds of `add`. Go on with `wait <id>`.
+- When a beta is refused because there is no pass, the lines it prints are these same steps for that
+  exact commit, `release <id>` included. Without that one the suite waits for as long as Nexus is
+  busy, and `wait` ends after 15 minutes with exit 3 and the reason.
+
+**Rolling production back by hand.** From the main checkout, whose neighbour is `../Syn3h-stable`:
+
+    tools/rollback.sh                # to the release before the newest one
+    tools/rollback.sh release-<n>    # to that release
+
+Run it directly. It waits for no slot, no load gate and no hold, and behind `tools/heavy.sh` it is not
+refused and does not wait either (`tools/heavy.test.py` runs these two lines).
+
 A long production-tier job sets its own heavy time limit, and its report counts result lines.
 `tools/release-tiers.mjs` runs these tiers directly, refuses short heavy timeouts on
 production, and fails on any short result-line count. `tools/release.sh --beta` runs the

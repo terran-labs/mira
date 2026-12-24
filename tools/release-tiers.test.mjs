@@ -423,7 +423,7 @@ test('a beta with no Nexus result fails closed and prints the lines to get one',
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
-  assert.match(nexusSuiteHowTo('f'.repeat(40), '/x/suite.json'), /add suite f{40}/)
+  assert.match(nexusSuiteHowTo('f'.repeat(40), '/x/suite.json'), /add suite f{40}\n.* release <the id it prints>.*\n.* wait <the id it prints>/)
 })
 
 test('the cave drive report is counted from its table and never decides the tier', () => {

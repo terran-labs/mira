@@ -966,6 +966,12 @@ elif what in ('first', 'next') and rest:
     put(WAITING / f'{rest[0]}.json', {**job, what: True})
     print(f'{rest[0]} goes {what}')
 elif what == 'release' and rest:
+    state = next((d for d in (WAITING, RUNNING, DONE) if (d / f'{rest[0]}.json').exists()), None)
+    if state is None:
+        sys.exit(f'no job {rest[0]}')
+    if state != WAITING:  # on a quiet box it starts within seconds of `add`
+        print(f"{rest[0]} {'is running already' if state == RUNNING else 'has ended already'}, so there is nothing to speed up. Go on with: wait {rest[0]}")
+        sys.exit(0)
     job = json.loads((WAITING / f'{rest[0]}.json').read_text())
     if not release_suite(job):
         sys.exit(f"{rest[0]} is not the suite of a release branch ({job.get('type')}, {job.get('branch') or 'no branch'}), so it waits at the gate like every other job")

@@ -522,6 +522,18 @@ def _npm_script(name, more, rest):
     return None
 
 
+# Checks of the live addresses, which this machine makes, though a browser of theirs opens for a moment.
+LIVE_CHECKS = ('rollback.sh', 'domain.sh')
+
+
+def is_rollback(argv):
+    """Putting an earlier release back by hand (tools/rollback.sh), whatever stands before it."""
+    args = unwrap(argv)
+    while args and os.path.basename(args[0]) in SHELLS and len(args) > 1 and not args[1].startswith('-'):
+        args = args[1:]
+    return bool(args) and os.path.basename(args[0]) == 'rollback.sh'
+
+
 def nexus_job(argv, seen=None, depth=0):
     """What in this command must run on Nexus: (kind, the command that is one), or None. The kinds are 'suite' (a
     Vitest run that names no tests), 'build', 'cave' (the cave driving sweep) and 'capture' (it opens a browser). It
@@ -549,7 +561,7 @@ def nexus_job(argv, seen=None, depth=0):
     def script(path, given=()):
         try:
             file = Path(path).resolve(strict=True)
-            if file in seen or file.stat().st_size > 400_000:
+            if file in seen or file.stat().st_size > 400_000 or file.name in LIVE_CHECKS:
                 return None
             seen.add(file)
             text = file.read_text()
@@ -881,6 +893,8 @@ if len(sys.argv) == 4 and sys.argv[1] == 'hold' and sys.argv[2] in ('gate', 'run
     take_hold(sys.argv[2], int(sys.argv[3]))
     sys.exit(0)
 
+if is_rollback(sys.argv[1:]):  # production is broken: no refusal, no slot, no hold and no other wait
+    os.execvp(sys.argv[1], sys.argv[1:])
 refuse_what_nexus_runs(sys.argv[1:])
 refuse_another_node(sys.argv[1:])
 if os.environ.get('MIRA_HEAVY_BYPASS'):  # no slot, but what belongs on Nexus is refused all the same
