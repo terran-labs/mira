@@ -1066,7 +1066,7 @@ export function reeds(): THREE.BufferGeometry {
  * A reed bed's tussock (#919): a broad stand of stiff upright leaves, a few broken over, with
  * dark seed heads standing among them. Broad enough that neighbouring cells close into one
  * bed along a waterline. `far` is the cheaper shape for the distance: fewer, wider leaves and
- * two heads. Leaves take the plant's tint.
+ * fewer heads. Leaves take the plant's tint.
  */
 export function reedBed(far = false): THREE.BufferGeometry {
   const b = new Builder(0.2)
@@ -1075,7 +1075,7 @@ export function reedBed(far = false): THREE.BufferGeometry {
   const deadRoot = C(0x4a4026), dead = C(0x8c7a52)
   const leaves = far ? 15 : 36, wide = far ? 2.4 : 1.25
   for (let i = 0; i < leaves; i++) {
-    const a = i * 2.4 + 0.2, ring = 0.06 + 0.46 * r01(i, 13)
+    const a = i * 2.4 + 0.2, ring = 0.06 + 0.58 * r01(i, 13)
     const ox = Math.cos(a + 1.3 * r01(i, 71)) * ring, oz = Math.sin(a + 1.3 * r01(i, 71)) * ring
     const dx = Math.cos(a), dz = Math.sin(a)
     const h = 0.62 + 0.38 * r01(i, 37)
@@ -1905,11 +1905,12 @@ export const MIRE_REED_BAND = { wade: 0.3, full: 0.35, top: 0.9 } as const
  */
 export const MIRE_REED_SLOTS = 88
 function mireReedBeds(): LayerSpec {
+  const cap = Math.min(1, Math.max(0.3, mireReedHeight.value))
   return {
     n: MIRE_REED_SLOTS, spacing: 1, geometry: reedBed(), far: reedBed(true),
     clumps: false, region: false, patch: false, flow: false, pockets: true,
     shoreMargin: -MIRE_REED_BAND.wade, maxHeight: seaLevel() + MIRE_REED_BAND.top,
-    heightCap: Math.min(1, Math.max(0.3, mireReedHeight.value)),
+    heightCap: cap,
     grow(c, h, out) {
       const rise = c.y - seaLevel()
       if (rise > MIRE_REED_BAND.top) return
@@ -1919,11 +1920,13 @@ function mireReedBeds(): LayerSpec {
       const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
       // A ragged rim: at a stand's edge only some cells hold a tussock.
       if (unit(h, 22) > 0.97 * band * (0.25 + 0.75 * stand)) return
-      // Most of a stand is low; in its heart one tussock in six stands at the full height. The
-      // cover's height cap presses tall plants together, so the rest are kept below it.
+      // Heights are shares of the reed height. Most of a stand is well under it; in its heart one
+      // tussock in six stands nearly at it, and all are shorter up the bank.
       const core = smooth(0.64, 0.76, c.pocket)
       const tall = core > 0.25 && unit(h, 19) < 0.17
-      out.scale = (tall ? 1 : 0.42 + 0.2 * unit(h, 2) + 0.16 * core) * (0.65 + 0.35 * band)
+      const share = (tall ? 0.97 : 0.56 + 0.14 * unit(h, 2) + 0.1 * core) * (0.7 + 0.3 * band)
+      // The cover presses every plant under its cap along a tanh curve, so ask for the inverse.
+      out.scale = cap * Math.atanh(share)
       out.lx = 0.12 * (unit(h, 7) - 0.5); out.lz = 0.12 * (unit(h, 9) - 0.5)
       setTint(out, unit(h, 4) < 0.25 ? 0xb8a870 : 0xa8b088, 0.2, h)
     },

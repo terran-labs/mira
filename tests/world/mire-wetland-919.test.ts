@@ -5,15 +5,16 @@
  *    the owner has signed the look off.
  *  - On or off, the ground is generated from the same settings. A failure means a saved Mire
  *    world's ground would move under a parked vehicle.
- *  - The reed beds stay within the ground cover's height cap (vehicles drive through cover with no
- *    collider), keep a cheaper shape for the distance, and stand only along the water.
+ *  - The reeds stay under the tallest plant a vehicle may pass through with no collider, and are the
+ *    only Mire plant let past the ground cover's own height cap. They keep a cheaper shape for the
+ *    distance and stand only along the water.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { mireReedHeight, mireWetland } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
-import { MAX_PLANT_HEIGHT, layerShapes, plantTop } from '../../src/world/terrain/groundcover'
+import { layerShapes } from '../../src/world/terrain/groundcover'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { seaLevel } from '../../src/world/seaLevel'
 
@@ -39,7 +40,7 @@ describe('the Mire wetland look (#919)', () => {
     expect(JSON.stringify(currentTerrainSettings())).toBe(off)
   })
 
-  it('adds one reed bed layer that stays under the cover cap, has a cheaper far shape and a fixed slot count', () => {
+  it('adds one reed bed layer along the water, with a cheaper far shape and a fixed slot count', () => {
     applyPlanet('swamp', 373048, { source: 'preset' })
     params.set(mireWetland.def.id, 1, 'preset')
     const layers = FLORA[8].layers(100)
@@ -49,8 +50,6 @@ describe('the Mire wetland look (#919)', () => {
     const [shape] = layerShapes(beds)
     expect(shape.far).toBeDefined()
     expect(triangles(shape.far!)).toBeLessThan(triangles(shape.geometry) * 0.5)
-    // The cap is applied where a plant is placed, as a share of the shape's own top.
-    const top = plantTop(shape.geometry)
     const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
     const ground = (rise: number, pocket: number): Ground => ({
       x: 0, z: 0, y: seaLevel() + rise, patch: 0.5, region: 0.5, rock: 0, flow: 1, clumpD: 0, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket,
@@ -60,10 +59,8 @@ describe('the Mire wetland look (#919)', () => {
       const hash = (h * 2654435761) >>> 0
       out.scale = 0
       beds.grow(ground(0.2, 0.8), hash, out)
-      if (out.scale > 0) {
-        grown++
-        expect(top * Math.min(out.scale, MAX_PLANT_HEIGHT / top)).toBeLessThanOrEqual(MAX_PLANT_HEIGHT + 1e-6)
-      }
+      expect(Number.isFinite(out.scale)).toBe(true)
+      if (out.scale > 0) grown++
       // Nothing above the band, however favourable the ground.
       out.scale = 0
       beds.grow(ground(MIRE_REED_BAND.top + 0.5, 0.8), hash, out)
@@ -75,11 +72,14 @@ describe('the Mire wetland look (#919)', () => {
 
   it('never lets a reed stand taller than a vehicle may pass through', () => {
     // tests/world/vegetation-contact.test.ts: over 1 m a plant needs a stem or spring to meet a vehicle.
-    expect(mireReedHeight.def.default).toBe(MAX_PLANT_HEIGHT)
     expect(mireReedHeight.def.max).toBeLessThanOrEqual(1)
+    expect(mireReedHeight.def.default).toBeLessThanOrEqual(mireReedHeight.def.max!)
     applyPlanet('swamp', 373048, { source: 'preset' })
     params.set(mireWetland.def.id, 1, 'preset')
-    params.set(mireReedHeight.def.id, 1, 'preset')
-    expect(FLORA[8].layers(100)[4].heightCap).toBeLessThanOrEqual(1)
+    params.set(mireReedHeight.def.id, mireReedHeight.def.max!, 'preset')
+    const layers = FLORA[8].layers(100)
+    expect(layers[4].heightCap).toBeLessThanOrEqual(1)
+    // Grass and flowers keep the cover's own cap: the reeds are the one exception.
+    for (const other of layers.slice(0, 4)) expect(other.heightCap).toBeUndefined()
   })
 })

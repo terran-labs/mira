@@ -1091,7 +1091,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const wet = float(1).sub(smoothstep(mix(0.45, MIRE_WETLAND.wetFull, far), mix(0.75, MIRE_WETLAND.wetTop, far), ragged)).toVar()
         // Water lies where the ground's own noises dip, in fewer and smaller pools up the bank.
         const dip = fine.mul(-0.55).sub(terrainMid.mul(0.35)).sub(lumps.mul(0.12)).sub(h.max(0).mul(0.22))
-        const pool = smoothstep(0.04, 0.11, dip).mul(invHermite(h, 1, 1 / 0.5)).mul(float(1).sub(far)).toVar()
+        const pool = smoothstep(0.04, 0.09, dip).mul(invHermite(h, 1, 1 / 0.5)).mul(float(1).sub(far)).toVar()
         // Schlick's mirror share for water on level ground. The world's own reflection is turned
         // down (light.skyReflection), so the colour below paints this share as pale skylit ground.
         const facing = float(cameraPosition.y).sub(p.y).div(camDist.max(0.5)).clamp(0, 1)
@@ -1422,7 +1422,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const lumps = field ? field.z.mul(0.9).add(1).clamp(0.45, 1.6) : float(1)
             out.assign(mix(out, mix(out.mul(vec3(...MIRE_WETLAND.damp)), vec3(...MIRE_WETLAND.crust), drying).mul(lumps), flats.mul(0.85)))
             const wet = (field ? field.x : float(1).sub(smoothstep(MIRE_WETLAND.wetFull, MIRE_WETLAND.wetTop, ragged))).mul(level)
-            out.assign(mix(out, vec3(...MIRE_WETLAND.wet).mul(lumps), wet.mul(0.92)))
+            // Standing water is smooth, and darker than the mud round it where it mirrors no sky.
+            const tone = field ? mix(lumps, float(0.5), field.y) : lumps
+            out.assign(mix(out, vec3(...MIRE_WETLAND.wet).mul(tone), wet.mul(0.92)))
           })
         })
         return out

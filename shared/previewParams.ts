@@ -1466,10 +1466,10 @@ export const fxLuminousEnergy = defineParam<number>({
 
 /**
  * Issue 919. The Mire's wetland look: mud flats along the water with a darker silt bed, drier
- * olive turf above them, sedge that thins over the mud, reed beds massed along the waterline,
- * and haze that lies on the water and flats and thins with height. 0 is the Mire as shipped,
- * so a saved Mire world draws as it did until the owner signs the look off. It changes colour,
- * plants and air only: ground heights are the same either way. A world setting: everyone in a
+ * olive turf above them, shallow water in the mud's hollows, sedge that thins over the mud and
+ * reed beds massed along the waterline. 0 is the Mire as shipped, so a saved Mire world draws
+ * as it did until the owner signs the look off. It changes colour and plants only: ground
+ * heights are the same either way. A world setting: everyone in a
  * room sees the same shore. No effect on any other planet.
  */
 export const mireWetland = defineParam<number>({
@@ -1478,12 +1478,13 @@ export const mireWetland = defineParam<number>({
 })
 
 /**
- * Issue 919. How tall the Mire's reed beds may stand, in metres, with the wetland look on. The
- * default is the ground cover's own cap for every plant (MAX_PLANT_HEIGHT, the owner's rule of
- * grass and small flowers). The most allowed is the tallest plant a vehicle may pass through
- * with no stem or spring to meet it (tests/world/vegetation-contact.test.ts).
+ * Issue 919. How tall the Mire's tallest reeds stand, in metres, with the wetland look on. The
+ * reeds alone may pass the ground cover's 0.6 m cap (MAX_PLANT_HEIGHT), which still holds for
+ * every other plant. 1 m, the default, is also the most allowed: it is the tallest plant a
+ * vehicle may pass through with no stem or spring to meet it
+ * (tests/world/vegetation-contact.test.ts).
  */
 export const mireReedHeight = defineParam<number>({
   id: 'terrain.mireReedHeight', label: 'Mire reed bed height (m)', group: 'Terrain', scope: 'world',
-  default: 0.6, min: 0.3, max: 1, step: 0.05,
+  default: 1, min: 0.3, max: 1, step: 0.05,
 })

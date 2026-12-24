@@ -102,7 +102,9 @@ export const groundCoverShade = defineParam({
 /**
  * No plant on any world stands taller than this, in metres, whatever its shape or scale:
  * the owner's rule is grass and small flowers only, nothing that reads as a tree, palm,
- * shrub or cactus. Enforced where plants are placed, so a new shape cannot break it.
+ * shrub or cactus. Enforced where plants are placed, so a new shape cannot break it. The one
+ * exception is a layer with its own `heightCap`: the Mire's reed beds, up to 1 m, only while
+ * terrain.mireWetland is on (#919).
  */
 export const MAX_PLANT_HEIGHT = 0.6
 
