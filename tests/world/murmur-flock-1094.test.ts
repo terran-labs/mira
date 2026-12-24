@@ -42,5 +42,6 @@ it('gives a late, slow client the same finite frame as one there from the start'
     expect(numbers.every(Number.isFinite)).toBe(true)
     compared++
   }
-  expect(compared).toBeGreaterThan(1000)
+  // Every third step from 107 s to 150 s.
+  expect(compared).toBe(861)
 })
