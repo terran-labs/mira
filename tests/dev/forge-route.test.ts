@@ -5,6 +5,12 @@ import { npcStudyFromQuery, sections, sectionFromQuery } from '../../src/dev/the
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
 
+it('retains the truck build and body study when a showroom link is reopened', () => {
+  const link = 'forge=vehicles&vehicle=game-cyber&design=cfg-3'
+  expect(route(link + '&study1065=2')).toMatchObject({ vehicle: 'game-cyber', design: 'cfg-3', study1065: '2' })
+  expect(route(link + '&study1065=9')).not.toHaveProperty('study1065')
+})
+
 it('keeps the Omega pilot selection inside NPCs and falls back for unknown studies', () => {
   const npc = { section: 'npcs', item: 'omega-pilot' }
   expect(route('forge=npcs&item=omega-pilot')).toEqual(npc)

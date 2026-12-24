@@ -154,13 +154,31 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
         kind: 'cycle', id: 'game.special', label: 'Special (wings, flight mode)', group: 'Input', options: ['Auto', 'On', 'Off'], index: 0,
         onChange(i) { special = i },
       }]
+      const ground = kind === 'buggy' || kind === 'cyber' || kind === 'omega'
+      if (ground || kind === 'jet' || kind === 'hovercraft') {
+        const key = 'study1065'
+        const selected = new URLSearchParams(location.search).get(key)
+        controls.unshift({
+          kind: 'cycle', id: 'game.study', label: 'Design', group: 'Body',
+          options: ['Current', 'A', 'B', 'C'],
+          index: selected && /^[123]$/.test(selected) ? Number(selected) : 0,
+          onChange(i) {
+            // A fresh showroom builds the new templates under cover. Keep the
+            // vehicle, configuration and other options selected since entry.
+            const url = new URL(location.href)
+            if (i) url.searchParams.set(key, String(i))
+            else url.searchParams.delete(key)
+            location.replace(url)
+          },
+        })
+      }
 
       return {
         object,
         groundY: box.min.y,
-        lods: kind === 'buggy' ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
+        lods: ground ? ['Near', 'Mid', 'Far'] : ['Near', 'Far'],
         // The game's own distances at the current quality level (mergeStatic.ts detailDistances).
-        lodDistances: kind === 'buggy' ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
+        lodDistances: ground ? [detailDistances().near, detailDistances().far] : [detailDistances().near],
         setLod(i) { forced = i },
         setColors: (body, accent) => vehicle.setColors(body, accent),
         resetColors: () => vehicle.setColors(colors.body, colors.accent),
@@ -176,7 +194,7 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
           while (accumulator >= FIXED_DT) { step(); accumulator -= FIXED_DT }
           // The stand-in camera sits where the detail choice needs it, in the vehicle's frame.
           if (forced === 0) eye.position.copy(vehicle.object.position)
-          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(kind === 'buggy' && forced === 1 ? 60 : FAR)
+          else if (forced > 0) eye.position.copy(vehicle.object.position).setX(ground && forced === 1 ? detailDistances().near * 2 : FAR)
           else object.worldToLocal(ctx.camera.getWorldPosition(eye.position))
           vehicle.update(dt, accumulator / FIXED_DT)
           beams.update(state)
