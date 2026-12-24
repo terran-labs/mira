@@ -18,7 +18,7 @@ import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
@@ -397,6 +397,10 @@ async function main(): Promise<void> {
       const entered = enteredWorld()
       // Any new heightfield invalidates a flight planned against the previous terrain.
       if (ufoSession && shell.playing) ufoSession.cancel()
+      // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
+      // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
+      // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
+      if (!entered && terrain.regeneratedByReshape?.()) { settleAfterReshape(slot.current, terrain); return }
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
       // A room can move the player to another planet without opening the galaxy.
@@ -1160,6 +1164,11 @@ async function main(): Promise<void> {
     solo: () => roomHumans() === 0,
     room: roomBuild,
     vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
+    worldSize: () => terrain.wrapSize ?? 0,
+    others: () => {
+      const at = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
+      return [...bots.vehicles.map(at), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => at(r.vehicle))]
+    },
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       // On a phone the drive stick flies this camera over the ground and the vehicle stays

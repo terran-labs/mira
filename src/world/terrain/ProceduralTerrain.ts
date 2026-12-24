@@ -1295,10 +1295,15 @@ export class ProceduralTerrain implements Terrain {
     stage('collider')
     this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
+    // A reshape of the same world is told apart from a rebuild, with the ground it replaced
+    // (regeneratedByReshape, groundRiseAt).
+    this.byReshape = token !== 0 && token === this.reshapeToken && !!old && old.seed === this.data.seed && old.size === this.data.size
+    this.before = this.byReshape && old ? new HeightSampler(old) : null
     const listenersStart = longFrames.start()
     try {
       for (const l of this.listeners) l()
     } finally {
+      this.before = null
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
     stage('listeners')
@@ -2442,11 +2447,29 @@ export class ProceduralTerrain implements Terrain {
   baseLook(): number { return this.data.settings.look }
   /** The key (seed, settings and everything the player shaped, laid and painted) of the ground now standing, or being built. */
   private builtKey = ''
+  /** The staged rebuild a reshape started, so its listeners can be told it was one. */
+  private reshapeToken = -1
+  private byReshape = false
+  /** The ground a reshape replaced, while its listeners run. */
+  private before: HeightSampler | null = null
   /**
    * Regenerate to what the player shaped, laid and painted. Does nothing when the ground already
    * has it, so a caller may ask whenever any of it might have changed (a stroke, a room's build arriving).
    */
-  reshape(): void { if (ProceduralTerrain.key(this.seed, currentTerrainSettings()) !== this.builtKey) void this.regenerateStaged() }
+  reshape(): void {
+    if (ProceduralTerrain.key(this.seed, currentTerrainSettings()) === this.builtKey) return
+    // Named before it starts: a rebuild whose heights are ready may reach its listeners at once.
+    this.reshapeToken = this.serial + 1
+    void this.regenerateStaged()
+  }
+  regeneratedByReshape(): boolean { return this.byReshape }
+  groundRiseAt(x: number, z: number): number {
+    if (!this.before) return 0
+    const size = this.data.size
+    const wx = wrapCoord(x, size), wz = wrapCoord(z, size)
+    const rise = this.sampler.heightAt(wx, wz) - this.before.heightAt(wx, wz)
+    return Number.isFinite(rise) ? rise : 0
+  }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */

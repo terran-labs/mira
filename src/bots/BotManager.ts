@@ -3,6 +3,7 @@ import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
 import { longFrames } from '../core/longFrames'
+import { settleAfterReshape } from '../core/worldEntry'
 import type { CoveredWarm, Game, System } from '../core/Game'
 import { qualityBudget } from '../core/quality'
 import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
@@ -268,6 +269,13 @@ export class BotManager implements System {
     this.navigator = createNavigator(terrain)
     this.races = new BotRaces(terrain, this.navigator, this.places)
     this.offWorld = terrain.onRegenerate?.(() => {
+      // A reshape (#542) edits the ground of the same world: the bots stay, each where it is.
+      // Ground that rose through one lifts it clear, as for the player (settleAfterReshape).
+      if (terrain.regeneratedByReshape?.()) {
+        this.sights = null
+        for (const bot of this.bots) settleAfterReshape(bot, terrain)
+        return
+      }
       this.sights = null; this.races.cancel('world-changed')
       // A new world: the bots of the old one go (the world is rebuilt under cover), and the
       // new world's arrive one at a time near the player once they can drive.
