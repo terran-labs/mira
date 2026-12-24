@@ -76,7 +76,7 @@ describe('Yeti skin', () => {
   it('keeps a dark pupil and a catchlight in both eyes when the coat takes over', () => {
     const { y, meshes, dispose } = model()
     const { skeleton, geometry } = meshes.find(m => m.name.endsWith('middle coat'))!
-    const gaze = skeleton.bones.indexOf(y.bones.gaze)
+    const gaze = skeleton.bones.findIndex(bone => bone.id === y.bones.gaze.id)
     const { skinIndex, skinWeight, position, color } = geometry.attributes
     const dark = new Set<number>(), light = new Set<number>()
     for (let i = 0; i < position.count; i++) {
