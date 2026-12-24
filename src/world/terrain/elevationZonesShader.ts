@@ -399,10 +399,13 @@ export function zoneTalus(p: GroundNode, eye: GroundNode, weights: GroundNode, n
 /**
  * How much of a pixel is a fissure's broken bed (#820), 0..1, from the per-cell bed mask the fissure
  * dressing writes into the terrain's rock-mask channel (alpineGeo/fissureDressing.ts). The mask is one
- * value per 4 m cell, so the shared mid and fine fields break its edge: grass patches and the wet line
- * end in ragged tongues, never on the grid. No noise of its own and no texture.
+ * value per 4 m cell, interpolated, and the shared mid and fine fields decide where along its slope the
+ * rock ends: grass patches and the wet line end in ragged tongues, never on the grid. No noise of its own and no texture.
  */
 export function fissureBedAmount(mask: GroundNode, mid: GroundNode, fine: GroundNode): GroundNode {
-  return smoothstep(0.32, 0.62, float(mask).add(float(mid).mul(0.16)).add(float(fine).mul(0.1)))
+  // The mask changes by about a quarter over a metre at most, so this much noise moves the edge two
+  // metres either way (the mid field, 11 m across) and frays it at blade scale (the fine field, 2.6 m).
+  // The second factor keeps ground with no mask at all free of it, whatever the noise.
+  return smoothstep(0.44, 0.56, float(mask).add(float(mid).mul(0.42)).add(float(fine).mul(0.2)))
     .mul(smoothstep(0.02, 0.12, float(mask)))
 }

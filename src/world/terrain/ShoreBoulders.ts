@@ -40,7 +40,11 @@ export function buildShoreStoneGeometry(detail: number, kind: 0 | 1, form: Grani
 
 export const createShoreBoulderMaterial = () => graniteMaterial()
 
-export type GraniteInstance = Omit<ShoreBoulder, 'form'> & { form: GraniteForm; erratic?: boolean }
+/**
+ * `tone` darkens one stone (#820): a multiplier on its colour, 1 when absent. Only a batch that holds
+ * a toned stone carries the per-instance colour, so every other batch draws exactly as before.
+ */
+export type GraniteInstance = Omit<ShoreBoulder, 'form'> & { form: GraniteForm; erratic?: boolean; tone?: number }
 interface Level {
   mesh: THREE.InstancedMesh
   water: THREE.InstancedBufferAttribute
@@ -117,6 +121,7 @@ export class ShoreBoulders {
 
     for (const { list, levels } of this.batches.values()) {
       const count = list.length, { form, kind } = list[0]
+      const toned = list.some(s => s.tone !== undefined && s.tone !== 1)
       for (const detail of kind === 1 ? [1, 0] : [3, 1, 0]) {
         const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
         const water = new THREE.InstancedBufferAttribute(new Float32Array(count), 1)
@@ -124,6 +129,8 @@ export class ShoreBoulders {
         geo.setAttribute('aStoneWaterY', water)
         geo.setAttribute('aStoneGround', ground)
         const mesh = new THREE.InstancedMesh(geo, this.material, count)
+        // Made here, before the covered precompile, so no pipeline is built in view.
+        if (toned) mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(count * 3).fill(1), 3)
         mesh.name = 'granite-' + (kind ? 'cobble' : form) + '-' + detail
         // A sphere computed at build time is stale after wrapping and compaction.
         // The CPU clips each instance to its actual reach below.
@@ -182,6 +189,7 @@ export class ShoreBoulders {
         mesh.setMatrixAt(at, poses[i].setPosition(x, s.y, z))
         ground.setXYZW(at, p.x, p.y, p.z, p.w - p.x * x - p.z * z)
         water.setX(at, s.waterY ?? 0)
+        if (mesh.instanceColor) { const t = s.tone ?? 1; mesh.instanceColor.setXYZ(at, t, t, t) }
       }
       for (const { mesh, water, ground } of levels) {
         mesh.visible = mesh.count > 0
@@ -197,6 +205,11 @@ export class ShoreBoulders {
         mesh.instanceMatrix.needsUpdate = true
         water.needsUpdate = true
         ground.needsUpdate = true
+        if (mesh.instanceColor) {
+          mesh.instanceColor.clearUpdateRanges()
+          mesh.instanceColor.addUpdateRange(0, mesh.count * 3)
+          mesh.instanceColor.needsUpdate = true
+        }
       }
     }
   }
