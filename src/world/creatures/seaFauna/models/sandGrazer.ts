@@ -71,7 +71,6 @@ export function sandGrazerSkin(ctx: Coat, j: SandGrazerJoints) {
   for (const s of sides) {
     eyes.oval([.182,.061,s*.277],[.042,.037,.021],umber,0,11)
     eyes.oval([.187,.063,s*.285],[.034,.031,.017],0x251c27,0,10)
-    eyes.oval([.198,.076,s*.3],[.007,.008,.004],0xfffbeb,0,6)
     pores.oval([.197,-.161,s*.038],[.009,.018,.014],umber,0,7)
   }
   return { body, eyes:eyes.finish(), pores:pores.finish() }

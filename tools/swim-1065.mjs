@@ -66,8 +66,8 @@ async function portraits(name,width,height,planet) {
       const id = ice ? 'Narwhal 0' : 'Sand grazer'
       const subject = S.find(id)
       if (!subject) throw Error('Missing '+id)
-      let at, width = 'default'
-      const start = 259200
+      let at
+      const start = 1_798_145_250
       if (ice) {
         const family = await S.mounted('/src/world/creatures/iceFauna/index.ts','activeIceFauna')
         async function crossing() {
@@ -80,12 +80,6 @@ async function portraits(name,width,height,planet) {
           }
         }
         at = await crossing()
-        if (!at) {
-          width = 45
-          m.params.set('sea.leads.width',width)
-          for (let i=0;i<60;i++) await S.frame()
-          at = await crossing()
-        }
       } else {
         const family = await S.mounted('/src/world/creatures/seaFauna/family.ts','activeSeaFamily')
         const { newSwimPose,podPose } = await import('/src/world/creatures/swim/pose.ts')
@@ -109,7 +103,7 @@ async function portraits(name,width,height,planet) {
       // The families still choose a level when paused but leave every joint alone.
       Object.defineProperty(m.game,'isPaused',{value:true,configurable:true})
       S.source = subject
-      return { id,at,width }
+      return { id,at }
     },ice)
     console.log(name,planet,focus)
     for (const kind of ice ? ['narwhal','beluga'] : ['grazer']) {
