@@ -36,6 +36,7 @@ import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
 import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
+import type { LaunchState } from './chassis/LaunchControl'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
 /** Everything needed to reproduce a vehicle on another client. Plain numbers for the wire. */
@@ -317,6 +318,8 @@ export abstract class Vehicle implements System {
    * every other screen, from the state it sends (net/RemotePlayer.ts). Only ever a pose.
    */
   waving = false
+  /** Launch mode (#922, chassis/LaunchControl.ts): only the trucks, Omega and Cyber, have one. */
+  readonly launch?: LaunchState
   /** Current visible wing tip in vehicle-local coordinates; writes into caller-owned storage.
    * False means no anchor is available, so effects must discard the previous trail point. */
   getWingTip(_side: -1 | 1, _out: THREE.Vector3): boolean { return false }

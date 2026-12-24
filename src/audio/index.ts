@@ -1435,6 +1435,11 @@ export class GameAudio implements System {
     out.repulsorLoad=v.object.userData?.repulsorLoad
     out.repulsorBurst=v.object.userData?.repulsorBurst
     out.thrusterLoad=v.object.userData?.thrusterLoad ?? 0
+    // Launch mode (#922): the trucks carry a LaunchState, on the player's own truck and on every copy of another's.
+    const launch=v.launch
+    out.launchArmed=Boolean(launch?.armed)
+    out.launchCharge=launch?.armed?launch.spin:0
+    out.launchSurge=launch?.surgeLevel??0
     out.grounded=v.wheelsGrounded>0
     const cyber = v.kind === 'cyber' ? v as Cyber : undefined
     // With fuel left, Cyber uses thruster attitude control instead of the wheel gyro.

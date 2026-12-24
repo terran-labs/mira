@@ -64,6 +64,7 @@ import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
+import { LAUNCH_UPRIGHT, LaunchState, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -190,6 +191,7 @@ const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const LAUNCH_IN: LaunchInput = { brakes: false, throttle: 0, human: false, ready: false, wet: false, speed: 0 }
 const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST }
@@ -319,6 +321,8 @@ export class Omega extends Vehicle {
   get handbraking(): boolean { return this.handbrake }
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
+  /** Launch mode (#922): the squat and the surge of a standing start. */
+  readonly launch = new LaunchState()
   /** Slow-speed / stopped Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -587,7 +591,7 @@ export class Omega extends Vehicle {
   /** Half the track at the hubs. */
   get hubX(): number { return OMEGA.track + this.build.outset }
   /** Hub height in the body's frame at the bump stop, as the suspension has it. */
-  private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 }
+  private get bumpY(): number { return HUB_Y - this.lift + this.build.travel / 2 + this.launch.drop(this.build.travel) }
   /**
    * A wheel's bump stop in effect: the suspension's, or lower where the arch over it would meet
    * the tyre (chassis effectiveBumpY), so neither the physics nor the drawn wheel ever rides up
@@ -680,6 +684,7 @@ export class Omega extends Vehicle {
       this.instrumentDrive = 0
       this.handbrake = false
       this.creep = false
+      this.launch.reset()
       this.airReach = 0
       this.contactNormals.resetAll()
       resetAirGyroState(this.airGyro)
@@ -714,11 +719,19 @@ export class Omega extends Vehicle {
     const horizSpeed = Math.sqrt(horizSpeedSq)
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
-    const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
+    let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
+    // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
+    // the truck instead of creeping, squats it (bumpY) and, on release, scales the motor's pull and the tyres' bite.
+    LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
+    LAUNCH_IN.wet = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight()
+    LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet
+    stepLaunch(this.launch, LAUNCH_IN, dt)
+    // The surge holds the pedal down for its own short life, so a tapped throttle still launches.
+    if (this.launch.pedal > throttle) { throttle = this.launch.pedal; if (this.throttle < throttle) this.throttle = throttle }
     const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
     this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
-    this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
+    this.creep = brakes && !this.handbrake && !this.launch.holding && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
     this.driftTrial.step(this.build.gear === 'tracks' ? null : driftBuildOf('omega', this.build.name), this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
@@ -967,7 +980,7 @@ export class Omega extends Vehicle {
         along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) * driftLock : vF, dt, share, BRUSH)
       } else {
         this.windF[i] = 0
-        along = motorForce(throttle, vF, share, G0, top, power, MOTOR)
+        along = motorForce(throttle, vF, share, G0, top, power, MOTOR) * this.launch.forceScale
       }
       // Never more than the ground gives: grip times load, shared between the two directions.
       // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
@@ -975,7 +988,7 @@ export class Omega extends Vehicle {
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
       const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? frontBrakeBias : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1309,7 +1322,7 @@ export class Omega extends Vehicle {
     }
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
-    const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
+    const brakes = this.launch.lamp(this.input.brakes), headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
     // The welcome sweep writes every frame while it plays, and once more, plainly, as it ends.
     const welcome = this.lampWelcome.step(dt)
@@ -1324,6 +1337,7 @@ export class Omega extends Vehicle {
     this.handbrake = false
     this.driftTrial.reset()
     this.creep = false
+    this.launch.reset()
     this.followPast = 0
     this.airReach = 0
     resetAirGyroState(this.airGyro)

@@ -629,6 +629,8 @@ export class TouchControls {
   }
   private config = 0
   private airLiftReady = false
+  /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
+  private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
@@ -704,8 +706,11 @@ export class TouchControls {
     if (!button) return
     const label = button.querySelector('.glass-press-label') ?? button
     const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
-    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    const launch = this.launchArmed && !airLift && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
+    button.classList.toggle('launch-armed', launch)
     if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
@@ -823,6 +828,12 @@ export class TouchControls {
       this.brakesButton.hidden = ready
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
+  }
+  /** BRAKE reads LAUNCH while a truck is armed by a double tap and hold (#922). The button does not move or resize. */
+  setLaunchArmed(armed: boolean): void {
+    if (armed === this.launchArmed || !this.available) return
+    this.launchArmed = armed
+    this.syncBrakesLabel()
   }
   /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {
