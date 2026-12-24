@@ -499,6 +499,22 @@ class MeshCollector {
     if ((b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])) this.guards.addSurface(this.clearance.owner, a, b, c)
   }
 
+  /**
+   * A drivable floor triangle that collides but is not drawn: what addTri does for a colliding
+   * deck face, less the picture. Used when a fused floor is the collider and each deck is drawn whole.
+   */
+  addFloorCollider(a: V3, b: V3, c: V3): void {
+    if (a === b || b === c || a === c) return
+    if (this.collectFaces) {
+      const upward = (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])
+      this.clearance.addFace(a, b, c, upward ? this.roadDepth : 0, upward)
+    }
+    if (this.clearanceOnly || !this.buildCollider) return
+    const cb = this.colPos.length / 3
+    this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    this.colIdx.push(cb, cb + 1, cb + 2)
+  }
+
   /** Part of a torus ring, from angle `from` to `to`, with its joints where the whole ring has them. */
   addTorusArc(
     role: ArchMaterialRole,
@@ -646,6 +662,7 @@ function emitDeck(
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
   fused?: FusedDeck,
+  fuseDrawn = true,
 ): void {
   const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
@@ -672,9 +689,12 @@ function emitDeck(
       m.addQuad('shell', oB0, oB1, iB1, iB0, false)
       m.addQuad('shell', iT0, iB0, iB1, iT1, true)
     } else {
-      // A deck fused with a level neighbour draws its cut top below; the rails still see the whole disc.
-      if (fused) m.addRouteFloor([x, yTop, z], oT1, oT0)
-      else m.addTri('deck', [x, yTop, z], oT1, oT0, true)
+      // A deck fused with a level neighbour gets its cut top below; the rails still see the whole
+      // disc. With the player's setting off the whole top is drawn here, and does not collide.
+      if (fused) {
+        m.addRouteFloor([x, yTop, z], oT1, oT0)
+        if (!fuseDrawn) m.addTri('deck', [x, yTop, z], oT1, oT0, false)
+      } else m.addTri('deck', [x, yTop, z], oT1, oT0, true)
       m.addTri('shell', [x, yBot, z], oB0, oB1, false)
       // Gentle drivable perimeter bevel apron on ground plazas so low-clearance vehicles roll onto the plaza smoothly.
       if (isGroundPlaza) {
@@ -701,22 +721,24 @@ function emitDeck(
   }
   if (fused) {
     // One floor over the overlap (deckFuse.ts). Rails were told about the whole disc above, so
-    // these faces are drawn and collide but are not offered to the guards a second time.
+    // these faces are not offered to the guards a second time. They always collide, in the same
+    // order, whatever is drawn: the collider must not depend on a player's own setting.
     const route = m.routeSurface
     m.routeSurface = false
+    const floor = (a: V3, b: V3, c: V3) => { if (fuseDrawn) m.addTri('deck', a, b, c, true); else m.addFloorCollider(a, b, c) }
     for (const poly of fused.top) {
       const at = (p: readonly [number, number]): V3 => [p[0], yTop, p[1]]
-      if (poly.length === 3) { m.addTri('deck', at(poly[0]), at(poly[1]), at(poly[2]), true); continue }
+      if (poly.length === 3) { floor(at(poly[0]), at(poly[1]), at(poly[2])); continue }
       // Corners shared with a neighbour can lie along one side, so fan from the middle: no
       // triangle is flat and every shared corner stays a corner.
       let mx = 0, mz = 0
       for (const p of poly) { mx += p[0]; mz += p[1] }
       const middle: V3 = [mx / poly.length, yTop, mz / poly.length]
-      for (let i = 0; i < poly.length; i++) m.addTri('deck', middle, at(poly[i]), at(poly[(i + 1) % poly.length]), true)
+      for (let i = 0; i < poly.length; i++) floor(middle, at(poly[i]), at(poly[(i + 1) % poly.length]))
     }
     m.routeSurface = route
   }
-  if (d.glowRim && lod <= 2 && fused) {
+  if (d.glowRim && lod <= 2 && fused && fuseDrawn) {
     // The rim runs only round the outside of the fused floor.
     const segV = lod === 0 ? 7 : 5
     for (const [from, to] of fused.rim) m.addTorusArc('glow', x, yTop - thickness * 0.25, z, radius + DECK_RIM_OFFSET, 0.16, sides, segV, from, to)
@@ -2143,7 +2165,7 @@ function emitBasePrimitives(
     if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
-      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim)); break
+      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break

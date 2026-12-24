@@ -522,10 +522,16 @@ export interface SpaceBasePlan {
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
   /**
-   * Join level, overlapping decks into one floor with one outer rim (deckFuse.ts). Set only on
-   * bases a player builds: a plan without it is meshed exactly as it always was.
+   * Join level, overlapping decks into one floor (deckFuse.ts). Set only on bases a player
+   * builds: a plan without it is meshed exactly as it always was. With it, the collider always
+   * has the one fused floor, so every player in a room drives the same surface.
    */
   readonly fuseDecks?: boolean
+  /**
+   * Whether the fused floor and its single outer rim are also what is drawn. A player's own
+   * setting (build.fuse): false draws each deck whole, and changes nothing a wheel can feel.
+   */
+  readonly fuseDrawn?: boolean
 }
 
 export interface ClearanceIssue {
