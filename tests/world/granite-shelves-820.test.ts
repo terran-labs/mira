@@ -204,11 +204,13 @@ describe('granite shelves (#820)', () => {
           const c = at(x, z)
           // The approach may end inside a road's envelope, which the carve leaves as the road graded it.
           if (roadClear[c] < ROAD_ENVELOPE) continue
-          const e = Math.abs(d.heights[c] - s.path[4 * k + 2])
+          // A shelf's floor is level across; an approach is a ramp that may tilt across a bend, as
+          // far as a vehicle can hold (the tested climb over the offset).
+          const e = Math.abs(d.heights[c] - s.path[4 * k + 2]) - (k >= s.approachStart && f ? TESTED_CLIMB * r : 0)
           if (e > worst) { worst = e; where = `path ${k}/${count}` }
         }
       }
-      if (worst > 0.8) faults.push(`shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)}): ${worst.toFixed(1)} m off its floor at ${where}`)
+      if (worst > 0.8) faults.push(`shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)}): ${worst.toFixed(1)} m beyond what its floor allows at ${where}`)
     }
     expect(faults, faults.join('\n')).toEqual([])
   }, 120_000)
