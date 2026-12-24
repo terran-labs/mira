@@ -812,6 +812,28 @@ describe('Room idle reset', () => {
     expect(room.snapshot().params['terrain.alpineRelief']).toBe(before)
   })
 
+  // Bug caught (#995): back 20 s after a dropped connection, a player kept their seat but found
+  // the default world, because the 15 s left reset ran out inside the 30 s the seat is held.
+  it('keeps the world for a dropped player who takes their held place back', () => {
+    const resume = 'h'.repeat(32)
+    const a = join('A', { 'game.rejoin': true }, { resume })
+    send(a.peer, { type: 'param', id: 'world.gravity', value: 3 })
+    live(a.peer)
+    room.disconnect(a.peer)
+    expect(room.heldCount).toBe(1)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(3)
+    const back = join('A', {}, { resume })
+    expect(back.id).toBe(a.id)
+    expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
+    // Dropped again and not back before the hold runs out: the empty room resets as before.
+    live(back.peer)
+    room.disconnect(back.peer)
+    for (let t = 0; t < REJOIN_GRACE + 2; t++) { clock += 1000; room.tick() }
+    expect(room.heldCount).toBe(0)
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+  })
+
   it('keeps the world while someone plays, even past the idle limit', () => {
     const a = join('A')
     send(a.peer, { type: 'param', id: 'sun.timeOfDay', value: 23 })
