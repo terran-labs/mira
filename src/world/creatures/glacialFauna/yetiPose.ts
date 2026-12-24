@@ -90,7 +90,11 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
     wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
     carryHead(b.cervical, b.skull, mouth, wanted, .86)
     b.gaze.position.z = -.018 * clamp(look('eyes', 0)-.84*look('head', .065), -1, 1)
-    const blink = near ? smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
+    // Keep the snow in sight on the way down, then meet the parent's eyes.
+    const snow = v.watchSnow ?? 0
+    const watching = smooth(Math.max(snow, Math.abs(meet)), 0, .28)
+    b.gaze.position.y = -.028 - .009 * snow
+    const blink = near ? (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998) : 0
     b.lids.position.x = .25 - .057 * (1 - blink)
     b.lids.rotation.z = -1.61 * blink - .16 * huddle * (1 - blink)
     b.jaw.rotation.z = near ? .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) : 0
