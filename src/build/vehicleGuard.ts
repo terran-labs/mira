@@ -7,22 +7,19 @@
  * piece does not appear while a vehicle stands where its solid parts go.
  */
 import { wrapDelta } from '../../shared/wrap'
-import { pieceFootprint, pieceKind, pieceRadius, type BuildPiece } from './playerBase'
+import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, skirtDepth, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
 
 /** How close to a vehicle a solid may appear, m, and how far above or below it a deck is no obstacle. */
 export const VEHICLE_MARGIN = 3
 export const VEHICLE_HEADROOM = 6
-/** playerBase.ts foundation: the skirt starts this far past the piece and spreads this much per metre of fall. */
-const SKIRT_LIP = 1.6
-const SKIRT_SPREAD = 0.85
 
 /**
  * How far a piece's solid parts reach from its centre. A piece on the ground stands on a
- * foundation whose skirt collides and spreads downhill (playerBase.ts foundation: 1.6 m past the
- * piece, then 0.85 m out for every metre it falls, over the fall under the piece plus 2.5 m,
- * between 3 and 42 m).
+ * foundation whose skirt collides and spreads downhill (playerBase.ts SKIRT_LIP past the
+ * piece, then SKIRT_SPREAD out for every metre it falls, over the fall under the piece plus SKIRT_EXTRA,
+ * between SKIRT_MIN_DEPTH and SKIRT_MAX_DEPTH).
  */
 export function solidReach(piece: BuildPiece, groundAt: (x: number, z: number) => number): number {
   const r = pieceRadius(piece)
@@ -32,7 +29,7 @@ export function solidReach(piece: BuildPiece, groundAt: (x: number, z: number) =
     const a = (i / 8) * Math.PI * 2
     low = Math.min(low, groundAt(piece.x + Math.cos(a) * r, piece.z + Math.sin(a) * r))
   }
-  const depth = Math.max(3, Math.min(42, Math.max(0, piece.y - (Number.isFinite(low) ? low : piece.y)) + 2.5))
+  const depth = skirtDepth(Math.max(0, piece.y - (Number.isFinite(low) ? low : piece.y)))
   return r + SKIRT_LIP + depth * SKIRT_SPREAD
 }
 

@@ -1593,6 +1593,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   // The sea renderer, maps and vehicle effects use the world's actual dry setting.
   data.settings.dry = settings.dry
+  // Water lookups wrap across the tile's edge (lava.ts lavaSurfaceAt).
+  data.lava.size = data.size
   return data
 }
 

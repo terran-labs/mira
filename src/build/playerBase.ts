@@ -109,10 +109,23 @@ export interface PieceKind {
   make?(c: MakeContext): ArchPrimitive[]
 }
 
+/**
+ * A grounded piece's foundation skirt, which collides: it starts SKIRT_LIP past the piece, spreads
+ * SKIRT_SPREAD out for every metre it falls, and falls the drop under the piece plus SKIRT_EXTRA,
+ * between SKIRT_MIN_DEPTH and SKIRT_MAX_DEPTH. The vehicle guard (vehicleGuard.ts) reads these.
+ */
+export const SKIRT_LIP = 1.6
+export const SKIRT_SPREAD = 0.85
+export const SKIRT_EXTRA = 2.5
+export const SKIRT_MIN_DEPTH = 3
+export const SKIRT_MAX_DEPTH = 42
+/** The skirt's depth under a piece standing `drop` metres above its lowest ground. */
+export function skirtDepth(drop: number): number { return Math.max(SKIRT_MIN_DEPTH, Math.min(SKIRT_MAX_DEPTH, drop + SKIRT_EXTRA)) }
+
 function foundation(c: MakeContext, radius: number, y = 0.25): ArchPrimitive[] {
   if (!c.grounded) return []
-  const depth = Math.max(3, Math.min(42, c.depth + 2.5))
-  return [{ kind: 'plinth', x: 0, y, z: 0, topRadius: radius + 1.6, bottomRadius: radius + 1.6 + depth * 0.85, depth, sides: 16 }]
+  const depth = skirtDepth(c.depth)
+  return [{ kind: 'plinth', x: 0, y, z: 0, topRadius: radius + SKIRT_LIP, bottomRadius: radius + SKIRT_LIP + depth * SKIRT_SPREAD, depth, sides: 16 }]
 }
 
 /** A paved floor under a structure that would otherwise stand on bare ground. */
@@ -663,7 +676,7 @@ export class PlacementCache {
           const made = k.make!({ s, seed: (p.id * 2654435761) >>> 0, palette, depth: depths[i], grounded: p.g === 1 })
           const [lx, ly, lz] = toLocal(p.x, p.y, p.z)
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
-          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * 0.85 + 2 : 0))
+          reach = Math.max(reach, Math.hypot(p.x - ox, p.z - oz) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
         primitives = openRails(primitives)
         const plan: SpaceBasePlan = {
