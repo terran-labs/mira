@@ -1,10 +1,13 @@
 import * as T from 'three/webgpu'
 import {
   attribute,
+  diffuseColor,
+  faceDirection,
   float,
   fract,
   instanceColor,
   mix,
+  normalView,
   normalViewGeometry,
   positionGeometry,
   positionView,
@@ -70,6 +73,12 @@ const FROST: [number, number, number] = [0.62, 0.74, 0.86]
 /** Bark keeps this share of its ground's colour at the top, and all of it at the foot; the fade takes this many metres. */
 const BARK_TOP = 0.45
 const BARK_FADE = 4
+/** Bark turned from the night's light takes this much of it, and eases into the lit side over this much. */
+const BARK_SHADE = 0.38
+const BARK_SHADE_EASE = 0.2
+/** Only beside a trunk: gone between these distances, where a stand reads as one dark shape with small lights in it. */
+const BARK_SHADE_NEAR = 15
+const BARK_SHADE_FAR = 35
 /** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. */
 const LEAF_FOOT = 0.7
 const LEAF_FADE = 1
@@ -283,6 +292,36 @@ function plantLook(s: Surface, far: N, own: N, seconds: N, dusk: N, tune: N) {
   return { color, emissive }
 }
 
+/**
+ * What bark facing away from the night's light takes of it, over what it would take by facing it.
+ * The night has one low light that casts no shadow, and a dim fill from the sky (starlightNight.ts).
+ * Level ground takes four parts of the first to one of the second, but a trunk's far side stands
+ * upright and turned away: it had only the fill, an eighth of what the ground beside it has, and
+ * went black with a hard line down the trunk. Snow throws much of its light back up at what
+ * stands in it, so bark never falls below the level ground's own share. The side that faces the
+ * light keeps what it had. `nl` is the cosine between the bark's normal and the light.
+ */
+export const barkNightWrap = (nl: N): N => {
+  // A little less the further it turns away, so the far side still shows it is round.
+  const shade = nl.mul(0.14).add(1).mul(BARK_SHADE)
+  const over = nl.sub(shade)
+  return over.mul(over).add(BARK_SHADE_EASE ** 2).sqrt().add(nl).add(shade).mul(0.5).sub(nl.max(0))
+}
+
+/** The standard lighting, with bark's far side lit at night as above. By day it adds nothing. */
+class NightBarkLighting extends T.PhysicalLightingModel {
+  constructor(private readonly night: N) { super() }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  override direct(input: any, builder: T.NodeBuilder): void {
+    super.direct(input, builder)
+    // The sky's one light only: a headlight must not reach round a trunk.
+    if (!input.lightNode?.light?.isDirectionalLight) return
+    input.reflectedLight.directDiffuse.addAssign(
+      barkNightWrap(normalView.dot(input.lightDirection)).mul(this.night).mul(input.lightColor).mul(diffuseColor.rgb).mul(1 / Math.PI),
+    )
+  }
+}
+
 /** One material for every Glacial plant. Keeping depth writes avoids sorting overlapping transparent instances. */
 export function createGlacialFloraMaterial(atlas: T.Texture) {
   const seconds = uniform(0),
@@ -291,7 +330,10 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const tune = uniform(new T.Vector3(1, 1, 0.85))
   const material = new T.MeshStandardNodeMaterial({ side: T.DoubleSide })
   const s = surface(atlas)
-  material.normalNode = s.normal.mul(s.facing.sign())
+  // Bark is a closed skin, so its outline must not turn a normal over: only a true back face does.
+  material.normalNode = s.normal.mul(mix(s.facing.sign(), faceDirection, s.bark))
+  const close = smoothstep(BARK_SHADE_NEAR, BARK_SHADE_FAR, positionView.z.negate()).oneMinus()
+  material.setupLightingModel = () => new NightBarkLighting(s.bark.mul(dusk).mul(close))
   // The standard material applies instanceColor once to the diffuse channel.
   material.roughnessNode = float(0.31)
     .add(s.bark.mul(0.26))

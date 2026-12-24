@@ -223,6 +223,32 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       }
   })
 
+  it('closes every trunk and branch without a line down its bark where the skin meets itself', () => {
+    // The mesh of a tube has two columns of vertices on one line. If their normals differ, the
+    // night's low light goes from grey to black across that line, from the foot to the crown.
+    for (const v of buildGlacialVariants())
+      for (const [tier, geo] of [v.hero, v.mid, v.far].entries()) {
+        const position = geo.getAttribute('position')
+        const normal = geo.getAttribute('normal')
+        const tissue = geo.getAttribute('tissue')
+        const seen = new Map<string, number>()
+        const [a, b] = [new T.Vector3(), new T.Vector3()]
+        let met = 0
+        for (let i = 0; i < position.count; i++) {
+          if (tissue.getZ(i) >= 0) continue
+          const key = a.fromBufferAttribute(position, i).toArray().map((x) => x.toFixed(4)).join()
+          const other = seen.get(key)
+          if (other === undefined) seen.set(key, i)
+          else {
+            met++
+            expect(a.fromBufferAttribute(normal, i).dot(b.fromBufferAttribute(normal, other)), `${v.kind} tier ${tier} vertex ${i}`).toBeGreaterThan(0.999)
+          }
+        }
+        if (v.kind !== 'sunrose') expect(met, `${v.kind} tier ${tier}`).toBeGreaterThan(0)
+        geo.dispose()
+      }
+  })
+
   it('never passes a view\'s triangle limit, and in groves leaves no plant out that its far shape could have shown', () => {
     // Triangles of a plant's three shapes, near to far, as the meshes have them in order of size.
     const shapes = buildGlacialVariants().map((v) => {

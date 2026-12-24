@@ -33,6 +33,8 @@ interface Sample extends Lights {
   tint: T.Color
   vein?: number
   uv?: number[]
+  /** How far the normal here leans to another surface's, 0 to 1, and that normal. */
+  lean?: [number, number, number, number]
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
@@ -44,18 +46,41 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     pigment: number[] = [],
     tissue: number[] = [],
     index: number[] = []
-  function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
+  /** Tubes, as [first vertex, sides, rings]: their first and last columns are one line on the skin. */
+  const tubes: number[][] = []
+  /** Vertices whose normal leans to another surface's, as [vertex, share, x, y, z]. */
+  const leans: number[][] = []
+  function put(s: Sample, u: number, v: number) {
+    pos.push(s.p.x, s.p.y, s.p.z)
+    pigment.push(...s.tint.toArray(), kindIndex + CORE_BASE + CORE_SPAN * Math.min(1, Math.max(0, s.core ?? 0)))
+    tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.thread ?? 0)
+    if (s.lean) leans.push([pos.length / 3 - 1, ...s.lean])
+  }
+  const at = (k: number) => new T.Vector3().fromArray(pos, 3 * k)
+  /** A triangle, unless its corners fall on one line, as they do where a patch closes to a point. */
+  function face(a: number, b: number, c: number) {
+    if (at(b).sub(at(a)).cross(at(c).sub(at(a))).lengthSq() > 1e-16) index.push(a, b, c)
+  }
+  /** `rows` places the patch's rows between 0 and 1; evenly when not given. */
+  function patch(nx: number, ny: number, point: (u: number, v: number) => Sample, rows?: number[]) {
     for (let j = 0; j <= ny; j++)
       for (let i = 0; i <= nx; i++) {
         const u = i / nx,
-          v = j / ny,
+          v = rows ? rows[j] : j / ny,
           k = pos.length / 3
-        const s = point(u, v)
-        pos.push(s.p.x, s.p.y, s.p.z)
-        pigment.push(...s.tint.toArray(), kindIndex + CORE_BASE + CORE_SPAN * Math.min(1, Math.max(0, s.core ?? 0)))
-        tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.thread ?? 0)
-        if (i && j) index.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
+        put(point(u, v), u, v)
+        if (!i || !j) continue
+        face(k - nx - 2, k - nx - 1, k)
+        face(k - nx - 2, k, k - 1)
       }
+  }
+  /** A needle: a foot, folded along a ridge or flat, drawn to one point. */
+  function blade(folded: boolean, point: (u: number, v: number) => Sample) {
+    const k = pos.length / 3
+    const foot = folded ? [0, 0.5, 1] : [0, 1]
+    for (const u of foot) put(point(u, 0), u, 0)
+    put(point(0.5, 1), 0.5, 1)
+    for (let i = 1; i < foot.length; i++) face(k + i - 1, k + i, k + foot.length)
   }
   function pearl(center: T.Vector3, r: number, hue: number) {
     patch(pick(6, 4, 3), pick(4, 3, 2), (u, t) => ({
@@ -69,6 +94,24 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   const V = T.Vector3
   // Sweep a fluted section along the cambium. The reference axis is fixed
   // within each limb so the ridges twist only with the growth spiral.
+  function frame(path: (t: number) => T.Vector3, t: number, upright: boolean) {
+    const axis = path(t + 0.001)
+      .sub(path(t - 0.001))
+      .normalize()
+    const a = axis
+      .clone()
+      .cross(upright ? new V(0, 0, 1) : new V(0, 1, 0))
+      .normalize()
+    return { a, b: axis.clone().cross(a) }
+  }
+  /** Bark's pigment on a rib (1) or between two (0), frosted where it faces up. */
+  const barkTint = (rib: number, up: number) =>
+    color(0x14112c)
+      .lerp(color(0x6e6380), rib ** 3)
+      .lerp(color(0xd4fcff), Math.max(0, up) ** 4)
+  const ribAt = (u: number) => 0.5 + 0.5 * cos(5 * tau * u)
+  const girthOf = (radius: number, t: number, upright: boolean) =>
+    radius * (0.12 + 0.88 * (1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9)
   function limb(
     path: (t: number) => T.Vector3,
     radius: number,
@@ -76,40 +119,76 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     steps: number,
     upright = false,
     lights?: (t: number) => Lights,
+    rows?: number[],
+    /** Fits a point of the limb's skin to the limb it grows from: `c` its axis, `out` the way out from it. */
+    join?: (c: T.Vector3, out: T.Vector3, r: number, t: number, tint: T.Color) => Pick<Sample, 'p' | 'lean'>,
   ) {
+    tubes.push([pos.length / 3, sides, steps])
     patch(sides, steps, (u, t) => {
-      const axis = path(t + 0.001)
-        .sub(path(t - 0.001))
-        .normalize()
-      const a = axis
-        .clone()
-        .cross(upright ? new V(0, 0, 1) : new V(0, 1, 0))
-        .normalize()
-      const b = axis.clone().cross(a)
-      const rib = 0.5 + 0.5 * cos(5 * tau * u)
-      const r =
-        radius * (0.92 + 0.22 * rib) * (0.12 + 0.88 * (1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9)
+      const { a, b } = frame(path, t, upright)
+      const rib = ribAt(u)
+      const r = girthOf(radius, t, upright) * (0.92 + 0.22 * rib)
       const angle = u * tau + 3 * t
       const offset = a.multiplyScalar(cos(angle)).addScaledVector(b, sin(angle))
+      const tint = barkTint(rib, offset.y)
       return {
-        p: path(t).addScaledVector(offset, r),
-        tint: color(0x14112c)
-          .lerp(color(0x6e6380), rib ** 3)
-          .lerp(color(0xd4fcff), Math.max(0, offset.y) ** 4),
+        ...(join?.(path(t), offset, r, t, tint) ?? { p: path(t).addScaledVector(offset, r) }),
+        tint,
         vein: -1,
         ...lights?.(t),
       }
+    }, rows)
+  }
+  /**
+   * Where a limb's rings stand: close together where `busy` is high, so a curve is drawn with the
+   * fewest rings that hide its corners. `busy` is read between 0 and 1.
+   */
+  function ringsBy(steps: number, busy: (t: number) => number): number[] {
+    const n = 120,
+      sum = [0]
+    for (let i = 0; i < n; i++) sum.push(sum[i] + busy((i + 0.5) / n))
+    let i = 0
+    return Array.from({ length: steps + 1 }, (_, j) => {
+      const want = (j / steps) * sum[n]
+      while (i < n - 1 && sum[i + 1] < want) i++
+      return j === steps ? 1 : (i + (want - sum[i]) / (sum[i + 1] - sum[i])) / n
     })
+  }
+  /** How fast a curve turns, in radians over its whole length. */
+  const turning = (curve: (t: number) => T.Vector3) => (t: number) => {
+    const here = curve(t)
+    return here.clone().sub(curve(t - 0.004)).angleTo(curve(t + 0.004).sub(here)) / 0.004
   }
 
   if (kind === 'bristlecone') {
     const spine = (t: number) => new V(2.3 * t - 1.05 * sin(7 * t), 9 * t - 0.19, 0.52 * sin(11 * t))
     // Veins climb the trunk dim at the root and brighter toward the crown. The trunk is the one
     // limb with heartwood: the material opens a few short cracks in its bark (glacialMaterial.ts).
-    limb(spine, 0.58, pick(28, 14, 6), pick(23, 12, 6), true, (t) => ({
+    // Its rings gather where either side of its outline turns; its sides are a whole number to
+    // each of its five ribs.
+    const TRUNK = 0.58
+    const side = (sign: number) => turning((t) => spine(t).add(new V(sign * girthOf(TRUNK, Math.min(1, Math.max(0, t)), true), 0, 0)))
+    const [left, right] = [side(-1), side(1)]
+    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
       thread: 0.3 + 0.7 * t,
       core: t > 0.02 && t < 0.98 ? 1 : 0,
+    }), tier === 2 ? undefined : ringsBy(pick(60, 15, 6), (t) => 1.5 + Math.max(left(t), right(t))))
+    // The trunk's skin, for the limbs that grow out of it: the way out at a point, how far outside
+    // the skin it is, and the bark's own colour there.
+    const skin = Array.from({ length: 121 }, (_, i) => ({
+      t: i / 120, c: spine(i / 120), r: 1.03 * girthOf(TRUNK, i / 120, true), ...frame(spine, i / 120, true),
     }))
+    const outOfTrunk = (p: T.Vector3) => {
+      let best = skin[0],
+        off = Infinity
+      for (const s of skin) {
+        const d = p.distanceTo(s.c) - s.r
+        if (d < off) [best, off] = [s, d]
+      }
+      const way = p.clone().sub(best.c).normalize()
+      const tint = () => barkTint(ribAt((Math.atan2(way.dot(best.b), way.dot(best.a)) - 3 * best.t) / tau), way.y)
+      return { off, way, tint }
+    }
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
@@ -134,10 +213,31 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
       // A few arms, and always the leader, carry veins to their end. Their own stream, so the
       // choice is the same at every level of detail and moves nothing else.
       const litArm = i === 12 || rng(seed + 104729 * (i + 1))() < 0.36
+      // An arm grows out of the trunk. Its skin swells to a collar where the two meet and takes the
+      // trunk's own normals and colour there, so the bark runs on from one to the other; and it
+      // starts no wider than the trunk it starts in, so its open end stays inside.
+      const girth = 0.225 - 0.009 * i,
+        reach = 1.5 * girth + 0.1,
+        fit = Math.min(1, (0.8 * girthOf(TRUNK, h, true)) / girthOf(girth, 0, false))
+      const collar = (c: T.Vector3, out: T.Vector3, r: number, t: number, bark: T.Color): Pick<Sample, 'p' | 'lean'> => {
+        r *= fit + (1 - fit) * Math.min(1, t / 0.15)
+        const { off, way, tint } = outOfTrunk(c.clone().addScaledVector(out, r))
+        const near = Math.max(0, 1 - abs(off) / reach) ** 2,
+          share = off < 0 ? 1 : near
+        if (share) bark.lerp(tint(), share)
+        return {
+          p: c.addScaledVector(out, r + 0.55 * girth * near),
+          lean: share ? [share, way.x, way.y, way.z] : undefined,
+        }
+      }
+      // The lowest arms are the ones seen from beside the trunk.
+      const steps = pick(i < 7 ? 14 : 9, 4, 2)
+      const bends = turning(arm)
+      const rows = tier ? undefined : ringsBy(steps, (t) => 2 + bends(t) + 14 * Math.max(0, 1 - abs(outOfTrunk(arm(t)).off) / 0.5))
       // The lowest arms and the lit ones carry the trunk's veins on, thinning toward their end.
-      limb(arm, 0.225 - 0.009 * i, pick(8, 5, 3), pick(7, 4, 2), false, (t) => ({
+      limb(arm, girth, pick(i < 7 ? 10 : 8, 5, 3), steps, false, (t) => ({
         thread: i < 5 || litArm ? 0.8 * (1 - 0.6 * t) : 0,
-      }))
+      }), rows, collar)
       for (let j = 0; j < pick(7, 5, 4); j++) {
         const k = j / (pick(7, 5, 4) - 1),
           base = arm(0.26 + 0.74 * k)
@@ -148,18 +248,18 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         const twig = (t: number) => polar(a, t * size, size * (0.89 * t - 0.39 * t * t)).add(base)
         if (tier !== 2) limb(twig, 0.067, pick(4, 3, 3), pick(3, 2, 1), false, litTwig ? () => ({ thread: 0.5 }) : undefined)
         // Radial sprays of folded blades, darker at the shaded foot.
-        const n = pick(17, 6, 3)
+        const n = pick(17, 12, 3)
         for (let l = 0; l < n; l++) {
           const angle = l * 2.4,
             origin = twig(0.25 + (0.72 * l) / n)
           const reach = size * (0.52 + 0.58 * random())
           const lift = size * (0.24 + (0.6 * l) / n + 0.23 * random())
-          patch(tier === 2 ? 1 : 2, 1, (u, v) => ({
+          blade(tier !== 2, (u, v) => ({
             p: polar(
               angle,
               reach * v,
               lift * v + 0.14 * (1 - abs(2 * u - 1)) * (1 - v),
-              (u - 0.5) * pick(0.41, 0.74, 1.2) * (1 - 0.98 * v) * size,
+              (u - 0.5) * pick(0.41, 0.41, 1.2) * (1 - v) * size,
             ).add(origin),
             tint: color(l % 3 ? 0x064366 : 0x34799a).lerp(color(0xe7ffff), v),
             vein: 0.5,
@@ -272,6 +372,23 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   for (const [name, data] of Object.entries({ position: pos, pigment, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))
   geo.computeVertexNormals()
+  const normal = geo.getAttribute('normal')
+  const n = new V(),
+    m = new V()
+  // A tube closes on itself: the two columns that meet there share one normal, or the light
+  // breaks along a hard line from its foot to its end.
+  for (const [first, sides, rings] of tubes)
+    for (let j = 0; j <= rings; j++) {
+      const a = first + j * (sides + 1),
+        b = a + sides
+      n.fromBufferAttribute(normal, a).add(m.fromBufferAttribute(normal, b)).normalize()
+      normal.setXYZ(a, n.x, n.y, n.z)
+      normal.setXYZ(b, n.x, n.y, n.z)
+    }
+  for (const [k, share, x, y, z] of leans) {
+    n.fromBufferAttribute(normal, k).lerp(m.set(x, y, z), share).normalize()
+    normal.setXYZ(k, n.x, n.y, n.z)
+  }
   geo.computeBoundingBox()
   return geo
 }
