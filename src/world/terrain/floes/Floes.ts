@@ -2,8 +2,8 @@
  * Ice floes in the game (issue #1019): the bodies vehicles stand on, the load every vehicle puts
  * on them, and their drawing.
  *
- *  - Bodies. The floes nearest a vehicle this client simulates each have a kinematic body, a convex
- *    hull of the floe's outline in the terrain's collision group with sea ice's friction. Every
+ *  - Bodies. The floes nearest a vehicle this client simulates each have a kinematic body, the floe's
+ *    outline as a solid (geometry.ts floeSolid) in the terrain's collision group with sea ice's friction. Every
  *    vehicle's wheels and hull already collide with that group, so every vehicle drives on a floe
  *    with no code of its own. A kinematic body takes no impulse: the floe goes where its plan and
  *    its tilt say, and a vehicle on it rides, slides and falls off by ordinary contact. Every vehicle
@@ -41,7 +41,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
 import { overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
-import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
+import { FLOE_LODS, buildFloeGeometry, floeSolid } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
@@ -544,13 +544,16 @@ export class Floes {
         this.release(loser)
         slot = loser
       }
-      const hulls = floeHullPoints(plan.shape[i], plan.radius[i])
-      const slab = RAPIER.ColliderDesc.convexHull(hulls.slab), keel = RAPIER.ColliderDesc.convexHull(hulls.keel)
+      const solid = floeSolid(plan.shape[i], plan.radius[i])
+      const slab = RAPIER.ColliderDesc.convexHull(solid.slab), keel = RAPIER.ColliderDesc.convexHull(solid.keel)
       if (!slab || !keel) continue
       const ice = groups(GROUP_TERRAIN, GROUP_ALL)
+      // The top's triangles act as one face: without the flag their seams stop whatever slides over them.
+      const top = RAPIER.ColliderDesc.trimesh(solid.top, solid.topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       slot.colliders.push(
+        world.createCollider(top.setCollisionGroups(ice).setFriction(SEA_ICE_FRICTION).setRestitution(0), slot.body),
         world.createCollider(slab.setCollisionGroups(ice).setFriction(SEA_ICE_FRICTION).setRestitution(0), slot.body),
-        // The underside grips nothing, and takes the lesser friction of any pair: see floeHullPoints.
+        // The underside grips nothing, and takes the lesser friction of any pair: see floeSolid.
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
       slot.floe = i

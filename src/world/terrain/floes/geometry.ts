@@ -104,26 +104,41 @@ function smoothNormals(p: Float32Array, idx: Uint32Array): Float32Array {
   return out
 }
 
+/** How far the solid ice lies under the top it carries, and how far that top stops short of the outline, metres. */
+const UNDER_TOP = 0.03, TOP_INSET = 0.05
+
 /**
- * The collider's points for a floe of `radius`, as two convex hulls with their origin at the middle of
- * the top (as the drawn solid's is). x, y, z runs.
+ * What a floe of `radius` is to the physics engine, its origin at the middle of the top (as the drawn
+ * solid's is): x, y, z runs, and three corners to a triangle.
  *
- * `slab`: the planned outline (the convex polygon the load test uses) from the top to just under the
- * waterline. This is what vehicles drive on, with sea ice's friction.
+ * `top`: the flat face vehicles drive on, as triangles. The engine finds one point of contact between a
+ * flat foot and the face of a convex hull with this many corners, and a vehicle standing on flat feet
+ * (the jet's gear) sank 10 cm into it, shook and crept. Against triangles it finds all four.
+ *
+ * `slab`: the planned outline (the convex polygon the load test uses) from just under that top to just
+ * under the waterline: the body of the ice, and the rim anything meets from the side.
+ * Both have sea ice's friction.
  *
  * `keel`: from the waterline down, drawn in, and hanging to a point under the middle, so the whole
  * underside is a shallow cone rising toward the rim at about 7 degrees. It has no friction at all:
  * wet ice under water. Anything buoyant that comes up under a floe is pressed against a slope it
  * cannot grip and slides out to the rim by its own buoyancy, so nothing can be held under a slab.
  */
-export function floeHullPoints(shape: number, radius: number): { slab: Float32Array; keel: Float32Array } {
-  const o = floeOutline(shape), n = o.length / 2
-  const slab = new Float32Array(n * 6), keel = new Float32Array(n * 6 + 3)
+export function floeSolid(shape: number, radius: number): { top: Float32Array; topIndices: Uint32Array; slab: Float32Array; keel: Float32Array } {
+  const o = floeOutline(shape), n = o.length / 2, inner = 1 - TOP_INSET / radius
+  const top = new Float32Array(n * 3), slab = new Float32Array(n * 6), keel = new Float32Array(n * 6 + 3)
   for (let i = 0; i < n; i++) {
     const x = o[i * 2] * radius, z = o[i * 2 + 1] * radius
-    slab.set([x, 0, z, x, -(W + 0.45), z], i * 6)
+    top.set([x * inner, 0, z * inner], i * 3)
+    slab.set([x, -UNDER_TOP, z, x, -(W + 0.45), z], i * 6)
     keel.set([x * 0.99, -(W + 0.4), z * 0.99, x * 0.8, -T, z * 0.8], i * 6)
   }
   keel.set([0, -floeKeelDepth(radius), 0], n * 6)
-  return { slab, keel }
+  // Cut into strips from one side to the other, facing up, wound as the drawn top is.
+  const idx: number[] = []
+  for (let a = 0, b = n - 1; b - a >= 2; a++, b--) {
+    idx.push(a, b, a + 1)
+    if (b - a > 2) idx.push(a + 1, b, b - 1)
+  }
+  return { top, topIndices: Uint32Array.from(idx), slab, keel }
 }

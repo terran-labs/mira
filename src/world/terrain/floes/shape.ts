@@ -6,7 +6,7 @@
  * the load test asks whether a wheel stands inside it, and the minimap draws it. It is built from
  * integer hashes and + - * / only (no trigonometry), so every client holds the same polygon.
  *
- * Convex on purpose: a convex hull is the cheapest solid a physics engine can hold, and old floes
+ * Convex on purpose: convex hulls are the cheapest solids a physics engine can hold, and old floes
  * are rounded polygons, ground smooth against their neighbours.
  */
 import { hash2 } from '../noise'

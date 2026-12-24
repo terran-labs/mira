@@ -24,7 +24,7 @@ export const FLOE_FREEBOARD = 0.5
  * low rim at full lean, with a metre to spare. A giant needs about 8 m, a small floe about 3.
  */
 export function floeWaterDepth(r: number): number { return 2 + 0.15 * r }
-/** How far the keel's middle hangs below the top, metres: the underside is a shallow cone (geometry.ts floeHullPoints). */
+/** How far the keel's middle hangs below the top, metres: the underside is a shallow cone (geometry.ts floeSolid). */
 export function floeKeelDepth(r: number): number { return FLOE_THICKNESS + 0.12 * 0.8 * r }
 /** Metres kept between a floe, anywhere on its wander, and the edge of the deep water. */
 export const FLOE_CLEAR = 8

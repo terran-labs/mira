@@ -30,6 +30,8 @@ function flat(): void { for (const p of [seaFloeTipAtRim, seaFloeTipSmall, seaFl
 /** Full throttle, then a turn on it, then the brakes. */
 function drive(s: Scene, second: number): void {
   Object.assign(s.input.state, { y: second < 5 ? 1 : 0, x: second >= 3 && second < 5 ? 0.5 : 0, brakes: second >= 5 })
+  // A jet rolls on its gear under its flight engine, and not so fast here that it leaves the ground.
+  if (s.v.kind === 'jet') Object.assign(s.input.state, { special: true, y: 0, z: second < 3 ? 0.15 : 0 })
 }
 
 describe('a slab in the world', () => {
@@ -52,8 +54,7 @@ describe('a slab in the world', () => {
 })
 
 describe('on a drifting slab', () => {
-  // A jet taxis on nothing but its thrusters: how it stands on a slab is below and in floe-ride.test.ts.
-  it.each(KINDS.filter(kind => kind !== 'jet'))('%s drives, turns and brakes over the ice as it does on still ice', kind => {
+  it.each(KINDS)('%s drives, turns and brakes over the ice as it does on still ice', kind => {
     flat()
     const run = (plan: FloePlan): { top: number; far: number; side: number; heading: number; end: number } => {
       const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), plan.radius[0], plan), f = s.floes.view()
@@ -104,8 +105,13 @@ describe('on a drifting slab', () => {
     expect(worst).toBeLessThan(slab * 0.25)
   }, 60_000)
 
-  it('a jet coming down on it lowers its gear and stands on it', () => {
+  it('a jet coming down on it lowers its gear and stands on it as it does on land', () => {
+    // The second bug: its flat feet touched the ice at one point each, sank 10 cm into it and shook.
     flat()
+    const land = scene('jet', new THREE.Vector3(0, 1.5, 0), RADIUS, emptyFloePlan(4096, SEA))
+    land.h.terrain.liquidHeightAt = () => -Infinity
+    land.h.terrain.liquidKindAt = () => null
+    land.step(steps(6))
     const s = scene('jet', new THREE.Vector3(0, TOP + 40, 0), RADIUS, driftingFloe(RADIUS)), at = s.floes.arrival()!
     s.v.teleport(new THREE.Vector3(at.x, TOP + 6, at.z), at.heading)
     Object.assign(s.input.state, { z: -1 })
@@ -114,6 +120,6 @@ describe('on a drifting slab', () => {
     s.step(steps(4))
     expect(s.v.wheelsGrounded).toBe(1)
     const p = s.v.body.translation()
-    expect(Math.abs(p.y - s.v.restHeight() - s.floes.topAt(p.x, p.z))).toBeLessThan(0.2)
+    expect(Math.abs(p.y - s.floes.topAt(p.x, p.z) - land.v.body.translation().y)).toBeLessThan(0.03)
   }, 60_000)
 })
