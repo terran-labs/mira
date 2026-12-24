@@ -391,10 +391,14 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   }
 
   /** The smallest: on its carrier's shoulders while the family walks, set down beside it at each place. */
-  function driveRider(t: number) {
+  function driveRider(t: number, people: readonly WorldPerson[]) {
     if (!rider || !carrier?.one) return
     const y = rider.yeti!
-    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t)
+    // Let the baby notice a parked visitor even while the adult watches the path.
+    const warmth = guestOf(carrier, people, 40, guest)
+    const turn = warmth > .02 ? turnTo(carrier, guest.x, guest.z) : .56 * Math.sin(t * .4)
+    attend(y.look, turn, .82)
+    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t, warmth)
   }
 
   function update(seconds: number) {
@@ -489,7 +493,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       rider.root.visible = carrier.root.visible
       rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
-        driveRider(t)
+        driveRider(t, people)
         rider.root.position.x += offset[0].x; rider.root.position.z += offset[0].z
         rider.shade.visible = down > .83 && rider.root.userData.level < 2
         if (rider.shade.visible) layShade(rider.shade, rider.pose, land)
