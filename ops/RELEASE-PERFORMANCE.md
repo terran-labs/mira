@@ -49,7 +49,7 @@ node tools/performance-check.mjs /tmp/mira-matrix --merge
 
 ## World build time (`tools/world-build-report.ts`)
 
-How long each planet's ground takes to generate, in processor milliseconds, with the three slowest stages. Reported, never a gate. World building became two to four times slower between 14 and 23 December 2026 and nothing showed it until a phone was measured (#840); one table per release makes a doubling visible the day it lands.
+How long each planet's ground takes to generate, in processor milliseconds, with the three slowest stages. Reported, never a gate: the suite holds no time limit on it, because such a limit failed on the machine's load and not on a fault a player would meet (24 December 2026, #819). World building became two to four times slower between 14 and 23 December 2026 and nothing showed it until a phone was measured (#840); one table per release makes a doubling visible the day it lands.
 
 ```
 npx tsx tools/world-build-report.ts
