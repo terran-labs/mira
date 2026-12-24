@@ -1,27 +1,141 @@
 /**
- * Alpine worlds saved before Sierra (relief 4) must regenerate the ground they were saved on.
+ * A vehicle saved on an Alpine world from before Sierra reloads on the ground, whatever has
+ * become of the ground under it.
  *
- * Bug this catches: a change to shared Alpine or Sierra terrain code moves the ground of an
- * older relief version, so a vehicle parked in a saved Ascent room reloads buried in rock or
- * hanging in the air (a reload resumes the saved pose; nothing re-seats it). The relief
- * parameter exists to keep those rooms on their own landscape (shared/previewParams.ts).
+ * Bug this catches: a change to terrain code moves the ground of a saved world, and a vehicle
+ * parked there reloads buried in rock, or is left hanging and dropped through the world, or is
+ * sent to a spawn pad. Better terrain reaches worlds already saved (the owner, 24 December 2026,
+ * #1054), so the ground under a saved vehicle may rise or fall, and what must stay true is the
+ * reload: the vehicle resumes at the same x and z, on the ground or on the liquid now over it,
+ * never under either, and it is on the ground a few seconds later with every value finite
+ * (src/core/resume.ts; #968 holds the same for every vehicle kind on a flat floor in
+ * tests/vehicles2/no-reset.test.ts).
  *
- * The checksums were taken from live beta source (08827a5a0, identical terrain to dfa337bf6)
- * on 18 December 2026 and matched the Canopy merge exactly. A new landscape gets a new
- * relief version; it never changes these.
+ * This file used to pin a checksum of the whole height field for seeds 1 and 373048 at relief
+ * 0 to 3. A checksum fails on every change to old ground, the wanted ones with the faults: the
+ * monument approach's junction fix (#1060) moved the ground beside the network road at the
+ * approach's mouth on six of the eight, by design. So the checksums are gone and the reload is
+ * held where that ground moved and at the places a player parks.
+ *
+ * Worlds: seeds 1 and 373048 at relief 0, 1 and 2, the settings the checksums were taken on.
+ * Places on each: the arrival pad's edge, the middle of the climbing road, the monument
+ * approach's mouth and 8 m up the approach from it (the ground #1060 moves), and a hollow taken
+ * as flooded 2 m deep (the liquid's surface is then the seat). At each place a Buggy is saved
+ * three ways: resting on today's ground; 3 m under it (the ground has since risen); and 3 m over
+ * it (the ground has since fallen). Each is reloaded through the game's own resume.
  */
-import { describe, expect, it } from 'vitest'
-import { generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import * as THREE from 'three/webgpu'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { worldSeed } from '../../shared/params'
+import type { Game } from '../../src/core/Game'
+import { initPhysics } from '../../src/core/physics'
+import { onRescue, type RescueCause } from '../../src/core/rescueLog'
+import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import { createVehicle } from '../../src/vehicles'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/world/terrain/settings'
+import { harness } from '../vehicles2/harness'
 
-const SAVED: ReadonlyArray<[seed: number, relief: number, checksum: number]> = [
-  [1, 0, 1557572333], [1, 1, 4133015459], [1, 2, 3195206103], [1, 3, 2249886394],
-  [373048, 0, 687814984], [373048, 1, 1474103828], [373048, 2, 2581963255], [373048, 3, 2519532636],
-]
+beforeAll(initPhysics)
+afterEach(() => { vi.unstubAllGlobals() })
 
-describe('Alpine worlds saved before relief 4', () => {
-  it.each(SAVED)('seed %i relief %i regenerates its saved ground', (seed, relief, checksum) => {
-    const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief }
-    expect(terrainChecksum(generateTerrain(seed, settings))).toBe(checksum)
+const SAVED: ReadonlyArray<[seed: number, relief: number]> = [[1, 0], [1, 1], [1, 2], [373048, 0], [373048, 1], [373048, 2]]
+/** How far the ground is taken to have risen or fallen under a saved vehicle, metres. */
+const MOVED = 3
+/** Depth of the hollow taken as flooded, metres. */
+const FLOOD = 2
+
+interface Place { name: string; x: number; z: number; flooded?: boolean }
+
+/** The places a vehicle is saved at on one world. */
+function places(data: TerrainData, ground: HeightSampler): Place[] {
+  const out: Place[] = []
+  const pad = data.layout.spawns[0]
+  if (pad) out.push({ name: 'the arrival pad\'s edge', x: pad.x + 12, z: pad.z })
+  const climb = data.roads.find(road => road.kind === 'volcano')
+  if (climb) { const p = climb.points[climb.points.length >> 1]; out.push({ name: 'the middle of the climbing road', x: p.x, z: p.z }) }
+  const approach = data.monumentJoin ? data.roads[data.monumentJoin.road] : undefined
+  if (approach && approach.points.length > 3) {
+    const [a, , b] = approach.points
+    out.push({ name: 'the monument approach\'s mouth', x: a.x, z: a.z }, { name: '8 m up the monument approach', x: b.x, z: b.z })
+  }
+  // The lowest of a ring of points round the pad stands for a hollow that has since flooded.
+  if (pad) {
+    let low: Place | null = null, lowY = Infinity
+    for (let k = 0; k < 16; k++) {
+      const x = pad.x + Math.cos(k * Math.PI / 8) * 90, z = pad.z + Math.sin(k * Math.PI / 8) * 90, y = ground.heightAt(x, z)
+      if (y < lowY) { lowY = y; low = { name: 'a hollow since flooded', x, z, flooded: true } }
+    }
+    if (low) out.push(low)
+  }
+  return out
+}
+
+describe('a vehicle saved on an Alpine world from before Sierra reloads on the ground', () => {
+  let approaches = 0
+  it.each(SAVED)('seed %i relief %i', (seed, relief) => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const data = generateTerrain(seed, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief })
+    sealSeam(data)
+    const ground = new HeightSampler(data)
+    if (data.monumentJoin) approaches++
+    const faults: string[] = []
+    for (const place of places(data, ground)) {
+      const floor = ground.heightAt(place.x, place.z)
+      const liquid = place.flooded ? floor + FLOOD : -Infinity
+      const surface = Math.max(floor, liquid)
+      for (const [state, lift] of [['resting on today\'s ground', 0], [`saved ${MOVED} m under it`, -MOVED], [`saved ${MOVED} m over it`, MOVED]] as const) {
+        const where = `seed ${seed} relief ${relief}, ${place.name}, ${state}`
+        const h = harness(9.81, false)
+        createTerrainCollider(h.world, data, place.x, place.z)
+        const terrain = h.terrain as unknown as Record<string, unknown>
+        terrain.size = data.size
+        terrain.heightAt = (x: number, z: number) => ground.heightAt(x, z)
+        terrain.normalAt = (x: number, z: number, out: THREE.Vector3) => ground.normalAt(x, z, out)
+        terrain.liquidHeightAt = (x: number, z: number) => place.flooded && Math.hypot(x - place.x, z - place.z) < 40 ? liquid : -Infinity
+        terrain.liquidKindAt = (x: number, z: number) => place.flooded && Math.hypot(x - place.x, z - place.z) < 40 ? 'water' : null
+        // No pad: from here on, asking for one is the bug.
+        const padAsked = vi.fn(() => ({ position: new THREE.Vector3(0, 2, 0), heading: 0 }))
+        terrain.spawnPoint = padAsked; terrain.materializationPoint = padAsked
+        const v = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(place.x, surface + 2, place.z))
+        v.isLocal = true
+        const rest = v.restHeight()
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.7)
+        const saved: ResumeSnapshot = {
+          version: 1, savedAt: Date.now(), room: 'lobby', seed: worldSeed.value, wasHost: true, world: {}, kind: 'buggy',
+          colors: { body: '#123456', accent: '#abcdef' }, p: [place.x, surface + rest + lift, place.z], q: [q.x, q.y, q.z, q.w], v: [0, 0, 0], w: [0, 0, 0],
+          wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
+        }
+        const session = new ResumeSession({ game: h.game as unknown as Game, terrain: h.terrain, player: v, room: 'lobby', saved, storage: { setItem: () => {} }, toast: () => {} })
+        const rescues: RescueCause[] = [], off = onRescue(cause => rescues.push(cause))
+        try {
+          if (!session.restoreOnEntry(true)) { faults.push(`${where}: the reload did not resume the saved spot`); continue }
+          const at = v.body.translation()
+          if (![at.x, at.y, at.z].every(Number.isFinite)) { faults.push(`${where}: resumed at a position that is not a number`); continue }
+          if (Math.hypot(at.x - place.x, at.z - place.z) > 0.01) faults.push(`${where}: resumed ${Math.hypot(at.x - place.x, at.z - place.z).toFixed(2)} m from where it was saved`)
+          if (at.y - rest < surface - 0.05) faults.push(`${where}: resumed ${(surface - (at.y - rest)).toFixed(2)} m under the ${place.flooded ? 'liquid\'s surface' : 'ground'}`)
+          if (lift < 0 && Math.abs(at.y - rest - surface) > 0.05) faults.push(`${where}: not seated on the surface that rose over it (${(at.y - rest - surface).toFixed(2)} m off)`)
+          for (let i = 0; i < 200; i++) h.step(v)
+          const after = v.body.translation(), vel = v.body.linvel(), r = v.body.rotation()
+          if (![after.x, after.y, after.z, vel.x, vel.y, vel.z, r.x, r.y, r.z, r.w].every(Number.isFinite)) { faults.push(`${where}: a value that is not a number four seconds on`); continue }
+          if (rescues.length) faults.push(`${where}: a rescue net fired (${rescues.join(', ')})`)
+          if (padAsked.mock.calls.length) faults.push(`${where}: sent to a spawn pad`)
+          // Four seconds on it is on the ground it stands over: not under it, and not still in the air.
+          // (A flooded hollow is the liquid's to float or sink it in; only the reload's seat is held there.)
+          if (!place.flooded) {
+            const over = after.y - rest - ground.heightAt(after.x, after.z)
+            if (over < -0.5) faults.push(`${where}: ${(-over).toFixed(2)} m under the ground four seconds on`)
+            if (over > 1.5) faults.push(`${where}: still ${over.toFixed(2)} m over the ground four seconds on`)
+          }
+        } finally { off(); session.dispose(); h.world.free() }
+      }
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+
+  it('the worlds hold a monument approach, so its mouth is among the places', () => {
+    expect(approaches).toBeGreaterThan(0)
   })
 })
