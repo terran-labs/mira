@@ -1,0 +1,220 @@
+/**
+ * A crossing of a portal pair as numbers (#1075). The real buggy drives over flat ground through a
+ * real pair while the real chase camera follows; every frame records where the vehicle and the
+ * camera are, how fast and which way. The frames after the crossing are also given "unfolded":
+ * mapped back through the pair, as if the far portal stood exactly behind the near one. In that
+ * frame a continuous crossing is a straight line, and any step in it is a jolt the player feels.
+ *
+ * Used by tests/gear/portal-crossing-1075.test.ts, and for before and after comparisons.
+ */
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { ChaseCamera } from '../../src/core/ChaseCamera'
+import { emptyInput } from '../../src/core/Input'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
+import { computePortalTransit, type PortalPose } from '../../src/gear/portal/portalMath'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import type { Terrain } from '../../src/world/Terrain'
+
+export const TRACE_DT = 1 / 60
+
+export interface TraceFrame {
+  /** Seconds since the drive began. */
+  t: number
+  /** Vehicle centre, velocity and nose direction, unfolded after the crossing. */
+  p: THREE.Vector3
+  v: THREE.Vector3
+  nose: THREE.Vector3
+  /** Camera position and view direction, unfolded after the crossing. */
+  cam: THREE.Vector3
+  dir: THREE.Vector3
+  /** Camera position in the vehicle's own frame: needs no unfolding. */
+  rel: THREE.Vector3
+  fov: number
+  /** Signed distance of the vehicle's centre in front of the entry (unfolded: negative once through). */
+  depth: number
+  /** Crossings completed by the end of this frame. */
+  crossings: number
+}
+
+export interface CrossingJolt {
+  /** Metres between where the vehicle is and where one step of its own motion would have put it. */
+  position: number
+  /** Metres a second of velocity change in one step. */
+  velocity: number
+  /** Degrees the nose turned in one step. */
+  heading: number
+  /** Metres between where the camera is and where its own motion would have put it. */
+  camera: number
+  /** Degrees the view turned in one step. */
+  view: number
+  /** Metres the camera moved in the vehicle's own frame in one step. */
+  boom: number
+}
+
+export interface CrossingTrace {
+  frames: TraceFrame[]
+  /** Index of the first frame after the crossing, or -1 when the vehicle never crossed. */
+  at: number
+  /** The step across the crossing. */
+  jolt: CrossingJolt | null
+  /** The largest ordinary step in the half second either side of it, for scale. */
+  ordinary: CrossingJolt
+  /** The largest step in the second after the crossing, the camera settling again. */
+  after: CrossingJolt
+}
+
+export interface CrossingSetup {
+  /** Metres a second toward the entry. */
+  speed: number
+  /** Degrees between the vehicle's path and the entry's normal. 0 is straight in. */
+  angle?: number
+  /** Metres the path passes beside the entry's centre. */
+  beside?: number
+  /** Seconds to keep recording after the crossing. */
+  seconds?: number
+  /** Wire the camera the way the game does. Given the gun's own arguments. */
+  onTransit?: (chase: ChaseCamera, rotation: THREE.Quaternion, position: THREE.Vector3) => void
+}
+
+function flat(world: RAPIER.World, size = 2048): Terrain {
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0))
+  world.createCollider(RAPIER.ColliderDesc.cuboid(size * 0.5, 0.5, size * 0.5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), body)
+  return {
+    size,
+    heightAt: () => 0,
+    normalAt: (_x: number, _z: number, out = new THREE.Vector3()) => out.set(0, 1, 0),
+    spawnPoint: () => ({ position: new THREE.Vector3(0, 1.2, 0), heading: 0 }),
+    surfaceAt: () => 'rock',
+    gripAt: () => 1,
+    liquidHeightAt: () => -1e6,
+    liquidKindAt: () => null,
+    windAt: (_x: number, _y: number, _z: number, out = new THREE.Vector3()) => out.set(0, 0, 0),
+  } as unknown as Terrain
+}
+
+const degrees = (a: THREE.Vector3, b: THREE.Vector3) => Math.acos(Math.max(-1, Math.min(1, a.dot(b) / Math.max(1e-9, a.length() * b.length())))) * 180 / Math.PI
+
+function step(frames: TraceFrame[], i: number): CrossingJolt {
+  const a = frames[i - 2], b = frames[i - 1], c = frames[i]
+  return {
+    position: c.p.distanceTo(b.p.clone().addScaledVector(b.v, TRACE_DT)),
+    velocity: c.v.distanceTo(b.v),
+    heading: degrees(c.nose, b.nose),
+    camera: c.cam.distanceTo(b.cam.clone().multiplyScalar(2).sub(a.cam)),
+    view: degrees(c.dir, b.dir),
+    boom: c.rel.distanceTo(b.rel),
+  }
+}
+
+function largest(frames: TraceFrame[], from: number, to: number, skip: number): CrossingJolt {
+  const out: CrossingJolt = { position: 0, velocity: 0, heading: 0, camera: 0, view: 0, boom: 0 }
+  // A step needs the two frames before it, so the two frames after a crossing still lean on it.
+  for (let i = Math.max(2, from); i <= Math.min(frames.length - 1, to); i++) {
+    if (skip >= 0 && i >= skip && i <= skip + 1) continue
+    const s = step(frames, i)
+    for (const k of Object.keys(out) as (keyof CrossingJolt)[]) out[k] = Math.max(out[k], s[k])
+  }
+  return out
+}
+
+/** Drive the buggy through a pair and record it. The entry stands at the origin, the exit far off and turned. */
+export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace> {
+  await initPhysics()
+  const world = createWorld(9.81)
+  const terrain = flat(world)
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 20000)
+  let time = 10
+  const game = {
+    world, scene: new THREE.Scene(), tick: 0, camera,
+    input: { state: emptyInput(), external: { fire: false }, suspended: false, typing: false },
+    get time() { return time },
+    invalidatePostHistory() {},
+  } as unknown as Game
+
+  const angle = (setup.angle ?? 0) * Math.PI / 180
+  const entry: PortalPose = { p: [-(setup.beside ?? 0), 2.6, 0], n: [Math.sin(angle), 0, Math.cos(angle)], up: [0, 1, 0] }
+  const exit: PortalPose = { p: [140, 2.6, -90], n: [0.6, 0, 0.8], up: [0, 1, 0] }
+  // The pair's turn: a point x in front of the entry belongs at R (x - entry) + exit.
+  const dq = computePortalTransit(entry, exit, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0.9, () => -1e6).deltaQuat
+  const back = new THREE.Quaternion(dq.x, dq.y, dq.z, dq.w).invert()
+  const pA = new THREE.Vector3(...entry.p), pB = new THREE.Vector3(...exit.p), nA = new THREE.Vector3(...entry.n)
+
+  // Far enough out that the push to cruising speed has settled before the entry.
+  const startZ = setup.speed * 1.5 + 4
+  const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 1.2, startZ))
+  buggy.isLocal = false
+  const chase = new ChaseCamera(game, terrain)
+  chase.setVehicle(buggy)
+  let crossings = 0
+  const gun = new PortalGun(game, {
+    self: () => 1,
+    localVehicle: () => buggy as unknown as PortalVehicle,
+    terrain: () => terrain,
+    wrapSize: () => 0,
+    inHand: () => false,
+    onTransit: (rotation, position) => { crossings++; setup.onTransit?.(chase, rotation, position) },
+  })
+
+  const frames: TraceFrame[] = []
+  const frame = (cruise: boolean) => {
+    if (cruise) {
+      // Hold the pace on the way in. Nothing is held once the vehicle is through.
+      const lv = buggy.body.linvel()
+      buggy.body.setLinvel({ x: 0, y: lv.y, z: -setup.speed }, true)
+    }
+    gun.fixedUpdate(TRACE_DT); buggy.fixedUpdate(TRACE_DT); world.step(); buggy.postPhysics(TRACE_DT)
+    buggy.update(TRACE_DT, 1); gun.update(TRACE_DT); chase.update(TRACE_DT)
+    time += TRACE_DT
+  }
+  try {
+    // Parked and settled on its springs, with the camera at rest behind it.
+    for (let i = 0; i < 120; i++) frame(false)
+    if (!gun.placeLocalPose(0, entry) || !gun.placeLocalPose(1, exit)) throw new Error('the pair was not placed')
+
+    const q = new THREE.Quaternion(), t0 = time
+    let at = -1
+    const keep = Math.round((setup.seconds ?? 1.5) / TRACE_DT)
+    for (let i = 0; i < 1200 && (at < 0 || frames.length < at + keep); i++) {
+      frame(crossings === 0)
+      const through = crossings > 0
+      if (through && at < 0) at = frames.length
+      const bp = buggy.body.translation(), bv = buggy.body.linvel(), br = buggy.body.rotation()
+      q.set(br.x, br.y, br.z, br.w)
+      const p = new THREE.Vector3(bp.x, bp.y, bp.z), v = new THREE.Vector3(bv.x, bv.y, bv.z)
+      const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
+      const cam = camera.position.clone(), dir = camera.getWorldDirection(new THREE.Vector3())
+      const rel = cam.clone().sub(p).applyQuaternion(q.clone().invert())
+      if (through) {
+        p.sub(pB).applyQuaternion(back).add(pA); cam.sub(pB).applyQuaternion(back).add(pA)
+        v.applyQuaternion(back); nose.applyQuaternion(back); dir.applyQuaternion(back)
+      }
+      frames.push({ t: time - t0, p, v, nose, cam, dir, rel, fov: camera.fov, depth: p.clone().sub(pA).dot(nA), crossings })
+    }
+    return {
+      frames, at,
+      jolt: at >= 2 ? step(frames, at) : null,
+      ordinary: largest(frames, at - 30, at + 30, at),
+      after: largest(frames, at + 2, at + 60, -1),
+    }
+  } finally {
+    gun.dispose(); chase.dispose(); buggy.dispose(); world.free()
+  }
+}
+
+const f = (n: number, d = 3) => n.toFixed(d).padStart(9)
+
+/** The frames either side of the crossing as a table, for a person to read. */
+export function printCrossing(name: string, trace: CrossingTrace, before = 4, after = 10): string {
+  const lines = [`# ${name}`, '  frame        t     depth     speed   nose.x   camDist  boom.x   boom.y   boom.z   view.x   view.y      fov']
+  for (let i = Math.max(0, trace.at - before); i <= Math.min(trace.frames.length - 1, trace.at + after); i++) {
+    const r = trace.frames[i]
+    lines.push(`${i === trace.at ? '>' : ' '}${String(i - trace.at).padStart(6)}${f(r.t)}${f(r.depth)}${f(r.v.length())}${f(r.nose.x)}${f(r.cam.distanceTo(r.p))}${f(r.rel.x)}${f(r.rel.y)}${f(r.rel.z)}${f(r.dir.x)}${f(r.dir.y)}${f(r.fov, 1)}`)
+  }
+  const row = (label: string, j: CrossingJolt | null) => j
+    ? `  ${label.padEnd(18)} position ${f(j.position)} m   velocity ${f(j.velocity)} m/s   heading ${f(j.heading)} deg   camera ${f(j.camera)} m   view ${f(j.view)} deg   boom ${f(j.boom)} m`
+    : `  ${label.padEnd(18)} none: the vehicle never crossed`
+  lines.push(row('crossing step', trace.jolt), row('ordinary step', trace.ordinary), row('second after', trace.after))
+  return lines.join('\n')
+}
