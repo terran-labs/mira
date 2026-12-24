@@ -11,6 +11,7 @@
 import { smoothstep } from '../noise'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
+import { type SolvedCave, solvedPlanAt, solvedRockAt } from './springSolve'
 
 /** A rectangle of the height grid as it was before the cavern was carved into it. */
 export interface GroundPatch {
@@ -187,6 +188,20 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
   }
 }
 
+/** Where a cave opens on the hillside. */
+export interface CavernMouth {
+  /** Middle of the opening on the map, and the height of its sill. */
+  x: number
+  y: number
+  z: number
+  /** Unit vector out of the hill. */
+  outX: number
+  outZ: number
+  /** Half the opening's width, and the height of its brow over the sill. */
+  half: number
+  height: number
+}
+
 export interface CavernPlacement {
   /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
@@ -277,6 +292,13 @@ export interface CavernPlacement {
     bend: number
     cathedral?: boolean
   }
+  /**
+   * A cave worked out from its own hill (springSolve.ts, #819). Its rock and its plan are read from
+   * here, and the tunnel, chamber and portal measures above only bound it.
+   */
+  solved?: SolvedCave
+  /** Every opening of a solved cave, the one its stream leaves by first. */
+  mouths?: CavernMouth[]
 }
 
 /** True when this cavern is a cliff-carved spring outlet (either the #572 pilot or planet-wide #705). */
@@ -570,6 +592,8 @@ export function centreline(c: CavernPlacement, s: number): number {
 
 /** Shared floor profile for the heightfield, rock mesh and collider. */
 export function floorAt(c: CavernPlacement, s: number): number {
+  // A solved cave's floor is part of its rock; its sill is the one level it all hangs from.
+  if (c.solved) return c.y
   // Round both grade changes over 16 m. On a 4 m grid even a diagonal
   // triangle then interpolates the floor to within a centimetre.
   const halfBlend = 8
@@ -654,6 +678,7 @@ export function cavernTotalLength(c: CavernPlacement): number {
  * rock's relief, so it is cheap and smooth.
  */
 export function planDistance(c: CavernPlacement, s: number, t: number): number {
+  if (c.solved) return solvedPlanAt(c.solved, c.x + s * c.dirX - t * c.dirZ, c.z + s * c.dirZ + t * c.dirX)
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
@@ -720,6 +745,15 @@ export function planReachBoxes(c: CavernPlacement, reach: number): number[] {
   const r = reach + PLAN_REACH_PAD
   const out: number[] = []
   const everything = () => { out.push(-Infinity, -Infinity, Infinity, Infinity) }
+  if (c.solved) {
+    const { x, z, nx, nz } = c.solved
+    let s0 = Infinity, t0 = Infinity, s1 = -Infinity, t1 = -Infinity
+    for (let k = 0; k < 4; k++) {
+      const p = toLocal(c, k & 1 ? x + nx + r : x - r, k & 2 ? z + nz + r : z - r, { s: 0, t: 0 })
+      s0 = Math.min(s0, p.s); t0 = Math.min(t0, p.t); s1 = Math.max(s1, p.s); t1 = Math.max(t1, p.t)
+    }
+    return [s0, t0, s1, t1]
+  }
   // The bore: within tunnelHalfAt's widest flare of a centreline that stays between 0 and its bends.
   const endS = tunnelEndS(c)
   const h = Math.abs(c.tunnelHalf) * 1.25 + r
@@ -815,7 +849,7 @@ export function planReachSpan(
   out[1] = -Infinity
   if (!planReachFilter) { out[0] = -Infinity; out[1] = Infinity; return out }
   let first = 0
-  if (c) {
+  if (c && !c.solved) {
     first = 4
     const endS = tunnelEndS(c)
     const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
@@ -860,6 +894,13 @@ export function samplePatch(g: GroundPatch, layer: Float32Array, cell: number, h
   return fx + fz <= 1
     ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
     : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+}
+
+/** Solved rock this far from the hollow is plain hill. */
+const SOLVED_SOLID = 2.9
+/** The hill with a solved hollow taken out of it. Its edges are the rock's own, so the join is short. */
+function solvedValue(hill: number, cavity: number): number {
+  return cavity >= SOLVED_SOLID ? hill : smoothMin(hill, cavity, 0.5)
 }
 
 /** What the rock field found at a point, for shading: see `rockField`. */
@@ -999,6 +1040,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
   const hill = ground - y
   // High in the air nothing below can reach the surface.
   if (hill < -6) { out.value = hill; out.skin = 0; return out }
+  if (c.solved) {
+    const cavity = solvedRockAt(c.solved, c.x + s * c.dirX - t * c.dirZ, y, c.z + s * c.dirZ + t * c.dirX)
+    out.value = solvedValue(hill, cavity)
+    out.skin = cavity >= SOLVED_SOLID ? 1 : smoothstep(0.4, 2.2, cavity - hill)
+    return out
+  }
 
   // Tunnel: profiled opening on the floor, with upright walls below floor level and round ends.
   const endS = tunnelEndS(c)
@@ -1246,6 +1293,14 @@ export function rockFieldColumn(
   c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
   ground: number, out: Float32Array, start: number, stride: number,
 ): void {
+  if (c.solved) {
+    const x = c.x + s * c.dirX - t * c.dirZ, z = c.z + s * c.dirZ + t * c.dirX
+    for (let j = 0, fi = start; j < ny; j++, fi += stride) {
+      const y = y0 + j * voxel, hill = ground - y
+      out[fi] = hill < -6 ? hill : solvedValue(hill, solvedRockAt(c.solved, x, y, z))
+    }
+    return
+  }
   const endS = tunnelEndS(c)
   const sc = s < -c.apron ? -c.apron : s > endS ? endS : s
   const ds = s - sc
