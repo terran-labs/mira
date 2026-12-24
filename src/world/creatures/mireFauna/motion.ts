@@ -1,4 +1,4 @@
-import { Group, Vector3 } from 'three/webgpu'
+import { Group, Matrix4, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
@@ -143,43 +143,55 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   return {root,pose}
 }
 
-// Pairs of plant-local surface vertices shared by the hero and middle
-// meshes. On the first three lanterns, follow one quarter of a rib at
-// v=.2. On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
+// Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way
+// the hero leaf faces around it. On the first three lanterns, follow one quarter of a rib at v=.2.
+// On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
 const seats = {
   lantern: [
-    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735],
-    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263],
-    [.3683,2.2454,.9694, .1434,2.2454,1.1705],
+    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735, .817,.575,.044, -.044,.575,.817],
+    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263, .817,.575,.044, -.044,.575,.817],
+    [.3683,2.2454,.9694, .1434,2.2454,1.1705, .817,.575,.044, -.044,.575,.817],
   ],
   crown: [
-    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755],
-    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727],
-    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253],
+    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755, .427,.902,-.06, .198,.974,-.112],
+    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727, -.017,.898,-.44, -.071,.961,-.266],
+    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253, .28,.929,.241, .183,.983,.016],
   ],
 }
 
 export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   const {root,model} = buildTreeFrog(ctx)
   root.name = 'Tree frog '+plant.kind+' '+(i+1)
-  const s = seats[plant.kind][i]
-  const start = new Vector3().fromArray(s).multiplyScalar(plant.scale)
-  const end = new Vector3().fromArray(s,3).multiplyScalar(plant.scale)
-  const up = new Vector3(0,1,0)
-  start.applyAxisAngle(up,plant.yaw).add(plant)
-  end.applyAxisAngle(up,plant.yaw).add(plant)
-  const bearing = Math.atan2(end.z-start.z,end.x-start.x)
+  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
+  root.rotation.order = 'YXZ'
+  const world = new Vector3(0,1,0)
+  const [start,end,faceStart,faceEnd] = [0,3,6,9].map(k =>
+    new Vector3().fromArray(seats[plant.kind][i],k).applyAxisAngle(world,plant.yaw))
+  start.multiplyScalar(plant.scale).add(plant)
+  end.multiplyScalar(plant.scale).add(plant)
+  faceStart.normalize()
+  faceEnd.normalize()
+  const across = new Vector3().subVectors(end,start).normalize()
+  // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
+  // it. That way lies on the same side of its hop at both ends.
+  const steep = plant.kind==='lantern'
+  const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
+  const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
   function pose(frame: Moment) {
     const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
     const out = rise(t,3,3.57), back = rise(t,13,13.57)
     const u = out-back
-    root.position.lerpVectors(start,end,u)
-    root.position.y += model.stand+.22*4*u*(1-u)
-    root.rotation.y = -bearing-Math.PI*(rise(t,9,11)-rise(t,18,20))
+    // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
+    const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
+      : rise(t,9,11)-rise(t,18,20)
+    up.lerpVectors(faceStart,faceEnd,u).normalize()
+    ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
+    root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
     p.leap = u
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
-    p.cling = plant.kind==='lantern' ? .57 : 0
+    p.cling = 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)

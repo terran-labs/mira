@@ -5,6 +5,8 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
+import { frog, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { grow } from '../../src/world/terrain/mireFlora/flora'
 
 class MarshBatch extends FaunaBatch {
   pieces = new Map<THREE.Object3D,THREE.BufferGeometry>()
@@ -160,4 +162,38 @@ it.each([false,true])('keeps the frog attached through a leap and expands the ca
   model.pose({...rest,cling:1,crouch:1,headPitch:1},1)
   check.bounds()
   check.dispose()
+})
+
+// Found in pictures (#863): the frogs sat level on leaves that stand almost upright, so from one side
+// only their toes came through and from the other half a frog. Measured on the leaf the game grows.
+it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of its %s leaf',kind => {
+  const plant = {kind,x:0,z:0,y:0,scale:1.3,yaw:.7}
+  const leaf = grow(kind,0,802).scale(1.3,1.3,1.3).rotateY(.7), corner = leaf.attributes.position, order = leaf.index!.array
+  for (let i=0;i<3;i++) {
+    const ctx = sample(false), {root,pose} = frog(ctx,plant,i)
+    // Mid rest on each side of the hop, whatever the frog's own start.
+    for (const t of [8,17.4]) {
+      pose({t:t-3*i-(kind==='crown' ? 1 : 0)+20,now:5,night:1,ground:() => 0,visitors:[],size:2048} satisfies Moment)
+      root.updateMatrixWorld(true)
+      const near: THREE.Triangle[] = []
+      const at = root.position, q = new THREE.Vector3(), v = new THREE.Vector3(), n = new THREE.Vector3()
+      for (let k=0;k<order.length;k+=3) {
+        const face = new THREE.Triangle(...([0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(corner,order[k+j])) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]))
+        if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
+      }
+      expect(near.length).toBeGreaterThan(0)
+      let deepest = 0, lowest = Infinity
+      for (const [anchor,g] of ctx.batch.pieces) for (let k=0;k<g.attributes.position.count;k++) {
+        v.fromBufferAttribute(g.attributes.position,k).applyMatrix4(anchor.matrixWorld)
+        let gap = Infinity, side = 0
+        for (const face of near) {
+          const d = face.closestPointToPoint(v,q).distanceTo(v)
+          if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
+        }
+        lowest = Math.min(lowest,gap)
+        if (side<0) deepest = Math.max(deepest,gap)
+      }
+      if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+    }
+  }
 })
