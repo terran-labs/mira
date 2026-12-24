@@ -73,6 +73,8 @@ export function createGardener(ctx: WorldFaunaContext, bell: Bell = 'husk') {
       const now = route.at(t, worldVehicles(), data.size)
       point.copy(now.position)
       task.cap.copy(now.cap)
+      task.dome = now.dome
+      task.yaw = now.yaw
       task.look = now.look
       task.turn = now.turn
       task.tending = now.tending
