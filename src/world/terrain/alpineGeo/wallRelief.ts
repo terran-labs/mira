@@ -1,4 +1,8 @@
-import { pperlin, smoothstep } from '../noise'
+import { hash2, pperlin, smoothstep } from '../noise'
+
+// tan(14 degrees). The toe allowance affects the shared height field, so
+// use the same literal on every engine.
+const BUGGY_GRADE = 0.24932800284318068
 
 interface WallTuning {
   troughGrade: number
@@ -33,17 +37,27 @@ function grade2(field: Float64Array | Float32Array, k: number, span: number) {
 /** Find the mouths of the strongest chutes on the eroded wall. Several
  * adjacent stations can describe one mouth. Keep the deepest, and merge
  * neighbouring deposits by their upper surface, never by addition. */
-function screeFans(mouths: number[], channels: Float32Array, relief: Float64Array, span: number, cell: number) {
+function screeFans(mouths: number[], channels: Float32Array, walls: Float32Array, relief: Float64Array,
+  span: number, cell: number, seed: number) {
   const n = span / 2
   const fans = new Float32Array(span * span)
   const cones: number[] = []
-  const sep = 42 / cell
-  mouths.sort((a, b) => channels[b] - channels[a])
+  const sep = 34 / cell
+  const grain = Math.max(1, Math.round(span * cell / 11))
+  const outlets: { p: number; score: number }[] = []
+  // Choose a station part way up each chute. The strongest noise sample
+  // can be right on the floor, leaving almost no drop to build a fan.
   for (const k of mouths) {
-    const x = 2 * (k % n), z = 2 * Math.floor(k / n)
-    const p = x + z * span
+    const p = 2 * (k % n) + 2 * Math.floor(k / n) * span
+    const head = Math.min(26, 6 + 0.21 * walls[k])
     const h = relief[p]
-    if (h < 7 || h > 18 || grade2(relief, p, span) < cell * cell) continue
+    if (h < 5 || h > head + 7 || grade2(relief, p, span) < cell * cell) continue
+    outlets.push({ p, score: channels[k] / (1 + Math.abs(h - head) / 8) })
+  }
+  outlets.sort((a, b) => b.score - a.score)
+  for (const { p } of outlets) {
+    const x = p % span, z = Math.floor(p / span)
+    const h = relief[p]
     if (cones.some(other => {
       const dx = Math.abs(x - other % span), dz = Math.abs(z - Math.floor(other / span))
       return Math.min(dx, span - dx) ** 2 + Math.min(dz, span - dz) ** 2 < sep * sep
@@ -59,12 +73,51 @@ function screeFans(mouths: number[], channels: Float32Array, relief: Float64Arra
         const d = Math.sqrt(i * i + j * j) * cell
         if (d >= radius) continue
         const t = row + (x + span + i) % span
-        const y = d < radius * 0.5 ? h - 0.62 * d : 0.18 * (radius - d)
+        let y = d < radius * 0.5 ? h - 0.62 * d : 0.18 * (radius - d)
+        if (d > radius * 0.42) {
+          // Broken blocks at the change of slope, fading into grass.
+          const blocks = pperlin((x + i) * grain / span, (z + j) * grain / span, seed + 41, grain, grain)
+          y += 1.25 * blocks * smoothstep(0.42, 0.65, d / radius) * smoothstep(0, 2, y)
+        }
         if (y > fans[t]) fans[t] = y
       }
     }
   }
   return fans
+}
+
+// Carry the thin edge of the fan onto gentle ground without using more
+// than the spare climb on the underlying relief. Deposits only add height,
+// so the larger of two allowances bounds the change between neighbours.
+function toeRoom(field: Float64Array, span: number, x: number, z: number, cell: number) {
+  const step = cell * BUGGY_GRADE
+  const h = field[z * span + x]
+  let room = 0.8 * step
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    if (!i && !j) continue
+    const k = ((z + j + span) % span) * span + (x + i + span) % span
+    const rise = Math.abs(h - field[k])
+    const limit = i && j ? step * Math.SQRT2 : step
+    if (rise <= limit) room = Math.min(room, limit - rise)
+    if (!i || !j) {
+      // Two central differences may change at once.
+      const slope = Math.sqrt(grade2(field, k, span))
+      if (slope <= 2 * step) room = Math.min(room, (2 * step - slope) * Math.SQRT1_2)
+    }
+  }
+  return room
+}
+
+// A joint is a shared end of two straight panels. Jittering each end by
+// up to 4 m gives runs of about 20 to 36 m. The even count closes the
+// alternating folds at the seam. A typical fold turns through 20 degrees.
+function panelOffset(t: number, count: number, seed: number) {
+  const joint = (i: number) => i + 0.28 * (hash2((i + count) % count, 0, seed) / 4294967296 - 0.5)
+  const k = Math.floor(t + 0.5)
+  const centre = joint(k)
+  const end = joint(t < centre ? k - 1 : k + 1)
+  const fraction = (t - centre) / (end - centre)
+  return (k & 1 ? -1 : 1) * (1 - 2 * fraction)
 }
 
 /** The 8 m stations tell us which face we are on. Move that face sideways
@@ -73,12 +126,20 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
   const walls = new Float32Array(n * n)
   const shiftX = new Float32Array(n * n), shiftZ = new Float32Array(n * n)
   const channels = new Float32Array(n * n)
+  const rim = new Float32Array(n * n)
   const mouths: number[] = []
   let fans: Float32Array | undefined
   const span = n * 2
   const size = span * cell
   const inv = 1 / span
   const periods = Math.max(1, Math.round(size / 74))
+  const panels = 2 * Math.max(1, Math.round(size / 56))
+  // Resolve one riser and its softer apron over at least three cells.
+  // At grade 1.6 this is 19.2 m of rise over 12 m of run, split into
+  // 12 m of hard rock and a 7.2 m rise on a 9 m apron (39 degrees).
+  const pitch = Math.max(T.troughPitch, 3 * cell * T.troughGrade)
+  const apronGrade = Math.min(0.8 / T.troughGrade, 1)
+  const stepStrength = Math.min(1, T.troughLedge / (2 * cell))
   const audit = T.troughReport ? coverage(T, cell, span) : null
 
   function mark(k: number, i: number, j: number, high: number, dist: Float64Array) {
@@ -95,14 +156,25 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const x = (i * 2 * cell - dx * across) * periods / size
     const z = (j * 2 * cell - dz * across) * periods / size
     const rib = pperlin(x, z, seed + 1, periods, periods)
-    const relief = smoothstep(24, 90, high)
+    const relief = smoothstep(20, 105, high)
     // Deepen a few of the most recessed bays into chutes. The projected
     // field carries the same drainage line from the lip to the scree.
-    const chute = smoothstep(0.28, 0.59, -rib)
+    const chute = smoothstep(0.28 - 0.06 * relief, 0.58, -rib)
     channels[k] = chute
     if (chute > 0.38) mouths.push(k)
-    const offset = T.troughSpur * ((0.85 + 0.35 * relief) * (smoothstep(-0.43, 0.43, rib) - 0.5)
-      - chute * (0.22 + 0.42 * relief)) * scale / cell
+    const shoulder = smoothstep(-0.43, 0.43, rib)
+    // Use the same projected contour at the foot and the lip. Weight each
+    // family by how nearly it runs along the wall to avoid a grid of cuts.
+    const alongX = panelOffset(x * panels / periods, panels, seed + 3)
+    const alongZ = panelOffset(z * panels / periods, panels, seed + 4)
+    const fold = (alongX * dz * dz + alongZ * dx * dx) / Math.max(1, dx * dx + dz * dz)
+    const offset = T.troughSpur * ((0.62 + 0.78 * relief) * (shoulder - 0.5)
+      - chute * (0.14 + 0.54 * relief) + 0.096 * fold * (1 - chute)) * scale / cell
+    // The same drainage line cuts through the skyline. Resistant rock
+    // between cuts survives as smaller towers on the forward shoulders.
+    const joint = pperlin(x * 2, z * 2, seed + 2, periods * 2, periods * 2)
+    const tower = shoulder * smoothstep(-0.14, 0.44, joint)
+    rim[k] = Math.min(0.13 * high, 0.42 * T.troughSpur) * (0.72 * tower - chute)
     shiftX[k] = dx * offset
     shiftZ[k] = dz * offset
   }
@@ -115,27 +187,34 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const p = a + x, q = a + r, u = b + x, v = b + r
     const high = (walls[p] + walls[q] + walls[u] + walls[v]) * 0.25
     const k = j * span + i
-    if (!fans && mouths.length) fans = screeFans(mouths, channels, relief, span, cell)
-    const deposit = fans ? fans[k] : 0
+    if (!fans && mouths.length) fans = screeFans(mouths, channels, walls, relief, span, cell, seed)
+    let deposit = fans ? fans[k] : 0
     if (high < 20 && !deposit) {
       audit?.record(i, j, y, y, y, original, weight, high, false, false, false)
       return y
     }
 
     // A cell can stand on a ramp yet lose its route when the next sample
-    // moves, because the grade spans both neighbours. Keep that stencil
-    // intact at gentle crossings. The lab repeats this on the finished world.
+    // moves, because the grade spans both neighbours. Keep the wall out
+    // of that stencil. Only the thin toe can spread onto gentle crossings.
     const g = grade2(relief, k, span)
-    const limit = (2 * cell * 0.28) ** 2
     const row = j * span
-    const protect = g <= limit
-      || grade2(relief, row + (i + 1) % span, span) <= limit
-      || grade2(relief, row + (i + span - 1) % span, span) <= limit
-      || grade2(relief, ((j + 1) % span) * span + i, span) <= limit
-      || grade2(relief, ((j + span - 1) % span) * span + i, span) <= limit
-    if (protect) {
-      audit?.record(i, j, y, y, y, original, weight, high, false, false, false)
-      return y
+    const gentle = Math.min(g,
+      grade2(relief, row + (i + 1) % span, span),
+      grade2(relief, row + (i + span - 1) % span, span),
+      grade2(relief, ((j + 1) % span) * span + i, span),
+      grade2(relief, ((j + span - 1) % span) * span + i, span))
+    if (deposit > 0 && floor + deposit > y) {
+      // A deep cone can fill the carved chute. Above the original ground
+      // taper its extra fill to the toe, or the last steep cell forms a dam.
+      const toe = toeRoom(relief, span, i, j, cell)
+      const fill = toe + 0.62 * cell * smoothstep(0.28, 0.62, Math.sqrt(gentle) / (2 * cell))
+      deposit = Math.min(deposit, Math.max(0, y - floor + fill))
+    }
+    if (gentle <= (2 * cell * 0.28) ** 2) {
+      const toe = deposit > 0 ? Math.max(0, floor + deposit - y) : 0
+      audit?.record(i, j, y, y, y + toe, original, weight, high, false, false, toe > 0, 0, toe > 0)
+      return y + toe
     }
 
     const slope = Math.sqrt(g) / (2 * cell)
@@ -144,42 +223,69 @@ export function troughLedges(n: number, cell: number, seed: number, T: WallTunin
     const envelope = high < 20 ? 0 : smoothstep(0.3, 0.68, slope) * smoothstep(1, 4, support)
       * smoothstep(0, 6, y - floor) * smoothstep(-4 - 9 * chute, 5 - 4 * chute, high - (y - floor))
     let moved = y
+    let lip = 0
     if (envelope > 0 && T.troughSpur > 0) {
       const sx = (shiftX[p] + shiftX[q] + shiftX[u] + shiftX[v]) * 0.25
       const sz = (shiftZ[p] + shiftZ[q] + shiftZ[u] + shiftZ[v]) * 0.25
       const delta = sample(relief, span, i + sx, j + sz) - relief[k]
       moved += envelope * Math.max(floor - y, Math.min(Math.max(0, floor + high - y), delta))
+      const crown = (rim[p] + rim[q] + rim[u] + rim[v]) * 0.25
+      const depth = floor + high - y
+      lip = envelope * crown * (1 - smoothstep(2, Math.min(26, 0.46 * high), Math.abs(depth)))
+      moved = Math.max(floor, moved + lip)
     }
 
-    // Use one spacing in world metres. A low wall intersects one hard
-    // bed, a tall wall exposes a stack. Reserve more run for the main
-    // ledges and pinch the intervening beds out along the strike.
+    // The steep face breaks at two changes of grade per bed. On gentler
+    // shoulders the aprons widen into traversable treads instead.
     let shaped = moved
     let onTread = false
-    const pitch = T.troughPitch
-    if (envelope > 0 && pitch > 0 && T.troughLedge > 0) {
+    if (envelope > 0 && T.troughPitch > 0 && T.troughLedge > 0) {
       const bed = T.troughBed + 9 * pperlin(i * inv * 4, j * inv * 4, seed, 4, 4)
-      const layer = Math.round((moved - bed) / pitch)
-      const level = bed + layer * pitch
-      const edge = Math.min(level - floor, floor + high - level)
-      const h = moved - level
-      const spanY = Math.min(pitch * 0.5, edge)
-      if (edge > 3 && Math.abs(h) < spanY) {
-        const outcrop = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer, 10, 10)
-        const main = layer % 2 === 0 || high < 42
-        const width = T.troughLedge * (main ? 1.35 : 0.8)
-        const share = Math.min(0.68, Math.max(0.38, 1 - slope / 2.65))
-        const tread = Math.min(share * spanY, 0.5 * width * Math.max(1, slope))
-          * smoothstep(-0.58, main ? -0.23 : 0.09, outcrop)
-        const rise = Math.max(0, Math.abs(h) - tread) * spanY / (spanY - tread)
-        const exposure = envelope * smoothstep(3, 7, edge) * (1 - smoothstep(0.22, 0.78, chute))
-        shaped += exposure * ((h < 0 ? -rise : rise) - h)
-        onTread = Math.abs(h) <= tread && exposure > 0
+      const face = smoothstep(0.88, 1.35, slope)
+      const exposure = envelope * (1 - smoothstep(0.22, 0.78, chute))
+        * smoothstep(0, 5, Math.min(moved - floor, floor + high - moved))
+      if (face > 0) {
+        // The middle three quarters of the interval are the soft bed.
+        // The two half risers meet at the next bed without a height jump.
+        const phase = (moved - bed) / pitch
+        const t = phase - Math.round(phase)
+        const offset = Math.min(Math.abs(t), 3 * (0.5 - Math.abs(t)))
+        shaped -= Math.sign(t) * offset * (1 - apronGrade) * pitch * exposure * face * stepStrength
+      }
+      if (face < 1) {
+        const layer = 2 * Math.round((moved - bed) / (2 * pitch))
+        const level = bed + layer * pitch
+        const sign = moved < level ? -1 : 1
+        const next = level + sign * pitch
+        const h = Math.abs(moved - level)
+        const mainEdge = Math.min(level - floor, floor + high - level)
+        const nextEdge = Math.min(next - floor, floor + high - next)
+        const run = T.troughLedge * Math.max(1, slope) * 0.5
+        const band = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer, 10, 10)
+        let major = run * 1.35 * smoothstep(-0.58, -0.23, band) * smoothstep(3, 7, mainEdge)
+        let minor = 0
+        if (nextEdge > 3) {
+          // A low wall may fall entirely between two main beds. In that
+          // case keep the intervening ledge and let it take the full run.
+          const lone = 1 - smoothstep(3, 7, high - nextEdge - pitch)
+          const lens = pperlin(i * inv * 10, j * inv * 10, seed + 7 + layer + sign, 10, 10)
+          const thin = smoothstep(-0.23, 0.15, lens) * smoothstep(32, 65, high)
+          minor = run * smoothstep(3, 7, nextEdge) * (1.35 * lone + 0.65 * (1 - lone) * thin)
+        }
+        const budget = pitch * Math.min(0.68, Math.max(0.34, 1 - slope / 3.4))
+        if (major + minor > budget) {
+          const scale = budget / (major + minor)
+          major *= scale
+          minor *= scale
+        }
+        const rise = Math.min(1, Math.max(0, (h - major) / (pitch - major - minor)))
+        shaped += exposure * (1 - face) * sign * (pitch * rise - h)
+        onTread = (major > 0 && h <= major || minor > 0 && h >= pitch - minor) && exposure > 0
       }
     }
     const fan = deposit > 0 && floor + deposit > shaped
     if (fan) shaped = floor + deposit
-    audit?.record(i, j, y, moved, shaped, original, weight, high, onTread && !fan, chute > 0.38, fan)
+    audit?.record(i, j, y, moved, shaped, original, weight, high, onTread && !fan, chute > 0.38, fan, lip)
     return shaped
   }
   return { mark, shape, audit }
@@ -193,11 +299,12 @@ function coverage(T: WallTuning, cell: number, span: number) {
   const after = new Float32Array(span * span).fill(NaN)
   const ramp = new Uint8Array(after.length)
   const treads: number[] = []
-  const climb = Math.tan(14 * Math.PI / 180)
-  const step = climb * cell
+  const probeBeds: number[] = []
+  const step = BUGGY_GRADE * cell
+  let towers = 0, notches = 0, toes = 0
   let shifted = 0, bedded = 0, changed = 0, probe = 0, fans = 0, gullies = 0
   function record(i: number, j: number, y: number, moved: number, shaped: number, original: number,
-    weight: number, support: number, tread: boolean, chute: boolean, fan: boolean) {
+    weight: number, support: number, tread: boolean, chute: boolean, fan: boolean, lip = 0, toe = false) {
     const k = j * span + i
     const initial = Math.fround(original + (y - original) * weight)
     const warp = Math.fround(original + (moved - original) * weight)
@@ -208,10 +315,16 @@ function coverage(T: WallTuning, cell: number, span: number) {
     if (warp !== after[k] && !fan) bedded++
     if (initial === after[k]) return
     if (fan) fans++
+    if (toe) toes++
+    if (lip * weight > 1) towers++
+    if (lip * weight < -1) notches++
     if (chute) gullies++
     changed++
     if (Math.abs((i - span / 2) * cell - T.troughProbeX) <= 64
-      && Math.abs((j - span / 2) * cell - T.troughProbeZ) <= 64) probe++
+      && Math.abs((j - span / 2) * cell - T.troughProbeZ) <= 64) {
+      probe++
+      if (warp !== after[k] && !fan) probeBeds.push(k)
+    }
   }
   function print() {
     const at = (x: number, z: number) => ((z + span) % span) * span + (x + span) % span
@@ -253,7 +366,15 @@ function coverage(T: WallTuning, cell: number, span: number) {
         example ??= [(x - span / 2) * cell, after[k], (z - span / 2) * cell]
       }
     }
-    console.log('Trough cells', JSON.stringify({ shifted, bedded, changed, probe, gullies, fans,
+    // Use the lab's central differences. These counts describe the
+    // composed wall, before roads and other later terrain passes.
+    let aprons = 0, risers = 0
+    for (const k of probeBeds) {
+      const degrees = Math.atan(Math.sqrt(grade2(after, k, span)) / (2 * cell)) * 180 / Math.PI
+      if (degrees >= 35 && degrees <= 45) aprons++
+      if (degrees >= 65) risers++
+    }
+    console.log('Trough cells', JSON.stringify({ shifted, bedded, changed, probe, aprons, risers, gullies, fans, toes, towers, notches,
       tread: treads.length, width: 2 * radius * cell, fullTread, joined, example }))
   }
   return { record, print }
