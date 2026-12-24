@@ -71,6 +71,13 @@ async function shoot(world, size) {
     if (resolved.seed !== resolved.wanted || resolved.bases !== 2 || resolved.arch !== true) throw new Error(`the world did not settle: ${JSON.stringify(resolved)}`)
     await sleep(500)
     await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.() && !!window.mira.terrain.data?.spaceBases?.length, null, { timeout: 60000 })
+    // Turning the bases and the arch on builds the world again, more than once, and each time puts the
+    // car back where it was. Wait for the last of it: the same ground for three seconds.
+    await page.waitForFunction(() => {
+      const w = window, data = w.mira.terrain.data, now = performance.now()
+      if (w.archLandData !== data || w.mira.terrain.ready === false) { w.archLandData = data; w.archLandSince = now }
+      return now - w.archLandSince > 3000
+    }, null, { timeout: 60000, polling: 200 })
     await hideInterface(page)
     for (const facing of ['arriving', 'toward']) {
       await page.evaluate(facing => {
@@ -86,12 +93,15 @@ async function shoot(world, size) {
         still = speed < 0.3 ? still + 1 : 0
         await sleep(250)
       }
+      const off = await page.evaluate(() => { const s = window.mira, t = s.terrain, at = t.data.spaceBases[0].featured, p = s.player.body.translation(), n = t.data.size, w = v => v - Math.round(v / n) * n; return Math.hypot(w(p.x - at.x), w(p.z - at.z)) })
+      if (off > 8) throw new Error(`the car stands ${off.toFixed(0)} m from the landing (${facing})`)
       // The ground's detail and the eye's adaptation settle.
       await sleep(4000)
-      const seen = await page.evaluate(() => {
+      const seen = await page.evaluate(async () => {
+        const contract = await import('/src/world/arch/contract.ts')
         const s = window.mira, t = s.terrain, cam = s.game.camera, site = t.worldArchSite().pose, size = t.data.size, fall = 1 / (2 * 0.37613 * size)
         const wrap = v => v - Math.round(v / size) * size
-        const dx = wrap(site.p[0] - cam.position.x), dz = wrap(site.p[2] - cam.position.z), D = Math.hypot(dx, dz), sill = site.p[1] - 6.5, top = sill + 35
+        const dx = wrap(site.p[0] - cam.position.x), dz = wrap(site.p[2] - cam.position.z), D = Math.hypot(dx, dz), sill = site.p[1] - contract.ARCH_OPENING_HEIGHT / 2, top = sill + 28
         let steepest = -Infinity
         for (let d = 8; d < D - 23; d += 4) {
           const x = cam.position.x + dx / D * d, z = cam.position.z + dz / D * d
@@ -101,10 +111,10 @@ async function shoot(world, size) {
         const lowest = cam.position.y + steepest * D + D * D * fall
         const v = cam.position.clone(); v.set(cam.position.x + dx, top - D * D * fall, cam.position.z + dz)
         cam.updateMatrixWorld(); v.project(cam)
-        return { distance: D, eye: cam.position.y - t.heightAt(cam.position.x, cam.position.z), shows: Math.max(0, Math.min(35, top - lowest)), short: Math.max(0, lowest - top), at: v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 ? [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)] : null }
+        return { distance: D, eye: cam.position.y - t.heightAt(cam.position.x, cam.position.z), shows: Math.max(0, Math.min(28, top - lowest)), short: Math.max(0, lowest - top), at: v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 ? [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)] : null }
       })
       await page.screenshot({ path: path.join(out, `landing-${name}-${facing}.png`) })
-      console.log(`LANDING ${name} ${facing}: arch ${seen.distance.toFixed(0)} m off, eye ${seen.eye.toFixed(1)} m up, ${seen.shows.toFixed(1)} of 35 m of stone over the ground${seen.short > 0 ? `, its crown ${seen.short.toFixed(0)} m below what is in sight` : ''}, crown ${seen.at ? `at ${seen.at.join(', ')}` : 'outside the frame'} (${clock()})`)
+      console.log(`LANDING ${name} ${facing}: arch ${seen.distance.toFixed(0)} m off, eye ${seen.eye.toFixed(1)} m up, ${seen.shows.toFixed(1)} of 28 m of the ring over the ground${seen.short > 0 ? `, its crown ${seen.short.toFixed(0)} m below what is in sight` : ''}, crown ${seen.at ? `at ${seen.at.join(', ')}` : 'outside the frame'} (${clock()})`)
     }
   } catch (e) {
     failures++
