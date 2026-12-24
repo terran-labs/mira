@@ -126,6 +126,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.range` | 0.5 | 0.6 | 0.8 | 1 | 1 | 1.2 |
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
+| `bases.nightLights` | 0 | default | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
 | `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
