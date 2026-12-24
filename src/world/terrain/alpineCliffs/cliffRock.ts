@@ -33,7 +33,7 @@ export class CliffRock {
   private readonly stepZ: number
   private readonly near: SceneryOccupancy<Standing>
 
-  constructor(cliffs: readonly TerrainOutcropping[], shell: BufferGeometry, private readonly sampler: HeightSampler) {
+  constructor(readonly cliffs: readonly TerrainOutcropping[], shell: BufferGeometry, private readonly sampler: HeightSampler) {
     const at = shell.getAttribute('position'), cavity = shell.getAttribute('cliffCavity'), index = shell.index!
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, reach = 0
     for (let i = 0; i < at.count; i++) {

@@ -11,6 +11,7 @@ import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { CliffRock } from '../../src/world/terrain/alpineCliffs/cliffRock'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { goatTrailLines, trailLedges } from '../../src/world/terrain/goatTrails/lines'
@@ -56,5 +57,16 @@ describe.each([[7, 2], [23, 2], [29, 1]])('on Alpine seed %i, revision %i', (see
     for (const [k, { pts }] of lines.entries()) {
       expect(inside(Array.from({ length: pts.length / 2 }, (_, i) => [pts[2 * i], pts[2 * i + 1]] as const), .1), `trail ${k}`).toEqual([])
     }
+  })
+
+  // The bug: a brush stroke took a cliff away, and the goats still walked round where it had been.
+  it('goats keep out of the cliffs that stand now, not those that stood when the world was made', () => {
+    const spots = walls.flatMap(({ x, z }) => [-12, -6, 0, 6, 12].map(d => [x + d, z] as const))
+    const rock = (of: (x: number, z: number, r: number) => boolean) => spots.map(([x, z]) => of(x, z, 1))
+    const before = rock((x, z, r) => cliffs.rockOver(x, z, r)), left = walls.filter((_, k) => k % 2 > 0), fresh = new CliffRock(left, shell, sampler)
+    Object.assign(cliffs, { items: left })
+    const now = rock((x, z, r) => cliffs.rockOver(x, z, r))
+    expect(now).toEqual(rock((x, z, r) => fresh.over(x, z, r)))
+    expect(now, 'half the cliffs gone').not.toEqual(before)
   })
 })

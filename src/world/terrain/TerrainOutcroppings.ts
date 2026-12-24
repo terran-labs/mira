@@ -155,6 +155,8 @@ export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
+  /** What stands, as laid out. Put another list here and rockOver() answers for that one. */
+  private items: readonly TerrainOutcropping[] = []
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
@@ -233,7 +235,10 @@ export class TerrainOutcroppings implements System {
 
   /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
   rockOver(x: number, z: number, r: number): boolean {
-    return this.cliffRock?.over(x, z, r) ?? false
+    if (!this.cliffView) return false // Only Alpine has these cliffs.
+    // Made when first asked about a list, so whatever lays the cliffs out anew need not remember it.
+    if (this.cliffRock?.cliffs !== this.items) this.cliffRock = new CliffRock(this.items, this.batches[0].mesh.geometry, this.sampler)
+    return this.cliffRock.over(x, z, r)
   }
 
   /**
@@ -288,6 +293,7 @@ export class TerrainOutcroppings implements System {
     const anchors = recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
     const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    this.items = items
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -295,10 +301,7 @@ export class TerrainOutcroppings implements System {
     const { geometries, matBundle } = this.ensureRecipeAssets(recipe)
     matBundle.syncTerrain?.(data)
     matBundle.bakeContacts?.(this.sampler, items, geometries[0])
-    if (procedural) {
-      this.cliffView = new CliffView()
-      this.cliffRock = new CliffRock(items, geometries[0], this.sampler)
-    }
+    if (procedural) this.cliffView = new CliffView()
 
     const buckets: [TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[], TerrainOutcropping[]] = [[], [], [], []]
     for (let i = 0; i < items.length; i++) {
@@ -761,6 +764,7 @@ export class TerrainOutcroppings implements System {
     this.batches = []
     this.candidates.length = 0
     this.activeRecipe = null
+    this.items = []
     this.lastActive = false
     this.cullDirty = true
     this.stats = emptyStats()
