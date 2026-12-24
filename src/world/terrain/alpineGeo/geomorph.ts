@@ -152,7 +152,7 @@ export const GEOMORPH = {
   troughGrade: 1.6,
   troughGaps: 0.4,
   /** How much further in the grass runs at a gap, as a share of the massif's width. */
-  gapReach: 0.4,
+  gapReach: 0,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
