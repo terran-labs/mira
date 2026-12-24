@@ -13,7 +13,7 @@
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -329,12 +329,34 @@ export class VoiceControl {
     if (driving && !this.driving) { this.retries = 0; this.retryAt = 0 }
     this.driving = driving
     this.rejoin(performance.now())
+    this.renew(performance.now())
     this.readout.frame(driving, this.live)
     this.positionSpeakers()
     this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     if (key !== this.lastKey) this.render()
   }
+
+  /**
+   * A connection that has grown towards the room's limit is replaced by a fresh one before the
+   * room would refuse it and end voice (#937, shared/voice.ts). It goes through the same path as
+   * any return (#853), so the mute and the channel carry over. Past the soft mark it waits for a
+   * moment when nobody is heard speaking; past the hard mark it does not wait.
+   */
+  private renew(now: number): void {
+    const session = this.session
+    if (!session || !this.live || !this.wanted || now - this.liveSince < VOICE_RENEW_MIN_AGE_MS) return
+    const bytes = session.answerBytes
+    if (!(bytes >= VOICE_RENEW_SOFT_BYTES)) return
+    if (bytes < VOICE_RENEW_HARD_BYTES && this.anySpeaking) return
+    this.renewals++
+    this.stop(true, 'renew')
+    this.retryAt = 0
+    // A renewal is not a failed return: it must not use up the tries a dropped connection gets.
+    this.retries = -1
+  }
+  /** Sessions replaced for size since the page loaded, for diagnostics. */
+  renewals = 0
 
   /** Start again when the player's choice stands and the room and world are back; a few tries, then stop asking. */
   private rejoin(now: number): void {

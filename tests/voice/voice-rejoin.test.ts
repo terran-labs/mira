@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { voiceOn } from '../../shared/voice'
+import { VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, voiceOn } from '../../shared/voice'
 
 interface FakeState { status: 'off' | 'requesting' | 'live' | 'error'; muted: boolean; speaking: boolean; failure?: string; ended?: string }
 const made: FakeSession[] = []
@@ -15,6 +15,8 @@ let nextEnable: string = 'live'
 class FakeSession {
   state: FakeState = { status: 'off', muted: false, speaking: false }
   disposed = false
+  /** What the browser's last answer to the room weighed (#937). */
+  answerBytes = 0
   constructor(readonly options: { muted?: boolean; onState(state: FakeState): void }) { made.push(this); if (options.muted) this.state = { ...this.state, muted: true } }
   set(patch: Partial<FakeState>) { this.state = { ...this.state, ...patch }; this.options.onState(this.state) }
   async enable() {
@@ -231,5 +233,80 @@ describe('voice comes back by itself', () => {
     expect(made.at(-1)!.options.muted).toBe(false)
     expect(sent.filter(m => m.type === 'voice-channel')).toEqual([])
     vc.dispose()
+  })
+
+  // Renewing a grown connection (#937). The bug: after about 30 mutes or returns to earshot the
+  // browser's answer passed the room's size limit and voice ended. Marks come from shared/voice.ts.
+  /** Another player whose voice this listener hears, loud while `heard.level` is 1. */
+  const speaker = (vc: unknown) => {
+    const heard = { level: 1 }
+    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    return heard
+  }
+
+  it('replaces a connection grown past the hard mark, keeping the mute, even while someone speaks', async () => {
+    const c = await turnedOn()
+    c.mute()
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    const old = made.at(-1)!
+    speaker(c.vc)
+    await c.frame(true, 200)
+    expect(c.vc.anySpeaking).toBe(true)
+    old.answerBytes = VOICE_RENEW_HARD_BYTES
+    await c.frame(true, 200)
+    await c.frame(true, 200)
+    expect(old.disposed).toBe(true)
+    expect(c.live()).toBe(1)
+    expect(made.at(-1)).not.toBe(old)
+    expect(made.at(-1)!.state.muted).toBe(true)
+  })
+
+  it('past the soft mark waits for a moment when nobody is heard speaking', async () => {
+    const c = await turnedOn()
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    const old = made.at(-1)!
+    const heard = speaker(c.vc)
+    await c.frame(true, 200)
+    expect(c.vc.anySpeaking).toBe(true)
+    old.answerBytes = VOICE_RENEW_SOFT_BYTES
+    for (let i = 0; i < 5; i++) await c.frame(true, 200)
+    expect(old.disposed).toBe(false)
+    heard.level = 0
+    for (let i = 0; i < 20 && !old.disposed; i++) await c.frame(true, 200) // however long the mark holds
+    expect(old.disposed).toBe(true)
+    for (let i = 0; i < 20 && c.live() === 0; i++) await c.frame(true, 200)
+    expect(c.live()).toBe(1)
+  })
+
+  it('leaves a small connection alone, and never renews just after a join or a return', async () => {
+    const c = await turnedOn()
+    const first = made.at(-1)!
+    first.answerBytes = VOICE_RENEW_SOFT_BYTES - 1
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    await c.frame()
+    expect(first.disposed).toBe(false)
+    // Grown, and old enough: renewed once.
+    first.answerBytes = VOICE_RENEW_HARD_BYTES
+    await c.frame()
+    await c.frame()
+    const second = made.at(-1)!
+    expect(second).not.toBe(first)
+    // The new one reads as grown at once (it cannot be, but if it did): no second renewal on its heels.
+    second.answerBytes = VOICE_RENEW_HARD_BYTES
+    await c.frame()
+    await c.frame()
+    expect(second.disposed).toBe(false)
+    expect(made.at(-1)).toBe(second)
+  })
+
+  it('does not bring voice back after the player turned it off with a grown connection', async () => {
+    const c = await turnedOn()
+    await c.frame(true, VOICE_RENEW_MIN_AGE_MS + 1)
+    made.at(-1)!.answerBytes = VOICE_RENEW_HARD_BYTES
+    c.tap() // off
+    await c.settle()
+    await c.frame()
+    await c.frame(true, 5_000)
+    expect(c.live()).toBe(0)
   })
 })
