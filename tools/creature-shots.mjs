@@ -2,7 +2,7 @@
 //
 //   cd <the worktree to film> && tools/heavy.sh node <this file> <out> [list,list] [--only=text]
 //
-// Lists: ice, pod, leads, drive, sky, sea. Each opens the worlds it needs, side by side, so a run takes about as long
+// Lists: ice, pod, leads, drive, sky, sea, volcanic, ares, badlands, desert, mire, big, obsidian, wings. Each opens the worlds it needs, side by side, so a run takes about as long
 // as its longest world. It starts and stops its own server for the folder it is run from, on a free
 // port, with no room server. Every take is checked by the stage; a refused one fails the run.
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 const [out = '/tmp/creature-shots', which = 'ice,leads', ...flags] = process.argv.slice(2)
 const only = flags.find(f => f.startsWith('--only='))?.slice(7)
 const DESKTOP = { width: 1280, height: 720 }, PHONE = { width: 390, height: 844 }
-const SEED = { ice: 373048, alpine: 4, archipelago: 373048 }
+const SEED = { ice: 373048, alpine: 4, archipelago: 373048 }, REVIEW_SEED = 373048
 const ICE = ['/src/world/creatures/iceFauna/index.ts', 'activeIceFauna']
 
 /** The middle of the longest unbroken run of an act, by any animal whose name starts with `who`. */
@@ -294,6 +294,127 @@ const LISTS = {
 }
 
 /**
+ * The families whose day is a fixed round. `clock` turns a moment of that round into room time from the family's own
+ * plan, so nothing has to be searched for on screen. A take is [file, animal, moment, hour, offset, aim, what it shows,
+ * more]. `moment` is seconds into the round, or a name the reader found. `offset` is [ahead, up, right] of the animal.
+ */
+const ROUNDS = {
+  volcanic: { planet: 'volcanic', group: 'Volcanic wildlife', takes: (T = i => `Basalt tortoise ${i}`) => [
+    ['tortoise-resting', T(1), -11, 12, [2.2, 1.5, 4.2], .7, 'at rest, whole body, feet on the ground'],
+    ['tortoise-near-level', T(1), -11, 12, [1.7, 1.3, 5.2], .8, 'the near level at five and a half metres: compare the shell with the next frame', { fov: 28, minPixels: 200 }],
+    ['tortoise-middle-level', T(1), -11, 12, [2.3, 1.7, 7.1], .8, 'the middle level from the same side, the same size in the frame: the same shell', { fov: 20.6, minPixels: 200 }],
+    ['tortoises-together', T(1), -14, 12, [8.4, 2.6, 3.2], .7, 'the three of them', { fov: 52, also: [T(2), T(3)] }],
+    ['tortoise-walking', T(1), 16, 12, [4.5, 1.5, 2.6], .6, 'under way, no foot sliding or floating', { phone: true }],
+    ['tortoise-stretching', T(1), -2, 12, [1.4, 1.2, 3.6], 1, 'head up and out, before it sets off'],
+    ['moths-at-dusk', T(1), -12, 18.5, [2, 1.6, 5.4], 1.2, 'the moths leaving the shell at dusk', { minPixels: 120, phone: true }],
+    ['moth-close', 'Cinder moth 1', -12, 18.5, [.55, .3, .6], 0, 'one moth: wings, body, the ember pattern', { minPixels: 60 }],
+    ['tortoises-at-night', T(1), -12, 23, [5.4, 1.5, 3.8], .9, 'by their own light, at night', { also: [T(2)] }],
+  ] },
+  ares: { planet: 'ares', group: 'Ares wildlife', takes: (T = i => `Rust tumbler ${['leader', 'second', 'third', 'fourth', 'last'][i]}`) => [
+    ['tumblers-looking', T(2), 'look', 12, [3.4, .8, 1.3], .3, 'stood up at a stop, heads turned different ways', { fov: 46, also: [T(1), T(3)], minPixels: 50, phone: true }],
+    ['tumbler-close', T(0), 'look', 12, [1.6, .55, .95], .4, 'the leader upright: face, plates on its back, paws on the sand', { fov: 36, minPixels: 200 }],
+    ['tumbler-rolling', T(2), 'roll', 12, [1.2, .6, 3], .2, 'one ball rolling: plates closed, no gap between them', { minPixels: 80 }],
+    ['tumblers-rolling-in-line', T(2), 'roll', 12, [2.5, 1.5, 9], .2, 'the line rolling across the sand', { fov: 50, also: [T(1), T(3)], minPixels: 20 }],
+    ['tumblers-in-a-pile', T(2), 'pile', 12, [1.4, 1.5, 2.4], .1, 'the pile at the foot: touching, none sunk into another', { fov: 44, also: [T(1), T(3)], minPixels: 40 }],
+    ['tumblers-climbing', T(2), 'climb', 12, [-2.6, 1.3, 5], .2, 'trotting back up in file, bodies along the slope', { also: [T(1)], minPixels: 50 }],
+    ['skimmer-close', 'Dust skimmer', 'look', 12, [2.4, 1, 1.8], 0, 'wing wave and eye stalks, clear of the sand', { minPixels: 100, phone: true }],
+    ['skimmers-in-a-ring', 'Dust skimmer', 'look', 18.8, [-3.6, 2, 2.4], 0, 'settled in a ring at dusk, facing the middle', { fov: 60, also: ['Dust skimmer second', 'Dust skimmer third'], minPixels: 40 }],
+    ['ares-family-far', T(2), 'roll', 12, [-12, 9, 34], 0, 'the family as a driver first sees it', { minPixels: 5 }],
+  ] },
+  badlands: { planet: 'badlands', group: 'Drylands wildlife', takes: () => [
+    ['town', 'Prairie dog sentinel', 11, 13, [2.4, 1.2, 2.9], .1, 'the town from standing height: mounds, the greeting pair, the owl', { fov: 46, also: ['Prairie dog west', 'Prairie dog east'], minPixels: 40, phone: true }],
+    ['prairie-dogs-greeting', 'Prairie dog west', 11, 13, [.3, .25, 1], .13, 'nose to nose', { fov: 38, also: ['Prairie dog east'], minPixels: 100 }],
+    ['sentinel-close', 'Prairie dog sentinel', 20, 13, [.75, .25, .45], .15, 'the lookout: coat, face, paws on the mound', { minPixels: 200 }],
+    ['sentinel-yipping', 'Prairie dog sentinel', 23.4, 13, [.8, .2, .6], .15, 'the yip, head thrown back', { minPixels: 200 }],
+    ['owl-on-its-mound', 'Burrowing owl', 1.9, 13, [.7, .15, .4], .1, 'the bob, standing on the mound', { minPixels: 200, phone: true }],
+    ['owl-stretching', 'Burrowing owl', 12.5, 13, [.6, .15, .7], .1, 'one leg and one wing, out to the side', { minPixels: 150 }],
+    ['owl-flying', 'Burrowing owl', 7.4, 13, [.5, .2, 1], 0, 'the short flight between mounds', { minPixels: 80 }],
+  ] },
+  desert: { planet: 'desert', group: 'Drylands wildlife', takes: () => [
+    ['fennec-asleep', 'Fennec fox', 15, 12, [.35, .45, .75], .1, 'curled up through the heat of the day', { minPixels: 200 }],
+    ['fennec-sitting', 'Fennec fox', 15.5, 18.1, [.95, .3, .6], .17, 'awake at dusk: ears, face, one tail', { minPixels: 200, phone: true }],
+    ['fennec-pouncing', 'Fennec fox', 7.4, 18.1, [.5, .25, 1.2], .05, 'the pounce, all four feet off the sand', { minPixels: 100 }],
+    ['fennec-trotting', 'Fennec fox', 24, 18.1, [.8, .3, 1.4], .12, 'the trot home', { minPixels: 100 }],
+    ['jerboa-hopping', 'Jerboa', 3.1, 20, [.25, .12, .6], .08, 'a long bound, tail out behind', { minPixels: 60 }],
+    ['jerboa-grooming', 'Jerboa', 9.5, 18.6, [.35, .12, .3], .07, 'sat up washing its face', { minPixels: 120 }],
+  ] },
+  mire: { planet: 'swamp', group: 'Mire wildlife', takes: (C = ['Capybara', 'Capybara with a passenger', 'Capybara calf']) => [
+    ['capybaras-in-the-wallow', C[0], 7, 11, [1.8, 1, 3.6], .2, 'afloat to the shoulder in the shallows', { also: [C[1]], fov: 48 }],
+    ['capybaras-grazing', C[0], 43, 12, [1.4, 1.1, 4.2], .3, 'the family out on the bank', { also: [C[1], C[2]], fov: 52, phone: true }],
+    ['capybara-close', C[0], 66, 12, [1.5, .5, .8], .35, 'loafing: face, wet coat', { minPixels: 250 }],
+    ['heron-landing', 'Visiting heron', 62, 12, [1.5, .8, 3.4], .3, 'coming down onto the capybara', { also: [C[1]], minPixels: 80 }],
+    ['heron-riding', C[1], 67, 12, [1.6, 1, 2.6], .6, 'the passenger settled on its host', { also: ['Visiting heron'], minPixels: 120, phone: true }],
+    ['heron-wading', 'Wading heron', 50, 12, [1.4, .6, 2.2], .6, 'on one leg at the edge of the water', { minPixels: 200 }],
+    ['frog-by-day', 'Tree frog lantern 1', 5, 12, [.24, .16, .22], 0, 'asleep on its plant', { minPixels: 80 }],
+    ['frog-singing', 'Tree frog lantern 1', .2, 22, [.28, .14, .16], 0, 'throat out, by the light of its own plant', { minPixels: 80 }],
+  ] },
+  big: { planet: 'alpine', group: 'Alpine bears and elk', takes: (B = ['Black bear adult 1', 'Black bear cub 2', 'Black bear cub 3'], E = ['Elk bull 1', 'Elk cow 2', 'Elk calf 3', 'Elk calf 4']) => [
+    ['bear-rubbing', B[0], 11, 12, [1.9, 1.2, 3.5], .9, 'up on her hind legs with her back to the tree', { minPixels: 200 }],
+    ['cubs-wrestling', B[1], 15, 12, [.9, .6, 2.4], .3, 'the cubs nose to nose', { also: [B[2]], fov: 48 }],
+    ['bears-ambling', B[0], 41, 12, [4.6, 1.6, 3.6], .5, 'the three under way', { also: [B[1], B[2]], fov: 56, minPixels: 40, phone: true }],
+    ['bear-close', B[0], 53, 12, [2.2, .9, 1.4], .6, 'face and coat, out of the shade', { minPixels: 250 }],
+    ['cub-climbing', B[1], 61, 12, [1.4, .6, 2.4], .3, 'up the trunk, watched from below'],
+    ['elk-in-the-meadow', E[0], 33, 12, [7, 2.4, 8.5], 1, 'the four grazing', { also: [E[1], E[2], E[3]], fov: 60, minPixels: 40, phone: true }],
+    ['elk-bull-close', E[0], 34, 12, [3, 1.8, 2.4], 1.4, 'antlers, mane and face', { minPixels: 250 }],
+    ['elk-calves', E[2], 16, 12, [1.4, 1, 4.4], .7, 'the calves at play', { also: [E[3]], fov: 56 }],
+    ['elk-drinking', E[0], 81, 17, [3, 1.5, 5], .8, 'at the water, legs clear of the surface', { also: [E[1]], fov: 56, minPixels: 60 }],
+  ] },
+  obsidian: { planet: 'obsidian', group: 'Obsidian wildlife', takes: (P = ['Emberling leader', 'Emberling second', 'Emberling third', 'Emberling fourth', 'Late Emberling']) => [
+    ['emberlings-in-file', P[1], 'walk', 12, [1.2, 1.2, 6], .3, 'walking in file on black glass', { also: [P[0], P[2]], fov: 56, minPixels: 40, phone: true }],
+    ['emberling-close', P[0], 'walk', 12, [1.7, .5, 1.1], .3, 'the leader: feathers, crest, throat', { minPixels: 200 }],
+    ['late-emberling', P[4], 'walk', 12, [1.2, .5, 1.8], .25, 'the last one, hurrying', { minPixels: 100 }],
+    ['emberlings-at-a-stop', P[0], 'stop', 12, [3.2, .8, .9], .3, 'heads tilted together', { also: [P[1]], fov: 54, minPixels: 50 }],
+    ['emberlings-napping', P[0], 'nap', 12, [1.5, 1.5, 1.2], .1, 'the pile: none lying inside another', { also: [P[1], P[2]], fov: 50, minPixels: 50, phone: true }],
+    ['emberlings-at-dusk', P[0], 'walk', 18.3, [2.6, .8, 2.6], .3, 'crests and throats beginning to glow', { also: [P[1]], fov: 54, minPixels: 50 }],
+    ['emberlings-at-night', P[0], 'stop', 23, [2.6, .7, 1.2], .3, 'the glow held low', { also: [P[1]], fov: 54, minPixels: 50 }],
+  ] },
+}
+
+/** The room time at which `moment` of a family's round comes up, and the round as read from its plan. */
+function roundClock(page, group, moments) {
+  return page.evaluate(({ group, moments }) => {
+    const family = window.mira.game.scene.getObjectByName(group)?.userData.fauna
+    if (!family) throw new Error(`${group} is not mounted on this build`)
+    const land = family.plan?.groups?.[0] ?? family.emberlings?.plan.groups[0]
+    let cycle, phase = 0, named = {}, home = null
+    if (family.emberlings) {
+      ({ cycle, phase } = land)
+      const legs = land.members[0].legs, end = l => l.start + l.pre + l.move + l.post
+      const long = legs.reduce((a, b) => b.move > a.move ? b : a), nap = family.emberlings.naps[1]?.[0]
+      const stop = legs.find(l => land.stops[l.to].activity !== 'rest') ?? legs[0]
+      named = { walk: long.start + long.pre + long.move * .5, stop: end(stop) + 6, nap: nap ? nap.at + (nap.trip.end - nap.trip.start) * .5 : undefined }
+    } else if (land) ({ cycle, phase } = land)
+    else if (family.plan?.segments) {
+      cycle = family.plan.cycle
+      for (const s of family.plan.segments) named[s.kind] ??= s.start + s.duration * (s.kind === 'pile' ? .3 : .5)
+    } else if (family.site) { cycle = 32; phase = 32 * family.site.phase }
+    else if (family.plan?.bank) { cycle = 120; phase = family.plan.offset }
+    else if (family.valley) return { bears: family.valley.plan.groups[family.valley.bears] && { cycle: 139, phase: family.valley.plan.groups[family.valley.bears].phase }, elk: { cycle: 144, phase: 0 } }
+    else throw new Error(`${group} has no round on this world`)
+    const zero = Math.ceil(259200 / cycle) * cycle - phase
+    return { cycle, clock: Object.fromEntries(moments.map(m => [m, typeof m === 'number' ? zero + m : named[m] === undefined ? null : zero + named[m]])) }
+  }, { group, moments })
+}
+
+/** Film one family's round: every take on a desktop, the ones marked for it on a phone. */
+async function filmRound(name, browser, base, folder, size, tag) {
+  const { planet, group, takes } = ROUNDS[name], phone = size === PHONE
+  const page = await openWorld(browser, { base, planet, seed: REVIEW_SEED, ...size })
+  const film = await stageFor(page, folder)
+  const list = takes().filter(t => !phone || t[7]?.phone)
+  const round = await roundClock(page, group, [...new Set(list.map(t => t[2]))])
+  console.log('ROUND', tag + name, JSON.stringify(round))
+  await roll(film, tag, list.map(([file, subject, moment, hour, offset, aim, shows, { phone: _, fov = 42, also = [], ...more } = {}]) => {
+    let clock = round.clock?.[moment] ?? null
+    // The bears keep one round and the elk another. The elk's is set by the hour unless the sun stands still, as here.
+    const own = round.bears || round.elk ? (subject.startsWith('Elk') ? round.elk : round.bears) : null
+    if (own) clock = Math.ceil(259200 / own.cycle) * own.cycle - own.phase + moment
+    return { file: `${file}.jpg`, need: clock === null ? null : { subject, clock }, hour, offset, aim, shows, fov: phone ? fov * 1.3 : fov, also: phone ? also.slice(0, 1) : also, ...more, ...(phone && more.minPixels ? { minPixels: more.minPixels * .5 } : {}) }
+  }))
+  return film
+}
+
+/**
  * The lagoon's moments, read from its plan and its own pose functions: every animal's place is a pure function of
  * the room clock, so nothing has to be drawn to find when a dolphin is highest or a turtle lies still.
  */
@@ -354,6 +475,32 @@ function lagoonMoments(page) {
     out.schools = plan.schools.map((s, i) => s.schools.length ? { subject: `Reef school ${i} shoal 0`, clock: day + 40, from: [s.schools[0].path.xz[0], s.schools[0].y, s.schools[0].path.xz[1]], fish: s.schools[0].fish.length } : null)
     return out
   })
+}
+
+for (const name of Object.keys(ROUNDS)) LISTS[name] = (...args) => filmRound(name, ...args)
+
+/** The three Glasswings over Obsidian, by the same reading of a scan as the Alpine sky's. */
+LISTS.wings = async (browser, base, folder, size, tag) => {
+  const page = await openWorld(browser, { base, planet: 'obsidian', seed: REVIEW_SEED, ...size })
+  const film = await stageFor(page, folder), names = ['Glasswing', 'Glasswing second', 'Glasswing third']
+  const rows = (await film.scan({ names, from: await film.now(), span: 420, step: .5 })).filter(r => r.name === names[0])
+  const at = rows.slice(1).map((b, i) => {
+    const a = rows[i], gap = b.t - a.t
+    return { t: b.t, at: b.at, rise: (b.at[1] - a.at[1]) / gap, speed: Math.hypot(b.at[0] - a.at[0], b.at[2] - a.at[2]) / gap }
+  })
+  const pick = (ok, score) => { const best = at.filter(ok).sort((p, q) => score(q) - score(p))[0]; return best ? { subject: names[0], clock: best.t, from: best.at } : null }
+  const glide = pick(p => p.speed > 6, p => -Math.abs(p.rise + .8)), soar = pick(p => p.speed > 4, p => p.rise), roost = pick(p => p.speed < .02, () => 0)
+  const three = { also: names.slice(1), minPixels: 25 }
+  await roll(film, tag, size === PHONE ? [
+    { file: 'glasswing-soaring.jpg', need: soar, shows: 'from below, against the sky', offset: [3, -7, 4], fov: 55 },
+  ] : [
+    { file: 'glasswing-close.jpg', need: glide, shows: 'three quarters front: the veins in the membrane', offset: [5, 1.4, 4], minPixels: 200 },
+    { file: 'glasswing-soaring.jpg', need: soar, shows: 'from below, against the sky', offset: [3, -7, 4], minPixels: 150 },
+    { file: 'glasswings-gliding.jpg', need: glide, shows: 'the three in a long glide, from behind and above', offset: [-24, 7, 3], fov: 55, ...three },
+    { file: 'glasswings-from-the-ground.jpg', need: soar, shows: 'the three as a driver sees them', offset: [30, -40, 30], fov: 40, ...three, minPixels: 12 },
+    { file: 'glasswing-roosting.jpg', need: roost, shows: 'wrapped in its wings at its roost, feet on the glass', offset: [3, .8, 2], minPixels: 120, lead: 3 },
+  ])
+  return film
 }
 
 /**
