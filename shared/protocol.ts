@@ -608,6 +608,13 @@ export type ClientMessage =
   | { type: 'unhook'; from: number }
   | { type: 'ping'; t: number }
   | { type: 'param'; id: string; value: ParamWireValue }
+  /**
+   * Several world settings changed in one action (a pasted world, a card reset, the changes
+   * replayed after a dropout), at most MAX_PARAM_BATCH. The room treats each exactly as a
+   * `param`, in the order given, and answers each the same way. Sent only to a room whose
+   * welcome says `paramBatch`: an older room counts the type as malformed (#967).
+   */
+  | { type: 'params'; values: Record<string, ParamWireValue> }
   /** Optional bot actor: only the current host may act for a live bot it simulates. */
   | { type: 'fire'; shot: ShotInfo; bot?: number }
   /**
@@ -738,6 +745,8 @@ export type ServerMessage =
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
+      /** This room takes several world settings in one `params` message (#967). Absent from older rooms. */
+      paramBatch?: true
       /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
       chargeAim?: true
       /** Voice is available in this room (configured and not switched off on the server). */
@@ -822,6 +831,8 @@ export type ServerMessage =
   | { type: 'creature'; e: CreatureEventWire }
 
 export const MAX_JSON_BYTES = 8192
+/** The most settings one `params` message may carry. More are sent as further messages. */
+export const MAX_PARAM_BATCH = 100
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation
 // fit in 96 characters. Keep the ordinary message budget for the hello envelope.
 export const maxHelloChars = () => MAX_JSON_BYTES + (params.worldCount + MAX_EXTRA_ROOM_PARAMS) * 96

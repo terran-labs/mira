@@ -74,7 +74,7 @@ import {
   tileSize,
   MAX_BOTS, type BotVehicleKind, type WireVehicleKind,
   CLOSE_REPLACED,
-  cleanDropReport,
+  cleanDropReport, MAX_PARAM_BATCH,
 } from '../shared/protocol'
 // Imported for their side effect of defining world parameters, so the server knows their
 // ranges. Modules that define parameters next to Three.js code cannot be imported here; their
@@ -310,6 +310,13 @@ const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
+/**
+ * A `params` message counts against MAX_JSON_PER_SECOND as one message for every this many
+ * settings it carries, so batching cannot be used to multiply the room's work: a full batch of
+ * MAX_PARAM_BATCH costs four, and a pasted world of 80 settings costs four where it used to
+ * need 80 and lose half (#967).
+ */
+const PARAM_BATCH_PER_JSON = 25
 /** A player whose state is older than this cannot ram or be rammed (the original's isResponding). */
 const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
@@ -770,6 +777,9 @@ export class Room {
         break
       case 'param':
         this.onParam(player, msg.id, msg.value)
+        break
+      case 'params':
+        this.onParams(player, msg.values)
         break
       case 'fire': {
         const actor = this.gearActor(player, msg.bot)
@@ -1725,6 +1735,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      paramBatch: true,
       creatures: this.liveCreatures(),
       portalSync: true,
       portals: this.livePortals(),
@@ -2032,6 +2043,25 @@ export class Room {
     // A race in progress shows the new name too.
     for (const p of this.race?.participants ?? []) if (p.id === player.info.id) p.name = name
     return name
+  }
+
+  /**
+   * Several settings from one action, each handled exactly as a `param` and in order: the
+   * same checks, the same snap back for one that is refused, the same broadcast. The room is
+   * saved once at the end, not once per setting. Anything past MAX_PARAM_BATCH is not taken;
+   * a current client never sends more in one message.
+   */
+  private onParams(player: Player, values: unknown): void {
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return
+    const entries = Object.entries(values as Record<string, unknown>).slice(0, MAX_PARAM_BATCH)
+    player.jsonCount += Math.floor(Math.max(0, entries.length - 1) / PARAM_BATCH_PER_JSON)
+    this.persistHeld = true
+    try {
+      for (const [id, raw] of entries) this.onParam(player, id, raw)
+    } finally {
+      this.persistHeld = false
+      if (this.persistDue) this.persist()
+    }
   }
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
@@ -3623,7 +3653,13 @@ export class Room {
   /** A pause or resume not yet in storage: see PAUSE_PERSIST_MS. */
   private pauseUnsaved = false
 
+  /** While a batch of settings is applied (onParams), saves wait and happen once at its end. */
+  private persistHeld = false
+  private persistDue = false
+
   private persist(): void {
+    if (this.persistHeld) { this.persistDue = true; return }
+    this.persistDue = false
     this.activePersistedAt = this.now()
     this.pauseUnsaved = false
     this.onPersist?.(this.snapshot())
