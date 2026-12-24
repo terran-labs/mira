@@ -363,6 +363,31 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
                   lines.push(`    centre (${c.centreX}, ${c.centreZ}); ground only ${onlyGround.length}, cave only ${onlyCave.length}`)
                   for (const k of onlyGround.slice(0, 8)) lines.push(`    ground only ${k}`)
                   for (const k of onlyCave.slice(0, 12)) lines.push(`    cave only ${k}`)
+                  // Which of the cave's own cells its mesh left empty, and how low its rock goes: a cell
+                  // with no cave triangle over it is a cell the mesher did not reach.
+                  if (!collider) {
+                    const cells = skin.insetCells, cell = data.cell, half = data.size / 2
+                    const hits = new Uint32Array(cells.cellsX * cells.cellsZ)
+                    const rp = volume.rock.positions, ri = volume.rock.indices
+                    let yLo = Infinity, yHi = -Infinity
+                    for (let i = 1; i < rp.length; i += 3) { if (rp[i] < yLo) yLo = rp[i]; if (rp[i] > yHi) yHi = rp[i] }
+                    for (let t = 0; t < ri.length; t += 3) {
+                      const a = ri[t] * 3, b = ri[t + 1] * 3, d = ri[t + 2] * 3
+                      const mx = (rp[a] + rp[b] + rp[d]) / 3 + c.centreX, mz = (rp[a + 2] + rp[b + 2] + rp[d + 2]) / 3 + c.centreZ
+                      const ix = Math.floor((mx + half) / cell) - cells.ix0, iz = Math.floor((mz + half) / cell) - cells.iz0
+                      if (ix >= 0 && iz >= 0 && ix < cells.cellsX && iz < cells.cellsZ) hits[iz * cells.cellsX + ix]++
+                    }
+                    lines.push(`    cave rock y ${yLo.toFixed(2)} to ${yHi.toFixed(2)}, floor ${c.y.toFixed(2)}; cells from (${cells.ix0}, ${cells.iz0}), ${cells.cellsX} by ${cells.cellsZ}`)
+                    for (let iz = 0; iz < cells.cellsZ; iz++) {
+                      for (let ix = 0; ix < cells.cellsX; ix++) {
+                        const k = iz * cells.cellsX + ix
+                        if (skin.changedMask[k] !== 1 || hits[k] > 4) continue
+                        const x0 = (cells.ix0 + ix) * cell - half, z0 = (cells.iz0 + iz) * cell - half
+                        const hs = [terrainSurfaceAt(data, x0, z0), terrainSurfaceAt(data, x0 + cell, z0), terrainSurfaceAt(data, x0, z0 + cell), terrainSurfaceAt(data, x0 + cell, z0 + cell)]
+                        lines.push(`    changed cell (${x0}, ${z0}) to (${x0 + cell}, ${z0 + cell}) has ${hits[k]} cave triangles; ground ${Math.min(...hs).toFixed(2)} to ${Math.max(...hs).toFixed(2)}`)
+                      }
+                    }
+                  }
                 }
               }
             }
