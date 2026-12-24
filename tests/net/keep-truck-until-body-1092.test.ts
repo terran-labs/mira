@@ -11,7 +11,7 @@ import { NetClient } from '../../src/net'
 import { RemoteArrivals } from '../../src/net/arrivals'
 import { createVehicle } from '../../src/vehicles'
 import { vehicleConfigs } from '../../src/vehicles/configs'
-import { UNSEEN_BODY_WAIT_MS } from '../../src/vehicles/unseenBody'
+import { unseenBodyWait } from '../../src/vehicles/unseenBody'
 
 vi.mock('../../src/vehicles', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/vehicles')>(),
@@ -118,7 +118,7 @@ describe('another player changing to a truck whose body is still on its way', ()
   it('changes over at the limit when the body never arrives, and at once when it cannot', async () => {
     const never = room()
     never.net.applyProfile(profile(BEHEMOTH))
-    await vi.advanceTimersByTimeAsync(UNSEEN_BODY_WAIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(unseenBodyWait.value * 1000 - 1)
     expect(never.seen()).toEqual([never.old])
     await vi.advanceTimersByTimeAsync(1)
     expect(never.seen(), 'a stale truck for ever').toEqual([never.built[1]])

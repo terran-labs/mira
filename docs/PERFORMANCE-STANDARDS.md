@@ -562,7 +562,8 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   until the new one is whole. Your own switch waits as long as the file takes. In your view of the room,
   another player's old truck gives way after at most 8 seconds, to the new truck's generated build (#1092,
   `tests/net/keep-truck-until-body-1092.test.ts`). Someone who has just arrived is not drawn until their
-  truck's body is ready, for at most the same 8 seconds.
+  truck's body is ready, for at most the same 8 seconds. One setting holds that limit for all three waits
+  (`vehicles.bodyWait`).
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).

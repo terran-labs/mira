@@ -2729,7 +2729,7 @@ export class NetClient implements System {
       const body = this.arrivals?.isWaiting(info.id) ? null : bodyWait(v)
       if (!body) { this.changeVehicle(r, v); return }
       // They keep the vehicle they are seen in until the new one is whole, as the player's own
-      // switch does. The wait is bounded (UNSEEN_BODY_WAIT_MS): a body that fails or never answers
+      // switch does. The wait is bounded (vehicles.bodyWait): a body that fails or never answers
       // hands over to the generated build, whose body then mounts only out of sight.
       v.isLocal = false
       v.setParked(true)
