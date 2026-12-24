@@ -1,5 +1,7 @@
 /** Glacial family (#1012). Body-space lofts share their joints and one skin across all three distances. */
 import * as THREE from 'three/webgpu'
+import { float, uv } from 'three/tsl'
+import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import type { CreatureMember, LegSpec } from '../plan'
 import type { Gaze } from '../gaze'
 import type { CreaturePose } from '../pose'
@@ -276,8 +278,26 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
   return pack
 }
 
+// At middle distance the batch folds the wet parts into the fur draw. A
+// constant UV outside the comb's range stops the grain and its bump there.
+// The rough coat otherwise reflects the whole sky across the dark pupil.
+const wetV = -16
+function wetSurface(surface: THREE.BufferGeometry, level: number) {
+  if (!level) return
+  const st = surface.attributes.uv
+  for (let i = 0; i < st.count; i++) st.setXY(i, .5, wetV)
+}
+
 function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Build, frost: THREE.Color,
   fringe?: ReturnType<typeof combYeti>) {
+  const { fur, polished } = ctx.palette
+  if (!fur.roughnessNode) {
+    const gloss = uv().y.lessThan(wetV + 1)
+    fur.roughnessNode = gloss.select(float(polished.roughness), float(fur.roughness))
+    // Shade the socket under the brow. The direct glint and firelight remain.
+    fur.aoNode = gloss.select(float(.22), float(1))
+    useAdaptiveRoughEnvironment(fur)
+  }
   const { root, skull, jaw, gaze, lids } = b
   const jawSkin = strand(root, skull, [link(jaw, at(jaw, root).add(new V(0, -.033*build.head, 0)), down, .082*build.head)])
   const skin = new Sculpt(ctx, skull, 'Face', false, jawSkin)
@@ -336,8 +356,19 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   ruff.finish(true, fringe)
   lid.finish(true)
   skin.finish(true)
-  wet.finish(true)
-  glass.finish(true)
+  wet.finish(true, wetSurface)
+  glass.finish(true, (surface, level) => {
+    wetSurface(surface, level)
+    if (level !== 1) return
+    // The middle loft skips the ring through the near glint. Carry it on
+    // the nearest upper iris vertex in each eye, clear of the pupil.
+    const { position, color } = surface.attributes
+    for (let i = 0; i < position.count; i++) {
+      const z = position.getZ(i)
+      if (position.getX(i) > .038 && Math.hypot(position.getY(i) / e - .52,
+        (z - Math.sign(z) * .143) / e - .38) < .13) color.setXYZ(i, sky.r, sky.g, sky.b)
+    }
+  })
 }
 
 /** No world required. Use a batch to share one skeleton between the three skins. */
