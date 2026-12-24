@@ -50,7 +50,7 @@ function watchWrites(v: Vehicle): string[] {
 }
 
 /** A sea with one floe in it and one vehicle, stepped as the game steps them: floes, then physics. */
-function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: FloePlan = oneFloe(radius)) {
+function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: FloePlan = oneFloe(radius), start = 0) {
   const h = harness()
   h.terrain.liquidHeightAt = () => SEA
   h.terrain.liquidKindAt = () => 'water'
@@ -59,7 +59,7 @@ function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: Floe
   const v = createVehicle(h.game, h.terrain, kind, at)
   v.isLocal = true
   const riders = [{ vehicle: v, simulated: true }]
-  let t = 0
+  let t = start
   const floes = new Floes(h.game.scene, {
     plan: () => plan,
     tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value,
@@ -165,6 +165,26 @@ describe('players can slide off', () => {
     expect(reseatPosition({ x: 0, y: TOP + 0.7, z: 0 }, sea, 0.7).y).toBeCloseTo(TOP + 0.7, 6)
     expect(reseatPosition({ x: 0, y: SEA - 3, z: 0 }, sea, 0.7).y).toBeCloseTo(SEA + 0.7, 6)
   })
+
+  // Setting off at four moments of the swell: its rim is high at one of them and low at another.
+  it.each([0, 2.25, 4.5, 6.75].flatMap(at => [[at, 0.3], [at, 1]] as const))('a hovercraft on open water, %s s into the swell and at throttle %s, gets up onto a giant, and it leans', (at, throttle) => {
+    // The bug: a slab nobody can drive onto from the water its link starts them on, because its edge is a wall to a hover pad.
+    const s = scene('hovercraft', new THREE.Vector3(0, TOP + 40, 0), seaFloeGiant.value / 2, undefined, at)
+    s.v.teleport(new THREE.Vector3(reach(s.plan) + 12, SEA + s.v.restHeight() + 0.1, 0), Math.PI / 2)
+    s.step(Math.round(2 / FIXED_DT))
+    expect(s.onFloe()).toBe(false)
+    const writes = watchWrites(s.v)
+    let on = false, lean = 0
+    for (let i = 0; i < 20 / FIXED_DT; i++) {
+      Object.assign(s.input.state, { y: throttle })
+      s.step()
+      const p = s.v.body.translation()
+      if (p.y > s.floes.topAt(p.x, p.z) && s.floes.topAt(p.x, p.z) > -Infinity) { on = true; lean = Math.max(lean, leanDeg(s.floes)) }
+    }
+    expect(on).toBe(true)
+    expect(lean).toBeGreaterThan(1)
+    expect(writes).toEqual([])
+  }, 60_000)
 
   it('a buggy on a slab rides it when the sea level is moved, up and then down', () => {
     // The bug: a slab's body left at the old level while its top is drawn at the new one, so the vehicle hangs in the air or sits inside the ice.

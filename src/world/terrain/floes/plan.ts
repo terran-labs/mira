@@ -174,3 +174,27 @@ export function floePoseAt(plan: FloePlan, i: number, t: number, out: FloePose):
   out.yaw = plan.yaw[i] + plan.swing[i] * Math.sin(plan.swingRate[i] * t + plan.swingPhase[i])
   return out
 }
+
+/** The two trains of the swell: heading, length (m), period (s) and share of the slope. */
+const SWELL = [
+  { x: Math.cos(0.6), z: Math.sin(0.6), k: 2 * Math.PI / 140, w: 2 * Math.PI / 9, share: 0.75 },
+  { x: Math.cos(1.9), z: Math.sin(1.9), k: 2 * Math.PI / 90, w: 2 * Math.PI / 6.1, share: 0.25 },
+] as const
+/** A floe of this radius, metres, follows half the swell: smaller ones follow more, giants less. */
+const SWELL_HALF = 30
+
+/**
+ * The slope floe `i`'s top takes from the swell alone at room time `t` (rise per metre toward +x and
+ * +z), for a swell of `degrees`. Neighbours rock one after another as each train passes. Like the
+ * drift, a function of the clock alone: everyone sees the same rocking and nothing is sent.
+ */
+export function floeSwellAt(plan: FloePlan, i: number, t: number, degrees: number, out: { x: number; z: number }): { x: number; z: number } {
+  const r = plan.radius[i] / SWELL_HALF
+  const slope = Math.tan(Math.max(0, degrees) * Math.PI / 180) / (1 + r * r)
+  out.x = 0; out.z = 0
+  for (const s of SWELL) {
+    const g = slope * s.share * Math.sin(s.k * (s.x * plan.homeX[i] + s.z * plan.homeZ[i]) - s.w * t)
+    out.x += g * s.x; out.z += g * s.z
+  }
+  return out
+}

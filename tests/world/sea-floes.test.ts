@@ -11,10 +11,10 @@ import { describe, expect, it } from 'vitest'
 import { FLOE_CLEAR, FLOE_FREEBOARD, FLOE_MAX_SPEED, MAX_FLOES, floePoseAt, planFloes, type FloePlan, type FloePose, type FloeSite } from '../../src/world/terrain/floes/plan'
 import { FLOE_SHAPES, floeArea, floeInside, floeOutline } from '../../src/world/terrain/floes/shape'
 import {
-  FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
+  FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeMiddleY, floeRide, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
 } from '../../src/world/terrain/floes/tilt'
 import { SEA_ICE_FRICTION } from '../../src/world/terrain/seaIce'
-import { seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloePeriod, seaFloeRefMass, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloePeriod, seaFloeRefMass, seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 
 const SIZE = 2048, SEA = 10
 /** A basin: one fat capsule 500 m long with 130 m of deep water either side of its line. */
@@ -198,6 +198,32 @@ describe('the tilt', () => {
     expect(Math.atan2(z, x)).toBeCloseTo(yaw, 1)
     // And that point is where the outline test puts the slab's +x.
     expect(overFloe(p, 0, { x: 0, z: 0, yaw }, x * 0.01, z * 0.01)).toBe(true)
+  })
+
+  it('the swell rocks every floe, never far enough to slide a parked vehicle or put a rim under water', () => {
+    // The bugs: slabs that lie dead level until touched, and a slab that tips players off, or floods, by itself.
+    const p = plan(), level = new Float64Array(p.count * FLOE_STATE), ride = new Float64Array(p.count * FLOE_STATE)
+    const slide = Math.atan(SEA_ICE_FRICTION) * 180 / Math.PI
+    for (let i = 0; i < p.count; i++) {
+      let most = 0, low = Infinity
+      for (let t = 0; t < 120; t += 0.25) {
+        floeRide(p, level, i, t, seaFloeSwell.value, ride)
+        most = Math.max(most, lean(ride, i))
+        low = Math.min(low, floeMiddleY(p, ride, i) - Math.tan(lean(ride, i) * Math.PI / 180) * p.radius[i])
+      }
+      expect(most).toBeGreaterThan(0.3)
+      expect(most).toBeLessThan(slide)
+      expect(low).toBeGreaterThan(SEA)
+    }
+  })
+
+  it('swell and load together never lean a floe past its limit', () => {
+    const p = plan(), state = new Float64Array(p.count * FLOE_STATE), ride = new Float64Array(p.count * FLOE_STATE)
+    for (const share of [0.5, 0.9, 1]) for (let a = 0; a < 6.3; a += 0.4) for (let t = 0; t < 20; t += 0.5) {
+      state[1] = Math.cos(a) * MAX_SLOPE * share; state[2] = Math.sin(a) * MAX_SLOPE * share
+      floeRide(p, state, 0, t, seaFloeSwell.def.max!, ride)
+      expect(Math.hypot(ride[1], ride[2])).toBeLessThanOrEqual(MAX_SLOPE + 1e-9)
+    }
   })
 
   it('the top is the freeboard above the sea when level', () => {

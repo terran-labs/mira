@@ -13,6 +13,8 @@
  *    weight where it stands. A vehicle that reports no wheels presses through the four corners of
  *    its hull; one that rides on air (`liquidAir`) presses from a little above. Never by kind name
  *    and never by a fixed wheel count.
+ *  - Swell. Every floe also rocks a little by the room clock, loaded or not (tilt.ts floeRide). What
+ *    is drawn, stood on and asked about is the ride; `state` holds the lean under load alone.
  *  - Drawing. Three discrete builds per outline (geometry.ts), instanced, chosen per floe by
  *    distance and the graphics level's two distances. Opaque, so the real water surface covers the
  *    low rim of a leaning floe by depth alone and the water's draw order is untouched.
@@ -23,7 +25,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, color, float, mix, positionGeometry, smoothstep, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
-import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom } from '../../../../shared/seaFloeParams'
+import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom, seaFloeSwell } from '../../../../shared/seaFloeParams'
 import { wrapCoord } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
@@ -34,7 +36,7 @@ import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
 import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
-  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, overFloe, stepFloe,
+  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, overFloe, stepFloe,
   type FloeLoad, type FloeSprings, type FloeTuning,
 } from './tilt'
 
@@ -106,8 +108,10 @@ const _translation = { x: 0, y: 0, z: 0 }
 
 export class Floes {
   readonly meshes: THREE.InstancedMesh[] = []
-  /** Six numbers per floe (tilt.ts): heave, two slopes and their rates. */
+  /** Six numbers per floe (tilt.ts): heave, two slopes and their rates, under load alone. */
   state = new Float64Array(0)
+  /** The same six with the swell added, worked out for a floe when it is asked about (rideAt). */
+  private ride = new Float64Array(0)
   authority: FloeAuthority = ALL_MINE
   private plan: FloePlan = emptyFloePlan()
   private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
@@ -158,6 +162,7 @@ export class Floes {
     this.tuning = this.hooks.tuning()
     this.springs = floeSprings(this.plan, this.tuning)
     this.state = new Float64Array(this.plan.count * FLOE_STATE)
+    this.ride = new Float64Array(this.plan.count * FLOE_STATE)
     this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
     this.own = new Uint8Array(this.plan.count)
     this.moving = new Uint8Array(this.plan.count)
@@ -168,6 +173,9 @@ export class Floes {
     v.count = this.plan.count
     for (let i = 0; i < v.count; i++) { v.radius[i] = this.plan.radius[i]; v.shape[i] = this.plan.shape[i] }
   }
+
+  /** How floe `i` lies at room time `t`, swell and all. */
+  private rideAt(i: number, t: number): Float64Array { return floeRide(this.plan, this.state, i, t, seaFloeSwell.value, this.ride) }
 
   /** The minimap's view: positions and headings as this client shows them now. The same object every call. */
   view(): FloeView {
@@ -223,6 +231,7 @@ export class Floes {
       const hx = wrapDelta(p.x - plan.homeX[i], size), hz = wrapDelta(p.z - plan.homeZ[i], size)
       if (hx * hx + hz * hz > reach * reach) continue
       floePoseAt(plan, i, t, _pose)
+      const ride = this.rideAt(i, t)
       // What it presses with: heavier leans a floe further, though not in proportion (tilt.ts floeLoadMass).
       const mass = floeLoadMass(vehicle.mass, this.tuning)
       if (!(mass > 0) || !Number.isFinite(mass)) return
@@ -238,7 +247,7 @@ export class Floes {
         for (let w = 0; w < wheels.length; w++) {
           const wheel = wheels[w]
           _v.set(wheel.x, wheel.y - wheel.radius, wheel.z).applyQuaternion(r as unknown as THREE.Quaternion)
-          if (addFloeLoad(this.loads[i], plan, this.state, i, _pose, p.x + _v.x, p.y + _v.y, p.z + _v.z, share, CONTACT_REACH, arriving, part, sink)) on = true
+          if (addFloeLoad(this.loads[i], plan, ride, i, _pose, p.x + _v.x, p.y + _v.y, p.z + _v.z, share, CONTACT_REACH, arriving, part, sink)) on = true
         }
       } else {
         // No wheels: the four corners of the hull's underside. Air under it presses from above the ice.
@@ -249,8 +258,8 @@ export class Floes {
           _v.set(c & 1 ? half : -half, -rest, c & 2 ? half * 1.4 : -half * 1.4).applyQuaternion(r as unknown as THREE.Quaternion)
           const x = p.x + _v.x, y = p.y + _v.y, z = p.z + _v.z
           // A downwash presses less the higher the craft hangs; a cushion or a hull, its whole share.
-          const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, this.state, i, _pose, x, z)) / DOWNWASH_REACH) : 1
-          if (addFloeLoad(this.loads[i], plan, this.state, i, _pose, x, y, z, mass * g * 0.25 * fade, reachUp, arriving && air === null, mass * 0.25, sink)) on = true
+          const fade = air === 'downwash' ? Math.max(0, 1 - Math.max(0, y - floeTopAt(plan, ride, i, _pose, x, z)) / DOWNWASH_REACH) : 1
+          if (addFloeLoad(this.loads[i], plan, ride, i, _pose, x, y, z, mass * g * 0.25 * fade, reachUp, arriving && air === null, mass * 0.25, sink)) on = true
         }
       }
       if (on) { this.touchingNow.add(key); if (simulated) this.own[i] = 1 }
@@ -314,8 +323,9 @@ export class Floes {
   private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }): void {
     floePoseAt(this.plan, i, t, _pose)
     at.x = _pose.x; at.z = _pose.z
-    at.y = floeMiddleY(this.plan, this.state, i)
-    floeRotation(this.state, i, _pose.yaw, q)
+    const ride = this.rideAt(i, t)
+    at.y = floeMiddleY(this.plan, ride, i)
+    floeRotation(ride, i, _pose.yaw, q)
   }
 
   private slotOf(i: number): Slot | undefined { for (const s of this.slots) if (s.floe === i) return s; return undefined }
@@ -337,7 +347,7 @@ export class Floes {
       const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
       if (hx * hx + hz * hz > reach * reach) continue
       floePoseAt(plan, i, t, _pose)
-      if (overFloe(plan, i, _pose, x, z)) return floeTopAt(plan, this.state, i, _pose, x, z)
+      if (overFloe(plan, i, _pose, x, z)) return floeTopAt(plan, this.rideAt(i, t), i, _pose, x, z)
     }
     return -Infinity
   }
@@ -353,7 +363,8 @@ export class Floes {
     if (plan.count === 0) return null
     let i = 0
     for (let j = 1; j < plan.count; j++) if (plan.radius[j] > plan.radius[i]) i = j
-    floePoseAt(plan, i, this.hooks.roomTime(), _pose)
+    const t = this.hooks.roomTime()
+    floePoseAt(plan, i, t, _pose)
     const { x, z } = _pose
     let least = Infinity, heading = 0
     for (let k = 0; k < 48; k++) {
@@ -362,7 +373,7 @@ export class Floes {
       while (d < least && overFloe(plan, i, _pose, x + dx * d, z + dz * d)) d += 0.25
       if (d < least) { least = d; heading = a }
     }
-    return { x, y: floeTopAt(plan, this.state, i, _pose, x, z), z, heading }
+    return { x, y: floeTopAt(plan, this.rideAt(i, t), i, _pose, x, z), z, heading }
   }
 
   /**
@@ -385,9 +396,11 @@ export class Floes {
       if (hx * hx + hz * hz > reach * reach) continue
       if (t !== t) t = this.hooks.roomTime()
       floePoseAt(plan, i, t, _pose)
-      if (!overFloe(plan, i, _pose, x, z) || Math.abs(y - floeTopAt(plan, this.state, i, _pose, x, z)) > ON_TOP) continue
+      if (!overFloe(plan, i, _pose, x, z)) continue
+      const ride = this.rideAt(i, t)
+      if (Math.abs(y - floeTopAt(plan, ride, i, _pose, x, z)) > ON_TOP) continue
       const k = i * FLOE_STATE
-      const lean = Math.atan(Math.hypot(this.state[k + 1], this.state[k + 2])) * 180 / Math.PI
+      const lean = Math.atan(Math.hypot(ride[k + 1], ride[k + 2])) * 180 / Math.PI
       const from = seaFloeSlickFrom.value, full = Math.max(from + 0.1, seaFloeSlickAt.value)
       const u = Math.min(1, Math.max(0, (lean - from) / (full - from))), ease = u * u * (3 - 2 * u)
       return 1 + (Math.min(1, Math.max(0.02, seaFloeSlick.value)) - 1) * ease
@@ -421,12 +434,13 @@ export class Floes {
       const r = plan.radius[i]
       // The image of the tile nearest the camera.
       const x = cam.x + wrapDelta(_pose.x - cam.x, plan.size), z = cam.z + wrapDelta(_pose.z - cam.z, plan.size)
-      const y = floeMiddleY(plan, this.state, i)
+      const ride = this.rideAt(i, t)
+      const y = floeMiddleY(plan, ride, i)
       if (overHorizon(x, z, r, y + 2)) continue
       const d = Math.hypot(x - cam.x, y - cam.y, z - cam.z) - r
       const lod = d < near ? 0 : d < mid ? 1 : 2
       const mesh = this.meshes[lod * FLOE_SHAPES + plan.shape[i]]
-      floeRotation(this.state, i, _pose.yaw, _q)
+      floeRotation(ride, i, _pose.yaw, _q)
       _m.compose(_p.set(x, y, z), _quat.set(_q.x, _q.y, _q.z, _q.w), _s.set(r, 1, r))
       mesh.setMatrixAt(mesh.count++, _m)
     }

@@ -50,6 +50,13 @@ export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'T
 export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Floe lean where grip starts to go (deg)', default: 1.5, min: 0, max: 15, step: 0.5 })
 /** The lean, degrees, at which the grip is down to `sea.floes.slick`. */
 export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Floe lean where grip is gone (deg)', default: 4, min: 0.5, max: 20, step: 0.5 })
+/**
+ * The swell every floe rocks in by itself, stated as the slope of the water it rides. Small floes
+ * follow nearly all of it, giants average it out and take about a third (floes/plan.ts
+ * floeSwellAt). Kept under the angle a parked vehicle slides at, so an empty slab is a safe place
+ * to stand and only a player tips it far enough to slide.
+ */
+export const seaFloeSwell = defineParam({ ...P, id: 'sea.floes.swell', label: 'Swell the ice floes rock in (deg)', default: 2.4, min: 0, max: 5, step: 0.1 })
 /** Seconds a giant takes to rock once. Smaller floes rock faster. */
 export const seaFloePeriod = defineParam({ ...P, id: 'sea.floes.period', label: 'Giant floe rocking period (s)', default: 3.5, min: 1.5, max: 8, step: 0.1 })
 /** Damping as a share of critical: 1 settles without rocking, lower rocks longer. */
