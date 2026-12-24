@@ -394,7 +394,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const flock: Deer[] = []
   const goatHerd: Herd = {
     plan: bands?.plan ?? { groups: [] }, key: CREATURE_PLANS.alpineGoats, group: -1, offsetX: 0, offsetZ: 0, animals: flock,
-    range: mobile ? 80 : 135, near: mobile ? 6 : 9, mid: mobile ? 18 : 30,
+    // They live high, and are seen from the valley: further off than the deer, in the plain version.
+    range: mobile ? 130 : 220, near: mobile ? 6 : 9, mid: mobile ? 18 : 30,
     most: Infinity, curious: 1, sidesteps: true,
     heeds: () => 0,
   }
