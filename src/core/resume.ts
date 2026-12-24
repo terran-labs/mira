@@ -128,6 +128,8 @@ interface ResumeOptions {
   network?: ResumeNetwork
   /** Lobby exit retires the old pose. Only active play may write another snapshot. */
   canSave?: () => boolean
+  /** The player's own camera mode while something borrows the camera (build mode), else null. */
+  cameraMode?: () => number | null
   storage?: Pick<Storage, 'setItem'>
   /** Original play entry query, retained even while the lobby hides the address. */
   entrySearch?: string
@@ -250,7 +252,7 @@ export class ResumeSession implements System {
       wasHost: !o.network || (o.network.lastKnownHost ?? o.network.isHost), world: this.world,
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
-      cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
+      cameraMode: normalizeCameraMode(Number(o.cameraMode?.() ?? (this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStore())?.setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
     longFrames.end('session.autosave', start)

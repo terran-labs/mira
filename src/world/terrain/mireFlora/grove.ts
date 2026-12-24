@@ -103,11 +103,19 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
   return { mesh, cost: geo.index!.count / 3, dirty: false }
 }
 
+/** The atlas and material, kept by MireFlora across worlds made again: see BloomSkin (StarBlooms.ts). */
+export interface GroveSkin { atlas: ReturnType<typeof paintVeins>; skin: ReturnType<typeof surface>; free(): void }
+function groveSkin(): GroveSkin {
+  const atlas = paintVeins(802), skin = surface(atlas)
+  return { atlas, skin, free: () => { skin.material.dispose(); deferTextureDispose(atlas) } }
+}
+
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World) {
+  waves: Water = level, world?: RAPIER.World, kept?: { skin?: GroveSkin }) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
-  const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
+  const size = sampler.data.size
+  const own = kept ? kept.skin ??= groveSkin() : groveSkin(), skin = own.skin
   const batches = new Map<Kind, ReturnType<typeof batch>[]>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
@@ -259,8 +267,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         mesh.dispose()
         mesh.geometry.dispose()
       }
-      skin.material.dispose()
-      deferTextureDispose(atlas)
+      if (!kept) own.free()
     },
   }
 }

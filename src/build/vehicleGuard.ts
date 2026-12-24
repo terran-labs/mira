@@ -7,6 +7,7 @@
  * piece does not appear while a vehicle stands where its solid parts go.
  */
 import { wrapDelta } from '../../shared/wrap'
+import { mark } from './reshapeAsk'
 import { SKIRT_LIP, SKIRT_SPREAD, pieceFootprint, pieceKind, pieceRadius, pieceTops, skirtDepth, type BuildPiece } from './playerBase'
 
 export interface Driver { readonly x: number; readonly y: number; readonly z: number }
@@ -79,6 +80,21 @@ export function returningBlocked(
 ): BuildPiece | null {
   if (!drivers.length) return null
   return then.find(p => !now.includes(p) && blockedByVehicle(p, drivers, size, groundAt)) ?? null
+}
+
+/**
+ * The ids of a room's pieces to keep out of this player's world for now, because their own vehicle
+ * stands where one would appear. The builder's game refuses to build on a vehicle it can see, but it
+ * sees where a moving guest was a moment ago, so the guest's own game has the last word for them.
+ * `standing` is what is in the world already: none of that is ever taken away.
+ */
+export function piecesToHold(
+  standing: readonly BuildPiece[], next: readonly BuildPiece[], own: Driver | null | undefined, size: number,
+  groundAt: (x: number, z: number) => number,
+): Set<number> {
+  if (!own) return new Set()
+  const there = new Set(standing.map(mark))
+  return new Set(next.filter(p => !there.has(mark(p)) && blockedByVehicle(p, [own], size, groundAt)).map(p => p.id))
 }
 
 /**

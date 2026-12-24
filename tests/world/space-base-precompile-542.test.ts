@@ -75,6 +75,8 @@ describe('build mode on a world with no bases', () => {
     try {
       const prepared = [...system.precompileMeshes()]
       const known = new Set(prepared.map(signature))
+      // The shadow pass draws a caster with pipelines of its own, made only for a stand-in that casts.
+      const casting = new Set(prepared.filter(m => m.castShadow).map(signature))
       const standIns = new Set<THREE.Object3D>(prepared)
       let checked = 0
       for (const kind of PIECE_KINDS) {
@@ -89,6 +91,7 @@ describe('build mode on a world with no bases', () => {
         for (const mesh of meshesIn(scene)) {
           if (standIns.has(mesh)) continue
           expect(known.has(signature(mesh)), `${kind.id}: ${mesh.name || mesh.parent?.name} is drawn with something not prepared`).toBe(true)
+          if (mesh.castShadow) expect(casting.has(signature(mesh)), `${kind.id}: ${mesh.name || mesh.parent?.name} casts a shadow nothing prepared`).toBe(true)
           checked++
         }
         system.setPreview(null)

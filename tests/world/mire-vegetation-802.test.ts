@@ -102,6 +102,24 @@ it('bounds mobile submissions, holds the glow when paused and releases every bat
   for (const dispose of [...disposed, material]) expect(dispose).toHaveBeenCalledOnce()
 })
 
+it('draws a world made again with the material it already has, so shaping the ground builds no shader in view (#542)', async () => {
+  const scene = new T.Scene(), sampler = world()
+  const flora = new MireFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], level, level, () => 1)
+  const made = async () => {
+    flora.update(.1)
+    await vi.waitFor(() => expect(scene.children.length).toBeGreaterThan(0))
+    return (scene.children[0] as T.Mesh).material as T.Material
+  }
+  const first = await made()
+  const dispose = vi.spyOn(first, 'dispose')
+  flora.rebuild()
+  expect(scene.children).toHaveLength(0)
+  expect(await made()).toBe(first)
+  expect(dispose).not.toHaveBeenCalled()
+  flora.dispose()
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', async () => {
   const scene = new T.Scene(), sampler = world(), camera = new T.PerspectiveCamera()
   let entered = false

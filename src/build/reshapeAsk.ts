@@ -26,7 +26,7 @@ export interface MadeWith {
 export const MADE_WITH_NOTHING: MadeWith = { ground: '', pieces: new Set() }
 
 /** The same for a piece on every screen: pieces arrive from a room as new objects each time. */
-const mark = (p: BuildPiece) => `${p.k}|${p.x}|${p.y}|${p.z}|${p.s}|${p.x2 ?? ''}|${p.z2 ?? ''}`
+export const mark = (p: BuildPiece) => `${p.k}|${p.x}|${p.y}|${p.z}|${p.s}|${p.x2 ?? ''}|${p.z2 ?? ''}`
 
 export interface ReshapeAsk {
   /** 'now': ask at once. 'soon': ask after the brush's pause. 'no': nothing to ask for. */

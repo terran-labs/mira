@@ -1013,9 +1013,11 @@ export class SpaceBaseSystem implements System {
       return m
     }
     // The same shadow flags and draw order as buildEntry gives the real meshes.
+    const solid = mesh(buildMergedSolidBuffer(built), this.solidMaterial, 0, true)
+    solid.castShadow = true
     this.warm = {
       group,
-      solid: mesh(buildMergedSolidBuffer(built), this.solidMaterial, 0, true),
+      solid,
       glass: mesh(buildGlassBuffer(built) ?? new THREE.BufferGeometry(), this.glassMaterial, 3, false),
       mist: mesh(buildBiosphereMistGeometry(anchor) ?? new THREE.BufferGeometry(), this.mistMaterial, 1, false),
       butterflies: mesh(buildBiosphereButterflyGeometry(anchor) ?? new THREE.BufferGeometry(), this.butterflyMaterial, 2, false),

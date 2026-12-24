@@ -95,7 +95,7 @@ import { materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
-import { createStarBlooms } from './starBloom/StarBlooms'
+import { createStarBlooms, freeBloomSkin, type BloomSkin } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
@@ -344,6 +344,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly grottos: Grottos
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
+  private readonly bloomSkin: { skin?: BloomSkin } = {}
   private readonly mireFlora: MireFlora
   /** The bodies whose hulls part the land's foliage this step (issue 710). */
   private readonly partBodies: RAPIER.RigidBody[] = []
@@ -423,7 +424,7 @@ export class ProceduralTerrain implements Terrain {
       this.starBlooms = createStarBlooms(game.scene, this.sampler, (x, z) => {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, this.grottos.layout())
+      }, this.grottos.layout(), undefined, this.bloomSkin)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -2496,6 +2497,8 @@ export class ProceduralTerrain implements Terrain {
   dispose(): void {
     this.disposed = true
     this.starBlooms?.dispose()
+    freeBloomSkin(this.bloomSkin.skin)
+    this.bloomSkin.skin = undefined
     this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined

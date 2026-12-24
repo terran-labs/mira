@@ -670,6 +670,8 @@ async function main(): Promise<void> {
   let perfFrom: { at: number; level: number } | null = null
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
+  /** The player's camera while build mode flies its own; null otherwise. */
+  let cameraBeforeBuild: number | null = null
   let sessionResume: ResumeSession | undefined
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
@@ -920,6 +922,7 @@ async function main(): Promise<void> {
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
+      cameraMode: () => cameraBeforeBuild,
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
   }
@@ -1148,7 +1151,6 @@ async function main(): Promise<void> {
     takeEnd: () => takeModule?.endTake() ?? null,
   }
   // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
-  let cameraBeforeBuild: number | null = null
   const firstSeen = new WeakMap<object, number>()
   const build = new BuildMode({
     canvas: game.canvas,

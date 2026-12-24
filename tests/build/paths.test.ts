@@ -16,7 +16,7 @@ import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { withinPolyline } from '../../src/world/terrain/raster'
 import type { LavaPool, LavaRiver } from '../../src/world/terrain/lava'
 import {
-  MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, parsePaths, pathsKey, playerRoad, riverBankSlope, type PlayerPaths,
+  MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, applyPlayerRoads, parsePaths, pathsKey, playerRoad, riverBankSlope, type PlayerPaths,
 } from '../../src/world/terrain/playerPaths'
 
 function synthetic(height: (x: number, z: number) => number, settings: Record<string, number> = {}, n = 257, cell = 4): TerrainData {
@@ -185,6 +185,34 @@ describe('a river finds its own course', () => {
     expect(d.heights[row + n - 6]).toBeLessThan(before[row + n - 6])
     expect(periodic(d)).toBe(true)
     expect(d.heights.every(Number.isFinite)).toBe(true)
+  })
+
+  it('lays a road drawn across the edge of the tile as the short road it is, on both sides', () => {
+    const size = 256 * 4, half = size / 2
+    const d = synthetic((x, z) => 20 + 3 * Math.sin((2 * Math.PI * x) / size) + 2 * Math.cos((2 * Math.PI * z) / size))
+    const before = d.heights.slice()
+    // Drawn 60 m from one side of the edge to 60 m past it: the cursor gives places inside the tile.
+    const line = [half - 60, 10, -half + 60, 40]
+    const road = playerRoad(d, line)!
+    const length = road.points.reduce((sum, p, i, all) => i ? sum + Math.hypot(p.x - all[i - 1].x, p.z - all[i - 1].z) : 0, 0)
+    expect(length).toBeCloseTo(Math.hypot(120, 30), 3)
+    applyPlayerRoads(d, { v: 1, r: [line], s: [] })
+    // Every point is in the tile or within a road's width of it, and the middle of the world is untouched.
+    for (const r of d.roads) for (const p of r.points) expect(Math.max(Math.abs(p.x), Math.abs(p.z))).toBeLessThan(half + 40)
+    const n = d.resolution, near = (x: number, z: number) => Math.round((z + half) / d.cell) * n + Math.round((x + half) / d.cell)
+    expect(d.heights[near(0, 25)]).toBe(before[near(0, 25)])
+    expect(d.roadDist[near(0, 25)]).toBeGreaterThan(100)
+    expect(d.roadDist[near(half - 24, 19)]).toBeLessThan(6)
+    expect(d.roadDist[near(-half + 24, 31)]).toBeLessThan(6)
+    expect(periodic(d)).toBe(true)
+    // No step where the two pieces meet.
+    for (let x = half - 20; x < half + 20; x += 2) expect(Math.abs(groundAt(d, x + 2, 25 + (x + 2 - half) / 4) - groundAt(d, x, 25 + (x - half) / 4))).toBeLessThan(1)
+  })
+
+  it('bounds the work for a road saved with places all over the world', () => {
+    const d = synthetic(() => 20)
+    const wild = Array.from({ length: MAX_ROAD_POINTS * 2 }, (_, i) => (i % 4 < 2 ? -480 : 30))
+    expect(playerRoad(d, wild)!.points.length).toBeLessThan(1400)
   })
 
   it('marks where it crosses a road as a shallow ford, and lava never as one', () => {

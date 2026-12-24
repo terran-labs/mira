@@ -17,7 +17,7 @@ import {
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
-import { clearArrival } from '../../src/build/vehicleGuard'
+import { clearArrival, piecesToHold } from '../../src/build/vehicleGuard'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
 import { MAX_PARKED, MAX_SCATTER, SCATTER, parseScatter, scatterKey, type ScatterStamp } from '../../src/world/terrain/scatter'
@@ -336,6 +336,21 @@ describe('joining a room that has been built in', () => {
     guest.copy.onWelcome(true, undefined, { send: () => {}, isHost: () => false, me: () => 2 })
     expect(guest.copy.pieces(KEY)).toBeNull()
     expect(guest.copy.joined).toBe(guest.copy.epoch)
+  })
+})
+
+describe('a piece built where a guest is driving', () => {
+  it('waits for that guest to be clear of it, and nothing already standing is ever taken away', () => {
+    const flat = () => 30
+    const at = (id: number, x: number) => parseSave({ v: 1, pieces: [{ id, k: 'plaza', x, y: 30, z: 0, r: 0, s: 1, g: 1 }] }).pieces[0]
+    const old = at(1, 0), fresh = at(2, 300)
+    const guest = { x: 302, y: 31, z: 1 }
+    expect([...piecesToHold([old], [old, fresh], guest, 2048, flat)]).toEqual([2])
+    // Driven clear: it comes in with the next look. Parked on what already stands: nothing changes.
+    expect(piecesToHold([old], [old, fresh], { ...guest, x: 400 }, 2048, flat).size).toBe(0)
+    // Pieces come from the room as new objects each time.
+    expect(piecesToHold([{ ...old }], [{ ...old }], { x: 1, y: 31, z: 1 }, 2048, flat).size).toBe(0)
+    expect(piecesToHold([], [fresh], null, 2048, flat).size).toBe(0)
   })
 })
 

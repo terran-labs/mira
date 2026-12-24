@@ -40,7 +40,7 @@ import { cleanBuildPieces } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
-import { blockedByVehicle, clearArrival, returningBlocked } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, returningBlocked, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
 import {
@@ -335,6 +335,7 @@ export class BuildMode {
     const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
     if (stamp() === this.settled) return
     let arrived = false
+    const standing = this.shown ? this.shownSave().pieces : []
     const switched = key !== this.key || live !== this.live
     // Our own send coming round: the edit that made it has already asked for what it needs.
     const own = live && !switched && room!.heldWorld === key && room!.version === this.sentVersion
@@ -389,7 +390,10 @@ export class BuildMode {
       if (solo && !this.shown && key === this.key) this.waitForVehicles()
       this.shown = this.canEdit = solo
     }
-    if (!this.shown || live) this.held.clear()
+    // A guest already driving here: what the host has just built waits for them to be clear of it.
+    // One who is only now joining is brought to clear ground instead (arriveClear).
+    if (live && !mayEdit && !switched && !arrived) this.held = piecesToHold(standing, this.save.pieces, this.host.vehicle?.(), this.size, (x, z) => this.host.heightAt(x, z))
+    else if (!this.shown || live) this.held.clear()
     this.settled = stamp()
     if (!this.canEdit) { this.stroke = null; this.spanStart = null }
     this.apply(false)
@@ -758,11 +762,15 @@ export class BuildMode {
     this.held = new Set(this.save.pieces.filter(p => this.blockedByVehicle(p)).map(p => p.id))
   }
 
-  /** Let waiting pieces in as their ground clears. Returns true when any arrived. */
+  /** Let waiting pieces in as their ground clears: of this player's vehicle in a room, of everyone's alone. Returns true when any arrived. */
   private releaseHeld(): boolean {
     let arrived = false
+    const own = this.host.vehicle?.()
+    const blocked = (piece: BuildPiece) => this.live
+      ? !!own && blockedByVehicle(piece, [own], this.size, (x, z) => this.host.heightAt(x, z))
+      : this.blockedByVehicle(piece)
     for (const piece of this.save.pieces) {
-      if (this.held.has(piece.id) && !this.blockedByVehicle(piece)) { this.held.delete(piece.id); arrived = true }
+      if (this.held.has(piece.id) && !blocked(piece)) { this.held.delete(piece.id); arrived = true }
     }
     // A piece removed from the save meanwhile no longer waits.
     for (const id of [...this.held]) if (!this.save.pieces.some(p => p.id === id)) this.held.delete(id)

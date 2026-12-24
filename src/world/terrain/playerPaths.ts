@@ -489,6 +489,8 @@ function markFords(data: TerrainData, rivers: readonly LavaRiver[], roads: reado
  * heights following the ground but smoothed and held under the world's steepest grade, so
  * flattenRoads lays it as it lays the generated roads (bed, shoulders, paint distance, fords).
  */
+/** The longest one drawn road is laid, m: a save may hold any numbers, and the work must stay bounded. */
+const MAX_ROAD_LENGTH = 4000
 /** How far above standing water the ground must be for a road on it, m. */
 const SHORE_CLEAR = 0.4
 
@@ -500,12 +502,16 @@ function fordsOn(data: TerrainData): boolean {
 export function playerRoad(data: TerrainData, line: readonly number[]): Road | null {
   const g = gridOf(data)
   const pts: { x: number; z: number }[] = []
-  for (let i = 0; i + 3 < line.length; i += 2) {
-    const ax = line[i], az = line[i + 1], bx = line[i + 2], bz = line[i + 3]
-    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4))
-    for (let k = 0; k < steps; k++) pts.push({ x: ax + (bx - ax) * (k / steps), z: az + (bz - az) * (k / steps) })
+  // Each leg takes the short way round the world, as it was drawn: the places are saved inside the
+  // tile, so one drawn across its edge has its two ends at opposite sides. The points run on past it.
+  let ax = intoTile(line[0], data.size), az = intoTile(line[1], data.size), laid = 0
+  for (let i = 2; i + 1 < line.length && laid < MAX_ROAD_LENGTH; i += 2) {
+    const dx = intoTile(line[i] - ax, data.size), dz = intoTile(line[i + 1] - az, data.size), leg = Math.hypot(dx, dz)
+    const steps = Math.max(1, Math.ceil(leg / 4))
+    for (let k = 0; k < steps; k++) pts.push({ x: ax + dx * (k / steps), z: az + dz * (k / steps) })
+    ax += dx; az += dz; laid += leg
   }
-  pts.push({ x: line[line.length - 2], z: line[line.length - 1] })
+  pts.push({ x: ax, z: az })
   // A road does not run underwater: it starts at its first dry point and stops at the shore. Where
   // the world has fords it runs on through a river, as the world's own roads do.
   const standing = fordsOn(data) ? { ...data.lava, rivers: [] } : data.lava
@@ -526,7 +532,7 @@ export function playerRoad(data: TerrainData, line: readonly number[]): Road | n
   for (const end of [0, last]) {
     let best = ROAD_FLAT_HALF * 2, y = NaN
     for (const r of data.roads) for (const q of r.points) {
-      const d = Math.hypot(q.x - pts[end].x, q.z - pts[end].z)
+      const d = Math.hypot(intoTile(q.x - pts[end].x, data.size), intoTile(q.z - pts[end].z, data.size))
       if (d < best) { best = d; y = q.y }
     }
     if (Number.isFinite(y)) ys[end] = y
@@ -547,12 +553,38 @@ export function playerRoad(data: TerrainData, line: readonly number[]): Road | n
   return { kind: 'plain', closed: false, width: ROAD_WIDTH, points: pts.map((p, i) => ({ x: p.x, y: ys[i], z: p.z })), fords: [] }
 }
 
+/**
+ * A graded road as the pieces of it that lie in the tile. The world's roads all do, and everything
+ * that lays, paints or follows a road expects it, so one that crosses the edge becomes one piece on
+ * each side, each running past the edge by the width of the bed so the ground meets across it.
+ */
+function piecesInTile(road: Road, size: number): Road[] {
+  const edge = size / 2 + ROAD_FLAT_HALF + ROAD_SHOULDER
+  const images = new Map<string, [number, number]>()
+  for (const p of road.points) for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const ix = Math.floor((p.x + sx * (edge - size / 2) + size / 2) / size), iz = Math.floor((p.z + sz * (edge - size / 2) + size / 2) / size)
+    images.set(`${ix},${iz}`, [ix * size, iz * size])
+  }
+  if (images.size === 1 && images.has('0,0')) return [road]
+  const pieces: Road[] = []
+  for (const [ox, oz] of images.values()) {
+    let run: Road['points'][number][] = []
+    const end = () => { if (run.length > 1) pieces.push({ ...road, points: run, fords: [] }); run = [] }
+    for (const p of road.points) {
+      if (Math.abs(p.x - ox) <= edge && Math.abs(p.z - oz) <= edge) run.push({ ...p, x: p.x - ox, z: p.z - oz })
+      else end()
+    }
+    end()
+  }
+  return pieces
+}
+
 export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number {
   if (!paths.r.length) return 0
   const roads: Road[] = []
   for (const line of paths.r.slice(0, MAX_ROADS)) {
     const road = playerRoad(data, line)
-    if (road) roads.push(road)
+    if (road) roads.push(...piecesInTile(road, data.size))
   }
   if (!roads.length) return 0
   // flattenRoads keeps its targets per call but reads data.roadDist, so the new roads are graded
