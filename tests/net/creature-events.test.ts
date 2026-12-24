@@ -9,8 +9,9 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_VISIT, GOAT_ASIDE_FAR, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
+import { goatAhead, goatAside } from '../../shared/faunaParams'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
 describe('creature record on the wire', () => {
@@ -151,8 +152,12 @@ describe('creature records in the room', () => {
   // One person must not be able to hold every animal, or flood the welcome everyone else receives.
   it('holds a person to a few live trips at once, and refuses an animal or plan the room does not know', () => {
     const a = join('A'), b = join('B')
-    expect(CREATURE_LIVE_PER_PERSON).toBeLessThanOrEqual(CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer][0])
-    for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, member }))
+    // Enough for every animal of the largest group to make way for one vehicle, and then no more.
+    const goats = CREATURE_PLAN_SHAPES[CREATURE_PLANS.alpineGoats]
+    expect(CREATURE_LIVE_PER_PERSON).toBe(Math.max(...Object.values(CREATURE_PLAN_SHAPES).flat()))
+    for (let n = 0; n <= CREATURE_LIVE_PER_PERSON; n++) {
+      propose(a.peer, trip(a.id, { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE, group: Math.floor(n / goats[0]), member: n % goats[0] }))
+    }
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
     for (const over of [{ plan: 9 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
@@ -302,6 +307,13 @@ describe('creature records in the room', () => {
     propose(a.peer, trip(a.id, { ...north(far + 0.5), kind: CREATURE_ASIDE, member: 1 }))
     propose(a.peer, trip(a.id, { ...north(far - 0.5), kind: CREATURE_ASIDE, member: 1 }))
     expect(heard(a.peer).map(e => [e!.member, e!.kind])).toEqual([[0, CREATURE_VISIT], [1, CREATURE_ASIDE]])
+    // A goat notices a vehicle from further off, and the room allows it exactly that much more.
+    const goat = { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE }, ledge = creatureTripReach(goat, speed)
+    expect(ledge).toBeGreaterThan(Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed))
+    propose(a.peer, trip(a.id, { ...north(ledge + 0.5), ...goat, member: 2 }))
+    propose(a.peer, trip(a.id, { ...north(ledge - 0.5), ...goat, member: 3 }))
+    expect(heard(a.peer).at(-1)).toMatchObject({ plan: goat.plan, member: 3 })
+    expect(heard(a.peer)).toHaveLength(3)
   })
 
   it('gives colluders across the map nothing, and an honest player by the fawn its visit within one trip', () => {

@@ -86,8 +86,6 @@ export interface SpeciesSpec {
    * its back along the slope, so its legs stay under it.
    */
   tilt?: { pitch: number; roll: number }
-  /** The gait it makes way for a vehicle at. The walk when absent. */
-  aside?: GaitSpec
 }
 
 export interface MemberSpec {
@@ -202,6 +200,15 @@ export interface CreatureGroup {
   phase: number
   /** The walkable ground the round was planned on, kept for short walks off the timetable. */
   grid?: CreatureGrid
+  /** How it makes way for a vehicle, for a group that walks off its line (`visit.ts`, `sidesteps`). */
+  aside?: AsideSpec
+}
+
+export interface AsideSpec {
+  /** Walking pace, m/s for an animal at unit scale. A smaller one is slower by the root of its size. */
+  pace: number
+  /** The longest it stands clear before it comes back, seconds. */
+  rest: number
 }
 
 export interface CreaturePlan { groups: CreatureGroup[] }
@@ -220,6 +227,8 @@ interface Grid {
   /** Ground height and the price of climbing it, only for a group that follows the contour. */
   height?: Float32Array
   contour?: number
+  /** Whether the ground under a path is as walkable as its round's, for a group on a steep hillside. */
+  even?(path: CreaturePath, half: number): boolean
 }
 
 function chamfer(field: Float32Array, n: number, cell: number): void {
@@ -288,7 +297,7 @@ function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   }
   chamfer(clearance, n, cell)
   chamfer(shore, n, cell)
-  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour } : { n, cell, x0, z0, clearance, shore }
+  return spec.contour ? { n, cell, x0, z0, clearance, shore, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : { n, cell, x0, z0, clearance, shore }
 }
 
 const cellX = (g: Grid, k: number) => g.x0 + (k % g.n + .5) * g.cell
@@ -603,14 +612,15 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
-  for (const tight of [1, .5, .28]) {
-    const points = route(g, from, goal, need, true)
+  // Straight there, or on a hillside by the way its round would go when straight is too steep.
+  for (const taut of g.even ? [true, false] : [true]) for (const tight of [1, .5, .28]) {
+    const points = route(g, from, goal, need, taut)
     if (!points) return
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)
     points[points.length - 2] = toX; points[points.length - 1] = toZ
     const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
-    if (path) return path
+    if (path && (g.even?.(path, species.radius * scale * .3) ?? true)) return path
   }
 }
 
@@ -647,12 +657,17 @@ export function turnOnSpot(member: MemberSpec, x: number, z: number, ax: number,
   return { path, gait, start: 0, pre: (1 - gait.duty) / rate, post: (1 - gait.duty * .5) / rate, move, speed: path.length * rate / strides, ramp: Math.min(.3, .45 / rate), to, still: true }
 }
 
+/** How far a crest may stand above the ground a body length ahead and behind, as a share of that length. */
+const MAX_CREST = .2
+
 /**
  * Whether the ground along a path, and a foot's width to either side of it, rises and falls no
  * faster than the group walks. The walkability grid looks every half cell; a ledge between
- * its samples shows up here, where the feet will actually land.
+ * its samples shows up here, where the feet will actually land. On a hillside no crest may stand up
+ * under the trunk either: with its feet reaching down either side, the belly would meet the rock.
  */
-function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: number): boolean {
+function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number): boolean {
+  const { maxSlope } = spec
   const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
   const most = maxSlope * run * 1.25 + .02
   let a = 0, b = 0, c = 0
@@ -661,6 +676,12 @@ function even(world: CreatureWorld, path: CreaturePath, maxSlope: number, half: 
     const na = world.ground(x, z), nb = world.ground(x + sx, z + sz), nc = world.ground(x - sx, z - sz)
     if (i && (Math.abs(na - a) > most || Math.abs(nb - b) > most || Math.abs(nc - c) > most)) return false
     a = na; b = nb; c = nc
+  }
+  if (!spec.contour) return true
+  const body = half / .3
+  for (let i = 0; i < path.n; i += every) {
+    const x = path.x[i], z = path.z[i], fx = path.hx[i] * body, fz = path.hz[i] * body
+    if (world.ground(x, z) - (world.ground(x + fx, z + fz) + world.ground(x - fx, z - fz)) / 2 > MAX_CREST * body) return false
   }
   return true
 }
@@ -878,7 +899,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
             // A swimmer never touches the bed it passes over.
-            if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+            if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
             if (path) break
           }
           release()
@@ -892,7 +913,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
               if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
               face(points)
               path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
-              if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined
+              if (path && spec.swim === undefined && !even(world, spec, path, radii[m] * .3)) path = undefined
               if (path) break
             }
           }

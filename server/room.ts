@@ -103,7 +103,7 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
-  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
+  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED, creatureTripReach,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -2460,7 +2460,7 @@ export class Room {
 
   /**
    * The person or bot a trip concerns is reporting now, from where a trip to this target could
-   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * have started (`creatureTripReach`); a visitor is waiting quietly, and a bot is never a
    * visitor. This refuses claims whose target is far from the claimant.
    *
    * Known limit: position and speed are the claimant's own report, and the room compares the
@@ -2477,13 +2477,12 @@ export class Room {
     const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
     const st = actor?.lastState
     if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
-    const limits = CREATURE_TRIP_LIMITS[e.kind]
     // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
     const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
     if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
     const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
     const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
-    return gap <= limits.reach + speed * limits.reachSeconds
+    return gap <= creatureTripReach(e, speed)
   }
 
   /** Trips still playing, for a newcomer's welcome. */

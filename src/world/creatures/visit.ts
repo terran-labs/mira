@@ -10,15 +10,14 @@
  * carries on as if nothing had happened.
  *
  * It is curiosity, never alarm: the animal walks at its ordinary pace, stops well short of the
- * person and is in no hurry to leave. A step aside is made at the walk too, unless the species
- * names the gait it does it at (`SpeciesSpec.aside`): a goat skips along its ledge because that
- * is how a goat goes anywhere. It goes the same few paces, stands, and comes back.
+ * person and is in no hurry to leave. A step aside is made at the walk too. Nothing here can make
+ * an animal run from anything.
  */
-import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg } from './plan'
+import { legOn, sideTrip, turnOnSpot, type CreatureGroup, type CreatureLeg, type GaitSpec } from './plan'
 import {
-  ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
+  ASIDE_WALK, ASIDE_WALK_PER_SCALE, CREATURE_ASIDE, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
 } from '../../../shared/creatureEvents'
-import { pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
+import { creatureOnward, pathSeat, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from './pose'
 
 export interface CreatureVisit {
   member: number
@@ -29,6 +28,11 @@ export interface CreatureVisit {
   home: CreatureSeat
   far: CreatureSeat
   returned: CreatureSeat
+  /**
+   * The seat of its round it ends on: `home`, or its place at the next stop when its group moves
+   * on while it is still standing aside.
+   */
+  rejoin: CreatureSeat
   out: CreatureLeg
   /** Seconds it stands looking. */
   hold: number
@@ -63,10 +67,19 @@ const quarter = (v: number) => Math.round(v * 4) / 4
 export const VISIT_TRIP = { rest: 7, least: CREATURE_TRIP_LIMITS[CREATURE_VISIT].least, gaze: true } as const
 export const ASIDE_TRIP = { rest: 5, least: CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least, gaze: false } as const
 
+/** Seconds of its stop an animal keeps clear of a trip, so it is home before the group moves on. */
+export const STOP_MARGIN = 3
+/** An animal standing aside for less than this would come back too soon, and goes on with its group instead. */
+const ASIDE_SETTLES = 7
+
 /**
  * Plan a walk for member `index` from the seat `home` to (tx, tz) and back, starting at room
  * time `start` with `spare` seconds before it must be standing on `home` again. It stands at
  * the far end for up to `rest` seconds and no fewer than `least`.
+ *
+ * A group that walks off a vehicle's line (`CreatureGroup.aside`) stands clear for as long as it
+ * likes: when its stop is too short for that, it goes straight on to its place at the next one and
+ * is there before the group leaves it.
  */
 export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
   tx: number, tz: number, rest: number, least: number, spare: number, gaze: boolean): CreatureVisit | undefined {
@@ -74,21 +87,32 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
   const outPath = sideTrip(group, index, home.x, home.z, home.hx, home.hz, tx, tz)
   if (!outPath) return
   const far = pathSeat(outPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, home.x, home.z)
-  if (!backPath) return
-  const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  const walk = spec.species.walk, pace = .9 * walk.speed * scale
-  const brisk = gaze ? undefined : spec.species.aside
-  const out = brisk ? legOn(outPath, brisk, scale, .9 * brisk.speed * scale, 0) : legOn(outPath, walk, scale, pace, 0)
-  const back = legOn(backPath, walk, scale, pace, 0)
-  const face = turnOnSpot(spec, home.x, home.z, returned.hx, returned.hz, home.hx, home.hz, 0)
-  const moving = span(out) + span(back) + (face ? span(face) : 0)
-  const hold = Math.min(rest, spare - moving)
-  if (hold < least) return
-  return {
-    member: index, start, end: start + moving + hold, gaze,
-    home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz }, far, returned, out, hold, back, face,
+  const walk = spec.species.walk, aside = gaze ? undefined : group.aside
+  const pace = aside ? aside.pace * Math.sqrt(scale) : .9 * walk.speed * scale
+  const out = legOn(outPath, walk, scale, pace, 0)
+  const from = { x: home.x, z: home.z, hx: home.hx, hz: home.hz }
+  /** Come back to the round at `rejoin`, between `earliest` and `latest` seconds after the start. */
+  const finish = (rejoin: CreatureSeat, gait: GaitSpec, speed: number, earliest: number, latest: number): CreatureVisit | undefined => {
+    const backPath = sideTrip(group, index, far.x, far.z, far.hx, far.hz, rejoin.x, rejoin.z)
+    if (!backPath) return
+    const returned = pathSeat(backPath, true, { x: 0, z: 0, hx: 1, hz: 0 })
+    const back = legOn(backPath, gait, scale, speed, 0)
+    const face = turnOnSpot(spec, rejoin.x, rejoin.z, returned.hx, returned.hz, rejoin.hx, rejoin.hz, 0)
+    if (!face) {
+      // Within a hair of the old heading: arrive on it exactly, so its feet are where they were.
+      const last = backPath.n - 1
+      backPath.hx[last] = returned.hx = rejoin.hx; backPath.hz[last] = returned.hz = rejoin.hz
+    }
+    const moving = span(out) + span(back) + (face ? span(face) : 0)
+    const longest = Math.min(latest, aside ? CREATURE_TRIP_MAX : Infinity) - moving
+    const hold = Math.min(longest, Math.max(aside?.rest ?? rest, earliest - moving))
+    if (hold < least || moving + hold < earliest) return
+    return { member: index, start, end: start + moving + hold, gaze, home: from, far, returned, rejoin, out, hold, back, face }
   }
+  const homeward = finish(from, walk, pace, 0, spare)
+  if (!aside || (homeward && homeward.hold >= ASIDE_SETTLES)) return homeward
+  const seat = { x: 0, z: 0, hx: 1, hz: 0 }, next = creatureOnward(group, index, start, seat)
+  return (next && finish(seat, next.leg.gait, next.leg.speed, next.arrive, next.leave - STOP_MARGIN)) ?? homeward
 }
 
 /**
@@ -149,7 +173,7 @@ export function visitPlay(visit: CreatureVisit, t: number): number {
 
 /**
  * An unhurried step aside from a vehicle passing close and fast at (vx, vz): a few paces away
- * from it at the walk (or `SpeciesSpec.aside`), a pause that pays the vehicle no attention, and back. This is
+ * from it at the ordinary walk, a pause that pays the vehicle no attention, and back. This is
  * the most an animal ever does about a vehicle. It is making room, not taking fright.
  */
 export function planStepAside(group: CreatureGroup, index: number, home: CreatureSeat, start: number,
@@ -167,6 +191,41 @@ export function asideTarget(group: CreatureGroup, index: number, home: CreatureS
   if (!(distance > .5)) return
   const walk = ASIDE_WALK + ASIDE_WALK_PER_SCALE * scale
   return [quarter(home.x + dx / distance * walk), quarter(home.z + dz / distance * walk)]
+}
+
+/** A vehicle on its way toward an animal. */
+export interface Passing {
+  x: number; z: number
+  vx: number; vz: number
+  /** How far from the vehicle's line the animal's middle is clear of it, metres. */
+  clear: number
+  /** Whether a spot is somebody else's. Decided by whoever proposes the trip, and carried in its target. */
+  taken?(x: number, z: number): boolean
+}
+
+/** Paces tried beyond the nearest clear spot: further off the line, and further along it. */
+const SIDESTEPS = [[0, 0], [0, 1.25], [1.25, 0], [0, 2.5], [1.25, 1.25], [2.5, 0]] as const
+
+/**
+ * Where an animal standing at `home` could walk to be off the line of a vehicle coming toward it, best
+ * first, on the quarter metre. Straight off to the side it is already on, or the other side when
+ * that is a drop or a wall: never along the line, which would be running from it. None when it is
+ * already clear or the vehicle is not coming its way.
+ */
+export function sidesteps(home: CreatureSeat, p: Passing): [number, number][] {
+  const speed = Math.sqrt(p.vx * p.vx + p.vz * p.vz)
+  if (!(speed > .05) || !Number.isFinite(speed + p.x + p.z + p.clear)) return []
+  const dx = p.vx / speed, dz = p.vz / speed, rx = home.x - p.x, rz = home.z - p.z
+  const off = dx * rz - dz * rx
+  if (!(rx * dx + rz * dz > 0) || Math.abs(off) >= p.clear) return []
+  const near = off < 0 ? -1 : 1, spots: [number, number][] = []
+  for (const side of [near, -near]) for (const [wide, along] of SIDESTEPS) {
+    // A walk of less than a metre is a shuffle.
+    const walk = side * Math.max(p.clear + wide, side * off + 1) - off
+    const x = quarter(home.x - dz * walk + dx * along), z = quarter(home.z + dx * walk + dz * along)
+    if (!p.taken?.(x, z)) spots.push([x, z])
+  }
+  return spots
 }
 
 /**
@@ -192,7 +251,7 @@ export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number,
     alert = visit.gaze ? Math.max(0, 1 - into / 1.2) * .6 : 0
   } else if (visit.face) {
     walkPose(member, visit.face, into - span(visit.back), visit.returned, ground, out)
-  } else standPose(member, visit.home, ground, out)
+  } else standPose(member, visit.rejoin, ground, out)
   settlePose(member, ground, out)
   return alert
 }

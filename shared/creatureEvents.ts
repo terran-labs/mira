@@ -25,7 +25,7 @@
 
 /** A patient person earned a visit: the animal walks over, looks and comes back. */
 export const CREATURE_VISIT = 1
-/** A vehicle passed close and fast: the animal walks a few paces aside and back. Never fear. */
+/** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
@@ -56,11 +56,11 @@ export const CREATURE_EVENT_WINDOW = 2
  */
 export const CREATURE_TRIP_MAX = 60
 /**
- * Live trips one person or bot may hold at once. More than one because a vehicle passing a
- * family close and fast makes each of them step aside (three deer in the Sierra); a visitor is
- * standing still, so cannot also be the fast vehicle.
+ * Live trips one person or bot may hold at once: as many as the largest group, because a vehicle
+ * passing one makes each of them step aside (three deer in the Sierra, four goats on a shelf). A
+ * visitor is standing still, so cannot also be the passing vehicle.
  */
-export const CREATURE_LIVE_PER_PERSON = 3
+export const CREATURE_LIVE_PER_PERSON = GOATS_PER_BAND
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
 // creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */
@@ -70,6 +70,12 @@ export const VISIT_NEAR = 4.5, VISIT_FAR = 14
 export const VISIT_STILL_SPEED = 3
 /** A vehicle within ASIDE_NEAR metres of a standing animal, at ASIDE_SPEED m/s or more, is made room for. */
 export const ASIDE_NEAR = 7, ASIDE_SPEED = 5
+/**
+ * Goats are asked to move by where a vehicle is going, so they notice it from further off the faster it
+ * comes: up to GOAT_ASIDE_MAX metres plus GOAT_AHEAD_MAX seconds of its travel, and never beyond
+ * GOAT_ASIDE_FAR. They then walk no further than GOAT_ASIDE_WALK to be off its line.
+ */
+export const GOAT_ASIDE_MAX = 10, GOAT_AHEAD_MAX = 9, GOAT_ASIDE_FAR = 60, GOAT_ASIDE_WALK = 11
 /** A step aside walks ASIDE_WALK + ASIDE_WALK_PER_SCALE x the animal's scale metres. */
 export const ASIDE_WALK = 1.4, ASIDE_WALK_PER_SCALE = 1.8
 /** No animal with trips is larger than this (the Sierra buck is 1.01; tests hold it). */
@@ -107,18 +113,31 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
     reachSeconds: CREATURE_EVENT_LEAD + CREATURE_EVENT_WINDOW,
   },
 }
+
+/**
+ * How far a trip's target may be from the person or vehicle it concerns when that is doing `speed`
+ * m/s: the kind's reach, or for a goat stepping aside the distance it may notice a vehicle from.
+ */
+export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
+  const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
+  if (e.plan !== CREATURE_PLANS.alpineGoats || e.kind !== CREATURE_ASIDE) return reach + speed * reachSeconds
+  return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
+}
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
 
 /**
  * A trip of a kind this build knows, of a length that kind can be and, given the room time `now`,
  * with at least that much of it still to come: a trip already over, or nearly, is refused.
  */
-export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>, now = e.start): boolean {
+export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'> & Partial<Pick<CreatureEvent, 'plan'>>, now = e.start): boolean {
   if (!Object.prototype.hasOwnProperty.call(CREATURE_TRIP_LIMITS, e.kind)) return false
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  return length >= limits.least && length <= limits.most && e.end - now >= limits.least
+  // A goat still standing aside when its band moves on goes straight to its place at the next stop, so
+  // its trip may last as long as that walk does.
+  const most = e.plan === CREATURE_PLANS.alpineGoats ? CREATURE_TRIP_MAX : limits.most
+  return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
 

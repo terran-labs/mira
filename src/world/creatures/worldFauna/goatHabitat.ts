@@ -11,7 +11,8 @@
  * every band in a world without shelves, lives on steep open hillside, where a road runs below if
  * it can, and stops where the slope eases.
  *
- * They never show fear (owner, 18 December 2026). They scurry because they like to.
+ * They never show fear (owner, 18 December 2026). They scurry because they like to, and walk off a
+ * vehicle's line in their own time.
  *
  * Homes are chosen with integer hashing and + - * / sqrt only, like the plan itself, from the
  * seed and the generated ground: nothing a player's own graphics settings change is read here.
@@ -49,12 +50,11 @@ export const MOUNTAIN_GOAT: SpeciesSpec = {
   turnRadius: .8,
   hurryOver: 4,
   tilt: { pitch: .8, roll: .4 },
-  aside: bound,
 }
 
 const spring: GaitSpec = { ...bound, stride: 1.5, speed: 5, lift: .2, bob: .22, rock: .2, ramp: .3 }
 /** A kid keeps up on legs half as long, so it goes everywhere at a spring. */
-export const GOAT_KID: SpeciesSpec = { ...MOUNTAIN_GOAT, fast: spring, aside: spring, turnRadius: .7, hurryOver: 2 }
+export const GOAT_KID: SpeciesSpec = { ...MOUNTAIN_GOAT, fast: spring, turnRadius: .7, hurryOver: 2 }
 
 /** The leader's own order of march: nanny, kid at her heel, yearling, then the billy in no hurry. */
 export const GOAT_MEMBERS: GroupSpec['members'] = [
@@ -69,8 +69,12 @@ export const GOAT_MEMBERS: GroupSpec['members'] = [
  * a bound reaches so far down the hill for its hind feet that the belly meets the rock.
  */
 export const GOAT_MAX_SLOPE = .86
-/** Least distance between two bands' homes, metres: further than twice what any screen draws one from. */
-export const GOAT_SPACING = 420
+/** Least distance between two bands' homes, metres. Shelves are cut near one another, and most should have goats. */
+export const GOAT_SPACING = 300
+/** A band with only a hillside to live on keeps this many times further from the others. */
+const HILLSIDE_SPACING = 1.4
+/** The widest a band's home is, metres from its middle. */
+const GOAT_HOME_MAX = 44
 /** Homes keep this far from an arrival pad, metres. */
 const PAD_CLEAR = 60
 
@@ -97,12 +101,22 @@ export interface GoatTuning {
   bands: number
   scurry: number
   linger: number
+  /** The pace of a step aside at unit scale, m/s. */
+  pace: number
 }
+
+/** Longest a goat stands off a vehicle's line, seconds: a Buggy at a crawl has gone by. */
+const GOAT_STANDS_ASIDE = 13
 
 export interface GoatBands {
   plan: CreaturePlan
   /** Each planned band's home, in the plan's group order. */
   homes: readonly GroupSpec['home'][]
+  /**
+   * The furthest each band may be drawn from, metres. One set of bodies stands in for whichever
+   * band is nearest the eye, so none may be in sight from where another is nearer.
+   */
+  sight: readonly number[]
 }
 
 interface Spot { x: number; z: number; score: number; order: number; ledge?: GoatLedge }
@@ -114,7 +128,7 @@ const clamp01 = (x: number) => x < 0 ? 0 : x > 1 ? 1 : x
 export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: GoatTuning, clear?: Clear): GoatBands {
   const groups: CreatureGroup[] = [], homes: GroupSpec['home'][] = []
   const wanted = Math.min(GOAT_BANDS_MAX, Math.max(0, Math.round(tuning.bands)))
-  if (!(wanted > 0)) return { plan: { groups }, homes }
+  if (!(wanted > 0)) return { plan: { groups }, homes, sight: [] }
   const { size } = data, half = size / 2, seed = subSeed(data.seed, 8201)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const slope = (x: number, z: number, e: number) => {
@@ -199,10 +213,11 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
   let tries = 0
   for (const spot of spots) {
     if (groups.length >= wanted || tries >= 3 * wanted) break
-    if (homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING))) continue
-    if (built.some(b => within(spot.x, spot.z, b, b.r + 20))) continue
+    if (homes.some(home => within(spot.x, spot.z, home, GOAT_SPACING * (spot.ledge ? 1 : HILLSIDE_SPACING)))) continue
+    // A shelf may run right up to a cavern's rim: the walkable ground leaves the cavern out.
+    if (built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))) continue
     tries++
-    const home = { x: spot.x, z: spot.z, radius: spot.ledge ? Math.min(44, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
+    const home = { x: spot.x, z: spot.z, radius: spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
     const spec: GroupSpec = {
       id: 40 + groups.length, home, members: GOAT_MEMBERS,
       stops: 6, drinks: false,
@@ -211,8 +226,11 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
     }
     const [band] = planCreatures(worldAt(home, ledges), [spec]).groups
     if (band.stops.length < 3 || band.members.length !== GOATS_PER_BAND) continue
+    band.aside = { pace: tuning.pace, rest: GOAT_STANDS_ASIDE }
     groups.push(band)
     homes.push(home)
   }
-  return { plan: { groups }, homes }
+  const sight = homes.map(a => homes.reduce((least, b) => a === b ? least
+    : Math.min(least, Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size)) / 2 - GOAT_HOME_MAX), Infinity))
+  return { plan: { groups }, homes, sight }
 }

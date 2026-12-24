@@ -6,7 +6,7 @@
  * No renderer imports here.
  */
 import { defineParam } from './params'
-import { ASIDE_NEAR, GOAT_BANDS_MAX, GOATS_PER_BAND } from './creatureEvents'
+import { GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, GOAT_BANDS_MAX, GOATS_PER_BAND } from './creatureEvents'
 
 const C = { group: 'World: Animals', scope: 'client' as const }
 const W = { group: 'World: Animals', scope: 'world' as const }
@@ -33,8 +33,8 @@ export const faunaShieldBounce = defineParam<number>({
 })
 
 /**
- * Mountain goats (#820) on Alpine's steep granite. The first three shape the plan every player in
- * a world shares, so they are the world's; how many goats of a band are drawn is this screen's.
+ * Mountain goats (#820) on Alpine's steep granite. What they do is the same for every player in a
+ * world, so it is the world's; how many goats of a band are drawn is this screen's.
  */
 export const goatBands = defineParam<number>({
   ...W, id: 'fauna.goatBands', label: 'Mountain goat bands', default: 6, min: 0, max: GOAT_BANDS_MAX, step: 1, deferred: true,
@@ -48,11 +48,24 @@ export const goatLinger = defineParam<number>({
   ...W, id: 'fauna.goatLinger', label: 'Mountain goat pause (scale)', default: 1, min: 0.4, max: 3, step: 0.1, deferred: true,
 })
 /**
- * How near a moving vehicle comes before a goat skips aside, metres. At most 14: the room checks
- * a step aside against the vehicle that caused it (CREATURE_TRIP_LIMITS), and further is refused.
+ * A goat in a vehicle's way walks off its line, never faster than `goatPace`. What a faster vehicle
+ * gets is an earlier start: the goat sets off when the vehicle is `goatAside` metres plus
+ * `goatAhead` seconds of its travel away. The room checks a step aside against the vehicle that
+ * caused it (`creatureTripReach`), which is what bounds both.
  */
 export const goatAside = defineParam<number>({
-  ...W, id: 'fauna.goatAside', label: 'Mountain goats make way at (m)', default: 12, min: ASIDE_NEAR, max: 14, step: 0.5,
+  ...W, id: 'fauna.goatAside', label: 'Mountain goats make way at (m)', default: 5, min: 2, max: GOAT_ASIDE_MAX, step: 0.5,
+})
+export const goatAhead = defineParam<number>({
+  ...W, id: 'fauna.goatAhead', label: 'Mountain goats make way ahead by (s)', default: 6, min: 2, max: GOAT_AHEAD_MAX, step: 0.5,
+})
+/** Metres a second for a full grown billy; a kid is slower by the root of its size. */
+export const goatPace = defineParam<number>({
+  ...W, id: 'fauna.goatPace', label: 'Mountain goats make way at a walk of (m/s)', default: 1, min: 0.5, max: 1.4, step: 0.05, deferred: true,
+})
+/** A vehicle slower than this is as good as parked, and nobody moves for it, m/s. */
+export const goatHeed = defineParam<number>({
+  ...W, id: 'fauna.goatHeed', label: 'Mountain goats make way above (m/s)', default: 0.5, min: 0.2, max: 5, step: 0.1,
 })
 /** Goats of each band this screen draws (set by the quality level, `PRESET_TABLE`). */
 export const goatsDrawn = defineParam<number>({
