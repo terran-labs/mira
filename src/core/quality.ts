@@ -578,6 +578,15 @@ export function reportLoading(phase: LoadProgress['phase'], progress: number) {
 // ---------------------------------------------------------------------------------------
 
 /** Automatic quality. Off keeps each level's fixed budget; only the load crash fallback remains. */
+/**
+ * An experiment (#878): act on the first thermal step instead of waiting for the third. With it
+ * on, a status rising to THERMAL_EARLY_AT sheds one step of the current ladder and holds climbs
+ * while it stays there, so the device may never reach the point where it slows itself. Off until
+ * a matched pair of phone runs says it helps; with it off the governor is unchanged.
+ */
+export const thermalEarly = defineParam({ id: 'gfx.thermalEarly', label: 'Ease quality at the first sign of heat (experiment)', group: 'Graphics', scope: 'client', default: false })
+/** The status the experiment acts at: Android's "light", iPhone's "fair" (#878). */
+export const THERMAL_EARLY_AT = 1
 export const autoQuality = defineParam({ id: 'gfx.auto', label: 'Automatic quality', group: 'Graphics', scope: 'client', default: true })
 /** Optional 60 FPS power-saver cap. Off by default so native refresh rates (such as 120 Hz ProMotion) run unrestricted. */
 export const fpsCap60 = defineParam({ id: 'gfx.cap60', label: '60 FPS power saver', group: 'Graphics', scope: 'client', default: false, hidden: true })
@@ -834,6 +843,7 @@ function snapInterval(ms: number): number {
   return ms
 }
 
+interface ClimbTarget { level: QualityLevel; rung: number; timing: { shedMs: number; climbMs: number }; postHeldOff: boolean; heldTerrainRadius: number | null; keySuffix?: string }
 function sameSettings(a: RungSettings, b: RungSettings) { return a.pixelRatio === b.pixelRatio && a.post === b.post && a.terrainRadius === b.terrainRadius && a.taauScale === b.taauScale }
 function notAbove(a: RungSettings, b: RungSettings) { return a.pixelRatio <= b.pixelRatio && a.post <= b.post && (a.terrainRadius ?? 0) <= (b.terrainRadius ?? Infinity) && (a.taauScale ?? 0) <= (b.taauScale ?? Infinity) }
 
@@ -1110,11 +1120,19 @@ export class QualityGovernor {
   thermal = 0
   /** Level drops taken on thermal evidence this session, for diagnostics and tests. */
   thermalDrops = 0
+  /**
+   * The experiment (#878): what was drawn after the step shed on first warming. While the device
+   * stays warm no climb at that level may draw more than this in any respect, or good frame
+   * times would undo the shed within one climb wait. Held as settings, not as a place on the
+   * ladder: the ladder is rebuilt when post effects start or the screen changes, and a place on
+   * the old one means nothing on the new. Forgotten when the device cools.
+   */
+  private earlyFloor: { level: QualityLevel; settings: RungSettings } | null = null
   /** Latest host thermal headroom forecast (0..1+, NaN when unavailable). */
   thermalHeadroom = Number.NaN
   /** Whether host thermal status or predictive headroom currently holds climbs and boosts. */
   private get thermallyWarm(): boolean {
-    return this.thermal >= GOVERNOR.thermalHoldAt
+    return this.thermal >= (thermalEarly.value ? THERMAL_EARLY_AT : GOVERNOR.thermalHoldAt)
       || (Number.isFinite(this.thermalHeadroom) && this.thermalHeadroom >= GOVERNOR.thermalHeadroomHoldAt)
   }
   /**
@@ -1144,6 +1162,19 @@ export class QualityGovernor {
     if (!Number.isFinite(status)) return null
     const before = this.thermal
     this.thermal = Math.max(0, Math.round(status))
+    // The experiment (#878): on first warming, shed one step of this level's ladder, whatever
+    // the frame times say. Level changes stay with the rule below, so a pinned level is safe.
+    // The step is the next one that draws less (nextShedStep): with post effects already held off,
+    // the next place on the ladder can draw exactly the same, and a shed would be recorded for nothing.
+    const early = thermalEarly.value && this.auto && before < THERMAL_EARLY_AT && this.thermal >= THERMAL_EARLY_AT
+      && this.thermal < GOVERNOR.thermalDropAt ? this.nextShedStep() : null
+    if (early) {
+      this.probe = null; this.changes++; this.calibrating = false
+      this.rung = early.rung; this.postHeldOff = early.postHeldOff; this.heldTerrainRadius = early.heldTerrainRadius
+      this.earlyFloor = { level: this.level, settings: this.settings }
+      return this.change('thermal')
+    }
+    if (this.thermal < THERMAL_EARLY_AT) this.earlyFloor = null
     if (!this.auto || this.levelPinned || this.level === 0) return null
     if (this.thermal < GOVERNOR.thermalDropAt || this.thermal <= before) return null
     const from = this.settings
@@ -1292,6 +1323,9 @@ export class QualityGovernor {
   }
   private change(reason: GovernorReason, settleMs = GOVERNOR.settleMs): GovernorChange {
     this.settle = settleMs; this.clearEvidence(); this.pendingLevel = null
+    // The player or the display moved the settings while the early thermal step was held (#878):
+    // the hold is what is drawn now, so the governor still wins nothing back while warm.
+    if (this.earlyFloor && (reason === 'manual' || reason === 'display')) this.earlyFloor = { level: this.level, settings: this.settings }
     return { level: this.level, rung: this.rung, reason, settings: this.settings }
   }
   private clearEvidence() { this.window.length = 0; this.windowMs = this.slowMs = this.cleanMs = this.physicsOverBudget = 0 }
@@ -1372,7 +1406,14 @@ export class QualityGovernor {
     }
     return null
   }
-  private climbTarget(): { level: QualityLevel; rung: number; timing: { shedMs: number; climbMs: number }; postHeldOff: boolean; heldTerrainRadius: number | null; keySuffix?: string } | null {
+  private climbTarget(): ClimbTarget | null {
+    const up = this.freeClimbTarget()
+    // The experiment (#878): nothing is won back past the step shed on first warming while the
+    // device stays warm. The destination is what is checked, since a recovery can jump several steps.
+    if (!up || !thermalEarly.value || !this.earlyFloor || this.earlyFloor.level !== this.level || up.level !== this.level) return up
+    return notAbove(this.settingsAt(up.rung, up.postHeldOff, up.heldTerrainRadius), this.earlyFloor.settings) ? up : null
+  }
+  private freeClimbTarget(): ClimbTarget | null {
     const baseRung = this.startRung()
     const base = this.ladder[baseRung]
     const cur = this.settings
