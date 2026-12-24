@@ -17,7 +17,7 @@ const LONG = 3
 
 /** Follow a target `to` radians off straight ahead, by whichever way round, for `dt` seconds. A new gaze is already on it. */
 export function followGaze(gaze: Gaze | undefined, to: number, limit: number, dt: number): Gaze {
-  to = Math.atan2(Math.sin(to), Math.cos(to))
+  to = Number.isFinite(to) ? Math.atan2(Math.sin(to), Math.cos(to)) : gaze?.eyes ?? 0
   const over = gaze && Math.abs(to) > BEHIND && to * gaze.eyes < 0 ? -to : to
   const want = Math.max(-limit, Math.min(limit, over))
   if (!gaze) return { eyes: want, head: want, neck: want, chest: want }
