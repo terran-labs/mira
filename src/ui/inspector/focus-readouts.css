@@ -41,6 +41,21 @@
 .focus-hud .fh-caption { display: grid; gap: 1px; text-align: left; letter-spacing: .12em; }
 .focus-hud :is(.fh-left, .fh-right) b i { font-style: normal; font-size: 12px; font-weight: 600; letter-spacing: .12em; color: #fff; }
 .focus-hud :is(.fh-left, .fh-right) small { white-space: nowrap; }
+/* Launch mode's badge (#922, FocusHud.update): centred above the reticle, amber, always laid out and
+   shown by opacity alone. It pulses while armed, faster while the motor spins up, and is solid when ready. */
+.focus-hud .fh-launch {
+  position: absolute; left: 50%; top: calc(50% - 96px); translate: -50% 0; display: grid; justify-items: center; gap: 2px;
+  padding: 5px 14px; border: 1px solid #edac73; border-radius: 3px; background: rgb(22 23 28 / .55); color: #edac73;
+  font: 700 13px/1.1 var(--font-condensed); letter-spacing: .16em; white-space: nowrap; pointer-events: none;
+  opacity: 0; transition: opacity 120ms ease-out;
+}
+.focus-hud .fh-launch b { font: inherit; font-size: 18px; }
+.focus-hud .fh-launch i { font: inherit; font-style: normal; }
+.focus-hud .fh-launch[data-phase="1"] { opacity: 1; animation: fh-launch-armed 1s ease-in-out infinite; }
+.focus-hud .fh-launch[data-phase="2"] { opacity: 1; animation: fh-launch-armed .5s ease-in-out infinite; }
+.focus-hud .fh-launch[data-phase="3"] { opacity: 1; background: #edac73; color: #16171c; }
+@keyframes fh-launch-armed { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .focus-hud .fh-launch { transition: none; animation: none !important; } }
 /* Passive Omega Ride propulsion meter (#788): shown only on portrait touch layouts below. */
 .focus-hud .fh-drive { display: none; }
 
