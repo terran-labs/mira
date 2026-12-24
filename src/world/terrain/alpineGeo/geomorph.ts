@@ -110,6 +110,12 @@ export const GEOMORPH = {
   glaciate: 0,
   summit: 0,
   massive: 0,
+  /** How far loose rock's angle of repose is eased at the foot of a range (0 none): soil-mantled
+   * footslopes lie gentler than the rock above, so flanks sweep up concave. */
+  footEase: 0,
+  /** How far ridges are rounded before the ice comes (0 none): the old rolling upland that cirques
+   * then bite into, leaving gentle shoulders and high ground between sharp headwalls. */
+  upland: 0,
   /** Equilibrium line as a share of the summit: snow gathers above it, ice melts below. */
   iceLine: 0.42,
   /** Ice thickness (m) of a glacier fed by iceCatchment m^2, and bed wear (m) per step under it. */
@@ -133,6 +139,8 @@ export const GLACIATED = {
   glaciate: 1,
   summit: 170,
   massive: 0.55,
+  footEase: 0.5,
+  upland: 0.7,
   upliftRadius: 96,
   footprintReach: 56,
   upliftShare: 0.5,
@@ -1052,7 +1060,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   // broken along the strike by a periodic noise. Computed only on non-fixed cells.
   const seed = subSeed(options.seed, 8071)
   const talusSpan = T.cliffTalus - T.screeTalus
-  const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array) => {
+  const talus = (n: number, c: number, h: Float64Array, fixed: Uint8Array, base?: Float64Array) => {
     const out = new Float64Array(n * n)
     const invBand = 1 / T.bandHeight
     const strataCells = T.strataCells
@@ -1069,7 +1077,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const f = band - Math.floor(band)
         const massive = 0.5 + 0.5 * pperlin(xNorm * 4, pz4, seed + 3, 4, 4)
         const hard = clamp(smoothstep(0.55, 0.7, f) * (1 - smoothstep(0.88, 0.97, f)) * 0.8 + 0.45 * massive - 0.15, 0, 1)
-        out[k] = (T.screeTalus + talusSpan * hard) * c
+        let scree = T.screeTalus
+        if (base && T.footEase > 0) scree *= 1 - T.footEase * (1 - smoothstep(0, 0.55 * T.summit, h[k] - base[k]))
+        out[k] = (scree + talusSpan * hard) * c
       }
     }
     return out
@@ -1108,7 +1118,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       fixed[k] = isFixed
       if (isFixed) {
         uplift[k] = 0
-        h[k] = factor === 1 ? source[k] : lFloor[k]
+        // The glaciated range keeps a valley floor's own gentle ground but not a stray crag standing on it.
+        h[k] = factor !== 1 ? lFloor[k] : T.glaciate && source[k] > lFloor[k] + 8 ? lFloor[k] + 8 : source[k]
       } else {
         uplift[k] = lTarget[k] * perStep
         if (start) {
@@ -1120,10 +1131,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
-    const repose = talus(n, c, h, fixed)
+    const repose = talus(n, c, h, fixed, T.glaciate ? lFloor : undefined)
     evolve(h, lFloor, uplift, repose, fixed, n, c, steps, T, relSnow(lFloor), seed + level)
     if (T.glaciate && factor === 2) {
       // The ice ages, on the 16 m lattice: rivers have cut the valleys, ice now widens them.
+      if (T.upland > 0) {
+        // First the long quiet before the ice: crests weather down into a rolling upland. Only
+        // ground above its surroundings is lowered, so the valleys keep their lines.
+        const soft = blur(h, n, 2, 2)
+        for (let k = 0; k < h.length; k++) if (!fixed[k] && soft[k] < h[k]) h[k] += T.upland * (soft[k] - h[k])
+      }
       const hard = new Float64Array(n * n)
       for (let k = 0; k < hard.length; k++) hard[k] = fixed[k] ? 0 : clamp((repose[k] / c - T.screeTalus) / talusSpan, 0, 1)
       let lo = Infinity

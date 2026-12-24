@@ -49,10 +49,11 @@ export function glaciatedTuning(s: RangeSettings) {
     summit: summitOf(s),
     // More ice: a lower equilibrium line, thicker glaciers, more wear and a wider flood of the valley.
     iceLine: 0.58 - 0.3 * ice,
-    iceThickness: 26 + 34 * ice,
-    iceWear: 3.4 * ice,
+    iceThickness: 30 + 40 * ice,
+    iceCatchment: 30000,
+    iceWear: 7 * ice,
     iceSteps: ice > 0 ? 10 : 0,
-    iceReach: 3 + Math.round(4 * ice),
+    iceReach: 4 + Math.round(5 * ice),
   }
 }
 
