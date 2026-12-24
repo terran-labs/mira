@@ -211,6 +211,11 @@ export function arrivingApproaches(
   // Where the lattice falls on the heights grid (a 2 or 4 m grid under an 8 m lattice) the
   // heights are read straight off it: the same values the sampler returns at a grid point, without
   // 65,000 calls made while this code is still cold. A world is built once, so cold is what counts.
+  // The fill is a function of its own so the engine optimises its loops within a few thousand
+  // turns. Left in the body of this very large function they ran unoptimised to the end.
+  const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
+  const pad = L.spawns[0]
+  const fillLattice = () => {
   const stride = LS / data.cell, res = data.resolution
   if (Number.isInteger(stride) && (n - 1) * stride <= res - 1) {
     const heights = data.heights
@@ -221,8 +226,6 @@ export function arrivingApproaches(
   } else {
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = s.heightAt(X(i), X(j))
   }
-  const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
-  const pad = L.spawns[0]
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, x = X(i), z = X(j)
     const rx = x - v.x, rz = z - v.z, r = Math.sqrt(rx * rx + rz * rz) || 1
@@ -236,6 +239,8 @@ export function arrivingApproaches(
     else if (r < maxFootR + 18 && r < footRadius(data, rx / r, rz / r) + 18) blocked[k] = 1
     else if (keepOut(x, z)) blocked[k] = 1
   }
+  }
+  fillLattice()
   // The ground as a road's profile leaves it: heights averaged over 56 m, which is about what
   // profile() does along a road. A search "through cuttings" grades itself on this, so it may
   // cross a dune rib in a shallow cutting, and stays off ground more than CUT_DEPTH from it

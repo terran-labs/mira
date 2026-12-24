@@ -1223,6 +1223,7 @@ export const architecturePass: TerrainPass = {
     /** Candidate sites struck off for a kind of ramp, and the candidate the last search chose. */
     const struck = new Set<string>()
     let bestIndex = -1
+    const siteIndex = new Map<ArchitecturePlacement, number>()
     const findBest = (
       kind: ArchitectureKind,
       slotIdx: number,
@@ -1362,6 +1363,7 @@ export const architecturePass: TerrainPass = {
           bestScore = score
           best = site
           bestIndex = i
+          siteIndex.set(site, i)
         }
       }
       return best
@@ -1389,6 +1391,12 @@ export const architecturePass: TerrainPass = {
       'spine-ramp',
       'split-kickers',
     ]
+    // Grading a strip along a hillside cuts a bench, and the bench's own cut faces can shut the
+    // strip's end in where the ungraded slope did not (obsidian seed 271828: a run-in on the flank
+    // of an islet's crater). So with roads that arrive the strips are tested again once graded; a
+    // site that fails is struck off and the ramps are placed afresh on the ground as it was.
+    const before = mouths ? { heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: data.roads.length } : null
+    for (let attempt = 0; ; attempt++) {
     for (let slot = 0; slot < targetCount; slot++) {
       const kind = PLAN_SEQUENCE[slot % PLAN_SEQUENCE.length]
       let pick = findOpen(kind, slot, true) ?? findOpen(kind, slot, false)
@@ -1409,6 +1417,18 @@ export const architecturePass: TerrainPass = {
     for (const site of placed) shapeApron(data, site)
     for (const site of placed) {
       for (const plan of plans.get(site) ?? []) gradeRampRoad(data, s, plan)
+    }
+    if (!before || attempt >= 3) break
+    const shut = placed.filter(site => (plans.get(site) ?? []).some(stripWalled))
+    if (!shut.length) break
+    for (const site of shut) struck.add(`${site.kind}:${siteIndex.get(site)}`)
+    data.heights.set(before.heights)
+    data.roadDist.set(before.roadDist)
+    data.roads.length = before.roads
+    placed.length = 0
+    plans.clear()
+    placedSpawnMask = 0
+    for (const cache of orientCaches) cache.clear()
     }
     data.architectures = placed
   },

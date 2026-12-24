@@ -11,7 +11,8 @@
  * run it alone on a quiet machine, and name the machine when quoting it. A phone takes several
  * times longer. It reports and never judges.
  *
- *   npx tsx tools/road-pass-cold.ts                       every kind, seed 349433
+ *   npx tsx tools/road-pass-cold.ts                       every kind, seed 349433, five processes a row
+ *   npx tsx tools/road-pass-cold.ts --runs 3              fewer
  *   npx tsx tools/road-pass-cold.ts --seed 4 --only desert,alpine
  *   npx tsx tools/road-pass-cold.ts --set=terrain.alpineGeomorph:2
  */
@@ -45,20 +46,38 @@ if (child) {
   const only = arg('--only')?.split(',')
   const kinds = PLANETS.map(p => p.id).filter(id => !only || only.includes(id))
   const script = fileURLToPath(import.meta.url)
+  const runs = Math.max(1, Number(arg('--runs') ?? 5))
   const rows: Record<string, string | number>[] = []
+  const median = (values: number[]) => { const v = [...values].sort((p, q) => p - q); return v[(v.length - 1) >> 1] }
   for (const kind of kinds) for (const arrive of [false, true]) {
-    // The same node and loader this process runs under, so the child reads TypeScript as it does.
-    const run = spawnSync(process.execPath, [
-      ...process.execArgv, script, '--child', kind, '--seed', String(seed), ...(arrive ? ['--arrive'] : []), ...(setArg ? [setArg] : []),
-    ], { encoding: 'utf8' })
-    const line = run.stdout.trim().split('\n').pop() ?? ''
-    if (run.status !== 0 || !line.startsWith('{')) {
-      console.error(`${kind} ${arrive ? 'arrive' : 'classic'}: child failed (exit ${run.status})\n${run.stderr}`)
-      process.exitCode = 1
-      continue
+    const samples: Record<string, number>[] = []
+    for (let run = 0; run < runs; run++) {
+      // The same node and loader this process runs under, so the child reads TypeScript as it does.
+      const made = spawnSync(process.execPath, [
+        ...process.execArgv, script, '--child', kind, '--seed', String(seed), ...(arrive ? ['--arrive'] : []), ...(setArg ? [setArg] : []),
+      ], { encoding: 'utf8' })
+      const line = made.stdout.trim().split('\n').pop() ?? ''
+      if (made.status !== 0 || !line.startsWith('{')) {
+        console.error(`${kind} ${arrive ? 'arrive' : 'classic'}: child failed (exit ${made.status})\n${made.stderr}`)
+        process.exitCode = 1
+        continue
+      }
+      samples.push(JSON.parse(line))
     }
-    rows.push(JSON.parse(line))
+    if (!samples.length) continue
+    // One cold sample is not a number (24 December 2026: the same row read 104 and 164 ms on two
+    // runs). The least is what the code can do; the median is what to expect.
+    const row: Record<string, string | number> = { kind, roads: arrive ? 'arrive' : 'classic', runs: samples.length }
+    const passes = samples.map(sample => sample.pass)
+    row.passLeast = Math.min(...passes)
+    row.passMedian = median(passes)
+    row.passMost = Math.max(...passes)
+    for (const name of Object.keys(samples[0])) {
+      if (name === 'kind' || name === 'roads' || name === 'pass' || typeof samples[0][name] !== 'number') continue
+      row[name] = median(samples.map(sample => sample[name] ?? 0))
+    }
+    rows.push(row)
   }
-  console.log(`The roads pass, cold: one world (seed ${seed}) in a fresh process for each row, ms on the clock. pass is the whole roads pass; the stages after it sum to it. This is what a player pays; figures from a run of many worlds are warm and two to four times lower.`)
+  console.log(`The roads pass, cold: one world (seed ${seed}) in a fresh process, ${runs} processes a row, ms on the clock. passLeast, passMedian and passMost are the whole roads pass over those processes; every stage after them is its median, so the stages no longer sum exactly to a pass. This is what a player pays; figures from a run of many worlds are warm and two to four times lower. Run it alone.`)
   console.table(rows)
 }
