@@ -1,0 +1,99 @@
+/**
+ * Two players in one room watch one UFO visit (#1006): a look, and a position check.
+ *
+ *   node tools/ufo-two-player-capture.mjs <url> <out folder> [far]
+ *
+ * Opens two pages in a fresh room, parks player B beside player A (or a kilometre off with
+ * `far`, to see the distant light), has A call a craft with Phone home, and for the length of
+ * the visit records both views as video and samples, on each page, the room time and where the
+ * craft is drawn. Prints UFO SYNC PASS when both pages drew the craft at the same place at the
+ * same room times, and FAIL otherwise. Frames are kept for review; nothing here measures cost.
+ */
+import { chromium } from 'playwright-core'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+
+const base = process.argv[2] ?? 'http://localhost:5183/'
+const out = resolve(process.argv[3] ?? '/tmp/ufo-two-player')
+const far = process.argv[4] === 'far'
+mkdirSync(out, { recursive: true })
+const room = `ufo${Date.now().toString(36)}`
+const size = { width: 960, height: 540 }
+const args = ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-angle=metal', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required']
+const browsers = [], pages = [], errors = []
+
+async function open(name) {
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args })
+  browsers.push(browser)
+  const context = await browser.newContext({ viewport: size, recordVideo: { dir: join(out, name), size } })
+  const page = await context.newPage()
+  page.on('pageerror', e => errors.push(`${name}: ${e.message}`))
+  const url = new URL(base)
+  url.searchParams.set('autoplay', '1'); url.searchParams.set('room', room); url.searchParams.set('name', name)
+  await page.goto(url.href)
+  await page.waitForFunction(() => window.mira?.game?.tick > 10 && window.mira.player, null, { timeout: 180000 })
+  await page.evaluate(() => { window.mira.shell?.play(); document.activeElement?.blur?.() })
+  pages.push(page)
+  return page
+}
+
+const sample = page => page.evaluate(() => {
+  const s = window.mira, net = window.miraChat?.net
+  const craft = s.game.scene.getObjectByName('ufo-studies-visit')
+  const light = s.game.scene.getObjectByName('ufo-far-light')
+  const p = s.player.object.position
+  return {
+    room: net?.clock?.now?.() ?? Date.now() / 1000, busy: s.ufo.busy, available: s.ufo.available,
+    craft: craft?.parent ? [craft.position.x, craft.position.y, craft.position.z] : null,
+    light: Boolean(light?.visible), player: [p.x, p.y, p.z],
+  }
+})
+
+let failed = false
+try {
+  const a = await open('alice'), b = await open('bob')
+  await a.waitForFunction(() => window.miraChat?.net?.remotes?.size >= 1, null, { timeout: 60000 })
+  await b.waitForFunction(() => window.miraChat?.net?.remotes?.size >= 1, null, { timeout: 60000 })
+  for (const page of pages) await page.evaluate(() => { window.mira.bots.remote = false; window.mira.params.set?.('bots.count', 0, 'local') })
+  // Bob parks beside Alice, or far across the world, facing the same way.
+  const at = await a.evaluate(() => { const p = window.mira.player.object.position; return [p.x, p.z] })
+  await b.evaluate(([x, z, off]) => {
+    const s = window.mira, bx = x + off, bz = z + (off > 100 ? off : 6)
+    s.player.teleport({ x: bx, y: s.terrain.heightAt(bx, bz) + 2, z: bz }, 0)
+  }, [...at, far ? 900 : 12])
+  await a.waitForTimeout(6000)
+  const before = await Promise.all(pages.map(sample))
+  console.log('BEFORE', JSON.stringify(before))
+  const called = await a.evaluate(() => window.mira.ufo.call())
+  console.log('CALLED', called)
+  const trace = []
+  const started = Date.now()
+  let seenBoth = 0, worst = 0, lights = 0, compared = 0
+  while (Date.now() - started < 60000) {
+    const [sa, sb] = await Promise.all(pages.map(sample))
+    trace.push({ ms: Date.now() - started, a: sa, b: sb })
+    if (sa.craft && sb.craft) {
+      seenBoth++
+      // The two samples are taken a few milliseconds of room time apart; a craft at 40 m/s moves a metre or two in that.
+      const gap = Math.hypot(sa.craft[0] - sb.craft[0], sa.craft[1] - sb.craft[1], sa.craft[2] - sb.craft[2])
+      const slack = 3 + Math.abs(sa.room - sb.room) * 60
+      compared++
+      if (gap > slack) worst = Math.max(worst, gap)
+    }
+    if (sb.light) lights++
+    if (trace.length % 8 === 0) for (const [i, page] of pages.entries()) await page.screenshot({ path: join(out, `${i ? 'bob' : 'alice'}-${String(trace.length).padStart(3, '0')}.png`) })
+    if (seenBoth > 20 && !sa.busy && !sb.busy) break
+    await a.waitForTimeout(250)
+  }
+  writeFileSync(join(out, 'trace.json'), JSON.stringify(trace))
+  const busyOnBob = trace.some(t => t.b.busy)
+  console.log('RESULT', JSON.stringify({ called, samples: trace.length, seenBoth, compared, worstGapMetres: +worst.toFixed(2), bobBusy: busyOnBob, bobLightSamples: lights, errors }))
+  failed = !called || seenBoth < 20 || worst > 0 || !busyOnBob || errors.length > 0 || (far && lights < 5)
+} catch (e) {
+  console.log('ERROR', e?.stack ?? String(e)); failed = true
+} finally {
+  for (const page of pages) await page.context().close().catch(() => {})
+  for (const browser of browsers) await browser.close().catch(() => {})
+}
+console.log(failed ? 'UFO SYNC FAIL' : 'UFO SYNC PASS')
+process.exit(failed ? 1 : 0)
