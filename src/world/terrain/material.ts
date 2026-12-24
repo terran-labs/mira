@@ -43,8 +43,7 @@ import {
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainBasaltColumns, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
-import { basaltFlow } from './basaltFlow'
+import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import { BED_BREAK, JOINT_PIXELS, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
@@ -601,8 +600,8 @@ export interface TerrainMaterial {
   setZoneTop(height: number): void
   setSea(level: number): void
   setSun(dir: THREE.Vector3, daylight: number): void
-  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting; `basalt` from its `terrain.volcanicBasalt` (0, no columns, when not given). */
-  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number, basalt?: number): void
+  /** Ascent comes from the adopted terrain's Alpine kind and ascent setting. */
+  setLook(look: number, lavaSea: boolean, lavaLake: boolean, snowHeight: number, valleyPilot?: boolean, ascent?: boolean, relief?: number): void
   setGlacialField(phases: GlacialFieldPhases): void
   setLake(x: number, z: number, radius: number, surface: number): void
   /**
@@ -1137,10 +1136,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let bedBreakOn = false
   /** Rock without sediment (the Moon) is drawn in broken blocks, never in beds: compiled apart, so neither pays for the other. */
   let bedBlocks = false
-  /** Columnar basalt in Fire's massive beds (issue 884, basaltFlow.ts), compiled in or out with the surface. */
-  let basaltOn = false
-  /** Whether this world has the basalt at all (its own `terrain.volcanicBasalt`): a world made before it keeps its cliffs. */
-  let worldBasalt = false
   /** The beds at this pixel, worked out once for every term that reads them (`bedRockFn` or `rockBlocksFn`), or null where the breakup is compiled out. */
   let curBed: GroundNode | null = null
   let bedLook = 0
@@ -2290,7 +2285,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const share: GroundNode = bed.y.mul(bed.z)
       return {
         bed, share, mark: vec4(core.z, 0, core.y, 0).toVar(), ledge: core.w.mul(share).toVar(),
-        state: null, joint: null, footX: bed.x, basalt: null,
+        state: null, joint: null, footX: bed.x,
       }
     }
     const bed: GroundNode = Fn(() => {
@@ -2425,22 +2420,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
      * to mid-bed where the parting has healed, so no dark line runs on. Without the breakup, the bed's own coordinate.
      */
     const footX: GroundNode = state ? mix(float(0.5), bed.x.fract(), state.w) : bed.x
-    // Basalt columns (issue 884), worked out once per pixel for the colour, the roughness and the normal together, and
-    // only in a massive bed that shows. The branch holds no derivative: the pixel's span comes in from outside it.
-    /** (share of the colour taken away, slope along world x, slope along world z, added roughness). Null where compiled out. */
-    const basalt: GroundNode | null = state && basaltOn ? Fn(() => {
-      const out = vec4(0).toVar()
-      const bedIn = vec4(bed).toVar(), stateIn = vec4(state).toVar(), foot = worldFoot.toVar(), up = vec3(surfaceNormal).normalize().toVar()
-      If(bedIn.y.mul(bedIn.z).greaterThan(0.002).and(stateIn.y.greaterThan(0.5)), () => {
-        out.assign(basaltFlow({
-          bed: bedIn.x, packageIndex: stateIn.x, massive: stateIn.y, thickness: stateIn.z,
-          position: p, normal: up, color: vec3(1), roughness: float(0.5), mobile: leanMobile, foot,
-        }).packed)
-      })
-      return out
-    })().toVar() : null
     // `state` and `joint` are null where the breakup is compiled out, and `joint` below the full geology tier too.
-    return { bed, mark, share, ledge, state, joint, footX, basalt }
+    return { bed, mark, share, ledge, state, joint, footX }
   }
   let geologyOn = uGeology.value > 0
   let geoTier2 = uGeology.value > 1.5
@@ -2808,7 +2789,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
           })
         }
-        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec4(curGeo.basalt).toVar() : null
+        const share = float(curGeo.share).toVar()
         If(share.greaterThan(0.002), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
             if (useShaderF16(builder)) {
@@ -2832,7 +2813,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const pale = mix(stone, vec3(lum), 0.6).mul(vec3(1.5, 1.46, 1.3))
             return mix(out, mix(lit, pale, mark.w.mul(seen)), share)
           })())
-          if (basalt) out.mulAssign(float(1).sub(basalt.x.mul(share)))
         })
       }
       if (withMars) {
@@ -3104,7 +3084,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
   }
   // three keys a program on this string and not on the node graph: a switch that is missing here never reaches a drawn mesh.
-  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${bedBreakOn ? (bedBlocks ? ':blocks' : ':beds') : ''}${basaltOn ? ':basalt' : ''}`
+  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${bedBreakOn ? (bedBlocks ? ':blocks' : ':beds') : ''}`
   const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
   applyLightingModel()
 
@@ -3422,7 +3402,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             out.addAssign(grainStep)
           })
         }
-        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec4(curGeo.basalt).toVar() : null
+        const share = float(curGeo.share).toVar()
         If(share.greaterThan(0.002), () => {
           // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
           const mark = vec4(curGeo.mark).toVar()
@@ -3436,7 +3416,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const rock: GroundNode = float(0.86).sub(curGeo.bed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
             out.assign(mix(out, rock.sub(gloss), share))
           }
-          if (basalt) out.addAssign(basalt.w.mul(share))
         })
         out.assign(out.clamp(0.08, 1))
       })
@@ -3618,13 +3597,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
-    // Basalt columns lean the light by their own faces, no screen derivatives (issue 884).
-    if (withGeo && curGeo.basalt) {
-      const faces = vec4(curGeo.basalt).toVar(), up = vec3(surfaceNormal).normalize().toVar()
-      const slope = vec3(faces.y, 0, faces.z)
-      const lean = slope.sub(up.mul(up.dot(slope))).mul(curGeo.share).mul(bedRelief).toVar()
-      out.assign(out.add(cameraViewMatrix.mul(vec4(lean, 0)).xyz).normalize())
-    }
     if (pbrAlpine) {
       const naturalN = float(1).sub(max(paved, padMask)).clamp(0, 1)
       const snowDamp = biomeSnow ? float(1).sub(base.snow.mul(0.85)) : float(1)
@@ -3722,7 +3694,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
-    | (bedBreakOn ? 33554432 : 0) | (bedBlocks ? 67108864 : 0) | (basaltOn ? 134217728 : 0)
+    | (bedBreakOn ? 33554432 : 0) | (bedBlocks ? 67108864 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
     | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
   const snapshot = () => ({
@@ -3757,12 +3729,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds.
   const wantBedBreak = (): boolean => terrainBedBreakup.value > 0 && !biomeMars && !(biomeGranitic && biomePbrRocks)
   const wantBlocks = (breaks: boolean): boolean => breaks && geologyStyle(bedLook).seam <= 0
-  // Only on Fire (look 0), in a world that has the basalt, and only where its beds are drawn: the columns stand in them.
-  const wantBasalt = (breaks: boolean): boolean => breaks && geologyOn && bedLook === 0 && worldBasalt && terrainBasaltColumns.value > 0
   const rebuild = () => {
     bedBreakOn = wantBedBreak()
     bedBlocks = wantBlocks(bedBreakOn)
-    basaltOn = wantBasalt(bedBreakOn)
     const key = surfaceKey()
     const saved = surfaces.get(key)
     if (saved) {
@@ -3966,7 +3935,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     if (id === terrainBedDip.def.id || id === terrainBedThrow.def.id || id === terrainBedJoints.def.id) { applyBedBreak(); return }
     if (id === terrainBedBreakup.def.id) { if (wantBedBreak() !== bedBreakOn) rebuild(); return }
-    if (id === terrainBasaltColumns.def.id) { if (wantBasalt(bedBreakOn) !== basaltOn) rebuild(); return }
     if (id === terrainCliffGeologyRelief.def.id) { uGeologyRelief.value = terrainCliffGeologyRelief.value; return }
     if (id === terrainBlendWidth.def.id) { uBlend.value = terrainBlendWidth.value; applyBlendAndSnow(); return }
     if (id === terrainScree.def.id) { uScree.value = terrainScree.value; return }
@@ -4053,7 +4021,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     setGlacialField(phases) {
       uGlacialPhases.value.set(...phases)
     },
-    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0, basalt = 0) {
+    setLook(look, lavaSea, lavaLake, snowHeight, pilot = false, ascent = false, relief = 0) {
       valleyPilot.value = pilot ? 1 : 0
       currentLook = look
       syncVolcanicAccent()
@@ -4080,7 +4048,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       gloss.value = c.gloss
       const rock = geologyStyle(groundLook)
       bedLook = groundLook
-      worldBasalt = basalt > 0
       applyBedBreak()
       if (nextGlacial) {
         geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)
@@ -4148,7 +4115,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
         || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
-        || nextBedBreak !== bedBreakOn || wantBlocks(nextBedBreak) !== bedBlocks || wantBasalt(nextBedBreak) !== basaltOn
+        || nextBedBreak !== bedBreakOn || wantBlocks(nextBedBreak) !== bedBlocks
       ) {
         const snowChanged = nextSnow !== biomeSnow
         const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava

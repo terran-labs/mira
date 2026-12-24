@@ -904,7 +904,7 @@ export class ProceduralTerrain implements Terrain {
     const valley = alpineValleyActive(this.data)
     const landscape = alpineLandscapeEnabled(this.data)
     if (this.clip) {
-      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief, this.data.settings.volcanicBasalt ?? 0)
+      this.clip.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
       if (lake && hot) this.clip.look.setLake(lake.x, lake.z, lake.radius, lake.surface)
       else this.clip.look.setLake(0, 0, 0, -1000)
     }
@@ -916,7 +916,7 @@ export class ProceduralTerrain implements Terrain {
     this.look.setInlandWater(inland, this.data); this.clip?.look.setInlandWater(inland, this.data)
     // Snow starts at a share of the summit's height set by the recipe: alpine worlds carry
     // it from a third of the way up, an ice moon from the shore, most worlds not at all.
-    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief, this.data.settings.volcanicBasalt ?? 0)
+    this.look.setLook(this.data.settings.look, worldSeaKind.value === 0, hot && !!lake, this.snowHeight(), valley, landscape, this.data.settings.alpineRelief)
   }
 
   /** Height where snow starts, or a huge number on a world with none. */

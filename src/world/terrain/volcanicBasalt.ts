@@ -73,8 +73,10 @@ function plant(data: TerrainData, sampler: HeightSampler) {
   const seed = subSeed(data.seed, 884)
   const normal = { x: 0, y: 1, z: 0 }
   const h = (x: number, z: number) => sampler.heightAt(x, z)
-  // Only the debris adds collision. The cliff itself is the original terrain.
-  for (let i = 0; i < 16000 && sites.length < MAX_SITES; i++) {
+  // Survey ten separate scarps before ranking them. A high wall seen from
+  // a nearby road beats one hidden behind a ridge on the far side.
+  const ranks: number[] = []
+  for (let i = 0; i < 16000 && sites.length < 10; i++) {
     const unit = (stream: number) => hash2(i, stream, seed) / 0x100000000
     const a = (unit(1) - 0.5) * data.size, b = (unit(2) - 0.5) * data.size
     const face = scarp(sampler, a, b)
@@ -98,29 +100,54 @@ function plant(data: TerrainData, sampler: HeightSampler) {
         }
       }
       if (footMinY < 1) break
+      const relief = h(x - 7 * u, z - 7 * v) - y
+      if (relief < 4) break
+      let view = 0
+      for (const road of data.roads) {
+        for (const p of road.points) {
+          const dx = wrapDelta(p.x, x, data.size), dz = wrapDelta(p.z, z, data.size)
+          const distance = Math.hypot(dx, dz)
+          const facing = (dx * u + dz * v) / distance
+          if (distance > 400 || facing < 0.3) continue
+          const score = facing * (1 - distance / 400)
+          if (score <= view) continue
+          const eye = h(p.x, p.z) + 1.55, target = y + Math.min(7, relief * 0.6)
+          let clear = true
+          for (let m = 5; m < distance; m += 5) {
+            const t = m / distance
+            if (h(x + t * dx, z + t * dz) >= target + t * (eye - target)) {
+              clear = false
+              break
+            }
+          }
+          if (clear) view = score
+        }
+      }
+      ranks.push(relief + view * 10)
       sites.push({ x, y, z, sx: 1, sy: 1, sz: 1, radius, yaw: Math.atan2(u, v),
         pitch: 0, roll: 0, archetype: 0, solid: true, footMinY, footMaxY,
-        skirtBottomY: footMinY - 2, topY: footMaxY + 2 })
+        skirtBottomY: footMinY - 2, topY: Math.max(footMaxY, y + 25) })
       break
     }
   }
-  return sites
+  return sites.map((site, i) => ({ site, rank: ranks[i] }))
+    .sort((a, b) => b.rank - a.rank).slice(0, MAX_SITES).map(p => p.site)
 }
 
 function createMaterial(mobile: boolean) {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.86 })
-  material.name = 'Fallen basalt drums'
+  material.name = 'Columnar basalt and fallen drums'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
   const joint = attribute('basaltStone', 'vec3')
   const p = shadeAt(positionWorld)
   const streaks = fastNoise3(p.mul(vec3(1.6, 0.092, 1.6))).toVar()
   const grain = fastFractalNoise3(p.mul(3.25), mobile ? 1 : 2, 2.24, 0.56).toVar()
-  const basalt = mix(color(0x100f11), color(paletteFor(LOOK_KALRAITH).rockDark).mul(0.34),
+  const basalt = mix(color(0x242022), color(paletteFor(LOOK_KALRAITH).rockDark).mul(0.49),
     grain.mul(0.22).add(streaks.mul(0.24)).add(0.48).clamp())
-  const hairline = smoothstep(0.008, 0.044, streaks.add(grain.mul(0.09)).abs()).mul(0.3).add(0.7)
+  const mineral = streaks.mul(0.13).add(grain.mul(0.11)).add(1)
   const dark = smoothstep(45, 170, positionView.length()).mul(-0.5).add(1)
-  const rock = basalt.mul(joint.x).mul(hairline).mul(dark)
+  const rock = basalt.mul(joint.x).mul(mineral).mul(dark)
   // Match the host soil just above the cut. Keep a charcoal centre on low rubble.
   const band = joint.z.mul(0.68).add(0.035)
   const contact = smoothstep(0, band, joint.y.add(grain.mul(0.08))).oneMinus()
@@ -145,7 +172,7 @@ export const VOLCANIC_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'volcanic-basalt',
   buttresses: 'single',
   groupName: 'volcanic-basalt-outcroppings',
-  meshPrefix: 'basalt-rubble',
+  meshPrefix: 'basalt-flow',
   matches: enabled,
   plant,
   // The shared cache owns only the material. All vertices depend on the terrain.

@@ -20,11 +20,13 @@ import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
 
-it('keeps the buried rubble closed at all four distance levels', () => {
+const scarp = (lod: 0 | 1 | 2 | 3) => basaltColumns(lod, 884, (_, z) => Math.max(0, -z - 1) * 4)
+
+it('keeps the columns and rubble closed at all four distance levels', () => {
   let last = Infinity
   let near = 0
   for (const lod of [0, 1, 2, 3] as const) {
-    const mesh = basaltColumns(lod)
+    const mesh = scarp(lod)
     const p = mesh.getAttribute('position'), indices = mesh.index!.array
     expect(indices.length).toBeLessThan(last)
     last = indices.length
@@ -51,7 +53,7 @@ it('keeps the buried rubble closed at all four distance levels', () => {
 
 it.each([true, false])('builds the packed basalt shader on mobile=%s', mobile => {
   const { material } = basalt.createMaterial(mobile)
-  const mesh = new THREE.Mesh(basaltColumns(0), material)
+  const mesh = new THREE.Mesh(scarp(0), material)
   try {
     expect(validateShaderMesh(mesh)).toEqual([])
   } finally {
@@ -61,7 +63,7 @@ it.each([true, false])('builds the packed basalt shader on mobile=%s', mobile =>
   }
 })
 
-it.each([4, 373048, 894493])('seats every fallen drum without changing Volcanic ground on %i', seed => {
+it.each([4, 373048, 894493])('seats each column and fallen drum without changing Volcanic ground on %i', seed => {
   const previous = qualityProfile.value
   const world = createWorld(9.81)
   try {
@@ -73,7 +75,7 @@ it.each([4, 373048, 894493])('seats every fallen drum without changing Volcanic 
     const data = generateTerrain(seed, { ...settings, volcanicBasalt: 1 })
     const sampler = new HeightSampler(data)
     const sites = basalt.plant(data, sampler)
-    console.log('Basalt falls', seed, sites.length)
+    console.log('Basalt sites', seed, sites.length, sites.map(p => [Math.round(p.x), Math.round(p.z)]))
     // These three fixtures have surveyed cliffs. A vacant test would never exercise Rapier.
     expect(sites.length).toBeGreaterThan(0)
     expect(sites.length).toBeLessThanOrEqual(MAX_SITES)
@@ -120,21 +122,34 @@ it.each([4, 373048, 894493])('seats every fallen drum without changing Volcanic 
         plans.add([local.getX(0), local.getZ(0)].join(','))
         collisionBytes += local.array.byteLength + shell.index!.array.byteLength
         expect(collider.indices()!.length).toBe(shell.index!.count)
-        // No hole between drums deep enough to swallow a standard buggy
-        // wheel. Each fragment rises from a buried rim below axle height.
+        // A rock draped over a cliff can pass a clearance check at every
+        // vertex. Bound the relief under the entire piece as well.
         const hub = BUGGY_CHASSIS.wheelRadius * buggyTyreSize.def.default
-        expect(supports.length).toBeGreaterThan(3)
-        for (const { first, end, count } of supports) {
-          let highest = -Infinity, edge = -Infinity
-          for (let j = first; j < end; j++) {
-            const clearance = (local.getY(j) - bed(local.getX(j), local.getZ(j))) * site.sy
-            if (j < first + count) edge = Math.max(edge, clearance)
-            highest = Math.max(highest, clearance)
+        let columns = 0
+        for (const { first, end, count, column } of supports) {
+          if (column) columns++
+          const root = local.getY(first)
+          let highest = -Infinity, low = Infinity, high = -Infinity
+          let cx = 0, cz = 0
+          for (let j = first; j < first + count; j++) {
+            cx += local.getX(j) / count
+            cz += local.getZ(j) / count
           }
-          expect(edge).toBeLessThan(0)
-          expect(highest).toBeGreaterThan(0)
-          expect(highest).toBeLessThan(hub)
+          for (let j = first; j < end; j++) {
+            const x = local.getX(j), z = local.getZ(j), h = bed(x, z)
+            highest = Math.max(highest, local.getY(j) - h)
+            const mid = bed((cx + x) / 2, (cz + z) / 2)
+            low = Math.min(low, h, mid)
+            high = Math.max(high, h, mid)
+          }
+          expect(root).toBeLessThanOrEqual(low - 0.5)
+          if (!column) {
+            expect(highest).toBeGreaterThan(0)
+            expect(highest).toBeLessThan(hub)
+            expect(high - low).toBeLessThan(hub)
+          }
         }
+        expect(columns).toBeGreaterThan(0)
         // Use the actual packed vertices after culling and tile wrapping.
         const near = batches[0]
         expect(near.visibleSites).toBeGreaterThan(0)

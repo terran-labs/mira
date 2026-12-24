@@ -1262,16 +1262,6 @@ export const terrainBedJoints = defineParam<number>({
   id: 'terrain.bedJoints', label: 'Rock beds: joint darkness, times the planet\'s own',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
-/**
- * Columnar basalt (issue 884, src/world/terrain/basaltFlow.ts): on Fire, the massive bed of each package stands in
- * cooling columns. It reads the broken beds, so it draws only while terrain.bedBreakup is on, and only in a world whose
- * own basalt setting (terrain.volcanicBasalt) is on, so a world made before it keeps its cliffs. 0 is the
- * ground without columns, exactly: they are compiled out. A change builds the ground's surface once.
- */
-export const terrainBasaltColumns = defineParam<number>({
-  id: 'terrain.basaltColumns', label: 'Volcanic rock: basalt columns in thick beds, needs broken beds (preview)',
-  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
-})
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
