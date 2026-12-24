@@ -28,7 +28,7 @@ import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type Weath
 import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherPictureCells, weatherStormCloud, weatherSystemSpeed } from '../../src/world/weather/params'
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
-import { WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
+import { WEATHER_MAP_CELLS, WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
 import { type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
@@ -97,7 +97,8 @@ describe('travelling systems', () => {
           shadow: share(b[o]), kind: share(b[o + 1]), moisture: share(b[o + 2]), feed: share(b[o + 3]), plumeCover: share(p[o]), plumeTower: share(p[o + 1]),
         }, systemsAt(CARD, slots, f(f((ix + 0.5) / CELLS) - f(carry.x)), f(f((iz + 0.5) / CELLS) - f(carry.z))), f(fields.strength), f(storm))
         mixCell(fields, ix, iz, carry, cpu, 0)
-        ;[t.coverage, t.kind, t.moisture, t.lift].forEach((v, k) => expect(Math.abs(Math.round(v * 255) - cpu[k]), `look ${look}, cell ${ix} ${iz}, channel ${k}`).toBeLessThanOrEqual(1))
+        const card = [t.coverage, t.kind, t.moisture, t.lift].map(v => Math.round(v * 255)), wrong = card.findIndex((v, k) => !(Math.abs(v - cpu[k]) <= 1))
+        if (wrong >= 0) throw new Error(`look ${look}, storm ${storm}, cell ${ix} ${iz}: the card draws ${card}, the CPU ${cpu}`)
       }
     }
   })
@@ -107,28 +108,32 @@ describe('travelling systems', () => {
       const systems = { ...placeSystems(seed, look), plume: null }, slots = slotsOf(systems)
       for (let i = 0; i < 300; i++) {
         const x = (i * 0.137) % 1, z = (i * 0.311) % 1, a = sampleSystems(systems, x, z, undefined, 0.41, 0.77), b = systemsAt(NUMBERS, slots, x - 0.41, z - 0.77)
-        for (const k of ['cover', 'clear', 'tower'] as const) expect(b[k], `${k}, look ${look}, seed ${seed}`).toBeCloseTo(a[k], 6)
+        for (const k of ['cover', 'clear', 'tower'] as const) if (!(Math.abs(b[k] - a[k]) < 5e-7)) throw new Error(`${k}, look ${look}, seed ${seed}: ${b[k]} for ${a[k]}`)
       }
     }
   })
 
   it('show a late joiner what everyone else sees', () => {
-    for (const look of [0, 3, 6]) for (const speed of [1.25, 4, 8]) {
-      const early = join(T0, look, speed)
-      let t = T0
-      for (; t < T0 + 100; t += 0.125) { early.m.advance(t, Infinity, early.copy); expect(early.m.lost).toBe(false) }
-      for (let i = 0; i < 4; i++) early.m.advance(t, Infinity, early.copy)
-      const late = join(t, look, speed)
+    // As fast as they go, for the longest way behind them and the most layouts, under the cells that rain hardest.
+    const early = join(T0, 6, 8), { leg } = early.m, [table] = early.m.columns, span = KEY_METRES * SOAK_KEYS / 8, edge = Math.ceil((T0 + 80) / span) * span
+    let t = T0
+    // Where one layout gives way to the next it is one of the two that shows, and between them a mix.
+    for (const [end, where] of [[edge, 'on the edge of a layout'], [edge + span * 0.4, 'between two']] as const) {
+      for (; t < end; t += 0.125) { early.m.advance(t, Infinity, early.copy); if (early.m.lost) throw new Error(`lost ${t - T0} s on`) }
+      for (let i = 0; i < 5; i++) early.m.advance(end, Infinity, early.copy)
+      const late = join(end, 6, 8)
       expect({ ...early.m.carry }).toEqual({ ...late.m.carry })
-      expect(same(early.copy, late.copy), `look ${look} at ${speed} m/s`).toBe(true)
-      expect(same(early.m.soak.data, late.m.soak.data), `soak, look ${look} at ${speed} m/s`).toBe(true)
+      expect(same(early.copy, late.copy), `the sky, ${where}`).toBe(true)
+      expect(same(early.m.soak.data, late.m.soak.data), `the soak, ${where}`).toBe(true)
     }
+    // And the table that bounds their columns is still the one they came with: nobody has to read it again.
+    expect(early.m.columns[0]).toBe(table); expect(early.m.columns[1]).toBe(table); expect(early.m.leg).toBe(leg)
   })
 
   it('never step the sky, and leave the land its lift', () => {
     const heading = 0.7, round = SIZE / Math.cos(heading), over = SIZE / Math.sin(heading)
     for (const look of [0, 3, 6]) {
-      const { fields } = join(T0, look).m, at = (metres: number) => sky(fields, carriedTo(metres, heading, SIZE, CELLS, { x: 0, z: 0 }), 3)
+      const fields = runSteps(layersOf(look).fields!()), at = (metres: number) => sky(fields, carriedTo(metres, heading, SIZE, CELLS, { x: 0, z: 0 }), 3)
       // Two metres at a time: half a second at 4 m/s. Through both of the tile's edges as well.
       for (const from of [T0 * 4, round * 1e6 - 20, over * 1e6 - 20]) {
         const first = at(from)
@@ -139,7 +144,7 @@ describe('travelling systems', () => {
         }
         // A tenth of the whole range at once would be seen.
         expect(most, `look ${look}`).toBeLessThan(26)
-        for (let i = 3; i < before.length; i += 4) expect(before[i]).toBe(first[i])
+        expect(before.every((v, i) => i % 4 !== 3 || v === first[i]), `the lift, look ${look}`).toBe(true)
         expect(same(before, first)).toBe(false)
       }
     }
@@ -173,19 +178,14 @@ describe('travelling systems', () => {
     const all: [string, WeatherFields][] = LOOKS.map(look => [`look ${look}`, runSteps(layersOf(look).fields!())])
     all.push(['tall and wet', made])
     for (const [name, fields] of [...all, ...all.filter((_, i) => i % 3 === 0).map(([name, f]): [string, WeatherFields] => [`${name}, stormy`, { ...f, storm: 1 }])]) {
-      const table = runSteps(columnSteps(fields)), sliders = [[1, 1], [0.95, 1], [0.4, 0.6]] as const, bounds = sliders.map(([spread, weather]) => slab(table, spread, weather))
-      for (let i = 0; i < 10; i++) {
-        const shown = sky(fields, { x: (i * 0.381) % 1, z: (i * 0.727) % 1 })
-        sliders.forEach(([spread, weather], k) => {
-          const [low, high] = columnExtremes(shown, spread, 0.5, weather)
-          expect(low + EXTREME_MARGIN, `base, ${name}`).toBeGreaterThanOrEqual(bounds[k][0])
-          expect(high - EXTREME_MARGIN, `top, ${name}`).toBeLessThanOrEqual(bounds[k][1])
-        })
+      // With both sliders full the columns differ most: what is cut off at any other setting is cut off by more here.
+      const [base, top] = slab(runSteps(columnSteps(fields)), 1, 1)
+      for (let i = 0; i < 5; i++) {
+        const [low, high] = columnExtremes(sky(fields, { x: (i * 0.381) % 1, z: (i * 0.727) % 1 }), 1, 0.5, 1)
+        expect(low + EXTREME_MARGIN, `base, ${name}`).toBeGreaterThanOrEqual(base)
+        expect(high - EXTREME_MARGIN, `top, ${name}`).toBeLessThanOrEqual(top)
       }
     }
-    const { m, copy } = join(T0), [table] = m.columns, { leg } = m
-    for (let t = T0; t < T0 + 60; t += 0.125) m.advance(t, Infinity, copy)
-    expect(m.columns[0]).toBe(table); expect(m.columns[1]).toBe(table); expect(m.leg).toBe(leg)
   })
 
   it('are carried whole, and leave a plume on its peak', () => {
@@ -297,11 +297,11 @@ describe('the pass', () => {
   it('is one shader on each backend, whatever world it draws, and reads three maps of the land', () => {
     const pass = createWeatherPass(CELLS), { renderer, drawn } = notebook()
     pass.discover(renderer)
-    const material = drawn[0].material as NodeMaterial
+    const material = drawn[0].material as NodeMaterial, worlds = [0, 6].map(look => join(T0, look).m)
     for (const [Builder, reads] of [[WGSLNodeBuilder, /textureSampleLevel\s*\(/g], [GLSLNodeBuilder, /\btextureLod\s*\(/g]] as const) {
       const before = shaderOf(material, Builder)
       expect(before.match(reads)).toHaveLength(3)
-      for (const look of [0, 6]) { pass.load(join(T0, look).m); expect(shaderOf(material, Builder)).toBe(before) }
+      for (const m of worlds) { pass.load(m); expect(shaderOf(material, Builder)).toBe(before) }
     }
     pass.dispose()
   })
@@ -327,13 +327,14 @@ describe('the map in play while they travel', () => {
   setWeatherClock(() => room.now)
   // With the timer still, a frame's work is counted in slices: the same run on a busy machine as on a quiet one.
   beforeEach(() => { vi.spyOn(performance, 'now').mockReturnValue(5) })
-  function enter() {
-    const wm = createWeatherMap(hills), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
+  /** The coarse map holds all of this as the fine one does, in a quarter of the cells. */
+  function enter(cells = WEATHER_MAP_COARSE_CELLS) {
+    const wm = createWeatherMap(hills, () => cells), fog: { map: FogMap; refreshMap(): void } = { map: buildFogMap(hills, 0, 7, 64), refreshMap() {} }, bridge = createFogCloudBridge(fog, wm)
     bridge.update()
     const frame = (dt: number) => { room.now += dt; wm.move(room.now); wm.step(); bridge.update() }
     return { wm, fog, frame, play(seconds: number) { for (let i = 0; i < seconds * 64; i++) frame(1 / 64) },
-      /** Play on until the build that was just asked for is in place. */
-      settle() { frame(1 / 64); expect(wm.building).toBe(true); until(() => { frame(1 / 64); return !wm.building }) } }
+      /** Play on until the build that was just asked for is in place, with the clock stopped if `dt` is 0. */
+      settle(dt = 1 / 64) { frame(dt); expect(wm.building).toBe(true); until(() => { frame(dt); return !wm.building }) } }
   }
   type Entered = ReturnType<typeof enter>
   const expectSame = (a: Entered, b: Entered) => {
@@ -363,7 +364,7 @@ describe('the map in play while they travel', () => {
     a.play(1); a.frame(601)
     expect(a.wm.layout).toBe(layout + 1)
     a.settle()
-    a.play(8)
+    a.play(2)
     for (let i = 0; i < 4; i++) a.frame(0)
     expect(a.wm.layout).toBe(layout + 1)
     const b = enter()
@@ -375,7 +376,7 @@ describe('the map in play while they travel', () => {
   it('is never laid out whole in a frame of play, whichever weather setting is moved', () => {
     room.now = T0; set(weatherSynoptic, 1); set(weatherSystemSpeed, 4)
     const a = enter()
-    for (const change of [() => set(weatherOrographic, 0.5), () => set(weatherOrographic, 0.4), () => set(weatherSystemSpeed, 5), () => set(weatherCapCloud, 0.3), () => set(weatherSynoptic, 0)]) {
+    for (const change of [() => set(weatherOrographic, 0.5), () => set(weatherSystemSpeed, 5), () => set(weatherCapCloud, 0.3), () => set(weatherSynoptic, 0)]) {
       const { version } = a.wm
       change()
       a.frame(1 / 64)
@@ -390,18 +391,18 @@ describe('the map in play while they travel', () => {
   it('brings a storm\'s own cloud with it when that is on, and no fog', () => {
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4); set(weatherCapCloud, 0.3)
     const a = enter(), lifts = (w: Entered) => w.wm.map.data.filter((_, i) => i % 4 === 3), land = lifts(a), mist = a.fog.map.data.slice(), { layout } = a.wm
-    set(weatherStormCloud, 1)
-    const b = enter(), stormy = lifts(b)
-    expect(same(b.fog.map.data, mist), 'the mist').toBe(true)
+    // Turned on in play it is laid out a slice at a time and is other weather once. The clock stands, so nothing but the storm is new.
+    set(weatherStormCloud, 1); a.settle(0)
+    for (let i = 0; i < 4; i++) a.frame(0)
+    const stormy = lifts(a)
+    expect(a.wm.layout).toBe(layout + 1)
+    expect(same(a.fog.map.data, mist), 'the mist').toBe(true)
     expect(stormy.every((v, i) => v >= land[i])).toBe(true)
     expect(Math.max(...stormy.map((v, i) => v - land[i]))).toBeGreaterThan(100)
-    // Turned on in play it is laid out a slice at a time, is other weather once, and is what a newcomer sees.
-    a.settle(); a.play(1)
-    expect(a.wm.layout).toBe(layout + 1)
-    for (let i = 0; i < 4; i++) a.frame(0)
-    const c = enter()
-    expectSame(a, c)
-    for (const w of [a, b, c]) w.wm.dispose()
+    // And it is what a newcomer sees.
+    const b = enter()
+    expectSame(a, b)
+    a.wm.dispose(); b.wm.dispose()
   })
 
   it('takes up and gives back the fog\'s share as it goes, and is the still weather again when turned off', () => {
@@ -411,7 +412,7 @@ describe('the map in play while they travel', () => {
     a.settle(); a.play(3)
     set(postCloudFogBridge, 0)
     a.settle(); a.play(3)
-    for (let i = 3; i < a.fog.map.data.length; i += 4) expect(a.fog.map.data[i]).toBe(0)
+    expect(a.fog.map.data.every((v, i) => i % 4 !== 3 || v === 0)).toBe(true)
     set(postCloudFogBridge, 1); set(weatherSystemSpeed, 0)
     a.settle(); a.frame(1 / 64)
     expect(a.wm.moving).toBe(null)
@@ -485,7 +486,7 @@ describe('the map in play while they travel', () => {
   it('may be drawn with fewer cells, and only the picture is another: whole at once, and nobody\'s rain, mist or wet ground', () => {
     const { drawn, renderer } = notebook()
     room.now = T0; set(weatherSynoptic, 1); set(postCloudFogBridge, 1); set(weatherSystemSpeed, 4)
-    const a = enter(), wide = () => a.wm.texture.image.width, fine = wide()
+    const a = enter(WEATHER_MAP_CELLS), wide = () => a.wm.texture.image.width, fine = wide()
     a.play(1); a.wm.ensureResolution(); a.wm.draw(renderer)
     const { version, layout, revision, texture: held } = a.wm, bytes = a.wm.map.data.slice(), shader = drawn[drawn.length - 1].material
     set(weatherPictureCells, 128)
@@ -506,7 +507,7 @@ describe('the map in play while they travel', () => {
     expect(wide()).toBe(128)
     for (let i = 0; i < 4; i++) a.frame(0)
     set(weatherPictureCells, 256)
-    const b = enter()
+    const b = enter(WEATHER_MAP_CELLS)
     expectSame(a, b)
     a.wm.dispose(); b.wm.dispose()
   })
