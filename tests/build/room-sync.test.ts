@@ -1,0 +1,199 @@
+/**
+ * A room carries what its host built and shaped (#542). What must stay true:
+ *  - a guest, and someone who joins later, holds the same pieces and stamps as the host;
+ *  - a client that never said it reads builds is sent none, and is not told the room carries them;
+ *  - only the host changes the room's build; anyone else's send changes nothing and is answered
+ *    with the room's own;
+ *  - nothing a client sends reaches the room unchecked: unknown kinds, broken numbers and
+ *    oversized lists are dropped;
+ *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
+ */
+import { beforeEach, describe, expect, it } from 'vitest'
+import { type Peer, Room } from '../../server/room'
+import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import {
+  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_STAMPS, buildParts, cleanBuildPieces, cleanBuildStamps,
+} from '../../shared/buildState'
+import { PIECE_KINDS } from '../../src/build/playerBase'
+import { RoomBuild } from '../../src/build/roomBuild'
+import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
+import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
+
+class FakePeer implements Peer {
+  json: ServerMessage[] = []
+  send(data: string | Uint8Array): void {
+    if (typeof data === 'string') this.json.push(JSON.parse(data))
+  }
+  close(): void {}
+  of<T extends ServerMessage['type']>(type: T): Extract<ServerMessage, { type: T }>[] {
+    return this.json.filter(m => m.type === type) as never
+  }
+}
+
+const KEY = 'mira:7:3'
+let clock = 0
+let room: Room
+
+/** A client in the room: its socket, and its copy of the room's build fed by what the room sends. */
+function join(name: string, reads = true) {
+  const peer = new FakePeer()
+  const copy = new RoomBuild()
+  room.connect(peer)
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { build: 1 } : {}) }))
+  const welcome = peer.of('welcome')[0]
+  let host = welcome.game.host === welcome.id
+  let read = 0
+  const pump = () => {
+    for (; read < peer.json.length; read++) {
+      const msg = peer.json[read]
+      if (msg.type === 'welcome') {
+        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), isHost: () => host })
+      } else if (msg.type === 'build') copy.onPart(msg)
+    }
+  }
+  pump()
+  return { peer, copy, pump, welcome, setHost: (v: boolean) => { host = v } }
+}
+
+const pieces = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, k: i % 2 ? 'dome' : 'pad', x: i * 3.25, y: 40, z: -i, r: 0.5, s: 1, g: 1 as const }))
+const stamps = (count: number): SculptStamp[] => Array.from({ length: count }, (_, i) => ({ t: SCULPT.raise, x: i, z: -i, r: 30, a: 4 }))
+
+beforeEach(() => {
+  clock = 100_000
+  room = new Room('build', { now: () => clock })
+})
+
+describe('a room carries its host\'s build', () => {
+  it('gives a guest and a later joiner the pieces and stamps the host holds', () => {
+    const host = join('Host')
+    const guest = join('Guest')
+    expect(host.copy.live && host.copy.mayEdit).toBe(true)
+    expect(guest.copy.live).toBe(true)
+    expect(guest.copy.mayEdit).toBe(false)
+
+    host.copy.push('s', KEY, stamps(400))
+    host.copy.push('p', KEY, pieces(100))
+    guest.pump()
+    expect(guest.copy.ready(KEY)).toBe(true)
+    expect(guest.copy.pieces(KEY)).toEqual(host.copy.pieces(KEY))
+    expect(guest.copy.land(KEY)).toEqual(host.copy.land(KEY))
+    expect(guest.copy.pieces(KEY)!.length).toBe(100)
+    expect(guest.copy.land(KEY)!.length).toBe(400)
+
+    const late = join('Late')
+    expect(late.welcome.buildWorld).toBe(KEY)
+    expect(late.copy.pieces(KEY)).toEqual(host.copy.pieces(KEY))
+    expect(late.copy.land(KEY)).toEqual(host.copy.land(KEY))
+    // Another world's build is not this one's.
+    expect(late.copy.pieces('mira:8:3')).toBeNull()
+  })
+
+  it('sends an older client no build and does not tell it the room carries one', () => {
+    const host = join('Host')
+    const old = join('Old', false)
+    host.copy.push('p', KEY, pieces(3))
+    expect(old.welcome.buildSync).toBeUndefined()
+    expect(old.peer.of('build')).toEqual([])
+    const lateOld = join('LateOld', false)
+    expect(lateOld.peer.of('build')).toEqual([])
+  })
+
+  it('lets only the host change it, and answers anyone else with its own', () => {
+    const host = join('Host')
+    const guest = join('Guest')
+    host.copy.push('p', KEY, pieces(2))
+    guest.pump()
+    const before = guest.peer.of('build').length
+    // A guest's client that believes it may edit: the room is what refuses.
+    guest.setHost(true)
+    guest.copy.push('p', KEY, pieces(9))
+    guest.pump()
+    expect(guest.peer.of('build').length).toBeGreaterThan(before)
+    expect(guest.copy.pieces(KEY)!.length).toBe(2)
+    expect(join('Late').copy.pieces(KEY)!.length).toBe(2)
+  })
+
+  it('keeps the last whole half sent and drops sends past its limit', () => {
+    const host = join('Host')
+    const send = (count: number, q: number) => buildParts('p', pieces(count)).forEach((d, i, all) =>
+      room.receive(host.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q, i, n: all.length, d })))
+    for (let q = 1; q <= BUILD_SENDS_PER_10S; q++) send(q, q)
+    expect(join('A').copy.pieces(KEY)!.length).toBe(BUILD_SENDS_PER_10S)
+    send(50, 500)
+    expect(join('B').copy.pieces(KEY)!.length).toBe(BUILD_SENDS_PER_10S)
+    clock += 11_000
+    send(4, 501)
+    expect(join('C').copy.pieces(KEY)!.length).toBe(4)
+  })
+
+  it('drops what does not pass and never holds more than a world may', () => {
+    const host = join('Host')
+    const junk = [
+      { id: 1, k: 'pad', x: 0, y: 0, z: 0 },
+      { id: 2, k: 'cannon', x: 0, y: 0, z: 0 },
+      { id: 3, k: 'pad', x: 1e9, y: 0, z: 0 },
+      { id: 1, k: 'dome', x: 5, y: 0, z: 0 },
+      { id: 4, k: 'span', x: 0, y: 0, z: 0 },
+      { id: 5, k: '__proto__', x: 0, y: 0, z: 0 },
+      null, 7, 'pad', [1, 2, 3],
+    ]
+    room.receive(host.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q: 1, i: 0, n: 1, d: junk }))
+    room.receive(host.peer, JSON.stringify({ type: 'build', h: 's', w: KEY, q: 2, i: 0, n: 1, d: [[0, 1, 2, 9999, 3], [9, 0, 0, 5, 1], [1, null, 0, 5, 1], 'x', { t: 0 }] }))
+    // A name that is not a world's, a half that does not exist, and a part count past the limit.
+    room.receive(host.peer, JSON.stringify({ type: 'build', h: 'p', w: 'bad key!', q: 3, i: 0, n: 1, d: pieces(3) }))
+    room.receive(host.peer, JSON.stringify({ type: 'build', h: 'x', w: KEY, q: 4, i: 0, n: 1, d: pieces(3) }))
+    room.receive(host.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q: 5, i: 0, n: 500, d: pieces(3) }))
+    const seen = join('Guest').copy
+    expect(seen.pieces(KEY)!.map(p => p.id)).toEqual([1])
+    expect(seen.land(KEY)).toEqual([{ t: 0, x: 1, z: 2, r: 160, a: 3 }])
+
+    expect(cleanBuildPieces(pieces(MAX_BUILD_PIECES + 50)).length).toBe(MAX_BUILD_PIECES)
+    expect(cleanBuildStamps(stamps(MAX_BUILD_STAMPS + 50).map(s => [s.t, s.x, s.z, s.r, s.a])).length).toBe(MAX_BUILD_STAMPS)
+  })
+
+  it('knows exactly the kinds and finishes the game builds', () => {
+    expect(Object.fromEntries(PIECE_KINDS.map(k => [k.id, k.form ?? 'piece']))).toEqual({ ...BUILD_KINDS })
+    expect([...BUILD_FINISHES].sort()).toEqual(Object.keys(ARCH_PALETTES).sort())
+  })
+
+  it('fits every part of a full world under the room\'s message limit', () => {
+    const full = Array.from({ length: MAX_BUILD_PIECES }, (_, i) => ({
+      id: 1e9 - i, k: 'span', x: -8191.99, y: -5999.99, z: -8191.99, r: -999.9999, s: 1.799, g: 0,
+      x2: -8191.99, y2: -5999.99, z2: -8191.99, g2: 0, seed: 0xffffffff, c: 'volcanic',
+    }))
+    const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
+    for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)]] as const) {
+      expect(list.length).toBeGreaterThan(0)
+      for (const d of buildParts<unknown>(half, list)) {
+        expect(JSON.stringify({ type: 'build', h: half, w: 'w'.repeat(96), rev: 1e9, from: 1e9, i: 99, n: 99, d }).length).toBeLessThan(8192)
+      }
+    }
+  })
+})
+
+describe('whose shaped ground the terrain is made with', () => {
+  it('is the room\'s for everyone where the room carries builds, and the old solo rule where it does not', async () => {
+    const { landInPlay, saveLand } = await import('../../src/build/landStore')
+    const own: SculptStamp[] = [{ t: SCULPT.raise, x: 0, z: 0, r: 30, a: 5 }]
+    saveLand(KEY, own)
+
+    // No room, or a room server that does not carry builds: the player's own, alone only.
+    expect(landInPlay(KEY, 0).length).toBe(1)
+    expect(landInPlay(KEY, 1)).toEqual([])
+    const off = new RoomBuild()
+    expect(landInPlay(KEY, 0, off).length).toBe(1)
+    expect(landInPlay(KEY, 3, off)).toEqual([])
+
+    // A room that carries builds: company changes nothing. The host's own until the room holds
+    // this world's, then the room's for host and guest alike; a guest never gets their own.
+    const host = join('Host')
+    const guest = join('Guest')
+    expect(landInPlay(KEY, 1, host.copy)).toEqual(own)
+    expect(landInPlay(KEY, 1, guest.copy)).toEqual([])
+    host.copy.push('s', KEY, stamps(3))
+    guest.pump()
+    expect(landInPlay(KEY, 1, host.copy).length).toBe(3)
+    expect(landInPlay(KEY, 1, guest.copy)).toEqual(landInPlay(KEY, 1, host.copy))
+    expect(landInPlay(KEY, 0, guest.copy).length).toBe(3)
+  })
+})

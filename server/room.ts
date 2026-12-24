@@ -7,6 +7,10 @@
  * client says (parameter changes, shots, hits, rams) is validated against what the room
  * already knows before it changes shared state.
  */
+import {
+  BUILD_SENDS_PER_10S, BuildAssembler, buildParts, cleanBuildKey, cleanBuildPieces, cleanBuildStamps,
+  type BuildHalf, type WirePiece, type WireStamp,
+} from '../shared/buildState'
 import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
@@ -820,6 +824,9 @@ export class Room {
       case 'zone':
         this.onZone(player, msg.zone)
         break
+      case 'build':
+        this.onBuild(peer, player, msg)
+        break
       case 'reset':
         // Same permission as moving a shared slider.
         if (this.createdWorld && this.players.size > 1) break
@@ -1528,6 +1535,7 @@ export class Room {
       player.joinedAt = this.now()
       player.windowStart = this.now()
       player.stateCount = player.jsonCount = 0
+      this.buildCapable.set(player, msg.build === 1)
       this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
       this.persist()
       return
@@ -1628,6 +1636,7 @@ export class Room {
     // Scores for players who are no longer in the room (the same rebuild) are not kept.
     for (const old in this.scores) if (!this.byId(Number(old))) delete this.scores[old]
 
+    this.buildCapable.set(player, msg.build === 1)
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)
@@ -1664,6 +1673,7 @@ export class Room {
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
       ...(this.voice.configured ? { voice: true as const } : {}),
       ...(this.reportSender ? { canReport: true as const } : {}),
+      ...(this.buildCapable.get(player) ? { buildSync: true as const, ...(this.build ? { buildWorld: this.build.w } : {}) } : {}),
     }
     const text = JSON.stringify(welcome)
     if (largeWelcome || text.length <= MAX_JSON_BYTES) peer.send(text)
@@ -1688,6 +1698,7 @@ export class Room {
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
+    this.sendBuild(peer, player)
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))
@@ -2012,6 +2023,59 @@ export class Room {
       logEvent('mode', { room: this.tag, mode: this.mode, by: player.info.id, via: 'param' })
       this.broadcastGame('mode', player.info.id)
     }
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Player-built bases and hand-shaped ground (#542, shared/buildState.ts)
+
+  /** The one build this room holds: for world `w`, pieces and stamps with a revision each. */
+  private build: { w: string; p: WirePiece[]; s: WireStamp[]; pr: number; sr: number; from: number } | null = null
+  /** Which players' clients said they read `build` messages. Older clients are never sent one. */
+  private buildCapable = new WeakMap<Player, boolean>()
+  private buildInbox = new WeakMap<Player, { parts: BuildAssembler; sends: number[] }>()
+
+  /**
+   * A part of a whole half from a client. Only the host may set the room's build. Each send
+   * replaces that half outright, so the last complete send wins. Everything is validated here;
+   * what does not pass is dropped, and a send that is not the host's is answered with the room's
+   * own state so the sender's view snaps back.
+   */
+  private onBuild(peer: Peer, player: Player, msg: Extract<ClientMessage, { type: 'build' }>): void {
+    const half = msg.h === 'p' || msg.h === 's' ? msg.h : null
+    const w = cleanBuildKey(msg.w)
+    if (!half || !w || typeof msg.q !== 'number') return
+    if (player.info.id !== this.host) {
+      if (msg.i === 0) this.sendBuild(peer, player)
+      return
+    }
+    let inbox = this.buildInbox.get(player)
+    if (!inbox) this.buildInbox.set(player, inbox = { parts: new BuildAssembler(), sends: [] })
+    const raw = inbox.parts.add(half, w, msg.q, msg.i, msg.n, msg.d)
+    if (!raw) return
+    const now = this.now()
+    inbox.sends = inbox.sends.filter(t => now - t < 10_000)
+    if (inbox.sends.length >= BUILD_SENDS_PER_10S) return
+    inbox.sends.push(now)
+    if (!this.build || this.build.w !== w) this.build = { w, p: [], s: [], pr: 0, sr: 0, from: player.info.id }
+    const build = this.build
+    build.from = player.info.id
+    if (half === 'p') { build.p = cleanBuildPieces(raw); build.pr++ }
+    else { build.s = cleanBuildStamps(raw); build.sr++ }
+    for (const [other, p] of this.players) if (other !== peer) this.sendBuildHalf(other, p, half)
+  }
+
+  private sendBuildHalf(peer: Peer, player: Player, half: BuildHalf): void {
+    const build = this.build
+    if (!build || !this.buildCapable.get(player)) return
+    const parts = buildParts<unknown>(half, half === 'p' ? build.p : build.s)
+    const rev = half === 'p' ? build.pr : build.sr
+    parts.forEach((d, i) => this.sendTo(peer, { type: 'build', h: half, w: build.w, rev, from: build.from, i, n: parts.length, d }))
+  }
+
+  /** Everything the room holds, to one player: on joining, and to correct a refused edit. */
+  private sendBuild(peer: Peer, player: Player): void {
+    this.sendBuildHalf(peer, player, 's')
+    this.sendBuildHalf(peer, player, 'p')
   }
 
   /** New mode or new round: everyone back to zero. */

@@ -29,17 +29,34 @@ export function saveLand(key: string, stamps: readonly SculptStamp[]): void {
   } catch { /* A full or forbidden store loses the save, never the session. */ }
 }
 
+/** The room's side of the question, as landStore needs it (roomBuild.ts). */
+export interface RoomLand {
+  readonly live: boolean
+  readonly mayEdit: boolean
+  readonly heldWorld: string | null
+  land(key: string): readonly SculptStamp[] | null
+}
+
 /**
- * Building is for a world the player has to themself, until rooms carry bases and shaped ground
- * (#542). With anyone else in the room the world is exactly what its seed makes for everyone, so
- * no guest ever sees a host driving on ground or decks that are not there for them.
+ * Outside a room that carries builds (an older room server), building is for a world the player
+ * has to themself (#542): with anyone else there the world is exactly what its seed makes for
+ * everyone, so no guest ever sees a host driving on ground or decks that are not there for them.
  */
 export function buildAllowed(othersInRoom: number): boolean {
   return !(othersInRoom > 0)
 }
 
-/** The stamps the terrain should generate with: the player's when alone, none in company. */
-export function landInPlay(key: string, othersInRoom: number): readonly SculptStamp[] {
+/**
+ * The stamps the terrain should generate with.
+ *  - In a room that carries builds: the room's, for everyone. A host whose room holds nothing for
+ *    this world yet brings their own, which build mode then sends (BuildMode.settle).
+ *  - Otherwise the player's own when alone, none in company.
+ */
+export function landInPlay(key: string, othersInRoom: number, room?: RoomLand): readonly SculptStamp[] {
+  if (room?.live) {
+    if (room.heldWorld === key) return room.land(key) ?? NO_LAND
+    return room.mayEdit ? landFor(key) : NO_LAND
+  }
   return buildAllowed(othersInRoom) ? landFor(key) : NO_LAND
 }
 const NO_LAND: readonly SculptStamp[] = []

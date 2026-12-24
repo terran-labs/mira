@@ -24,8 +24,10 @@ import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
-import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
+import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, sculptKey, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import type { RoomBuild } from './roomBuild'
+import { cleanBuildPieces } from '../../shared/buildState'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -53,13 +55,20 @@ export interface BuildHost {
   /** Desktop only: free the cursor and fly the camera while building; restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
-  /** False while anyone else is in the room: nothing built or shaped is shown or collided then. */
+  /** False while anyone else is in the room. Decides building only where the room carries no builds. */
   solo(): boolean
+  /**
+   * The room's copy of the build (roomBuild.ts). While it is live, everyone in the room sees the
+   * room's build and only its host changes it. Absent or not live (an older room server), nothing
+   * built or shaped is shown or collided while anyone else is in the room.
+   */
+  room?: RoomBuild
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
 }
 
 const STORE = 'mira.build.v1:'
+const NO_LAND: readonly SculptStamp[] = []
 const REACH = 700
 const TURN = Math.PI / 12
 const HISTORY = 60
@@ -132,7 +141,14 @@ export class BuildMode {
   private settle = 0
   private frame = 0
   private offered = false
-  private solo = true
+  /** Whether what is built and shaped is in the world at all, and whether this player may change it. */
+  private shown = true
+  private canEdit = true
+  /** True while the build in hand is the player's own save, so changes to it are stored here. */
+  private storeOk = true
+  private live = false
+  private settled = ''
+  private sentVersion = -1
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
@@ -183,32 +199,110 @@ export class BuildMode {
     return { look: this.host.look(), ground: (x, z) => this.host.heightAt(x, z) }
   }
 
-  /** Load the save of the world now showing. `force` re-applies it after the world rebuilt. */
+  /** Take up the build of the world now showing. `force` re-applies it after the world rebuilt. */
   private loadWorld(force = false): void {
+    if (force) this.settled = ''
+    this.settle()
+  }
+
+  private loadOwn(): void {
+    let raw: unknown = null
+    try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
+    this.save = parseSave(raw)
+    this.land = landFor(this.key)
+    this.storeOk = true
+  }
+
+  /** True when the build in hand could be stored without losing a different build of the player's. */
+  private sameAsOwn(): boolean {
+    let raw: unknown = null
+    try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
+    const own = parseSave(raw), land = landFor(this.key)
+    const text = (pieces: readonly BuildPiece[]) => JSON.stringify(cleanBuildPieces(pieces))
+    return (!own.pieces.length || text(own.pieces) === text(this.save.pieces))
+      && (!land.length || sculptKey(land) === sculptKey(this.land))
+  }
+
+  /**
+   * Work out where this world's build comes from and take it up, whenever that could have changed:
+   * another world, joining or leaving a room, the room's build arriving, a change of host, company.
+   *  - A room that carries builds holding this world's: that is the build, for everyone. Only the
+   *    host changes it.
+   *  - Such a room holding nothing for this world: the host's own save becomes the room's.
+   *    A guest sees the world as its seed makes it.
+   *  - No such room: the player's own save, alone only.
+   */
+  private settle(): void {
+    const room = this.host.room
+    const live = room?.live === true
     const key = this.host.worldKey()
-    if (key === this.key && !force) return
-    if (key !== this.key) {
+    const solo = this.host.solo()
+    const mayEdit = live ? room!.mayEdit : solo
+    const stamp = () => `${key}|${live ? `${room!.epoch}.${room!.version}` : ''}|${mayEdit}|${solo}`
+    if (stamp() === this.settled) return
+    if (key !== this.key || live !== this.live) {
       this.key = key
+      this.live = live
       this.history = []
       this.undone = []
       this.spanStart = null
-      let raw: unknown = null
-      try { raw = JSON.parse(localStorage.getItem(STORE + key) ?? 'null') } catch { raw = null }
-      this.save = parseSave(raw)
-      this.land = landFor(key)
+      this.stroke = null
+      this.loadOwn()
     }
+    if (live && room!.heldWorld === key) {
+      if (room!.version !== this.sentVersion) {
+        // Not our own send coming back: someone else's build, or ours from before a reconnect.
+        this.save = parseSave({ v: 1, pieces: room!.pieces(key) ?? [] })
+        this.land = room!.land(key) ?? NO_LAND
+        this.storeOk = this.sameAsOwn()
+        if (!mayEdit) { this.history = []; this.undone = [] }
+      }
+      this.shown = true
+      // Not before both halves are here: an edit sends a whole half, and must not send a blank one.
+      this.canEdit = mayEdit && room!.ready(key)
+    } else if (live && mayEdit) {
+      if (!this.storeOk) this.loadOwn()
+      if (this.save.pieces.length || this.land.length) {
+        room!.push('s', key, this.land)
+        room!.push('p', key, this.save.pieces)
+        this.sentVersion = room!.version
+      }
+      this.shown = this.canEdit = true
+    } else if (live) {
+      this.save = EMPTY_SAVE
+      this.land = NO_LAND
+      this.storeOk = false
+      this.shown = true
+      this.canEdit = false
+    } else {
+      if (!this.storeOk) this.loadOwn()
+      this.shown = this.canEdit = solo
+    }
+    this.settled = stamp()
+    if (!this.canEdit) { this.stroke = null; this.spanStart = null }
     this.apply(false)
+    // Asks only: the ground regenerates when the shaped ground in play is not what it was made with.
+    this.host.reshape?.()
   }
 
   private apply(store = true): void {
-    this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [])
-    if (store) {
+    this.host.setPlayerBases(this.shown ? this.cache.placements(this.save, this.world()) : [])
+    if (store && this.live && this.canEdit) this.send(room => room.push('p', this.key, this.save.pieces))
+    if (store && this.storeOk) {
       try {
         if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
         else localStorage.removeItem(STORE + this.key)
       } catch { /* A full or forbidden store loses the save, never the session. */ }
     }
     this.renderState()
+  }
+
+  /** Send a half to the room, and know the room's next change as our own. */
+  private send(push: (room: RoomBuild) => void): void {
+    const room = this.host.room
+    if (!room) return
+    push(room)
+    this.sentVersion = room.version
   }
 
   private commit(next: BuildSave): void {
@@ -230,14 +324,14 @@ export class BuildMode {
   }
 
   undo(): void {
-    const previous = this.history.pop()
+    const previous = this.canEdit ? this.history.pop() : undefined
     if (!previous) return
     this.undone.push({ save: this.save, land: this.land })
     this.restore(previous)
   }
 
   redo(): void {
-    const next = this.undone.pop()
+    const next = this.canEdit ? this.undone.pop() : undefined
     if (!next) return
     this.history.push({ save: this.save, land: this.land })
     this.restore(next)
@@ -246,13 +340,14 @@ export class BuildMode {
   /** Keep the shaped ground and regenerate the world to it, after a short pause in the stroke. */
   private setLand(stamps: readonly SculptStamp[], delay = 350): void {
     this.land = stamps
-    saveLand(this.key, stamps)
+    if (this.storeOk) saveLand(this.key, stamps)
+    if (this.live && this.canEdit) this.send(room => room.push('s', this.key, stamps))
     clearTimeout(this.reshapeTimer)
     this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
   }
 
   clearAll(): void {
-    if (!this.save.pieces.length && !this.land.length) return
+    if (!this.canEdit || (!this.save.pieces.length && !this.land.length)) return
     this.remember()
     this.save = { v: 1, n: this.save.n, pieces: [] }
     if (this.land.length) this.setLand([], 0)
@@ -431,19 +526,10 @@ export class BuildMode {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
-    const solo = this.host.solo()
-    if (solo !== this.solo) {
-      // Someone arrived or the last guest left: withdraw or restore what was built and shaped.
-      this.solo = solo
-      this.stroke = null
-      this.spanStart = null
-      this.apply(false)
-      if (this.land.length) this.host.reshape?.()
-    }
+    this.settle()
     if (!this.active) return
     if (!playing) { this.close(); return }
-    if (this.host.worldKey() !== this.key) this.loadWorld()
-    if (!this.solo) {
+    if (!this.canEdit) {
       this.candidate = null
       this.target = null
       this.showPreview(null)
@@ -506,7 +592,7 @@ export class BuildMode {
 
   /** Build, remove or set a span's first end, whichever the tool and cursor call for. */
   act(): void {
-    if (!this.active || !this.solo) return
+    if (!this.active || !this.canEdit) return
     if (this.tool === 'land') {
       const ground = this.pick(true)
       if (ground) { this.beginStroke(ground); this.stroke = null }
@@ -642,7 +728,7 @@ export class BuildMode {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.pointer = { x: e.clientX, y: e.clientY }
-    if (e.button === 0 && !this.solo) return
+    if (e.button === 0 && !this.canEdit) return
     if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
     else if (e.button === 0) this.act()
     else if (e.button === 2 || e.button === 1) this.looking = true
@@ -826,8 +912,10 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
-    if (!this.solo) {
-      text = 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+    if (!this.canEdit) {
+      text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+        : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
+          : 'Only the host of this world builds here. What they build and shape, you see and drive on.'
     } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS

@@ -714,7 +714,9 @@ export class ProceduralTerrain implements Terrain {
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt() })
+      const sculpt = currentSculpt()
+      this.sculptBuilt = sculptKey(sculpt)
+      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -1220,6 +1222,7 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    this.sculptBuilt = sculptKey(currentSculpt())
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -2433,7 +2436,13 @@ export class ProceduralTerrain implements Terrain {
   }
 
   baseLook(): number { return this.data.settings.look }
-  reshape(): void { void this.regenerateStaged() }
+  /** The hand-shaped ground (sculpt.ts) the ground now standing, or being built, was made with. */
+  private sculptBuilt = ''
+  /**
+   * Regenerate to the shaped ground now in play. Does nothing when the ground already has it, so
+   * a caller may ask whenever the stamps might have changed (a stroke, a room's build arriving).
+   */
+  reshape(): void { if (sculptKey(currentSculpt()) !== this.sculptBuilt) void this.regenerateStaged() }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[]): void { this.spaceBases.setPlayerBases(placements) }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */

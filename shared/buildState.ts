@@ -1,0 +1,121 @@
+/**
+ * What a room carries of a world's player-built bases and hand-shaped ground (#542), and the
+ * checks the room applies to it. The room never trusts a client's JSON and never needs the mesh
+ * code: it knows the library's kind names, which of them are spans, and the ranges numbers must
+ * sit in. `tests/build/room-sync.test.ts` holds this list equal to the client's library.
+ *
+ * A build has two halves that travel separately, so setting down a piece does not resend the
+ * ground: `p` pieces (the objects `serializeSave` writes) and `s` stamps (`[t, x, z, r, a]`).
+ * Each half is sent whole, in parts small enough for the ordinary message budget.
+ */
+export const MAX_BUILD_PIECES = 240
+export const MAX_BUILD_STAMPS = 1500
+export const BUILD_PIECES_PER_PART = 40
+export const BUILD_STAMPS_PER_PART = 150
+/** Whole sends of one half a player may make in ten seconds. */
+export const BUILD_SENDS_PER_10S = 12
+const MAX_KEY = 96
+
+/** Library kind names and their form. */
+export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = {
+  pad: 'piece', plaza: 'piece', terrace: 'piece', ring: 'piece', dome: 'piece', garden: 'piece', hangar: 'piece',
+  onion: 'piece', spire: 'piece', minaret: 'piece', arch: 'piece', ogee: 'piece', pool: 'piece', rosette: 'piece',
+  span: 'span', ramp: 'piece', spiral: 'piece', kicker: 'piece',
+  'base-overpass': 'base', 'base-skydeck': 'base', 'base-hangar': 'base', 'base-atrium': 'base',
+  'base-citadel': 'base', 'base-colonnade': 'base', 'base-star': 'base',
+}
+export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic']
+
+export type BuildHalf = 'p' | 's'
+export interface WirePiece {
+  id: number; k: string; x: number; y: number; z: number; r: number; s: number; g: 0 | 1
+  x2?: number; y2?: number; z2?: number; g2?: 0 | 1; seed?: number; c?: string
+}
+export type WireStamp = [t: number, x: number, z: number, r: number, a: number]
+
+const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const within = (v: unknown, limit: number): v is number => num(v) && Math.abs(v) <= limit
+const round = (v: number, places: number): number => { const f = 10 ** places; return Math.round(v * f) / f }
+/** Farther than any world reaches from its centre, and higher than any ground or deck. */
+const FAR = 8192
+const HIGH = 6000
+
+/** A world's name on the wire: short, plain characters only. */
+export function cleanBuildKey(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_KEY && /^[\w:.\-]+$/.test(raw) ? raw : null
+}
+
+/** Pieces from untrusted JSON: unknown kinds, repeated ids and broken numbers are dropped. */
+export function cleanBuildPieces(raw: unknown): WirePiece[] {
+  if (!Array.isArray(raw)) return []
+  const out: WirePiece[] = []
+  const seen = new Set<number>()
+  for (const item of raw) {
+    if (out.length >= MAX_BUILD_PIECES) break
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const p = item as Record<string, unknown>
+    const form = typeof p.k === 'string' && Object.prototype.hasOwnProperty.call(BUILD_KINDS, p.k) ? BUILD_KINDS[p.k] : undefined
+    if (!form || !num(p.id) || !Number.isInteger(p.id) || p.id < 1 || p.id > 1e9 || seen.has(p.id)) continue
+    if (!within(p.x, FAR) || !within(p.y, HIGH) || !within(p.z, FAR)) continue
+    const span = form === 'span'
+    if (span && !(within(p.x2, FAR) && within(p.y2, HIGH) && within(p.z2, FAR))) continue
+    seen.add(p.id)
+    out.push({
+      id: p.id, k: p.k as string, x: round(p.x, 2), y: round(p.y, 2), z: round(p.z, 2),
+      r: within(p.r, 1000) ? round(p.r, 4) : 0,
+      s: num(p.s) ? round(Math.max(0.6, Math.min(1.8, p.s)), 3) : 1,
+      g: p.g === 0 ? 0 : 1,
+      ...(span ? { x2: round(p.x2 as number, 2), y2: round(p.y2 as number, 2), z2: round(p.z2 as number, 2), g2: p.g2 === 0 ? 0 as const : 1 as const } : {}),
+      ...(num(p.seed) && p.seed >= 0 && p.seed <= 0xffffffff ? { seed: Math.floor(p.seed) } : {}),
+      ...(typeof p.c === 'string' && BUILD_FINISHES.includes(p.c) ? { c: p.c } : {}),
+    })
+  }
+  return out
+}
+
+/** Stamps from untrusted JSON, as `[t, x, z, r, a]`; anything else is dropped. */
+export function cleanBuildStamps(raw: unknown): WireStamp[] {
+  if (!Array.isArray(raw)) return []
+  const out: WireStamp[] = []
+  for (const item of raw) {
+    if (out.length >= MAX_BUILD_STAMPS) break
+    if (!Array.isArray(item) || item.length !== 5) continue
+    const [t, x, z, r, a] = item as unknown[]
+    if (t !== 0 && t !== 1 && t !== 2 && t !== 3) continue
+    if (!within(x, FAR) || !within(z, FAR) || !num(r) || !within(a, 4000)) continue
+    out.push([t, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(-2000, a), 1)])
+  }
+  return out
+}
+
+export const buildPartSize = (half: BuildHalf): number => half === 'p' ? BUILD_PIECES_PER_PART : BUILD_STAMPS_PER_PART
+export const buildMaxParts = (half: BuildHalf): number =>
+  Math.ceil((half === 'p' ? MAX_BUILD_PIECES : MAX_BUILD_STAMPS) / buildPartSize(half))
+
+/** Split one half into parts; an empty half is one empty part. */
+export function buildParts<T>(half: BuildHalf, items: readonly T[]): T[][] {
+  const size = buildPartSize(half)
+  const parts: T[][] = []
+  for (let i = 0; i < items.length; i += size) parts.push(items.slice(i, i + size))
+  return parts.length ? parts : [[]]
+}
+
+/** Collects the parts of one send. A part out of order, or of another send, starts over. */
+export class BuildAssembler {
+  private q = -1
+  private half: BuildHalf = 'p'
+  private key = ''
+  private parts: unknown[][] = []
+
+  /** Returns the whole raw list once its last part has arrived. */
+  add(half: BuildHalf, key: string, q: number, i: number, n: number, d: unknown): unknown[] | null {
+    if (!Array.isArray(d) || d.length > buildPartSize(half) || !Number.isInteger(i) || !Number.isInteger(n)
+      || n < 1 || n > buildMaxParts(half) || i < 0 || i >= n) { this.q = -1; return null }
+    if (i === 0) { this.q = q; this.half = half; this.key = key; this.parts = [] }
+    else if (q !== this.q || half !== this.half || key !== this.key || i !== this.parts.length) { this.q = -1; return null }
+    this.parts.push(d)
+    if (i < n - 1) return null
+    this.q = -1
+    return this.parts.flat()
+  }
+}
