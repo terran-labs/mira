@@ -107,11 +107,14 @@ export function createPhoneHome(random: () => number = Math.random) {
     const sync = options.sync
     /** The newest schedule index this client has seen claimed or tried for. */
     let triedK = 0
+    /** A record this client could not show (its craft failed to build): not tried again each frame. */
+    let gaveUp: UfoVisit | undefined
     const liveNow = () => sync?.live(sync.now())
 
     const finish = (visit: Encounter) => {
       if (active !== visit) return
       active = undefined
+      if (visit.following && liveNow() === visit.following) gaveUp = visit.following
       try {
         visit.abort.abort()
         visit.driver?.dispose?.()
@@ -163,7 +166,7 @@ export function createPhoneHome(random: () => number = Math.random) {
           const mine = active.following ?? { who: sync.self(), k: active.k, shape: active.shape, finish: active.finish }
           if (!sameVisit(live, mine)) finish(active)
         }
-        if (!active && options.playable()) {
+        if (!active && live !== gaveUp && options.playable()) {
           const shape = OPAL_SHAPES[live.shape], finish = OPAL_FINISHES[live.finish]
           if (shape && finish) start({ shape, finish }, false, live.k, live)
         }
