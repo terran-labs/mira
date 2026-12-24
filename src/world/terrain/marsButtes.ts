@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import {
-  attribute, color, float, mix, normalView, normalWorldGeometry, positionLocal, positionView,
+  attribute, color, float, mix, normalView, normalWorldGeometry, positionView,
   positionWorld, smoothstep, vec3,
 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
@@ -40,12 +40,11 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     if (centre < 4 || normal.y < 0.94) continue
     // Vary the cap and the amount of bed left standing. The same rock on
     // more exposed flats erodes down to a narrow tail parallel to the dunes' wind.
-    const kind = sites.length % 3
+    const kind = Math.floor(unit(8) * 3)
     const yardang = kind === 2
     const sx = [14, 22, 26][kind] + [9, 13, 15][kind] * unit(3)
     const sz = sx * ([0.8, 0.56, 0.16][kind] + unit(4) * [0.24, 0.26, 0.13][kind])
     const sy = [32, 19, 11][kind] + [23, 14, 8][kind] * unit(5)
-    const dip = [0.05, -0.12, -0.74][kind] + (unit(6) - 0.5) * [0.17, 0.18, 0.22][kind]
     const yaw = yardang ? wind : unit(7) * 2 * Math.PI
     const radius = 1.46 * Math.max(sx, sz)
     const near = (p: { x: number; z: number }, margin: number) =>
@@ -78,8 +77,7 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const y = Math.min(centre, footMinY + 0.025 * sy)
     sites.push({ x, y, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0,
       archetype: yardang ? 2 : kind === 1 ? 1 : 0, solid: true, footMinY, footMaxY,
-      dipCorrection: sy * dip,
-      skirtBottomY: y + MARS_SKIRT * sy, topY: y + sy * 1.22 })
+      skirtBottomY: y + MARS_SKIRT * sy, topY: y + sy * (yardang ? 1.42 : 1.22) })
   }
   return sites
 }
@@ -89,9 +87,7 @@ function createMaterial(mobile: boolean) {
   material.name = 'Mars iron beds and wind-cut basalt'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
-  const bed = attribute('cliffCavity', 'vec3')
-  const dip = attribute('cliffDip', 'vec2')
-  material.positionNode = positionLocal.add(vec3(0, dip.x.mul(bed.y), 0))
+  const bed = attribute('marsBed', 'vec2')
   const p = shadeAt(positionWorld)
   const grain = fastFractalNoise3(p.mul(2.1), mobile ? 1 : 3, 2.13, 0.56).toVar()
   const wash = fastNoise3(p.mul(vec3(0.41, 0.07, 0.41))).toVar()
@@ -99,7 +95,7 @@ function createMaterial(mobile: boolean) {
   // pale mineral seam weathers out between the iron beds and the harder cap.
   const h = p.y.add(wash.mul(0.17)).add(grain.mul(0.056))
   const strata = fastNoise3(vec3(p.x.mul(0.08), h.mul(0.87), p.z.mul(0.08))).toVar()
-  const oxide = smoothstep(-0.54, 0.63, strata.add(wash.mul(0.43)).add(bed.z.mul(0.3)))
+  const oxide = smoothstep(-0.54, 0.63, strata.add(wash.mul(0.43)).add(bed.y.mul(0.3)))
   const rock = mix(color(0x452d28), color(0xa45a39), oxide)
   const seam = smoothstep(0.53, 0.76, strata).mul(0.37)
   const banded = mix(rock, color(MARS_COLORS.sulfateVein), seam)
@@ -126,6 +122,7 @@ export const MARS_OUTCROP_RECIPE: OutcropRecipe = {
   buttresses: 'single',
   matches: enabled,
   plant,
-  buildGeometry: marsBeds,
+  buildGeometry: () => new THREE.BufferGeometry(),
+  buildSite: marsBeds,
   createMaterial,
 }

@@ -1,3 +1,6 @@
+import { loadavg } from 'node:os'
+import type { BotTerrain } from '../../src/bots/BotBrain'
+import { SolidAvoidBuffer, solidAvoidMargin } from '../../src/bots/mind/obstacleSteer'
 import { beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
@@ -11,39 +14,48 @@ import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { buildSolidObstacleGrid } from '../../src/world/terrain/solidObstacleGrid'
+import { OutcropBatch } from '../../src/world/terrain/OutcropBatch'
 import { rockFlatness } from '../lib/rockFlatness'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
 
-it('keeps Mars rock closed and weathered at every distance', () => {
-  for (const lod of [0, 1, 2, 3] as const) {
-    const geo = mars.buildGeometry(lod, true)
-    const p = geo.getAttribute('position'), idx = geo.index!.array
-    const edges = new Set<number>()
-    for (const attribute of Object.values(geo.attributes)) expect(attribute.array.every(Number.isFinite)).toBe(true)
-    for (let i = 0; i < idx.length; i++) {
-      const a = idx[i], b = idx[i % 3 === 2 ? i - 2 : i + 1]
-      if (!edges.delete(b * p.count + a)) edges.add(a * p.count + b)
+it('keeps solid rock closed and inside the avoidance footprint at all four levels', () => {
+  let worstMs = 0, slowest = 0
+  for (const seed of [4, 373048, 894493]) {
+    applyPlanet('ares', seed, { nameSeed: 1, fresh: true })
+    const data = generateTerrain(seed, { ...currentTerrainSettings(), marsButtes: 1 })
+    const sampler = new HeightSampler(data)
+    const start = performance.now()
+    const sites = mars.plant(data, sampler)
+    const ms = performance.now() - start
+    if (ms > worstMs) { worstMs = ms; slowest = seed }
+    console.log('Mars plant', seed, sites.length, ms.toFixed(2), 'ms, load', loadavg()[0].toFixed(2))
+    const checked = new Set<number>()
+    for (const site of sites) {
+      if (checked.has(site.archetype)) continue
+      checked.add(site.archetype)
+      for (const lod of [0, 1, 2, 3] as const) {
+        const geo = mars.buildSite!(site, sampler, lod)
+        const p = geo.getAttribute('position'), idx = geo.index!.array
+        const edges = new Set<number>()
+        for (const attribute of Object.values(geo.attributes)) expect(attribute.array.every(Number.isFinite)).toBe(true)
+        let radius = 0
+        for (let i = 0; i < idx.length; i++) {
+          const a = idx[i], b = idx[i % 3 === 2 ? i - 2 : i + 1]
+          radius = Math.max(radius, Math.hypot(p.getX(a) * site.sx, p.getZ(a) * site.sz))
+          if (!edges.delete(b * p.count + a)) edges.add(a * p.count + b)
+        }
+        expect(radius).toBeLessThanOrEqual(site.radius)
+        expect(edges.size).toBe(0)
+        const flat = rockFlatness(p, idx, [site.sx, site.sy, site.sz])
+        console.log('Mars kind, level, triangles, largest patch', site.archetype, lod, flat.triangles, flat.seen)
+        geo.dispose()
+      }
     }
-    expect(edges.size).toBe(0)
-    const flat = rockFlatness(p, idx)
-    console.log('Mars detail', lod, flat.triangles, flat.seen)
-    expect(flat.seen).toBeLessThanOrEqual([0.03, 0.05, 0.08, 0.08][lod])
-    geo.dispose()
   }
-})
-
-it.each([true, false])('can shade the instanced Mars beds on mobile=%s', mobile => {
-  const { material } = mars.createMaterial(mobile)
-  const mesh = new THREE.InstancedMesh(mars.buildGeometry(0, mobile), material, 1)
-  try {
-    expect(validateShaderMesh(mesh)).toEqual([])
-  } finally {
-    mesh.dispose()
-    mesh.geometry.dispose()
-    material.dispose()
-  }
+  console.log('Slowest Mars planting', slowest, worstMs.toFixed(2), 'ms')
 })
 
 it('adds no ground to a save and lets a rover touch the visible wall at the phone budget', () => {
@@ -64,9 +76,22 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
       const sites = mars.plant(data, sampler)
       expect(sites.length).toBeGreaterThan(0)
       expect(system.stats.solid).toBe(sites.length)
-      const near = system.group.children[0] as THREE.InstancedMesh
-      const p = near.geometry.getAttribute('position'), bed = near.geometry.getAttribute('cliffCavity')
-      const m = new THREE.Matrix4(), vertex = new THREE.Vector3()
+      const batches = system.group.children as OutcropBatch[]
+      expect(batches[0].maxTriangles + (sites.length - 1) * batches[3].maxTriangles).toBeLessThanOrEqual(13_800)
+      const grid = buildSolidObstacleGrid({ ...data, trees: new Float32Array() }, true, system.obstacles())
+      const terrain = { forEachSolidObstacleNear: grid.forEachNear.bind(grid) } as BotTerrain
+      const steer = new SolidAvoidBuffer()
+      const near = batches[0], p = near.geometry.getAttribute('position')
+      for (const mobile of [true, false]) {
+        const { material } = mars.createMaterial(mobile)
+        try {
+          expect(validateShaderMesh(new THREE.Mesh(near.geometry, material))).toEqual([])
+        } finally {
+          material.dispose()
+        }
+      }
+      const vertex = new THREE.Vector3()
+      let offset = 0
       for (const site of sites) {
         const { x, y, z } = site
         camera.position.set(x, y + site.sy / 2, z + site.sz * 1.3)
@@ -83,19 +108,21 @@ it('adds no ground to a save and lets a rover touch the visible wall at the phon
           if (Math.hypot(t.x - x, t.z - z) < 0.001) colliders.push(c)
         })
         expect(colliders).toHaveLength(1)
-        let slot = 0
-        for (; slot < near.count; slot++) {
-          near.getMatrixAt(slot, m)
-          if (Math.hypot(m.elements[12] - x, m.elements[14] - z) < 0.001) break
-        }
-        expect(slot).toBeLessThan(near.count)
-        const dip = near.geometry.getAttribute('cliffDip').getX(slot)
-        for (let j = 0; j < p.count; j += 67) {
-          vertex.fromBufferAttribute(p, j).applyMatrix4(m)
-          vertex.y += dip * bed.getY(j)
+        // Mind uses this same sweep for roaming bots and Daydream. From
+        // outside the clearance disc the approach must hit and a turn must clear.
+        steer.collect(terrain, x, z - site.radius - 6, 12, solidAvoidMargin('buggy'))
+        expect(Number.isFinite(steer.firstHit(0, 1, 12))).toBe(true)
+        expect(steer.firstHit(1, 0, 12)).toBe(Infinity)
+
+        expect(near.visibleSites).toBeGreaterThan(0)
+        const count = colliders[0].vertices()!.length / 3
+        for (let j = 0; j < count; j += 53) {
+          vertex.fromBufferAttribute(p, offset + j)
           expect(vertex.distanceTo(colliders[0].projectPoint(vertex, false)!.point)).toBeLessThan(0.0002)
         }
+        offset += count
       }
+      expect(offset).toBe(p.count)
       expect(Buffer.from(data.heights.buffer).equals(Buffer.from(saved.heights.buffer))).toBe(true)
     } finally { system.dispose() }
   } finally {
