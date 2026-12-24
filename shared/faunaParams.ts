@@ -57,7 +57,7 @@ export const bearLook = defineParam<number>({
  * the comparison (#1012): 0 inside the 12,000 limit, 1 a middle build, 2 the hero ceiling of 35,000.
  */
 export const yetiDetail = defineParam<number>({
-  ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 0, min: 0, max: 2, step: 1, deferred: true,
+  ...W, id: 'fauna.yetiDetail', label: 'Yeti detail (0 lean, 1 middle, 2 hero)', default: 1, min: 0, max: 2, step: 1, deferred: true,
 })
 /** How broad each lock of a Yeti's hair is, against the modelled width: narrower reads as hair, broader covers more skin. */
 export const yetiLockWidth = defineParam<number>({
