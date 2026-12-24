@@ -366,7 +366,8 @@ def holder():
 
 def ancestry(pid):
     """`pid` and every process above it."""
-    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=10).stdout.split()
+    # A long limit: a machine once stalled for 16 s (#913), and a release that gives up here goes on without its quiet.
+    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=120).stdout.split()
     parents = dict(zip(map(int, rows[::2]), map(int, rows[1::2])))
     line = []
     while pid and pid not in line:

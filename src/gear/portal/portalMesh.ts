@@ -1,5 +1,10 @@
 /**
- * Procedural swirling portal aperture + toroidal Fresnel rim mesh (#37).
+ * Portal aperture and its plasma rim (#37, look remade for #825).
+ *
+ * The aperture is a throat, not a painted disc: the same noise is read at two depths behind the
+ * surface, by where the eye looks from, so it turns and sinks as you drive round it. The rim is gas:
+ * the tube is thickest where it is seen face on and nothing at its outline, torn by noise, so it has
+ * no edge of its own. It opens as a tear that widens, not a disc that scales up.
  *
  * Design invariants:
  *  - 0 extra render passes, 0 extra sampled textures (#772), 0 DynamicDrawUsage, 0 binary assets.
@@ -9,9 +14,13 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, atan, attribute, cameraPosition, cos, dot, exp, float, max, mix, normalWorld, normalize,
-  positionWorld, pow, sin, smoothstep, uniform, uv, vec3,
+  Fn, If, abs, attribute, cameraPosition, cos, dot, float, max, mix, modelWorldMatrixInverse, normalWorld, normalize,
+  positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { fastFractal3 } from '../../vehicles/effects/fastFractal'
+import { fastNoise3 } from '../../core/shaderF16'
+import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { whiteHot } from '../plasma/heat'
 import { PORTAL_RADIUS } from './portalMath'
 
 type N = any
@@ -23,14 +32,15 @@ export const PORTAL_COLOR_B = new THREE.Color('#1cd6ff')
 /**
  * Build one merged static BufferGeometry containing:
  *  - the circular vortex disc (r = 0..PORTAL_RADIUS, attribute `aRing = 0`, uv in [-1..1]x[-1..1])
- *  - the 3D beveled toroidal Fresnel rim around the circumference (attribute `aRing = 1`)
+ *  - the tube of gas around the circumference (attribute `aRing = 1`)
  * so each active portal renders in a single draw call (2 draw calls per active pair).
  */
 export function buildPortalGeometry(radius = PORTAL_RADIUS): THREE.BufferGeometry {
   const segs = 48
   const tubeSegs = 12
-  const tubeR = 0.28
-  const rimR = radius + tubeR * 0.45
+  // Wide enough for the gas to thin to nothing inside it: its bright thread is a third of this.
+  const tubeR = 0.62
+  const rimR = radius
 
   // Disc vertices: 1 centre + segs perimeter vertices.
   const discVerts = 1 + segs
@@ -85,7 +95,7 @@ export function buildPortalGeometry(radius = PORTAL_RADIUS): THREE.BufferGeometr
       const rr = rimR + tubeR * cv
       positions[vi * 3] = rr * cu
       positions[vi * 3 + 1] = rr * su
-      positions[vi * 3 + 2] = tubeR * sv * 1.15
+      positions[vi * 3 + 2] = tubeR * sv
       normals[vi * 3] = cu * cv
       normals[vi * 3 + 1] = su * cv
       normals[vi * 3 + 2] = sv
@@ -122,6 +132,8 @@ export interface PortalMaterialRig {
   readonly uColor: { value: THREE.Color }
   readonly uDestTint: { value: THREE.Color }
   readonly uLinked: { value: number }
+  /** 0 shut to 1 open: how far the tear has spread. */
+  readonly uOpen: { value: number }
 }
 
 /**
@@ -133,48 +145,79 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   const uDestTint = uniform(new THREE.Color(0.28, 0.56, 0.88))
   const uLinked = uniform(0.0)
 
+  const uOpen = uniform(1.0)
+
   const aRing: N = attribute('aRing', 'float')
   const pUv: N = uv()
-  const viewDir: N = normalize(cameraPosition.sub(positionWorld))
-  const nDotV: N = abs(dot(normalize(normalWorld), viewDir)).clamp(0, 1)
-  const fresnel: N = pow(float(1).sub(nDotV), float(2.1))
+  // The eye in the portal's own frame, radii: what gives the throat its depth.
+  const eye: N = varying(modelWorldMatrixInverse.mul(vec4(cameraPosition, 1)).xyz)
+  const local: N = varying(positionLocal)
 
-  // Polar vortex coordinates for the disc interior (uv in [-1..1]^2).
-  const rSq: N = pUv.x.mul(pUv.x).add(pUv.y.mul(pUv.y))
-  const r: N = rSq.max(1e-5).sqrt()
-  const theta: N = atan(pUv.y, pUv.x)
+  /** The throat's gas at `depth` radii behind the opening: x its light, y how far down it is. */
+  const throat = (depth: number, spin: number, octaves: number): N => {
+    const sight = local.sub(eye)
+    const slant = sight.xy.div(max(abs(sight.z), 0.6)).clamp(-2, 2)
+    const p = pUv.add(slant.mul(depth)).toVar()
+    const r = max(p.length(), 0.02).toVar()
+    // Wound tighter toward the middle and always turning. Rotated as a vector: an angle has a seam.
+    const turn = float(1.5).div(r.add(0.28)).sub(uTime.mul(spin)).toVar()
+    const c = cos(turn), q = sin(turn)
+    const w = vec2(p.x.mul(c).sub(p.y.mul(q)), p.x.mul(q).add(p.y.mul(c))).div(r).toVar()
+    // Falling inward: the logarithm of the radius keeps the strands' width in step with it.
+    const down = r.log().mul(1.6).add(uTime.mul(0.75))
+    const n = fastFractal3(vec3(w.mul(1.35), down.add(depth * 9)), octaves, 2.2, 0.55).toVar()
+    const strands = float(1).sub(n.abs().mul(2.2)).clamp(0, 1)
+    return strands.mul(strands).mul(smoothstep(0.05, 0.75, r))
+  }
 
-  // Multi-arm logarithmic energy swirl driven by pause-safe uTime.
-  const twist1: N = theta.mul(3.0).add(r.mul(7.5)).sub(uTime.mul(2.8))
-  const twist2: N = theta.mul(-5.0).add(r.mul(11.0)).add(uTime.mul(2.1))
-  const swirl1: N = sin(twist1).mul(0.5).add(0.5)
-  const swirl2: N = cos(twist2).mul(0.5).add(0.5)
-  const vortex: N = swirl1.mul(0.62).add(swirl2.mul(0.38))
-
-  // Radial profiles: luminous core + destination-tinted mid-aperture + bright glowing rim corona.
-  const edgeMask: N = float(1).sub(smoothstep(0.92, 1.0, r))
-  const corona: N = smoothstep(0.58, 0.96, r)
-  const coreGlow: N = exp(rSq.mul(-4.2))
-  const activeMix: N = mix(float(0.35), float(1.0), uLinked)
-
-  const deepCore: N = mix(uColor.mul(0.28), uDestTint.mul(1.15), uLinked)
-  const midSwirl: N = mix(deepCore, uColor.mul(1.65), vortex.mul(0.52).add(corona.mul(0.65)))
-  const discColor: N = midSwirl
-    .add(vec3(1.0, 0.98, 0.95).mul(coreGlow.mul(0.45).mul(activeMix)))
-    .add(uColor.mul(corona.mul(1.35)))
-    .mul(activeMix.mul(0.55).add(0.45))
-
-  const discAlpha: N = edgeMask.mul(mix(float(0.42), float(0.86), uLinked).add(corona.mul(0.18))).clamp(0, 0.96)
-
-  // Toroidal Fresnel rim with traveling plasma filaments along u = pUv.x.
-  const rimWave: N = sin(pUv.x.mul(Math.PI * 12).sub(uTime.mul(4.5)).add(pUv.y.mul(Math.PI * 4))).mul(0.5).add(0.5)
-  const rimColor: N = uColor.mul(float(1.5).add(fresnel.mul(2.2)).add(rimWave.mul(0.85)))
-    .add(vec3(1.0, 0.98, 0.94).mul(fresnel.mul(0.9).mul(rimWave.mul(0.5).add(0.5))))
-  const rimAlpha: N = float(0.82).add(fresnel.mul(0.18))
-
-  const isRim: N = smoothstep(0.4, 0.6, aRing)
-  const finalRgb: N = mix(discColor, rimColor, isRim)
-  const finalAlpha: N = mix(discAlpha, rimAlpha, isRim)
+  const look: N = Fn(() => {
+    const out = vec4(0).toVar()
+    // How the tear spreads: wide at once along a ragged line, then rounding out.
+    const spread = uOpen.mul(uOpen).mul(float(3).sub(uOpen.mul(2))).toVar()
+    If(aRing.lessThan(0.5), () => {
+      const r = max(pUv.length(), 1e-4).toVar()
+      const ragged = fastNoise3(vec3(pUv.div(r).mul(2.1), uTime.mul(1.3))).toVar()
+      const lip = spread.mul(1.12).add(ragged.mul(float(1).sub(spread).mul(0.35).add(0.02))).toVar()
+      const inside = float(1).sub(smoothstep(lip.sub(0.1), lip, r)).toVar()
+      If(inside.greaterThan(0.002), () => {
+        const near = throat(0.16, 1.5, 2).toVar(), far = throat(0.55, 0.85, 1).toVar()
+        // Dark toward the bottom of an unlinked portal; a linked one shows the light of the other side.
+        const mouth = smoothstep(0.25, 1, r).toVar()
+        const deep = float(1).sub(smoothstep(0, 0.72, r)).toVar()
+        const gas = uColor.mul(near.mul(1.25).mul(mouth.mul(0.8).add(0.2)).add(far.mul(0.5)))
+        const beyond = mix(uColor.mul(0.05), uDestTint.mul(1.35), uLinked).mul(deep.mul(deep).mul(0.9).add(0.12))
+        // The lip burns while it is opening, and glows softly after.
+        const burn = smoothstep(lip.sub(0.42), lip, r)
+        const lipLight = uColor.mul(burn.mul(burn).mul(float(1.1).add(float(1).sub(spread).mul(5))))
+        const light = gas.add(beyond).add(lipLight).mul(mix(float(0.7), float(1), uLinked))
+        // Mostly solid: against a bright sky a thin throat is only a tint on it.
+        const cover = mix(float(0.84), float(0.94), uLinked).add(near.mul(0.05)).mul(inside)
+        out.assign(vec4(light, cover.clamp(0, 0.97)))
+      })
+    }).Else(() => {
+      const away: N = normalize(cameraPosition.sub(positionWorld))
+      const facing = abs(dot(normalize(normalWorld), away)).clamp(0, 1).toVar()
+      const ringward = local.xy.div(max(local.xy.length(), 1e-3)).toVar()
+      // Gas running round the rim, licking off it: noise carried along the circle.
+      const run = uTime.mul(0.85)
+      const c = cos(run), q = sin(run)
+      const w = vec2(ringward.x.mul(c).sub(ringward.y.mul(q)), ringward.x.mul(q).add(ringward.y.mul(c)))
+      // Far finer across the tube than along it, so it reads as strands streaming round and not as lumps.
+      const n = fastFractal3(vec3(w.mul(1.9), local.z.mul(2).add(local.xy.length().mul(2.6)).sub(uTime.mul(1.1))), 2, 2.3, 0.55).toVar()
+      const strands = float(1).sub(n.abs().mul(2.1)).clamp(0, 1).toVar()
+      const vein = strands.mul(strands).toVar()
+      // The noise moves the outline in and out, so what is torn is the edge and never the heart.
+      const body = facing.add(n.mul(0.9)).sub(0.2).clamp(0, 1).mul(facing).toVar()
+      const wisps = smoothstep(0.02, 0.7, body.mul(strands.mul(0.6).add(0.55))).mul(smoothstep(0, 0.4, facing)).toVar()
+      // Only the strands at its heart are white hot: heat everywhere is a lit ring of clay.
+      const heart = smoothstep(0.55, 1, body).mul(vein.mul(0.8).add(0.2)).toVar()
+      const light = uColor.mul(wisps.add(body.mul(vein).mul(1.8))).add(whiteHot(uColor, 0.5).mul(heart.mul(6)))
+      out.assign(vec4(light, wisps.mul(strands.mul(0.35).add(0.55)).add(heart.mul(0.5)).clamp(0, 0.97).mul(smoothstep(0.35, 0.95, spread))))
+    })
+    return vec4(out.xyz.mul(hotExposureNode()), out.w)
+  })().toVar()
+  const finalRgb: N = look.xyz
+  const finalAlpha: N = look.w
 
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true,
@@ -187,5 +230,5 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   material.opacityNode = finalAlpha
   material.name = slot === 0 ? 'portal-vortex-a' : 'portal-vortex-b'
 
-  return { material, uTime, uColor, uDestTint, uLinked }
+  return { material, uTime, uColor, uDestTint, uLinked, uOpen }
 }
