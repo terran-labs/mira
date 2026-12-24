@@ -42,7 +42,10 @@ function pelt(back: Hold, legs: readonly LegSpec[], limbs: DeerSkeleton['limbs']
       const side = smooth(Math.abs(p.z), 0, .126)
       const flank = side * breadth * (1 - smooth(p.y, .63, fore ? 1.058 : 1.034))
       const leg = (1 - smooth(p.y, .52, .786)) * smooth(Math.abs(p.z), 0, .085)
-      const share = leg + (1-leg)*flank
+      // Keep the strip between the two sockets with the ribs. Across x=0
+      // the nearest leg changes ends, and the two knees can pull opposite ways.
+      const barrel = smooth(p.y, .45, .56) * (1 - smooth(Math.abs(p.x), .043, .177))
+      const share = (leg + (1-leg)*flank) * (1-barrel)
       if (share < 1) back.weigh(p,amount*(1-share),shares)
       if (share > 0) holds[i].weigh(p,amount*share,shares)
     },
@@ -379,14 +382,15 @@ function forkedAntler(head: Sculpt, side: number, variation: number) {
   function branch(rows: number[][]) {
     head.tube(rows.map(([x,y,z,r]) => [x,y*variation,side*z,r]), bone, 7, 2)
   }
-  branch([[-.052,.075,.055,.023],[-.06,.127,.075,.025],[-.103,.194,.126,.018],
-    [-.138,.24,.196,.016],[-.15,.318,.244,.014],[-.114,.419,.254,.009],[-.08,.50,.24,.0005]])
-  branch([[-.115,.219,.162,.016],[-.048,.234,.215,.015],[.039,.276,.245,.012],
+  // Rise above the ear before sweeping back into the fork.
+  branch([[-.035,.078,.052,.023],[-.039,.139,.067,.025],[-.079,.218,.12,.018],
+    [-.128,.264,.19,.016],[-.15,.318,.244,.014],[-.114,.419,.254,.009],[-.08,.50,.24,.0005]])
+  branch([[-.105,.244,.159,.016],[-.043,.257,.215,.015],[.039,.285,.245,.012],
     [.122,.346,.237,.008],[.176,.428,.196,.0005]])
-  branch([[-.145,.292,.232,.012],[-.193,.335,.22,.011],[-.214,.39,.203,.006],[-.209,.454,.189,.0004]])
-  branch([[.032,.274,.244,.011],[.038,.349,.253,.009],[.063,.434,.246,.005],[.091,.479,.212,.0004]])
-  branch([[-.074,.154,.096,.011],[-.024,.181,.097,.008],[.02,.227,.08,.0006]])
-  head.oval([-.063,.129,side*.078],[.031,.017,.028],0x795b3f,.13,7,true)
+  branch([[-.144,.302,.229,.012],[-.193,.335,.22,.011],[-.214,.39,.203,.006],[-.209,.454,.189,.0004]])
+  branch([[.036,.285,.244,.011],[.038,.349,.253,.009],[.063,.434,.246,.005],[.091,.479,.212,.0004]])
+  branch([[-.053,.171,.089,.011],[-.006,.194,.097,.008],[.032,.242,.08,.0006]])
+  head.oval([-.04,.139,side*.067],[.031,.017,.028],0x795b3f,.13,7,true)
 }
 
 // A strip on the same sphere as the eye. Its far edge is buried in the
@@ -486,7 +490,7 @@ function face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, 
 }
 
 export function buildDeer(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], height: number, land: Ground) {
-  const bones = deerSkeleton(root,legs,height)
+  const bones = deerSkeleton(root,legs,height,kind === 'buck')
   const coat = kind === 'buck' ? mix(color(0x88644a), ash, .14+.4*ctx.random())
     : kind === 'fawn' ? mix(color(0xc3793e),chocolate,.07+.23*ctx.random())
       : mix(color(0xad7850),ash,.08+.32*ctx.random())

@@ -7,7 +7,7 @@ import { standLeg } from '../rig'
 import type { DeerLook } from './deer'
 import { type Ground, joint, sides, smooth } from './sculpt'
 
-export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height: number) {
+export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height: number, buck = false) {
   const trunk = joint(root, 'Deer trunk', 0, height)
   const pelvis = joint(trunk, 'Pelvis', -.37, .86 - height)
   const loin = joint(pelvis, 'Loin', .27, .04)
@@ -32,7 +32,7 @@ export function deerSkeleton(root: THREE.Group, legs: readonly LegSpec[], height
       lower: joint(socket, side + ' lower lid'),
     }
   })
-  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, .05, s * .063))
+  const ears = sides.map(s => joint(head, s < 0 ? 'Left ear' : 'Right ear', -.078, buck ? .028 : .05, s * .063))
   const tail = joint(pelvis, 'Tail', -.14, .08)
   const limbs = legs.map(spec => {
     const name = (spec.hipZ < 0 ? 'Left ' : 'Right ') + (spec.fore ? 'fore ' : 'hind ')
@@ -171,8 +171,12 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
       const listen = Math.max(0, Math.sin(.86 * t + 2.9 * i + offset)) ** 8
       const flick = Math.max(0, Math.cos(1.82 * t + 2.7 * i + .45 * Math.sin(t))) ** 34
       const s = sides[i]
-      ear.rotation.set(near ? s * (.29 * flick - .19 * alert + .21 * rest) : 0,
-        near ? s * (.2 * alert - .42 * listen - (.21 * dip + .43 * listening) * i + .35 * play * (1 - i)) + .25 * lookAt(.25) : 0, 0)
+      // The forward ear swivels under the beam. Leave its full backward
+      // turn available to listen behind the animal.
+      const swivel = .2 * alert - .42 * listen - (.21 * dip + .43 * listening) * i +
+        .35 * play * (1 - i) + s * .25 * lookAt(.25)
+      ear.rotation.set(near ? s * (.29 * flick - (buck ? .07 : .19) * alert + .21 * rest) : 0,
+        near ? s * (buck ? Math.min(.24, swivel) : swivel) : 0, 0)
       limitTurn(ear.quaternion, .82)
     }
     const lag = t - .055

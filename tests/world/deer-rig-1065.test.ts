@@ -104,6 +104,23 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
         return root.getObjectByName('Poll')!.localToWorld(new THREE.Vector3(kind === 'fawn' ? .245 : .28,-.13,0))
       }
       const grazing = sample(1,0)
+      // In a low bite, knees pulling the waist in opposite directions
+      // drew a hanging point between the legs. Check the skin, including its hairs.
+      if (kind === 'buck') {
+        const mesh = meshes.find(m => m.name.includes('near coat'))!
+        const placed = skinPlacer(mesh, root.matrixWorld.clone().invert())
+        const pos = mesh.geometry.attributes.position
+        const tri = mesh.geometry.index!.array
+        const left = new THREE.Vector3(), right = new THREE.Vector3()
+        let stretch = 0
+        for (let i = 0; i < tri.length; i++) {
+          const a = tri[i], b = tri[i%3 === 2 ? i-2 : i+1]
+          if (Math.abs(pos.getX(a)) > .09 || pos.getY(a) < .54 || pos.getY(a) > .77) continue
+          const rest = left.fromBufferAttribute(pos,a).distanceTo(right.fromBufferAttribute(pos,b))
+          stretch = Math.max(stretch, placed(a,left).distanceTo(placed(b,right)) - rest)
+        }
+        expect(stretch, 'a split across the belly').toBeLessThan(.04)
+      }
       expect(grazing.y).toBeGreaterThanOrEqual(ground(grazing.x,grazing.z))
       bank = true
       const sipping = sample(1,0)
