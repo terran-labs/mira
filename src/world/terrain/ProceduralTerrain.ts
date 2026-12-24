@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import { MEET_LATER, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2084,7 +2084,7 @@ export class ProceduralTerrain implements Terrain {
    * ground, if any is in reach. Undefined when none lives here; a refusal, with the reason, when
    * one does and nowhere round it is fit to start on.
    */
-  meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
+  meetStart(animal: string, floats = false, aspect?: number): MeetStart | MeetRefusal | undefined {
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
@@ -2095,13 +2095,22 @@ export class ProceduralTerrain implements Terrain {
       if (!floats) return { animal: at, refused: 'its vent is on the sea bed, and only a vehicle that floats starts above it' }
       return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: at }
     }
-    const now = dayNow()
-    let asked = this.fauna?.whereabouts(animal, now)
-    if (!asked) return undefined
-    // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
-    const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER)
-    if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
-    const found = meetFind(asked, this.meetGround(), floats)
+    const now = dayNow(), ground = this.meetGround()
+    // The first of its kind, and where its first picture would lack something (a bank or a trunk
+    // before it, no bench beside it), the next: up to six, and the best of them.
+    let found: MeetFound | undefined, rank = Infinity, first: { x: number; z: number } | undefined
+    for (let nth = 0; nth < 6 && rank > 0; nth++) {
+      let asked = this.fauna?.whereabouts(animal, now, nth)
+      // A family with one to offer answers the same for every `nth`.
+      if (!asked || (first && asked.x === first.x && asked.z === first.z)) break
+      first ??= { x: asked.x, z: asked.z }
+      // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
+      const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
+      if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
+      const one = meetFind(asked, ground, floats, aspect)
+      const score = meetRank(one?.spot)
+      if (one && (!found || score < rank)) { found = one; rank = score }
+    }
     if (!found) return undefined
     const { spot, animal: at } = found
     const why = meetRefused(found.refused)
@@ -2110,10 +2119,15 @@ export class ProceduralTerrain implements Terrain {
     const far = spot.by === 'near' ? undefined
       : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
-    const searched = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
+    const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
+    const searched = far && sight ? `${far}; ${sight}` : far ?? sight
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
-    const note = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
-    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
+    const said = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
+    // What the first picture should show, for whoever judges it: how far across, and how tall.
+    const picture = meetFramed(at) && spot.seen && spot.share !== undefined
+      ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height` : undefined
+    const note = said && picture ? `${picture}; ${said}` : picture ?? said
+    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, animal: at, note }
   }
 
   /**

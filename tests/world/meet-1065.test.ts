@@ -16,9 +16,9 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_ASIDE, MEET_BIG, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAside, meetAtVent, meetBand,
-  meetCameraRoom, meetFind, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
-  type MeetAnimal, type MeetGround, type Whereabouts,
+  MEET, MEET_ANIMALS, MEET_ASPECT, MEET_AT, MEET_BIG, MEET_CAMERA_BACK, MEET_CLOSEST, MEET_LENS, MEET_SHARE, MEET_DRAUGHT, MEET_FURTHEST, MEET_HERD, MEET_LEVEL, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SMALL, MEET_STAND, MEET_SWIMMER, meetAfloat, meetAnimal, meetAtVent, meetBand,
+  meetCameraRoom, meetFind, meetOpen, meetPicture, meetRank, meetSide, headingOf, meetLink, meetRefused, meetSees, meetSeesHerd, meetStartAt, meetSurface, meetWithin, planWhereabouts, startAsked, startLink, startNear, swimWhereabouts,
+  type MeetAnimal, type MeetGround, type MeetSpot, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
 import type { PodPlan, SwimSea } from '../../src/world/creatures/swim/plan'
@@ -37,6 +37,9 @@ import type { MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { planCreatures } from '../../src/world/creatures/plan'
+import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
+import { camDistance, camFov, camOffset } from '../../src/core/ChaseCamera'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -90,20 +93,27 @@ const plain: MeetGround = {
   upAt: () => 1,
   clear: (x, z, r) => Math.hypot(x, z - 30) > 6 + r,
 }
-const facesIt = (animal: Whereabouts, spot: { x: number; z: number; heading: number }) => {
-  const d = Math.hypot(animal.x - spot.x, animal.z - spot.z)
-  // Heading 0 faces -Z: the vehicle's forward is (-sin, -cos).
-  return (-Math.sin(spot.heading) * (animal.x - spot.x) - Math.cos(spot.heading) * (animal.z - spot.z)) / d
-}
-/** The animal shows left of the middle of the picture, `meetAside` off the vehicle's nose, so the hull does not hide it. */
-const showsIt = (animal: Whereabouts, spot: { x: number; z: number; heading: number }) => {
-  expect(facesIt(animal, spot)).toBeCloseTo(Math.cos(meetAside(Math.hypot(animal.x - spot.x, animal.z - spot.z))), 3)
-  // The vehicle's right is (cos, -sin) of its heading: the animal is on the other side.
+/**
+ * The animal shows `MEET_AT` of the way across the picture of the camera behind the vehicle, on a
+ * desktop screen, so neither the hull nor the panel hides it; and the nose is turned off the
+ * camera's line toward it, never past it. Worked out here from the start alone, not by the code under test.
+ */
+const showsIt = (animal: { x: number; z: number }, spot: { x: number; z: number; heading: number; look: number }) => {
+  // A heading's forward is (-sin, -cos) and its right (cos, -sin); the camera is behind the vehicle on its own line.
+  const fx = -Math.sin(spot.look), fz = -Math.cos(spot.look)
+  const dx = animal.x - (spot.x - fx * MEET_CAMERA_BACK), dz = animal.z - (spot.z - fz * MEET_CAMERA_BACK)
+  const ahead = dx * fx + dz * fz, across = dx * Math.cos(spot.look) - dz * Math.sin(spot.look)
+  expect(ahead).toBeGreaterThan(0)
+  expect(.5 + across / (2 * ahead * MEET_LENS * MEET_ASPECT)).toBeCloseTo(MEET_AT, 3)
+  const turned = spot.heading - spot.look
+  expect(turned).toBeGreaterThan(0)
+  expect(turned).toBeLessThanOrEqual(Math.PI / 4 + 1e-9)
+  // The animal is left of the nose as well.
   expect(Math.cos(spot.heading) * (animal.x - spot.x) - Math.sin(spot.heading) * (animal.z - spot.z)).toBeLessThan(0)
 }
 
 describe('the start', () => {
-  it('is 6 to 9 m off on dry, open ground, facing the animal, whichever way the animal faces', () => {
+  it('is 6 to 9 m off on dry, open ground, with the animal left of the nose, whichever way the animal faces', () => {
     for (let turn = 0; turn < 12; turn++) {
       const a = turn * Math.PI / 6, animal = { x: 0, y: 0, z: 0, hx: Math.cos(a), hz: Math.sin(a) }
       const spot = meetStartAt(animal, plain)!
@@ -167,7 +177,6 @@ describe('the widening', () => {
     const terraces: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, heightAt: (x) => Math.floor(x / 2) * 2 }
     const found = meetFind(goat, terraces)!
     expect(found.spot!.by).toBe('flattest')
-    expect(found.spot!.seen).toBe(true)
     expect(meetRefused(found.refused)).toContain('a ledge')
     showsIt(goat, found.spot!)
   })
@@ -231,7 +240,7 @@ describe('the room an animal is given', () => {
     const along = Math.min(12, Math.max(0, spot.x))
     expect(Math.hypot(spot.x - along, spot.z)).toBeGreaterThanOrEqual(6 - .01)
     // And she is in the picture from the first frame, where she is now, as well as where she will be.
-    expect(meetSees(open, spot.x, spot.y, spot.z, spot.heading, { x: 0, y: 0, z: 0 }, true)).toBe(true)
+    expect(meetSees(open, spot.x, spot.y, spot.z, spot.look, { x: 0, y: 0, z: 0 }, true)).toBe(true)
     showsIt(found.animal, spot)
   })
 
@@ -259,17 +268,70 @@ describe('the room an animal is given', () => {
   })
 })
 
+describe('the first picture', () => {
+  const open: MeetGround = { ...plain, heightAt: () => 0, liquidHeightAt: () => -Infinity, clear: undefined }
+  it('is planned for the chase camera as its parameters have it', () => {
+    // A camera retuned on the registry moves the picture with it, or this says so.
+    expect(MEET_CAMERA_BACK).toBe(camDistance.def.default + camOffset.def.default)
+    expect(MEET_LENS).toBeCloseTo(Math.tan(camFov.def.default * Math.PI / 360), 9)
+  })
+
+  it('puts an animal that says how tall it is a quarter to a third across and a tenth of the height, on a desktop and a phone', () => {
+    // A doe, a goat, and a bear whose family keeps vehicles eight metres off.
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07 }, goat = { ...doe, tall: .95 }, bear = { ...doe, tall: 1.5, keep: MEET_BIG }
+    for (const aspect of [1.6, 16 / 9, 2.16]) for (const animal of [doe, goat, bear]) {
+      const spot = meetFind(animal, open, false, aspect)!.spot!, picture = meetPicture(open, spot, animal, aspect)
+      const say = `tall ${animal.tall} on a screen ${aspect.toFixed(2)} wide: ${(picture.at * 100).toFixed(0)}% across, ${(picture.share * 100).toFixed(0)}% tall, ${spot.distance.toFixed(1)} m off`
+      expect(spot.by, say).toBe('near')
+      expect(picture.at, say).toBeCloseTo(MEET_AT, 3)
+      expect(spot.at, say).toBeCloseTo(picture.at, 6)
+      expect(spot.share!, say).toBeCloseTo(picture.share, 6)
+      // Never nearer than its family lets a vehicle come, and never inside the nearest of all.
+      expect(spot.distance, say).toBeGreaterThanOrEqual((animal as { keep?: number }).keep ?? MEET_CLOSEST)
+      if (animal !== bear) expect(picture.share, say).toBeGreaterThanOrEqual(MEET_SHARE - 1e-6)
+      // Abreast of the vehicle and nearer the camera than it, which is what a tenth of the height takes.
+      if (animal !== bear) expect(picture.ahead, say).toBeLessThan(MEET_CAMERA_BACK)
+      // The bear stands off, and is as large as that leaves it: more than a twentieth.
+      else expect(picture.share, say).toBeGreaterThan(.05)
+    }
+    // A phone held upright has a fifth of the desktop's width to either side: the animal stays whole, left of the hull.
+    const upright = meetPicture(open, meetFind(doe, open, false, .46)!.spot!, doe, .46)
+    expect(upright.at).toBeGreaterThan(.15)
+    expect(upright.at).toBeLessThan(.4)
+    expect(meetSide(.46)).toBeLessThan(meetSide(1.6))
+  })
+
+  it('takes a place with no trunk between the camera and the animal before one with a trunk there', () => {
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, tall: 1.07 }
+    const bare = meetFind(doe, open)!.spot!
+    expect(bare.open).toBe(true)
+    // A trunk half way along the line that camera looks down to her.
+    const eye = { x: bare.x + Math.sin(bare.look) * MEET_CAMERA_BACK, z: bare.z + Math.cos(bare.look) * MEET_CAMERA_BACK }
+    const wood: MeetGround = { ...open, clear: (x, z, r) => Math.hypot(x - eye.x / 2, z - eye.z / 2) > .3 + r }
+    expect(meetOpen(wood, bare.x, bare.y, bare.z, bare.look, doe)).toBe(false)
+    const spot = meetFind(doe, wood)!.spot!
+    expect(spot.by).toBe('near')
+    expect(spot.open).toBe(true)
+    expect(meetOpen(wood, spot.x, spot.y, spot.z, spot.look, doe)).toBe(true)
+    // Ringed by trunks she is met all the same, and the start says a trunk may stand before her.
+    const ring: MeetGround = { ...open, clear: (x, z, r) => Math.abs(Math.hypot(x, z) - 2.5) > .3 + r }
+    const among = meetFind(doe, ring)!.spot!
+    expect(among.open).toBe(false)
+    expect(meetRank(among)).toBeGreaterThan(meetRank(spot))
+  })
+})
+
 describe('the view', () => {
   it('refuses a start the animal cannot be seen from, and finds one it can', () => {
     // A bank three metres high across the way the deer faces, where the start would otherwise be.
     const bank: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, heightAt: (x) => x > 4 && x < 7 ? 3 : 0 }
     const deer = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
     // Behind the bank, on level ground 11 m off and turned to the deer, the camera sees only the bank.
-    expect(meetSees(bank, 11, 0, 0, Math.PI / 2 - MEET_ASIDE, deer)).toBe(false)
+    expect(meetSees(bank, 11, 0, 0, Math.PI / 2, deer)).toBe(false)
     const found = meetFind(deer, bank)!
     expect(found.spot!.seen).toBe(true)
     expect(found.spot!.x).toBeLessThan(4)
-    expect(meetSees(bank, found.spot!.x, found.spot!.y, found.spot!.z, found.spot!.heading, deer)).toBe(true)
+    expect(meetSees(bank, found.spot!.x, found.spot!.y, found.spot!.z, found.spot!.look, deer)).toBe(true)
     expect(meetRefused(found.refused)).toBe('')
     showsIt(deer, found.spot!)
   })
@@ -282,7 +344,7 @@ describe('the view', () => {
     expect(meetSees(berm, 8, 0, 0, Math.PI / 2, deer)).toBe(false)
     const found = meetFind(deer, berm)!
     expect(found.spot!.seen).toBe(true)
-    expect(meetSees(berm, found.spot!.x, found.spot!.y, found.spot!.z, found.spot!.heading, deer)).toBe(true)
+    expect(meetSees(berm, found.spot!.x, found.spot!.y, found.spot!.z, found.spot!.look, deer)).toBe(true)
   })
 
   it('counts another of the herd as in the picture only ahead of the camera, left of the panel and over the ground', () => {
@@ -313,7 +375,7 @@ describe('the view', () => {
     const cliff: MeetGround = { ...open, heightAt: (x) => x > 12 ? 30 : 0 }
     const spot = meetFind({ x: 0, y: 0, z: 0, hx: 1, hz: 0 }, cliff)!.spot!
     expect(spot.by).toBe('near')
-    expect(meetCameraRoom(cliff, spot.x, spot.y, spot.z, spot.heading)).toBe(true)
+    expect(meetCameraRoom(cliff, spot.x, spot.y, spot.z, spot.look)).toBe(true)
   })
 
   it('starts all the same, and says so, when no place in reach has the animal in view', () => {
@@ -467,10 +529,8 @@ describe('a world that repeats', () => {
     const edge = { x: size / 2 - 5, y: 0, z: 0, hx: 1, hz: 0 }
     const spot = meetStartAt(edge, tile)!
     expect(spot.x).toBeLessThan(0)
-    // The nearest copy of the animal is ahead of the vehicle's nose and left of it (heading 0 faces -Z).
-    const dx = wrapDistance(spot.x, 0, edge.x, 0, size)
-    expect(-Math.sin(spot.heading) * -dx).toBeGreaterThan(5)
-    expect(Math.cos(spot.heading)).toBeCloseTo(Math.sin(meetAside(dx)), 3)
+    // The nearest copy of the animal is where the picture wants it, left of the nose.
+    showsIt({ x: spot.x + wrapDelta(spot.x, edge.x, size), z: edge.z }, spot)
   })
 
   it('answers nothing for a place that is not finite, and never a start outside the world', () => {
@@ -491,6 +551,8 @@ describe('in the worlds the table names', () => {
   type Home = { at: (t: number) => Whereabouts | undefined; ground: MeetGround }
   const found = new Map<string, Home>()
   const goats: { seed: number; home: Home }[] = []
+  /** Mule deer planned on the same Alpine worlds: the species the valley has, on real mountain ground, for the picture's arithmetic. */
+  const deer: { seed: number; homes: Home[] }[] = []
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(() => {
     const world = (planet: string, seed: number) => {
@@ -507,6 +569,12 @@ describe('in the worlds the table names', () => {
     for (const seed of GOAT_SEEDS) {
       if (goats.length >= WANTED_GOAT_WORLDS) break
       const alpine = world('alpine', seed)
+      const pad = SIERRA_PAD_KEEP_OUT
+      const herds = planCreatures({
+        seed, ground: alpine.ground.heightAt, water: 0,
+        clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && alpine.clear(x, z, r),
+      }, [SIERRA_DEER_FAMILY])
+      if (herds.groups.length) deer.push({ seed, homes: herds.groups.map((_, group) => ({ at: (t: number) => planWhereabouts(herds, group, 0, t, alpine.ground.heightAt), ground: alpine.ground })) })
       const bands = planGoats(alpine.data, alpine.sampler, { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }, alpine.clear)
       if (!bands.plan.groups.length) continue
       goats.push({ seed, home: { at: t => planWhereabouts(bands.plan, 0, 0, t, alpine.ground.heightAt), ground: alpine.ground } })
@@ -514,7 +582,9 @@ describe('in the worlds the table names', () => {
     const glacial = world(MEET.yeti.planet, MEET.yeti.seed)
     const residents = new Residents(planResidents(glacial.data, glacial.sampler), glacial.sampler, glacial.data.size)
     for (const [animal, one] of [['yeti', residents.yeti[0]], ['polar-bear', residents.bears[0]]] as const) {
-      found.set(animal, { at: t => one && planWhereabouts(one.plan, one.group, one.index, t, one.ground), ground: glacial.ground })
+      // As the family answers the link: a big animal, which keeps a vehicle eight metres off.
+      const at = (t: number) => { const here = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground); return here && { ...here, keep: MEET_BIG } }
+      found.set(animal, { at, ground: glacial.ground })
     }
     // The world of the Glacial glowing plants, for `?start=`.
     found.set('glow', { at: () => undefined, ground: world('ice', 698755).ground })
@@ -537,7 +607,29 @@ describe('in the worlds the table names', () => {
     snapSeaLevel()
   }, 300_000)
 
-  /** What holds of any start: inside the world, in reach, on the surface it names, clear, and facing the animal. */
+  /**
+   * What holds of the first picture at a start that has the animal in view: its middle a quarter
+   * to a third of the way across, its head under the list at the top and its feet over the
+   * controls; and for one found by the first search, a tenth of the picture's height or as near
+   * that as its family lets a vehicle come. Where the search says the line is open, no trunk is on it.
+   */
+  const framedWell = (animal: string, ground: MeetGround, at: Whereabouts, spot: MeetSpot) => {
+    const size = ground.size!, here = { ...at, x: spot.x + wrapDelta(spot.x, at.x, size), z: spot.z + wrapDelta(spot.z, at.z, size) }
+    const picture = meetPicture(ground, spot, here)
+    const say = `${animal}: ${(picture.at * 100).toFixed(0)}% across, ${(picture.share * 100).toFixed(0)}% tall, head ${(picture.head * 100).toFixed(0)}%, feet ${(picture.foot * 100).toFixed(0)}%`
+    expect(picture.at, say).toBeGreaterThanOrEqual(.25)
+    expect(picture.at, say).toBeLessThanOrEqual(1 / 3)
+    expect(picture.head, say).toBeLessThanOrEqual(.78 + 1e-6)
+    expect(picture.foot, say).toBeGreaterThanOrEqual(.08 - 1e-6)
+    if (at.tall && spot.by === 'near') {
+      // A tenth, less the little further it may be put for a place to stand; or what its family's distance leaves of it.
+      const [, to] = meetBand(at), least = at.tall / (2 * MEET_LENS * (MEET_CAMERA_BACK + to))
+      expect(picture.share, say).toBeGreaterThanOrEqual(Math.min(MEET_SHARE / 1.4, least) - 1e-6)
+    }
+    if (spot.open) expect(meetOpen(ground, spot.x, spot.y, spot.z, spot.look, here), `${animal}: a trunk on the line the search called open`).toBe(true)
+  }
+
+  /** What holds of any start: inside the world, in reach, on the surface it names, clear, and with the animal where the picture wants it. */
   const sound = (animal: string, where: Whereabouts, home: Home, floats: boolean) => {
     const got = meetFind(where, home.ground, floats)!
     const half = home.ground.size! / 2, at = got.animal, spot = got.spot
@@ -556,11 +648,12 @@ describe('in the worlds the table names', () => {
     expect(spot.y).toBe(liquid > bed ? liquid : bed)
     if (!(liquid > bed)) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'steepest' ? MEET_STAND : MEET_LEVEL)
     expect(home.ground.clear?.(spot.x, spot.z, 0) ?? true).toBe(true)
-    // Facing it: the nearest copy of the animal is straight ahead of the nose.
+    // The nearest copy of the animal is left of the nose, where the camera behind shows it clear of the hull.
     const ax = spot.x + wrapDelta(spot.x, at.x, home.ground.size!), az = spot.z + wrapDelta(spot.z, at.z, home.ground.size!)
     showsIt({ ...at, x: ax, z: az }, spot)
-    if (spot.seen && !at.afloat) expect(meetSees(home.ground, spot.x, spot.y, spot.z, spot.heading, at), `${animal}: hidden by the ground`).toBe(true)
-    if (spot.seen) expect(meetCameraRoom(home.ground, spot.x, spot.y, spot.z, spot.heading), `${animal}: no room behind the start for the camera`).toBe(true)
+    if (spot.seen && !at.afloat) expect(meetSees(home.ground, spot.x, spot.y, spot.z, spot.look, at), `${animal}: hidden by the ground`).toBe(true)
+    if (spot.seen) expect(meetCameraRoom(home.ground, spot.x, spot.y, spot.z, spot.look), `${animal}: no room behind the start for the camera`).toBe(true)
+    if (spot.seen && !at.afloat) framedWell(animal, home.ground, at, spot)
     return got
   }
 
@@ -580,6 +673,33 @@ describe('in the worlds the table names', () => {
       }
       console.info(`[meet test] goats on Alpine ${seed}: starts by search ${JSON.stringify(by)} of ${clocks.length} moments`)
     }
+  })
+
+  it('shows a deer, a polar bear and a Yeti where the first picture wants them, on their own ground', () => {
+    // The bug this would catch: round 15's first frames, a deer 19 m off behind a bank and bears half behind the buggy.
+    expect(deer.length, 'Alpine worlds with deer').toBeGreaterThanOrEqual(1)
+    console.info(`[meet test] deer planned on ${deer.length} Alpine worlds: ${deer.map(d => `${d.seed} (${d.homes.length} herds)`).join(', ')}`)
+    const tell = (name: string, homes: Home[]) => {
+      const by: Record<string, number> = {}
+      for (const t of clocks) {
+        // The first of its kind, then the next where the first lacks something: as the terrain asks (`meetRank`).
+        let best: ReturnType<typeof sound> | undefined
+        for (const home of homes) {
+          const where = home.at(t)
+          if (!where) continue
+          expect(where.tall, `${name}: its plan gives it a height`).toBeGreaterThan(0)
+          const got = sound(name, where, home, false)
+          if (!best || meetRank(got.spot) < meetRank(best.spot)) best = got
+          if (meetRank(best.spot) === 0) break
+        }
+        expect(best?.spot, `${name} at ${t}: no start`).toBeDefined()
+        const key = meetRank(best!.spot) === 0 ? 'plain' : `${best!.spot!.by}${best!.spot!.seen ? '' : ', unseen'}${best!.spot!.open ? '' : ', a trunk before it'}`
+        by[key] = (by[key] ?? 0) + 1
+      }
+      console.info(`[meet test] ${name}: first pictures ${JSON.stringify(by)} of ${clocks.length} moments`)
+    }
+    for (const { seed, homes } of deer) tell(`deer on Alpine ${seed}`, homes)
+    for (const animal of ['polar-bear', 'yeti']) tell(animal, [found.get(animal)!])
   })
 
   it('opens at mid morning by the sun at the place, and in the dark there when the link asks for 22', () => {

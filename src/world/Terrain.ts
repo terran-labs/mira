@@ -46,6 +46,8 @@ export interface SpawnPoint {
 /** A start beside an animal, and where that animal was when it was chosen. */
 export interface MeetStart extends SpawnPoint {
   animal: { x: number; y: number; z: number }
+  /** The line the chase camera is given at this start, a heading: the nose is turned off it toward the animal (creatures/meet.ts). */
+  look?: number
   /** Why the start is not as near as wanted on level ground, when it is not: for the console line. */
   note?: string
 }
@@ -172,8 +174,9 @@ export interface Terrain {
    * A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts).
    * For an animal of the water it is on the water, and only for a vehicle that `floats`.
    * Undefined when no such animal lives here; a refusal when one does and nowhere near it will do.
+   * `aspect` is the screen's width over its height, for where the animal shows in the first picture.
    */
-  meetStart?(animal: string, floats?: boolean): MeetStart | MeetRefusal | undefined
+  meetStart?(animal: string, floats?: boolean, aspect?: number): MeetStart | MeetRefusal | undefined
   /**
    * A start at a place a link asks for (`?start=X,Z,HEADING`, creatures/meet.ts): that place if a
    * vehicle can be seated there, else the nearest that will do. `degrees` is by the compass.

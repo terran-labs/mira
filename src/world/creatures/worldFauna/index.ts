@@ -1590,9 +1590,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // as any) and the doe that leads the valley's herd.
   // A goat stands where it is while a parked vehicle is near; only one that is moving has it step
   // aside. So it is met as near as a deer is.
-  const whereabouts = (animal: string, t: number): Whereabouts | undefined => {
-    if (animal === 'deer') return planWhereabouts(plan, 0, 0, t, land)
-    if (animal === 'goat') return planWhereabouts(bands?.plan, 0, 0, t, land)
+  const whereabouts = (animal: string, t: number, nth = 0): Whereabouts | undefined => {
+    // The leader of each herd and of each band in turn: where the first stands behind a bank or among trunks, the next may not.
+    if (animal === 'deer') return planWhereabouts(plan, nth, 0, t, land)
+    if (animal === 'goat') return planWhereabouts(bands?.plan, nth, 0, t, land)
+    if (nth > 0) return undefined
     // The first of each small group, on the same plan and near to: a cottontail, the chipmunk, the beaver on the bank.
     const group = SMALL_MEET[animal]
     if (group !== undefined) {

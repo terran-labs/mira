@@ -34,9 +34,10 @@ export interface CastMember {
   /**
    * Where one of this family's animals of that name is at room time `t`, from the plan the family
    * already follows (`meet.ts`). Undefined for a name the family does not hold, or when this
-   * world has none of them.
+   * world has none of them. `nth` asks for another of its kind (0 is the first): a family that
+   * has others answers for each and with undefined past the last; one that has not answers the same for all.
    */
-  whereabouts?(animal: string, t: number): Whereabouts | undefined
+  whereabouts?(animal: string, t: number, nth?: number): Whereabouts | undefined
 }
 
 export interface CastFamily {
@@ -60,8 +61,8 @@ export interface CastHandle extends CastMember {
   readonly glacial?: GlacialResidentsHandle
   /** The mountain goats' bands (#820), where a world has them. */
   goats(): GoatBands | undefined
-  /** Where one animal of that name is at room time `t`: the first mounted family that knows answers. */
-  whereabouts(animal: string, t: number): Whereabouts | undefined
+  /** Where one animal of that name is at room time `t`: the first mounted family that knows answers. `nth` asks for another of its kind. */
+  whereabouts(animal: string, t: number, nth?: number): Whereabouts | undefined
 }
 
 /** True when any family suits this world. */
@@ -95,9 +96,9 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   return {
     ids, alpine, glacial,
     goats: () => alpine?.goats(),
-    whereabouts(animal, t) {
+    whereabouts(animal, t, nth = 0) {
       for (let i = 0; i < members.length; i++) {
-        const at = members[i].whereabouts?.(animal, t)
+        const at = members[i].whereabouts?.(animal, t, nth)
         if (at) return at
       }
       return undefined

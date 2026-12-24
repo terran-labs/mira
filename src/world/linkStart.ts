@@ -57,7 +57,12 @@ export interface LinkWorld {
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
   setHour(planetHour: number): void
+  /** The screen's width over its height: an animal is put where this screen shows it left of the vehicle. */
+  aspect?: number
 }
+
+/** A start a link names, and the line the chase camera is given there when that is not the vehicle's heading. */
+export type LinkPoint = SpawnPoint & { look?: number }
 
 export interface LinkStart {
   /** The link names a start of its own. */
@@ -70,7 +75,7 @@ export interface LinkStart {
    */
   orSaved(saved: () => boolean): boolean
   /** The link's start, at the first arrival. Undefined then when the pad is to be used, and always afterwards. */
-  take(world: LinkWorld): SpawnPoint | undefined
+  take(world: LinkWorld): LinkPoint | undefined
 }
 
 /** Read the link once. `log` is the console. */
@@ -83,9 +88,9 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const asks = animal !== undefined || place !== undefined
   let taken = false
 
-  const meet = (name: string, world: LinkWorld): SpawnPoint | undefined => {
-    const { terrain, kind } = world, floats = kind === 'hovercraft' || kind === 'jet'
-    let start = terrain.meetStart?.(name, floats)
+  const meet = (name: string, world: LinkWorld): LinkPoint | undefined => {
+    const { terrain, kind, aspect } = world, floats = kind === 'hovercraft' || kind === 'jet'
+    let start = terrain.meetStart?.(name, floats, aspect)
     if (!start) {
       log(`[meet] no ${name} lives in this world; starting at the pad`)
       return undefined
@@ -96,7 +101,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     if (world.opens) {
       for (let round = 0; round < 2; round++) {
         world.setHour(planetHourFor(start.animal.x, terrain.wrapSize ?? terrain.size, hour))
-        start = terrain.meetStart?.(name, floats) ?? start
+        start = terrain.meetStart?.(name, floats, aspect) ?? start
       }
       light = `; it is ${clockOf(hour)} by the sun there`
     }
