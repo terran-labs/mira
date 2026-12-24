@@ -18,12 +18,21 @@
  * an unbroken quarter of the horizon. Read from the finished world, so a later pass that buries
  * or tilts it fails here too. A summit place is a named place to the classifier and would pass
  * the two rules above by existing, which is why it has its own.
+ *
+ * Those limits are held against places the planner built. On a cone too steep for any of them
+ * within 120 m of road below the landing (Volcanic and Obsidian: 36 to 57 degrees) the planner
+ * keeps the classic top and says so: the climb ends at the crater rim as it always has, and the
+ * spur is laid. That is a destination, not a box canyon (the lead's ruling, 24 December 2026,
+ * from the census's CLASSIC TOP reading of seed 349433: the horizon open over 67% and 46% of the
+ * circumference from the road's end). A classic top is held to one thing, that no end of the
+ * summit road is walled by the classifier's rule; its arrival grade, how level the flat is and
+ * its horizon are reported by tools/road-dead-end-census.ts and are not limits here.
  */
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
+import { BENCH_FACE, BENCH_FILL, SUMMIT_RADIUS_LEAST, SUMMIT_VIEW, summitHeld } from '../../src/world/terrain/roadArrivals'
 import { roadEnds } from '../../src/world/terrain/roadEnds'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -45,7 +54,17 @@ describe('road ends (#1009)', () => {
         expect(ends.filter(end => end.arrives && !end.joins && !end.destination).map(at)).toEqual([])
         if (!data.layout.massif) continue
         const where = `${planet.id} seed ${seed} summit`
-        expect(data.roadSummit?.refused ?? (data.roadSummit ? null : 'no summit place'), where).toBeNull()
+        const summit = data.roadSummit
+        expect(summit, `${where}: a built place or a classic top`).toBeTruthy()
+        if (summit!.where === 'classic') {
+          // The classic top: the climb and its spur as the classic roads lay them. Not walled.
+          expect(ends.filter(end => (end.kind === 'volcano' || end.kind === 'rim') && end.walled).map(at), `${where}: classic top`).toEqual([])
+          continue
+        }
+        // A place the planner built: laid within its own limits, level, with room and a view.
+        expect(summit!.refused ?? null, where).toBeNull()
+        expect(summit!.fill ?? 0, `${where}: fill under the place`).toBeLessThanOrEqual(BENCH_FILL)
+        expect(summit!.face ?? 0, `${where}: cut face behind the place`).toBeLessThanOrEqual(BENCH_FACE)
         const sampler = new HeightSampler(data)
         const held = summitHeld(data, (x, z) => sampler.heightAt(x, z))!
         expect(held.relief, `${where}: level`).toBeLessThanOrEqual(1)

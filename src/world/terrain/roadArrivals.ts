@@ -276,8 +276,8 @@ function gradeBench(data: TerrainData, t: RoadTurnout): void {
  */
 export const BENCH_BATTER = 1.19
 export const BENCH_BANK = 0.78
-const BENCH_FACE = 14
-const BENCH_FILL = 4
+export const BENCH_FACE = 14
+export const BENCH_FILL = 4
 /**
  * How far below the landing the summit place may stand, metres of road. Past that it is not a
  * summit place: a search to the foot of the climb (tried 24 December 2026) put Volcanic's

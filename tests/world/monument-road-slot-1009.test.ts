@@ -9,12 +9,16 @@
  *
  * Held with roads that arrive (terrain.roadArrivals 1), which routes that road over the ground
  * and takes a monument site only where such a road reaches it (src/world/terrain/monumentRoad.ts):
- *  - the world still has its monument, and a road to it;
+ *  - the world still has its monument;
  *  - on that road's centre line the monument pass neither cut nor filled past the outer roads'
  *    earthwork limit (the ground just before the pass against the ground just after);
  *  - the junction is the one #1060 asks for: no cell of another road's flat is moved, and no 4 m
  *    of the new road is steeper than a Buggy stands on, read on its centre line and, through the
  *    junction, 6 m either side.
+ *
+ * A world where no candidate site has a road within the limits keeps its monument without a
+ * road (never the classic slot). That is not a fault a player meets, so it is not held here:
+ * tools/monument-road-sites.ts counts it (noRoad; none in 24 builds on 24 December 2026).
  *
  * Each world is built only as far as the monument pass, which keeps twelve under ten seconds.
  * What later passes do to this ground is theirs to hold. tools/monument-road-sites.ts prints the
@@ -64,7 +68,8 @@ describe('no road runs along the floor of a slot to a dead end (#1009)', () => {
       expect(data.monument, `${where}: a monument`).toBeTruthy()
       const note = data.monumentRoad
       expect(note, `${where}: roads that arrive apply`).toBeTruthy()
-      expect(note!.road, `${where}: a road to the monument (${JSON.stringify(note!.why)})`).toBeGreaterThanOrEqual(0)
+      // No road within the limits: the monument stands without one, and there is nothing to cut.
+      if (note!.road < 0) return
       const road = data.roads[note!.road]
       const after = data.heights
 
