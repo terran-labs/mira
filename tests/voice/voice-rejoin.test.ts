@@ -24,6 +24,10 @@ class FakeSession {
   }
   dispose() { this.disposed = true }
   setMuted() {}
+  readonly level = 0
+  readonly inputId = undefined
+  inputs() { return Promise.resolve([]) }
+  setInput() { return Promise.resolve(false) }
   receive() { return Promise.resolve() }
   micSettings() { return undefined }
   selectedCandidateTypes() { return Promise.resolve([]) }

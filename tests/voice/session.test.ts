@@ -35,7 +35,8 @@ class Peer {
   config: RTCConfiguration
   log: string[] = []
   constructor(config: RTCConfiguration) { this.config = config; Peer.instances.push(this) }
-  addTransceiver = vi.fn((_track: unknown, _options: RTCRtpTransceiverInit) => ({ mid: '0' }))
+  sender = { replaceTrack: vi.fn(async (_track: unknown) => {}) }
+  addTransceiver = vi.fn((_track: unknown, _options: RTCRtpTransceiverInit) => ({ mid: '0', sender: this.sender }))
   close = vi.fn()
   getConfiguration = () => this.config
   setConfiguration = vi.fn((config: RTCConfiguration) => { this.config = config })
@@ -256,6 +257,57 @@ describe('VoiceSession through the SFU', () => {
     expect(voice.state.status).toBe('error')
     expect(Peer.instances[0].close).toHaveBeenCalledOnce()
     expect(sent.some(m => m.type === 'voice-leave')).toBe(true)
+  })
+
+  // Switching microphones (#855). Bugs caught: the old microphone left open, a second connection or
+  // a renegotiation for a swap, a mute lost in the swap, and a failed swap ending voice.
+  it('switches microphones on the same connection, releases the old one and keeps the mute', async () => {
+    const { voice, sent } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    voice.setMuted(true)
+    const second = new Track()
+    getUserMedia.mockResolvedValueOnce(new Stream([second]))
+    const offersBefore = Peer.instances[0].createOffer.mock.calls.length
+    expect(await voice.setInput('headset')).toBe(true)
+    expect(Peer.instances).toHaveLength(1)
+    expect(Peer.instances[0].sender.replaceTrack).toHaveBeenCalledWith(second)
+    expect(Peer.instances[0].createOffer.mock.calls.length).toBe(offersBefore)
+    expect(track.stop).toHaveBeenCalled()
+    expect(second.stop).not.toHaveBeenCalled()
+    expect(second.enabled).toBe(false)
+    expect(voice.state.status).toBe('live')
+    expect(sent.filter(m => m.type === 'voice-leave')).toEqual([])
+    // The old microphone ending now (it was stopped) must not end voice.
+    track.dispatchEvent(new Event('ended'))
+    expect(voice.state.status).toBe('live')
+    voice.disable()
+    expect(second.stop).toHaveBeenCalled()
+  })
+
+  it('keeps the microphone in use when the chosen one cannot be opened', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    getUserMedia.mockRejectedValueOnce(Object.assign(new Error('gone'), { name: 'NotFoundError' }))
+    expect(await voice.setInput('missing')).toBe(false)
+    expect(track.stop).not.toHaveBeenCalled()
+    expect(Peer.instances[0].sender.replaceTrack).not.toHaveBeenCalled()
+    expect(voice.state.status).toBe('live')
+  })
+
+  it('stops a microphone that opens after the player left voice during the switch', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    const late = deferred<Stream>()
+    const second = new Track()
+    getUserMedia.mockReturnValueOnce(late.promise)
+    const switching = voice.setInput('headset')
+    voice.disable()
+    late.resolve(new Stream([second]))
+    expect(await switching).toBe(false)
+    expect(second.stop).toHaveBeenCalled()
   })
 
   it('enters a capture-compatible Safari session before the mic request and restores the game setting', async () => {
