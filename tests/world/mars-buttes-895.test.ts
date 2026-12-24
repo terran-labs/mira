@@ -23,7 +23,7 @@ import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
 
-it('keeps solid rock closed and inside the avoidance footprint at all four levels', () => {
+it('keeps each rock closed, grounded and inside the avoidance footprint at all four levels', () => {
   let worstMs = 0, slowest = 0
   for (const seed of [4, 373048, 894493]) {
     applyPlanet('ares', seed, { nameSeed: 1, fresh: true })
@@ -59,15 +59,35 @@ it('keeps solid rock closed and inside the avoidance footprint at all four level
         const geo = mars.buildSite!(site, sampler, lod)
         const p = geo.getAttribute('position'), idx = geo.index!.array
         const edges = new Set<number>()
+        // A single buried tower vertex cannot rule out a floating block.
+        // Track connected shells independently, including loose scree.
+        const parent = Uint32Array.from({ length: p.count }, (_, i) => i)
+        const root = (i: number) => {
+          while (parent[i] !== i) {
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+          }
+          return i
+        }
         for (const attribute of Object.values(geo.attributes)) expect(attribute.array.every(Number.isFinite)).toBe(true)
         let radius = 0
         for (let i = 0; i < idx.length; i++) {
           const a = idx[i], b = idx[i % 3 === 2 ? i - 2 : i + 1]
           radius = Math.max(radius, Math.hypot(p.getX(a) * site.sx, p.getZ(a) * site.sz))
+          parent[root(a)] = root(b)
           if (!edges.delete(b * p.count + a)) edges.add(a * p.count + b)
         }
         expect(radius).toBeLessThanOrEqual(site.radius)
         expect(edges.size).toBe(0)
+        const airborne = new Set(parent.map((_, i) => root(i)))
+        const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
+        for (let i = 0; i < p.count && airborne.size; i++) {
+          if (!airborne.has(root(i))) continue
+          const u = p.getX(i) * site.sx, v = p.getZ(i) * site.sz
+          const ground = sampler.heightAt(x + u * cos + v * sin, z + v * cos - u * sin)
+          if (site.y + p.getY(i) * site.sy <= ground) airborne.delete(root(i))
+        }
+        expect(airborne.size).toBe(0)
         if (lod === 0) {
           const first = replay.pop()!
           expect(Buffer.from(first.getAttribute('position').array.buffer).equals(Buffer.from(p.array.buffer))).toBe(true)
