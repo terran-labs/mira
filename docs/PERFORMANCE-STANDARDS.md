@@ -515,10 +515,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Laboratory Tracks selection generates the shared mechanical pod on demand (#621). Earlier authored
   GLBs are archived in `tools/models/`. The runtime asset gate accepts only the model files listed
   next, and `tests/vehicles2/retired-kinds.test.ts` keeps model files out of `public/`.
-- **Model files shipping now, under owner review (24 December 2026).** The v26.12.2400 build carries
-  nine GLB files, 575.7 KiB in all. This records what ships. It is not a standing rule: on
-  24 December 2026 the owner said "It feels wrong to bundle GLBs inside the game" and asked for a
-  proposal. None is in the startup files. The game requests the shared Omega file and one body
+- **Model files: Omega's five, and no others (owner, 24 December 2026, "Keep Omega, tighten the
+  rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
+  A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
   body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
   outside that preparation, and what the mount costs is unmeasured (#1025).
@@ -530,15 +529,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   | `assets/vehicles/omega-leviathan.glb` | 87.2 KiB | #783 |
   | `assets/vehicles/omega-behemoth.glb` | 86.9 KiB | #783 |
   | `assets/vehicles/omega-tracks.glb` | 86.3 KiB | #783 |
-  | `assets/terrain/cliffs/alpine-cliff-face.glb` | 41.4 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-wing.glb` | 29.6 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-face-lod1.glb` | 16.3 KiB | #762 |
-  | `assets/terrain/cliffs/alpine-cliff-wing-lod1.glb` | 12.4 KiB | #762 |
 
-  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship
-  without a recorded approval of their own, and nothing can request them: Alpine cliffs are generated
-  (#807), and that recipe never loads the kit (`src/world/terrain/TerrainOutcroppings.ts`). With their
-  texture, `alpine-cliff-maps.ktx2`, 617,811 bytes of the build are unreachable. #957 removes them.
+  The owner approved them on 19 December 2026 (#783). Alpine cliffs are generated (#807). Their unused
+  model kit, four GLBs and a texture, 617,811 bytes, no longer ships (#957).
 
   With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
   Rey is not open to every player yet.
@@ -607,7 +600,7 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   order when split.
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
   section 6 and two Alpine texture packs (#762), 1.26 MiB for desktops and 477 KiB for phones. The
-  cliff models and their 504 KiB texture also ship but are never requested (section 6). The About images load only after a deliberate About entry.
+  About images load only after a deliberate About entry.
 
 No byte or first-frame budget is set beyond these. `tools/startup-profile.mjs` measures where
 the time to the first frame goes (cold runs, empty cache, optional CPU and network throttling):
@@ -688,14 +681,28 @@ Enforced today, so a change need not re-prove it:
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
-  rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
-  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
-  decoder, `f05390542`, #762),
-  no GLB beyond the vehicle and cliff files in section 6 (`<= 250 KiB` a vehicle file and
-  `<= 1.2 MiB` together, `<= 100 KiB` a cliff file), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
-  other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
-  deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+  rule, 8 December 2026, `#476`): enforces the limits in the table below. `LIMITS` in that file
+  is the one place the numbers live, and the table is copied from it. The two totals were raised
+  from 21.0 MiB raw and 8.2 MiB gzip on 20 December 2026 for the terrain texture packs and their
+  decoder (`f05390542`, #762). Welcome/About stills stay lightweight WebP files loaded only
+  after deliberate entry, and external reference meshes stay outside git in `/tmp/`.
+
+<!-- generated:buildSize (from LIMITS in tools/build-size-check.mjs; do not edit, run: node tools/living-docs.mjs sync) -->
+| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
+|---|---|---|
+| Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
+| Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
+| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
+| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
+| The generated share card | `<= 320 KiB` | `LIMITS.maxShareCardBytes` |
+| Any other image | `<= 250 KiB` | `LIMITS.maxImageBytes` |
+| One vehicle GLB under `assets/vehicles/` | `<= 250 KiB` | `LIMITS.maxVehicleGlbBytes` |
+| All vehicle GLBs together | `<= 1.2 MiB` | `LIMITS.maxTotalVehicleGlbBytes` |
+| One mobile (512 px) terrain KTX2 pack | `<= 600 KiB` | `LIMITS.maxTerrainKtx2MobileBytes` |
+| One desktop (1024 px) terrain KTX2 pack | `<= 1.5 MiB` | `LIMITS.maxTerrainKtx2DesktopBytes` |
+| All terrain KTX2 packs together | `<= 2.5 MiB` | `LIMITS.maxTotalTerrainKtx2Bytes` |
+<!-- /generated:buildSize -->
 
 Done, for a change that adds, moves or removes cost (each from a rule above or in `AGENTS.md`):
 
