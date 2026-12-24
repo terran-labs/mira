@@ -1,9 +1,13 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import type { Gaze } from '../gaze'
 import type { LegSpec, CreatureMember } from '../plan'
 import type { CreaturePose } from '../pose'
 import type { CreatureRig, LegJoints } from '../rig'
-import type { Coat, Paint } from './sculpt'
+import { standLeg } from '../rig'
+import { Chain } from '../chain'
+import { fixed, strand, type Hold } from './skin'
+import { groom } from './groom'
+import type { Coat, Paint, Socket } from './sculpt'
 import { Sculpt, color, joint, mix, sides, smooth } from './sculpt'
 import { BEAVER_RISE, sitUp, waddle } from './speciesSmall'
 
@@ -97,110 +101,309 @@ function limb(ctx: Coat, root: THREE.Group, name: string, shape: LimbShape): Leg
   return { upper, lower, cannon, foot }
 }
 
-function rabbitEar(ctx: Coat, head: THREE.Group, s: number, swept: boolean) {
-  const ear = joint(head,'Ear pivot',-.027,.041,.019*s)
-  const shell = new Sculpt(ctx,ear,'Cottontail ear')
-  // Long dark tips, warm inner skin and a light fringe inside the rim.
-  shell.loft([[0,0,0,.008,.009],[-.006,.021,s*.004,.009,.014],[-.014,.055,s*.008,.008,.019],
-    [-.021,.095,s*.012,.006,.018],[-.023,.125,s*.013,.004,.01],[-.018,.14,s*.014,.0004,.001]],
-    (p,h,f,t) => {
-      const edge = mix(ash,dark,smooth(t,.57,.98))
-      const skin = mix(color(0xaf7364),ivory,.79*smooth(Math.abs(f),.3,.93))
-      return mix(edge,skin,(1-smooth(h,-.36,.21))*(1-smooth(t,.77,.93)))
-    },{rings:18,steps:3,coat:.003,grain:4})
-  shell.finish()
-  // Ears lie back along the shoulders at speed and stand up to listen.
-  return (t: number, alert: number, pace: number) => {
-    const flick = Math.max(0,Math.cos(t*1.85 + s))**36*(1-pace)
-    ear.rotation.x = s*(.22 + .09*Math.sin(t*.85 + s) + flick*.33 - .1*pace)
-    ear.rotation.z = (swept && s === -1 ? .6 : .025)*(1-alert)*(1-pace) + .04*Math.sin(t*1.6) + .12*flick - .16*alert + .75*pace
+const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
+const tau = 2 * Math.PI
+
+type Point = [number, number]
+interface Build {
+  // From the pelvis to the back of the skull, in the same frame as the loft.
+  spine: [Point, Point, Point, Point, Point, Point]
+  tail: [Point, Point, Point]
+  eye: [number, number, number, number]
+  nose: Point
+  ears: [number, number, number]
+  fold: [number, number]
+}
+
+function skeleton(root: THREE.Group, specs: readonly LegSpec[], height: number, build: Build) {
+  const trunk = joint(root, 'Trunk', 0, height)
+  function run(parent: THREE.Group, from: Point, points: Point[], names: string[]) {
+    return points.map(([x, y], i) => {
+      const [u, v] = points[i - 1] ?? from
+      parent = joint(parent, names[i], x - u, y - v)
+      return parent
+    })
+  }
+  const back = run(trunk, [0, height], build.spine, ['Pelvis', 'Loin', 'Breast', 'Withers', 'Nape', 'Skull'])
+  const [pelvis, loin, chest, base, nape, head] = back
+  const tail = run(pelvis, build.spine[0], build.tail, ['Tail', 'Tail bend', 'Tail tip'])
+  const [x, y] = build.spine[5]
+  const [ex, ey, ez, r] = build.eye
+  const eyes = joint(head, 'Lids', ex - x, ey - y)
+  const nose = joint(head, 'Nose', build.nose[0] - x, build.nose[1] - y)
+  const jaw = joint(head, 'Jaw', ex - x, ey - y - r)
+  const [earX, earY, earZ] = build.ears
+  const ears = sides.map(s => joint(head, 'Ear', earX - x, earY - y, s * earZ))
+  const legs = specs.map((spec, i) => {
+    const side = i % 2 ? 'Left ' : 'Right '
+    const upper = joint(root, side + (spec.fore ? 'arm' : 'thigh'))
+    const lower = joint(root, side + (spec.fore ? 'forearm' : 'shin'))
+    const cannon = joint(root, side + (spec.fore ? 'wrist' : 'hock'))
+    const foot = joint(root, side + 'paw')
+    const leg = { upper, lower, cannon, foot }
+    standLeg(leg, spec)
+    const knee = lower.position.clone(), ankle = cannon.position.clone()
+    const socket: Socket = {
+      at: V(spec.hipX, spec.hipY * (spec.fore ? .78 : .92), spec.hipZ * 1.23),
+      way: V(0, -.81, Math.sign(spec.hipZ) * .59),
+      along: spec.upper * (spec.fore ? .39 : .76),
+      across: spec.upper * (spec.fore ? .32 : .5),
+    }
+    ;(spec.fore ? chest : pelvis).attach(upper)
+    upper.attach(lower)
+    lower.attach(cannon)
+    cannon.attach(foot)
+    return { ...leg, spec, socket, knee, ankle }
+  })
+  const rig: CreatureRig = { root, trunk, legs, fold: build.fold }
+  const neck = new Chain([base, nape], head, [.94, .88], [.55, .45])
+  const brush = new Chain(tail, joint(tail[2], 'End'), [1, .88, .78], [.52, .3, .18])
+  return { root, rig, build, back, pelvis, loin, chest, neck, head, ears, eyes, nose, jaw, legs, tail, brush }
+}
+
+type Bones = ReturnType<typeof skeleton>
+
+/** The shoulder and haunch carry the adjacent flank, giving up their share
+ * before the belly reaches either midline. The rim keeps these same weights. */
+function hide(b: Bones): Hold {
+  const { root, back, legs, build } = b
+  const spine = strand(root, back[0], back.slice(1).map((bone, i) => {
+    const [x, y] = build.spine[i + 1]
+    const dx = x - build.spine[i][0]
+    return { bone, at: V(x, y), way: V(1, i >= 2 ? .28 : 0), soft: dx * .76 }
+  }))
+  return {
+    root, bones: [...back, ...legs.map(l => l.upper)],
+    weigh(p, amount, shares) {
+      const leg = legs[(p.x > 0 ? 0 : 2) + (p.z > 0 ? 0 : 1)]
+      const { hipX, hipZ, hipY, upper, fore } = leg.spec
+      const patch = Math.hypot((p.x - hipX) / (upper * (fore ? .8 : 1.32)), (p.y - hipY) / upper)
+      const side = smooth(Math.abs(p.z / hipZ), .18, .97) * smooth(Math.abs(p.x / hipX), 0, .68)
+      const share = side * (1 - smooth(patch, .23, 1.18)) * (1 - smooth(p.y / hipY, .62, 1.34))
+      spine.weigh(p, amount * (1 - share), shares)
+      if (share > 0) shares.set(leg.upper, amount * share)
+    },
   }
 }
 
-/** A cottontail on four jointed legs. `kit` carries one ear swept back, as the old statue did. */
-export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
-  const trunk = joint(root,'Cottontail trunk',0,hipHeight)
-  const torso = joint(trunk,'Cottontail torso',0,-hipHeight)
-  const body = new Sculpt(ctx, torso, 'Cottontail')
-  const coat = (p: THREE.Vector3, h: number) => {
-    const flecks = .22*Math.sin(p.x*242+p.y*115)*Math.cos(p.z*217)
-    const agouti = mix(ash, dark, .34*smooth(h,.35,1)+flecks)
-    return mix(agouti,ivory,.77*(1-smooth(h,-.93,-.37)))
+/** The knee folds so far back that the thigh, shin and toes pass through
+ * the same vertical slice. Follow the stations round the fold. The sculpt
+ * samples the paint and then the hold at each point on that ring. */
+function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
+  thigh: number, shin: number, length: number, width: number, rings: number) {
+  const { spec, upper, lower, cannon, foot, knee, ankle, socket } = leg
+  const { hipX, hipY, hipZ, footX, footZ, fore } = spec
+  const heel = spec.ankle
+  const sign = Math.sign(hipZ)
+  const hip = V(hipX, hipY, hipZ)
+  const out = sign * thigh * (fore ? .26 : .48)
+  const middle = hip.clone().lerp(knee, .49)
+  const calf = knee.clone().lerp(ankle, .5)
+  const row = (p: THREE.Vector3, offset: number, h: number, w: number) => [p.x, p.y, p.z + offset, h, w]
+  const sections = [
+    row(hip.clone().lerp(knee, .22), out * .72, thigh, thigh * .78),
+    row(middle, out, thigh * .96, thigh * .73),
+    row(middle.clone().lerp(knee, .66), out, thigh * .73, thigh * .62),
+    row(knee, out * .95, shin * 1.19, shin * 1.23),
+    row(knee.clone().lerp(calf, .67), out * .89, shin * 1.07, shin * 1.12),
+    row(calf, out * .74, shin, shin),
+    row(ankle.clone().lerp(calf, .34), out * .39, shin * .73, shin * .82),
+    row(ankle, 0, shin * .64, shin * .74),
+    [footX, heel + spec.cannon * .38, footZ, shin * .58, width * .61],
+    [footX, heel * 1.19, footZ, heel * .92, width * .78],
+    [footX + length * .19, heel, footZ, heel, width],
+    [footX + length * .72, heel * .72, footZ, heel * .72, width * .94],
+    [footX + length, heel * .45, footZ, heel * .24, width * .36],
+  ]
+  let ring = 0
+  const hold: Hold = {
+    root: b.root, bones: [upper, lower, cannon, foot],
+    weigh(_p, amount, shares) {
+      const knee = smooth(ring, 1.45, 4.8), hock = smooth(ring, 5.7, 7.86), heel = smooth(ring, 8, 9.65)
+      if (knee < 1) shares.set(upper, amount * (1 - knee))
+      if (knee > hock) shares.set(lower, amount * (knee - hock))
+      if (hock > heel) shares.set(cannon, amount * (hock - heel))
+      if (heel > 0) shares.set(foot, amount * heel)
+    },
   }
-  body.loft([[-.158,.092,0,.03,.033],[-.127,.109,0,.086,.076],[-.07,.119,0,.103,.089],
-    [.005,.109,0,.084,.074],[.075,.122,0,.079,.069],[.104,.149,0,.061,.051],
-    [.113,.175,0,.044,.046]],coat,{rings:24,steps:4,coat:.012,grain:2})
-  body.oval([-.166,.105,0],[.046,.044,.041],0xefe6d4,-.49,16)
-  for (const s of sides) {
-    // The haunch rides the body; the gaskin and the long hind paw below it are the leg.
-    body.loft([[-.137,.089,.047*s,.025,.026],[-.086,.091,.056*s,.082,.049],
-      [-.018,.069,.052*s,.06,.043],[.011,.051,.042*s,.018,.02]],
-      coat,{rings:16,steps:3,coat:.008,grain:2})
+  skin.over(hold).limb(socket, sections, (p, h, f, t) => {
+    ring = t * (sections.length - 1)
+    return coat(p, h, f, t)
+  }, { rings: 10, nearRings: rings, steps: 2, axis: [0, 0, 1], grain: 3 })
+}
+
+function sockets(b: Bones) {
+  const [x, y, z, r] = b.build.eye
+  const [u, v, w] = b.build.ears
+  const eyes = sides.map(s => ({ at: V(x, y, s*z), way: V(.32, 0, s), along: r*1.8, across: r*1.58 }))
+  const ears = sides.map(s => ({ at: V(u,v,s*w), way: V(0,.8,.6*s), along: r, across: r*.87 }))
+  const [a, c] = b.build.tail[0]
+  const radius = Math.abs(b.build.spine[0][0]) * .32
+  const tail = { at: V(a,c), way: V(-1,0), along: radius, across: radius }
+  return { eyes, ears, tail, all: [...b.legs.map(l => l.socket), ...eyes, ...ears, tail] }
+}
+
+/** The first ring is the bony edge of the orbit. Only its dark inner
+ * margin closes with the eye. The last ring lies behind the cornea. */
+function muzzle(ctx: Coat, skin: Sculpt, b: Bones, orbits: Socket[], brow: THREE.Color,
+  pad: number, chin: THREE.Color, whisker: number) {
+  const { root, eyes, head, nose, jaw, build } = b
+  const [x, y, z, r] = build.eye
+  const [u, v] = build.nose
+  const wet = new Sculpt(ctx, root, 'Eyes and nose', true, fixed(root, eyes))
+  for (const [i, edge] of orbits.entries()) {
+    const s = sides[i]
+    const ring = (d: number, h: number, w: number) => [x + d*r*.32, y, s*(z + d*r), h*r, w*r]
+    const lid = strand(root, head, [{ bone: eyes, at: V(x, y, z*s), way: edge.way, soft: r*.37 }])
+    skin.over(lid).limb(edge, [ring(-.33,1.51,1.67), ring(.08,1.17,1.37), ring(.16,.9,1.1), ring(.08,.73,.88)],
+      (_p,h,_f,t) => mix(mix(brow,ivory,.28+.16*h),dark,smooth(t,.36,.72)),
+      { fixedUp: [0,1,0], rings: 12, steps: 1, near: true })
+    wet.oval([x,y,s*(z-.09*r)], [r,.89*r,.53*r], 0x1d100b, .06, 12, true)
+    wet.oval([x+.12*r,y+.08*r,s*(z+.16*r)], [.69*r,.62*r,.32*r], 0x09080a, .06, 9, 'only')
+    wet.oval([x+.33*r,y+.39*r,s*(z+.41*r)], [.13*r,.12*r,.06*r], 0xfff5dc, 0, 6, 'only')
   }
-  body.finish()
-  const shin: Paint = (p,h,f,t) => mix(ash,ivory,.35+.5*t)
-  const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Cottontail foreleg' : 'Cottontail hind leg', spec.fore ? {
-    lower: [[0,.012,0,.014,.013],[0,-.035,0,.012,.011],[0,-.076,0,.009,.009],[0,-.083,0,.006,.006]],
-    cannon: [[0,.006,0,.008],[0,-.03,0,.007],[0,-.036,0,.005]],
-    paw: paw => paw.loft([[-.006,.012,0,.008,.009],[.008,.008,0,.008,.01],[.022,.005,0,.005,.008],[.028,.004,0,.001,.002]],0xe1cbaf,{rings:8,steps:2}),
-    paint: shin,
-  } : {
-    lower: [[0,.015,0,.022,.018],[0,-.04,0,.015,.013],[0,-.085,0,.01,.01],[0,-.095,0,.007,.007]],
-    cannon: [[0,.008,0,.011],[0,-.035,0,.01],[0,-.045,0,.007]],
-    paw: paw => paw.loft([[-.012,.014,0,.012,.012],[.015,.011,0,.012,.017],[.05,.008,0,.009,.016],
-      [.08,.006,0,.005,.01],[.088,.005,0,.001,.002]],0xb3997f,{rings:10,steps:2}),
-    paint: shin,
-  }))
-  const head = joint(torso,'Rabbit head',.098,.186)
-  const face = new Sculpt(ctx,head,'Cottontail muzzle')
-  const wet = new Sculpt(ctx,head,'Rabbit eyes',true)
-  const agouti = (p: THREE.Vector3, h: number) => {
-    const cheek = Math.abs(p.z)
-    const orbit = ((p.x-.021)/.027)**2 + ((p.y-.012)/.021)**2
-    const highlight = .42*smooth(cheek,.032,.05)*(1-smooth(orbit,.8,1.55))
-    return mix(mix(coat(p,h),straw,highlight),dark,.66*(1-smooth(orbit,.26,.71)))
-  }
-  face.loft([[-.066,0,0,.011,.022],[-.046,.005,0,.054,.046],[-.012,.005,0,.066,.059],
-    [.022,.007,0,.061,.056],[.049,-.003,0,.044,.043],[.076,-.02,0,.025,.028],
-    [.088,-.021,0,.011,.013]],agouti,{rings:30,steps:5,coat:.006,grain:2.5})
-  for (const s of sides) {
-    face.oval([.049,-.027,.019*s],[.034,.024,.024],0xb1977b,-.16,14)
-    face.tube([[.054,-.043,.022*s,.0005],[.07,-.044,.014*s,.0014],[.086,-.032,0,.001]],0x49332b,5)
-  }
-  eyes(face,wet,.022,.012,.05,.011,0x947659)
-  face.oval([.063,-.043,0],[.023,.012,.021],ivory,0,12)
-  whiskers(face,.074,-.026,.024,.076,false)
-  face.finish()
+  wet.over(fixed(root, nose)).oval([u,v,0], [pad*.56,pad*.51,pad], 0x51332a, -.2, 10, true)
   wet.finish()
-  const nose = new Sculpt(ctx,head,'Twitching nose',true)
-  nose.oval([.087,-.021,0],[.007,.006,.01],0x6e4843,-.28,10)
-  const noseMesh = nose.finish(true)
-  const ears = sides.map(s => rabbitEar(ctx,head,s,kit))
-  const rig: CreatureRig = { root, trunk, legs: joints, fold: [.6,.3] }
+  skin.over(fixed(root, jaw)).oval([u-1.65*pad,v-1.4*pad,0], [1.65*pad,.72*pad,1.56*pad], chin, -.12, 10, true)
+  skin.over(fixed(root, nose))
+  for (const s of sides) {
+    skin.tube([[u-pad*1.6,v-1.37*pad,s*1.46*pad,pad*.035],
+      [u-.38*pad,v-pad,s*.75*pad,pad*.105],[u+.23*pad,v-.28*pad,0,pad*.06]],dark,5,1)
+    for (let j = 0; j < 5; j++) {
+      const a = (j - 2) * .21 + s*.025
+      const y0 = v - pad*(.35 + j*.11)
+      const l = whisker * (1 - .06*Math.abs(j-2))
+      skin.tube([[u-pad,y0,s*pad*1.4,l*.006],[u-pad+l*a*.52,y0+a*l*.41,s*(pad*1.4+l*.53),l*.004],
+        [u-pad+l*(a-.21),y0+l*(a-.06),s*(pad*1.4+l),l*.0006]], j % 3 ? ivory : dark,4,1)
+    }
+  }
+}
+
+function senses(b: Bones, t: number, sniff: number, chew: number, glance: number) {
+  const { nose, jaw, eyes, build } = b
+  const r = build.eye[3], [x,y] = build.spine[5]
+  const blink = smooth(Math.cos(t * 1.42 + .47 * Math.sin(t * .93)), .992, .9998)
+  eyes.position.y = build.eye[1] - y - .21*r*blink
+  eyes.scale.set(1, 1-.995*blink, 1-.23*blink)
+  eyes.rotation.y = .026 * glance
+  nose.position.set(build.nose[0]-x+.035*r*sniff, build.nose[1]-y+.135*r*sniff, 0)
+  jaw.rotation.z = -.105*chew
+}
+
+function tailSkin(b: Bones) {
+  const { build, tail, root } = b
+  return strand(root, tail[0], tail.slice(1).map((bone, i) => {
+    const [x, y] = build.tail[i+1], [u,v] = build.tail[i]
+    return { bone, at: V(x,y), way: V(x-u,y-v), soft: Math.hypot(x-u,y-v)*.85 }
+  }))
+}
+
+// Round the back as the feet pass under the belly. Open it before the
+// hind toes leave the ground. The ground rig already supplies pitch and rise.
+function spring(b: Bones, t: number, look: SmallLook) {
+  const { pace, stride, gaze, turn, alert } = look
+  const gather = pace * Math.cos(tau*(stride-.35))
+  const watch = .22 + .78*alert
+  b.pelvis.rotation.z = .14*gather
+  b.loin.rotation.z = -.18*gather
+  b.chest.rotation.set(0, .13*(gaze?.chest ?? turn)*watch, -.08*gather + .016*Math.sin(t*3.7)*(1-pace))
+  return gather
+}
+
+/** The kit carries one swept ear even across the meadow. */
+export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
+  const b = skeleton(root, legs, hipHeight, {
+    spine: [[-.09,.1],[-.028,.124],[.032,.129],[.061,.139],[.079,.164],[.098,.187]],
+    tail: [[-.155,.107],[-.174,.118],[-.191,.136]],
+    eye: [.125,.203,.053,kit ? .013 : .0119], nose: [kit ? .181 : .19,.164],
+    ears: [.082,.239,.023], fold: [.6,.3],
+  })
+  const holes = sockets(b)
+  const skin = new Sculpt(ctx, root, 'Cottontail', false, hide(b))
+  const ticked = color(kit ? 0x93735a : 0x836249)
+  const snout = b.build.nose[0]
+  const coat: Paint = (p,h) => {
+    const fleck = .14*Math.sin(242*p.x+115*p.y)*Math.cos(217*p.z)
+    const top = mix(ticked, dark, .36*smooth(h,.28,1)+fleck)
+    const bib = (1-smooth(h,-.91,-.38)) * (.72+.2*smooth(p.x,.08,.18))
+    const blaze = smooth(p.x,.105,.17)*(1-smooth(Math.abs(h+.24),.1,.58))
+    return mix(mix(top, straw, .54*blaze), ivory, bib)
+  }
+  skin.loft([[-.16,.109,0,.027,.028],[-.148,.114,0,.065,.059],[-.115,.12,0,.091,.08],
+    [-.076,.123,0,.101,.085],[-.034,.12,0,.094,.081],[.008,.112,0,.081,.071],
+    [.038,.116,0,.077,.063],[.059,.132,0,.082,.059],[.074,.147,0,.091,.056],
+    [.086,.161,0,.089,.055],[.1,.177,0,.078,.057],[.118,.187,0,.066,.058],
+    [.134,.185,0,.061,.052],[.15,.177,0,.048,.044],[snout-.014,.165,0,.03,.034],
+    [snout-.004,.163,0,.02,.024],[snout,.164,0,.007,.011]], coat,
+    { rings: 18, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets: holes.all, grain: 3 })
+  for (const leg of b.legs) {
+    const fur: Paint = (p,h,f,t) => mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
+    if (leg.spec.fore) paw(skin,b,leg,fur,.024,.013,.033,.013,10)
+    else paw(skin,b,leg,fur,.051,.02,.09,.018,12)
+  }
+  skin.over(tailSkin(b)).limb(holes.tail, [[-.161,.11,0,.026,.026],[-.176,.115,0,.034,.033],
+    [-.193,.129,0,.035,.031],[-.205,.146,0,.021,.02],[-.209,.156,0,.004,.005]],
+    (_p,h) => mix(ivory,ash,.73*smooth(h,-.82,-.13)), {rings: 11, steps: 2, grain: 3})
+  const pink = color(0xb57b6b)
+  const ears = b.ears.map((ear, i) => {
+    const s = sides[i], tip = joint(ear, 'Ear bend', -.015,.062,s*.008)
+    const length = kit ? .109 : .137
+    const ring = (t: number, h: number, w: number) =>
+      [.082 - length*(.22*t+.045*Math.sin(t*Math.PI)), .239+t*length, s*(.023+.014*t), h, w]
+    const hold = strand(root, ear, [{bone: tip, at: V(.067,.301), way: V(-.18,1), soft: .043}])
+    skin.over(hold).limb(holes.ears[i], [ring(0,.011,.011),ring(.16,.011,.016),ring(.36,.009,.02),
+      ring(.6,.008,.021),ring(.8,.006,.016),ring(.94,.004,.009),ring(1,.001,.001)],
+      (_p,h,f,t) => {
+        const rim = mix(ticked,dark,smooth(t,.63,.96))
+        const lining = mix(pink,ivory,.8*smooth(Math.abs(f),.36,.94))
+        return mix(rim,lining,(1-smooth(h,-.55,.05))*(1-smooth(t,.74,.95)))
+      }, {rings: 12, nearRings: 16, steps: 3, grain: 4})
+    return new Chain([ear,tip], joint(tip,'Ear tip',-.01,length-.062),[1.16,.66],[.74,.26])
+  })
+  muzzle(ctx,skin,b,holes.eyes,straw,.011,ivory,.07)
+  skin.finish(true, groom(ctx, {
+    hairs: [3220,1610,420,0], length: .009, root: .82, tip: 1.14,
+    thick: p => p.x > .093 || p.y > .251 || p.y < .022 ? 0 : p.x < -.15 ? 2.6 : 1,
+    lie(p,n,random,along) {
+      const tail = p.x < -.154
+      along.set(-.74, (tail ? .78 : -.46) + .14*random(), n.z*.25).normalize()
+      return (tail ? .012 : .008) * (.69+.54*random())
+    },
+  }))
   return {
-    rig,
-    // In tall grass a rabbit is seen when it sits up, so it does so of its own accord too.
-    lookout: true,
-    // Up on the haunches to look about, fore paws off the ground.
-    posture: (pose, member, look) => {
-      const upright = Math.max(look.alert, look.play ?? 0)
+    rig: b.rig, lookout: true,
+    posture(pose,member,look) {
+      const upright = Math.max(look.alert,look.play ?? 0)*(1-look.pace)
       sitUp(pose,member,.85*upright,upright,[.13,.15])
     },
-    animate(t, look) {
-      const { feed, alert, turn, rest, pace } = look
+    animate(t,look) {
+      const { feed, alert, rest, pace, turn, gaze, stride } = look
       const play = (look.play ?? 0)*(1-pace)
-      const sniff = Math.sin(t*(20 + 8*play))*(.5+.5*Math.sin(t*2.7))*(1-.6*pace)
-      noseMesh.position.y = .0016*sniff*(1 + .4*play)
-      // Playful rabbit binky: a joyful little vertical hop and happy wiggle in place during a visit.
-      const binky = play > .01 ? play * Math.max(0, Math.sin(t*2.9))**6 : 0
-      torso.position.y = -hipHeight + .065*binky
-      torso.rotation.y = .22*binky*Math.sin(t*8.5)
-      const dip = feed*(1-alert)
-      head.rotation.y = .22*Math.sin(t*.71)*(1-alert)*(1-pace)*(1-dip) + .82*turn*alert
-      head.rotation.x = .18*play*Math.sin(t*2.6)
-      head.rotation.z = ((kit ? -.12 : .035) - .28*Math.max(0, Math.sin(t*.59))**8)*(1-alert)*(1-dip)*(1-pace)
-        + .032*Math.sin(t*3.7) + .24*alert - (.55 + .06*Math.sin(t*9))*dip - .25*rest - .1*pace
-      for (const move of ears) move(t,Math.max(alert,play),pace)
+      const bounce = play*Math.max(0,Math.sin(t*2.9))**6
+      const dip = feed*(1-alert), gather = spring(b,t,look)
+      const listen = Math.max(alert,play)*(1-pace)
+      const watch = .22+.78*alert
+      b.pelvis.position.y = .1-hipHeight + .046*bounce
+      b.pelvis.rotation.y = .14*bounce*Math.sin(t*8.5)
+      b.neck.spread(.37*(gaze?.neck ?? turn)*watch, -.97*dip-.31*listen-.16*rest+.12*gather)
+      b.head.rotation.set(.17*play*Math.sin(t*2.6), .5*turn*watch,
+        -.48*dip-.39*listen-.11*rest+.033*Math.sin(t*3.7)-.08*pace, 'YZX')
+      const sniff = Math.sin(22*t+.84*Math.sin(t*3.1))*(.67+.32*Math.sin(2.6*t))
+      senses(b,t,sniff,dip*(.5+.5*Math.sin(t*14)),gaze?.eyes ?? turn)
+      ears.forEach((ear,i) => {
+        const s = sides[i]
+        ear.trail(t,.062,(at,out) => {
+          const flick = Math.max(0,Math.cos(1.68*at+s))**32 * (1-pace)
+          const hop = Math.sin(tau*(stride-.13-(t-at)*2.4))
+          out.x = s*(.16+.095*Math.sin(.84*at+s)+.32*flick)
+          out.y = -.37*s + .46*(gaze?.neck ?? turn) + .38*s*flick
+          out.z = (kit && i===0 ? .63 : .085)*(1-.68*listen)*(1-pace)
+            + pace*(.83+.17*hop) + .35*dip + .08*flick + .037*Math.sin(at*2.7+s)
+        })
+      })
+      b.brush.trail(t,.042,(at,out) => {
+        out.z = .2*listen + .22*pace*Math.sin(tau*stride-13*(t-at)) + .08*Math.sin(at*3)
+      })
     },
   }
 }
