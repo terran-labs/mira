@@ -159,7 +159,7 @@ describe('Detailed canopy on other Alpine seeds', () => {
     const desert = { settings: { ...data.settings, kind: KIND_DESERT } }
     forestPass.run(off)
     expect(data.trees).toEqual(off.trees)
-    expect(data.treeOriginalSlots).toBeUndefined()
+    expect(data.treeOriginalSlots).toEqual(off.treeOriginalSlots)
     expect(alpineForestFloorSampler(new HeightSampler(off))).toBeUndefined()
     expect(alpineForestFloorSampler(new HeightSampler({ ...data, settings: desert.settings }))).toBeUndefined()
     const x = data.trees[0], y = data.trees[1], z = data.trees[2]
