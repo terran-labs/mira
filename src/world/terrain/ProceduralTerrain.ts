@@ -28,7 +28,7 @@ import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQual
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders } from './collider'
-import { type GroundTiles, NotingSampler, changedGround, movedShore, movedThings, sameValue } from './groundTiles'
+import { GroundTiles, NotingSampler, changedGround, movedShore, movedThings, sameValue } from './groundTiles'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
