@@ -23,7 +23,8 @@
  * crosses it saves what it has and exits non-zero.
  *
  * It prints where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
- * pipelines and shaders (with their names), each stage of the ground's rebuild, and the room. The
+ * pipelines and shaders (with their names, and when the last of them were asked for), the room switch
+ * with its slowest settings, the longest draws, each stage of the ground's rebuild, and the room. The
  * KEY line gives a hash of the settings the heights were paid for with and of those the rebuild was
  * built from, and names every setting that differs: they were used only if the two are one.
  * $ARCH_PROFILE=1 also records the page's own work from 8 m out to the end of the hold
@@ -59,7 +60,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { between, describeParts, heightsVerdict, installProbe, watchHeights } from './probe.mjs'
+import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
 const out = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? process.env.NEXUS_OUT ?? 'first-drive')
@@ -280,6 +281,7 @@ try {
 
   // The heights the approach pays for and the ones the rebuild takes, by their whole settings.
   result.heightsWatched = await page.evaluate(watchHeights)
+  result.workWatched = await page.evaluate(watchWork)
   if (!result.heightsWatched) result.notes.push('the terrain has no prepared store to watch: whether the rebuild used the prepared heights is not known')
   // Nothing was watching when the arch first asked for the world it shows: ask again, now that something is.
   await page.evaluate(() => { const m = window.mira; if (m.archTransit) m.archTransit.preparedFor = null })
