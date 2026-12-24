@@ -73,7 +73,8 @@ describe('Space Bases planet visits', () => {
     const site = spaceBaseSite(terrain.data, archetype, terrain.sea)
     expect(site, archetype).not.toBeNull()
     if (!site) return
-    expect(site.plan.primitives.length).toBeGreaterThan(site.core.primitives.length)
+    // The harbour's crescent is its whole road plan. Every other design adds an outer district.
+    if (archetype !== 'tropic-harbour') expect(site.plan.primitives.length).toBeGreaterThan(site.core.primitives.length)
     const { plan, detail } = gardenDesign(biome, site.plan)
     const view = gardenView(plan, biome, 0.8)
     expect(view && [...view.eye, ...view.target].every(Number.isFinite)).toBe(true)

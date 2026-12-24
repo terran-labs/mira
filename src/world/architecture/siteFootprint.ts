@@ -82,6 +82,7 @@ export function districtFootprintClear(
       case 'minaret':
       case 'spire': return disk(p.x, p.z, p.baseRadius * 1.5)
       case 'plinth': return disk(p.x, p.z, p.topRadius)
+      case 'sail': return disk(p.x, p.z, p.mastRadius * 2, p.y + p.foot)
       case 'room': return disk(p.x, p.z, Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness))
       case 'arch': return disk(p.x, p.z, p.halfSpan + p.thickness + Math.abs(p.sweep))
       case 'ogee-arch': return disk(p.x, p.z, p.halfSpan + p.frameWidth + p.depth * 0.5)

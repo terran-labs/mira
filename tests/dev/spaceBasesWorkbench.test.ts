@@ -111,8 +111,8 @@ describe('Space Bases on and off & Solar Lab workbench (#665)', () => {
     }
   })
 
-  it('covers all 8 Space Base designs and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
-    expect(SPACE_BASE_DESIGNS).toHaveLength(8)
+  it('covers every Space Base design and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
+    expect(SPACE_BASE_DESIGN_IDS).toContain('tropic-harbour')
     expect(SPACE_BASE_DESIGN_IDS).toContain('arrival-court')
     for (const id of BASE_ARCHETYPE_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     for (const id of DESERT_SANCTUARY_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)

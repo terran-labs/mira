@@ -15,7 +15,8 @@ interface DistrictShape {
   readonly satellites: readonly (-1 | 1)[]
 }
 
-const SHAPES: Record<DistrictStyle, DistrictShape> = {
+/** The harbour's crescent is its whole road plan, so it takes no outer district. */
+const SHAPES: Record<Exclude<DistrictStyle, 'tropic-harbour'>, DistrictShape> = {
   'arrival-court': { form: 'crescent', reach: 38, spread: 31, lift: 6, satellites: [1] },
   'mire-spire-atrium': { form: 'fold', reach: 48, spread: 29, lift: 6.0, satellites: [-1] },
   'geodesic-overpass': { form: 'oval', reach: 46, spread: 37, lift: 9, satellites: [-1, 1] },
@@ -195,6 +196,7 @@ export function withSpaceBaseDistrict(
   style: DistrictStyle = plan.archetype,
   terrainY?: (x: number, z: number) => number,
 ): SpaceBasePlan {
+  if (style === 'tropic-harbour') return plan
   const shape = SHAPES[style]
   const next = archRng(plan.seed ^ 0x32bdf65)
   const reach = coreReach(plan)
@@ -407,6 +409,7 @@ export function fitSpaceBaseDistrict(
   style: DistrictStyle,
   terrainY: (x: number, z: number) => number,
 ): SpaceBasePlan | null {
+  if (style === 'tropic-harbour') return core
   const nominal = withSpaceBaseDistrict(core, style)
   const fitted = withSpaceBaseDistrict(core, style, terrainY)
   const approach = fitted.primitives.slice(core.primitives.length).find(p => p.kind === 'ramp')

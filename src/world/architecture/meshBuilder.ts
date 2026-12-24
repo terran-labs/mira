@@ -13,6 +13,7 @@
  *    and sealed biosphere dome exterior.
  */
 import * as THREE from 'three/webgpu'
+import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -2085,6 +2086,7 @@ function emitBasePrimitives(
       case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
+      case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
     }
   }
 }
