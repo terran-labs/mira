@@ -36,6 +36,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { CREATURE_SOUND_HOOVES, onCreatureSound } from '../../src/world/creatureSounds'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
 
 const TUNING = { bands: goatBands.def.default, scurry: goatScurry.def.default, linger: goatLinger.def.default, pace: goatPace.def.default }
@@ -925,8 +926,9 @@ it('choose a granite shelf over any bench as high, and leave one in the valley e
 })
 
 it('live on both of two benches they can bound between, and on neither where the benches are grassy alps', () => {
-  const { data, clear } = worlds.get(SEEDS[0])!, { cell, size, resolution: n } = data, RISE = 8, STEEP = .6
-  // Two level treads high up, one above the other with a steep way between, where a ledge was cut.
+  const { data, clear } = worlds.get(SEEDS[0])!, { cell, size, resolution: n } = data, RISE = 8, STEEP = .35, top = RISE / STEEP
+  // Two level treads high up, one above the other with a way up between, where a ledge was cut. The way is as steep
+  // as may be: over a sharper lip than this a goat's belly would meet the rock, and none goes there (plan.ts, MAX_CREST).
   const site = data.goatLedges!.reduce((best, l) => l.y > best.y ? l : best), heights = data.heights.slice(), base = data.layout.summitHeight * .8
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const across = wrapDelta(site.x, i * cell - size / 2, size), along = wrapDelta(site.z, j * cell - size / 2, size)
@@ -934,8 +936,8 @@ it('live on both of two benches they can bound between, and on neither where the
   }
   const benched = (alp: boolean) => {
     const patch = (across: number, y: number) => ({ x: site.x + across, z: site.z, y, area: 5600, minWidth: 24, drivable: false, band: 5, alp })
-    const link = { a: 0, b: 1, ax: site.x - 4, az: site.z, bx: site.x + 18, bz: site.z, walk: true as const, bound: true, drive: false }
-    const built = { ...data, heights, graniteShelves: [], goatLedges: [], benchPatches: [patch(-16, base), patch(30, base + RISE)], benchLinks: [link] }
+    const link = { a: 0, b: 1, ax: site.x - 4, az: site.z, bx: site.x + top + 4, bz: site.z, walk: true as const, bound: true, drive: false }
+    const built = { ...data, heights, graniteShelves: [], goatLedges: [], benchPatches: [patch(-8, base), patch(top + 8, base + RISE)], benchLinks: [link] }
     return { ...planGoats(built, new HeightSampler(built), TUNING, clear), benches: built.benchPatches, link }
   }
   const { homes, plan, benches, link } = benched(false), { stops } = plan.groups[0]
@@ -1017,7 +1019,7 @@ function buggyAmongGoats() {
   const fauna = createWorldFauna({ data, game: { scene, camera, isPaused: false } as unknown as Game, sampler, liquidHeightAt: () => -80, clear })!
   const { plan } = planGoats(data, sampler, TUNING, clear), seat = { x: 0, z: 0, hx: 1, hz: 0 }
   return {
-    fauna, buggy, seat, names: ['Mountain goat nanny', 'Mountain goat kid', 'Mountain goat yearling', 'Mountain goat billy'],
+    fauna, buggy, seat, camera, names: ['Mountain goat nanny', 'Mountain goat kid', 'Mountain goat yearling', 'Mountain goat billy'],
     goat: (name: string) => scene.getObjectByName(name)!,
     drive(x: number, z: number, vx: number, vz: number) {
       clock += .05; seconds += .05
@@ -1025,9 +1027,9 @@ function buggyAmongGoats() {
       fauna.update(seconds)
     },
     /** Go on to a time this goat is standing, far enough ahead that the animals' clock jumps there instead of gliding. */
-    settle(m: number, skip = 200) {
+    settle(m: number, skip = 200, least = 6) {
       clock += skip
-      while (creatureStanding(plan, 0, m, clock + 1, seat) < 6) clock += 1
+      while (creatureStanding(plan, 0, m, clock + 1, seat) < least) clock += 1
       // Too far off for the kid to come and look at.
       camera.position.set(seat.x, ground(seat.x, seat.z) + 12, seat.z + 30)
     },
@@ -1205,4 +1207,27 @@ it('all four stand still for a player whose graphics draw only one of them', () 
       expect(asked.has(m), `${names[m]} was asked to stay`).toBe(true)
     }
   } finally { fauna.dispose() }
+}, 60_000)
+
+it('are heard to step off only where they are drawn', () => {
+  const { ground } = worlds.get(SEEDS[0])!
+  const heard = [GOATS_PER_BAND, 1].map(drawn => {
+    goatsDrawn.value = drawn
+    const { fauna, seat, camera, drive, settle } = buggyAmongGoats()
+    setWorldVehicles(() => [])
+    let hooves = 0
+    const deaf = onCreatureSound(kind => { if (kind === CREATURE_SOUND_HOOVES) hooves++ })
+    try {
+      // At a long stop the kid comes to look at somebody who waits quietly a few metres in front of it.
+      for (let stop = 0; stop < 8; stop++) {
+        settle(1, 200, 20)
+        const x = seat.x + 5.5 * seat.hx, z = seat.z + 5.5 * seat.hz
+        camera.position.set(x, ground(x, z) + 1, z)
+        for (let i = 0; i < 200; i++) drive(x, z, 0, 0)
+      }
+    } finally { deaf(); fauna.dispose() }
+    return hooves
+  })
+  expect(heard[0], 'times a kid that is drawn was heard').toBeGreaterThan(0)
+  expect(heard[1], 'times one that is not').toBe(0)
 }, 60_000)

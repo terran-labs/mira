@@ -46,8 +46,9 @@ describe('one foreleg ahead at the water', () => {
 
   it('is there while the family drinks and nowhere else on its round, and nothing planted moves', () => {
     const world = { seed: 5, water: 0, ground: (x: number, z: number) => .05 * (z + 18) + .12 * Math.sin(x * .21) }
-    const family = (shore?: number): GroupSpec => ({
-      ...SIERRA_DEER_FAMILY, home: { x: 0, z: 0, radius: 30 },
+    // Neither may pick its place at the water by how far its lips reach, or the two would walk different rounds.
+    const family = (shore?: number): GroupSpec & { shallows?: undefined } => ({
+      ...SIERRA_DEER_FAMILY, home: { x: 0, z: 0, radius: 30 }, shallows: undefined,
       members: SIERRA_DEER_FAMILY.members.map(member => ({ ...member, species: { ...member.species, shore } })),
     })
     const plan = planCreatures(world, [family(by)]), square = planCreatures(world, [family()]), herd = plan.groups[0]
