@@ -357,4 +357,27 @@ describe('voice comes back by itself', () => {
     await c.frame(true, VOICE_ROSTER_GRACE_MS + 1)
     expect([...members]).toEqual([7]) // 8 really left
   })
+
+  // Only the row lingers. The bug: a ring, glow or level on the nameplate, minimap or Voice tab
+  // for a player whose voice has already gone, for as long as the grace keeps their row.
+  it('never marks a player as speaking once they have left, even while their row lingers and sound still plays', async () => {
+    const c = await turnedOn()
+    const members = (c.vc as unknown as { members: Set<number> }).members
+    c.vc.receive({ type: 'voice-ready', from: 2, enabled: true } as never)
+    speaker(c.vc) // player 2, loud, and their audio keeps reading loud after they leave
+    await c.frame(true, 200)
+    expect(c.vc.isSpeaking(2)).toBe(true)
+    c.vc.receive({ type: 'voice-ready', from: 2, enabled: false } as never)
+    expect(c.vc.isSpeaking(2)).toBe(false) // from the moment the room says so, not a poll later
+    expect(c.vc.anySpeaking).toBe(false)
+    for (let i = 0; i < 5; i++) {
+      await c.frame(true, 200)
+      expect(members.has(2)).toBe(true) // the row is still there
+      expect(c.vc.isSpeaking(2)).toBe(false)
+    }
+    // Back within the grace and still loud: marked again.
+    c.vc.receive({ type: 'voice-ready', from: 2, enabled: true } as never)
+    await c.frame(true, 200)
+    expect(c.vc.isSpeaking(2)).toBe(true)
+  })
 })

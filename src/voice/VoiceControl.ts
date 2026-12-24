@@ -308,6 +308,8 @@ export class VoiceControl {
         } else if (this.members.has(msg.from)) {
           this.leaving.set(msg.from, performance.now() + VOICE_ROSTER_GRACE_MS)
           this.pendingStreams.delete(msg.from)
+          // Only the row lingers: from this moment they are not marked as speaking anywhere.
+          if (this.talking.has(msg.from)) this.setTalking(msg.from, false)
           return
         }
         this.render()
@@ -436,7 +438,9 @@ export class VoiceControl {
     if (now < this.nextLevels) return
     this.nextLevels = now + SPEAKING_POLL_MS
     for (const [id, speaker] of this.speakers) {
-      const loud = !this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
+      // Someone on their way out of the list (the roster grace) is never marked, whatever still plays.
+      if (this.leaving.has(id)) { if (this.talking.has(id)) this.setTalking(id, false); continue }
+      const loud =!this.host.muted(id) && speaker.level() >= SPEAKING_LEVEL
       if (loud) this.lastSpeech.set(id, now)
       const on = loud || (this.talking.has(id) && !this.host.muted(id) && now - (this.lastSpeech.get(id) ?? -Infinity) < SPEAKING_HOLD_MS)
       if (on !== this.talking.has(id)) this.setTalking(id, on)
