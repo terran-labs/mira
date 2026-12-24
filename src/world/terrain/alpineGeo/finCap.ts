@@ -16,13 +16,22 @@
  * plus that slope times the distance, and the sweeps repeat until nothing moves (at most FIN_CAP.sweeps).
  *
  * It only lowers, so nothing is buried. Left alone: reserved ground (alpineReservedSites: pads, lakes
- * and pools, rivers and their banks, structures, caves and caverns, the Ascent), the inland lakes, and a
- * road's graded flat with the cell beyond it where its bank starts. alpineReservedSites carries no roads,
- * so the cap reads data.roadDist for them.
+ * and pools, rivers and their banks, structures, caves and caverns, the Ascent), the inland lakes, a
+ * road's graded flat with the cell beyond it where its bank starts, and the horn. alpineReservedSites
+ * carries no roads, so the cap reads data.roadDist for them.
  *
- * Every Alpine world, with no revision test and no link value (#1054: a change that is better in every
- * way goes to every world). A vehicle saved standing on a fin is left in the air over the lowered ground
- * and settles by physics, which the rule that nothing but physics moves a player allows.
+ * The horn keeps its crags. Its disc is the layout's volcano at 1.15 times its radius, the same disc the
+ * geomorph and glaciated passes leave as it stands. On today's ground the rule would take 30 to 55 m off
+ * single crags high on the horn and lower the world's highest point by up to 22 m (#1009 census, 24
+ * December 2026). That is the skyline a player sees from the pad on every Alpine world, it is real crag
+ * rather than a fault, and nobody asked for it to change. Capping it would be its own change, judged
+ * from matched frames.
+ *
+ * It runs in defaultPasses, so on every Alpine world from revision 2 (the core planetary generator),
+ * with no revision test and no link value (#1054: a change that is better in every way goes to every
+ * world). Revisions 0 and 1 run the glacial basin pipeline (passesForWorld) and do not get it. A vehicle
+ * saved standing on a fin is left in the air over the lowered ground and settles by physics, which the
+ * rule that nothing but physics moves a player allows.
  */
 import type { TerrainData, TerrainPass } from '../generate'
 import { KIND_ALPINE } from '../settings'
@@ -117,6 +126,8 @@ export function finKeep(data: TerrainData): Uint8Array {
   for (const d of sites.discs) disc(d.x, d.z, d.radius)
   for (const r of sites.rivers) visitNearPolyline(data, r.points, false, r.radius, k => { keep[k] = 1 })
   for (const lake of data.inlandLakes ?? []) disc(lake.x, lake.z, lake.radius + 12)
+  const { volcano } = data.layout
+  disc(volcano.x, volcano.z, volcano.radius * 1.15)
   const road = ROAD_FLAT_HALF + cell
   for (let k = 0; k < n * n; k++) if (data.roadDist[k] <= road) keep[k] = 1
   // The wrap copies keep what the cells they copy keep.

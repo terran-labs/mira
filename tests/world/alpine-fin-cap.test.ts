@@ -4,7 +4,8 @@
  * cavern, trough and road-bank passes leave one-cell needles 40 to 160 m tall. What must stay true:
  *  - outside reserved ground no cell stands more than FIN_CAP.slope times the distance over both cells one
  *    or two cells away on either side, along x, z or a diagonal (no blade, no needle);
- *  - the cap only lowers, and leaves walls seen edge on, ordinary arêtes and reserved ground as they were.
+ *  - the cap only lowers, and leaves walls seen edge on, ordinary arêtes, reserved ground and the horn as
+ *    they were, so the world's highest point does not move.
  */
 import { describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
@@ -75,6 +76,9 @@ describe('Alpine fin cap (#1009)', () => {
       }
     }
     expect(lowered, 'the raw world has fins to cap').toBeGreaterThan(0)
+    let top = -Infinity, topRaw = -Infinity
+    for (let k = 0; k < n * n; k++) { if (capped.heights[k] > top) top = capped.heights[k]; if (raw[k] > topRaw) topRaw = raw[k] }
+    expect(top, 'the horn keeps its crags: the highest point does not move').toBe(topRaw)
     const blade = Math.round((-856 + capped.size / 2) / capped.cell) * n + Math.round((-448 + capped.size / 2) / capped.cell)
     expect(capped.heights[blade], 'the #830 blade at (-448, -856) is lowered').toBeLessThan(raw[blade])
     let worst = 0, at = ''
