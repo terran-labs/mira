@@ -115,7 +115,9 @@ export function waftShape(rig: WaftRig, detail: Detail, bell: Bell) {
         + .021 * sin(3 * a - 4 * t) + (petals ? .046 : .019) * lobe)
       const front = smooth(cos(a), .18, .62)
       const hood = front * exp(-(((t - .43) / .15) ** 2))
-      const y = section.y + (petals ? .087 : .028) * lobe + .035 * top * (rib - .4) + hood * .065
+      // The narrow hem needs a little extra fall over the raised sleeve.
+      const shoulder = petals ? 0 : .068 * smooth(sin(a), .68, .99) * lip * smooth(t, 0, .09)
+      const y = section.y + (petals ? .087 : .028) * lobe + .035 * top * (rib - .4) + hood * .065 - shoulder
       // A shallow hollow hugs the eyes. Above them the skin rounds forward
       // into the brow, leaving both upper lids clear when the bell bows.
       const cheek = front * smooth(y, .09, .26) * (1 - smooth(y, .525, .77))
