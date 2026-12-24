@@ -113,15 +113,17 @@ export const GEOMORPH = {
   /** How far loose rock's angle of repose is eased at the foot of a range (0 none): soil-mantled
    * footslopes lie gentler than the rock above, so flanks sweep up concave. */
   footEase: 0,
-  /** The glaciated range's profile in from the valley floor: run (m) and grade of the footslope,
-   * the trough wall and the shoulder, then the grade of the summit rock above it. */
-  footRun: 90,
-  footGrade: 0.16,
-  wallRun: 90,
-  wallGrade: 0.62,
-  shoulderRun: 110,
-  shoulderGrade: 0.08,
-  peakGrade: 0.6,
+  /** The glaciated range's profile in from the valley floor to the crest: the footslope, the trough
+   * wall and the shoulder, each as a share of the way in and a share of the peak's height. The
+   * summit rock takes what is left of both. */
+  footShare: 0.22,
+  footRise: 0.09,
+  wallShare: 0.22,
+  wallRise: 0.36,
+  shoulderShare: 0.22,
+  shoulderRise: 0.06,
+  /** Half-width (m) of a massif that carries a full-height peak. */
+  massifRun: 300,
   /** How far ridges are rounded before the ice comes (0 none): the old rolling upland that cirques
    * then bite into, leaving gentle shoulders and high ground between sharp headwalls. */
   upland: 0,
@@ -1095,40 +1097,78 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
+    // How wide is the massif each cell stands in: the distance at its crest, carried down its
+    // flanks. Sweeps forward and back, twice, like the distance itself.
+    const crest = Float64Array.from(dist)
+    for (let k = 0; k < fineCount; k++) if (crest[k] >= FAR) crest[k] = 0
+    for (let round = 0; round < 3; round++) {
+      for (let j = 0; j < fineN; j++) {
+        const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
+        for (let i = 0; i < fineN; i++) {
+          const k = row + i
+          const d = dist[k]
+          if (!(d > 0)) continue
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let m = crest[k]
+          let q = row + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = up + i; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = up + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = up + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          crest[k] = m
+        }
+      }
+      for (let j = nM1; j >= 0; j--) {
+        const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
+        for (let i = nM1; i >= 0; i--) {
+          const k = row + i
+          const d = dist[k]
+          if (!(d > 0)) continue
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let m = crest[k]
+          let q = row + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = dn + i; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = dn + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          q = dn + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
+          crest[k] = m
+        }
+      }
+    }
+    const width = blur(crest, fineN, 6, 2)
     const pSeed = subSeed(options.seed, 1009)
-    let topProfile = 0
+    const invRun = 1 / T.massifRun
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
         const k = j * fineN + i
-        if (!(dist[k] > 0) || dist[k] >= FAR) { target[k] = 0; continue }
+        const d = dist[k] >= FAR ? 0 : dist[k]
+        const wHere = width[k] > d ? width[k] : d
+        if (!(d > 0) || !(wHere > 1)) { target[k] = 0; continue }
         const xN = (i * fineCell) / size
-        const run = 0.8 + 0.4 * pperlin(xN * 3, zN * 3, pSeed, 3, 3)
+        const run = 0.85 + 0.3 * pperlin(xN * 3, zN * 3, pSeed, 3, 3)
         const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
         const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
-        const d = dist[k] * run
-        const a = T.footRun
-        const b = a + T.wallRun * (1 + 0.35 * tall)
-        const c = b + T.shoulderRun * (1 + 0.7 * wide)
-        let p = d < a ? d * T.footGrade : a * T.footGrade
-        if (d > a) p += ((d < b ? d : b) - a) * T.wallGrade
-        if (d > b) p += ((d < c ? d : c) - b) * T.shoulderGrade
-        if (d > c) p += (d - c) * T.peakGrade
-        target[k] = p
-        if (p > topProfile) topProfile = p
+        // A wide massif carries a full-height peak; a narrow one is a lower ridge of the same build.
+        let w = wHere * invRun
+        if (w > 1.25) w = 1.25
+        const peak = T.summit * (0.5 * w + 0.5 * w * (2 - (w > 1 ? 1 : w)))
+        let t = d * run / wHere
+        if (t > 1) t = 1
+        // Footslope, trough wall, shoulder, summit rock, as shares of the way in and of the height.
+        const t1 = T.footShare
+        const t2 = t1 + T.wallShare * (1 + 0.3 * tall)
+        let t3 = t2 + T.shoulderShare * (1 + 0.7 * wide)
+        if (t3 > 0.92) t3 = 0.92
+        const h1 = T.footRise, h2 = h1 + T.wallRise, h3 = h2 + T.shoulderRise
+        let p: number
+        if (t < t1) p = h1 * t / t1
+        else if (t < t2) p = h1 + (h2 - h1) * (t - t1) / (t2 - t1)
+        else if (t < t3) p = h2 + (h3 - h2) * (t - t2) / (t3 - t2)
+        else p = h3 + (1 - h3) * (t - t3) / (1 - t3)
+        target[k] = peak * p
       }
     }
-    // The widest massif's peak stands at the summit height. A world of narrow massifs is not
-    // stretched far to reach it: its mountains are lower instead of steeper.
-    const fit = topProfile > 1 ? clamp(T.summit / topProfile, 0.3, 1.2) : 1
     const shaped = blur(target, fineN, 2, 2)
-    for (let k = 0; k < fineCount; k++) {
-      // Above the summit height the profile bends over into a rounded top.
-      let t = shaped[k] * fit
-      const over = t - 0.8 * T.summit
-      if (over > 0) t = 0.8 * T.summit + over / (1 + over / (0.25 * T.summit))
-      target[k] = t
-    }
+    for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
   } else {
     for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
   }
