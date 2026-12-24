@@ -19,7 +19,7 @@
 import { SHAFT_REACH, underwaterShafts } from '../water/shafts'
 import { mediumHere } from '../water/drawnSurface'
 import { cameraInLavaNode } from '../water/daylight'
-import { scatteredWater } from '../water/underwater'
+import { scatteredWater, stripped } from '../water/underwater'
 import { callLavaMediumGlow } from '../water/lavaMedium'
 import { BackSide, BoxGeometry, LessEqualDepth, Mesh, NodeMaterial, Vector2, Vector3, Vector4, type Camera, type Node, type WebGPURenderer } from 'three/webgpu'
 import { DataTexture, LinearFilter, RepeatWrapping, SRGBColorSpace } from 'three/webgpu'
@@ -1446,7 +1446,7 @@ export class AlienSkyMesh extends Mesh {
       // 2 = water-only, 3 = water+lava). Prunes dead lavaMediumGlow on water worlds and Snell/water
       // shafts on lava-only worlds.
       const medium = skyLiquidMode > 0
-        ? (mediumHere(this.underwaterMix, undefined, true) as N).toVar()
+        ? ((stripped('mask') ? float(this.underwaterMix) : mediumHere(this.underwaterMix, undefined, true)) as N).toVar()
         : float(0)
       // Under water (#648) the sky is seen through the surface: every sight line inside Snell's
       // window is bent to the air direction it came from (n = 1.333), so the whole sky squeezes
@@ -2171,7 +2171,7 @@ export class AlienSkyMesh extends Mesh {
             })
           })
           const shafts = float(0).toVar()
-          If(this.underwaterShaftState.y.greaterThan(0), () => {
+          if (!stripped('shafts')) If(this.underwaterShaftState.y.greaterThan(0), () => {
             shafts.assign(underwaterShafts(viewDir, pathToAir, level, sunDir, this.underwaterShaftState.y))
           })
           // The sun from below (#648): not a disc with a halo but a soft bright patch where the sun
@@ -2344,7 +2344,8 @@ export class AlienSkyMesh extends Mesh {
       const hasLava = !dry && (seaKind === 0 || terrainKind === 0)
       const baseLiquidMode = (hasLava ? 1 : 0) | (hasWater ? 2 : 0)
       this.latchedLiquidMode |= baseLiquidMode
-      const skyLiquidMode = (leanMobile ? this.latchedLiquidMode : 3) as 0 | 1 | 2 | 3
+      // MEASUREMENT ONLY (#1106), never merges: `sky` leaves the water out of the sky's shader.
+      const skyLiquidMode = (stripped('sky') ? 0 : leanMobile ? this.latchedLiquidMode : 3) as 0 | 1 | 2 | 3
       const sunDogFreq = Number(params.get('weather.sunDogFrequency')?.value ?? 0.5)
       const sunHaloVal = Number(params.get('sky.sunHalo')?.value ?? 1)
       const snowLineVal = Number(params.get('terrain.snowLine')?.value ?? 2)

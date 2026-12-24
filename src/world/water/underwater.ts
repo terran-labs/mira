@@ -60,12 +60,13 @@ type N = any // TSL node
  * block out of every material's shader, read once at start, so a one at a time load on the phone
  * shows which piece costs the compile time. Absent, nothing changes. Pieces: `water` (the whole
  * block, as a world without water), `litlean` (lit materials take the unlit path), `sky` (the sky
- * dome takes the unlit path), `bed` (light pattern on beds), `column` (water seen from above),
+ * dome's own water code), `bed` (light pattern on beds), `column` (water seen from above),
  * `shafts`, `mask` (the per pixel waterline test), `cockpit` (the dry cockpit test), `ray`
- * (the way out through the surface and Snell's window).
+ * (the way out through the surface and Snell's window). `sky`, `mask` and `shafts` reach the sky
+ * dome's own water code too (AlienSkyMesh.ts), and `mask` and `shafts` the water surface's.
  */
 const UW_STRIP = new Set((typeof location !== 'undefined' ? new URLSearchParams(location.search).get('uwStrip') ?? '' : '').split(',').filter(Boolean))
-const stripped = (piece: string): boolean => UW_STRIP.has(piece)
+export const stripped = (piece: string): boolean => UW_STRIP.has(piece)
 
 export const waterUnderwater = defineParam<boolean>({ id: 'water.underwater', label: 'Underwater camera', group: 'Water', scope: 'client', default: true })
 /** How much light there is under water. 1 ships; the floor with depth holds at any setting. */
@@ -563,7 +564,6 @@ export class Underwater {
       const leanLiquid = mat.userData.leanFog === 'fx' || mat.isSpriteNodeMaterial
         || mat.isMeshBasicNodeMaterial || mat.isMeshBasicMaterial || mat.isPointsNodeMaterial
         || (stripped('litlean') && !waterSurfaceMaterials.has(mat) && !lavaSurfaceMaterials.has(mat))
-        || (stripped('sky') && mat.name === 'sky-dome')
       if (!includeWater && !includeLava) return air
       if (leanLiquid) {
         const source = vec4(output).toVar()
@@ -795,8 +795,8 @@ export class Underwater {
       airUnder.set(node, this.savedFog)
       waterFogComposerByNode.set(node, (plain, composeAbove, evalAirLayers) => Fn(() => {
       const p = positionWorld
-      const here = mediumHere(blend).toVar()
-      const inWater = mediumHere(cameraInWaterNode, 1).toVar()
+      const here = (stripped('mask') ? float(blend) : mediumHere(blend)).toVar()
+      const inWater = (stripped('mask') ? float(cameraInWaterNode) : mediumHere(cameraInWaterNode, 1)).toVar()
       const distSq = positionView.dot(positionView).toVar()
       const below = causticLevel.sub(p.y).toVar()
       const lit = vec3(plain.rgb).toVar()
@@ -855,7 +855,7 @@ export class Underwater {
             const incident = select(emerges, airRgb, lit)
             const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
             const shafts = float(0).toVar()
-            If(causticGain.greaterThan(0.001), () => {
+            if (!stripped('shafts')) If(causticGain.greaterThan(0.001), () => {
               shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
             })
             const residual = kept.mul(smoothstep(0, 0.1, kept))
