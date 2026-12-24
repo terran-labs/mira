@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildRiverSurface, buildStillSurface } from '../../src/world/water/surface'
-import { RiverBed } from '../../src/world/water/riverBed'
+import { RiverBed, gravelPixels } from '../../src/world/water/riverBed'
 import { cascadeSpraySources } from '../../src/world/water/mist'
 
 describe('river sediment', () => {
@@ -22,6 +22,22 @@ describe('river sediment', () => {
     expect(sample(2048, 2048)).toEqual(centre)
     bed.update(0, 300)
     expect(bed.rows[0].z).toBe(0)
+  })
+})
+
+describe('the gravel phones read', () => {
+  it('is stones on sand and meets itself at every edge', () => {
+    const n = 512, px = gravelPixels(n)
+    const at = (x: number, y: number) => px[((y % n) * n + x % n) * 4 + 3]
+    let stone = 0, seam = 0, inside = 0
+    for (let i = 0; i < n * n; i++) if (px[i * 4 + 3] > 0) stone++
+    for (let i = 0; i < n; i++) {
+      seam += Math.abs(at(n - 1, i) - at(n, i)) + Math.abs(at(i, n - 1) - at(i, n))
+      inside += Math.abs(at(200, i) - at(201, i)) + Math.abs(at(i, 200) - at(i, 201))
+    }
+    expect(stone / (n * n)).toBeGreaterThan(0.2)
+    expect(stone / (n * n)).toBeLessThan(0.95)
+    expect(seam).toBeLessThan(inside * 1.6)
   })
 })
 
