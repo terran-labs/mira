@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Game } from '../../src/core/Game'
 import { CoveredClimbRun } from '../../src/core/coveredClimb'
 import { GOVERNOR, QualityGovernor } from '../../src/core/quality'
+import { params } from '../../shared/params'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -82,6 +83,25 @@ it('gives the game back at the old level when Resume interrupts a climb', async 
   expect(game.isApplyingQuality).toBe(false) // the next frame draws
   expect(game.climbJob).toBeNull()
   expect(governor.noteCoveredClimb).toHaveBeenCalledExactlyOnceWith(2, false)
+})
+
+it('draws the first frame of play at the level the climb left, not at the half-built one', async () => {
+  const { game, governor } = await climbing()
+  game.view = () => 'playing'
+  game.resumePlay('playing')
+  expect(governor.level).toBe(1) // at once: this same frame goes on to draw
+})
+
+// After a stopped climb the last change reads "from High", as a drop from High in play does. Only the
+// second leaves High's shaders alive; the first would build the rest of them in front of the player.
+it('takes no climb in view to a level that was left half prepared', () => {
+  const change = { from: 3, to: 2, by: 'governor', covered: false, abandoned: undefined as true | undefined }
+  const governor = {} as { canClimbVisible(level: number): boolean }
+  const quality = { governor, levelChanges: [change], renderPreset: () => ({ value: () => params.get('gfx.shadowQuality')?.value }) }
+  Object.assign(Object.create(Game.prototype), { quality }).setPostChain({ hasRenderPreset: () => true })
+  expect(governor.canClimbVisible(3)).toBe(true)
+  change.abandoned = true
+  expect(governor.canClimbVisible(3)).toBe(false)
 })
 
 it('does not blame a level for a climb the world ended', async () => {

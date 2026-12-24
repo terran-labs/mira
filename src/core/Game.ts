@@ -1556,10 +1556,17 @@ export class Game {
 
   /**
    * Resume gives the game back at once (#932). A climb still being prepared stops before this frame
-   * draws, and the next frame is the level it left. One already on its last ordinary frames
+   * draws, and this frame is already the level it left. One already on its last ordinary frames
    * (settlingQuality) is ready, and stays.
    */
-  private resumePlay(view: ViewState): void { if (view === 'playing' && !this.settlingQuality) this.climbRun?.abort('resumed') }
+  private resumePlay(view: ViewState): void {
+    if (view !== 'playing' || this.settlingQuality || !this.climbRun) return
+    this.climbRun.abort('resumed')
+    // Now, not when the job hears of it: that is after this frame, which would draw the half-built level.
+    this.climbGoBack?.()
+  }
+  /** Puts back the level a covered climb left, while one is being prepared. Safe to call twice. */
+  private climbGoBack?: () => void
 
   private takeCoveredClimb(): Promise<void> {
     return this.runCoveredClimb().catch(error => console.warn('Covered climb failed', error))
@@ -1625,6 +1632,9 @@ export class Game {
     const slices: number[] = []
     const slice = (work: () => void) => { const t = performance.now(); try { work() } finally { slices.push(performance.now() - t) } }
     let climbed = false, to = from
+    // Only Auto's own climb goes back: a level the player chose from the menu meanwhile, even
+    // the one being climbed to, is theirs.
+    const goBack = () => { const g = q.governor; if (g.level === to && to !== from && g.auto && !g.levelPinned) q.abandonClimb(from) }
     const work = async () => {
       await frame(); check()
       if (!q.pendingClimbReady()) return
@@ -1633,6 +1643,7 @@ export class Game {
       slice(() => { climbed = q.takePendingClimb() !== null })
       if (!climbed) return
       to = q.governor.level
+      this.climbGoBack = goBack
       longFrames.event('Covered climb')
       await frame(); await frame(); check() // systems adopt the new level in their own updates
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
@@ -1714,9 +1725,6 @@ export class Game {
       if (climbed && (outcome === 'done' || outcome === 'resumed')) q.governor.noteCoveredClimb(to, outcome === 'done')
       if (outcome === 'done') { if (climbed) this.climbStats.taken++ }
       else if (climbed) {
-        // Only Auto's own climb goes back: a level the player chose from the menu meanwhile, even
-        // the one being climbed to, is theirs.
-        const goBack = () => { const g = q.governor; if (g.level === to && g.auto && !g.levelPinned) q.abandonClimb(from) }
         // Reapplying a preset runs terrain and vehicle listeners. Under a planet flight, wait for the cloud.
         if (outcome === 'aborted' && this.holdDraws) this.heldClimbRollback = goBack
         else goBack()
@@ -1726,7 +1734,7 @@ export class Game {
       }
     } finally {
       run.abort()
-      if (this.climbRun === run) this.climbRun = null
+      if (this.climbRun === run) { this.climbRun = null; this.climbGoBack = undefined }
       this.applyingQuality = false
       this.settlingQuality = false
       Object.assign(this.climbStats, { lastMs: Math.round(performance.now() - start), slices: slices.map(Math.round), longestSliceMs: Math.round(Math.max(0, ...slices)) })
@@ -2670,7 +2678,8 @@ export class Game {
     if (chain) disposeSharedRideHullFallback()
     this.quality.governor.canClimbVisible = level => {
       const last = this.quality.levelChanges.at(-1)
-      if (last?.from !== level) return false
+      // A level left half prepared is not one whose pipelines are alive (#932).
+      if (last?.from !== level || last.abandoned) return false
       const target = this.quality.renderPreset(level, true)
       // Only a change in cascade count invalidates the shadow shader. Low keeps the two Medium cascades idle.
       return Math.max(1, Number(target.value('gfx.shadowQuality'))) === Math.max(1, Number(params.get('gfx.shadowQuality')?.value)) &&

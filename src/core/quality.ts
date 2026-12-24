@@ -1661,7 +1661,7 @@ export interface QualityState {
   readonly overrides: Readonly<Record<string, ParamValue>>
 }
 /** One level change, for diagnostics: who made it, whether it was covered, and the pipelines it built. */
-export interface LevelChangeRecord { from: QualityLevel; to: QualityLevel; by: 'player' | 'governor' | 'start'; covered: boolean; pipelinesCreated: number | null }
+export interface LevelChangeRecord { from: QualityLevel; to: QualityLevel; by: 'player' | 'governor' | 'start'; covered: boolean; pipelinesCreated: number | null; /** The level left was a climb stopped before it was prepared. */ abandoned?: true }
 /** Bind methods to their controller before passing this interface to presentation code. */
 export interface QualitySource {
   readonly qualityLevels: ReadonlyArray<{ readonly index: QualityLevel; readonly name: string }>
@@ -2052,6 +2052,8 @@ export class QualityController implements QualitySource {
     const change = this.governor.reset(level, 'climb-abandoned')
     this.lastReason = change.reason
     this.apply('governor', true)
+    const record = this.levelChanges.at(-1)
+    if (record?.to === level) record.abandoned = true
   }
   private hasManualPostEffects(): boolean {
     for (const id of MANUAL_POST_IDS) {
