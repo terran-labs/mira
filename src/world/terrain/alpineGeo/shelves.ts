@@ -152,6 +152,29 @@ export const GOAT_LEDGES: Partial<Tuning> = {
   spacing: 50,
 }
 
+/**
+ * Links between the glaciated range's treads (#820 on #1009, alpineGeomorph 2): the landform owns every
+ * tread, so each "shelf" here is only a landing at a tread's outer edge, and its approach is the ramp,
+ * cut across the riser below at a grade a Buggy climbs. A wall as steep as a goat ledge's so the cut
+ * meets the hard bands' rock; no rim (the tread is the landform's).
+ */
+export const BENCH_LINKS: Partial<Tuning> = {
+  minLength: 12,
+  maxLength: 40,
+  minWidth: 10,
+  maxWidth: 10,
+  approachWidth: 10,
+  approachGrade: 0.2,
+  traceMinSlope: 0.2,
+  traceMaxSlope: 3,
+  wall: 3,
+  wallRun: 12,
+  maxCut: 26,
+  rimHeight: 0,
+  spacing: 40,
+  maxShelves: 60,
+}
+
 type Tuning = { -readonly [K in keyof typeof SHELVES]: number }
 
 export interface ShelfGrid {
@@ -184,6 +207,13 @@ export interface ShelfOptions {
   pads?: readonly { x: number; z: number }[]
   /** Arrival pads and designed landforms left untouched, each with a radius. */
   keep: readonly { x: number; z: number; radius: number }[]
+  /**
+   * Link mode (#820 on #1009's glaciated range): start from these points, the outer edges of treads the
+   * landform already cut, instead of searching the flank for bed tops. Each keeps a short landing and an
+   * approach that descends across the riser below until it meets ground a vehicle reaches: a ramp from
+   * tread to tread. Tried lowest first, so each links onto the one below it.
+   */
+  sites?: readonly { x: number; z: number }[]
   timings?: Record<string, number>
 }
 
@@ -309,8 +339,12 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   // 1. Seeds: on the ordinary flank, at the hard top of a bed, standing above their surroundings.
   type Seed = { x: number; z: number; score: number; order: number }
   const seeds: Seed[] = []
-  const lattice = Math.max(1, Math.round(size / T.seedSpacing))
-  const stepXZ = size / lattice
+  const lattice = options.sites ? 0 : Math.max(1, Math.round(size / T.seedSpacing))
+  const stepXZ = size / Math.max(1, lattice)
+  for (const site of options.sites ?? []) {
+    if (kept(site.x, site.z, 20)) continue
+    seeds.push({ x: site.x, z: site.z, score: height(site.x, site.z), order: seeds.length })
+  }
   for (let b = 0; b < lattice; b++) for (let a = 0; a < lattice; a++) {
     const x = -half + (a + 0.5) * stepXZ, z = -half + (b + 0.5) * stepXZ
     const y = height(x, z)

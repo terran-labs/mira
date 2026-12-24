@@ -1,8 +1,8 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
-import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
-import { findBenchPatches } from './benchPatches'
+import { BENCH_LINKS, carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
+import { BENCH_PATCHES, findBenchPatches, type BenchPatch } from './benchPatches'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -42,16 +42,15 @@ export const graniteShelvesPass: TerrainPass = {
   run(data) {
     const s = data.settings
     if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2) return
-    if (s.alpineShelves === 1) carveShelves(data)
+    // On #1009's glaciated range (alpineGeomorph 2) the landform cuts every tread; the shelves pass
+    // only links them with ramps. Elsewhere it carves its own shelves and goat ledges, as before.
+    if (s.alpineShelves === 1) (s.alpineGeomorph === 2 ? linkTreads : carveShelves)(data)
     // Read back last, from the ground every carve has left: data only, the ground is unchanged, so
     // any world (shelves on or off, any landform) gets its benches listed for the goats.
     const t0 = performance.now()
     const pad = data.layout.spawns[0]
     if (pad) {
-      const { water } = shelfKeepOuts(data)
-      const blocked = water
-      for (let k = 0; k < blocked.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) blocked[k] = 1
-      const found = findBenchPatches(data, { pad, blocked })
+      const found = findBenchPatches(data, { pad, blocked: patchBlocked(data) })
       data.benchPatches = found.patches
       data.benchLinks = found.links
     }
@@ -59,7 +58,8 @@ export const graniteShelvesPass: TerrainPass = {
   },
 }
 
-function carveShelves(data: TerrainData): void {
+/** What every shelf carve keeps clear of: the volcano, the pads, and (built on demand) roads and reserved ground. */
+function carveSetup(data: TerrainData) {
   const { volcano } = data.layout
   const keep = [
     { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
@@ -75,7 +75,64 @@ function carveShelves(data: TerrainData): void {
     const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
     return (prepared = { roadClear, ...shelfKeepOuts(data) })
   }
-  const pads = data.layout.spawns
+  return { keep, prepare, pads: data.layout.spawns }
+}
+
+/** Water and road envelopes, per grid vertex: where no bench patch lies and no goat lives. */
+function patchBlocked(data: TerrainData): Uint8Array {
+  const { water } = shelfKeepOuts(data)
+  for (let k = 0; k < water.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) water[k] = 1
+  return water
+}
+
+/**
+ * Ramps between the glaciated range's treads (#820 on #1009). Every tread a Buggy cannot reach yet gets
+ * a landing at its outer edge and a ramp down across the riser below, onto ground it can: lowest first,
+ * so a flight of treads links up one by one. The treads themselves are the landform's and stay as cut.
+ */
+function linkTreads(data: TerrainData): void {
+  const pad = data.layout.spawns[0]
+  if (!pad) return
+  const { patches } = findBenchPatches(data, { pad, blocked: patchBlocked(data) })
+  const sites = treadEdges(data, patches.filter(p => !p.drivable))
+  const { keep, prepare, pads } = carveSetup(data)
+  const links = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, sites, label: 'benchLinks', timings: data.timings }, BENCH_LINKS)
+  data.graniteShelves = links.shelves
+  data.goatLedges = []
+  data.graniteShelfClear = links.clear
+}
+
+/**
+ * The outer edge of each tread: from its standing spot, downhill as the massif falls (its gradient over
+ * 80 m), to the last point before the ground steepens into the riser below. None where the massif has no
+ * clear fall or no edge within 80 m.
+ */
+function treadEdges(data: TerrainData, patches: readonly BenchPatch[]): { x: number; z: number }[] {
+  const n = data.resolution, span = n - 1, cell = data.cell, half = data.size / 2, h = data.heights
+  const at = (i: number, j: number) => h[((j % span) + span) % span * n + ((i % span) + span) % span]
+  const height = (x: number, z: number) => {
+    const fx = (x + half) / cell, fz = (z + half) / cell
+    const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+    return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
+  }
+  const slope = (x: number, z: number) => Math.hypot(height(x + cell, z) - height(x - cell, z), height(x, z + cell) - height(x, z - cell)) / (2 * cell)
+  const out: { x: number; z: number }[] = []
+  for (const p of patches) {
+    const gx = (height(p.x + 40, p.z) - height(p.x - 40, p.z)) / 80, gz = (height(p.x, p.z + 40) - height(p.x, p.z - 40)) / 80
+    const g = Math.hypot(gx, gz)
+    if (g < 0.05) continue
+    const dx = -gx / g, dz = -gz / g
+    for (let t = 2; t <= 80; t += 2) {
+      if (slope(p.x + dx * t, p.z + dz * t) <= BENCH_PATCHES.tread * 2) continue
+      if (t > 2) out.push({ x: p.x + dx * (t - 2), z: p.z + dz * (t - 2) })
+      break
+    }
+  }
+  return out
+}
+
+function carveShelves(data: TerrainData): void {
+  const { keep, prepare, pads } = carveSetup(data)
   const { shelves, clear, claimed } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads, timings: data.timings })
   // Goat ledges on the steep rock above (prototype), after the shelves: no vehicle approach (no
   // ramp a vehicle climbs reaches rock that steep), and never lowering or filling a shelf's floor
