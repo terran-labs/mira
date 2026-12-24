@@ -1,14 +1,15 @@
 import * as THREE from 'three/webgpu'
-import { attribute, color, float, mix, normalView, normalWorldGeometry, positionView, positionWorld, smoothstep, vec3 } from 'three/tsl'
+import { attribute, color, float, mix, normalView, normalWorldGeometry, positionLocal, positionView, positionWorld, smoothstep, vec3 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { BASALT_BASE, BASALT_GRADE, basaltColumns, DRUMS } from './basaltColumns'
+import { BASALT_BASE, BASALT_GRADE, basaltColumns, DRUMS, MAX_SITES } from './basaltColumns'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hash2, subSeed } from './noise'
+import { paletteFor } from './palettes'
 import { distanceToPolylineCapped } from './raster'
 import { LOOK_KALRAITH } from './regionalGeology'
 import { ROAD_SHOULDER } from './roadConstants'
@@ -42,9 +43,6 @@ function enabled(data: TerrainData) {
   return data.settings.look === LOOK_KALRAITH && (data.settings.volcanicBasalt ?? 0) > 0
 }
 
-// Keep room for a near colonnade even with the entire planet visible on a phone.
-const MAX_SITES = 21
-
 function plant(data: TerrainData, sampler: HeightSampler) {
   const sites: TerrainOutcropping[] = []
   if (!enabled(data)) return sites
@@ -59,26 +57,36 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const sx = 2.1 + unit(3) * 1.65, sz = sx * (0.91 + unit(4) * 0.18)
     const grade = Math.hypot(normal.x, normal.z) / normal.y
     const sy = grade * sz / BASALT_GRADE
-    const radius = 5.7 * Math.max(sx, sz)
+    const radius = 6 * Math.max(sx, sz)
     if (!clearSite(data, x, z, radius, sites)) continue
     // Match the slope with the vertical scale. Reject hung drums and exposed
     // skirts on concave ground instead of levelling the player's terrain.
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const ground = (u: number, v: number) => sampler.heightAt(x + c * u * sx + s * v * sz,
       z - s * u * sx + c * v * sz)
-    if (DRUMS.some(d => Math.abs(ground(d.x, d.z) - y + d.z * grade * sz) > 0.28 * sy)) continue
+    // Rotate only an undisplaced formation. The shader adds the profile
+    // in world Y, whereas the collider adds it before the body rotation.
+    const style = unit(5)
+    const roll = style < 0.28 ? (unit(6) - 0.5) * 0.19 : 0
+    const dipCorrection = style < 0.28 ? 0 : sy * (style < 0.61 ? 0.21 + unit(7) * 0.31 : 0.76 + unit(7) * 0.24)
+    const root = y - 0.11 * sy
+    if (DRUMS.some(d => {
+      const centre = root - d.z * grade * sz + d.x * sx * Math.sin(roll) + 0.06 * sy
+      const exposed = centre - ground(d.x, d.z)
+      return exposed > 0.38 * sy || exposed < -0.55 * sy
+    })) continue
     let footMinY = y, footMaxY = y
-    for (const u of [-4.6, -2.3, 0, 2.3, 4.6]) {
-      for (const v of [-2.9, 0, 2.5]) {
+    for (const u of [-5.4, -2.7, 0, 2.7, 5.4]) {
+      for (const v of [-3.1, 0, 2.3]) {
         const bed = ground(u, v)
         footMinY = Math.min(footMinY, bed)
         footMaxY = Math.max(footMaxY, bed)
       }
     }
-    const skirtBottomY = y + BASALT_BASE * sy
+    const skirtBottomY = root + BASALT_BASE * sy - Math.abs(roll) * radius
     if (footMinY < Math.max(2, skirtBottomY + sy) || footMaxY > y + 4 * sy) continue
-    sites.push({ x, y, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0, archetype: 0,
-      solid: true, footMinY, footMaxY, skirtBottomY, topY: y + sy * 10 })
+    sites.push({ x, y: root, z, sx, sy, sz, radius, yaw, pitch: 0, roll, archetype: 0,
+      solid: true, footMinY, footMaxY, skirtBottomY, dipCorrection, topY: y + sy * 7 })
   }
   return sites
 }
@@ -88,16 +96,19 @@ function createMaterial(mobile: boolean) {
   material.name = 'Weathered columnar basalt'
   if (mobile) material.userData.leanFog = 'fx'
   useAdaptiveRoughEnvironment(material, 0.86)
+  const joint = attribute('cliffCavity', 'vec3')
+  material.positionNode = positionLocal.add(vec3(0, attribute('cliffDip', 'vec2').x.mul(joint.y), 0))
   const p = shadeAt(positionWorld)
-  const streaks = fastNoise3(p.mul(vec3(0.57, 0.083, 0.57)))
-  const grain = fastFractalNoise3(p.mul(1.7), mobile ? 1 : 3, 2.24, 0.56).toVar()
-  const oxide = smoothstep(0.1, 0.61, streaks.add(grain.mul(0.32)).add(normalWorldGeometry.y.mul(0.31)))
-  const stone = mix(color(0x4a4850), color(0x8e6953), oxide)
-    .mul(attribute('basaltTone', 'float')).mul(grain.mul(0.47).add(1))
+  const streaks = fastNoise3(p.mul(vec3(2.5, 0.15, 2.5)))
+  const grain = fastFractalNoise3(p.mul(4.1), mobile ? 1 : 2, 2.24, 0.56).toVar()
+  const basalt = mix(color(0x232733), color(0x37373c), grain.mul(0.18).add(0.48))
+  const dust = smoothstep(0.72, 0.96, normalWorldGeometry.y).mul(grain.mul(0.055).add(0.16))
+  const runoff = smoothstep(0.45, 0.74, streaks).mul(joint.z).mul(0.036)
+  const stone = mix(basalt, color(paletteFor(LOOK_KALRAITH).groundDark), dust.add(runoff)).mul(joint.x)
   material.colorNode = skipInNormalsPrePass(stone, vec3(0.5))
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   // Shallow pitting in the same field as the exposed grain.
-  const h = grain.mul(0.026).mul(float(1).sub(smoothstep(45, 135, positionView.length())))
+  const h = grain.mul(0.0014).mul(float(1).sub(smoothstep(25, 90, positionView.length())))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const a = dy.cross(normalView), b = normalView.cross(dx)
   const det = dx.dot(a)

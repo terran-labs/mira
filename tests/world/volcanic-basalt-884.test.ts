@@ -5,6 +5,7 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
+import { coolingCells, MAX_SITES } from '../../src/world/terrain/basaltColumns'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -16,13 +17,31 @@ import { validateShaderMesh } from '../lib/shaderScope'
 
 beforeAll(initPhysics)
 
+it('packs the cooling front along shared edges, including its irregular flank', () => {
+  const cells = coolingCells()
+  const sides = cells.map(c => c.rim.length)
+  console.log('Cooling cells', sides)
+  expect(sides).toContain(5)
+  expect(sides.filter(n => n === 6).length).toBeGreaterThan(sides.length / 2)
+  const key = (p: { x: number; z: number }) => [p.x.toFixed(5), p.z.toFixed(5)].join(',')
+  const edges = cells.map(({ rim }) => rim.map((p, i) => [key(p), key(rim[(i + 1) % rim.length])]))
+  for (const cell of edges) {
+    const neighbours = edges.filter(other => other !== cell && other.some(([x, y]) =>
+      cell.some(([a, b]) => a === y && b === x)))
+    expect(neighbours.length).toBeGreaterThanOrEqual(2)
+  }
+})
+
 it('keeps weathered columns closed at all four distance levels', () => {
   let last = Infinity
+  let near = 0
   for (const lod of [0, 1, 2, 3] as const) {
     const mesh = basalt.buildGeometry(lod, true)
     const p = mesh.getAttribute('position'), indices = mesh.index!.array
     expect(indices.length).toBeLessThan(last)
     last = indices.length
+    if (lod === 0) near = last / 3
+    if (lod === 3) expect(near + (MAX_SITES - 1) * last / 3).toBeLessThanOrEqual(13_800)
     const open = new Set<number>()
     for (let i = 0; i < indices.length; i++) {
       const a = indices[i], b = indices[i % 3 === 2 ? i - 2 : i + 1]
@@ -61,6 +80,7 @@ it('adds solid scenery only on opt-in Volcanic worlds and preserves every ground
     const sampler = new HeightSampler(data)
     const sites = basalt.plant(data, sampler)
     expect(sites.length).toBeGreaterThan(0)
+    expect(new Set(sites.map(s => s.dipCorrection)).size).toBeGreaterThan(1)
     expect(basalt.plant(data, sampler)).toEqual(sites)
     expect(basalt.matches({ ...data, settings: { ...data.settings, look: 2 } })).toBe(false)
     const camera = new THREE.PerspectiveCamera(58, 390 / 844, 0.2, 2400)
@@ -94,9 +114,12 @@ it('adds solid scenery only on opt-in Volcanic worlds and preserves every ground
           if (Math.hypot(matrix.elements[12] - x, matrix.elements[14] - z) > 0.001) continue
           found = true
           const p = near.geometry.getAttribute('position')
+          const lift = near.geometry.getAttribute('cliffCavity')
+          const dip = near.geometry.getAttribute('cliffDip').getX(i)
           expect(collider.indices()!.length).toBe(near.geometry.index!.count)
           for (let j = 0; j < p.count; j += 53) {
             const vertex = new THREE.Vector3().fromBufferAttribute(p, j).applyMatrix4(matrix)
+            vertex.y += lift.getY(j) * dip
             expect(vertex.distanceTo(collider.projectPoint(vertex, false)!.point)).toBeLessThan(0.00015)
           }
         }
