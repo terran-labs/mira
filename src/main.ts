@@ -1139,7 +1139,7 @@ async function main(): Promise<void> {
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
-    setPlayerBases: placements => terrain.setPlayerBases?.(placements),
+    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive),
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
