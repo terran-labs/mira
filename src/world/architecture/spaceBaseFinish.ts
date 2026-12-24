@@ -1,3 +1,4 @@
+import type { Node } from 'three/webgpu'
 import { Fn, If, attribute, float, max, mix, mx_noise_float, positionLocal, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { SPACE_BASE_FINISH, SPACE_BASE_PARTS } from './meshBuilder'
 
@@ -18,7 +19,7 @@ export function spaceBasePaint() {
 
 // Texture coordinates are metres in the base frame, so adjoining meshes and LODs
 // sample the same field and vehicle motion never moves the grain across the deck.
-export const spaceBaseFinish = Fn(([finishOf]: [N]) => {
+export const spaceBaseFinish = Fn(([finishOf]: [Node<'float'>]) => {
   const role = finishOf.toVar()
   const p = positionLocal.toVar()
   const span = max(p.dFdx().length(), p.dFdy().length()).toVar()
