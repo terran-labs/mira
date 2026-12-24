@@ -1,6 +1,6 @@
-import { BufferAttribute, BufferGeometry, Color, Mesh, type Material } from 'three/webgpu'
-import { LOOK_GLACIAL } from '../glacialFields'
-import { paletteFor } from '../palettes'
+import { BufferAttribute, BufferGeometry, MeshStandardNodeMaterial, Mesh, type Material } from 'three/webgpu'
+import { applyCurve } from '../../curve'
+import { springSectionAt } from './springSection'
 import type { TerrainData } from '../generate'
 import type { CavernRockMesh } from './cavernVolume'
 import { rng, smoothstep } from '../noise'
@@ -57,102 +57,93 @@ function surveyRim(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh) 
   return lip
 }
 
-// One continuous soffit follows the cut. The fractures change the relief of
-// the exposed face and skyline without making separate teeth below the roof.
+// Sweep from the void to the hill in a vertical section through the spring.
+// Each ring runs out of the tunnel, rounds the reveal, climbs the exposed face
+// and rolls back under the hillside. The ends of the sweep are below the banks.
 function bedrock(data: TerrainData, c: CavernPlacement, lip: Lip[], near: boolean) {
-  const survey = c.springSurvey!
+  const rock = c.springSurvey!
   const random = rng(c.seed ^ 0x105819)
-  const distance = [0]
-  for (let i = 1; i < lip.length; i++) {
-    const a = lip[i - 1], b = lip[i]
-    distance.push(distance[i - 1] + Math.hypot(a.s - b.s, a.t - b.t, a.y - b.y))
-  }
-  const length = distance[distance.length - 1]
-  // Lay joints out in metres of real arc, including the climb up each bank.
-  const runs = Math.max(4, Math.ceil(length / (4.7 - survey.jointing)))
-  const drift = Math.max(1, Math.floor(runs * (0.24 + random() * 0.21)))
-  const heavy = random() < 0.5 ? drift - 1 : runs - 2
-  const beds = Array.from({ length: runs }, (_, i) => ({
-    span: i === heavy ? 6 : i === drift ? 1.96 : 3 + random() * 2.9,
-    height: i === heavy ? 1.38 : i === drift ? -0.28 : 0.46 + random() * 0.84,
-    reach: i === heavy ? 1.39 : i === drift ? 0.08 : 0.26 + random() * 1.04,
-  }))
-  // Distribute any remaining length between beds without stretching a face past six metres.
-  const total = beds.reduce((sum, b) => sum + b.span, 0)
-  for (const b of beds) b.span += (length - total) * (length > total
-    ? (6 - b.span) / (6 * runs - total) : b.span / total)
-  const phase = random() * 10
+  const phase = random() * 9
+  const heavy = random() < 0.5 ? -1 : 1
+  const height = rock.slotHeight
+  const rise = height * (1.17 + random() * 0.54)
   const world = { x: 0, z: 0 }
-  const positions: number[] = [], indices: number[] = []
-  // Place most rings' vertices on the visible arris. Only the two points
-  // behind the lip are buried. The coarse hull uses the same outside profile.
-  const profile = [
-    [1, 0.12], [0.37, 0.95], [-0.34, 1], [-0.76, 0.88], [-0.96, 0.55],
-    [-1, 0.06], [-0.88, -0.68], [-0.42, -1], [0.72, -0.83],
-  ]
-  if (!near) { profile.splice(4, 1); profile.splice(2, 1) }
-  const sides = profile.length, segments = near ? 79 : 44
-  const station = (d: number) => {
-    let m = 0
-    while (m < distance.length - 2 && distance[m + 1] < d) m++
-    const f = Math.max(0, Math.min(1, (d - distance[m]) / Math.max(1e-6, distance[m + 1] - distance[m])))
-    const a = lip[m], b = lip[m + 1]
-    return { s: a.s + (b.s - a.s) * f, t: a.t + (b.t - a.t) * f, y: a.y + (b.y - a.y) * f,
-      roof: a.roof + (b.roof - a.roof) * f, angle: ((m + f) / (lip.length - 1) - 0.5) * Math.PI }
+  function hill(s: number, t: number) {
+    const { x, z } = toWorld(c, s, t, world)
+    return terrainSurfaceAt(data, x, z)
   }
-  let start = 0, k = 0
+  const front = Math.min(c.portal - 1.6, lip[40].s - 1.4)
+  const grade = Math.max(0.24, (hill(front + 7, 0) - hill(front, 0)) / 7)
+  const lean = Math.min(0.71, 0.22 + 0.19 / grade)
+  const tilt = Math.tanh((hill(front, 5) - hill(front, -5)) / 10)
+  // Amount of rock beyond the cut, then depth behind the face in metres.
+  // Hold the same silhouette and undercut on the collision hull.
+  const profile = [
+    [0.26, 8], [0.15, 6], [0.05, 4], [0, 2.6], [0, 1.7], [0.012, 1.16],
+    [0.04, 0.64], [0.085, 0.18], [0.14, -0.08], [0.2, -0.19], [0.27, -0.22],
+    [0.34, -0.17], [0.41, -0.11], [0.48, -0.05], [0.55, 0], [0.62, 0.07],
+    [0.69, 0.19], [0.76, 0.28], [0.83, 0.46], [0.89, 0.72], [0.94, 1.12],
+    [0.98, 1.78], [1, 2.68], [0.98, 3.8], [0.90, 5.3], [0.7, 7.2], [0.48, 8.1],
+  ]
+  const rings = near ? profile : [0, 2, 3, 5, 7, 9, 12, 16, 19, 22, 24, 26].map(j => profile[j])
+  const sides = rings.length, segments = near ? 64 : 25
+  const positions: number[] = [], indices: number[] = []
   for (let i = 0; i <= segments; i++) {
-    const d = length * i / segments
-    while (k < runs - 1 && d > start + beds[k].span) start += beds[k++].span
-    const bed = beds[k], local = d - start
-    const left = local < bed.span / 2
-    const other = beds[k + (left ? -1 : 1)] ?? bed
-    const edge = Math.min(local, bed.span - local)
-    const mix = 0.5 * smoothstep(0.68 - 0.21 * survey.jointing, 0, edge)
-    const p = station(d), a = station(d - 0.78), b = station(d + 0.78)
-    const side = Math.sin(p.angle), up = Math.cos(p.angle)
-    const shoulder = smoothstep(0.36, 0.88, Math.abs(side))
-    const root = smoothstep(0.74, 1, Math.abs(p.angle) * 2 / Math.PI)
-    const crown = bed.height + (other.height - bed.height) * mix
-    const projection = bed.reach + (other.reach - bed.reach) * mix
-    const wear = Math.sin(phase + d * 1.7) * 0.092 + Math.sin(d * 3.12) * 0.056
-    const tongue = smoothstep(0.45, 1, Math.sin(d * 1.8 + phase) + 0.19 * Math.sin(4.1 * d))
-    const height = crown + wear + survey.across * (local - bed.span / 2) * 0.38 - 0.23 * mix
-    const soffit = (a.roof + 2 * p.roof + b.roof) / 4 - 0.74
-    const lower = Math.min(soffit, p.y - 0.52)
-    for (const [back, outer] of profile) {
-      const face = smoothstep(-0.78, 0.62, outer)
-      const chip = Math.sin(d * 4.76 + outer * 3 + phase) * 0.048 + 0.04 * Math.sin(d * 2.22 - back * 4)
-      const reach = 0.61 + (projection - 0.61) * face + wear * 0.55
-      const s = p.s + 1.55 * (1 + back) - reach * (1 - back) / 2 + chip
-      // Spread the foot out into the bank before sinking the end. Shrinking
-      // this cross section at the turn left a thin blade outside the snow.
-      const radial = outer * (outer < 0 ? 1.43 : 1.12) + 0.16 + wear - 0.42 * (1 - face)
-      let t = p.t + side * (radial + 1.62 * root + 0.32 * back)
-      const rise = outer < 0 ? -outer * (lower - p.y) : outer * height
-      let y = p.y + up * rise + survey.along * (s - p.s) + chip - shoulder * (1 - face) * 0.56
-      const { x, z } = toWorld(c, s, t, world)
-      const hill = terrainSurfaceAt(data, x, z)
-      const lap = smoothstep(0.36, 1, outer) * tongue * 0.56
-      y -= Math.max(smoothstep(0.2, 0.92, back), lap) * Math.max(0, y - hill + 0.32)
-      y -= root * Math.max(3.6, y - floorAt(c, s) + 1.2)
-      const offset = t - centreline(c, s)
+    const angle = Math.PI * (i / segments - 0.5)
+    const x = Math.sin(angle), y = Math.cos(angle)
+    const side = Math.sign(x)
+    const norm = Math.pow(Math.pow(x, 4) + Math.pow(y, 4), 0.25)
+    const tx = x / norm, ty = y / norm
+    const slot = side < 0 ? rock.slotLeft : rock.slotRight
+    const pier = Math.max(3.98, slot * 0.89 - 0.34)
+    const t0 = tx * pier
+    const cut = springSectionAt(c, c.portal, t0)
+    const cleft = rock.jointTop > 0 ? smoothstep(rock.jointHalf * 1.45, 0,
+      Math.abs(t0 - cut.at - rock.jointLean * height)) : 0
+    const roof = Math.max(CLEAR_LANE_TOP + 0.98, cut.bed - 0.62) + cleft * (rock.jointTop - height) * 0.77
+    const h0 = (roof + 2.5) * ty - 2.5
+    const shoulder = smoothstep(0.32, 0.99, Math.abs(tx))
+    const width = height * (side === heavy ? 1.6 : 0.91)
+    const t1 = x * (pier + width) + 0.6 * ty * heavy
+    const h1 = (height + rise + 3) * y - 3 + rock.slotDip * t1 * y
+    const jut = shoulder * (side === heavy ? 2.45 : 1.19)
+    for (const [r, depth] of rings) {
+      const lateral = t0 + r * (t1 - t0)
+      const h = h0 + r * (h1 - h0)
+      const reveal = smoothstep(0.01, 0.29, r)
+      const top = smoothstep(height, height + rise, h)
+      // Common dipping beds cut straight across the two buttresses.
+      const bed = h - rock.across * lateral - rock.along * front
+      const break1 = smoothstep(0.58, 0, Math.abs(bed - height * 0.59))
+      const break2 = smoothstep(0.78, 0, Math.abs(bed - height * 1.32))
+      const fracture = 0.48 * break1 + 0.8 * break2
+      const roll = Math.sin(lateral * 0.67 + h * 0.13 + phase) * 0.43
+        + Math.sin(lateral * 0.29 - h * 0.71) * 0.28
+      const s = front + depth - jut + lean * rise * top - tilt * lateral * 0.25
+        + reveal * (roll + fracture) + rock.skew * lateral
+      let t = centreline(c, s) + lateral + reveal * side * (roll * 0.43 - fracture * 0.62)
+      let level = floorAt(c, s) + h + roll * 0.29 + rock.along * (s - front)
+      // Bury the back of the crest below real ground, including on a shallow
+      // hillside. Keep the inside return above the vault along the drive line.
+      const bury = smoothstep(2.2, 6.4, depth) * smoothstep(0.28, 0.83, r)
+      const earth = hill(s, t)
+      level -= bury * Math.max(0, level - Math.max(earth - 0.72, c.y + roof + 0.3))
       const lane = Math.max(3.4, CLEAR_LANE_HALF + 0.6)
-      if (Math.abs(offset) < lane + 0.8) {
-        if (Math.abs(side) > 0.7 && y < floorAt(c, s) + CLEAR_LANE_TOP + 0.86) {
-          t = centreline(c, s) + Math.sign(side) * Math.max(lane + 0.36, Math.abs(offset))
-        } else y = Math.max(y, floorAt(c, s) + CLEAR_LANE_TOP + 0.68)
+      if (Math.abs(t - centreline(c, s)) < lane + 0.62) {
+        if (Math.abs(tx) > 0.79 && level < floorAt(c, s) + CLEAR_LANE_TOP + 0.95) {
+          t = centreline(c, s) + side * (lane + 0.62)
+        } else level = Math.max(level, floorAt(c, s) + CLEAR_LANE_TOP + 0.8)
       }
       toWorld(c, s, t, world)
-      positions.push(world.x - c.centreX, y, world.z - c.centreZ)
+      positions.push(world.x - c.centreX, level, world.z - c.centreZ)
     }
   }
   for (let i = 0; i < segments; i++) for (let j = 0; j < sides; j++) {
     const a = i * sides + j, b = i * sides + (j + 1) % sides
-    indices.push(a, b, a + sides, b, b + sides, a + sides)
+    indices.push(a, a + sides, b, b, a + sides, b + sides)
   }
   const last = segments * sides
-  for (let j = 1; j < sides - 1; j++) indices.push(0, j + 1, j, last, last + j, last + j + 1)
+  for (let j = 1; j < sides - 1; j++) indices.push(0, j, j + 1, last, last + j + 1, last + j)
   const surface = new BufferGeometry()
   surface.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
   surface.setIndex(indices)
@@ -197,48 +188,18 @@ function joinRock(parent: Mesh, shape: BufferGeometry) {
   source.computeBoundingSphere()
 }
 
-// Blend the top colour on the same vertices as the exposed face. Cutting along
-// triangle edges here shows a sawtooth seam across the snow. The granite material
-// supplies mineral relief, frost and lichen. Flat, unroofed ledges pick up local soil.
-function exposeFaces(data: TerrainData, c: CavernPlacement, parent: Mesh, shape: BufferGeometry, material: Material) {
-  const normal = shape.getAttribute('normal')
-  const palette = paletteFor(data.settings.look)
-  const ice = data.settings.look === LOOK_GLACIAL
-  const rock = new Color(palette.rockLight).lerp(new Color(0xffffff), ice ? 0.15 : 0.28)
-  const soil = ice ? new Color(palette.snow) : new Color(palette.groundLight).lerp(new Color(palette.rockLight), 0.52)
-  const tint = new Color()
-  const pos = shape.getAttribute('position')
-  const colour = new Float32Array(pos.count * 3)
-  const ao = new Float32Array(pos.count), joints = new Float32Array(pos.count * 4)
-  const water = new Float32Array(pos.count).fill(-1e6), planes = new Float32Array(pos.count * 4)
-  for (let i = 0; i < pos.count; i++) {
-    const up = normal.getY(i), x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
-    const hill = terrainSurfaceAt(data, x + c.centreX, z + c.centreZ)
-    const sky = smoothstep(-0.13, 0.39, y - hill)
-    const cap = sky * smoothstep(0.56, 0.88, up)
-    const light = 0.56 + 0.32 * sky + 0.12 * up
-    tint.copy(rock).lerp(soil, cap).multiplyScalar(light * (1 + cap * (ice ? 0.18 : 0.46))).toArray(colour, i * 3)
-    ao[i] = 0.42 + 0.55 * smoothstep(-0.95, 0.64, up)
-    joints.set([x * 0.37 + z * 0.21, y * 0.5, 1 - up * up, 0.8 + 0.14 * Math.sin(x * 4.8 + z)], i * 4)
-    planes.set([0, 1, 0, 0.16 - y], i * 4)
-  }
-  shape.setAttribute('aStoneAo', new BufferAttribute(ao, 1))
-  shape.setAttribute('aStoneJoint', new BufferAttribute(joints, 4))
-  shape.setAttribute('aStoneGround', new BufferAttribute(planes, 4))
-  shape.setAttribute('aStoneWaterY', new BufferAttribute(water, 1))
-  shape.setAttribute('color', new BufferAttribute(colour, 3))
-  const face = new Mesh(shape, material)
-  face.name = 'spring-dressing-rim'
-  face.receiveShadow = true
-  parent.add(face)
-}
-
-export function springBrow(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh, near: Mesh, far: Mesh, material: Material) {
+export function springBrow(data: TerrainData, c: CavernPlacement, rock: CavernRockMesh, near: Mesh, far: Mesh, _material: Material) {
   const lip = surveyRim(data, c, rock)
   if (!lip.length) return
   const close = bedrock(data, c, lip, true), distant = bedrock(data, c, lip, false)
   const triangles = close.index!.count / 3
-  exposeFaces(data, c, near, close, material)
+  const clay = new MeshStandardNodeMaterial({ color: 0x92867c, roughness: 0.95 })
+  applyCurve(clay)
+  const wall = new Mesh(close, clay)
+  wall.name = 'spring-dressing-rim'
+  wall.receiveShadow = true
+  close.addEventListener('dispose', () => clay.dispose())
+  near.add(wall)
   joinRock(far, distant)
   return { near: triangles, far: distant.index!.count / 3, collision: distant }
 }

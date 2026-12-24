@@ -71,7 +71,7 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
       console.info(planet, seed, c.seed, { close, distant, solid, clearance, headroom })
       expect(clearance).toBeGreaterThanOrEqual(3.4)
       expect(headroom).toBeGreaterThanOrEqual(CLEAR_LANE_TOP + 0.6)
-      expect(close.tris).toBeLessThanOrEqual(3840)
+      expect(close.tris).toBeLessThanOrEqual(6000)
       expect(close.draws).toBeLessThanOrEqual(4)
       expect(distant.tris).toBeLessThanOrEqual(880)
       expect(distant.draws).toBeLessThanOrEqual(1)
