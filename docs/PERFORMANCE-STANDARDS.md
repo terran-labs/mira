@@ -424,6 +424,11 @@ the same build it took 10.59 ms (two readings, 10.42 to 10.75). A script counted
 with the fade and 6 without it, against 14 in v26.12.2313. The reference phone, a fast drive or
 flight, Safari and WebGL 2 were not measured.
 
+That run came before the fuller middle and far shapes of the Tropic trees. Counted, not timed, beside
+220 trees of seed 751482 at High (24 December 2026), median and 95th percentile of the Tropic
+triangles submitted: a phone 52,468 (67,696) with the earlier level rule and shapes, 38,228 (66,112)
+now, because it changes shape closer in; desktop 146,712 (248,458) then, 199,766 (352,806) now.
+
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
 version and 1,300 far. Some animals in the game are over this today and come inside it when each is
@@ -520,6 +525,9 @@ ways (script count of what is handed to each shadow map, 24 December 2026), mean
 | Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
 | Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |
 | Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
+
+The Tropic rows were counted before the middle shapes of its trees, which cast, were made fuller (#1015). Beside 123 trees
+of seed 751482 at desktop High, looking six ways, that took a shadow map from 60,890 (176,256) to 84,848 (247,392).
 
 The counts use a 62 degree picture 16 wide by 9 tall, so a phone's are for a phone held sideways, and a sun 0.861 high in
 Alpine, 0.488 in Tropic and 0.4 elsewhere (the sine of its height). A lower sun reaches more trees: with it at 0.383
