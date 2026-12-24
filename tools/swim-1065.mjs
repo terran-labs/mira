@@ -15,7 +15,13 @@ import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 const out = resolve(process.argv[2]), fps = 30
 const sizes = { desktop: [1280,720], phone: [390,844] }
 const cost = process.argv.includes('--coat-cost')
-if (cost && loadavg()[0]>=cpus().length) throw Error('Wait for a quiet machine to measure the coat')
+function checkLoad(label) {
+  const load = loadavg()[0], cores = cpus().length
+  console.log(label,'load',load,'on',cores,'cores')
+  if (load>=cores) throw Error('Unmeasured because the machine was busy')
+  return load
+}
+if (cost) checkLoad('Before launch')
 const both = process.argv.includes('--both') && !cost
 if (both) sizes.webgl = sizes.desktop
 process.env.MIRA_NO_ROOM_SERVER = '1'
@@ -167,8 +173,8 @@ async function portraits(name,width,height,planet) {
 // the side view, keep its skinning and lights and draw its coat alone.
 // Both materials are ready before timing. Nothing in the game needs a flag.
 async function coatCost(page,shot,name) {
-  const cores = cpus().length, loads = [loadavg()[0]]
-  if (loads[0] >= cores) throw Error('Wait for a quiet machine to measure the coat')
+  const loads = []
+  await page.exposeFunction('coatLoad',label=>{ loads.push(checkLoad(name+' '+label)) })
   const result = await page.evaluate(async ([shot,phone])=>{
     const S = window.__stage, game = window.mira.game, r = game.renderer
     if (!r.backend.device?.features.has('timestamp-query')) throw Error('No WebGPU clock')
@@ -214,30 +220,39 @@ async function coatCost(page,shot,name) {
         if (!draws || triangles<mesh.geometry.index.count/3 || stats.drawCalls!==draws || stats.triangles!==triangles)
           throw Error('Missing coat or unequal workloads')
       }
-      return times
+      const mean = times.reduce((sum,x)=>sum+x,0)/times.length
+      if (!(mean>0)) throw Error('No GPU time for this pass')
+      return mean
     }
     await time(plain)
     await time(shared)
-    // Reverse the order each round to balance clock and temperature drift.
-    const pairs = []
-    for (let i=0;i<12;i++) {
-      const a = await time(i%2 ? shared : plain), b = await time(i%2 ? plain : shared)
-      pairs.push(i%2 ? [b,a] : [a,b])
+    // The same plain coat twice measures drift on a shared GPU. Each
+    // of the three samples takes every place in the order twice.
+    const order = ['ACB','BCA','CBA','ABC','BAC','CAB']
+    const rounds = []
+    for (const sequence of order) {
+      await window.coatLoad('before '+sequence)
+      const sample = {}
+      for (const arm of sequence) sample[arm] = await time(arm==='B' ? shared : plain)
+      await window.coatLoad('after '+sequence)
+      const { A,C,B } = sample
+      rounds.push({ sequence,control:100*(C/A-1),change:100*(2*B/(A+C)-1) })
     }
-    return { id,t:shot.t,pairs,draws,triangles,width:r.domElement.width,height:r.domElement.height }
+    return { id,t:shot.t,rounds,draws,triangles,width:r.domElement.width,height:r.domElement.height }
   },[shot,name==='phone'])
-  loads.push(loadavg()[0])
   if (page.faults.length) throw Error(page.faults.join('\n'))
-  const mean = samples => samples.reduce((sum,x)=>sum+x,0)/samples.length
-  const pairs = result.pairs.map(pair=>pair.map(mean))
-  if (pairs.some(pair=>pair.some(ms=>ms<=0))) throw Error('GPU did not report timings')
-  const delta = pairs.map(([a,b])=>b-a).sort((a,b)=>a-b)
-  const summary = { machine:cpus()[0].model,cores,loads,chrome:browser.version(),profile:name==='phone'?'mobile emulation':'desktop',
-    ...result, plainMs:mean(pairs.map(p=>p[0])),sharedMs:mean(pairs.map(p=>p[1])),
-    deltaMs:mean(delta),middleHalfMs:[delta[3],delta[8]] }
-  if (Math.max(...loads)>=cores) throw Error('Machine overloaded during the measurement')
+  const { rounds,...scene } = result
+  const changes = rounds.map(r=>r.change).sort((a,b)=>a-b)
+  const mid = changes.length/2, median = (changes[mid-1]+changes[mid])/2
+  const noise = Math.max(...rounds.map(r=>Math.abs(r.control)))
+  const steady = changes.filter(x=>Math.sign(x)===Math.sign(median)).length>=rounds.length-1
+  const comparison = Math.abs(median)<=noise || !steady
+    ? { status:'Unmeasured because the change did not consistently exceed the control' }
+    : { status:'Paired comparison',changePercent:median,maxControlPercent:noise,rounds }
+  const summary = { ...scene,machine:cpus()[0].model,cores:cpus().length,loads,chrome:browser.version(),
+    profile:name==='phone'?'mobile emulation':'desktop',...comparison }
   await writeFile(join(out,name+'-coat.json'),JSON.stringify(summary))
-  console.log('Isolated dolphin pass',JSON.stringify({ ...summary,pairs:undefined }))
+  console.log('Dolphin coat',JSON.stringify(summary))
 }
 
 try {
