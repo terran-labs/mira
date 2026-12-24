@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Mesh, type Object3D } from 'three/webgpu'
 import { hoverSubMode, hoverSubMorphTime } from '../../shared/previewParams'
 import { GameHover } from '../../src/vehicles/hover/GameHover'
-import { LOWWING_SPEC } from '../../src/vehicles/hover/lowwing'
+import { LOWWING_SPEC, LOWWING_FORMS } from '../../src/vehicles/hover/lowwing'
 import { detailLevel, detailDistances } from '../../src/vehicles/skins/mergeStatic'
 
 const craft: GameHover[] = []
@@ -30,6 +30,29 @@ afterEach(() => {
 })
 
 describe('Lowwing submarine model', () => {
+  it.each(LOWWING_FORMS)('keeps all moving fittings within the body budget through a dive', spec => {
+    hoverSubMode.value = 1
+    const model = new GameHover(spec)
+    craft.push(model)
+    model.attach()
+    for (const step of [.12, .38, .5]) {
+      model.setSubMode(true, .23, hoverSubMorphTime.value * step)
+      for (const level of [0, 1, 2] as const) {
+        model.setLevel(level)
+        let triangles = 0, draws = 0
+        model.object.traverseVisible(part => {
+          if (!(part instanceof Mesh) || part === model.plume.mesh) return
+          const g = part.geometry
+          triangles += (g.index?.count ?? g.attributes.position.count) / 3
+          draws++
+        })
+        expect(triangles).toBeGreaterThan(0)
+        expect(triangles).toBeLessThanOrEqual([12000, 2500, 500][level])
+        expect(draws).toBeLessThanOrEqual([10, 3, 1][level])
+      }
+    }
+  })
+
   it('keeps the stock geometry when the capability is disabled', () => {
     const stock = lowwing(false)
     stock.setSubMode(true, 1, 10)
