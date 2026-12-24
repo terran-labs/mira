@@ -652,7 +652,7 @@ try {
     do { last = await step('drive', false, drawn); moving(last); if (last.arriving) throw new Error('crossed before the clip began') } while (last.front > CLIP_FROM_M)
     result.sunBefore = await sunUp()
     result.clipTrace = []
-    let part = 'in'
+    let part = 'in', late = 0
     for (let i = 0; i < 3000; i++) {
       // The hold is filmed as it passes: each frame is as far on as the clock on the wall.
       const at = await step(part === 'in' ? 'drive' : part === 'out' || driveOn ? 'away' : 'release', true, part === 'hold' ? null : drawn)
@@ -669,9 +669,12 @@ try {
         if (at.arriving) part = 'hold'
         else if (at.lastHold) part = 'out'
         else { speedIn = at.speed; moving(at); if (at.front < -5) throw new Error(`went past the opening without crossing: front ${at.front.toFixed(1)}, side ${at.side.toFixed(2)}`) }
-      } else if (part === 'hold') { if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed } } else {
+      } else if (part === 'hold') { if (!at.arriving) { part = 'out'; still = 0; result.speedOut = at.speed } } else if (driveOn) {
+        // What stopped it, if anything did, is for the verdict to say. Lava may keep it short of the last mark: then four seconds more.
+        if (at.on.done && (Math.abs(at.front) >= CLIP_TO_M || ++late > 4 * CLIP_FPS)) break
+      } else {
         moving(at)
-        if (Math.abs(at.front) >= CLIP_TO_M && (!driveOn || at.on.done)) break
+        if (Math.abs(at.front) >= CLIP_TO_M) break
       }
     }
     if (!last.lastHold) throw new Error('the clip ran out of frames before control returned')
