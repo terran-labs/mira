@@ -55,6 +55,15 @@ try {
     const said = await page.locator('.toast-stack').innerText()
     console.log(`${size.name} in play: ${JSON.stringify(said)}`)
     if (!/other rooms/.test(said) || !/Reload/.test(said)) { failed = true; console.log(`${size.name}: the world was not told`) }
+    // The words can be in the page and still be cut off: the button must be whole and on top.
+    const tappable = await page.evaluate(() => {
+      const button = document.querySelector('.toast-stack .toast-action'), line = button?.closest('.toast-line')
+      if (!button || !line) return false
+      const b = button.getBoundingClientRect(), l = line.getBoundingClientRect()
+      const inside = b.width > 0 && b.left >= l.left && b.right <= l.right && b.top >= l.top && b.bottom <= l.bottom && b.right <= innerWidth && b.bottom <= innerHeight
+      return inside && document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === button
+    })
+    if (!tappable) { failed = true; console.log(`${size.name}: the button in the world is cut off or covered`) }
     await page.screenshot({ path: `${out}/notice-play-${size.name}.png` })
     await context.close()
   }

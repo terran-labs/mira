@@ -14,7 +14,7 @@ vi.mock('../../src/ui/updates/feed', () => ({
   watchForUpdates: () => {},
   loadFeedInfo: () => Promise.reject(new Error('offline')),
 }))
-import { UpdateNotice, unpinnedHref } from '../../src/ui/updates/UpdateNotice'
+import { UpdateNotice, rejoinPlan, unpinnedHref } from '../../src/ui/updates/UpdateNotice'
 
 class NoticeElement extends EventTarget {
   innerHTML = ''
@@ -98,4 +98,25 @@ it('drops only the pin from an address', () => {
   expect(unpinnedHref('https://beta.mira.cc/?v=26.12.2310')).toBe('https://beta.mira.cc/')
   expect(unpinnedHref('https://mira.cc/?room=a&v=26.12.2310#x')).toBe('https://mira.cc/?room=a#x')
   expect(unpinnedHref('https://mira.cc/?room=a')).toBe('https://mira.cc/?room=a')
+})
+
+it('hands the button to the shell once seated apart, which knows the room', () => {
+  const reload = vi.fn(), rejoin = vi.fn()
+  const notice = new UpdateNotice(new AbortController().signal, undefined, reload, undefined, rejoin)
+  seatedApart('26.12.2312')
+  part(notice, '.update-reload').dispatchEvent(new Event('click'))
+  expect(rejoin).toHaveBeenCalledTimes(1)
+  expect(reload).not.toHaveBeenCalled()
+  expect(assigned).toEqual([])
+})
+
+it('in a world reloads in place, so the saved place resumes, with the pin taken off', () => {
+  expect(rejoinPlan(true, 'https://mira.cc/?room=friends', 'https://mira.cc/?room=friends')).toEqual({ href: 'https://mira.cc/?room=friends', reload: true })
+  expect(rejoinPlan(true, 'https://mira.cc/?v=26.12.2310', 'https://mira.cc/?v=26.12.2310&planet=alpine')).toEqual({ href: 'https://mira.cc/', reload: true })
+})
+
+it('in the lobby, whose address bar shows no room, goes back to the invited room', () => {
+  expect(rejoinPlan(false, 'https://mira.cc/', 'https://mira.cc/?room=friends')).toEqual({ href: 'https://mira.cc/?room=friends', reload: false })
+  expect(rejoinPlan(false, 'https://mira.cc/', 'https://mira.cc/?room=friends&v=26.12.2310')).toEqual({ href: 'https://mira.cc/?room=friends', reload: false })
+  expect(rejoinPlan(false, 'https://mira.cc/', 'https://mira.cc/')).toEqual({ href: 'https://mira.cc/', reload: true })
 })

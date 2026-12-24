@@ -25,10 +25,12 @@ export class UpdateNotice {
   /**
    * `place` positions the banner; it runs whenever the banner appears. `onApart` hears that the
    * room server seated this build apart (#902), with the current release and this page's pin if
-   * it has one, so the shell can say it once in a world, where the banner is not shown.
+   * it has one, so the shell can say it once in a world, where the banner is not shown. `rejoin`
+   * is what the button does once seated apart: the shell knows the room, which the lobby's
+   * address bar no longer shows.
    */
   constructor(private readonly signal: AbortSignal, private readonly place: () => void = () => {}, reload = () => location.reload(),
-    onApart: (current: string, pinned: string | null) => void = () => {}) {
+    onApart: (current: string, pinned: string | null) => void = () => {}, rejoin?: () => void) {
     // The house card face and buttons (glass.css .liquid-glass), not the build pill's outline (the
     // owner, 26 November 2026: "Remove the border. Use normal card styling").
     this.banner.className = 'build-banner update-banner liquid-glass'
@@ -39,9 +41,10 @@ export class UpdateNotice {
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
     const update = () => {
-      // Seated apart: go straight back to the room (a reload resumes it, src/core/resume.ts),
-      // not to the Updates page. A pinned page leaves its pin, or a reload changes nothing.
-      if (this.pinned) leavePin()
+      // Seated apart: go straight back to the room, not to the Updates page. A pinned page
+      // leaves its pin, or a reload changes nothing.
+      if (this.apart && rejoin) rejoin()
+      else if (this.pinned) leavePin()
       else if (!this.version || this.apart) reload()
       else reloadForUpdate(reload)
     }
@@ -121,3 +124,16 @@ export function unpinnedHref(href: string): string {
   return url.href
 }
 function leavePin(): void { location.assign(unpinnedHref(location.href)) }
+
+/**
+ * How a player seated apart gets back to the same room on the release being served (#902).
+ * In a world the address bar holds the room (or the tab's saved session does, for a public
+ * planet), and only a reload resumes the saved place (main.ts reads the session on a reload
+ * alone): so the pin is taken off the bar and the page reloaded. In the lobby the bar has been
+ * cleaned of its query (LobbyAddress.showLobby), so the room comes from `entry`, the address
+ * the page keeps for entering a world, and the page is opened there.
+ */
+export function rejoinPlan(playing: boolean, href: string, entry: string): { href: string; reload: boolean } {
+  const to = unpinnedHref(playing ? href : entry)
+  return { href: to, reload: playing || to === href }
+}

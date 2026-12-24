@@ -133,3 +133,10 @@
 }
 .toast-stack .toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
 
+
+/* The apart notice (#902) is the one toast a player must be able to read whole and tap: phones
+   show toasts on one clipped line, one at a time, so here it wraps, and stays while later toasts wait. */
+.toast-stack .toast-line[data-toast-key="apart"] { white-space: normal; }
+.toast-stack .toast-line[data-toast-key="apart"] .toast-content { display: block; overflow: visible; }
+.mira-shell.has-touch > .shell-toast.toast-stack .toast-line.toast-line[data-toast-key="apart"] { display: block; }
+.mira-shell.has-touch > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) .toast-line:not([data-toast-key="apart"]) { display: none; }

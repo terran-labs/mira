@@ -120,7 +120,7 @@ import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
-import { UpdateNotice, unpinnedHref } from './updates/UpdateNotice'
+import { UpdateNotice, rejoinPlan } from './updates/UpdateNotice'
 import { hasPendingUpdateReload, rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
@@ -1099,7 +1099,10 @@ export class Shell implements System {
     this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() }, undefined,
-      (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() })
+      (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() }, () => this.rejoinCurrent())
+    // A desktop player's pointer is held by the game, so the notice's button cannot be clicked
+    // until Esc frees it: show the notice again then, with its full time to be read.
+    document.addEventListener('pointerlockchange', () => { if (this.apartSaid && this.playing && !document.pointerLockElement) this.showApart() }, { signal })
     if (import.meta.env.DEV) {
       let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
       // Capture before the lobby closes its biome card when the document becomes hidden.
@@ -3474,17 +3477,29 @@ export class Shell implements System {
    * back to the friend: a reload resumes this room on the current release.
    */
   private sayApart(): void {
-    const apart = this.apartFrom
-    if (!apart || this.apartSaid || !this.toastStack) return
+    if (!this.apartFrom || this.apartSaid || !this.toastStack) return
     this.apartSaid = true
-    const text = apart.pinned
-      ? `This page is pinned to v${apart.pinned}. ${UpdateNotice.apartPinned(apart.current)}`
-      : `${UpdateNotice.APART.replace('the new version', `v${apart.current}`)}`
+    this.showApart()
+  }
+  private showApart(): void {
+    const apart = this.apartFrom
+    if (!apart || !this.toastStack) return
+    const held = document.pointerLockElement === this.game.canvas
+    const text = (apart.pinned ? `Pinned to v${apart.pinned}. ` : '') + UpdateNotice.apartPinned(apart.current)
+      + (held ? ' Press Esc for the button.' : '')
     const button = document.createElement('button')
     button.type = 'button'; button.className = 'toast-action'
     button.textContent = apart.pinned ? `Open v${apart.current}` : 'Reload'
-    button.addEventListener('click', () => { if (apart.pinned) location.assign(unpinnedHref(location.href)); else location.reload() })
+    button.addEventListener('click', () => this.rejoinCurrent())
     this.toastStack.show(text, { key: 'apart', durationMs: 14_000, nodes: [document.createTextNode(text + ' '), button] })
+  }
+  /** The apart notice's button, in the lobby and in a world: the same room on the release being served. */
+  private rejoinCurrent(): void {
+    const entry = this.lobbyAddress?.playURL().href ?? location.href
+    const plan = rejoinPlan(this.playing, location.href, entry)
+    if (!plan.reload) { location.assign(plan.href); return }
+    if (plan.href !== location.href) history.replaceState(history.state, '', plan.href)
+    location.reload()
   }
   private toast(text: string, options?: ToastOptions): void {
     if (!this.toastStack) return
