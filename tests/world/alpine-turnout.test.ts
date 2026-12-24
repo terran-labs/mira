@@ -36,7 +36,10 @@ it('adds turnout ground with matching collider heights without shifting the clim
   expect(route).toEqual(alpineValleyRoute(original))
   for (const { x, z } of route) expect(after.heightAt(x, z)).toBe(before.heightAt(x, z))
   const width = turnout.roads.find(road => road.kind === 'volcano')!.width
-  for (let i = 460; i < 491; i++) {
+  // Every point of the route, not a numbered stretch of it: the route's numbering follows where
+  // it starts, which #1009 moved onto the foot ring for the pilot alone, and the turnout may
+  // not lift a shoulder anywhere along it.
+  for (let i = 1; i < route.length - 1; i++) {
     const { x, z } = route[i]
     const dx = route[i + 1].x - route[i - 1].x
     const dz = route[i + 1].z - route[i - 1].z
