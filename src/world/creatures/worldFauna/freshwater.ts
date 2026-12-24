@@ -466,7 +466,8 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
     [.241, .207, 0, .046, .048], [.244, .218, 0, .043, .046], [.246, .235, 0, .041, .043],
     [.248, .249, 0, .04, .042], [.251, .266, 0, .04, .042], [.256, .284, 0, .042, .045],
     [.268, .302, 0, .046, .049], [.285, .315, 0, .051, .052], [.306, .321, 0, .053, .054],
-    [.327, .323, 0, .05, .052], [.347, .323, 0, .043, .046], [.367, .321, 0, .03, .032],
+    [.317, .322, 0, .052, .053], [.327, .323, 0, .05, .052], [.34, .323, 0, .046, .049],
+    [.347, .323, 0, .043, .046], [.367, .321, 0, .03, .032],
     [.384, .321, 0, .016, .017], [.39, .321, 0, .009, .01],
   ], (p, top, side) => {
     const ink = mix(loonBlack, sheen, smooth(p.y, .16, .31))
@@ -476,7 +477,7 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
       return mix(ink, loonWhite, smooth(ribs, -.33, .49))
     }
     return mix(ink, loonBelly, smooth(p.x, .225, .277) * (1 - smooth(p.y, .157, .186)))
-  }, { rings: 22, nearRings: 32, steps: 2 })
+  }, { rings: 29, nearRings: 32, steps: 2 })
   feathers.over(fixed(root, head))
   for (const s of sides) {
     wet.oval([.336, .335, s * .046], [.012, .0115, .009], loonCrimson, 0, 13)
@@ -522,7 +523,24 @@ export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: Fres
         [-.393 + digit * digit * .008, -.057, s * (.124 + digit * .043), .0014]], 0x292f2b, 6)
     }
   }
-  feathers.finish()
+  feathers.finish(false, (geometry, level) => {
+    if (!level) return
+    // Once a check fits between adjacent samples it aliases into a stripe.
+    // Carry the value of the whole mantle instead, and one pale collar.
+    const { position, color } = geometry.attributes
+    const grey = mix(mantle, loonWhite, .21)
+    const band = mix(sheen, loonWhite, .63)
+    const gain = color.getX(0) / mantle.r
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), y = position.getY(i)
+      if (x > -.266 && x < .161 && y > .052) {
+        color.setXYZ(i, grey.r * gain, grey.g * gain, grey.b * gain)
+      } else if (x > .17 && y > .178 && y < .263) {
+        const dye = y > .195 && y < .239 ? band : sheen
+        color.setXYZ(i, dye.r * gain, dye.g * gain, dye.b * gain)
+      }
+    }
+  })
   wet.finish()
   neck.rotation.order = 'YXZ'
 
