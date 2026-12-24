@@ -1183,7 +1183,7 @@ export class Volcanics implements System {
         }
         drawn.push({ ...pieces, width: r.width })
       }
-      setRiverBed(this.scene, drawn, data.size, waterRiverMaxSpeed.value)
+      setRiverBed(this.scene, drawn, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0

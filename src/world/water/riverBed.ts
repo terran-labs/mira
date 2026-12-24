@@ -1,7 +1,10 @@
-import { Vector4, type Scene } from 'three/webgpu'
-import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
+import { Color, Vector3, Vector4, type Scene } from 'three/webgpu'
+import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { riverSpeed } from '../terrain/lava'
+import { paletteFor } from '../terrain/palettes'
+import { causticWeb, riverCausticScale, riverCaustics } from './caustics'
+import { seaNoiseTime } from './seaDetail'
 
 type Point = { x: number; y: number; z: number }
 type Reach = { width: number; points: readonly Point[] }
@@ -13,8 +16,8 @@ export const BANK_RISE = 0.48
 // Four floats per post, under the 16 KiB uniform limit even on WebGL.
 const N = 29, CELL = 4, MID = (N - 1) / 2
 const fields = new WeakMap<Scene, RiverBed>()
-export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number): void {
-  if (reaches.length) fields.set(scene, new RiverBed(reaches, size, speed))
+export function setRiverBed(scene: Scene, reaches: readonly Reach[], size: number, speed: number, look = 2): void {
+  if (reaches.length) fields.set(scene, new RiverBed(reaches, size, speed, look))
   else fields.delete(scene)
 }
 
@@ -23,7 +26,14 @@ export class RiverBed {
   private readonly nearest = new Float32Array(N * N)
   private cx = NaN
   private cz = NaN
-  constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number) {}
+  /** The local rock's hue, by which river stones lean away from plain granite. */
+  readonly tint = new Vector3(1, 1, 1)
+  constructor(private readonly reaches: readonly Reach[], private readonly size: number, private readonly speed: number, look = 2) {
+    const { rockDark, rockLight } = paletteFor(look)
+    const rock = new Color(rockDark).lerp(new Color(rockLight), 0.5)
+    const luma = Math.max(0.01, rock.r * 0.2126 + rock.g * 0.7152 + rock.b * 0.0722)
+    this.tint.lerp(new Vector3(rock.r, rock.g, rock.b).divideScalar(luma), 0.45)
+  }
 
   update(x: number, z: number): void {
     const cx = Math.round(x / CELL), cz = Math.round(z / CELL)
@@ -80,6 +90,12 @@ const field = (uniformArray(rows, 'vec4') as Node).setGroup(renderGroup).onRende
     bed?.update(camera.position.x, camera.position.z)
     field.array = bed?.rows ?? rows
   })
+
+const PLAIN_ROCK = new Vector3(1, 1, 1)
+const rockTint = (uniform(PLAIN_ROCK) as Node).setGroup(renderGroup).onRenderUpdate(
+  ({ scene }: { scene: Scene }) => { rockTint.value = fields.get(scene)?.tint ?? PLAIN_ROCK })
+const dapple = (uniform(riverCaustics.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
+const dappleScale = (uniform(riverCausticScale.value) as Node).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
 
 /** Four random numbers for a cell, from integer coordinates, without a sine. */
 const hash4 = (cell: Node): Node => {
@@ -183,13 +199,15 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         const colour = mix(vec3(0.15, 0.13, 0.1), vec3(0.235, 0.202, 0.155), smoothstep(-0.1, 0.45, current.add(speck.mul(0.12))))
           .mul(speck.mul(0.16).add(1)).toVar()
 
+        // Laid along the slope, not straight down through it, so a steep bank does not stretch its stones.
+        const laid = p.xz.add(view.normal.xz.mul(depth.clamp(-1, 2).div(view.normal.y.add(1)))).toVar()
         const mottle = patches.mul(0.22).add(drift.mul(0.12)).add(0.92).toVar()
         const layer = (size: number, shift: number, fill: Node, relief: number): void => {
           const blur = view.pixel.div(size).toVar()
           const near = float(1).sub(smoothstep(0.16, 0.5, blur)).toVar()
           const far = mix(colour, vec3(...FAR_STONE).mul(mottle), fill.mul(0.62))
           If(near.greaterThan(0.002), () => {
-            const s = stones(p.xz.add(shift).div(size), fill).toVar()
+            const s = stones(laid.add(shift).div(size), fill).toVar()
             const lean = s.yz.mul(s.x.oneMinus().mul(0.62).add(0.38)).mul(relief).toVar()
             const facing = view.normal.add(vec3(lean.x, 0, lean.y)).normalize()
             const lit = mix(float(1), facing.dot(light).max(0).div(flat), sunny).clamp(0.3, 1.5)
@@ -211,6 +229,13 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
         colour.mulAssign(mix(float(0.76), float(1.12), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
+        colour.mulAssign(rockTint)
+        // Phones draw no refracted bed for the water to light (surface.ts bedLight), so the bed carries
+        // the moving dapple itself, under the water only.
+        if (view.lean) {
+          const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
+          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).add(1))
+        }
         out.assign(mix(out, max(colour, 0), weight))
       })
     })
