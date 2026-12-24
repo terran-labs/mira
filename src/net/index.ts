@@ -2715,18 +2715,20 @@ export class NetClient implements System {
     this.shoves?.clear()
     if (this.flares) this.flares.length = 0
     this.resetGear()
-    // Re-seated on the new ground: a stuck state from before is void (noticed afresh if it
-    // is still in the lava), so the room counts the player on the hill again meanwhile.
+    // New ground: a stuck state from before is void (noticed afresh if it is still in the
+    // lava), so the room counts the player on the hill again meanwhile.
     if (this.seat.rescue.stuck && this.connected) this.send({ type: 'freed' })
     this.seat.rescue.release()
     // The summit moved with the world: recompute the hill now, and the host resends it.
     this.zoneTimer = 0
     this.localZoneKey = ''
     const entered = this.enteredWorld()
-    // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
-    // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
+    // Same-world rebuilds (a terrain slider or seed; a graphics quality step never rebuilds the
+    // terrain) temporarily respawn local bots onto the new ground; keep requested slots alive on
+    // the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
-    // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
+    // A different world: our pad. The same world rebuilt: left as we are, in flight too, and
+    // raised only if the new ground would bury us (seatAfterRebuild, #945).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
     for (const r of this.remotes.values()) {

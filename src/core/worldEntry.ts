@@ -129,7 +129,14 @@ export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heigh
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)
     return
   }
-  // Still the old re-seat in this commit, so the new tests show the fault (#945); the next commit fixes it.
-  const t = vehicle.body.translation()
-  vehicle.teleport(reseatPosition(t, terrain, vehicle.restHeight()), headingOf(vehicle.body.rotation()))
+  // In a Zorb the ball stands on the ground, whichever way the vehicle inside is turned.
+  const zorbed = vehicle.zorb.active
+  const lift = reseatLift(
+    vehicle.body.translation(), zorbed ? { x: 0, y: 0, z: 0, w: 1 } : vehicle.body.rotation(),
+    terrain, zorbed ? vehicle.bottomOffset : vehicle.restHeight(),
+  )
+  if (lift > 0) vehicle.liftBy(lift)
+  // A parked vehicle is asleep in the physics. Ground that dropped away under it must wake it,
+  // or it would hang in the air where the ground used to be.
+  else vehicle.body.wakeUp()
 }

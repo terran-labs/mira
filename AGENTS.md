@@ -51,7 +51,7 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
 - `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords) may move a player; bot hops never apply to human-driven vehicles.
-- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
+- Reload resumes saved pose (including in liquid); a rebuild of the same world leaves the vehicle as it is, in flight, on a deck and under water too, with its pose and velocity; only a vehicle the new ground would bury is raised, straight up and just far enough to stand on it (`tests/vehicles2/rebuild-keeps-pose-945.test.ts`); only changing worlds spawns at a pad.
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
 ## 4. Field diagnostics: link switches ship and stay

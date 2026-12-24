@@ -367,11 +367,12 @@ async function main(): Promise<void> {
     // Tracks, dust, thrusters and lights, with the real headlight a local vehicle gets. The
     // swapper owns them from here on: it moves them when the vehicle changes.
     swapper = createVehicleSwapper(game, terrain, slot, undefined, (root, draw) => camera.drawParkedRide(root, draw))
-    // A new seed or terrain parameter rebuilds the ground in place: put the player back on it.
+    // A new seed or terrain parameter rebuilds the ground in place.
     // Entering a different world (another planet from the galaxy, or the room moving everyone
     // to one) gives the player a fresh vehicle on the spawn pad: modes off, nothing held,
-    // nothing carried over. A rebuild of the same world (a slider, quality, the worker) keeps
-    // the modes and re-seats the vehicle where it is (seatAfterRebuild).
+    // nothing carried over. A rebuild of the same world (a terrain slider or seed) leaves the
+    // vehicle as it is, pose, velocity and modes, and raises it only if the new ground would
+    // bury it (seatAfterRebuild, #945).
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
