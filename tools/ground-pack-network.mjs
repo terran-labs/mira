@@ -1,0 +1,123 @@
+/**
+ * What a player's browser downloads for biome ground packs (#926), from the server's own log of a
+ * production build. Run by hand for a change to the packs or their caching; not a release gate.
+ *
+ *   node tools/ground-pack-network.mjs <snapshot> [--out=report.json]
+ *     [--worlds=archipelago,volcanic] [--other=alpine]
+ *
+ * <snapshot> is a frozen build (dist, server, shared, src, node_modules), served with the Worker's
+ * cache headers by tools/serve-stable.mjs. One browser profile, no request interception (that would
+ * turn the browser's cache off):
+ *
+ *   one session: lobby, each of --worlds in turn, the first world again;
+ *   then fresh pages: straight into --other, and straight into the first world.
+ *
+ * Alpine is a fresh page because a private room does not switch to it in session.
+ *
+ * Expected: the lobby asks for no pack, a world asks for its own pack and no other (none when it
+ * has none), and no return visit asks the server for one. Exits 1 when any of those is not so.
+ */
+import { writeFile } from 'node:fs/promises'
+import { chromium } from 'playwright-core'
+import { serveStable } from './serve-stable.mjs'
+
+const [dir, ...flags] = process.argv.slice(2)
+const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+if (!dir) { console.error('Usage: node tools/ground-pack-network.mjs <snapshot> [--out=report.json] [--worlds=a,b] [--other=c]'); process.exit(2) }
+const worlds = flag('worlds', 'archipelago,volcanic').split(','), other = flag('other', 'alpine')
+/** The pack each world owns, or null for a world on generated ground. Matches pbrTerrainPackRegistry.ts. */
+const PACK_OF = { archipelago: 'tropic', alpine: 'alpine' }
+setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up'); process.exit(2) }, 9 * 60 * 1000).unref()
+
+const app = await serveStable({ dir, port: 0 })
+const base = `http://127.0.0.1:${app.server.address().port}/`
+/** Every pack request that reached the server, with the step it arrived in. */
+const served = []
+let step = 'lobby'
+app.server.on('request', (req, res) => {
+  const { pathname } = new URL(req.url, base)
+  if (!pathname.endsWith('.ktx2')) return
+  res.on('finish', () => served.push({ step: at, pathname, status: res.statusCode, bytes: Number(res.getHeader('content-length') ?? 0), cacheControl: res.getHeader('cache-control') }))
+  const at = step
+})
+
+const steps = []
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  const page = await context.newPage()
+  const errors = []
+  page.on('pageerror', e => { errors.push(e.message) })
+  /** The browser's own view: which pack responses came from its cache. */
+  const watch = async (target) => {
+    const cdp = await context.newCDPSession(target)
+    const seen = [], byId = new Map()
+    await cdp.send('Network.enable')
+    cdp.on('Network.responseReceived', ({ requestId, response }) => {
+      if (!new URL(response.url).pathname.endsWith('.ktx2')) return
+      const row = { step, path: new URL(response.url).pathname, status: response.status, fromDiskCache: Boolean(response.fromDiskCache), wireBytes: null }
+      byId.set(requestId, row); seen.push(row)
+    })
+    cdp.on('Network.requestServedFromCache', ({ requestId }) => { const row = byId.get(requestId); if (row) row.fromMemoryCache = true })
+    cdp.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => { const row = byId.get(requestId); if (row) row.wireBytes = encodedDataLength })
+    return seen
+  }
+  const inBrowser = await watch(page)
+  const finish = async (target, name, world) => {
+    const expected = PACK_OF[world] ?? null
+    if (expected) {
+      await target.waitForFunction(id => { const s = window.__miraPbrRocksStats; return s?.packId === id && (s.ready || s.failed) }, expected, { timeout: 120000 })
+    }
+    // Long enough for a stray request for another world's pack to show itself.
+    await target.waitForTimeout(5000)
+    const stats = await target.evaluate(() => window.__miraPbrRocksStats ?? null)
+    steps.push({ name, world, expected, pack: expected ? { id: stats.packId, tier: stats.tier, ready: stats.ready, bytes: stats.wireBytes, fetchMs: stats.fetchMs, transcodeMs: stats.transcodeMs } : null })
+  }
+
+  await page.goto(`${base}?room=packs926-${process.pid}&daydream=0`, { waitUntil: 'load', timeout: 120000 })
+  await page.waitForFunction(() => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot !== 'loading', null, { timeout: 180000 })
+  await page.waitForTimeout(5000)
+  steps.push({ name: 'lobby', world: null, expected: null, pack: null })
+
+  const visits = [...worlds.map(world => ({ world, name: `${world}, first visit` })), { world: worlds[0], name: `${worlds[0]}, second visit` }]
+  for (const { world, name } of visits) {
+    step = name
+    // The call the Enter World button makes, with the flight down to the planet.
+    await page.waitForFunction(() => { const g = window.mira.shell.galaxy; return g?.live && !g.opening && !window.mira.shell.dropping }, null, { timeout: 60000 })
+    await page.evaluate(id => { window.mira.shell.tapWorld(id) }, world)
+    await page.waitForFunction(id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, world, { timeout: 120000 })
+    await finish(page, name, world)
+    await page.evaluate(() => { window.mira.shell.askExit(); window.mira.shell.answerExit(true) })
+    await page.waitForFunction(() => !window.mira.shell.dropping && !window.mira.shell.playing, null, { timeout: 60000 })
+    await page.waitForTimeout(3000)
+  }
+
+  for (const [world, name] of [[other, `${other}, fresh page, first visit`], [worlds[0], `${worlds[0]}, fresh page, return visit`]]) {
+    step = name
+    await page.goto(`${base}?world=${world}.7&autoplay=1&daydream=0&room=packs926-${world}-${process.pid}`, { waitUntil: 'load', timeout: 120000 })
+    await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.dropping, null, { timeout: 180000 })
+    await finish(page, name, world)
+  }
+
+  const problems = []
+  for (const s of steps) {
+    const first = s.name.endsWith('first visit')
+    s.served = served.filter(r => r.step === s.name).map(({ step: _, ...r }) => r)
+    s.browser = inBrowser.filter(r => r.step === s.name).map(({ step: _, ...r }) => r)
+    const own = s.served.filter(r => s.expected && r.pathname.split('/').pop().startsWith(`${s.expected}-`))
+    if (s.served.length !== own.length) problems.push(`${s.name}: asked for a pack that is not this world's`)
+    if (first && s.expected && own.length !== 1) problems.push(`${s.name}: ${own.length} requests for its own pack, expected 1`)
+    if (!first && s.served.length) problems.push(`${s.name}: ${s.served.length} pack requests reached the server, expected 0`)
+    if (s.expected && !s.pack?.ready) problems.push(`${s.name}: the pack did not load`)
+    const total = s.served.reduce((n, r) => n + r.bytes, 0)
+    console.log(`PACK NETWORK ${s.name}: ${s.served.length} requests reached the server, ${total} bytes${s.served.map(r => `, ${r.pathname} (${r.cacheControl})`).join('')}${s.browser.length ? `; browser saw ${s.browser.map(r => `${r.path.split('/').pop()} ${r.fromDiskCache || r.fromMemoryCache ? 'from its cache' : 'from the network'}`).join(', ')}` : ''}`)
+  }
+  if (errors.length) console.log(`page errors: ${errors.slice(0, 5).join(' | ')}`)
+  if (flag('out', null)) await writeFile(flag('out', ''), JSON.stringify({ worlds, steps, problems, errors }, null, 1))
+  for (const p of problems) console.log(`PACK NETWORK problem: ${p}`)
+  console.log(`PACK NETWORK ${problems.length ? 'FAIL' : 'PASS'}: ${steps.length} steps, ${served.length} pack downloads in all`)
+  process.exitCode = problems.length ? 1 : 0
+} finally {
+  await browser.close()
+  await app.close()
+}
