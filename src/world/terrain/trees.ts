@@ -18,7 +18,7 @@ import * as THREE from 'three/webgpu'
 import { vertexColor } from 'three/tsl'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -1107,7 +1107,7 @@ export class Trees implements System {
             axis.divideScalar(axisLen || 1)
             const shape = RAPIER.ColliderDesc.capsule(Math.max(0.01, axisLen / 2 - radius), radius)
               .setRotation(quat.setFromUnitVectors(up, axis))
-              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(TIMBER_GROUPS)
             this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
           }
         }

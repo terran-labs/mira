@@ -40,7 +40,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
@@ -165,8 +165,10 @@ const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
 /** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
-const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
+const RAY_GROUPS = WHEEL_GROUND_GROUPS
+const CLIMB_GROUPS = WHEEL_CLIMB_GROUPS
+/** What the body itself rests on or clears, roof down or in the air: timber counts (issue 1011). */
+const BODY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 /** A pod's two rays stand this far either side of its hub, at size 1 (matched to 1.65 m chamfer-a pods). */
 const POD_REACH = 0.52
 /** Forward reach (m) of the protruding front track pods when climbing vertical walls or vehicles. */
@@ -1015,7 +1017,7 @@ export class Omega extends Vehicle {
     const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
     const roofGrounded = grounded === 0 && r11 < 0.25 && (
       p.y - this.terrain.heightAt(p.x, p.z) <= 1.6
-      || this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+      || this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT) !== null
     )
     if (!driven) {
       const remThrottle = rawThrottle !== 0 ? rawThrottle : throttle
@@ -1158,7 +1160,7 @@ export class Omega extends Vehicle {
       const ey = p.y + r11 * endY + r12 * endZ
       const ez = p.z + r21 * endY + r22 * endZ
       endResting = ey - this.terrain.heightAt(ex, ez) <= 1.2
-        || this.rays.cast(this.game.world, ORIGIN.set(ex, ey + 0.5, ez), FWD.set(0, -1, 0), 1.7, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+        || this.rays.cast(this.game.world, ORIGIN.set(ex, ey + 0.5, ez), FWD.set(0, -1, 0), 1.7, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT) !== null
     }
     const pitchDir = noseY >= 0 ? -1 : 1
     PITCH_IN.engaged = endResting
@@ -1234,7 +1236,7 @@ export class Omega extends Vehicle {
         const restH = this.restHeight()
         let clearance = p.y - this.terrain.heightAt(p.x, p.z) - restH
         if (clearance > AIR_ROLL_CLEARANCE_LO) {
-          const hit = this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT)
+          const hit = this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT)
           if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
         }
         GYRO_IN.groundClearance = clearance

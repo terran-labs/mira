@@ -9,7 +9,7 @@
  * zero post-reveal shader builds.
  */
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
+import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
@@ -333,7 +333,7 @@ export class AstraFloraPhysics {
             const halfH = Math.max(0.15, (t.height - t.radius * 2) * 0.5)
             colliders.push(world.createCollider(RAPIER.ColliderDesc.capsule(halfH, t.radius)
               .setTranslation(wx, t.y + halfH + t.radius, wz)
-              .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+              .setCollisionGroups(TIMBER_GROUPS)
               .setFriction(0.15)
               .setRestitution(0.15)))
           }
@@ -371,7 +371,8 @@ export class AstraFloraPhysics {
     return world.createCollider(RAPIER.ColliderDesc.capsule(c.halfHeight, c.radius)
       .setTranslation(wx + c.x, y + c.y, wz + c.z)
       .setRotation(_capQ)
-      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      // Timber: a wall to a hull, never ground to a wheel (physics.ts).
+      .setCollisionGroups(TIMBER_GROUPS)
       // Slippery, as the trunks were: a hull against a root slides round it and backs off it freely.
       .setFriction(0.15)
       .setRestitution(0.15))

@@ -10,7 +10,15 @@
  * roots, planted as a streamed tree, and the tallest standing kind, planted on its spring.
  *
  * Each vehicle first drives the same line with no plant on it. That run says which way it goes,
- * how fast and how high, and how far it reverses, so nothing below is a typed speed or distance.
+ * how fast and how high, how far it pitches and how far it reverses, so nothing below is a typed
+ * speed, distance or angle.
+ *
+ * It is driven at the trunk, at the outermost root, and on a line through the cage beside the
+ * trunk, which is how the owner drove a mangrove. A real drive on that line found what an earlier
+ * form of this test let through: a prop root is a ramp, and a Buggy holding its throttle against
+ * one drove up it and stood on its tail at 76 degrees. Its height was honestly earned by its own
+ * speed, so a bound on energy passed it. The bound here is on what the driver saw: a vehicle
+ * pushing at a plant stays about as level and as low as it does on open ground.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -31,7 +39,6 @@ const KINDS: VehicleKind[] = VEHICLE_KINDS.map(vehicle => vehicle.kind)
 const SETTLE_S = 3, AHEAD_S = 6, BACK_S = 5
 /** The run-up before the plant, metres past the hull's own length. */
 const RUN_UP = 3
-const GRAVITY = 9.81
 
 interface Subject { id: string; shape: HardShape; how: 'static' | 'spring' }
 
@@ -59,6 +66,8 @@ interface Run {
   fastest: number
   fastestAt: string
   highest: number
+  /** The furthest its up axis leaned from vertical, radians. */
+  tilt: number
   /** The furthest it got from where it began to reverse. */
   retreat: number
   lean: number
@@ -81,7 +90,7 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
   const t0 = vehicle.body.translation()
   const start = new THREE.Vector3(t0.x, t0.y, t0.z)
   const placed = place?.(h.world, start)
-  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, retreat: 0, lean: 0, inside: 0, vehicle }
+  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, tilt: 0, retreat: 0, lean: 0, inside: 0, vehicle }
   const turn = new THREE.Vector3()
 
   const phase = (seconds: number, throttle: number, each?: (p: { x: number; y: number; z: number }) => void) => {
@@ -95,6 +104,7 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
       const pace = Math.hypot(v.x, v.z)
       if (pace > out.fastest) { out.fastest = pace; out.fastestAt = `${pace.toFixed(2)} m/s over the ground, ${v.y.toFixed(2)} m/s up, at height ${p.y.toFixed(2)} m` }
       out.highest = Math.max(out.highest, p.y)
+      out.tilt = Math.max(out.tilt, Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (q.x * q.x + q.z * q.z)))))
       if (placed) {
         out.lean = Math.max(out.lean, leanOf(placed.planted.tilt))
         // Its centre is never inside a trunk or root at the centre's own height.
@@ -152,6 +162,11 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
       // A vehicle that does not drive that far on open ground under throttle alone (a jet waiting to fly) has no line to test.
       if (reach < distance + footprint + hull.halfLength) return ctx.skip()
       line.divideScalar(reach)
+      // Through the cage beside the trunk: the line passes the trunk at half the reach of its roots.
+      if (far > 0) targets.push({ x: -line.z * far * 0.5, z: line.x * far * 0.5, r: 0, what: 'through the cage' })
+      // Standing its nose on something half its own height: more pitch or more height than that, beyond
+      // what the open run shows, is a vehicle climbing the plant.
+      const pitchRoom = Math.atan2(hull.halfHeight, hull.halfLength)
 
       for (const target of targets) {
         const met = run(kind, (world, at) => {
@@ -161,9 +176,11 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
         })
         // Stopped or turned aside: its centre never sat inside a trunk or a root.
         expect(met.inside, `${target.what}: drove through a hard part`).toBeLessThanOrEqual(0.25)
-        // No energy from a plant: no faster than the open run, and no higher than its own speed could carry it.
+        // No energy from a plant: no faster than the open run.
         expect(met.fastest, `${target.what}: sped up on contact (${met.fastestAt}; open ground ${free.fastestAt})`).toBeLessThanOrEqual(free.fastest + 1)
-        expect(met.highest, `${target.what}: thrown upward`).toBeLessThanOrEqual(free.highest + (free.fastest * free.fastest) / (2 * GRAVITY) + 0.5)
+        // Nor is it thrown or does it climb the plant: it stays about as low and as level as on open ground.
+        expect(met.highest, `${target.what}: thrown up or climbed it`).toBeLessThanOrEqual(free.highest + hull.halfHeight)
+        expect(met.tilt, `${target.what}: reared up or tipped over on it`).toBeLessThanOrEqual(free.tilt + pitchRoom)
         if (subject.how === 'spring') expect(met.lean, `${target.what}: a standing plant folded`).toBeLessThanOrEqual(vegStandTilt.value + 0.02)
         // It can always back away: reversing moves it, as it does on open ground.
         expect(met.retreat, `${target.what}: trapped`).toBeGreaterThanOrEqual(Math.min(1, free.retreat * 0.5))

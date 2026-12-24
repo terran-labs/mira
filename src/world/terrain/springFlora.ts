@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
+import { RAPIER, TIMBER_GROUPS, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
@@ -494,7 +494,8 @@ export class SpringFlora {
       for (let s = 0; s < shapes.length; s++) {
         // A trunk and its roots are slippery, as the streamed trunks are: a hull slides round and backs off freely.
         colliders[s] = this.world.createCollider(shapes[s].setFriction(stand ? 0.15 : 0.45)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+          // A standing plant's trunk and roots are timber; a mushroom or a low plant may still lift a wheel.
+          .setCollisionGroups(stand ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
