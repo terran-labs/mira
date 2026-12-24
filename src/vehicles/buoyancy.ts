@@ -54,6 +54,21 @@ export function skipFactors(kind:string):{friction:number;keep:number}{
 export function buoyancyOf(kind:string):number{
  return kind==='jet'&&jetLiquidFloat.value>0?jetLiquidBuoyancy.value:waterProfileOf(kind).buoyancy.value
 }
+/**
+ * Kinds that can take themselves down under water by their own controls (a submarine mode), and
+ * whether that is on now. Each vehicle module with one registers it, so nothing here names a kind.
+ */
+const divers = new Map<string, () => boolean>()
+export function registerDiver(kind: string, active: () => boolean): void { divers.set(kind, active) }
+/**
+ * Whether a vehicle of this kind could leave a seabed dome's air pocket by physics alone: the way
+ * out is down through the moonpool and along the sea floor, so it must either be heavier than the
+ * water it displaces (it drives the bed) or dive by its own controls. A floater would sit in the
+ * moonpool for good (#542).
+ */
+export function canLeaveAirPocket(kind: string): boolean {
+ return buoyancyOf(kind) < 1 || (divers.get(kind)?.() ?? false)
+}
 /** The planing speed factor for a vehicle kind: its own setting, or 1 for a kind with none. */
 export function planingFactor(kind:string):number{const p=lookupWaterProfile(kind);return p?p.planing.value:1}
 const flow={x:0,z:0},slope={x:0,z:0}

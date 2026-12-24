@@ -19,7 +19,7 @@ import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
-import { hasWaterContact } from '../../src/vehicles/buoyancy'
+import { buoyancyOf, canLeaveAirPocket, hasWaterContact } from '../../src/vehicles/buoyancy'
 import { cameraSubmersion } from '../../src/audio'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
@@ -27,7 +27,7 @@ import { DRY_POCKETS, pocketSurface, setDryPockets } from '../../src/world/water
 import { waterWaveHeight } from '../../src/world/water/params'
 import { PlacementCache, SEABED, seabedDepthNeeded, seabedDome, seabedPockets, type BuildSave } from '../../src/build/playerBase'
 import { harness } from '../vehicles2/harness'
-import { followRoute, type P } from '../world/spaceBaseDriver'
+import { followRoute, VEHICLES, type P } from '../world/spaceBaseDriver'
 
 beforeAll(initPhysics)
 afterEach(() => {
@@ -153,13 +153,25 @@ const OUT: P[] = [[0, FLOOR + 0.02, -15], [0, FLOOR + 0.02, SEABED.topZ], [0, 0.
 const IN: P[] = [...OUT].reverse() as P[]
 
 /**
- * Vehicles that walk the sea floor or dive. A floater cannot reach the sea floor to come in, and the
- * swap does not offer one inside a pocket (see the swap test).
+ * Every vehicle the swap would offer inside a pocket that leaves by driving: heavier than water, so
+ * it walks the sea floor. Taken from the numbers, so a new vehicle joins without an edit. A diver
+ * (the hovercraft's submarine mode) leaves on its dive controls, which this driver does not steer.
  */
-const DIVERS: [VehicleKind, number, string][] = [['tank', 0, 'Tank'], ['omega', 0, 'Omega']]
+const WALKERS = VEHICLES.filter(([kind]) => canLeaveAirPocket(kind) && buoyancyOf(kind) < 1)
+
+describe('inside a pocket the swap offers only a vehicle that could leave', () => {
+  it('floaters are refused, walkers are offered', () => {
+    for (const { kind } of VEHICLE_KINDS) {
+      const floats = buoyancyOf(kind) >= 1
+      if (!floats) expect(canLeaveAirPocket(kind), kind).toBe(true)
+    }
+    expect(WALKERS.length).toBeGreaterThan(0)
+    expect(canLeaveAirPocket('buggy')).toBe(false)
+  })
+})
 
 describe('a vehicle drives in through the moonpool and out again', () => {
-  for (const [kind, config, name] of DIVERS) {
+  for (const [kind, config, name] of WALKERS) {
     it(`${name} leaves the dome by the moonpool, from a resume on its floor`, () => {
       const h = seabedWorld()
       const fault = followRoute(h, OUT, `${name} out`, kind, config, 9.81)

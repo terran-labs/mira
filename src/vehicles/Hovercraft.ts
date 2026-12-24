@@ -20,7 +20,7 @@ import { LOWWING_SPEC } from './hover/lowwing'
 import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
-import { waterSinking } from './buoyancy'
+import { registerDiver, waterSinking } from './buoyancy'
 import {
   DEFAULT_HOVER_TRANSITION, DEFAULT_MAGLEV_ATTITUDE, DEFAULT_YAW_COMMAND,
   hoverAirTarget, hoverTransitionEnvelope, maglevPadBias, maglevRollTorque,
@@ -30,6 +30,9 @@ import {
 } from './chassis/ChassisStability'
 import { castWheelGround } from './chassis/WheelContact'
 import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
+
+// Submarine mode takes the hovercraft down under water on its own controls (seabed domes, #542).
+registerDiver('hovercraft', () => hoverSubMode.value > 0)
 
 /**
  * The hovercraft rides on four magnetic repulsor pads (the owner on v26.11.3007, issue 98: "It
