@@ -47,6 +47,6 @@ step tests 1200 npx vitest run \
   tests/vehicles2/no-reset.test.ts
 step living-docs-sync 120 node tools/living-docs.mjs sync
 git diff -- docs > "$OUT/living-docs.patch"
-grep -h "ARCH-SITE\|ARCH-AHEAD\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
+grep -h "ARCH-SITE\|ARCH-AHEAD\|ARCH-NEAR\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
 uptime | tee -a "$OUT/summary.txt"
 echo "wrote $OUT"

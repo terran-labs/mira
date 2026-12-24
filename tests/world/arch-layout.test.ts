@@ -93,13 +93,13 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} rung=${found.rung} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)}`)
     // Why places ahead of the landing were ruled out, counted by reason (ok: strict, ahead and in sight).
     const proud = [...why.proudRefused].sort((a, b) => a - b)
     const spread = proud.length ? ` unevenProud(min/median/max)=${proud[0].toFixed(1)}/${proud[proud.length >> 1].toFixed(1)}/${proud[proud.length - 1].toFixed(1)}` : ''
     console.log(`ARCH-AHEAD recipe=${recipe} seed=${seed} ${Object.entries(why.counts).sort().map(([k, n]) => `${k}=${n}`).join(' ')}${spread} proudCap=${ARCH_DECK_MAX_PROUD}`)
-    // Where no site ahead qualified: the three places ahead that only the proud cap refused, lowest first.
-    if (!found.ahead) {
+    // On the last rung (no site ahead qualified): the three places ahead that only the proud cap refused, lowest first.
+    if (found.rung === 3) {
       const near = [...why.nearMisses].sort((a, b) => a.proud - b.proud).slice(0, 3)
       for (const c of near) {
         const b = (Math.atan2(c.dirX, -c.dirZ) * 180 / Math.PI + 360) % 360

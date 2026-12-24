@@ -8,7 +8,8 @@
  * What it looks for, in order of what a player would notice:
  *  - 120 to 200 m from the landing. A strict site within about 36 degrees of the way the landing
  *    faces, with no ground between them hiding the opening, is taken before any other, so a
- *    new arrival sees the arch; only where the ground ahead has none does the search turn;
+ *    new arrival sees the arch, even at a taller plinth (the rungs in `archSiteSearch`); only
+ *    where the ground ahead has none does the search turn;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
  *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, may
@@ -58,6 +59,12 @@ export { ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE }
  * 4 m is the cap, and at the 9 m the ramps could still reach it reads as a tower.
  */
 export const ARCH_DECK_MAX_PROUD = 4
+/**
+ * The most a deck may stand proud where that keeps the arch ahead of the landing, metres. The
+ * same kind of judgement (the lead, 24 December 2026): being ahead matters more to a player than
+ * a metre of plinth, and the monolith terraces a deck over ARCH_DECK_MAX_PROUD.
+ */
+export const ARCH_DECK_MAX_PROUD_AHEAD = 6
 /** How far the sill of a wet site stands above the liquid at rest, metres. */
 export const ARCH_WET_FREEBOARD = 1.2
 /** Nearest and farthest a site is wanted from the landing, metres. */
@@ -123,6 +130,8 @@ export interface ArchSiteSearch {
   readonly pass: 0 | 1 | 2 | 3
   /** True when the site is ahead of the landing and in plain sight of it. */
   readonly ahead: boolean
+  /** 1 ahead and at most ARCH_DECK_MAX_PROUD proud, 2 ahead and at most ARCH_DECK_MAX_PROUD_AHEAD, 3 not ahead. */
+  readonly rung: 1 | 2 | 3
   /** Metres from the landing to the opening's centre. */
   readonly distance: number
   /** Unit direction from the landing to the arch on the ground (x, z). */
@@ -252,6 +261,8 @@ function consider(
   g: ArchGround, pass: number, x: number, z: number, tie: number, faceX: number, faceZ: number, out: Candidate,
   /** Take only sites ahead of the landing and in plain sight of it. */
   ahead = false,
+  /** The most the deck may stand above its lowest ground in the strict pass, metres. */
+  proudCap = ARCH_DECK_MAX_PROUD,
   tally?: ArchTally,
 ): number {
   const size = g.size
@@ -303,7 +314,7 @@ function consider(
   // Uneven ground is the plinth's job, up to the height a deck may stand proud of its low side.
   if (pass === 0) {
     if (wet) return out_('wet')
-    if (relief > ARCH_DECK_MAX_PROUD) {
+    if (relief > proudCap) {
       if (!(tally && inFront)) return Infinity
       // Counted as refused; followed on only to report whether the cap alone refused it.
       out_('uneven')
@@ -420,20 +431,25 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const best: Candidate = { ...trial }
   let found = -1
   let ahead = false
-  // Stage -1 is the strict pass again, kept to sites ahead of the landing and in plain sight
-  // of it, so a new arrival sees the arch where the ground ahead allows one.
-  for (let stage = -1; stage < 4 && found < 0; stage++) {
+  let rung: 1 | 2 | 3 = 3
+  // The order, the same on every world. Being ahead of the landing, where a new arrival sees
+  // the arch, matters more than a metre of plinth:
+  //   rung 1 (stage -2): strict, ahead and in plain sight, the deck at most ARCH_DECK_MAX_PROUD proud;
+  //   rung 2 (stage -1): the same, the deck at most ARCH_DECK_MAX_PROUD_AHEAD proud;
+  //   rung 3 (stage 0 on): strict anywhere in the ring at ARCH_DECK_MAX_PROUD, then the fallbacks.
+  for (let stage = -2; stage < 4 && found < 0; stage++) {
     const pass = stage < 0 ? 0 : stage
+    const cap = stage === -1 ? ARCH_DECK_MAX_PROUD_AHEAD : ARCH_DECK_MAX_PROUD
     const reachCells = Math.ceil(PASS_RANGE[pass][1] / LATTICE) + 1
     for (let iz = -reachCells; iz <= reachCells; iz++) {
       for (let ix = -reachCells; ix <= reachCells; ix++) {
         const x = originX + ix * LATTICE, z = originZ + iz * LATTICE
         const tie = hash32(salt, ix, iz) / 4294967296
-        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial, stage < 0, stage < 0 ? tally : undefined)
+        const score = consider(ground, pass, x, z, tie, faceX, faceZ, trial, stage < 0, cap, stage === -2 ? tally : undefined)
         if (score < best.score) Object.assign(best, trial)
       }
     }
-    if (best.score < Infinity) { found = pass; ahead = stage < 0 }
+    if (best.score < Infinity) { found = pass; ahead = stage < 0; rung = stage === -2 ? 1 : stage === -1 ? 2 : 3 }
   }
   if (found < 0) {
     // No finite ground anywhere in reach (a broken world): stand it ahead of the landing.
@@ -456,7 +472,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, ahead, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */
