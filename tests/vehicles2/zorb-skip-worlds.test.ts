@@ -10,6 +10,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { ProceduralTerrain, configureWorldWater } from '../../src/world/terrain/ProceduralTerrain'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -44,7 +45,7 @@ function shell(data: TerrainData, seed: number): Shell {
     seed, data, sampler: new HeightSampler(data), look: quiet, game: { world }, collider: createTerrainCollider(world, data),
     listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
     colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
-    leadFor: { frozen: false, seed: NaN, version: NaN, sea: NaN, opts: new Float64Array(11).fill(NaN) }, leadOpts: new Float64Array(11),
+    leads: new LeadKeeper(),
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   })
   return t

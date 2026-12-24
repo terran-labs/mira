@@ -18,6 +18,8 @@ import {
 } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
@@ -325,5 +327,36 @@ describe('the ragged edge (#892)', () => {
     const clean = planLeads(data, sea, { ...options(), ragged: 0 })
     const [ax, az] = clean.caps
     expect(leadEdgeAt(clean, ax + 3, az)).toBe(leadRawEdgeAt(clean, ax + 3, az))
+  })
+})
+
+describe('where a frozen sea has water', () => {
+  it('its resting level is there in the open leads and nowhere on solid ice, as its live surface is', () => {
+    // Bug caught: the resting level was the sea's over solid ice too, so no bot planned a way across the ice.
+    const { data, sea } = glacial(373048)
+    const leads = new LeadKeeper()
+    leads.sync(data, 1, true)
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      data, sampler: new HeightSampler(data), version: 1, leads, iceTop: sea, restSurface: 0, restGround: 0,
+      inlandBoundsVer: -1, hasInland: false, inlandMinX: Infinity, inlandMaxX: -Infinity, inlandMinZ: Infinity, inlandMaxZ: -Infinity,
+      liquidCacheX: new Float64Array(8), liquidCacheZ: new Float64Array(8), liquidCacheSurf: new Float64Array(8), liquidCacheGround: new Float64Array(8),
+      liquidCacheCode: new Int8Array(8), liquidCacheCount: 0, liquidCacheHead: 0, liquidCacheSea: NaN, liquidCacheVer: -1, liquidCacheKind: -1,
+      liquidCacheFrozen: false, liquidCacheSeated: false, riversCacheSea: NaN, riversCacheVer: -1, riversCacheSeated: false, riversCacheLines: undefined,
+      bodies: {
+        sea: { kind: 'sea', liquid: 'water', frozen: true }, inland: { kind: 'inland', liquid: 'water', frozen: false },
+        lead: { kind: 'inland', liquid: 'water', frozen: false },
+      },
+    }) as ProceduralTerrain
+    const { plan } = leads
+    let open = 0, solid = 0
+    for (let c = 0; c < plan.count; c++) {
+      const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(c * 5, c * 5 + 5)), x = (ax + bx) / 2, z = (az + bz) / 2
+      for (const px of [x, x + r + 30, x - r - 30]) {
+        const water = terrain.liquidKindAt(px, z) === 'water', level = terrain.liquidLevelAt(px, z)
+        if (water) { expect(level).toBeCloseTo(sea, 6); open++ } else { expect(level).toBe(-Infinity); solid++ }
+      }
+    }
+    expect(open).toBeGreaterThan(20)
+    expect(solid).toBeGreaterThan(20)
   })
 })

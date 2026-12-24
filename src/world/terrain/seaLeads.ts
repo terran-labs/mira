@@ -38,6 +38,8 @@ const GREAT_TRY_BUDGET = 300
 export const GREAT_MIN_LENGTH = 400
 /** Below this much under the sea level the ice top counts as water. */
 export const LEAD_WATER_EPS = 0.02
+/** The level leads are cut at on a world with no frozen sea: far under any ground, and finite, because shaders read it. */
+export const NO_SEA_LEVEL = -1e6
 
 /**
  * The ragged edge (#892): real lead edges are irregular at every scale, so the signed edge distance

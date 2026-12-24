@@ -28,9 +28,9 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
-import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
-import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
+import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { LeadKeeper } from './leadKeeper'
+import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, type LeadPlan } from './seaLeads'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
@@ -525,7 +525,7 @@ export class ProceduralTerrain implements Terrain {
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
         // The open leads nearest the camera, for the ice's look (#892).
-        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.leadPlan.sea, this.leadPlan)
+        { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -865,58 +865,48 @@ export class ProceduralTerrain implements Terrain {
   private iceDirty = true
   /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
-  /**
-   * Open leads in the frozen sea (seaLeads.ts, #892): the plan, the ice top on the terrain's grid
-   * (null with no leads, when the ice is the flat slab) and the field the ice material draws them from.
-   */
-  private leadPlan: LeadPlan = emptyLeadPlan(1, 0, 10)
-  private iceTops: Float32Array | null = null
-  private leadKey = ''
-  /** What the leads were planned for: compared number by number each physics step, so nothing is built unless one changed. */
-  private readonly leadFor = { frozen: false, seed: NaN, version: NaN, sea: NaN, opts: new Float64Array(11).fill(NaN) }
-  private readonly leadOpts = new Float64Array(11)
-  /** Plan the leads again only when the world, the sea level or their shape changes (it runs every physics step). */
-  private syncLeads(frozen: boolean, sea: number): void {
-    const f = this.leadFor, v = this.leadOpts
-    v[0] = seaLeadCount.value; v[1] = seaLeadPools.value; v[2] = seaLeadWidth.value; v[3] = seaLeadLength.value; v[4] = seaLeadShelf.value
-    v[5] = seaLeadGreatCount.value; v[6] = seaLeadGreatLength.value; v[7] = seaLeadGreatWidth.value; v[8] = seaFloeBasins.value; v[9] = seaFloeBasinSize.value; v[10] = seaLeadRagged.value
-    let same = f.frozen === frozen
-    if (same && frozen) {
-      same = f.seed === this.data.seed && f.version === this.version && f.sea === sea
-      for (let i = 0; same && i < v.length; i++) same = f.opts[i] === v[i]
-    }
-    if (same) return
-    f.frozen = frozen; f.seed = this.data.seed; f.version = this.version; f.sea = sea; f.opts.set(v)
-    // A string of the same inputs, only for the map's bake key; built here on change, never per step.
-    this.leadKey = frozen ? `${this.data.seed}|${this.version}|${sea}|${Array.from(v).join('|')}` : ''
-    const shelf = v[4]
-    const o = { leads: v[0], pools: v[1], width: v[2], length: v[3], shelf, great: v[5], greatLength: v[6], greatWidth: v[7], basins: v[8], basinSize: v[9], ragged: v[10] }
-    this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
-    this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
-    const plan = this.leadPlan, tops = this.iceTops
+  /** Open leads in the frozen sea (#892): the plan, and the ice top on the terrain's grid (null with no leads, when the ice is the flat slab). */
+  private readonly leads = new LeadKeeper()
+  /** Plan the leads again when the world, the settled sea level or their shape changes, and hand them to the ice, the map and the animals. */
+  private syncLeads(frozen: boolean): void {
+    if (!this.leads.sync(this.data, this.version, frozen)) return
+    const { plan, tops } = this.leads
     setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan, tops ? leadWallTiles(plan) : [])
     this.liquidCacheCount = 0
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
   private iceTopHere(x: number, z: number): number {
     if (!(this.iceTop > -Infinity)) return -Infinity
-    if (!this.iceTops) return this.iceTop
-    const top = iceTopAt(this.data, this.iceTops, x, z)
+    const { tops, lift } = this.leads
+    if (!tops) return this.iceTop
+    const top = iceTopAt(this.data, tops, x, z) + lift
     return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
     const frozen = seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
+    this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
-    this.syncLeads(frozen, sea)
-    const tops = this.iceTops
-    if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ && sea === this.iceSea))) return
+    const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
+    if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
+      if (!frozen || sea === this.iceSea) return
+      // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
+      if (this.ice) {
+        raiseSeaIceCollider(this.ice, sea, plannedAt)
+        this.game.world.forEachRigidBody(wakeSleeper)
+        this.iceSea = this.iceTop = sea
+        return
+      }
+    }
     this.iceDirty = false
     this.iceFrozen = frozen
     this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
     if (this.ice) { this.game.world.removeCollider(this.ice, true); this.ice = null }
-    if (frozen) this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea, tops ?? undefined)
+    if (frozen) {
+      this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea, tops ?? undefined)
+      if (plannedAt !== null) raiseSeaIceCollider(this.ice, sea, plannedAt)
+    }
     this.iceTop = frozen ? sea : -Infinity
   }
   private iceBuiltTops: Float32Array | null = null
@@ -1558,7 +1548,7 @@ export class ProceduralTerrain implements Terrain {
 
   get renderCellSize(): number { return this.data.cell }
   /** The frozen sea's open leads (#892), for animals planning against them: see `nearestLead` in seaLeads.ts. Empty when the sea is open. */
-  seaLeads(): LeadPlan { return this.leadPlan }
+  seaLeads(): LeadPlan { return this.leads.plan }
   seaLeadRevision(): number { return seaLeadRevision() }
   /** Frozen sea top height, or -Infinity when the sea is not frozen. */
   get iceSurfaceLevel(): number { return this.iceTop }
@@ -1572,11 +1562,12 @@ export class ProceduralTerrain implements Terrain {
       const wz = z >= -half && z < half ? z : wrapCoord(z, size)
       const top = this.iceTopHere(wx, wz)
       if (this.sampleHeightWrapped(wx, wz) < top) {
-        if (top >= this.iceTop || !this.iceTops) return out.set(0, 1, 0)
+        const tops = this.leads.tops
+        if (top >= this.iceTop || !tops) return out.set(0, 1, 0)
         // On a lead's shelf: the slope of the ice top, from the same triangles the collider has.
         const e = this.data.cell * 0.25
-        const dx = iceTopAt(this.data, this.iceTops, wx + e, wz) - iceTopAt(this.data, this.iceTops, wx - e, wz)
-        const dz = iceTopAt(this.data, this.iceTops, wx, wz + e) - iceTopAt(this.data, this.iceTops, wx, wz - e)
+        const dx = iceTopAt(this.data, tops, wx + e, wz) - iceTopAt(this.data, tops, wx - e, wz)
+        const dz = iceTopAt(this.data, tops, wx, wz + e) - iceTopAt(this.data, tops, wx, wz - e)
         return out.set(-dx / (2 * e), 1, -dz / (2 * e)).normalize()
       }
     }
@@ -1803,7 +1794,7 @@ export class ProceduralTerrain implements Terrain {
       this.restSurface = -Infinity
       return null
     }
-    if (code === 1 && this.bodies.sea.frozen && this.iceTops && iceTopAt(this.data, this.iceTops, x, z) < this.restSurface - LEAD_WATER_EPS) {
+    if (code === 1 && this.bodies.sea.frozen && this.leads.tops && iceTopAt(this.data, this.leads.tops, x, z) + this.leads.lift < this.restSurface - LEAD_WATER_EPS) {
       // Open water in a lead (#892): real water, calm, where the ice top lies below the sea.
       return this.bodies.lead
     }
@@ -1858,9 +1849,13 @@ export class ProceduralTerrain implements Terrain {
     return this.liquidBodyFor(code, wx, wz)
   }
 
-  /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
+  /**
+   * The liquid surface at rest: liquidHeightAt without the sea's waves. A frozen sea has none but in its open
+   * leads: bots took its solid ice for deep water and never planned a way across it (#1019).
+   */
   liquidLevelAt(x: number, z: number): number {
-    return this.restLevelAt(x, z)
+    const level = this.restLevelAt(x, z)
+    return this.iceTop > -Infinity && Math.abs(level - this.iceTop) < 0.05 && this.iceTopHere(x, z) === this.iceTop ? -Infinity : level
   }
 
   private restLevelAt(x: number, z: number, cellGround?: number): number {
@@ -1944,11 +1939,11 @@ export class ProceduralTerrain implements Terrain {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
     if (
       this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
-      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leadKey !== this.mapColourKeyLeads
+      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leads.key !== this.mapColourKeyLeads
     ) {
       this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
-      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice; this.mapColourKeyLeads = this.leadKey
-      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}:${this.leadKey}`
+      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice; this.mapColourKeyLeads = this.leads.key
+      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}:${this.leads.key}`
     }
     return this.mapColourKeyStr
   }
@@ -2553,3 +2548,5 @@ export class ProceduralTerrain implements Terrain {
 }
 
 const EMPTY_SURF_BREAKS: readonly SurfBreak[] = []
+/** What sleeps on the ice does not feel a fixed collider move under it. */
+const wakeSleeper = (body: RAPIER.RigidBody): void => { if (body.isDynamic() && body.isSleeping()) body.wakeUp() }
