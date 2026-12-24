@@ -127,7 +127,9 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   mantle.loft([
     [-.22,.059,0,.009],[-.207,.059,0,.052,.052],[-.169,.057,0,.092,.093],[-.11,.05,0,.111,.108],
     [-.055,.033,0,.102,.099],[-.015,.014,0,.079,.08],[.017,0,0,.059,.059],[.042,-.003,0,.012],
-  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22 })
+  // The mantle is the largest round thing on the animal: close up, 22 sides showed as a polygon
+  // over its top (frame 07h, e2fe67d50). More sides at the near level only.
+  ], (p, top) => spots(p.x-.03,p.y+.03,p.z,top), { ...skin, rings: 22, nearRings: 34 })
   head.loft([
     [-.09,.018,0,.019],[-.059,.008,0,.06,.068],[-.01,0,0,.068,.088],
     [.038,-.002,0,.075,.095],[.079,-.012,0,.055,.073],[.099,-.019,0,.015,.031],
