@@ -19,9 +19,10 @@ import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
 import { springBed, springCavePoolSurfaceAt, visitSpringBed } from '../../src/world/terrain/springCaveLayout'
 
-// The raw Float32 ground of the same worlds on beta 3524, including the sealed edge.
+// The raw Float32 ground of the same worlds on beta 3527, including the sealed edge. Alpine moved between
+// beta 3524 and 3527 on the beta itself; Ice and Archipelago did not.
 const worlds = [
-  ['alpine', 894493, 'fd24bf0364905695fb775048dfeffa0305d41f539efa0d6433ae37ab41cec3e6'],
+  ['alpine', 894493, 'c69f6a90ce35771aa5b5cef3a910594d99966b1dfa9f73dffb868a7e438590bd'],
   ['ice', 1, '865678a7ffe9fcf0cc89adf5363b87c449138ab1b8162e626d5b28a8c24f8970'],
   ['archipelago', 8526, '999672d5bb07625597dcda03c0cc0141b7237a4fdf8451618fd600aa6c717337'],
 ] as const

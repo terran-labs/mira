@@ -1,13 +1,13 @@
 import { wrapDelta } from '../../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from '../lava'
-import { subSeed } from '../noise'
+import { hash2, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import type { SpringCavePlacement } from '../springCaveLayout'
-import { measureSpring } from './springSection'
+import { fitSpringEnvelope, measureSpring } from './springSection'
 import { CAVERN_LOOKS } from './cavernLayout'
 import { centreline, deriveOpeningParams, floorAt, rockField, toWorld, type CavernPlacement } from './cavernShape'
 
@@ -93,6 +93,10 @@ export function surveySpringOutlet(
   const floor = head.y - RIVER_LAVA_DEPTH + 0.16
   const pad = ROAD_FLAT_HALF + ROAD_SHOULDER + 12
   const w = { x: 0, z: 0 }
+  // Step each further spring of this world by the golden ratio along the range from bedded to jointed
+  // rock, from a start the world's seed picks. However many springs a world has, no two share a rock.
+  const earlier = existing.reduce((n, o) => n + (o.springSurvey ? 1 : 0), 0)
+  const character = (hash2(17, 43, data.seed) / 4294967296 + earlier * 0.6180339887) % 1
   // Turn towards higher ground, allowing a cross-slope river to reach a
   // buried source without reversing its direction at the mouth.
   const bank = (terrain.heightAt(head.x - dz / span * 8, head.z + dx / span * 8)
@@ -111,18 +115,20 @@ export function surveySpringOutlet(
       if (hill(-7, 0) > floor - 0.5 || rise < 8) continue
       const slope = Math.atan2(hill(9, 6) - hill(9, -6), 12)
       const lean = Math.sin(slope)
-      const length = 18 + Math.min(8, rise * 0.26)
+      // Follow the water further in under a hill that stands higher over it.
+      const length = 20 + Math.min(12, rise * 0.55)
       const tunnelHalf = 5.4 + Math.min(1.5, river.width * 0.09)
       const tunnelHeight = 6 + Math.min(1.4, rise * 0.034)
       const c: CavernPlacement = {
         x, y: floor, z, seed, dirX, dirZ, length, bend: lean * 2.8,
         tunnelHalf, tunnelHeight, apron: 5, portal: 0, kind: 'spring-outlet',
-        chamberLong: length * 0.38, chamberWide: tunnelHalf + 2.6, chamberHeight: tunnelHeight + 1.8,
+        chamberLong: Math.min(9, length * 0.38), chamberWide: tunnelHalf + 2.6, chamberHeight: tunnelHeight + 1.8,
         asymmetry: lean, strataAngle: slope * 0.35, fractureRibs: 0.4 + Math.abs(lean) * 0.6,
         centreX: 0, centreZ: 0, clearRadius: length * 0.5 + 20,
         ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
       }
-      c.springSurvey = measureSpring(c, hill, river.width, data.settings.look === LOOK_ALPINE)
+      c.springSurvey = measureSpring(c, hill, river.width, data.settings.look === LOOK_ALPINE, character)
+      fitSpringEnvelope(c)
       toWorld(c, length / 2, centreline(c, length / 2), w)
       c.centreX = w.x
       c.centreZ = w.z
@@ -132,7 +138,8 @@ export function surveySpringOutlet(
       // Probe the actual passage and chamber four metres below the
       // hillside. The cut can lean outside the nominal channel width.
       // Check above the bed even where the hillside falls below it.
-      const survey: CavernPlacement = { ...c, realHole: true }
+      // The roof that must hold is the bed over the slot. A joint may still part it and reach the sky.
+      const survey: CavernPlacement = { ...c, realHole: true, springSurvey: { ...c.springSurvey, jointTop: 0, twinTop: 0 } }
       const sample = { value: 0, skin: 0 }
       let lastOpen = 0
       for (let s = 0; s <= Math.ceil(length + c.chamberLong); s++) {

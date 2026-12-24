@@ -12,43 +12,103 @@ export interface SpringSurvey {
   tilt: number[]
   cover: number[]
   width: number
-  /** Offset and drift of the joint across the channel, and how readily
-   * the rock parts vertically instead of along the beds. */
-  strike: number
+  /** Drift of the joints across the channel with distance upstream. */
   skew: number
-  fracture: number
-  /** Half span of the broken slab, bed tilt and depth of the fracture. */
-  slab: number
-  rake: number
-  depth: number
+  /**
+   * How readily this rock parts along vertical joints instead of its beds, 0 to 1. Bedded rock
+   * opens as a low wide slot under a dipping bed; jointed rock opens as a tall leaning cleft.
+   */
+  jointing: number
+  /** The bedding slot: reach to the left and right bank, roof height at the stream, and the roof's cross dip. */
+  slotLeft: number
+  slotRight: number
+  slotHeight: number
+  slotDip: number
+  /** The master joint: where it crosses the stream, its half width at the bed, its top and its lean (0 top: none). */
+  jointAt: number
+  jointHalf: number
+  jointTop: number
+  jointLean: number
+  /** A second, shorter joint on the other side, leaning the other way (0 top: none). */
+  twinAt: number
+  twinTop: number
 }
 
+/** Lateral reach of the stream's own valley on one side: where the ground first stands `rise` over the bed. */
+function bankReach(hill: (s: number, t: number) => number, bed: number, side: number, rise: number): number {
+  let reach = 0
+  // Three sections in front of the source, where the stream has already cut its valley.
+  for (const s of [-6, -3, 0]) {
+    let d = 3.5
+    while (d < 11 && hill(s, side * d) < bed + rise) d += 0.5
+    reach += d / 3
+  }
+  return reach
+}
+
+/**
+ * Measure the site a spring leaves the hill at (#819). Every number that shapes the mouth is read from
+ * the ground around it: the valley the stream has cut in front sets how far the bedding slot reaches
+ * on each bank, the rock standing over the source sets how tall a joint can open, the cross-slope sets
+ * which way it leans. Only the rock's own character (how jointed, where the master joint crosses) is
+ * drawn from the seed, and over its whole range, so two springs in one world are not siblings.
+ * `character` is in 0 to 1.
+ */
 export function measureSpring(
-  c: CavernPlacement, hill: (s: number, t: number) => number, width: number, granite: boolean,
+  c: CavernPlacement, hill: (s: number, t: number) => number, width: number, granite: boolean, character: number,
 ): SpringSurvey {
   // Project the Sierra dip from alpineCliffs/bands into the watercourse.
   // Other beds follow the measured local gradient.
   const along = granite ? 0.081 * c.dirX - 0.04 * c.dirZ : Math.atan((hill(12, 0) - hill(4, 0)) / 8) * 0.14
   const across = granite ? -0.081 * c.dirZ - 0.04 * c.dirX : Math.sin(c.strataAngle ?? 0)
-  const tilt: number[] = [], cover: number[] = []
-  for (let s = 0; s <= c.length + c.chamberLong + 2; s += 2) {
-    const a = hill(s, -c.tunnelHalf), b = hill(s, c.tunnelHalf)
-    tilt.push(Math.tanh((b - a) / (2 * c.tunnelHalf)))
-    cover.push(smoothstep(0, 12, Math.min(a, b) - c.y - c.tunnelHeight))
-  }
-  const gradient = (hill(6, 0) - hill(0, 0)) / 6
-  const crossfall = (tilt[1] + tilt[3]) / 2
-  // Keep the joint coherent along the stream. Using a second noise
-  // sample at each section pulled all three granite crowns to the centre.
   const joint = (salt: number) => hash2(Math.floor(c.x / 9), Math.floor(c.z / 9), c.seed + salt) / 4294967296
-  const strike = (joint(1) - 0.5) * c.tunnelHalf - 1.2 * crossfall
-  const skew = (joint(0) - 0.5) * 0.38 - crossfall * 0.12
-  const rake = (joint(3) - 0.5) * 1.08 + 0.32 * crossfall
-  const slab = 0.85 + 2.6 * joint(2) + 0.45 * Math.abs(crossfall)
-  const depth = 0.62 + 0.38 * joint(4)
-  const fracture = Math.min(1, (granite ? 0.68 : 0.02) + 0.16 * Math.abs(crossfall)
-    + 0.16 * smoothstep(0.4, 4, gradient))
-  return { along, across, tilt, cover, width, strike, skew, fracture, slab, rake, depth }
+  const gradient = (hill(6, 0) - hill(0, 0)) / 6
+  const crossfall = Math.tanh((hill(4, 5) - hill(4, -5)) / 10)
+  // `character` is this outcrop's place between bedded (0) and jointed (1) rock. The caller spreads it
+  // across the springs of one world, so neighbouring mouths are cut in different rock. Steep faces part
+  // along joints more readily, and granite is the more jointed rock.
+  const jointing = Math.min(1, Math.max(0, character + (granite ? 0.08 : -0.04) + 0.14 * smoothstep(0.5, 1.8, gradient)))
+  const bankLeft = bankReach(hill, c.y, -1, 2.6), bankRight = bankReach(hill, c.y, 1, 2.6)
+  // A jointed mouth keeps to its cleft; a bedded one undercuts as far as the stream's valley is wide.
+  const slotLeft = Math.min(9.5, Math.max(3.9, bankLeft * (1.15 - 0.62 * jointing) + 2.2 * (joint(6) - 0.5)))
+  const slotRight = Math.min(9.5, Math.max(3.9, bankRight * (1.15 - 0.62 * jointing) + 2.2 * (joint(7) - 0.5)))
+  const slotHeight = 4.6 + 1.7 * (1 - jointing) * joint(8)
+  const slotDip = Math.max(-0.26, Math.min(0.26, across * 0.9 + 0.3 * (joint(9) - 0.5) + 0.14 * crossfall))
+  const jointAt = (joint(1) - 0.5) * 1.5 * Math.min(slotLeft, slotRight) - 1.4 * crossfall
+  const jointLean = Math.max(-0.42, Math.min(0.42, 0.84 * (joint(3) - 0.5) + 0.45 * crossfall))
+  // A joint opens as tall as the rock is jointed. Where the hill over it is thinner than that it comes
+  // out to the sky, and the spring leaves by a cleft that climbs the slope and pinches shut.
+  const reachUp = 5.5 + 8 * jointing
+  const jointTop = jointing > 0.3 && reachUp > slotHeight + 2 ? reachUp : 0
+  const jointHalf = 1.5 + 2.3 * joint(2)
+  const twin = jointTop > 0 && jointing > 0.62 && joint(10) > 0.4
+  const twinAt = twin ? jointAt - Math.sign(jointAt || 1) * (2.6 + 2.4 * joint(11)) : 0
+  const twinTop = twin ? slotHeight + (jointTop - slotHeight) * (0.4 + 0.3 * joint(12)) : 0
+  const skew = (joint(0) - 0.5) * 0.3 - crossfall * 0.1
+  const tilt: number[] = [], cover: number[] = []
+  const reach = Math.max(slotLeft, slotRight)
+  for (let s = 0; s <= c.length + c.chamberLong + 2; s += 2) {
+    const a = hill(s, -reach), b = hill(s, reach)
+    tilt.push(Math.tanh((b - a) / (2 * reach)))
+    cover.push(smoothstep(0, 12, Math.min(a, b) - c.y - slotHeight - 1.5))
+  }
+  return {
+    along, across, tilt, cover, width, skew, jointing,
+    slotLeft, slotRight, slotHeight, slotDip, jointAt, jointHalf, jointTop, jointLean, twinAt, twinTop,
+  }
+}
+
+/**
+ * Size the placement's own bounds to the surveyed mouth, so the survey's cover probe, the meshed volume
+ * and the terrain cut all reach as far as this particular opening does.
+ */
+export function fitSpringEnvelope(c: CavernPlacement): void {
+  const rock = c.springSurvey
+  if (!rock) return
+  c.tunnelHalf = Math.max(rock.slotLeft, rock.slotRight, 5.4)
+  c.tunnelHeight = Math.max(rock.slotHeight + 1.4, rock.jointTop, 6)
+  c.chamberWide = c.tunnelHalf + 2.6
+  c.chamberHeight = Math.max(c.tunnelHeight + 1.8, 7.8)
 }
 
 function section(samples: number[], s: number): number {
@@ -104,56 +164,68 @@ export function springFloorRise(c: CavernPlacement, s: number, dt: number): numb
   return step + (foot * (1.64 + 0.26 * wash) + bench * shelf) * margin
 }
 
-/** Two wall planes and the broken underside of a bed at one sample
- * along the stream. Compute the survey once for a whole vertical column. */
+/** Smooth minimum (a rounded union of two voids). */
+function smoothMin(a: number, b: number, k: number): number {
+  return -smoothMax(-a, -b, k)
+}
+
+/**
+ * Everything about one vertical column of the mouth that does not change with height: the slot's two
+ * banks and roof line, where each joint stands, and the bed. Compute once for a whole column.
+ */
 export function springSectionAt(c: CavernPlacement, s: number, t: number) {
   const rock = c.springSurvey!
   const lean = section(rock.tilt, s)
   const exposed = 1 - section(rock.cover, s)
-  const strike = rock.strike + s * rock.skew
   const parting = noise3(s * 0.19, t * 0.22, rock.across, c.seed + 89)
   const scallop = noise3(s * 0.54, t * 0.61, rock.along, c.seed + 51)
-  const breakAt = strike + 0.78 * parting - 0.96 * lean
-  // The bed spans the missing slab between two separate fracture
-  // planes. Their dips need not match. The remaining shelf dips too,
-  // so the highest point can be on either bank, away from the water.
-  const split = rock.fracture * (0.72 + 0.28 * exposed)
-  const offset = t - breakAt
-  const slab = rock.slab + parting * 0.54 + lean * 0.3
-  const left = (-offset - slab) * (1.85 + rock.rake - 0.35 * lean)
-  const right = (offset - slab) * (1.65 - rock.rake + 0.42 * lean)
-  const joint = smoothMax(0, smoothMax(left, right, 1), 1.45)
+  // The bedding slot: the missing slab under one bed. Its banks are where the stream's valley ends,
+  // and where the hill has weathered back it retreats a little further on the exposed side.
+  const left = -t - rock.slotLeft - 0.8 * parting - exposed * (0.9 - lean)
+  const right = t - rock.slotRight - 0.8 * parting - exposed * (0.9 + lean)
+  const bank = smoothMax(left, right, 0.8)
   const dip = rock.across * t + rock.along * s
-  const bed = 5.13 + 0.57 * dip + 0.82 * parting + 0.32 * scallop
-  const relief = rock.depth * (1.18 + 4.35 * split + exposed * 0.64)
-  const notch = smoothMax(0, relief + rock.rake * offset - joint, 1.05)
   // A frozen stream raises the driving surface to the water level.
   // The weathered vault must clear the tallest drive lane there too.
   const clearance = 4.36 + 0.84 * smoothstep(3.85, 2.35, Math.abs(t))
-  const roof = smoothMax(clearance + 0.18 * scallop, bed + notch, 0.89)
-  const retreat = exposed * (1.78 - 1.92 * split) - split * 1.35
-  const drift = 0.56 * breakAt - lean * (0.52 + exposed)
-  const side = smoothMax(t - drift, drift - t, 0.6)
-  const span = c.tunnelHalf + retreat + 0.81 * parting + 0.25 * scallop
-  const wall = smoothMax(side - span, Math.abs(t) - 10, 0.65)
+  const bed = rock.slotHeight + rock.slotDip * t + 0.4 * dip + 0.62 * parting + 0.28 * scallop
+  // Each joint wanders a little along the stream and holds its lean.
+  const at = rock.jointAt + rock.skew * s + 0.55 * parting
+  const twin = rock.twinAt - rock.skew * s - 0.4 * scallop
   const end = Math.max(-s - c.apron, s - c.length)
-  return { roof, wall, end, split, floor: springFloorRise(c, s, t) }
+  return { bank, bed, clearance, at, twin, parting, scallop, end, floor: springFloorRise(c, s, t) }
 }
 
-/** Distance to the air cut between those planes. The opening narrows
- * toward the upper joint. Preserve a continuous driving line underneath. */
+/**
+ * Distance to the air of the mouth at `height` over the bed: the union of the bedding slot, the master
+ * joint and its twin where the rock has them, and the driving lane every spring keeps clear.
+ */
 export function springCut(
   c: CavernPlacement, section: ReturnType<typeof springSectionAt>, s: number, t: number, height: number,
 ): number {
-  const { roof, wall, end, split } = section
+  const rock = c.springSurvey!
   const rise = Math.max(0, height - 3.5)
-  // Follow the joint higher up. Converging both sides towards the
-  // driving lane would erase the broken slab and leave a pointed roof.
-  const face = wall + rise * (0.13 + split * 0.04)
-  const flank = Math.min(face, Math.abs(t) - 3.34 + rise * 0.52)
-  let distance = smoothMax(smoothMax(flank, height - roof, 1.34), end, 1.6)
+  // The slot's banks lean in a little as they rise to the bed above.
+  const slot = smoothMax(section.bank + rise * 0.12, height - section.bed, 1.2)
+  // Preserve a continuous driving line underneath whatever the rock does.
+  const lane = smoothMax(Math.abs(t) - 3.34 + rise * 0.52, height - section.clearance - 0.18 * section.scallop, 0.9)
+  let air = smoothMin(slot, lane, 0.8)
+  if (rock.jointTop > 0) {
+    // A joint is widest at the bed and pinches out at its top; it leans as it climbs.
+    const top = rock.jointTop + 0.7 * section.parting
+    const taper = 1 - 0.78 * smoothstep(rock.slotHeight - 1.5, top, height)
+    const cleft = smoothMax(Math.abs(t - section.at - rock.jointLean * height) - rock.jointHalf * taper, height - top, 1)
+    air = smoothMin(air, cleft, 0.9)
+    if (rock.twinTop > 0) {
+      const twinTop = rock.twinTop + 0.5 * section.scallop
+      const pinch = 1 - 0.8 * smoothstep(rock.slotHeight - 1.5, twinTop, height)
+      const second = smoothMax(Math.abs(t - section.twin + 0.7 * rock.jointLean * height) - 1.35 * pinch, height - twinTop, 0.9)
+      air = smoothMin(air, second, 0.8)
+    }
+  }
+  let distance = smoothMax(air, section.end, 1.6)
   if (Math.abs(distance) < 1.6) {
-    const bed = height - s * c.springSurvey!.along - t * c.springSurvey!.across
+    const bed = height - s * rock.along - t * rock.across
     const rib = noise3(s * 0.39, t * 0.46, bed * 0.78, c.seed + 127)
     distance += 0.32 * rib * smoothstep(1.6, 0.5, Math.abs(distance))
   }

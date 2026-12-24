@@ -959,7 +959,7 @@ export class Caverns implements System {
     if (spring) {
       // Only visibility changes with distance. Every vehicle sees the
       // same bed, including on a reload or a direct flight to the pool.
-      this.attachNear(entry, spring, null, null, c.centreX, c.centreZ, false)
+      this.attachNear(entry, spring, null, c.centreX, c.centreZ, false)
     } else if (!this.lazyNear) {
       this.ensureNear(entry, c.centreX, c.centreZ, false)
     }
