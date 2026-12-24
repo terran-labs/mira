@@ -23,6 +23,7 @@
  * time to first frame: those need the rig and a quiet machine (docs/PERFORMANCE-STANDARDS.md).
  */
 import { mkdir, writeFile } from 'node:fs/promises'
+import { createServer as createNetServer } from 'node:net'
 import { loadavg } from 'node:os'
 import { chromium } from 'playwright-core'
 
@@ -40,10 +41,19 @@ const root = process.cwd()
 setTimeout(() => { console.log('tropic-ground-shots: deadline reached, giving up'); process.exit(2) }, 30 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
 
+// A free port chosen once and held strictly, and no file watching: a dev server that restarts
+// itself mid capture (it did on the first run, twice) comes back on another port when the port
+// is 0, and every later load is refused. Nothing in a capture needs a reload.
+const port = await new Promise((resolve, reject) => {
+  const probe = createNetServer().once('error', reject).listen(0, '127.0.0.1', () => {
+    const { port } = probe.address()
+    probe.close(() => resolve(port))
+  })
+})
 const { createServer } = await import('vite')
 const server = await createServer({
   root, configFile: `${root}/vite.config.ts`, cacheDir: `/tmp/mira-926-tropic-vite-${process.pid}`,
-  server: { port: 0, host: '127.0.0.1', strictPort: false }, logLevel: 'warn',
+  server: { port, host: '127.0.0.1', strictPort: true, watch: null, hmr: false }, logLevel: 'warn',
 })
 await server.listen()
 const base = `http://127.0.0.1:${server.httpServer.address().port}/`
