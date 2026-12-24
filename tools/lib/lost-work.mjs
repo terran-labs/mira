@@ -4,12 +4,17 @@
 // new host key, and sends no credential.
 import { spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { constants } from 'node:os'
 import { dirname, join } from 'node:path'
 
 const NEXUS = process.env.MIRA_NEXUS_HOST || 'nexus'
 export const SSH = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', NEXUS]
 
-/** Run one program without a shell. Never throws: { code, out, err }. At the limit it stops its own child only. */
+/**
+ * Run one program without a shell. Never throws: { code, out, err }. At the limit it stops its own child
+ * only. A child ended by a signal gives 128 and the signal's number, as a shell does: never 0 or 1, which
+ * grep and git use for an answer.
+ */
 export function run(cmd, args, { input, cwd, env, limitMs = 60_000 } = {}) {
   return new Promise((done) => {
     const out = [], err = []
@@ -19,7 +24,7 @@ export function run(cmd, args, { input, cwd, env, limitMs = 60_000 } = {}) {
     child.stdout.on('data', (d) => out.push(d))
     child.stderr.on('data', (d) => err.push(d))
     child.on('error', (e) => { err.push(Buffer.from(e.message)); end(127) })
-    child.on('close', (code) => end(code ?? 1))
+    child.on('close', (code, signal) => end(code ?? 128 + (constants.signals[signal] ?? 0)))
     child.stdin.on('error', () => {}) // the program ended before it read everything
     child.stdin.end(input)
   })

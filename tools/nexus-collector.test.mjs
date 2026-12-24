@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { failedTests, meantToFail, merge, passedTests, resultLine, rowOf, stateOf, testsNamed, unreachable, whoQueued } from './nexus-collector.mjs'
+import { run } from './lib/lost-work.mjs'
+import { failedChecks, failedFiles, failedTests, mayBeMeant, meantToFail, merge, passedTests, resultLine, rowOf, stateOf, testsNamed, unreachable, whoQueued } from './nexus-collector.mjs'
 
 const T = 1798139594 // 24 December 2026
 const at = (s) => new Date((T + s) * 1000).toISOString()
@@ -29,6 +30,19 @@ test('a job with no usable result is lost, never passed', () => {
   assert.equal(stateOf(job('a', { rc: 'interrupted' }), []), 'lost')
   assert.equal(stateOf(job('a', { rc: 'time limit' }), []), 'failed')
   assert.equal(stateOf(job('a', { rc: 'replaced' }), []), 'replaced')
+  // Bug: a job the queue had skipped, because its branch had moved on, read as a failed test.
+  assert.equal(stateOf(job('a', { rc: 'stale' }), ['NEXUS SKIPPED stale a: fix/1008-x has moved on']), 'replaced')
+  assert.equal(stateOf(job('a', { rc: 'a word nobody knows yet' }), ['x']), 'lost')
+  // Bug: a job whose result file was gone read as passed.
+  assert.equal(rowOf(job('a', { lines: [] })).state, 'lost')
+})
+
+// Bug: a typecheck error, a browser check that failed or an error outside any test ended 0, and nobody was told.
+test('a failure that is not a test is a failure too', () => {
+  for (const line of ['server/room.ts(13,74): error TS2300: Duplicate identifier', 'TSC=2', 'tsc exit 1', ' Test Files  1 failed | 3 passed (4)', '      Errors  1 error', 'FAIL TimeoutError: locator.click', 'GL ERROR PROBE: FAILED', 'FAILED (failures=1)', '==== 1 failed, 3 passed in 0.2s ====']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'failed', line)
+  for (const line of ['TSC=0', 'typecheck=0 errors', '      Tests  9 passed (9)', 'SUMMARY 12 PASSED, 0 FAILED', `ok when a run would FAIL`, 'ℹ fail 0']) assert.equal(stateOf(job('a', { evidence: [[line]] }), ['rc=0']), 'passed', line)
+  assert.match(resultLine(job('a', { evidence: [['a.ts(1,1): error TS2300: x']] }), ['rc=0']), /^rc=0, but the typecheck failed; a\.ts/)
+  assert.deepEqual(rowOf(job('a', { evidence: [['GL ERROR PROBE: FAILED']] })).failedChecks, ['GL ERROR PROBE: FAILED'])
 })
 
 // Bug: a result that was read once vanished from the page before anybody acted on it, or a job that was withdrawn stayed waiting for ever.
@@ -59,6 +73,8 @@ test('the thread is named only when the queue recorded it', () => {
 
 const A = 'tests/world/a.test.ts', B = 'tests/world/b.test.ts'
 const ran = (command, ...evidence) => job('a', { args: [command], evidence: [evidence] })
+/** What vitest prints at the end of a run, as the reader hands it on. `at` tells one run from another. */
+const ends = (at, files, tests = files) => [` Test Files  ${files} @ 12:00:0${at} 1.${at}s`, `      Tests  ${tests} @ 12:00:0${at} 1.${at}s`]
 
 // Bug: a hidden failure was cleared by a later job that never ran the failed file.
 test('the files a command names are read as written, and a script is unreadable', () => {
@@ -67,48 +83,107 @@ test('the files a command names are read as written, and a script is unreadable'
   assert.deepEqual(testsNamed('run', ['npx vitest run > out.log']), ['*'])
   assert.deepEqual(testsNamed('suite', []), ['*'])
   assert.equal(testsNamed('run', ['bash tools/check.sh']), null)
+  assert.deepEqual(testsNamed('run', [`npx tsc --noEmit > $NEXUS_OUT/tsc.txt 2>&1; echo "tsc exit $?"; npx vitest run ${A}`]), ['typecheck', A])
+  assert.deepEqual(testsNamed('run', ['npm run typecheck']), ['typecheck'])
 })
 
-test('the failed files are those on lines that report a failure', () => {
-  assert.deepEqual(failedTests(ran('', ` FAIL  ${B} > x > y`, ` FAIL  ${B} > x > z`, 'test at tools/x.test.mjs:9:1', ` \u2713 ${A} (3 tests) 5ms`)), [B, 'tools/x.test.mjs'])
-  assert.deepEqual(rowOf(job('a')).failedTests, [])
+// Bug: `vitest | tail` had cut two of three failed files from the log, and a pass of the third cleared the job.
+test('the failed files are all named, or none is', () => {
+  const failed = (...evidence) => { const j = ran('', ...evidence); return [failedTests(j, 'failed'), failedFiles(j, 'failed')] }
+  assert.deepEqual(failed(` FAIL  ${B} > x > y`, ` FAIL  ${B} > x > z`, ` FAIL  ${A} > x`, ...ends(1, '2 failed (2)', '3 failed (3)')), [[A, B], 2])
+  assert.deepEqual(failed(` FAIL  ${B} > x`, ...ends(1, '3 failed (3)')), [[], 3])
+  assert.deepEqual(failed(` FAIL  ${B} > x`, '      Tests  1 failed (1) @ 12:00:01 1s'), [[], null]) // no count of files
+  assert.deepEqual(failed(` FAIL  ${B} > x`), [[], null])
+  assert.deepEqual(failed(` FAIL  ${B} > x`, ...ends(1, '1 failed (1)'), '      Tests  4 failed (4)'), [[], null]) // a second count: a run of its own, for all we know
+  assert.deepEqual(failed(` FAIL  ${B} > x`, ...ends(1, '1 failed (1)'), '      Errors  1 error'), [[], 1])
+  assert.deepEqual(failed('ℹ fail 2 @ 9.1', 'test at tools/x.test.mjs:9:1', 'test at tools/x.test.mjs:20:1')[0], ['tools/x.test.mjs'])
+  assert.deepEqual(failed('ℹ fail 2 @ 9.1', 'test at tools/x.test.mjs:9:1')[0], [])
+  assert.deepEqual(failed(` FAIL  ${B} > x`, ...ends(1, '1 failed (1)'), 'a.ts(1,1): error TS2300: x')[0], [B, 'typecheck'])
+  assert.deepEqual(failed(` FAIL  ${B} > x`, ...ends(1, '1 failed (1)'), 'FAIL TimeoutError: x')[0], [])
+  // The log had been cut and the job's own file had not: they show one run.
+  assert.deepEqual(failedTests(job('a', { evidence: [ends(1, '1 failed (1)').slice(1), [` FAIL  ${B} > x`, ...ends(1, '1 failed (1)')]] }), 'failed'), [B])
 })
 
 // Bug: a pass was taken as proof for tests it skipped, for a source it had edited, or for another commit's tests.
 test('a job proves only the files that passed whole, on its own commit', () => {
-  const ticks = [` \u2713 ${A} (3 tests) 5ms`, ` \u2713 ${B} (9 tests | 8 skipped) 5ms`, ' Test Files  2 passed (2)']
-  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} -t x`, ...ticks), 'passed'), [A])
-  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} | tail -5`, ' Test Files  2 passed (2)'), 'passed'), [A, B])
-  assert.deepEqual(passedTests(ran(`npx vitest run ${A} ${B} | tail -5`, ' Test Files  1 passed (1)'), 'passed'), [])
-  assert.deepEqual(passedTests(ran('npx vitest run', ' Test Files  900 passed (900)'), 'passed'), ['*'])
-  assert.deepEqual(passedTests(ran('npx vitest run -t x', ' Test Files  900 passed (900)'), 'passed'), [])
+  const ticks = [` \u2713 ${A} (3 tests) 5ms`, ` \u2713 ${B} (9 tests | 8 skipped) 5ms`, ...ends(1, '2 passed (2)')]
+  const proves = (command, ...evidence) => passedTests(ran(command, ...evidence), 'passed')
+  assert.deepEqual(proves(`npx vitest run ${A} ${B} -t x`, ...ticks), [A])
+  assert.deepEqual(proves(`npx vitest run ${A} ${B} | tail -5`, ...ends(1, '2 passed (2)')), [A, B])
+  assert.deepEqual(proves(`npx vitest run ${A} ${B} | tail -5`, ...ends(1, '1 passed (1)')), [])
+  assert.deepEqual(proves(`npx vitest run ${A}; npx vitest run ${B}`, ...ends(1, '1 passed (1)')), []) // one of the two did not report
   assert.deepEqual(passedTests(job('a', { type: 'suite' }), 'passed'), ['*'])
-  for (const first of ["sed -i '' s/a/b/ src/x.ts", 'git checkout abc -- src/x.ts', 'git show abc:src/x.ts > src/x.ts']) assert.deepEqual(passedTests(ran(`${first}; npx vitest run ${A}`, ...ticks), 'passed'), [], first)
-  assert.deepEqual(passedTests(ran('bash tools/check.sh', ...ticks), 'passed'), [])
+  // Bug: a run of all tests cleared a typecheck failure, which only the suite repeats.
+  assert.deepEqual(proves('npx vitest run', ` \u2713 ${A} (3 tests) 5ms`, ...ends(1, '900 passed (900)')), [A])
+  for (const first of ["sed -i '' s/a/b/ src/x.ts", 'git checkout abc -- src/x.ts', 'git show abc:src/x.ts > src/x.ts', 'bash tools/prepare.sh']) assert.deepEqual(proves(`${first}; npx vitest run ${A}`, ...ticks), [], first)
+  assert.deepEqual(proves('bash tools/check.sh', ...ticks), [])
   assert.deepEqual(passedTests(ran(`npx vitest run ${A}`, ...ticks), 'failed'), [])
 })
 
-// Bug: a test proved to fail without its fix read as a fault nobody had seen, or a real fault hid behind such a proof.
-test('a failure is on purpose only when the job says so, once for each run that failed', () => {
-  const one = '      Tests  1 failed (1)', two = '      Tests  2 failed | 1 passed (3)'
-  assert.match(meantToFail(ran(`npx vitest run ${A}; echo "== without the fix"; npx vitest run ${A}`, one), 'failed'), /without the fix/)
-  assert.match(meantToFail(ran(`git show HEAD~1:src/x.ts > src/x.ts; npx vitest run ${A}`, one), 'failed'), /^git show/)
-  assert.equal(meantToFail(ran(`echo "== without the fix"; npx vitest run ${A}; npx vitest run ${B}`, one, two), 'failed'), null)
-  assert.equal(meantToFail(ran(`npx vitest run ${A} -t 'draws without the glass'`, ` FAIL  ${A} > draws without the glass at x=1`, one), 'failed'), null)
-  assert.equal(meantToFail(ran(`npx vitest run ${A}`, one), 'failed'), null)
-  assert.equal(meantToFail(ran('echo "should fail"', '      Tests  1 passed (1)'), 'passed'), null)
+// Bug: `tsc | tail` ends 0 whatever tsc found, so a typecheck that failed read as proof that it passed.
+test('a typecheck is proved by its own exit code, or by a chain that needs it', () => {
+  const proves = (command, ...evidence) => passedTests(ran(command, ...evidence), 'passed')
+  assert.deepEqual(proves('npx tsc --noEmit > $NEXUS_OUT/tsc.txt 2>&1; echo TSC=$? >> $NEXUS_OUT/tsc.txt', 'TSC=0'), ['typecheck'])
+  assert.deepEqual(proves('npm run typecheck && npx vitest run goats'), ['typecheck'])
+  assert.deepEqual(proves('npx tsc --noEmit'), ['typecheck'])
+  assert.deepEqual(proves('npx tsc --noEmit; echo done'), [])
+  assert.deepEqual(proves('npx tsc --noEmit 2>&1 | tail -3; echo TSC=$?', 'TSC=0'), [])
+})
+
+// Bug: a real failure hid behind a proof in the same job, or behind words like "old code" in a name.
+test('only the job\'s own mark excuses a failure, and only the run it stands behind', () => {
+  const proof = `npx vitest run ${A}; echo WANT_FAIL=$?`, both = `npx vitest run ${B}; ${proof}`
+  const meant = (command, ...evidence) => meantToFail(ran(command, ...evidence), 'failed')
+  const one = (at) => [` FAIL  ${A} > x`, ...ends(at, '1 failed (1)')]
+  assert.equal(meant(proof, ...one(1), 'WANT_FAIL=1'), 'WANT_FAIL=1')
+  assert.equal(meant(`git checkout abc -- src; npx vitest run ${A} 2>&1; echo PROOF_VIEW_WANT_FAIL=$?`, ...one(1), 'PROOF_VIEW_WANT_FAIL=1'), 'PROOF_VIEW_WANT_FAIL=1')
+  assert.equal(meant(both, ...ends(1, '1 passed (1)'), ...one(2), 'WANT_FAIL=1'), 'WANT_FAIL=1')
+  assert.equal(meant(both, ...one(1), ...one(2), 'WANT_FAIL=1'), null) // a real failure and a proof that print the same count
+  assert.equal(meant(both, ...one(1), 'WANT_FAIL=1'), null) // the proof ended before it could report, and the mark stands behind the other run
+  assert.equal(meant(`npx vitest run ${B}; npx vitest run ${A} > /dev/null; echo WANT_FAIL=$?`, ...one(1), ...ends(2, '1 passed (1)'), ...one(3), 'WANT_FAIL=1'), null)
+  assert.equal(meant(proof, ...one(1), 'WANT_FAIL=1', 'a.ts(1,1): error TS2300: x'), null)
+  assert.equal(meant(proof, ...one(1), 'WANT_FAIL=1', 'FAIL TimeoutError: x'), null)
+  assert.equal(meant(proof, ...one(1), 'WANT_FAIL=1', '      Tests  1 failed (1)'), null) // a count without its time may be another run
+  assert.equal(meantToFail(job('a', { args: [proof], evidence: [[...one(1), 'WANT_FAIL=1'], one(2)] }), 'failed'), null) // and so may one in the job's own file
+  for (const words of ['echo "== without the fix"', 'git checkout abc -- src', 'echo WANT_FAIL', '# WANT_FAIL=$?']) assert.equal(meant(`${words}; npx vitest run ${A}`, ...one(1)), null, words)
+  assert.equal(meantToFail({ ...ran(`npx vitest run ${A}`, ...one(1)), name: 'old-code-unfixed' }, 'failed'), null)
+})
+
+test('words that sound like a wanted failure are quoted for a person', () => {
+  const sounds = (command, ...evidence) => mayBeMeant(ran(command, ...evidence), 'failed')
+  assert.match(sounds(`npx vitest run ${A}; echo "== without the fix"`), /without the fix/)
+  assert.match(sounds('git show HEAD~1:src/x.ts > src/x.ts'), /^git show/)
+  assert.equal(sounds(`npx vitest run ${A}`), null)
 })
 
 // Bug: a record written before a field existed was read as if the field were empty.
 test('every row carries the fields the ledger clears a failure by, and the record says which it has', () => {
   const record = merge(null, { now: T, jobs: [job('a'), job('w', { folder: 'waiting', rc: undefined, finished: undefined })] }, at(0))
-  for (const row of record.rows) for (const field of ['tests', 'failedTests', 'passedTests', 'meantToFail']) assert.ok(field in row, `${row.job} ${field}`)
-  assert.equal(typeof record.fields, 'number')
+  for (const row of record.rows) for (const field of ['tests', 'failedTests', 'failedFiles', 'failedChecks', 'passedTests', 'meantToFail', 'mayBeMeant']) assert.ok(field in row, `${row.job} ${field}`)
+  assert.equal(record.fields, 3)
+})
+
+// Bug: a first read too long for its time limit was never written down, so every later run began it again.
+test('a read in parts keeps what it has, and is good only at the end', () => {
+  const old = { ...merge(null, { now: T, jobs: [job('a')] }, at(0)), fields: 2 }
+  const half = merge(old, { now: T + 50, more: true, jobs: [job('b')] }, at(100))
+  assert.deepEqual([half.ok, half.goodAt, half.fields, half.readTo, half.reading, half.rows.length], [false, at(0), 2, T + 50, 3, 2])
+  const cut = unreachable(half, 'Nexus could not be read: timed out', at(110))
+  assert.deepEqual([cut.fields, cut.readTo, cut.reading], [2, T + 50, 3])
+  const whole = merge(cut, { now: T + 90, more: false, jobs: [job('c')] }, at(120))
+  assert.deepEqual([whole.ok, whole.goodAt, whole.fields, whole.rows.length], [true, at(120), 3, 3])
+})
+
+// Bug: a program stopped at its time limit gave 1, which is how grep says that it found nothing.
+test('a stopped program never gives an answer of its own', async () => {
+  const r = await run('sleep', ['20'], { limitMs: 50 })
+  assert.ok(r.code > 128, String(r.code))
+  assert.match(r.err, /stopped after/)
 })
 
 test('the reader reports every state, writes nothing, and fails when there is no queue', () => {
   const home = mkdtempSync(join(tmpdir(), 'collector-'))
-  const read = (since) => spawnSync('python3', ['-I', '-', String(since)], { input: readFileSync(new URL('./lib/nexus-read-queue.py', import.meta.url)), env: { ...process.env, HOME: home }, encoding: 'utf8' })
+  const read = (since, ...more) => spawnSync('python3', ['-I', '-', String(since), ...more.map(String)], { input: readFileSync(new URL('./lib/nexus-read-queue.py', import.meta.url)), env: { ...process.env, HOME: home }, encoding: 'utf8' })
   try {
     // Bug: a wrong home folder or an unmounted disk read as an empty queue.
     assert.notEqual(read(0).status, 0)
@@ -123,8 +198,11 @@ test('the reader reports every state, writes nothing, and fails when there is no
     assert.equal(rowOf(jobs.find((j) => j.id === 'd')).text, 'Tests 5 passed (5)')
     assert.match(rowOf(jobs.find((j) => j.id === 'nofile')).text, /result file is missing/)
     // Bug: a failure written only to the job's own file was missed, or an earlier job's file, left in the same output folder, was read as this one's.
+    // Bug: a long run lost its failures, because the lines of the files that passed came first and filled the room.
     mkdirSync(join(home, 'out'))
-    writeFileSync(join(home, 'out', 'mine.log'), `      Tests  1 failed (1)\n FAIL  ${A} > x\n`)
+    const passed = Array.from({ length: 5000 }, (_, i) => ` \u2713 tests/a${i}.test.ts (3 tests) 5ms\n`).join('')
+    const end = (time) => ` Test Files  1 failed (1)\n      Tests  1 failed (1)\n   Start at  ${time}\n   Duration  1.2s\n`
+    writeFileSync(join(home, 'out', 'mine.log'), `${passed} FAIL  ${A} > x\n${end('12:00:01')} FAIL  ${A} > x\n${end('12:00:09')}`)
     writeFileSync(join(home, 'out', 'earlier.log'), ` FAIL  ${B} > y\n`)
     utimesSync(join(home, 'out', 'mine.log'), T + 5, T + 5)
     utimesSync(join(home, 'out', 'earlier.log'), T - 500, T - 500)
@@ -132,8 +210,14 @@ test('the reader reports every state, writes nothing, and fails when there is no
     rmSync(join(home, 'out'), { recursive: true })
     put('done', 'kept', { rc: 0, started: T, finished: T + 9 })
     writeFileSync(join(home, 'mira-queue', 'results', 'kept.txt'), 'rc=0\n')
-    const kept = rowOf(JSON.parse(read(0).stdout).jobs.find((j) => j.id === 'kept'))
-    assert.deepEqual([kept.state, kept.failedTests], ['failed', [A]])
+    const kept = JSON.parse(read(0).stdout).jobs.find((j) => j.id === 'kept'), row = rowOf(kept)
+    assert.deepEqual([row.state, row.failedTests], ['failed', [A]])
+    // Bug: two runs that both say "1 failed (1)" were one line, so a real failure hid behind a proof.
+    assert.equal(new Set(kept.evidence.flat().filter((l) => /^ +Tests/.test(l))).size, 2)
+    // Bug: one long read was cut off by its time limit and began again from nothing.
+    const parts = []
+    for (let since = 0, more = true; more && parts.length < 9;) { const part = JSON.parse(read(since, 0).stdout); parts.push(...part.jobs.filter((j) => j.folder === 'done').map((j) => j.id)); since = part.now; more = part.more }
+    assert.deepEqual(parts.sort(), ['d', 'kept', 'nofile'])
     for (const f of ['done/kept.json', 'results/kept.tgz', 'results/kept.txt']) rmSync(join(home, 'mira-queue', f))
     // Bug: every read every minute carried two days of results again.
     assert.deepEqual(JSON.parse(read(Date.now() / 1000 + 60).stdout).jobs.map((j) => j.id).sort(), ['r', 'w'])
