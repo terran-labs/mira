@@ -41,7 +41,11 @@ RELEASE="${MIRA_SHIP_RELEASE:-tools/release.sh}"; OUT="${MIRA_SHIP_OUT:-/tmp}/mi
 STABLE="${MIRA_SHIP_STABLE:-../Syn3h-stable}"
 HOLD_ROOT="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}"; HOLD="$HOLD_ROOT/hold"
 rm -f "$OUT-dry.rc" "$OUT-release.rc" "$OUT.done"
-finish() { echo "$1" > "$OUT.done"; echo "DONE: $1"; exit 0; }
+# The result carries how busy the machine was around each smoke test (tools/smoke-busy.py).
+READINGS=""
+readings() { READINGS="$READINGS$(grep '^SMOKE MACHINE' "$1" 2>/dev/null | sed 's/^/\
+/')"; }
+finish() { echo "$1$READINGS" > "$OUT.done"; echo "DONE: $1$READINGS"; exit 0; }
 # Our own hold only: never remove one naming another process (release.sh's, or another ship).
 unhold() { [ "$(head -1 "$HOLD" 2>/dev/null)" = "$$" ] && rm -f "$HOLD"; return 0; }
 trap unhold EXIT
@@ -101,7 +105,7 @@ gate() {
 if [ "${MIRA_SHIP_DRY:-1}" != 0 ]; then
   gate
   PREV="$(readlink "$STABLE/current" 2>/dev/null || true)"
-  "$RELEASE" "$N" "$NOTE" --dry-run > "$OUT-dry.log" 2>&1; rc=$?; echo "$rc" > "$OUT-dry.rc"
+  "$RELEASE" "$N" "$NOTE" --dry-run > "$OUT-dry.log" 2>&1; rc=$?; echo "$rc" > "$OUT-dry.rc"; readings "$OUT-dry.log"
   # A dry run repoints the stable channel at its own copy; put it back.
   [ -z "$PREV" ] || ln -sfn "$PREV" "$STABLE/current"
   echo "DRY rc=$rc $(grep -E '^DRY RUN' "$OUT-dry.log" | tail -1)"
@@ -113,6 +117,6 @@ gate
 
 # The release takes the hold over ('running') as it starts; ours stays until then.
 echo "START $(date '+%H:%M:%S') load $(sysctl -n vm.loadavg)"
-"$RELEASE" "$N" "$NOTE" "$@" > "$OUT-release.log" 2>&1; rc=$?; echo "$rc" > "$OUT-release.rc"
+"$RELEASE" "$N" "$NOTE" "$@" > "$OUT-release.log" 2>&1; rc=$?; echo "$rc" > "$OUT-release.rc"; readings "$OUT-release.log"
 echo "END $(date '+%H:%M:%S') release rc=$rc"
 finish "release rc=$rc"
