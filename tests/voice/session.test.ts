@@ -310,6 +310,52 @@ describe('VoiceSession through the SFU', () => {
     expect(second.stop).toHaveBeenCalled()
   })
 
+  // A browser that allows one capture at a time ends the microphone in use when the second opens.
+  // The bug: that ending read as "microphone lost", voice dropped and the switch never took.
+  it('survives a browser that ends the old microphone as the new one opens', async () => {
+    const { voice, sent } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    const second = new Track()
+    getUserMedia.mockImplementationOnce(async () => {
+      track.readyState = 'ended'
+      track.dispatchEvent(new Event('ended'))
+      return new Stream([second])
+    })
+    expect(await voice.setInput('headset')).toBe(true)
+    expect(voice.state.status).toBe('live')
+    expect(sent.filter(m => m.type === 'voice-leave')).toEqual([])
+    expect(Peer.instances[0].sender.replaceTrack).toHaveBeenCalledWith(second)
+  })
+
+  // The bug: voice shown as live while sending nothing, because nobody watched the new track yet.
+  it('keeps the microphone before when the new one dies while it is handed over', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    const second = new Track()
+    getUserMedia.mockResolvedValueOnce(new Stream([second]))
+    Peer.instances[0].sender.replaceTrack.mockImplementationOnce(async () => { second.readyState = 'ended' })
+    expect(await voice.setInput('headset')).toBe(false)
+    expect(Peer.instances[0].sender.replaceTrack).toHaveBeenLastCalledWith(track)
+    expect(track.stop).not.toHaveBeenCalled()
+    expect(second.stop).toHaveBeenCalled()
+    expect(voice.state.status).toBe('live')
+  })
+
+  it('ends voice when the old microphone was taken and the new one could not be used either', async () => {
+    const { voice } = setup()
+    await voice.enable()
+    await voice.receive(session(1))
+    getUserMedia.mockImplementationOnce(async () => {
+      track.readyState = 'ended'
+      track.dispatchEvent(new Event('ended'))
+      throw Object.assign(new Error('busy'), { name: 'NotReadableError' })
+    })
+    expect(await voice.setInput('headset')).toBe(false)
+    expect(voice.state.status).toBe('error')
+  })
+
   it('enters a capture-compatible Safari session before the mic request and restores the game setting', async () => {
     const audioSession = { type: 'playback' }
     Object.assign(navigator, { audioSession })

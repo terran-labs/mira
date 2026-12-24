@@ -170,8 +170,23 @@ export class VoiceSession {
    * everything as it was.
    */
   async setInput(deviceId: string): Promise<boolean> {
-    if (this.disposed || this.options.listenOnly || this.current.status !== 'live' || !this.stream) return false
+    if (this.disposed || this.options.listenOnly || this.current.status !== 'live' || !this.stream || this.switching) return false
     const generation = this.generation
+    // Some browsers allow one capture at a time and end the microphone in use when a second
+    // opens. While the switch is in flight that is not the microphone being lost, so the watcher
+    // stands down; the stream left in use is checked once the switch settles.
+    this.switching = true
+    try {
+      return await this.switchInput(deviceId, generation)
+    } finally {
+      this.switching = false
+      const tracks = this.stream?.getAudioTracks() ?? []
+      if (generation === this.generation && !this.disposed && tracks.length > 0 && tracks.every(track => track.readyState === 'ended')) this.leaveWithError('Track ended')
+    }
+  }
+  private switching = false
+
+  private async switchInput(deviceId: string, generation: number): Promise<boolean> {
     let next: MediaStream
     try {
       next = await navigator.mediaDevices.getUserMedia({ audio: { ...this.constraints(), deviceId: { exact: deviceId } } })
@@ -190,6 +205,14 @@ export class VoiceSession {
     }
     if (generation !== this.generation) { stop(); return false }
     const old = this.stream
+    // The new microphone ended while it was being handed over (unplugged at that moment): nobody
+    // was watching it yet. Put the one before back, so voice is never live and silent.
+    if (track.readyState !== 'live') {
+      const before = old?.getAudioTracks().find(t => t.readyState === 'live')
+      if (before) await this.sender?.replaceTrack(before).catch(() => {})
+      stop()
+      return false
+    }
     this.stream = next
     // A mute tapped while the switch was in flight reached only the old track: apply it to this one.
     track.enabled = !this.current.muted
@@ -209,6 +232,7 @@ export class VoiceSession {
     const tracks = stream.getAudioTracks()
     for (const track of tracks) {
       track.addEventListener('ended', () => {
+        if (this.switching) return
         if (this.stream === stream && tracks.every(track => track.readyState === 'ended')) this.leaveWithError('Track ended')
       }, { once: true })
     }
