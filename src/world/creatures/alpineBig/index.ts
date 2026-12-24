@@ -85,18 +85,38 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Alpine wildlife warm-up')
 
+  function chooseDetail(range: number) {
+    residents.sort((a, b) => a.distance - b.distance)
+    const near = (mobile ? 6 : 9) * detail.value * range, middle = near * (faunaDetail.value ? 3.4 : 2)
+    for (let i = 0; i < residents.length; i++) {
+      const { root, distance } = residents[i]
+      root.userData.level = distance < near * near && (!mobile || i < 5) ? 0 : distance < middle * middle ? 1 : 2
+    }
+  }
+
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
     const first = !Number.isFinite(last)
-    if (!first && (game.isPaused || seconds <= last)) return
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const range = faunaRange.value
+    top.visible = range > 0
+    // A paused camera can still fly up to a resting animal. Only draw
+    // distance changes here. Keep every joint and the last footprint.
+    if (!first && (game.isPaused || seconds <= last)) {
+      for (const a of residents) {
+        a.distance = eye.distanceToSquared(a.root.position)
+        a.root.visible = a.distance < ((mobile ? 84 : 148) * range) ** 2
+      }
+      chooseDetail(range)
+      batch.sync()
+      return
+    }
     const dt = first ? 0 : seconds - last
     last = seconds
     const t = dayNow(), clock = herdClock(t, hourWhere(valley.sites.elk?.x ?? 0, data.size, t), effectiveDayLength())
-    const range = faunaRange.value, vehicles = worldVehicles()
-    top.visible = range > 0
+    const vehicles = worldVehicles()
     for (const a of residents) {
       const { root, member, frame, gaze, i, mark } = a
       const p = frame.body
@@ -118,12 +138,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       root.position.set(x, p.y, z)
       if (root.visible || first) a.fit()
     }
-    residents.sort((a, b) => a.distance - b.distance)
-    const near = (mobile ? 6 : 9) * detail.value * range, middle = near * (faunaDetail.value ? 3.4 : 2)
-    for (let i = 0; i < residents.length; i++) {
-      const { root, distance } = residents[i]
-      root.userData.level = distance < near * near && (!mobile || i < 5) ? 0 : distance < middle * middle ? 1 : 2
-    }
+    chooseDetail(range)
     guards.update(dt, seconds, vehicles, top.position)
     batch.sync()
   }
