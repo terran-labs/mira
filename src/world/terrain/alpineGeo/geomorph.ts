@@ -31,6 +31,7 @@
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
 import { pperlin, smoothstep, subSeed } from '../noise'
+import { troughLedges } from './wallRelief'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
 export interface GeomorphGrid {
@@ -150,6 +151,10 @@ export const GEOMORPH = {
    */
   trough: 0,
   troughGrade: 1.6,
+  /** Width in metres of a bedding ledge in a full trough wall, zero to leave the face alone. */
+  troughLedge: 0,
+  /** Mean elevation of the dipping bed in world metres, independent of the local wall height. */
+  troughBed: 29,
   troughGaps: 0.4,
   /** How much further in the grass runs at a gap, as a share of the massif's width. */
   gapReach: 0,
@@ -224,6 +229,7 @@ export const GLACIATED = {
   troughRamp: 0.12,
   arete: 0.3,
   trough: 70,
+  troughLedge: 12,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,
@@ -1139,6 +1145,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const target = new Float64Array(fineCount)
   /** The glaciated range only: 1 on open ground, rising to 2 with how far up the rock of a peak a cell stands. */
   const zoneT = new Float32Array(T.glaciate ? fineCount : 0)
+  const ledges = T.glaciate && T.troughLedge > 0 && T.troughGrade > 0
+    ? troughLedges(fineN, cell, T.troughGrade, T.troughLedge, T.troughBed, subSeed(options.seed, 10091))
+    : null
   /** Cirques cut into the glaciated range, on the 8 m lattice: centre cell, floor height over the valley floor, radius (m). */
   const cirques: { i: number; j: number; floor: number; radius: number }[] = []
   // The ranges keep the crag field's footprint, dilated a little for their aprons: the meadows,
@@ -1309,6 +1318,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               y += (wall - y) * walled
               // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
               wallRock = walled * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+              if (ledges && walled === 1 && t <= t3 && high >= 20) ledges.walls[k] = high
             }
           }
         }
@@ -1711,7 +1721,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const original = heights[k]
       const fineRelief = original - sourceUp[u]
       const posRel = relU > 0 ? relU : 0
-      const carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
+      let carved = floorUp[u] + posRel + T.detail * fineRelief * smoothstep(4, 40, relU)
+      if (ledges) carved = ledges.shape(i, j, floorUp[u], carved, reliefUp)
       const weight = pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
       heights[k] = Math.fround(original + (carved - original) * weight)
