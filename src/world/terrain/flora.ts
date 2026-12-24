@@ -103,6 +103,8 @@ export interface LayerSpec {
   /** This layer's plants darken the ground beneath them (see SHADE_N in groundcover.ts). */
   shade?: boolean
   /** Alpine floor forms with their own placement under a canopy or along a bank. */
+  /** Loose stones and litter can sit on rock. The stone and litter forest layers already imply this. */
+  growsOnRock?: boolean
   forestFloor?: 'low' | 'stone' | 'sprig' | 'under' | 'litter' | 'sward' | 'bankSward' | 'edge'
   /**
    * Undergrowth (ferns, low shrubs, forest litter): planted in proportion to the graphics
@@ -1671,7 +1673,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
