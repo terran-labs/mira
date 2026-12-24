@@ -1,0 +1,166 @@
+import { wrapDelta } from '../../../../shared/wrap'
+import type { WorldPerson } from '../../people'
+import type { FennecPose, JerboaPose, OwlPose, PrairieDogPose } from './models/types'
+import { locate, MOUND_HEIGHT, PERCH, type DrylandPlan } from './plan'
+
+export const TOWN = ['sentinel', 'west', 'east', 'owl'] as const
+export const SAND = ['fox', 'jerboa'] as const
+export type Role = (typeof TOWN)[number] | (typeof SAND)[number]
+export const CYCLE = 32
+const PI = Math.PI, TAU = 2*PI
+const clamp = (x: number) => Math.max(0, Math.min(1,x))
+function ease(x: number) {
+  const u = clamp(x)
+  return u*u*(3-2*u)
+}
+function interval(t: number, a: number, b: number, fade: number) {
+  return ease((t-a)/fade)*ease((b-t)/fade)
+}
+
+export function newFrame() {
+  return {
+    x: 0, y: 0, z: 0, yaw: 0, tilt: 0,
+    look: {
+      yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
+      hop: 0, phase: 0, upright: 0, groom: 0, bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
+      walk: 0, stand: 0, yip: 0, greet: 0,
+    } satisfies FennecPose & JerboaPose & OwlPose & PrairieDogPose,
+  }
+}
+export type Frame = ReturnType<typeof newFrame>
+
+export interface Moment {
+  seconds: number
+  hour: number
+  watch: number
+  /** Muzzle reach measured in the greeting pose when the two rigs are built. */
+  reach: number
+  size: number
+  ground(x: number, z: number): number
+  visitors: readonly WorldPerson[]
+}
+
+/** An out and back over six long bounds, with an unhurried turn at either end. */
+function bounce(site: DrylandPlan, t: number, awake: number, out: Frame) {
+  const p = out.look
+  const back = t >= 16, leg = t % 16
+  const hop = clamp((leg-2)/2.7)*6
+  const step = Math.min(5,Math.floor(hop)), f = hop-step
+  const side = step%2 ? -1 : 1
+  const u = (back ? 1 : -1)*(2.7-.9*(step+ease(f)))
+  const v = -.5*side*(1-2*ease(f))
+  const turn = ease((t-12)/2) - ease((t-28)/2)
+  const moving = interval(leg,1.7,5,.3)
+  p.hop = awake*moving
+  p.groom = awake*interval(leg,8,11,.5)
+  p.upright = awake*(interval(leg,.2,1.7,.4)+interval(leg,5.1,7.9,.5)+interval(leg,13,15.9,.5))
+  p.phase = TAU*(hop+3*Math.max(0,leg-7))
+  p.pitch = .23*p.upright - .12*(1-awake)
+  locate(site,-2.7+awake*(u+2.7),-1.7+awake*(v+.5),out)
+  out.yaw -= awake*(PI*turn + (back ? -1 : 1)*.79*Math.cos(PI*hop)*moving)
+  out.y += .125*p.hop*(1-Math.cos(TAU*hop))*.5
+}
+
+function fox(site: DrylandPlan, t: number, awake: number, out: Frame) {
+  const p = out.look
+  const run = ease((t-3)/4), spring = ease((t-7)/.8), home = ease((t-21)/5)
+  const jump = Math.sin(PI*spring)
+  const trip = 2.7*run + 1.4*spring - 4.1*home
+  locate(site,-2.25+awake*trip,1.45+.45*awake*Math.sin(PI*run),out)
+  out.y += awake*.32*jump
+  out.yaw -= awake*(PI*(ease((t-18)/2)-ease((t-28)/2)) + .46*Math.cos(PI*run)*interval(t,3,7,.8))
+  p.trot = awake*(interval(t,3,7.8,.6)+interval(t,21,26,.7))
+  p.dig = awake*interval(t,9,13,.7)
+  p.sit = awake*(interval(t,.1,2.9,.7)+interval(t,13.5,18,.9))
+  p.curl = 1-awake
+  p.stride = TAU*(10*run+spring+14*home+9*ease((t-9)/4))
+  p.pitch = awake*(.18*p.sit + .29*Math.sin(TAU*spring) - .08*p.dig)
+}
+
+function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame) {
+  const p = out.look
+  if (role === 'owl') {
+    const leg = t%16, crossing = ease((leg-6)/2.8)
+    const u = (t<16 ? -1 : 1)*PERCH*(1-2*crossing)
+    const fly = interval(leg,5.72,9.08,.6)
+    locate(site,u,1.25,out)
+    out.y = MOUND_HEIGHT+.82*fly
+    out.yaw += PI*.5 + (t<16 ? -1 : 1)*PI*.5*interval(leg,5,10,.95)
+    p.flight = ease((fly-.15)/.85)
+    p.flap = Math.sin(TAU*6*t)
+    p.bob = interval(leg,1,3,.6)*(.5-.5*Math.cos(2*TAU*leg))
+    p.stretchLeft = interval(t,11,14,.9)
+    p.stretchRight = interval(t,27,30,.9)
+    return
+  }
+  if (role === 'sentinel') {
+    locate(site,0,-1.1,out)
+    out.y = MOUND_HEIGHT
+    out.yaw += PI*.5
+    p.stand = 1
+    p.yip = interval(t,23,23.85,.425)
+    return
+  }
+  const d = role === 'west' ? -1 : 1
+  const approaching = ease((t-7)/3), returning = ease((t-13)/3)
+  const together = approaching-returning
+  const facing = interval(t,5.8,17.2,1.2)
+  const distance = 1.29
+  locate(site,d*(distance+(now.reach-distance)*together),0,out)
+  out.yaw += PI*.5 + d*PI*.5*facing
+  p.walk = interval(t,7,10,.4)+interval(t,13,16,.4)
+  p.stride = 7*TAU*together
+  p.greet = interval(t,9.25,13.75,.75)
+  p.pitch = -.32*(1-facing)*(.8+.2*Math.sin(t*TAU/2+d))
+  p.yip = interval(t,23.5+d*.22,24.35+d*.22,.425)
+}
+
+/** No integration or previous frame. Vehicle positions affect attention only. */
+export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Frame) {
+  const t = ((now.seconds % CYCLE)+CYCLE*(1+site.phase))%CYCLE
+  const awake = site.town ? 1 : ease((Math.abs(now.hour-12)-4.7)/1.6)
+  const beat = t*TAU/CYCLE
+  const p = out.look
+  out.y = out.tilt = p.pitch = 0
+  out.yaw = Math.atan2(site.dx,site.dz)
+  if (role === 'fox') fox(site,t,awake,out)
+  else if (role === 'jerboa') bounce(site,t,awake,out)
+  else town(site,role,t,now,out)
+  out.y += now.ground(out.x,out.z)
+
+  let best = Infinity, id = Infinity, sideways = 0, front = 0
+  for (const v of now.visitors) {
+    const dx = wrapDelta(out.x,v.x,now.size), dz = wrapDelta(out.z,v.z,now.size)
+    const dy = v.y-out.y, r2 = dx*dx+dz*dz+dy*dy
+    if (r2 < best || (r2 === best && v.id < id)) {
+      best = r2
+      id = v.id
+      sideways = dx*Math.sin(out.yaw)+dz*Math.cos(out.yaw)
+      front = dx*Math.cos(out.yaw)-dz*Math.sin(out.yaw)
+    }
+  }
+  const pair = role === 'west' || role === 'east'
+  const free = pair ? 1-interval(t,5.2,17.8,.6) : 1
+  const attention = free*awake*ease((now.watch-Math.sqrt(best))/(now.watch*.65))
+  const offset = role === 'west' ? -1 : role === 'east' ? 1 : role === 'owl' ? 2 : 0
+  const scan = Math.sin(3*beat+offset)*.4 + Math.sin(7*beat-offset)*.12
+  const turn = Math.atan2(sideways,Math.max(.45,front))
+  p.yaw = free*awake*(scan*(1-attention)+attention*turn*.48)
+  p.blink = 1-awake+awake*ease((Math.sin(9*beat+offset)-.994)/.006)
+  if (pair) {
+    // Bring the lower nose up over the final few millimetres of sloping sand.
+    const other = now.ground(2*site.x-out.x,2*site.z-out.z)
+    out.y += p.greet*Math.max(0,other-out.y)
+    p.stand = attention
+    p.pitch += attention*(.16-p.pitch)
+  } else if (role === 'owl') {
+    const perch = 1-p.flight
+    p.yaw = perch*(scan*(1-attention)*2.7+attention*turn*1.46)
+    p.pitch = attention*perch*.25
+    out.tilt = attention*perch*.82*Math.sin(beat*5)
+    p.bob += (1-p.bob)*attention*perch*ease((Math.cos(beat*13)-.42)/.58)
+  } else if (role === 'fox') {
+    p.earLeft = .7*p.yaw + .48*Math.sin(beat*7)
+    p.earRight = .7*p.yaw + .53*Math.sin(beat*5+.8)
+  }
+}
