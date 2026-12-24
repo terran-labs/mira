@@ -118,8 +118,7 @@ export const SECTIONS: readonly SectionSpec[] = [
   ] }),
   // Below PerformancePanel's level, Auto and fine rows, above its Diagnostics.
   card({ id: 'performance', title: SETTINGS_TITLE, blurb: 'This device: how the game is drawn, heard and controlled. Yours only.', scope: 'client', aliases: 'performance rendering me', parts: [
-    // The owner is choosing between the Glacial plants' lights in play (#1056): first in the list until then.
-    { title: 'Graphics', leadIds: ['flora.glacialLight'], groups: ['Graphics'] },
+    { title: 'Graphics', groups: ['Graphics'] },
     { title: 'Post effects', groups: ['Post'] },
     { title: 'Light', groups: ['Light'] },
     { title: 'Interface', groups: ['Interface', 'Chat', 'Glass', 'Clear lens'], flat: true },

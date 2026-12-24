@@ -21,8 +21,8 @@ import {
 } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
 import { glacialFloraViewFor, glacialViewTiers } from '../../src/world/terrain/glacialFlora/GlacialFlora'
-import { createGlacialFloraMaterial, type Take } from '../../src/world/terrain/glacialFlora/glacialMaterial'
-import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species, TIP_FROM } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { buildGlacialVariants, CORE_BASE, CORE_SPAN, species } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { GroveSpacing, grovePoints, groundHabitat, groveQuotas, planGroves, planLoners } from '../../src/world/terrain/groves'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
@@ -198,30 +198,24 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       for (const [tier, geo] of [v.hero, v.mid, v.far].entries()) {
         const label = `${v.kind} tier ${tier}`
         const pigment = geo.getAttribute('pigment')
-        const glow = geo.getAttribute('glow')
         const tissue = geo.getAttribute('tissue')
         expect(pigment.itemSize, label).toBe(4)
-        expect(glow.itemSize, label).toBe(4)
-        let tips = 0
-        let cores = 0
-        let threads = 0
+        let hearts = 0
+        let veins = 0
         for (let i = 0; i < pigment.count; i++) {
-          const tip = pigment.getW(i)
-          const packed = glow.getW(i)
-          expect(tip, label).toBeGreaterThanOrEqual(0)
-          // A needle's or an icicle's ramp is steeper than 1, never wild.
-          expect(tip, label).toBeLessThanOrEqual(1.5)
+          const packed = pigment.getW(i)
           // The species survives interpolation: every vertex sits inside its own whole number.
           expect(Math.floor(packed), label).toBe(species.indexOf(v.kind))
           expect(packed - Math.floor(packed), label).toBeGreaterThanOrEqual(CORE_BASE - 1e-6)
           expect(packed - Math.floor(packed), label).toBeLessThanOrEqual(CORE_BASE + CORE_SPAN + 1e-6)
-          if (tip > TIP_FROM) tips++
-          if (packed - Math.floor(packed) > CORE_BASE + CORE_SPAN * 0.5) cores++
-          if (tissue.getW(i) < -0.5) threads++
+          expect(tissue.getW(i), label).toBeGreaterThanOrEqual(0)
+          expect(tissue.getW(i), label).toBeLessThanOrEqual(1)
+          if (packed - Math.floor(packed) > CORE_BASE + CORE_SPAN * 0.5) hearts++
+          if (tissue.getW(i) > 0.5) veins++
         }
-        // A far plant keeps a light of each kind, and no kind covers the plant. A vein's mask
-        // says only how strongly a part's veins shine; the material draws the thin lines.
-        for (const [name, lit] of [['tips', tips], ['cores', cores], ['veins', threads]] as const) {
+        // A far plant keeps both lights, and neither covers the plant. A vein's mask says only
+        // how strongly a part's veins shine; the material draws the thin lines.
+        for (const [name, lit] of [['hearts', hearts], ['veins', veins]] as const) {
           expect(lit, `${label} ${name}`).toBeGreaterThan(0)
           expect(lit / pigment.count, `${label} ${name}`).toBeLessThan(0.4)
         }
@@ -284,22 +278,19 @@ describe('Groves: plants gather with open ground between (#1056)', () => {
       }
   })
 
-  it('builds the shader for every take, for the live switch and for the one take left once the owner has chosen', () => {
+  it('builds one shader with both lights, no bigger than the one that held every take', () => {
     const atlas = createGlacialFloraAtlas()
     const geo = buildGlacialVariants()[0].far
-    const sizes: string[] = []
-    for (const take of [undefined, 0, 1, 2, 3] as (Take | undefined)[]) {
-      const { material } = createGlacialFloraMaterial(atlas.texture, take)
-      const mesh = new T.InstancedMesh(geo, material, 1)
-      mesh.setMatrixAt(0, new T.Matrix4())
-      mesh.setColorAt(0, new T.Color(1, 1, 1))
-      expect(validateShaderMesh(mesh), `take ${take ?? 'all'}`).toEqual([])
-      const { vertex, fragment } = buildStages(mesh, T.WGSLNodeBuilder)
-      sizes.push(`${take ?? 'all'}: vertex ${vertex.length} fragment ${fragment.length}`)
-      material.dispose()
-    }
-    // Reported, never pinned: WGSL bytes of each look. 0 is the plant as it shipped.
-    console.log(`GLACIAL-SHADER-BYTES ${sizes.join(' | ')}`)
+    const { material } = createGlacialFloraMaterial(atlas.texture)
+    const mesh = new T.InstancedMesh(geo, material, 1)
+    mesh.setMatrixAt(0, new T.Matrix4())
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    expect(validateShaderMesh(mesh)).toEqual([])
+    const { vertex, fragment } = buildStages(mesh, T.WGSLNodeBuilder)
+    console.log(`GLACIAL-SHADER-BYTES vertex ${vertex.length} fragment ${fragment.length}`)
+    // 17,170 bytes with the switch, the plant as it first shipped and three takes (2d5a4ca49).
+    expect(fragment.length).toBeLessThanOrEqual(17170)
+    material.dispose()
     geo.dispose()
     atlas.texture.dispose()
   })
