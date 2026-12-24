@@ -123,6 +123,12 @@
 .mira-shell.exploration-ui .update-banner-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: rgb(233 233 233 / .8); font-size: 13px; }
 .mira-shell.exploration-ui .update-banner-summary:empty { display: none; }
 .mira-shell.exploration-ui .update-banner-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+/* Seated apart from the current release (#836): here the sentence is the point, not a bonus. It
+ * takes a line of its own under the version, wraps instead of being cut short, and stays at
+ * every size, phones included. */
+.mira-shell.exploration-ui .galaxy-ui > .build-banner.update-banner[data-apart="true"] { white-space: normal; }
+.mira-shell.exploration-ui .update-banner[data-apart="true"] .update-banner-text { flex-direction: column; align-items: flex-start; gap: 2px; padding: 9px 0; }
+.mira-shell.exploration-ui .update-banner[data-apart="true"] .update-banner-summary { display: block; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.3; }
 /* The bar wears the house card (the lobby settings card's glass), not the build pill's white
    outline (the owner, 26 November 2026: "Remove the border. Use normal card styling"). :where keeps
    it under the glass materials' own rules (glass.css) while it outranks body .build-banner. */

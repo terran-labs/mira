@@ -534,6 +534,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   cascade counts and already-warmed `gfx.vehicleShading` tiers (`PostChain.ts`, `Environment.ts`,
   `quality.ts`, `vehicles/effects/index.ts`; WebGL 2 covered builds down to 25; held by
   `tests/core/auto-drop-zero-stall.test.ts`).
+- **One lit shader per scene, effects on or off (23 December 2026, `#882`):** the screen-space
+  inputs a lit material reads (occlusion, contact shadow, and Ultra's indirect light) come through
+  shared textures that stay bound to a blank when the effects are dropped. A lit shader never holds
+  the pass that makes them, because three discards the shader when that pass goes
+  (`PostChain.ts`; held by `tests/core/post-chain.test.ts`).
 - **Cold-entry pipeline hygiene (13 December 2026, `#151`):** the playable fleet keeps zero
   opaque `DoubleSide` showroom materials (closed `FrontSide` shells on `GeckoDriver` cape and
   `NextJet` petals), unifies `tyre4`, pools additive

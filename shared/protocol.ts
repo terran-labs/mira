@@ -19,6 +19,17 @@ import type { CreatureEventWire } from './creatureEvents'
 export { MAX_WORLD_VEHICLES }
 
 export const PROTOCOL_VERSION = 2
+
+/**
+ * A Mira release as a client names it to the room server (/ws?rel=): the calendar version,
+ * with or without its leading v. Every release may change terrain or vehicle tuning, so two
+ * releases can disagree about where the same vehicle is. Players therefore share a room only
+ * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
+ * version, or null for anything else (a development build has none).
+ */
+export function releaseOf(value: string | null | undefined): string | null {
+  return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
+}
 /** Close code: this player's place was taken over by a newer connection with its secret. */
 export const CLOSE_REPLACED = 4003
 /**
@@ -30,6 +41,12 @@ export const CLOSE_BUSY = 4005
 export const CLOSE_EJECTED = 4006
 /** An exact public destination emptied or its address could not be resolved. */
 export const CLOSE_ROOM_UNAVAILABLE = 4007
+/**
+ * The room turned this socket away over its release (#836): the Worker that routed it was a
+ * build behind or ahead of the room. No client handles it specially, old or new: the ordinary
+ * reconnect reaches a Worker that agrees with the room.
+ */
+export const CLOSE_RELEASE = 4008
 /** How long an eject keeps someone out of that one world (server/banish.ts). */
 export type BanishChoice = 'none' | '5m' | '30m' | '24h' | 'permanent'
 
@@ -166,7 +183,11 @@ export interface WireState {
   userPaused?: boolean
   /** True for a bot state (kind BIN_BOT_STATE). */
   bot?: boolean
-  /** Actual hovercraft mode, independent of the special button's press latch. */
+  /**
+   * One bit the sender's vehicle kind gives its meaning. Hovercraft: its actual submarine mode,
+   * independent of the special button's press latch. Rey: waving (#889). Other kinds leave it
+   * clear, and a receiver that does not know a kind's meaning ignores it.
+   */
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
   teleported?: boolean
@@ -775,6 +796,12 @@ export type ServerMessage =
   /** `room`: only from an overflow public room refusing (server/registry.ts), so a retry can
    * name it; absent everywhere else, so other refusals are unchanged on the wire. */
   | { type: 'error'; message: string; room?: string }
+  /**
+   * This client runs another release than the one the room server serves, so it has been
+   * seated with players on its own release only (#836). `current` is the release everyone
+   * else is on. Sent once, straight after the socket opens, and only to such a client.
+   */
+  | { type: 'release'; current: string }
   /**
    * A line of chat from player or bot `from`, cleaned and filtered by the room, at server
    * time `t`. Sent to everyone in the room, the speaker included. Older clients ignore it.
