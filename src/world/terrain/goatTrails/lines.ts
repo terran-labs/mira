@@ -17,7 +17,18 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import type { GoatBands, GoatLedge } from '../../creatures/worldFauna/goatHabitat'
-import { GOAT_MAX_SLOPE } from '../../creatures/worldFauna/goatHabitat'
+import { GOAT_MAX_SLOPE, goatLedgesOf } from '../../creatures/worldFauna/goatHabitat'
+import type { TerrainData } from '../generate'
+
+/**
+ * The shelves and the goat-width ledges above them (data.goatLedges, the shelves lane's prototype),
+ * as one list. A goat ledge has no approach: its approachStart is its point count.
+ */
+export function trailLedges(data: TerrainData): readonly GoatLedge[] {
+  const goat = (data as TerrainData & { goatLedges?: readonly GoatLedge[] }).goatLedges
+  const shelves = goatLedgesOf(data)
+  return goat?.length ? [...shelves, ...goat] : shelves
+}
 
 /** One worn line: points as x, z pairs about 1 m apart, its wear (0 to 1) and half width (m). */
 export interface TrailLine {
@@ -43,6 +54,10 @@ const SPUR_REACH = 28
 /** At most this many spurs off one approach, at least this far apart along it. */
 const SPURS_PER_APPROACH = 3
 const SPUR_APART = 36
+/** A ledge's end is walked to the nearest goat line within this many metres, or left unlinked. */
+const LINK_REACH = 70
+/** Headings tried at each step of a ledge link, either side of straight at the target. */
+const LINK_TURNS = [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]
 
 type Ground = (x: number, z: number) => number
 
@@ -112,7 +127,65 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
       lastAt = along
     }
   }
+  // Links: a ledge with no approach (a goat ledge on the steep rock) is reached from its ends.
+  for (const ledge of ledges) {
+    const path = ledge.path, count = path.length / 4
+    if (ledge.approachStart < count - 1 || count < 2) continue
+    for (const [e, i] of [[0, 1], [count - 1, count - 2]]) {
+      const ex = path[4 * e], ez = path[4 * e + 1]
+      const ox = wrapDelta(path[4 * i], ex, size), oz = wrapDelta(path[4 * i + 1], ez, size), ol = Math.hypot(ox, oz) || 1
+      const link = walkLink(ex + (ox / ol) * path[4 * e + 3] * 0.6, ez + (oz / ol) * path[4 * e + 3] * 0.6, ox / ol, oz / ol, leaders, ground, size)
+      if (link) lines.push({ pts: link, wear: 0.7, half: options.half * BRAID_WIDTH })
+    }
+  }
   return lines
+}
+
+/** The nearest leader point to (x, z) within `reach`, as a wrapped offset, or undefined. */
+function nearestLeader(x: number, z: number, leaders: readonly Float32Array[], size: number, reach: number): [number, number, number] | undefined {
+  let best = reach, bx = 0, bz = 0
+  for (const pts of leaders) for (let i = 0; i < pts.length; i += 2) {
+    const dx = wrapDelta(x, pts[i], size), dz = wrapDelta(z, pts[i + 1], size), d = Math.sqrt(dx * dx + dz * dz)
+    if (d < best) { best = d; bx = dx; bz = dz }
+  }
+  return best < reach ? [bx, bz, best] : undefined
+}
+
+/**
+ * Walk from a ledge's end to the nearest goat line a metre at a time. Each step takes the heading,
+ * of a few either side of straight at the line, that is closest to it and no steeper than a goat
+ * climbs; so on steep rock the link traverses and zigzags as a real goat path does. Starts off
+ * along the ledge (dirX, dirZ). Undefined when no line is in reach or the rock turns it back.
+ */
+function walkLink(x: number, z: number, dirX: number, dirZ: number, leaders: readonly Float32Array[], ground: Ground,
+  size: number): Float32Array | undefined {
+  const first = nearestLeader(x, z, leaders, size, LINK_REACH)
+  if (!first) return undefined
+  const pts: number[] = [x, z]
+  let hx = dirX, hz = dirZ, h = ground(x, z)
+  const limit = Math.ceil(LINK_REACH * 1.8)
+  for (let step = 0; step < limit; step++) {
+    const near = nearestLeader(x, z, leaders, size, LINK_REACH)
+    if (!near) return undefined
+    if (near[2] < 1.5) return pts.length >= 6 ? new Float32Array(pts) : undefined
+    const tx = near[0] / near[2], tz = near[1] / near[2]
+    let pick: [number, number, number] | undefined, score = Infinity
+    for (const turn of LINK_TURNS) {
+      // Steer from the target heading, keeping some of the last one so the line does not kink.
+      const bx = tx * 0.7 + hx * 0.3, bz = tz * 0.7 + hz * 0.3, bl = Math.hypot(bx, bz) || 1
+      const c = Math.cos(turn), s = Math.sin(turn)
+      const dx = (bx * c - bz * s) / bl, dz = (bx * s + bz * c) / bl
+      const nx = x + dx * STEP, nz = z + dz * STEP, nh = ground(nx, nz)
+      if (Math.abs(nh - h) > GOAT_MAX_SLOPE * STEP) continue
+      const d = Math.hypot(wrapDelta(nx, x + near[0], size), wrapDelta(nz, z + near[1], size))
+      if (d < score) { score = d; pick = [dx, dz, nh] }
+    }
+    if (!pick) return undefined
+    hx = pick[0]; hz = pick[1]; h = pick[2]
+    x += hx * STEP; z += hz * STEP
+    pts.push(x, z)
+  }
+  return undefined
 }
 
 /** Hermite falloff from 1 inside `a` to 0 beyond `b`. */

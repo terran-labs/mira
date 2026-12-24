@@ -12,11 +12,11 @@ import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import { goatLedgesOf } from '../../creatures/worldFauna/goatHabitat'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { LOOK_NAMES } from '../palettes'
 import type { HeightSampler } from '../sampler'
 import { ribbon, warmMesh } from './GoatTrails'
+import { trailLedges } from './lines'
 import { SLOT_CHUNK, slotsInChunk, type SlotWorld } from './slotLayout'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -78,7 +78,7 @@ export class JointSlots {
 
   private slotWorld(): SlotWorld {
     const data = this.sampler.data
-    const ledges = goatLedgesOf(data), size = data.size, half = size / 2
+    const ledges = trailLedges(data), size = data.size, half = size / 2
     const roadAt = (x: number, z: number) => {
       const i = Math.round((wrapCoord(x, size) + half) / data.cell), j = Math.round((wrapCoord(z, size) + half) / data.cell)
       return data.roadDist[Math.min(data.resolution - 1, j) * data.resolution + Math.min(data.resolution - 1, i)]

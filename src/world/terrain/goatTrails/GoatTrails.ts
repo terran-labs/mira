@@ -17,10 +17,9 @@ import { nearestImage } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { GoatBands } from '../../creatures/worldFauna/goatHabitat'
-import { goatLedgesOf } from '../../creatures/worldFauna/goatHabitat'
 import type { HeightSampler } from '../sampler'
 import { PALETTES } from '../palettes'
-import { TRAIL_EDGE, TrailMap, goatTrailLines, type TrailLine } from './lines'
+import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
 
@@ -127,7 +126,7 @@ export class GoatTrails {
     this.scree.value.setHex(palette.rockLight)
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
-    const lines = goatTrailLines(this.bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.value })
+    const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value })
     if (!lines.length) return
     this.map = new TrailMap(lines, data.size)
     const byChunk = new Map<string, TrailLine[]>()
