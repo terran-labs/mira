@@ -71,6 +71,23 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
     }
     solveLimb(limb, root, spec, limb.goal)
   }
+  const hip = V(), ankle = V(), correction = V(), inverse = new THREE.Quaternion()
+  // A foot tilted onto a slope has a different ankle position. When the
+  // moving shoulder takes it past full extension, let the body take the load.
+  function balance(support: (i: number) => number) {
+    let sink = 0
+    for (let i = 0; i < limbs.length; i++) {
+      const load = support(i)
+      if (load <= 0) continue
+      const { foot } = contacts[i], spec = specs[i]
+      placeOf(limbs[i].upper, root, hip)
+      ankle.set(0,spec.ankle,0).applyQuaternion(foot.quaternion).add(foot.position)
+      const length = spec.upper + spec.lower + spec.cannon - .00021
+      const rise = Math.sqrt(Math.max(0, length*length - (hip.x-ankle.x)**2 - (hip.z-ankle.z)**2))
+      sink = Math.max(sink, (hip.y - ankle.y - rise)*load)
+    }
+    if (sink) pelvis.position.add(correction.set(0,-sink,0).applyQuaternion(inverse.copy(trunk.quaternion).invert()))
+  }
   // Lean the shoulder over the loaded paw, following the actual stride on turns too.
   function shoulders(load: number, lift: number, reach: number) {
     for (let i = 0; i < 2; i++) {
@@ -81,7 +98,7 @@ export function valleySkeleton(root: THREE.Group, specs: readonly LegSpec[], bea
       blade!.rotation.z = .124 * swing + .19 * stretch
     }
   }
-  return { rig, high, pelvis, loin, chest, base, middle, upper, head, neck, jaw, eyes, gaze, ears, tail, tip, flag, limbs, step, shoulders }
+  return { rig, high, pelvis, loin, chest, base, middle, upper, head, neck, jaw, eyes, gaze, ears, tail, tip, flag, limbs, step, shoulders, balance }
 }
 
 export type ValleyBones = ReturnType<typeof valleySkeleton>
@@ -132,9 +149,9 @@ export function pelt(b: ValleyBones, specs: readonly LegSpec[], bear: boolean) {
 /** The lid hangs from the upper arch of a socket cut into the face.
  * Its bone compresses towards the lower rim. The eye beneath stays round. */
 export function sockets(b: ValleyBones, bear: boolean, young: boolean) {
-  const radius = (bear ? .016 : .021) * (young ? 1.23 : 1)
+  const radius = (bear ? .0195 : .021) * (young ? 1.23 : 1)
   const size = b.head.scale.x, unit = radius * size
-  const width = bear ? .105 : .104
+  const width = .112
   const center = at(b.eyes, b.rig.root)
   return sides.map(side => {
     const way = V(bear ? .55 : .27, .16, side * .85).normalize()
@@ -157,7 +174,7 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, sockets: ReturnTyp
       weigh(p, amount, shares) {
         off.subVectors(p, socket.at).divideScalar(unit)
         const h = off.dot(up), w = off.dot(axis)
-        const move = smooth(h, 0, .76) * (1 - smooth(h * h + w * w, 1.17, 2.08))
+        const move = Math.max(0,h / .94) * (1 - smooth(h * h + w * w, 1.48, 1.95))
         shares.set(eyes, amount * move)
         shares.set(head, amount * (1 - move))
       },
@@ -165,14 +182,14 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, sockets: ReturnTyp
     const rim = (d: number, x: number, y: number) => [
       ...socket.at.clone().addScaledVector(way, d * unit).toArray(), x * unit, y * unit,
     ]
-    body.limb(socket, [rim(.02, 1.68, 1.41), rim(.49, 1.16, .86), rim(.42, 1.01, .73)],
+    body.limb(socket, [rim(.02, 1.68, 1.41), rim(.36, 1.18, .91), rim(.32, 1.08, .81)],
       (p, h, f, t) => {
-        if (t === 1) p.addScaledVector(way, -.47 * unit)
+        if (t === 1) p.addScaledVector(way, -.52 * unit)
         return mix(fur, dark, smooth(t, 0, .86))
       }, { fixedUp: [axis.x, axis.y, axis.z], rings: 8, nearRings: 12, steps: 1, near: true })
     for (const pupil of [false, true]) {
-      const r = radius * (pupil ? .64 : 1)
-      const origin = V(0, 0, side * width).addScaledVector(way, (pupil ? .21 : -.26) * radius)
+      const r = radius * (pupil ? .75 : 1)
+      const origin = V(0, 0, side * width).addScaledVector(way, (pupil ? .25 : -.19) * radius)
       const rows = [-.99, -.7, 0, .7, .99].map(x => {
         const h = Math.sqrt(1 - x * x) * r
         return [...origin.clone().addScaledVector(axis, x * 1.13 * r).toArray(), .9 * h, (pupil ? .39 : .68) * h]
@@ -185,9 +202,9 @@ export function lids(ctx: Coat, body: Sculpt, b: ValleyBones, sockets: ReturnTyp
   const r = sockets[0].radius, rest = eyes.position.clone()
   return (blink: number, lead: number) => {
     eyes.position.copy(rest)
-    eyes.position.x += .55 * r * blink
-    eyes.position.y -= .88 * r * blink
-    eyes.scale.set(1, 1 - .98 * blink, 1 + .155 * blink)
+    eyes.position.x += .37 * r * blink
+    eyes.position.y -= .94 * r * blink
+    eyes.scale.set(1, 1 - .98 * blink, 1 + .134 * blink)
     gaze.position.z = -.16 * r * lead * (1 - blink)
   }
 }
