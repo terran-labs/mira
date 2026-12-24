@@ -8,6 +8,7 @@ import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
+import { seaFloeSkirt, seaFloeSlickAt } from '../../shared/seaFloeParams'
 import { hoverLowGravityDrive, hoverSkidFriction, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
   planePull as hoverSubPlanePull, climbAngle as hoverSubClimbAngle,
@@ -184,6 +185,14 @@ export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', lab
 const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Sideways grip at full brake steer', group: 'Hovercraft', scope: 'world', default: .48, min: 0, max: 1, step: .05 })
 // Start just behind the pad so a slope that crossed it this step still has a front face.
 const PAD_RAY_BIAS = .45
+/**
+ * At rest on ice that moves (#1019): slower than this along it (m/s) with nothing pressed for this long (s), the
+ * craft sits down this far (m) in this time (s) and holds its spot. Any input, or ice that leans too far, lifts it
+ * again in that time (s).
+ */
+const SKIRT_STILL = .5, SKIRT_WAIT = 1, SKIRT_DROP = .35, SKIRT_SIT = .9, SKIRT_LIFT = .4
+/** The hold's spring to its spot and its damping, 1/s^2 and 1/s: critically damped. */
+const SKIRT_SPRING = 30, SKIRT_DAMPING = 11
 const SURFACE_TOLERANCE = .03
 const HULL_ROOF_FRICTION = .1
 // Engage roof grip once the hull tips more than 30 degrees past sideways.
@@ -650,6 +659,11 @@ export class Hovercraft extends Vehicle {
 
   protected override bodyMass(): number { return this.cachedMass }
 
+  /** Seconds at rest on moving ice, how far down on the skirt it is (0 afloat, 1 sat), and how far it is off its spot, m. */
+  private skirtRest = 0
+  private skirtSat = 0
+  private readonly skirtOff = { x: 0, z: 0 }
+
   protected applyForces(dt: number): void {
     if (this.stepPreReady ? this.stepKinematic : this.body.isKinematic()) return
     this.configureMass()
@@ -818,6 +832,19 @@ export class Hovercraft extends Vehicle {
     const baseForwardPitch = maglevFeel === 0 && !creeping && !this.input.brakes
       ? -maglevSpeedPitchTrim(HOVER_PAD_BIAS_IN.speedShare, throttle) * 0.2 * padUpH
       : 0
+    // Left alone on an ice slab adrift, it sits down on its skirt; any input lifts it. The brake alone asks
+    // for the same thing, to stay here. The ice leaning further than it can hold lifts it too, and it slides off.
+    // On ground that stands still nothing of this runs.
+    const adrift=this.movingGround.on
+    let sit=0
+    if(adrift||this.skirtSat>0){
+      // The ice's normal as the pads found it last step. Speed along the ice alone: sitting down is motion too.
+      const ice=this.avgNormal,holds=ice.y>ice.length()*Math.cos((seaFloeSlickAt.value+seaFloeSkirt.value)*Math.PI/180)
+      const idle=adrift&&holds&&this.wheelsGrounded>0&&Math.abs(this.input.x)<.05&&Math.abs(this.input.y)<.05&&!strafe&&!pressedSpecial&&v.x*v.x+v.z*v.z<SKIRT_STILL*SKIRT_STILL
+      this.skirtRest=idle?this.skirtRest+dt:0
+      this.skirtSat=this.skirtRest>=SKIRT_WAIT?Math.min(1,this.skirtSat+dt/SKIRT_SIT):Math.max(0,this.skirtSat-dt/SKIRT_LIFT)
+      sit=this.skirtSat*this.skirtSat*(3-2*this.skirtSat)
+    }
     // The pads: each pushes off the surface under it, at its own position.
     let total=0,grounded=0,minPadGap=Infinity
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
@@ -844,7 +871,8 @@ export class Hovercraft extends Vehicle {
       // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term widens slightly over steep surf waves.
       const slopeCap=this.hitLiquid?10:6
       const rate=THREE.MathUtils.clamp((vpy-liquidRise)*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-slopeCap,slopeCap),-40,40)
-      let rawForce=padForce(gap,rate,scale)
+      // Sitting, each pad pushes as if it stood that much higher, so the hull comes down.
+      let rawForce=padForce(gap+SKIRT_DROP*sit,rate,scale)
       if(this.hitStructure && n.y>.55 && vpx*n.x+vpz*n.z < -1){
         // Deck seams change slope within a step. Arrest inward pad motion over the
         // remaining normal clearance, allowing for the nose beyond the front pads.
@@ -1057,6 +1085,20 @@ export class Hovercraft extends Vehicle {
         if(decel>0){const k=-mass*decel/hs;sumFx+=v.x*k;sumFz+=v.z*k}
       }
     }
+    // Sat on its skirt: held to its spot on the ice, with twice the pull the steepest lean it holds on asks for,
+    // so that it also stops what was still moving when it sat down.
+    const off=this.skirtOff
+    if(sit>0&&adrift&&total>0){
+      off.x+=v.x*dt;off.z+=v.z*dt
+      let ax=-(SKIRT_SPRING*off.x+SKIRT_DAMPING*v.x),az=-(SKIRT_SPRING*off.z+SKIRT_DAMPING*v.z)
+      const most=2*g*Math.tan((seaFloeSlickAt.value+seaFloeSkirt.value)*Math.PI/180)*sit,pull=Math.hypot(ax,az)
+      if(pull>most){
+        ax*=most/pull;az*=most/pull
+        // Dragged, its spot comes along: the spring never holds more than it can pull.
+        off.x=-(ax+SKIRT_DAMPING*v.x)/SKIRT_SPRING;off.z=-(az+SKIRT_DAMPING*v.z)/SKIRT_SPRING
+      }
+      sumFx+=mass*ax;sumFz+=mass*az
+    }else off.x=off.z=0
     // The rear duct: thrust along the hull, or braking at the duct (trimmed down to CoM when airborne).
     const padDenom=Math.max(1,2*padWeight*.45)
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)

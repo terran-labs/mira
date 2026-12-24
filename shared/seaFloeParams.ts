@@ -51,6 +51,13 @@ export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', l
 /** The lean, degrees, at which the grip is down to `sea.floes.slick`. */
 export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Floe lean where grip is gone (deg)', default: 4, min: 0.5, max: 20, step: 0.5 })
 /**
+ * A hovercraft has no tyres, and the smallest lean would walk it off a slab. Left alone on one it sits
+ * down on its skirt and holds, up to this many degrees past the lean at which tyres have let go
+ * (`sea.floes.slickAt`): a slab sheds it a little after it sheds a buggy. On land it slides as it always
+ * has (Hovercraft.ts).
+ */
+export const seaFloeSkirt = defineParam({ ...P, id: 'sea.floes.skirt', label: 'Resting hovercraft holds past the slide angle by (deg)', default: 0.5, min: 0, max: 10, step: 0.5 })
+/**
  * The swell every floe rocks in by itself, stated as the slope of the water it rides. Small floes
  * follow nearly all of it, giants average it out and take about a third (floes/plan.ts
  * floeSwellAt). Kept under the angle a parked vehicle slides at, so an empty slab is a safe place

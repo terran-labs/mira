@@ -5,17 +5,19 @@
  * Bugs these catch: a slab somewhere in the world changing how a vehicle drives on still ground; a
  * vehicle that drives, turns or brakes differently on a drifting slab from how it does on still ice,
  * because its controller measures its speed against the world; a jump in speed as it leaves the slab;
- * a jet that comes down on a slab with its gear up, taking the sea bed for the ground.
+ * a jet that comes down on a slab with its gear up, taking the sea bed for the ground; a hovercraft
+ * nobody is driving that glides off a slab at the smallest lean, one that a slab can never shed, or one
+ * that is still down on its skirt when somebody drives it.
  * (Parked on a slab: floe-ride.test.ts.)
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
-import { seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { seaFloeGiant, seaFloeSkirt, seaFloeSlickAt, seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { emptyFloePlan, type FloePlan } from '../../src/world/terrain/floes/plan'
-import { RADIUS, SEA, TOP, driftingFloe, oneFloe, reach, scene } from './floe-scene'
+import { RADIUS, SEA, TOP, driftingFloe, leanDeg, oneFloe, reach, scene } from './floe-scene'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -121,5 +123,55 @@ describe('on a drifting slab', () => {
     expect(s.v.wheelsGrounded).toBe(1)
     const p = s.v.body.translation()
     expect(Math.abs(p.y - s.floes.topAt(p.x, p.z) - land.v.body.translation().y)).toBeLessThan(0.03)
+  }, 60_000)
+
+  /** A hovercraft set down this far out on a giant, as a share of its reach, with nobody at the controls. */
+  function left(share: number): Scene {
+    const s = scene('hovercraft', new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value / 2, driftingFloe(seaFloeGiant.value / 2))
+    const at = s.floes.arrival()!, x = at.x + share * reach(s.plan)
+    s.v.teleport(new THREE.Vector3(x, s.floes.topAt(x, at.z) + s.v.restHeight(), at.z), at.heading)
+    return s
+  }
+  const above = (s: Scene): number => { const p = s.v.body.translation(); return p.y - s.floes.topAt(p.x, p.z) }
+
+  it('a hovercraft left alone settles on its skirt and keeps its spot, and lifts when it is driven', () => {
+    const s = left(0.3)
+    s.step(steps(0.8))
+    const afloat = above(s)
+    let was = above(s), snap = 0
+    const watch = (n: number): void => { for (let i = 0; i < n; i++) { s.step(); const now = above(s); snap = Math.max(snap, Math.abs(now - was) / FIXED_DT); was = now } }
+    watch(steps(4))
+    const sat = above(s), from = s.place()
+    s.step(steps(60))
+    const to = s.place()
+    // Leaning, so that afloat it would have been gone.
+    expect(leanDeg(s.floes)).toBeGreaterThan(0.5)
+    expect(sat).toBeLessThan(afloat - 0.15)
+    expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.1)
+    was = above(s)
+    Object.assign(s.input.state, { y: 1 })
+    watch(steps(1))
+    expect(above(s)).toBeGreaterThan(sat + 0.15)
+    const now = s.place()
+    expect(Math.hypot(now.x - to.x, now.z - to.z)).toBeGreaterThan(2)
+    // It settles and lifts, metres a second; it does not drop.
+    expect(snap).toBeLessThan(1.5)
+  }, 60_000)
+
+  it('a hovercraft at rest is shed once the slab leans past its hold', () => {
+    const s = left(0.3), hold = seaFloeSlickAt.value + seaFloeSkirt.value
+    s.step(steps(5))
+    expect(leanDeg(s.floes)).toBeLessThan(hold)
+    // The same slab now tips further under it.
+    params.set(seaFloeTipAtRim.def.id, seaFloeTipAtRim.value * 2)
+    let held = 0, gone = false
+    for (let n = 0; n < steps(60) && !gone; n++) {
+      const at = s.place(); s.step(); const now = s.place()
+      if (Math.hypot(now.x - at.x, now.z - at.z) / FIXED_DT < 0.05) held = Math.max(held, leanDeg(s.floes))
+      gone = !s.onFloe()
+    }
+    expect(gone).toBe(true)
+    // It takes a moment to lift, and the slab goes on tipping meanwhile.
+    expect(held).toBeLessThan(hold + 1)
   }, 60_000)
 })
