@@ -29,7 +29,7 @@ import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
-import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
+import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, leadWallTiles, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -895,7 +895,7 @@ export class ProceduralTerrain implements Terrain {
     this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
     const plan = this.leadPlan, tops = this.iceTops
-    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan)
+    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan, tops ? leadWallTiles(plan) : [])
     this.liquidCacheCount = 0
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */

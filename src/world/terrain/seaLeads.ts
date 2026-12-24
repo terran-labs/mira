@@ -555,3 +555,100 @@ export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Ar
   if (!idx.length) return null
   return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) }
 }
+
+/**
+ * The ice wall at a lead's edge (#892): a visible thickness of blue ice. A low snow lip rises from
+ * under the ice surface WALL_BACK metres back from the edge to WALL_LIP above the sea at the edge,
+ * and the face drops from there to WALL_DOWN under the sea. Look only: the collider is the shelf
+ * ramp as before (a 0.25 m lip is not something to drive into). Traced along the drawn edge
+ * (leadEdgeAt's zero, ragged edge included) on a WALL_STEP grid and cut into WALL_TILE tiles, each
+ * its own mesh, so tiles out of view are culled and tiles out of range are not drawn.
+ */
+export const WALL_STEP = 2
+export const WALL_TILE = 128
+export const WALL_LIP = 0.25
+export const WALL_DOWN = 0.6
+export const WALL_BACK = 0.5
+/** How far from the camera a wall tile's centre may be and still be drawn, metres, by quality profile. */
+export const WALL_RANGE = { desktop: 400, mobile: 250 } as const
+
+export interface WallTile {
+  /** Tile centre on the tile, metres (positions are in tile metres too). */
+  cx: number; cz: number
+  positions: Float32Array
+  indices: Uint32Array
+  triangles: number
+}
+
+/** Trace the lead walls of `plan` into tiles, or none without leads. Run when the leads are planned. */
+export function leadWallTiles(plan: LeadPlan): WallTile[] {
+  if (plan.count === 0) return []
+  const size = plan.size, half = size / 2, nb = plan.nb, B = plan.bucket, sea = plan.sea
+  const per = Math.round(B / WALL_STEP), side = per + 1
+  const vals = new Float64Array(side * side)
+  const tilesAcross = Math.max(1, Math.ceil(size / WALL_TILE))
+  const pos = new Map<number, number[]>()
+  const reach = B * 0.7072 + RAGGED_AMP * plan.ragged + 1
+  const cross: number[] = []
+  const grad = (x: number, z: number): [number, number] => {
+    const gx = leadEdgeAt(plan, x + 0.5, z) - leadEdgeAt(plan, x - 0.5, z)
+    const gz = leadEdgeAt(plan, x, z + 0.5) - leadEdgeAt(plan, x, z - 0.5)
+    const l = Math.sqrt(gx * gx + gz * gz)
+    return l > 1e-9 ? [gx / l, gz / l] : [1, 0]
+  }
+  const segment = (x0: number, z0: number, x1: number, z1: number): void => {
+    const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
+    const ti = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mx + half) / WALL_TILE)))
+    const tj = Math.min(tilesAcross - 1, Math.max(0, Math.floor((mz + half) / WALL_TILE)))
+    const key = tj * tilesAcross + ti
+    let list = pos.get(key)
+    if (!list) { list = []; pos.set(key, list) }
+    // Toward the ice (where the edge distance grows) at each end.
+    const [ax, az] = grad(x0, z0), [bx, bz] = grad(x1, z1)
+    list.push(
+      x0 + ax * WALL_BACK, sea - 0.02, z0 + az * WALL_BACK, x1 + bx * WALL_BACK, sea - 0.02, z1 + bz * WALL_BACK,
+      x0, sea + WALL_LIP, z0, x1, sea + WALL_LIP, z1,
+      x0 - ax * 0.15, sea - WALL_DOWN, z0 - az * 0.15, x1 - bx * 0.15, sea - WALL_DOWN, z1 - bz * 0.15,
+    )
+  }
+  for (let bj = 0; bj < nb; bj++) for (let bi = 0; bi < nb; bi++) {
+    const k = bj * nb + bi
+    if (plan.starts[k] === plan.starts[k + 1]) continue
+    const x0 = -half + bi * B, z0 = -half + bj * B
+    // A bucket wholly inside open water or wholly on ice has no edge in it.
+    if (!(Math.abs(leadRawEdgeAt(plan, x0 + B / 2, z0 + B / 2)) <= reach)) continue
+    for (let j = 0; j < side; j++) for (let i = 0; i < side; i++) vals[j * side + i] = leadEdgeAt(plan, x0 + i * WALL_STEP, z0 + j * WALL_STEP)
+    for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) {
+      const a = vals[j * side + i], b = vals[j * side + i + 1], c = vals[(j + 1) * side + i], d = vals[(j + 1) * side + i + 1]
+      const xa = x0 + i * WALL_STEP, za = z0 + j * WALL_STEP
+      cross.length = 0
+      // Where the edge crosses each side of the cell: bottom, right, top, left.
+      if ((a < 0) !== (b < 0)) cross.push(xa + WALL_STEP * a / (a - b), za)
+      if ((b < 0) !== (d < 0)) cross.push(xa + WALL_STEP, za + WALL_STEP * b / (b - d))
+      if ((c < 0) !== (d < 0)) cross.push(xa + WALL_STEP * c / (c - d), za + WALL_STEP)
+      if ((a < 0) !== (c < 0)) cross.push(xa, za + WALL_STEP * a / (a - c))
+      if (cross.length >= 4) segment(cross[0], cross[1], cross[2], cross[3])
+      if (cross.length === 8) segment(cross[4], cross[5], cross[6], cross[7])
+    }
+  }
+  const out: WallTile[] = []
+  for (const [key, list] of pos) {
+    const ti = key % tilesAcross, tj = (key - ti) / tilesAcross
+    const segs = list.length / 18
+    const idx = new Uint32Array(segs * 12)
+    for (let s = 0; s < segs; s++) {
+      // Per segment: A0 A1 (back, under the ice), B0 B1 (the lip), C0 C1 (the foot under the sea).
+      const v = s * 6
+      idx.set([v, v + 1, v + 3, v, v + 3, v + 2, v + 2, v + 3, v + 5, v + 2, v + 5, v + 4], s * 12)
+    }
+    out.push({ cx: -half + (ti + 0.5) * WALL_TILE, cz: -half + (tj + 0.5) * WALL_TILE, positions: Float32Array.from(list), indices: idx, triangles: segs * 4 })
+  }
+  return out
+}
+
+/** The nearest image offset of a wall tile to the camera, and whether it is in range: what the sea draws. */
+export function wallTileImage(t: Pick<WallTile, 'cx' | 'cz'>, camX: number, camZ: number, size: number, range: number, out: { ox: number; oz: number }): boolean {
+  out.ox = size * Math.round((camX - t.cx) / size); out.oz = size * Math.round((camZ - t.cz) / size)
+  const dx = t.cx + out.ox - camX, dz = t.cz + out.oz - camZ
+  return dx * dx + dz * dz <= range * range
+}

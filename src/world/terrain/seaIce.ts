@@ -17,7 +17,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan } from './seaLeads'
+import { RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
@@ -291,9 +291,27 @@ let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
  * sea draw and the shelf exist only then) and the exact signed edge distance (seaLeads.ts leadEdgeAt).
  */
 export function setSeaLeads(present: boolean, edgeAt: (x: number, z: number) => number,
-  shelf: { positions: Float32Array; indices: Uint32Array } | null, plan: LeadPlan | null = null): void {
+  shelf: { positions: Float32Array; indices: Uint32Array } | null, plan: LeadPlan | null = null, walls: readonly WallTile[] = []): void {
   leadsPresent = present; leadEdgeCpu = edgeAt; leadShelfMesh = shelf; leadRevision++
   currentPlan = present ? plan : null
+  leadWalls = present ? walls : []
+}
+let leadWalls: readonly WallTile[] = []
+/** The ice walls at the leads' edges, in tiles (seaLeads.ts leadWallTiles): none without leads. */
+export function seaLeadWalls(): readonly WallTile[] { return leadsPresent ? leadWalls : [] }
+
+/**
+ * The lead wall's material (#892): blue ice in the face, deepening under the sea, paling to a snow
+ * lip at the top. One material for every wall tile, built with the sea's covered preparation.
+ */
+export function createLeadWallMaterial(): THREE.MeshStandardNodeMaterial {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0, side: THREE.DoubleSide })
+  material.name = 'sea-lead-wall'
+  const h = positionWorld.y.sub(leadSea)
+  const face = mix(color(0x1f5c86), color(SEA_ICE.scour), smoothstep(-0.6, 0.05, h))
+  material.colorNode = mix(face, color(SEA_ICE.floe).mul(1.08), smoothstep(0.12, 0.24, h))
+  material.roughnessNode = mix(float(0.18), float(0.6), smoothstep(0.12, 0.24, h))
+  return material
 }
 let currentPlan: LeadPlan | null = null
 /** The current world's lead plan (seaLeads.ts), or null: for the animals that live in and beside the leads. */
