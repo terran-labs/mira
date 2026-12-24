@@ -57,6 +57,7 @@ import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
+import { mountMurmur } from './world/murmur/mount'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles, worldPeople, type WorldPerson } from './world/people'
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
@@ -998,6 +999,13 @@ async function main(): Promise<void> {
     towed: () => Boolean(net?.bungee.mine?.mover),
   })
   game.add(whaleSharks, 'Whale sharks')
+  // The Murmur, Mars's flock people (issue 1094): drawn in a Mars world only, the same for every player.
+  game.add(mountMurmur(game, {
+    data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    heightAt: (x, z) => terrain.heightAt(x, z),
+    self: () => ({ id: net?.id ?? 0, vehicle: slot.current }),
+    *others() { if (net) for (const [id, r] of net.remotes) yield { id, vehicle: r.vehicle } },
+  }), 'Murmur')
   // The people in the room, for anything on land that must treat every player alike (#762).
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {

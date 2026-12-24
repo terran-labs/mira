@@ -1,0 +1,179 @@
+/**
+ * The Murmur in the game (issue #1094): the one hook that puts the flock in a Mars world.
+ *
+ * Mars is hidden from the lobby during the private playtest, and this changes nothing about
+ * that. In any other world the flock's mesh is not drawn and nothing here does any work.
+ *
+ * Everything the flock is given is the room's: the world seed and ground, the room clock and
+ * the people in the room. Its home and the seas its arrow points at are computed from the
+ * generated world, so every client places them alike.
+ */
+import * as THREE from 'three/webgpu'
+import { worldLavaAltitude } from '../../../shared/params'
+import { isBotId } from '../../../shared/protocol'
+import { nearestImage } from '../../../shared/wrap'
+import type { Game, System } from '../../core/Game'
+import type { TerrainData } from '../terrain/generate'
+import { LOOK_MARS } from '../terrain/marsRegolith'
+import { rng } from '../terrain/noise'
+import { hasMarsOceans } from '../terrain/settings'
+import { waterTime } from '../water/seaWaves'
+import { Murmur } from './Murmur'
+import type { MurmurFrame, MurmurHome, MurmurPerson } from './score'
+import { sampleVehicleShape, type MurmurShape } from './shape'
+
+/** What the flock needs of a vehicle: any vehicle has these. */
+export interface MurmurVehicle {
+  object: THREE.Object3D
+  body: {
+    translation(): { x: number; y: number; z: number }
+    linvel(): { x: number; y: number; z: number }
+    rotation(): { x: number; y: number; z: number; w: number }
+  }
+}
+
+export interface MurmurGameHooks {
+  /** The generated world in play, or null before one exists. */
+  data(): TerrainData | null
+  /** Ground height at a point of the world in play. */
+  heightAt(x: number, z: number): number
+  /** This player's room id (0 offline) and vehicle. */
+  self(): { id: number; vehicle: MurmurVehicle }
+  /** Everyone else in the room with their vehicles. Bots are passed over here. */
+  others(): Iterable<{ id: number; vehicle: MurmurVehicle }>
+}
+
+/** The flock flies this high over its home ground, metres. */
+const HOME_HEIGHT = 45
+/** Sea cells are looked for on every this-many-th sample of the world's grid. */
+const SEA_STRIDE = 16
+
+/** Home: the highest of a handful of places the seed picks. A mesa top, on most Mars worlds. */
+function homeOf(data: TerrainData, heightAt: (x: number, z: number) => number): MurmurHome {
+  const random = rng(data.seed ^ 0x686f6d65)
+  let x = 0, z = 0, top = -Infinity
+  for (let i = 0; i < 48; i++) {
+    const px = (random() - 0.5) * data.size, pz = (random() - 0.5) * data.size
+    const h = heightAt(px, pz)
+    if (h > top) { top = h; x = px; z = pz }
+  }
+  return { seed: data.seed, x, y: (Number.isFinite(top) ? top : 0) + HOME_HEIGHT, z }
+}
+
+/** Places under the sea, coarsely, as x and z pairs. Empty on a world with no sea. */
+function seasOf(data: TerrainData, sea: number): Float32Array {
+  if (!hasMarsOceans(data.settings)) return new Float32Array(0)
+  const out: number[] = []
+  const n = data.resolution, half = data.size / 2
+  for (let iz = 0; iz < n; iz += SEA_STRIDE) {
+    for (let ix = 0; ix < n; ix += SEA_STRIDE) {
+      if (data.heights[iz * n + ix] < sea - 1) out.push(-half + ix * data.cell, -half + iz * data.cell)
+    }
+  }
+  return new Float32Array(out)
+}
+
+export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murmur: Murmur } {
+  let world: TerrainData | null = null
+  let seaAt = Number.NaN
+  let home: MurmurHome = { seed: 0, x: 0, y: 0, z: 0 }
+  let seas = new Float32Array(0)
+  const people: MurmurPerson[] = []
+  const pool: MurmurPerson[] = []
+  const vehicles = new Map<number, MurmurVehicle>()
+  // A vehicle's drawing, kept as long as the vehicle is. null while it is being sampled.
+  const shapes = new WeakMap<THREE.Object3D, MurmurShape | null>()
+  const target = { x: 0, z: 0 }
+
+  const onMars = (): boolean => {
+    const data = hooks.data()
+    return !!data && Math.round(data.settings.look) === LOOK_MARS
+  }
+  const settle = (): void => {
+    const data = hooks.data()
+    if (!data) return
+    if (data !== world) { world = data; home = homeOf(data, hooks.heightAt); seaAt = Number.NaN }
+    const sea = worldLavaAltitude.value
+    if (sea !== seaAt) { seaAt = sea; seas = seasOf(data, sea) }
+  }
+  /** Sample a vehicle's drawing a slice at a time, off the frame's critical path. */
+  const learn = (vehicle: MurmurVehicle, pause?: () => Promise<void>): Promise<void> => {
+    if (shapes.has(vehicle.object)) return Promise.resolve()
+    shapes.set(vehicle.object, null)
+    return sampleVehicleShape(vehicle.object, home.seed, pause ?? (() => new Promise(done => setTimeout(done, 0))))
+      .then(shape => { if (shape) shapes.set(vehicle.object, shape) }, () => {})
+  }
+  const add = (id: number, vehicle: MurmurVehicle): void => {
+    const p = pool[people.length] ?? (pool[people.length] = { id: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1 })
+    const at = vehicle.body.translation(), v = vehicle.body.linvel(), q = vehicle.body.rotation()
+    const size = world?.size ?? 0
+    p.id = id
+    // One agreed copy of a wrapping world for every client: the copy nearest the flock's home.
+    p.x = size ? nearestImage(at.x, home.x, size) : at.x
+    p.z = size ? nearestImage(at.z, home.z, size) : at.z
+    p.y = at.y
+    p.vx = v.x; p.vy = v.y; p.vz = v.z
+    p.qx = q.x; p.qy = q.y; p.qz = q.z; p.qw = q.w
+    people.push(p)
+    vehicles.set(id, vehicle)
+    void learn(vehicle)
+  }
+
+  const murmur = new Murmur(game.scene, {
+    home: () => home,
+    roomTime: () => waterTime(),
+    people: () => {
+      people.length = 0
+      vehicles.clear()
+      if (!onMars()) return people
+      const me = hooks.self()
+      add(me.id, me.vehicle)
+      for (const other of hooks.others()) if (!isBotId(other.id)) add(other.id, other.vehicle)
+      return people
+    },
+    shape: id => {
+      const vehicle = vehicles.get(id)
+      return vehicle ? shapes.get(vehicle.object) ?? null : null
+    },
+    ground: (x, z) => hooks.heightAt(x, z),
+    // The nearest sea to the vehicle being drawn.
+    target: () => {
+      const subject = people.find(p => p.id === murmur.frame.subject) ?? people[0]
+      if (!subject || seas.length === 0) return null
+      const size = world?.size ?? 0
+      let best = Infinity
+      for (let i = 0; i < seas.length; i += 2) {
+        const x = size ? nearestImage(seas[i], subject.x, size) : seas[i]
+        const z = size ? nearestImage(seas[i + 1], subject.z, size) : seas[i + 1]
+        const d = (x - subject.x) * (x - subject.x) + (z - subject.z) * (z - subject.z)
+        if (d < best) { best = d; target.x = x; target.z = z }
+      }
+      return target
+    },
+    shift: (frame: MurmurFrame, out) => {
+      const size = world?.size ?? 0
+      if (!size) return
+      const eye = game.camera.position
+      out.x = nearestImage(frame.anchor[0], eye.x, size) - frame.anchor[0]
+      out.z = nearestImage(frame.anchor[2], eye.z, size) - frame.anchor[2]
+    },
+  })
+  murmur.mesh.visible = false
+
+  return {
+    murmur,
+    // The player's own drawing is sampled under the covered entry, never in the first frames of play.
+    warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
+      if (!onMars()) return
+      await yieldFrame('murmur')
+      settle()
+      await learn(hooks.self().vehicle, () => yieldFrame('murmur'))
+    },
+    renderUpdate: () => {
+      if (!onMars()) { murmur.mesh.visible = false; return }
+      settle()
+      if (!game.isPaused) murmur.update()
+    },
+    dispose: () => murmur.dispose(),
+  }
+}

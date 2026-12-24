@@ -68,8 +68,11 @@ export interface MurmurHooks {
   ground?(x: number, z: number): number
   /** Where the arrow points. */
   target?(): { x: number; z: number } | null
-  /** The shared air between the camera and a bird, applied to its colour. */
-  air?(rgb: N): N
+  /**
+   * Metres to move the whole flock by before drawing, for a world that wraps: the frame is
+   * computed in one agreed copy of the world and drawn in the copy nearest this camera.
+   */
+  shift?(frame: MurmurFrame, out: { x: number; z: number }): void
 }
 
 export class Murmur {
@@ -93,6 +96,7 @@ export class Murmur {
   private readonly span = uniform(murmurBirdSize.value)
   private readonly vehicle: THREE.InstancedBufferAttribute
   private seed = Number.NaN
+  private readonly moved = { x: 0, z: 0 }
   private drawn: MurmurShape | null = null
 
   constructor(private readonly scene: THREE.Object3D, private readonly hooks: MurmurHooks) {
@@ -116,7 +120,6 @@ export class Murmur {
     this.mesh.receiveShadow = false
     this.mesh.matrixAutoUpdate = false
     scene.add(this.mesh)
-    this.update()
   }
 
   /** Each bird's own numbers and its place in the arrow: fixed by the world seed. */
@@ -217,7 +220,8 @@ export class Murmur {
 
     // A dark bird against the sky, its wingtips a shade lighter than its body.
     const feather = mix(vec3(0.05, 0.045, 0.045), vec3(0.11, 0.095, 0.085), abs(own.x))
-    mat.colorNode = this.hooks.air ? this.hooks.air(feather) : feather
+    // The scene's fog node puts the shared air on it, as on every opaque world mesh.
+    mat.colorNode = feather
     applyCurve(mat)
     return mat
   }
@@ -251,8 +255,10 @@ export class Murmur {
     this.near.value = ready ? f.near : 0
     this.come.value = f.come
     this.arrow.value = f.arrow
-    this.centre.value.fromArray(f.centre)
-    this.anchor.value.fromArray(f.anchor)
+    this.moved.x = this.moved.z = 0
+    this.hooks.shift?.(f, this.moved)
+    this.centre.value.set(f.centre[0] + this.moved.x, f.centre[1], f.centre[2] + this.moved.z)
+    this.anchor.value.set(f.anchor[0] + this.moved.x, f.anchor[1], f.anchor[2] + this.moved.z)
     this.velocity.value.fromArray(f.velocity)
     const m = f.attitude, a = f.arrowAttitude
     this.attitude.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
