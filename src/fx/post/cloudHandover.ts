@@ -9,6 +9,29 @@
  * (`AlienSkyMesh.cloudDomeBlend`, through `Environment.setVolumetricCloudsActive`).
  */
 
+import { postCloudDetailFootprint, postCloudFarSmooth, postClouds, postCloudUpsample } from './params'
+
+/**
+ * The settings a graphics level sets that the march reads live each frame, and that are not part of the
+ * post graph's key (those the kept graph already holds). A step below the march writes the lower level's
+ * values on the step frame: `post.clouds` 0 would empty the volume in that frame, half a swap. For the
+ * length of a fade out the march is drawn as the level it is leaving drew it, so each is held at the last
+ * value it had while the level still asked for the march.
+ */
+const HELD_MARCH_SETTINGS = [postClouds, postCloudUpsample, postCloudDetailFootprint, postCloudFarSmooth] as const
+const heldValues = new Map<object, number>()
+let marchLeaving = false
+
+/**
+ * A level-driven setting as the march must read it: live, except while the march fades out below its
+ * level, when it is the value the level being left had. Read it wherever the march's path reads one of
+ * HELD_MARCH_SETTINGS. Any other setting comes back live.
+ */
+export function marchSetting(param: { value: unknown }): number {
+  const live = Number(param.value)
+  return marchLeaving ? heldValues.get(param) ?? live : live
+}
+
 /** Frames the march draws at a share of 0 before it starts to show, so its history is settled when it does. */
 export const CLOUD_HANDOVER_WARM_FRAMES = 8
 /**
@@ -27,7 +50,7 @@ export interface CloudHandoverFrame {
   dt: number
   /** `post.cloudHandover`: how long the whole fade takes. 0 swaps in one frame, as before #954. */
   seconds: number
-  /** No picture to be continuous with: a covered draw, a new world, a camera jump. Go straight to the end. */
+  /** No picture to be continuous with: a covered draw or a new world. Go straight to the end. */
   snap: boolean
 }
 
@@ -38,6 +61,8 @@ export interface CloudHandoverState {
   share: number
   /** The march's passes are drawn this frame and were not on the last: its history starts again. */
   resumed: boolean
+  /** The march's passes stopped this frame because a fade out ran to its end: nothing on screen changed. */
+  faded: boolean
 }
 
 export class CloudHandover {
@@ -46,7 +71,7 @@ export class CloudHandover {
   private drawing = false
   /** Nothing has been drawn yet, or everything was released: the first frame goes straight to its end. */
   private fresh = true
-  private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false }
+  private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false, faded: false }
 
   /** One live frame. The returned object is reused: read it before the next call. */
   step(frame: CloudHandoverFrame): CloudHandoverState {
@@ -75,7 +100,12 @@ export class CloudHandover {
     }
     const draw = frame.able && (frame.wanted || this.progress > 0)
     s.resumed = draw && !this.drawing
+    s.faded = this.drawing && !draw && frame.able && !instant
     s.draw = draw
+    // While the level asks for the march its settings are the ones to keep; once it stops asking and the
+    // march is still drawn, they are held (marchSetting above).
+    if (frame.wanted) for (const p of HELD_MARCH_SETTINGS) heldValues.set(p, Number(p.value))
+    marchLeaving = draw && !frame.wanted
     // Eased at both ends, so neither picture starts or stops moving with a visible corner.
     s.share = draw ? this.progress * this.progress * (3 - 2 * this.progress) : 0
     this.drawing = draw
@@ -88,7 +118,8 @@ export class CloudHandover {
     this.warm = 0
     this.drawing = false
     this.fresh = true
-    this.state.draw = false; this.state.share = 0; this.state.resumed = false
+    this.state.draw = false; this.state.share = 0; this.state.resumed = false; this.state.faded = false
+    marchLeaving = false
   }
 
   /** The march's share as of the last frame. */

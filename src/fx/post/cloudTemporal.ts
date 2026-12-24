@@ -14,6 +14,7 @@ import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 import { cloudDeckRayLimit } from './cloudOrbit'
+import { marchSetting } from './cloudHandover'
 import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
@@ -215,7 +216,7 @@ export class CloudTemporal extends Node {
     this.gamma.value = postCloudClamp.value
     this.skyHistory.value = postCloudSkyHistory.value
     this.freshSmooth.value = postCloudFreshSmooth.value
-    this.farSmooth.value = postCloudFarSmooth.value
+    this.farSmooth.value = marchSetting(postCloudFarSmooth)
     const pe = (this.camera.projInv.value as { elements: ArrayLike<number> }).elements
     ;(this.depthProj.value as Vector4).set(pe[10], pe[11], pe[14], pe[15])
     this.history.value = previous.texture

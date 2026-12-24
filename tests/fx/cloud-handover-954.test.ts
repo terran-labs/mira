@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover } from '../../src/fx/post/cloudHandover'
-import { postCloudHandover } from '../../src/fx/post/params'
+import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting } from '../../src/fx/post/cloudHandover'
+import { postCloudHandover, postClouds } from '../../src/fx/post/params'
 
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
 // see as one: a pass switched off while it still shows,
@@ -82,6 +82,32 @@ describe('cloud handover between the dome and the march (#954)', () => {
     // After everything was released the first frame has no picture to be continuous with.
     h.reset()
     expect(live(h, true)).toMatchObject({ draw: true, share: 1 })
+  })
+
+  it('keeps the march as the level it is leaving drew it until the fade ends', () => {
+    // The lower level writes post.clouds 0 on the step frame, and the march's density is multiplied by it:
+    // read live, the volume would empty in that frame while the dome was still fading in.
+    const before = postClouds.value
+    try {
+      const h = new CloudHandover()
+      postClouds.value = 1
+      settle(h, true)
+      expect(marchSetting(postClouds)).toBe(1)
+      postClouds.value = 0
+      let s = live(h, false)
+      expect(s.draw).toBe(true)
+      expect(marchSetting(postClouds)).toBeGreaterThan(0)
+      for (let i = 0; i < 10000 && s.draw; i++) {
+        expect(marchSetting(postClouds)).toBeGreaterThan(0)
+        s = live(h, false)
+      }
+      expect(s).toMatchObject({ draw: false, share: 0, faded: true })
+      expect(marchSetting(postClouds)).toBe(0)
+      // Back up: the level's own value at once, whatever was held.
+      postClouds.value = 0.5
+      live(h, true)
+      expect(marchSetting(postClouds)).toBe(0.5)
+    } finally { postClouds.value = before }
   })
 
   it('swaps in one frame with the time set to 0, as before the fade existed', () => {

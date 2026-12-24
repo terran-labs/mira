@@ -1118,10 +1118,13 @@ export class PostChain {
     // The handover (#954): when the level stops or starts asking for the march, its passes stay drawn while
     // its share of the cloud picture fades and the dome takes the rest. The passes are never gated on the
     // share itself: turning them on or off clears history, so a share hovering at an end would blink (#824).
+    // HOOK (#954, slice A): when weatherState.ts is in the collector, a change of activeWeather()?.version
+    // (a jump in the weather, never its revision) should start a cross-fade here. No import until then.
+    // HOOK (#954, slice A): while cloudHandover.fading, the stepped weather map build can be held with
+    // update(now, true) so no build work lands inside a fade.
     const newWorld = b.worldRevision !== this.worldRevision
     // Not on a cleared picture history alone: a swap to another graph clears it and the fade must carry on.
     const snap = this.covered || newWorld
-    const shownBefore = this.cloudHandover.share
     const handover = this.cloudHandover.step({
       wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: (performance.now() - this.lastAt) / 1000,
       seconds: P.postCloudHandover.value, snap,
@@ -1130,10 +1133,10 @@ export class PostChain {
     if (this.updateCloudPasses(b, handover.draw)) {
       // Within a fade the passes start and stop at a share of 0, where nothing on screen changes: only the
       // march's own history starts again. Anywhere else the picture changed, and every history goes.
-      const quiet = !snap && P.postCloudHandover.value > 0 && shownBefore < 0.02 && handover.share < 0.02
+      const quiet = !snap && (handover.faded || (handover.resumed && handover.share <= 0))
       if (quiet) b.cloudHistory?.resetHistory()
       else {
-        if (!snap && !handover.draw && shownBefore >= 0.02) this.cloudHandoverCuts++
+        if (!snap && !handover.draw) this.cloudHandoverCuts++
         this.hasPrev = false
       }
     }
