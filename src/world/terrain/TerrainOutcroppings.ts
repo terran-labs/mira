@@ -453,9 +453,13 @@ export class TerrainOutcroppings implements System {
       tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
       const ground = it.ground!
       mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
-      const dip = it.dipCorrection ?? 0
-      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
       mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
+    }
+    // Basalt varies column heights with the collider's vertical offset without a granite contact tile.
+    const dip = mesh.geometry.getAttribute('cliffDip')
+    if (dip) {
+      const offset = it.dipCorrection ?? 0
+      dip.setXY(i, offset, offset * morph)
     }
   }
 
