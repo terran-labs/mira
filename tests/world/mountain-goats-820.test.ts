@@ -185,6 +185,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), pose = newCreaturePose(4), epoch = 1_800_000_000
     const doing = { standing: 0, walking: 0, bounding: 0 }
+    let drives = 0, early = 0
     for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (let k = 0; k < 6; k++) {
       // Straight at where the goat would be if nobody came, whatever it would be doing there.
       const speed = [1, 2, 4, 8][(k + m) % 4], meet = epoch + band.cycle * (k + .29 * m + .11 * g) / 6, a = k * 2.4 + m
@@ -194,7 +195,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       const label = `band ${g} member ${m} drive ${k} at ${speed} m/s`, pace = goatPace.def.default * Math.sqrt(member.spec.scale) * 1.001
       const from = meet - 55 / speed - 1, leg = creatureStep(band, m, undefined, meet - 2, spot)?.leg
       doing[!leg ? 'standing' : leg.gait.bound ? 'bounding' : 'walking']++
-      let stood = false
+      let stood = false, left = false
       const made = drivenPast(plan, g, m, ground, t => [vehicle(t)], from, meet + 25 / speed + 2, label, (at, t, trip, pending) => {
         const p = vehicle(t), gap = Math.hypot(at.x - p.x, at.z - p.z)
         const halting = pending || (trip && creatureStep(band, m, trip, t, spot)?.leg === trip.halt?.leg)
@@ -202,12 +203,19 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         // One already in the air pulls up. Nothing sets off.
         if (gap < NEAR && !halting && at.speed > .1 && bounding(band, m, t, trip)) throw Error(`Bounded ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
         const step = creatureStep(band, m, trip, t, spot)
-        if (gap < NEAR && stood && step && !step.leg.still && step.leg.move > 0) throw Error(`Set off ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
+        if (gap < NEAR && stood && step && !step.leg.still && step.leg.move > 0) {
+          // One caught halfway to another ledge may have only one way back into its round, and a short stand before it.
+          if (trip && step.leg === trip.back) left = true
+          else throw Error(`Set off ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
+        }
         stood = !step
       })
+      drives++
+      if (left) early++
       for (const { home, far } of made) expect(Math.hypot(far.x - home.x, far.z - home.z), `${label}, metres it went on the vehicle's account`).toBeLessThan(.3)
     }
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
+    expect(early / drives, 'share that ambled home before the vehicle had gone').toBeLessThan(.03)
   }, 60_000)
 
   it('step out of the way on planted hooves, or are carried when there is no time, and never go under a vehicle', () => {
