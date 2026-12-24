@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { legOn, planCreatures, type CreatureLeg, type CreatureMember, type CreaturePath, type CreatureStagger, type GroupSpec } from '../../src/world/creatures/plan'
-import { creaturePose, newCreaturePose, pathSeat, walkPose, type CreatureSeat } from '../../src/world/creatures/pose'
+import { legOn, planCreatures, turnOnSpot, type CreatureLeg, type CreatureMember, type CreaturePath, type CreatureStagger, type GroupSpec } from '../../src/world/creatures/plan'
+import { REACH, creatureHip, creaturePose, legReach, newCreaturePose, pathSeat, settlePose, standPose, walkPose, type CreatureSeat } from '../../src/world/creatures/pose'
 import { MULE_DEER, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 
 // A deer reaches for the water with one foreleg ahead (#1065). What a player would see as a bug: that hoof
@@ -85,5 +85,28 @@ describe('one foreleg ahead at the water', () => {
       expect(drank, 'seconds at the water').toBeGreaterThan(5 * 30)
       expect(dip, 'the trunk stays up over the leg that reaches').toBeLessThan(.03)
     }
+  })
+
+  it('comes off a steep bank without the body bobbing up with the hoof', () => {
+    // The leading hoof stands far below the shoulder here, so the leg holds the trunk down while it drinks.
+    const bank = (x: number) => -.32 * x - .06 * Math.max(0, Math.min(1, (x - .3) / .15)), foot = 0
+    const member: CreatureMember = { spec: { species: MULE_DEER, scale, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: 1 }
+    const start: CreatureSeat = { x: 0, z: 0, hx: 1, hz: 0, ahead: { foot, by } }, pose = newCreaturePose(4)
+    const round = turnOnSpot(member.spec, 0, 0, 1, 0, -1, 0, 0)!
+    standPose(member, start, bank, pose)
+    settlePose(member, bank, pose)
+    const low = pose.y
+    let last = low, most = 0
+    for (let into = 0; into < round.pre + round.move + round.post; into += 1 / 30) {
+      walkPose(member, round, into, start, bank, pose)
+      settlePose(member, bank, pose)
+      most = Math.max(most, Math.abs(pose.y - last))
+      last = pose.y
+      const hip = { x: 0, y: 0, z: 0 }, leg = MULE_DEER.legs[foot], at = pose.feet[foot]
+      creatureHip(pose, member, foot, hip)
+      expect(Math.hypot(hip.x - at.x, hip.y - at.y - leg.ankle * scale, hip.z - at.z)).toBeLessThan(legReach(leg) * scale * (REACH + .001))
+    }
+    expect(last - low, 'the bank does hold it down').toBeGreaterThan(.03)
+    expect(most, 'between two frames').toBeLessThan(.03)
   })
 })
