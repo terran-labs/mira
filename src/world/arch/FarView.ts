@@ -28,15 +28,17 @@
  *
  * Cost out of range or out of view: nothing. No generation, no render pass, no draw.
  * Invariants: no binary assets, no material or pipeline built in view (`warm` and
- * `precompileMeshes` are for the covered preparation), one draw for the opening, six in the
+ * `precompileMeshes` are for the covered preparation), one draw for the opening (two while it is
+ * held over the whole screen), six in the
  * far scene (sky, sea, ground, near ground, threshold, and all that stands on the ground).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dot, exp,
-  float, fract, getViewPosition, length, max, min, mix, modelViewProjection, modelWorldMatrix, normalize, positionGeometry, positionLocal, pow, reflect, screenUV, select, sin,
+  Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dot, exp,
+  float, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sin,
   smoothstep, sqrt, step, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
+import { registerPrePassSkip } from '../../core/prePassSkip'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
@@ -88,8 +90,24 @@ const SHADOW_HALF_DEPTH = 1.9
 const PLATE_X = 5.2, PLATE_Z = 10, PLATE_RADIUS = 2
 /** The far sea, a disc of rings round the eye: this far out, by this many rings and spokes. On a round planet it is hidden long before its edge. */
 const SEA_REACH = 3200, SEA_RINGS = 56, SEA_SPOKES = 72
-/** The still pictures' near plane, metres from where they are painted: a little short of the far sill. */
-const PICTURE_NEAR = FAR_PICTURE_BACK - SILL_OVERLAP
+/** The near plane of the still pictures, and of the redrawn ones while the view is held over the whole screen, metres: the ground at the driver's feet shows. */
+const OPEN_NEAR = 0.5
+/**
+ * Draw order of the held view's sheet, among opaque things: after all of the world's, whose last is
+ * the sky at 1000. An opaque thing to be seen in front of the held view needs a higher one.
+ */
+export const ARCH_SHEET_ORDER = 2000
+/**
+ * Draw order of the held view's second pass, among transparent things: it clears the world's own off
+ * the sheet. A transparent thing to be seen in front of the held view needs a higher one, with 32 to
+ * spare for the water's sorting (acrossSurface.ts `BELOW_WATER_SHIFT`). Lamp cones and glare (5 and
+ * 6, headlampOptics.ts) have one as they are.
+ */
+export const ARCH_SHEET_WIPE_ORDER = 4.5
+/** Where the sheet lies in depth when nobody says: this far past the opening, metres, which is past the longest vehicle standing in it. */
+const HOLD_BEHIND = 24
+/** Closer to the opening than this its sheet covers the screen already: the held view starts whole. */
+const HOLD_AT_ONCE = 1.5
 /** The tangent over which a still's sky eases from the horizon it was painted with to the driver's own. */
 const HORIZON_EASE = 0.3
 const PICTURE_SHAPE = FAR_PICTURE_HEIGHT / FAR_PICTURE_WIDTH
@@ -168,6 +186,11 @@ type Phase = 'idle' | 'swap' | 'wait' | 'dip' | 'show'
 export class FarView {
   /** Fills the opening and shows the far view. Add it to the scene; FarView places it from the pose given to `update`. */
   readonly apertureMesh: THREE.Mesh
+  /** The held view's two passes, on the opening's own sheet and moving with it. */
+  private readonly heldMesh: THREE.Mesh
+  private readonly wipeMesh: THREE.Mesh
+  private held = false
+  private endPrePassSkip: (() => void) | null = null
   /** 0 the opening as it stands, 1 the far view over the whole screen. The crossing drives it. */
   fill = 0
   /**
@@ -176,6 +199,12 @@ export class FarView {
    * full-screen picture gives way to the real far world. Nothing else is drawn: no flash, no effect.
    */
   dissolve = 0
+  /**
+   * How deep the held view's sheet lies, metres from the camera along the way it looks: just past the
+   * far side of the vehicle. What is nearer and drawn after the sheet (`ARCH_SHEET_ORDER`) stands in
+   * front of it. Set before `update`; 0 leaves it well past the opening.
+   */
+  sheetDistance = 0
   /** The frame's light colour. */
   readonly glow = new THREE.Color(0xbfd8ff)
   /**
@@ -213,8 +242,8 @@ export class FarView {
   /** The painted tier's two stills from the far arch: 120 degrees across, and 40. */
   private wide: THREE.RenderTarget | null = null
   private long: THREE.RenderTarget | null = null
-  private readonly wideCam = new WindowCamera(60, 1 / PICTURE_SHAPE, PICTURE_NEAR, FAR_PLANE)
-  private readonly longCam = new WindowCamera(60, 1 / PICTURE_SHAPE, PICTURE_NEAR, FAR_PLANE)
+  private readonly wideCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
+  private readonly longCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
   /** Copies the many-sample picture a still is painted through into the still itself. */
   private readonly blitFrom: N
   private readonly blit: THREE.QuadMesh
@@ -224,7 +253,7 @@ export class FarView {
   farRadius = Infinity
   private plane: THREE.RenderTarget | null = null
   private readonly windowCam = new WindowCamera(60, WW / HH, 1, FAR_PLANE)
-  private material: THREE.NodeMaterial | null = null
+  private built = false
 
   private dest: ArchDestination | null = null
   /** The far arch's pose as handed in, if it was; else the one found on the coarse copy is used. */
@@ -319,6 +348,10 @@ export class FarView {
   private readonly uGlow: N = uniform(new THREE.Color())
   private readonly uGain: N = uniform(1)
   private readonly uAlpha: N = uniform(1)
+  /** How much of the held view is gone, the grain it goes by (moved every frame), and its distance in depth, metres. */
+  private readonly uDissolve: N = uniform(0)
+  private readonly uGrain: N = uniform(0)
+  private readonly uHoldDepth: N = uniform(40)
   /** The picture's window: 1 / width, 1 / height, its left edge and its top edge, as tangents from straight through the opening. */
   private readonly uWin: N = uniform(new THREE.Vector4(1 / WW, 1 / HH, -WW / 2, HH / 2))
   /** For the stills: the driver's eye before the far sill, across, over it (in the planet's own measure) and back from it. */
@@ -442,6 +475,24 @@ export class FarView {
     this.apertureMesh.name = 'world-arch-far-view'
     this.apertureMesh.visible = false
     registerAcrossWater(this.apertureMesh, 'auto')
+    const pass = (name: string, order: number): THREE.Mesh => {
+      const mesh = new THREE.Mesh(geo)
+      mesh.name = name
+      mesh.renderOrder = order
+      mesh.visible = false
+      mesh.frustumCulled = false
+      this.apertureMesh.add(mesh)
+      return mesh
+    }
+    this.heldMesh = pass('world-arch-held-view', ARCH_SHEET_ORDER)
+    this.wipeMesh = pass('world-arch-held-view-wipe', ARCH_SHEET_WIPE_ORDER)
+    this.wipeMesh.userData.waterSortExempt = 'the whole screen while a crossing is held, drawn over the water by design'
+    // Contact shade is for the world's own surfaces: the picture brings its own, and must not cast any while it dissolves.
+    this.apertureMesh.addEventListener('added', () => {
+      this.endPrePassSkip?.()
+      const scene = this.apertureMesh.parent as THREE.Scene | null
+      this.endPrePassSkip = scene?.isScene ? registerPrePassSkip(scene, this.heldMesh) : null
+    })
     this.buildTier()
   }
 
@@ -454,6 +505,9 @@ export class FarView {
    * face `archExitPose` gives for the side last set.
    */
   get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : null) }
+
+  /** True for the meshes that show the picture: the opening and the held view's two. Their pipelines must never be waited for in play. */
+  owns(object: object): boolean { return object === this.apertureMesh || object === this.heldMesh || object === this.wipeMesh }
 
   /** True while `release` is dissolving the picture. */
   get isReleasing(): boolean { return this.releasing > 0 }
@@ -486,10 +540,7 @@ export class FarView {
    * moves with both, so the caller that knows the destination room's clock should hand this in.
    * Call when the sun has moved enough to see: it refills the sky table and redraws the picture.
    *
-   * Nothing calls this yet. Until the server sends a destination room's day anchor (`sun.timeOfDay`,
-   * `sun.dayEpoch`, `sun.dayLength`) with the destination, the far view shows the recipe's hour at
-   * the far site. That is exact for a public world nobody has entered. An occupied room whose host
-   * moved its day anchor shows a different hour through the arch than the player arrives in.
+   * The arch calls it as the far day moves on while the opening is in view (WorldArch `followSun`).
    */
   setSun(sun: readonly [number, number, number] | null): void {
     this.sun = sun ? [sun[0], sun[1], sun[2]] : null
@@ -559,7 +610,8 @@ export class FarView {
       this.dissolve = k * k * (3 - 2 * k)
       if (this.releasing >= 1) { this.releasing = 0; this.fill = 0; this.dissolve = 0 }
     }
-    const filling = this.fill > 0
+    const filling = this.fill > 0, began = filling && !this.held
+    if (filling !== this.held) this.hold(filling)
     // Beside the opening and level with the stone's depth, the jamb hides it: nothing to show or draw.
     const inJamb = !filling && front < 1.5 && Math.abs(dx * near.right[0] + dy * near.right[1] + dz * near.right[2]) > W / 2
     const inRange = dist < range && (front > 0 || filling) && !inJamb
@@ -590,8 +642,11 @@ export class FarView {
     const t = this.turn.elements // column major: turn = -r2 r1^T + u2 u1^T - n2 n1^T
     for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) t[c * 3 + r] = -r2[r] * r1[c] + u2[r] * u1[c] - n2[r] * n1[c]
 
-    const fill = Math.min(1, Math.max(0, this.fill))
+    const fill = filling && front < HOLD_AT_ONCE ? 1 : Math.min(1, Math.max(0, this.fill))
     this.uFill.value = fill
+    this.uDissolve.value = Math.min(1, Math.max(0, this.dissolve))
+    this.uGrain.value = (this.uGrain.value + 5.588238) % 64
+    this.uHoldDepth.value = this.sheetDistance > 0 ? this.sheetDistance : dist + HOLD_BEHIND
     this.uDim.value = this.dim
     this.uGlow.value.copy(this.glow)
     this.uHaze.value = this.haze
@@ -601,7 +656,7 @@ export class FarView {
     // screen is the far world exposed and tone mapped exactly as the game shows it from inside.
     const exposure = this.renderer.toneMappingExposure > 1e-3 ? this.renderer.toneMappingExposure : 1
     this.uGain.value = archFarExposure.value / exposure
-    this.uAlpha.value = (filling ? 1 : Math.min(1, (range - dist) / (range * 0.12))) * (1 - Math.min(1, Math.max(0, this.dissolve)))
+    this.uAlpha.value = Math.min(1, (range - dist) / (range * 0.12))
     this.uTime.value += dt
     this.uExpose.value = this.farExposure
 
@@ -646,7 +701,7 @@ export class FarView {
       return
     }
     this.sinceRender += dt
-    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty && !turned) return
+    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty && !turned && !began) return
     const cam = this.windowCam
     cam.position.set(0, sill + over, 0).addScaledVector(this.farR, -a).addScaledVector(this.farN, -depth)
     // Looking out along the exit's normal: camera x is n x up (which is -right), y is up, z is -n.
@@ -679,7 +734,7 @@ export class FarView {
         left = Math.max(left, box[0]); right = Math.min(right, box[1]); top = Math.min(top, box[2]); bottom = Math.max(bottom, box[3])
       }
     }
-    const reach = drawnAt(radius, sill, depth).run, near0 = Math.max(0.12, reach - Math.min(SILL_OVERLAP, reach * 0.5))
+    const reach = drawnAt(radius, sill, depth).run, near0 = filling ? OPEN_NEAR : Math.max(0.12, reach - Math.min(SILL_OVERLAP, reach * 0.5))
     cam.setWindow(left * near0, right * near0, top * near0, bottom * near0, near0)
     this.uWin.value.set(1 / (right - left), 1 / (top - bottom), left, top)
     this.draw(() => {
@@ -690,6 +745,19 @@ export class FarView {
     this.sinceRender = 0
     this.paintDirty = false
     this.shownFront = this.front
+  }
+
+  /**
+   * Change between the opening in its frame and the held view over the screen. The opening's mesh
+   * stays visible, on no layer, so that its two passes are drawn and it is not; it is not sorted
+   * against the water meanwhile, since that would sort its passes with it.
+   */
+  private hold(on: boolean): void {
+    this.held = on
+    this.heldMesh.visible = this.wipeMesh.visible = on
+    const mesh = this.apertureMesh
+    if (on) { mesh.layers.disableAll(); unregisterAcrossWater(mesh); mesh.userData.waterSortExempt = 'not drawn while the view is held over the screen' }
+    else { mesh.layers.set(0); registerAcrossWater(mesh, 'auto'); delete mesh.userData.waterSortExempt }
   }
 
   /**
@@ -742,8 +810,8 @@ export class FarView {
 
   private showGround(shown: boolean): void { this.ground.visible = this.fine.visible = this.deck.visible = this.standing.visible = shown }
 
-  /** The opening, for the game's covered precompile of the main scene. */
-  precompileMeshes(): Iterable<THREE.Mesh> { return [this.apertureMesh] }
+  /** The opening and the held view, for the game's covered precompile of the main scene. */
+  precompileMeshes(): Iterable<THREE.Mesh> { return [this.apertureMesh, this.heldMesh, this.wipeMesh] }
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   dispose(): void {
@@ -756,7 +824,8 @@ export class FarView {
     this.steps = null
     this.plane?.dispose(); this.wide?.dispose(); this.long?.dispose()
     ;(this.blit.material as THREE.Material).dispose()
-    this.material?.dispose()
+    this.endPrePassSkip?.()
+    for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     this.apertureMesh.geometry.dispose()
     for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.skyTex.dispose(); this.depthTex.dispose()
@@ -1006,8 +1075,8 @@ export class FarView {
             this.m4.makeBasis(this.v.copy(this.farR).negate(), this.farU, this.v2.copy(this.farN).negate())
             cam.quaternion.setFromRotationMatrix(this.m4)
             cam.updateMatrixWorld()
-            const across = PICTURE_NEAR * tan, down = across * PICTURE_SHAPE
-            cam.setWindow(-across, across, down, -down, PICTURE_NEAR)
+            const across = OPEN_NEAR * tan, down = across * PICTURE_SHAPE
+            cam.setWindow(-across, across, down, -down, OPEN_NEAR)
             this.renderer.setRenderTarget(through)
             this.renderer.render(this.scene, cam)
             this.blitFrom.value = through.texture
@@ -1029,7 +1098,7 @@ export class FarView {
     this.wide?.dispose(); this.wide = null
     this.long?.dispose(); this.long = null
     this.plane?.dispose(); this.plane = null
-    this.material?.dispose()
+    if (this.built) for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     if (this.tier === FAR_VIEW_PAINTED) {
       const still = (): THREE.RenderTarget => {
         const t = new THREE.RenderTarget(FAR_PICTURE_WIDTH, FAR_PICTURE_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: false, samples: 0 })
@@ -1043,8 +1112,10 @@ export class FarView {
       this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: FAR_PLANE_SAMPLES })
       this.plane.texture.minFilter = this.plane.texture.magFilter = THREE.LinearFilter
     }
-    this.material = this.openingMaterial()
-    this.apertureMesh.material = this.material
+    this.apertureMesh.material = this.openingMaterial()
+    this.heldMesh.material = this.heldMaterial(false)
+    this.wipeMesh.material = this.heldMaterial(true)
+    this.built = true
     this.paintDirty = true
     this.sinceRender = Infinity
   }
@@ -1311,7 +1382,57 @@ export class FarView {
     return m
   }
 
-  /** The opening: reads the far picture along each sight line, and opens out to the whole screen with `fill`. */
+  /**
+   * The far picture along this pixel's sight line, as light for the main scene. `held`: for the view
+   * over the whole screen, which also shows the far ground this side of the sill. Call inside an `Fn`.
+   */
+  private picture(held: boolean): N {
+    const plane = this.plane, wide = this.wide, long = this.long
+    // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
+    // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
+    // whole far deck under the near sill.
+    const view = (getViewPosition as N)(screenUV, float(0.5), cameraProjectionMatrixInverse)
+    const sight = normalize(cameraWorldMatrix.mul(vec4(view, 0)).xyz)
+    // In the opening's frame: across, up, and through it.
+    const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
+    let far: N
+    if (wide && long) {
+      // Each still is a flat picture from the painter's place, so what it shows of a sight line is
+      // found by where that line goes. Under the driver's horizon it goes to the ground: level with
+      // the far sill, on the far planet, h + d d / 2R = fall d. The painter saw that same ground
+      // from another place. Over the horizon it goes far off, and only the horizon itself is moved
+      // from the painter's to the driver's, a shift that is gone HORIZON_EASE above it.
+      const flat = max(length(vec2(across, out)), 1e-4), fall = up.negate().div(flat)
+      const eye = this.uView, still = this.uStill
+      const d = eye.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(still.y.mul(still.y)), 0))), 1e-4))
+      const past = out.div(flat).mul(d).sub(eye.z).toVar()
+      const gx: N = eye.x.add(across.div(flat).mul(d)), gz: N = max(past.add(FAR_PICTURE_BACK), 1)
+      const away = length(vec2(gx, gz)), upTo = min(away, still.w)
+      const ground = vec2(gx.div(gz), still.x.div(upTo).add(upTo.mul(this.uInvR).mul(0.5)).mul(away).div(gz).negate())
+      const eased = fall.add(still.z.sub(still.y).mul(smoothstep(still.y.sub(HORIZON_EASE), still.y, fall)))
+      const beyond = vec2(across.div(out), eased.mul(flat).div(out).negate())
+      // Through the opening a line that comes down before the far sill meets the near deck, not far
+      // ground: from low or far off, nothing level is in sight and every line goes beyond. Over the
+      // whole screen it meets the far deck, which the stills show from just before the painter.
+      const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(held ? 1 - FAR_PICTURE_BACK : -1) as N), ground, beyond).toVar()
+      const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
+      const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
+      const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999)).rgb
+      // The long picture gives way to the wide one over its outer quarter: the same scene from the same place, so only the sharpness changes, and gradually.
+      const sharp = float(1).sub(smoothstep(0.74, 0.97, max(abs(inLong.x), abs(inLong.y))))
+      far = mix(read(wide, inWide), read(long, inLong), sharp)
+    } else {
+      // The window the picture was drawn through is held as tangents, so a place in it is the sight
+      // line's own. v runs down the picture: a render target's first row is its top.
+      const uv = clamp(vec2(across.div(out).sub(this.uWin.z), this.uWin.w.sub(up.div(out))).mul(this.uWin.xy), 0.002, 0.998)
+      far = texture(plane!.texture, uv).rgb
+    }
+    const seen = decodeFar(far).mul(this.uGain).mul(this.uDim.mul(this.uDim))
+    // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
+    return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
+  }
+
+  /** The opening in its frame. */
   private openingMaterial(): THREE.NodeMaterial {
     const m = this.bare()
     m.fog = true // the near world's own air lies over the opening, as over everything else at that distance
@@ -1319,56 +1440,36 @@ export class FarView {
     m.depthWrite = true
     m.side = THREE.FrontSide
     if (this.curve) applyCurve(m)
-    const webgpu = this.renderer.coordinateSystem === THREE.WebGPUCoordinateSystem
-    const reversed = (this.renderer as unknown as { reversedDepthBuffer?: boolean }).reversedDepthBuffer === true
-    const nearZ = webgpu ? (reversed ? 1 : 0) : -1
-    const square = attribute('farSquare', 'vec2')
-    const open = smoothstep(0, 1, this.uFill)
-    m.vertexNode = (mix as N)(modelViewProjection, vec4(square.x, square.y, nearZ, 1), open)
-    const plane = this.plane, wide = this.wide, long = this.long
+    m.colorNode = Fn(() => vec4(this.picture(false), this.uAlpha))()
+    return m
+  }
+
+  /**
+   * The held view: the opening's sheet, opened out to the whole screen with `fill`, at one depth just
+   * past the vehicle. Two passes. The first is opaque, over all of the world drawn so far whatever
+   * its depth, and leaves its own depth for the vehicle to be drawn in front of. The second (`wipe`)
+   * comes after the world's transparent things and draws the same picture wherever the first still
+   * shows, so no water, spray or snow of the world being replaced is left on it.
+   *
+   * The dissolve takes pixels away one by one, both passes the same ones: each pixel is all picture
+   * or all world, its water too. A see-through sheet cannot do that, the sea would come on at once.
+   */
+  private heldMaterial(wipe: boolean): THREE.NodeMaterial {
+    const m = this.bare()
+    m.transparent = wipe
+    m.depthFunc = wipe ? THREE.LessEqualDepth : THREE.AlwaysDepth
+    m.depthWrite = !wipe
+    m.side = THREE.DoubleSide
+    m.forceSinglePass = true
+    if (this.curve) applyCurve(m)
+    const square = attribute('farSquare', 'vec2'), open = smoothstep(0, 1, this.uFill)
+    // The depth of a point straight ahead, whichever way the renderer's depth runs. The wipe is a hair nearer.
+    const ahead: N = cameraProjectionMatrix.mul(vec4(0, 0, this.uHoldDepth.mul(wipe ? -0.995 : -1), 1))
+    const at: N = (mix as N)(modelViewProjection, vec4(square.x, square.y, 0, 1), open)
+    m.vertexNode = vec4(at.xy, ahead.z.div(ahead.w).mul(at.w), at.w)
     m.colorNode = Fn(() => {
-      // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
-      // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
-      // whole far deck under the near sill.
-      const view = (getViewPosition as N)(screenUV, float(0.5), cameraProjectionMatrixInverse)
-      const sight = normalize(cameraWorldMatrix.mul(vec4(view, 0)).xyz)
-      // In the opening's frame: across, up, and through it.
-      const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
-      let far: N
-      if (wide && long) {
-        // Each still is a flat picture from the painter's place, so what it shows of a sight line is
-        // found by where that line goes. Under the driver's horizon it goes to the ground: level with
-        // the far sill, on the far planet, h + d d / 2R = fall d. The painter saw that same ground
-        // from another place. Over the horizon it goes far off, and only the horizon itself is moved
-        // from the painter's to the driver's, a shift that is gone HORIZON_EASE above it.
-        const flat = max(length(vec2(across, out)), 1e-4), fall = up.negate().div(flat)
-        const eye = this.uView, still = this.uStill
-        const d = eye.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(still.y.mul(still.y)), 0))), 1e-4))
-        const past = out.div(flat).mul(d).sub(eye.z).toVar()
-        const gx: N = eye.x.add(across.div(flat).mul(d)), gz: N = max(past.add(FAR_PICTURE_BACK), 1)
-        const away = length(vec2(gx, gz)), upTo = min(away, still.w)
-        const ground = vec2(gx.div(gz), still.x.div(upTo).add(upTo.mul(this.uInvR).mul(0.5)).mul(away).div(gz).negate())
-        const eased = fall.add(still.z.sub(still.y).mul(smoothstep(still.y.sub(HORIZON_EASE), still.y, fall)))
-        const beyond = vec2(across.div(out), eased.mul(flat).div(out).negate())
-        // A line that comes down before the far sill meets the near deck, not far ground: from low or far
-        // off, nothing level is in sight through the opening and every line in it is one that goes beyond.
-        const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(-1) as N), ground, beyond).toVar()
-        const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
-        const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
-        const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999)).rgb
-        // The long picture gives way to the wide one over its outer quarter: the same scene from the same place, so only the sharpness changes, and gradually.
-        const sharp = float(1).sub(smoothstep(0.74, 0.97, max(abs(inLong.x), abs(inLong.y))))
-        far = mix(read(wide, inWide), read(long, inLong), sharp)
-      } else {
-        // The window the picture was drawn through is held as tangents, so a place in it is the sight
-        // line's own. v runs down the picture: a render target's first row is its top.
-        const uv = clamp(vec2(across.div(out).sub(this.uWin.z), this.uWin.w.sub(up.div(out))).mul(this.uWin.xy), 0.002, 0.998)
-        far = texture(plane!.texture, uv).rgb
-      }
-      const seen = decodeFar(far).mul(this.uGain).mul(this.uDim.mul(this.uDim))
-      // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
-      const between = this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))
-      return vec4(seen.add(between), this.uAlpha)
+      If((interleavedGradientNoise as N)(screenCoordinate.xy.add(this.uGrain)).lessThan(this.uDissolve), () => { Discard() })
+      return vec4(this.picture(true), 1)
     })()
     return m
   }

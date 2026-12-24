@@ -5,7 +5,7 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Scene, Vector3, WebGPUCoordinateSystem, type Material, type Mesh, type WebGPURenderer } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { curveOffsetAt } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -16,7 +16,10 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_LIVE, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
+import { FarView } from '../../src/world/arch/FarView'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
@@ -227,5 +230,45 @@ describe('world arch opening and tiers', () => {
     }
     // Desktop levels each name a tier the far view knows.
     for (let level = 0; level <= 5; level++) expect([0, 1, 2]).toContain(Number(presetCell(archFarView.def.id, level as 0, 'desktop')))
+  })
+})
+
+describe('world arch held view', () => {
+  it('leaves the vehicle in front of it and the old world behind it, water included', () => {
+    const renderer = {
+      coordinateSystem: WebGPUCoordinateSystem, toneMappingExposure: 1, autoClear: true,
+      getRenderTarget: () => null, setRenderTarget: () => {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render: () => {},
+    }
+    const view = new FarView({ renderer: renderer as unknown as WebGPURenderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] } as const
+    scene.add(view.apertureMesh)
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    /** What the renderer would draw of the view, in the order it would draw it. */
+    const drawn = () => { const out: Mesh[] = []; scene.traverseVisible(o => { if ((o as Mesh).isMesh && o.layers.test(camera.layers)) out.push(o as Mesh) }); return out }
+    view.update(camera, pose, 0.016)
+    expect(drawn()).toEqual([view.apertureMesh])
+    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(true)
+
+    view.fill = 1
+    view.update(camera, pose, 0.016)
+    const [sheet, wipe] = drawn()
+    expect(drawn()).toHaveLength(2)
+    // Opaque and transparent things are drawn as two lists. In the wrong one the sheet paints over the vehicle.
+    expect((sheet.material as Material).transparent).toBe(false)
+    expect((wipe.material as Material).transparent).toBe(true)
+    // The sky is the last opaque thing of a world, at 1000 (AlienSkyMesh); water is at -2.
+    expect(sheet.renderOrder).toBeGreaterThan(1000)
+    expect(wipe.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    // The water's own sorting must not carry the wipe under the water with the opening.
+    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(false)
+    expect(unsortedTransparent(scene)).toEqual([])
+    for (const mesh of [view.apertureMesh, sheet, wipe]) expect([...view.precompileMeshes()]).toContain(mesh)
+
+    view.release(0.05)
+    for (let i = 0; i < 4; i++) view.update(camera, pose, 0.05)
+    expect(drawn()).toEqual([view.apertureMesh])
+    expect(trackedAcrossWater().has(view.apertureMesh)).toBe(true)
+    view.dispose()
   })
 })
