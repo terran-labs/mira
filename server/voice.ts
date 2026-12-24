@@ -110,8 +110,11 @@ export class RoomVoice {
   inVoice(player: VoicePlayer): boolean { return this.members.has(player) }
 
   join(peer: Peer, player: VoicePlayer, listen: unknown): void {
-    if (this.members.has(player)) { this.rejected++; return }
-    if (!this.takeBudget(player) || !this.takeJoinBudget(player)) { this.rejected++; return }
+    // Every join is answered, or the browser would show voice as on with nobody listening (#977).
+    // A second join means the browser started over and its leave was lost: so does the room.
+    if (this.members.has(player)) this.leave(player)
+    // Over the limit it is told so, as an error the browser retries after a wait.
+    if (!this.takeBudget(player) || !this.takeJoinBudget(player)) { this.rejected++; sendTo(peer, { type: 'voice-end', reason: 'error' }); return }
     if (!this.provider || !this.allowed()) { sendTo(peer, { type: 'voice-end', reason: this.provider ? 'off' : 'unavailable' }); return }
     if (player.info.muted && listen !== true) { sendTo(peer, { type: 'voice-end', reason: 'off' }); return }
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }

@@ -270,6 +270,8 @@ export class VoiceControl {
             this.readout.afterLeave()
             session.dispose()
           }
+          // A renewal is over once the room has answered the new session, not before.
+          if (state.status === 'live' && !state.waiting) this.endRenewal()
           this.render()
         },
       })
@@ -288,7 +290,6 @@ export class VoiceControl {
       // The page may have been hidden, or come back, while the session was connecting: settle the
       // microphone now, or it would be open on a hidden page (or stay shut on a visible one).
       this.applyMute()
-      this.endRenewal()
       this.sentMutes = ''
       this.sendMutes()
       // The room starts everyone on the default channel: ask for the one the player had.
@@ -548,6 +549,7 @@ export class VoiceControl {
     if (!this.connected) return ''
     if (!voiceOn.value) return 'Off in this room'
     if (s?.status !== 'live') return this.wanted ? 'Reconnecting' : 'Off'
+    if (s.waiting) return 'Connecting'
     const others = this.members.size
     const who = others ? ` · ${others} other${others === 1 ? '' : 's'}` : ''
     if (this.host.switches.listenOnly) return `Listening${who}`
@@ -585,6 +587,7 @@ export class VoiceControl {
     else if (!allowed && !live) line = 'The host has turned voice off in this room.'
     else if (!this.driving && !live && !this.starting) line = this.message || 'Voice is available once you are in the world.'
     else if (this.starting && s?.status === 'requesting') line = 'Asking for the microphone…'
+    else if (live && s.waiting) line = 'Connecting to voice…'
     else if (live && !line) line = this.members.size ? '' : 'Nobody else is in voice yet.'
     setText(this.status, line)
     this.status.hidden = !line
@@ -595,9 +598,9 @@ export class VoiceControl {
     const chipShown = live && this.driving && !listen && this.host.panelsOpen?.() !== true
     this.chip.hidden = !chipShown
     if (chipShown) {
-      setText(this.chip, s!.muted ? 'Mic muted · M' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
-      setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : 'Microphone on. Mute (M)')
-      const chipState = s!.muted ? 'muted' : s!.speaking ? 'speaking' : 'on'
+      setText(this.chip, s!.muted ? 'Mic muted · M' : s!.waiting ? 'Connecting' : s!.speaking ? 'Speaking · M' : 'Mic on · M')
+      setAttr(this.chip, 'aria-label', s!.muted ? 'Microphone muted. Unmute (M)' : s!.waiting ? 'Voice is connecting. Mute (M)' : 'Microphone on. Mute (M)')
+      const chipState = s!.muted ? 'muted' : s!.waiting ? 'connecting' : s!.speaking ? 'speaking' : 'on'
       if (this.chip.dataset.state !== chipState) this.chip.dataset.state = chipState
     }
     this.onVoiceChange?.()
