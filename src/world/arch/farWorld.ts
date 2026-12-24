@@ -12,10 +12,8 @@
  * generator (`farWorldSteps`) that yields between the terrain passes and between bands of rows
  * where there is no worker. Every array in the result is transferable.
  */
-import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'
-import { currentLinkVersion, linkVersionValues } from '../../../shared/worldLinkVersion'
 import { tileSize } from '../../../shared/protocol'
-import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
+import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, shapeHeight, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -29,6 +27,7 @@ import {
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, horizonColors, lowSunGrade, luminance, skyRadiance, solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
 import { archGroundOf, archSite } from './archLayout'
 import type { ArchDestination, ArchSite } from './contract'
 
@@ -63,6 +62,8 @@ export type FarLiquidKind = 'water' | 'lava' | 'ice' | 'none'
 export interface FarWorld {
   recipe: string
   seed: number
+  /** Which palette the ground is drawn with (`terrain.look`): the arch's stone is weathered by it too. */
+  look: number
   /** Side of the wrapping tile in metres, samples a side, and metres between samples. */
   size: number
   resolution: number
@@ -143,20 +144,10 @@ const GLACIER = rgb(0xb8d3d7)
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
 
 /**
- * The recipe a destination names (the first if it names none we know), as a public world of it is
- * made today: the plain recipe is only the baseline that old links open. A new world also takes
- * what `applyPlanet` stamps on a fresh one, which is Alpine's Sierra settings (its forest, its
- * lakes and no sea, its own hour, exposure and air) and any versioned world setting
- * (`shared/worldLinkVersion.ts`, none today). Alpine is the only world with such a stamp.
- * A destination room that someone has reshaped is not known here: this is the canonical world.
+ * The recipe a destination names, as a world of it is made today (archGround.ts). A destination
+ * room that someone has reshaped is not known here: this is the canonical world.
  */
-export function farRecipe(dest: ArchDestination): PlanetRecipe {
-  const recipe = planetById(dest.recipe) ?? PLANETS[0]
-  const sierra = recipe.id === 'alpine'
-  const stamped = linkVersionValues(recipe.id, sierra, currentLinkVersion())
-  if (!sierra && Object.keys(stamped).length === 0) return recipe
-  return { ...recipe, values: { ...recipe.values, ...(sierra ? ALPINE_SIERRA_SETTINGS : {}), ...stamped } }
-}
+export { archWorldRecipe as farRecipe } from './archGround'
 
 function num(recipe: PlanetRecipe, id: string, fallback: number): number {
   const v = recipe.values[id]
@@ -363,8 +354,9 @@ function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForReci
 export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, centre?: readonly [number, number]): Generator<string, FarWorld, void> {
   const timings: Record<string, number> = {}
   let t = now()
-  const recipe = farRecipe(dest)
-  const settings = settingsForRecipe(recipe)
+  // The ground a player who enters that world stands on, not the bare recipe's (archGround.ts).
+  const recipe = archWorldRecipe(dest)
+  const settings = archWorldSettings(dest)
   const data = yield* terrainSteps(dest.seed, settings, resolution, timings, '')
 
   // Where the far arch stands. The search wants the ground the world itself is built on: on the
@@ -380,7 +372,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   } else {
     const full = yield* terrainSteps(dest.seed, settings, undefined, timings, 'full.')
     t = now()
-    site = archSite(archGroundOf(full, sea), recipe.id, dest.seed)
+    site = archSite(archGroundOf(asPlayed(full), sea), recipe.id, dest.seed)
     timings.site = now() - t
   }
   yield 'site'
@@ -438,7 +430,8 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   if (lake) stamp(wet, n, size, lake.x, lake.z, lake.radius)
   for (const p of pools) stamp(wet, n, size, p.x, p.z, p.radius)
   for (const r of rivers) for (const p of r.points) stamp(wet, n, size, p.x, p.z, Math.max(r.width * 0.5, cell * 0.6))
-  const tr = data.trees
+  // Fire's old forest is not planted in the game (archGround.ts `asPlayed`).
+  const tr = settings.look === 0 ? new Float32Array(0) : data.trees
   for (let i = 0; i + TREE_STRIDE - 1 < tr.length; i += TREE_STRIDE) {
     const ix = Math.round((tr[i] + half) / cell), iz = Math.round((tr[i + 2] + half) / cell)
     if (ix >= 0 && iz >= 0 && ix < n && iz < n) trees[iz * n + ix] = Math.min(1, trees[iz * n + ix] + 0.34)
@@ -516,7 +509,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   timings.sky = now() - t
   const kind: FarLiquidKind = dry ? 'none' : lavaSea ? 'lava' : frozen ? 'ice' : 'water'
   return {
-    recipe: recipe.id, seed: dest.seed | 0, size, resolution: n, cell, heights: H, colors, depth,
+    recipe: recipe.id, seed: dest.seed | 0, look, size, resolution: n, cell, heights: H, colors, depth,
     lowest: Number.isFinite(lowest) ? lowest : 0, highest: Number.isFinite(highest) ? highest : 0,
     liquid: {
       kind, level: seaLevel,

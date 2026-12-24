@@ -15,7 +15,8 @@
  * frame (high sky, low sky, ground) and the exposure in use. `--no-compare` leaves this out.
  *
  * Writes <out-dir>/<name>-<size>.png and <out-dir>/results.json (timings, counters and page errors
- * for each frame). Every wait has a limit.
+ * for each frame). Every wait has a limit. A page that reports an uncaught error before it settles
+ * fails at once with that error's text, and three takes in a row that fail alike end the run.
  */
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -119,6 +120,23 @@ let serverLog = ''
 server?.stdout.on('data', d => { serverLog += d })
 server?.stderr.on('data', d => { serverLog += d })
 const results = { port, serverPid, frames: [], comparison: [], failures: [] }
+/** Ends the run when three takes in a row fail alike: a page that cannot load fails every take the same way. */
+let alike = { text: '', count: 0 }
+function failedTake(name, error, messages = []) {
+  const text = String(error).split('\n')[0]
+  console.log(`FAILED ${name}: ${text}`)
+  for (const m of [...new Set(messages)].slice(0, 5)) console.log(`PAGE ${name}: ${String(m).slice(0, 400)}`)
+  alike = alike.text === text ? { text, count: alike.count + 1 } : { text, count: 1 }
+  if (alike.count >= 3) throw new Error(`three takes in a row failed the same way: ${text}`)
+}
+/** Wait for the bench, but no longer than its first uncaught error: a module that will not load never settles. */
+async function ready(page, body, limit, errors) {
+  const broken = new Promise((_, reject) => page.once('pageerror', e => reject(new Error(`page error: ${e.message}`))))
+  broken.catch(() => {})
+  const early = errors.find(m => m.startsWith('pageerror: '))
+  if (early) throw new Error(`page error: ${early.slice(11)}`)
+  await Promise.race([page.waitForFunction(body, null, { timeout: limit }), broken])
+}
 let browser
 try {
   const base = `${nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`}/src/world/arch/farViewHarness.html`
@@ -140,14 +158,14 @@ try {
       const query = phone ? shot.query.replace('&tier=0', '&level=3') : shot.query
       const page = await ctx.newPage()
       const errors = []
-      page.on('pageerror', e => errors.push(e.message))
+      page.on('pageerror', e => errors.push(`pageerror: ${e.message}`))
       page.on('console', m => { if (m.type() === 'error' || m.type() === 'warning') errors.push(`${m.type()}: ${m.text()}`) })
       const file = path.join(out, `${shot.name}-${size.label}.png`)
       const row = { name: shot.name, size: size.label, file, ok: false }
       try {
         await page.goto(`${base}?${query}`, { timeout: 60000 })
-        if (shot.hold) { await page.waitForFunction(() => window.farViewBench?.stats?.paints + window.farViewBench?.stats?.renders > 0, null, { timeout: 60000 }); await page.waitForTimeout(2500) }
-        else await page.waitForFunction(() => window.farViewBench?.settled === true, null, { timeout: 90000 })
+        if (shot.hold) { await ready(page, () => window.farViewBench?.stats?.paints + window.farViewBench?.stats?.renders > 0, 60000, errors); await page.waitForTimeout(2500) }
+        else await ready(page, () => window.farViewBench?.settled === true, 90000, errors)
         if (phone) {
           const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
           const bench = await page.evaluate(() => ({ profile: window.farViewBench.profile, tier: window.farViewBench.tier }))
@@ -172,8 +190,12 @@ try {
       }
       row.pageErrors = errors.slice(0, 20)
       results.frames.push(row)
-      console.log(`${row.ok ? 'FRAME' : 'FAILED'} ${shot.name} ${size.label}${errors.length ? ` (${errors.length} page messages)` : ''}`)
       await page.close()
+      if (row.ok) {
+        alike = { text: '', count: 0 }
+        console.log(`FRAME ${shot.name} ${size.label}`)
+        for (const m of [...new Set(errors)].slice(0, 5)) console.log(`PAGE ${shot.name} ${size.label}: ${String(m).slice(0, 400)}`)
+      } else failedTake(`${shot.name} ${size.label}`, row.error, errors)
     }
     await ctx.close()
   }

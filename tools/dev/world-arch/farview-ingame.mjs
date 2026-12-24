@@ -1,18 +1,30 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert] [--tiers] [--eye] [--no-game]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
  *
- * Two pairs, desktop size: Alpine looking into Desert, and Desert looking into the islands. For
- * each, the arch is turned on in the page by the room's only player (the address does not set it),
- * the arch is stepped to the wanted destination, and the eye stands on the approach 60 m, 25 m and
- * 8 m out, 1.6 m above the sill and level, at each far view tier (painted, low rate, live).
- * Saves ingame-<near>-into-<far>-<tier>-<distance>m.png and ingame.json (what the page resolved,
- * the exposure, the picture's far site, page errors). The interface is hidden in the frames.
- * Every wait has a limit; a take that cannot be made is a FAILED line and a non-zero exit.
+ * The takes, desktop size, for Alpine into Desert, Alpine into Fire and Desert into the islands:
+ *  - drive-<near>-into-<far>-<tier>-<distance>m: the player's own view. The buggy stands at rest on
+ *    the approach, facing the opening, and the camera is the game's own chase camera, untouched.
+ *    25 m at each tier; 40, 12 and 6 m live (every tier with --tiers).
+ *  - game-<far>-from-<near>-25m: the game itself in the far world, its camera where that 25 m live
+ *    picture was seen from, carried through the arch. The two are meant to be laid side by side. The
+ *    far arch's own opening is left empty, so what shows through it is that world's real ground.
+ *  - back-<near>-into-<far>-live-25m: the same view from the arch's other face.
+ *  - ingame-<near>-into-<far>-<tier>-<distance>m, only with --eye: a level eye 1.6 m over the sill
+ *    at 60, 25 and 8 m, each tier.
+ *
+ * For each take it prints where this world draws its sill, and where the picture puts the far sill,
+ * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
+ * two sills must be one row. Between the deck's edge and the horizon is all the level ground there is
+ * to see from there: hills, trees and buildings stand above that row, open sky begins at it.
+ *
+ * Saves the frames and ingame.json. The interface is hidden: only the game's own canvas is drawn.
+ * Every wait has a limit; a take that cannot be made is a FAILED line and a non-zero exit, and three
+ * takes in a row that fail for the same reason end the run.
  */
 import { chromium } from 'playwright-core'
 import { spawn } from 'node:child_process'
@@ -21,19 +33,24 @@ import path from 'node:path'
 
 const nexusUrl = process.env.NEXUS_URL
 const out = path.resolve(process.env.NEXUS_OUT ?? process.argv[2] ?? 'farview-ingame')
+const has = flag => process.argv.includes(flag)
 const onlyAt = process.argv.indexOf('--only')
 const only = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : null
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const PAIRS = [{ near: 'alpine', far: 'desert' }, { near: 'desert', far: 'archipelago' }].filter(p => !only || only.includes(`${p.near}-into-${p.far}`))
+const PAIRS = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }].filter(p => !only || only.includes(`${p.near}-into-${p.far}`))
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
-const DISTANCES = [60, 25, 8]
+const LIVE = TIERS[2]
+const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
+const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
-const OPENING_HEIGHT = 13 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT; the page's own value is read and checked below
-const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000
+const OPENING_HEIGHT = 13 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT
+const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 30000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000
+const SIZE = { width: 1280, height: 800 }
 const seed = process.env.ARCH_SEED ?? '1'
 const sleep = ms => new Promise(r => setTimeout(r, ms))
+const started = Date.now(), clock = () => `${((Date.now() - started) / 1000).toFixed(0)} s`
 
 const server = nexusUrl ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'] })
 const serverPid = server?.pid
@@ -42,9 +59,120 @@ server?.stdout.on('data', d => { serverLog += d })
 server?.stderr.on('data', d => { serverLog += d })
 
 const results = { serverPid, seed, pairs: [], failures: [] }
-let browser
+/** Ends the run when three takes in a row fail alike: the fourth would tell nobody anything new. */
+let alike = { text: '', count: 0 }
+class Stop extends Error {}
+function failed(name, error) {
+  const text = String(error).split('\n')[0]
+  results.failures.push(`${name}: ${error}`)
+  console.log(`FAILED ${name}: ${text} (${clock()})`)
+  alike = alike.text === text ? { text, count: alike.count + 1 } : { text, count: 1 }
+  if (alike.count >= 3) throw new Stop(`three takes in a row failed the same way: ${text}`)
+}
+const passed = () => { alike = { text: '', count: 0 } }
+
+/** Hide everything but the game's own canvas (the minimap is a canvas too), in the page and in every open shadow root. */
+const hideInterface = page => page.evaluate(() => {
+  window.mira.game.renderer.domElement.dataset.archView = '1'
+  const css = '*:not(html):not(body):not([data-arch-view]) { visibility: hidden !important } canvas[data-arch-view] { visibility: visible !important }'
+  let showing = 0
+  const visit = root => {
+    if (!root.querySelector?.('style[data-arch-hide]')) {
+      const style = document.createElement('style')
+      style.dataset.archHide = '1'
+      style.textContent = css
+      ;(root === document ? document.head : root).appendChild(style)
+    }
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) visit(el.shadowRoot)
+      if (el.dataset?.archView || ['HTML', 'BODY', 'STYLE', 'SCRIPT', 'HEAD', 'META', 'LINK', 'TITLE'].includes(el.tagName)) continue
+      const box = el.getBoundingClientRect()
+      if (box.width > 1 && box.height > 1 && getComputedStyle(el).visibility === 'visible') showing++
+    }
+  }
+  visit(document)
+  return showing
+})
+
+/** Enter `planet` in a room of its own, turn its arch on, and wait for the ground and the arch. */
+async function enter(ctx, planet, row, worldSeed, bases) {
+  const page = await ctx.newPage()
+  page.on('pageerror', e => row.errors.push(`pageerror: ${e.message}`))
+  page.on('console', m => { if (m.type() === 'error') row.errors.push(`console: ${m.text()}`) })
+  await page.goto(`${base}/?planet=${planet}&seed=${worldSeed}&room=archview${planet}${Date.now().toString(36)}&vehicle=buggy&autoplay=1&daydream=0`, { timeout: 60000 })
+  await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.worldArch && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
+  const resolved = await page.evaluate(({ bases }) => {
+    const mira = window.mira, net = window.miraChat?.net
+    let setError = null
+    try {
+      // A public world is played with its space bases; its landing, and so its arch, is where they put it.
+      if (bases) mira.params.set('world.spaceBases', 2)
+      mira.params.set('world.arch', true)
+    } catch (e) { setError = String(e) }
+    const read = id => mira.params.get(id)?.value ?? null
+    return { room: net?.room ?? null, connected: net?.connected === true, host: net?.isHost ?? null, arch: read('world.arch'), bases: read('world.spaceBases'), setError, recipe: mira.planets?.currentPlanet?.()?.id ?? null, seed: read('world.seed') }
+  }, { bases })
+  console.log(`WORLD ${planet}: room ${resolved.room}, connected ${resolved.connected}, world.arch ${resolved.arch}, space bases ${resolved.bases}, recipe ${resolved.recipe}, seed ${resolved.seed} (${clock()})`)
+  if (resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(resolved)}`)
+  await sleep(300)
+  await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
+  row.interfaceShowing = await hideInterface(page)
+  if (row.interfaceShowing > 0) console.log(`NOTE ${planet}: ${row.interfaceShowing} interface elements still report visible: look at the frames before sending them on`)
+  return { page, resolved }
+}
+
+/** What the page says of the frame on screen: the camera, and the rows its sight lines fall on. */
+const measure = page => page.evaluate(() => {
+  const s = window.mira, cam = s.game.camera, f = cam.getWorldDirection(cam.position.clone()), view = s.worldArch.view
+  const h = window.innerHeight, focal = h / 2 / Math.tan(cam.fov * Math.PI / 360), pitch = Math.asin(f.y)
+  const row = fall => h / 2 - focal * Math.tan(Math.atan(-fall) - pitch)
+  const site = s.terrain.worldArchSite(), p = site.pose.p, n = site.pose.n, c = cam.position, sill = p[1] - 13 / 2
+  const lines = view?.lines ? { ...view.lines } : null
+  const t = s.player?.body?.translation?.()
+  return {
+    exposure: s.game.renderer.toneMappingExposure, camera: [c.x, c.y, c.z], forward: [f.x, f.y, f.z], fov: cam.fov, focal,
+    eyeOverSill: c.y - sill, eyeBack: (c.x - p[0]) * n[0] + (c.z - p[2]) * n[2], vehicleBack: t ? (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2] : null,
+    lines, rows: lines ? { nearSill: row(lines.nearSill), farSill: row(lines.sill), farDeckEdge: row(lines.deck), farHorizon: row(lines.horizon), level: row(0) } : null,
+    farEye: view?.farEye?.toArray?.() ?? null, farLook: view?.farLook?.toArray?.() ?? null, pictureSite: s.worldArch.pictureSite?.() ?? null,
+    shown: view?.apertureMesh?.visible ?? null, farView: s.params.get('arch.farView')?.value ?? null, stats: view?.stats ? { ...view.stats } : null,
+  }
+})
+const say = (name, m) => {
+  const r = m.rows
+  console.log(`FRAME ${name}: eye ${m.eyeOverSill.toFixed(2)} m over the sill, ${Math.abs(m.eyeBack).toFixed(1)} m back, exposure ${Number(m.exposure).toFixed(3)} (${clock()})`)
+  if (r) console.log(`SILL ${name}: this world's sill row ${r.nearSill.toFixed(1)}, far sill row ${r.farSill.toFixed(1)}, far deck ends ${r.farDeckEdge.toFixed(1)}, level far ground ends ${r.farHorizon.toFixed(1)}: ${(r.farSill - r.farDeckEdge).toFixed(1)} rows of deck, ${Math.max(0, r.farDeckEdge - r.farHorizon).toFixed(1)} of level ground beyond it`)
+}
+
+/** Seat the buggy at rest `distance` m off the opening, facing it (`face` 1 before the front, -1 behind), and wait until it is still. */
+async function seat(page, distance, face) {
+  const placed = await page.evaluate(({ distance, face, height }) => {
+    const s = window.mira, p = s.terrain.worldArchSite().pose.p, n = s.terrain.worldArchSite().pose.n, sill = p[1] - height / 2
+    s.camera.clearCinematicPose?.()
+    const nx = n[0] * face, nz = n[2] * face, x = p[0] + nx * distance, z = p[2] + nz * distance, ground = s.terrain.heightAt(x, z)
+    // On the deck or the ramp off it where the ground is lower: a fifth down for each metre past the deck.
+    const deck = face > 0 ? 15 : 7
+    const y = Math.max(ground, sill - Math.max(0, distance - deck) * 0.2) + 1.2
+    s.player.teleport({ x, y, z, clone() { return { ...this } } }, Math.atan2(nx, nz))
+    return { x, y, z, ground, sill }
+  }, { distance, face, height: OPENING_HEIGHT })
+  const until = Date.now() + SETTLE_LIMIT_MS
+  let still = 0
+  while (Date.now() < until && still < 6) {
+    const speed = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) })
+    still = speed < 0.3 ? still + 1 : 0
+    await sleep(250)
+  }
+  return { ...placed, settled: still >= 6 }
+}
+
+async function setTier(page, tier) {
+  const set = await page.evaluate(tier => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
+  if (set !== tier) throw new Error(`arch.farView did not take ${tier}: it reads ${set}`)
+}
+
+let base = '', browser
 try {
-  const base = nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`
+  base = nexusUrl ? nexusUrl.replace(/\/$/, '') : `http://127.0.0.1:${port}`
   const up = Date.now() + 60000
   for (;;) {
     try { if ((await fetch(base)).ok) break } catch { /* not up yet */ }
@@ -53,31 +181,34 @@ try {
   }
   const chromePath = process.env.NEXUS_CHROME ?? process.env.CHROME_PATH
   browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.env.NEXUS_CDP) : await chromium.launch({ ...(chromePath ? { executablePath: chromePath } : { channel: 'chrome' }), headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] })
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const ctx = await browser.newContext({ viewport: SIZE })
 
+  let near = null
   for (const pair of PAIRS) {
     const name = `${pair.near}-into-${pair.far}`
     const row = { name, takes: [], errors: [] }
     results.pairs.push(row)
-    const page = await ctx.newPage()
-    page.on('pageerror', e => row.errors.push(`pageerror: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error') row.errors.push(`console: ${m.text()}`) })
+    const take = async (label, body) => {
+      const entry = { name: label, ok: false }
+      row.takes.push(entry)
+      const file = path.join(out, `${label}.png`)
+      try {
+        Object.assign(entry, await body(), { file, ok: true })
+        passed()
+      } catch (e) {
+        entry.error = String(e)
+        failed(label, e)
+      }
+      return entry
+    }
     try {
-      const room = `archview${pair.near}${Date.now().toString(36)}`
-      await page.goto(`${base}/?planet=${pair.near}&seed=${seed}&room=${room}&vehicle=buggy&autoplay=1&daydream=0`, { timeout: 60000 })
-      await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.worldArch && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
-      await page.addStyleTag({ content: '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }' })
-      // The arch, turned on by the room's only player.
-      row.resolved = await page.evaluate(() => {
-        const mira = window.mira, net = window.miraChat?.net
-        let setError = null
-        try { mira.params.set('world.arch', true) } catch (e) { setError = String(e) }
-        return { room: net?.room ?? null, connected: net?.connected === true, host: net?.isHost ?? null, arch: mira.params.get('world.arch')?.value ?? null, setError, recipe: mira.planets?.currentPlanet?.()?.id ?? null, seed: mira.params.get('world.seed')?.value ?? null }
-      })
-      console.log(`WORLD ${name}: room ${row.resolved.room}, connected ${row.resolved.connected}, world.arch ${row.resolved.arch}, recipe ${row.resolved.recipe}, seed ${row.resolved.seed}`)
-      if (row.resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(row.resolved)}`)
-      await page.waitForFunction(() => window.mira.terrain.ready !== false && !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
-      // Step the arch to the wanted world.
+      // One entry into each near world serves every world looked into from it.
+      if (near?.planet !== pair.near) {
+        await near?.page.close()
+        near = null
+        near = { planet: pair.near, ...(await enter(ctx, pair.near, row, seed, false)) }
+      }
+      const { page } = near
       let shown = null
       for (let i = 0; i < 12; i++) {
         shown = await page.evaluate(() => window.mira.worldArch.destination?.() ?? null)
@@ -88,65 +219,92 @@ try {
       if (shown?.recipe !== pair.far) throw new Error(`the arch does not offer ${pair.far}: it shows ${JSON.stringify(shown)}`)
       row.destination = shown
 
-      for (const [tier, label] of TIERS) {
-        const set = await page.evaluate((tier) => { window.mira.params.set('arch.farView', tier); return window.mira.params.get('arch.farView')?.value ?? null }, tier)
-        if (set !== tier) throw new Error(`arch.farView did not take ${tier}: it reads ${set}`)
-        for (const distance of DISTANCES) {
-          const take = { tier: label, distance, ok: false }
-          row.takes.push(take)
-          const file = path.join(out, `ingame-${name}-${label}-${distance}m.png`)
-          try {
-            take.placed = await page.evaluate(({ distance, above, height }) => {
-              const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
-              const site = t.worldArchSite(), p = site.pose.p, n = site.pose.n
-              const sill = p[1] - height / 2
-              const x = p[0] + n[0] * distance, z = p[2] + n[2] * distance
-              const ground = t.heightAt(x, z)
-              // 1.6 m above the sill; where the approach's ground stands higher than that, 1.6 m above the ground.
-              const y = Math.max(sill + above, ground + above)
-              // The vehicle waits well behind the eye, out of the frame.
-              const bx = p[0] + n[0] * (distance + 90), bz = p[2] + n[2] * (distance + 90)
-              s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz }, 0)
-              s.camera.setCinematicPose(new V(x, y, z), new V(x - n[0] * 100, y, z - n[2] * 100), 62)
-              return { eye: [x, y, z], sill, ground, eyeAboveSill: y - sill, groundY: site.groundY }
-            }, { distance, above: EYE_ABOVE_SILL, height: OPENING_HEIGHT })
-            await page.waitForFunction(() => { const s = window.mira, c = s.camera.cinematic, cam = s.game.camera; return !c || (Math.hypot(cam.position.x - c.position.x, cam.position.z - c.position.z) < 0.05 && c.look.distanceTo(c.target) < 0.1) }, null, { timeout: 60000, polling: 250 }).catch(() => {})
-            // The far world's ground arrives in the opening; then the picture clears and the eye's adaptation settles.
-            await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
-            await sleep(4500)
-            Object.assign(take, await page.evaluate(() => {
-              const s = window.mira, cam = s.game.camera, f = cam.getWorldDirection(cam.position.clone())
-              return { exposure: s.game.renderer.toneMappingExposure, pictureSite: s.worldArch.pictureSite(), camera: [cam.position.x, cam.position.y, cam.position.z], forward: [f.x, f.y, f.z], farView: s.params.get('arch.farView')?.value ?? null }
-            }))
-            await page.screenshot({ path: file })
-            take.file = file
-            take.ok = true
-            // A level eye puts this world's level line on the frame's middle row; the far eye stands as far above the far sill.
-            console.log(`FRAME ingame-${name}-${label}-${distance}m: eye ${take.placed.eyeAboveSill.toFixed(2)} m above the sill, forward y ${take.forward[1].toFixed(3)}, exposure ${Number(take.exposure).toFixed(3)}`)
-          } catch (e) {
-            take.error = String(e)
-            try { await page.screenshot({ path: file.replace('.png', '-FAILED.png') }) } catch { /* nothing to show */ }
-            results.failures.push(`ingame-${name}-${label}-${distance}m: ${e}`)
-            console.log(`FAILED ingame-${name}-${label}-${distance}m: ${e}`)
-          }
-        }
+      // The far world loads meanwhile: its own frame is the last take and need not wait for it.
+      const farEntry = has('--no-game') ? null : enter(ctx, pair.far, row, shown.seed, true)
+      farEntry?.catch(() => {})
+      const drive = (label, distance, tier, face) => take(label, async () => {
+        await setTier(page, tier)
+        const placed = await seat(page, distance, face)
+        // The far world's ground arrives in the opening; then the picture clears and the eye's adaptation settles.
+        await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+        await sleep(3500)
+        const seen = await measure(page)
+        await page.screenshot({ path: path.join(out, `${label}.png`) })
+        say(label, seen)
+        if (!placed.settled) console.log(`NOTE ${label}: the buggy was not still after ${SETTLE_LIMIT_MS / 1000} s`)
+        if (seen.shown === false) console.log(`NOTE ${label}: the opening is not drawn from this side`)
+        return { placed, ...seen }
+      })
+      let live25 = null
+      for (const [distance, [tier, label]] of DRIVE) {
+        const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
+        if (distance === 25 && label === 'live' && got.ok) live25 = got
       }
+      if (pair.back) await drive(`back-${name}-live-25m`, 25, 2, -1)
+      for (const [distance, [tier, label]] of EYE) await take(`ingame-${name}-${label}-${distance}m`, async () => {
+        await setTier(page, tier)
+        const placed = await page.evaluate(({ distance, above, height }) => {
+          const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor
+          const p = t.worldArchSite().pose.p, n = t.worldArchSite().pose.n, sill = p[1] - height / 2
+          const x = p[0] + n[0] * distance, z = p[2] + n[2] * distance, ground = t.heightAt(x, z)
+          // 1.6 m above the sill; where the approach's ground stands higher than that, 1.6 m above the ground.
+          const y = Math.max(sill, ground) + above
+          // The vehicle waits well behind the eye, out of the frame.
+          const bx = p[0] + n[0] * (distance + 90), bz = p[2] + n[2] * (distance + 90)
+          s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
+          // The point looked at is close by: the round planet lowers one 100 m off by 6 m, which tilts the eye.
+          s.camera.setCinematicPose(new V(x, y, z), new V(x - n[0] * 2, y, z - n[2] * 2), 62)
+          return { eye: [x, y, z], sill, ground }
+        }, { distance, above: EYE_ABOVE_SILL, height: OPENING_HEIGHT })
+        await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+        await sleep(4500)
+        const seen = await measure(page)
+        await page.screenshot({ path: path.join(out, `ingame-${name}-${label}-${distance}m.png`) })
+        say(`ingame-${name}-${label}-${distance}m`, seen)
+        return { placed, ...seen }
+      })
+
+      // The far world itself, from the same eye.
+      if (live25 && farEntry) await take(`game-${pair.far}-from-${pair.near}-25m`, async () => {
+        const far = await farEntry
+        try {
+          const placed = await far.page.evaluate(({ eye, look, fov, picture }) => {
+            const s = window.mira, t = s.terrain, V = s.game.camera.position.constructor, site = t.worldArchSite().pose, size = t.wrapSize ?? 0
+            const wrap = v => (size > 0 ? v - Math.round(v / size) * size : v)
+            // This world's own arch shows another world still: left out, its opening is clear onto the ground behind it.
+            s.worldArch.view.apertureMesh.layers.mask = 0
+            const bx = eye[0] - look[0] * 60, bz = eye[2] - look[2] * 60
+            s.player.teleport({ x: bx, y: t.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
+            s.camera.setCinematicPose(new V(...eye), new V(eye[0] + look[0] * 2, eye[1] + look[1] * 2, eye[2] + look[2] * 2), fov)
+            return { ground: t.heightAt(eye[0], eye[2]), site: site.p, off: Math.hypot(wrap(site.p[0] - picture.p[0]), wrap(site.p[2] - picture.p[2])), up: site.p[1] - picture.p[1], turned: Math.acos(Math.max(-1, Math.min(1, site.n[0] * picture.n[0] + site.n[2] * picture.n[2]))) * 180 / Math.PI }
+          }, { eye: live25.farEye, look: live25.farLook, fov: live25.fov, picture: live25.pictureSite })
+          console.log(`PLACE ${pair.far}: the picture's arch is ${placed.off.toFixed(1)} m from the one standing in that world, ${placed.up.toFixed(1)} m up, turned ${placed.turned.toFixed(0)} deg`)
+          // The ground's detail arrives round the new place, and the eye's adaptation settles.
+          await sleep(9000)
+          await hideInterface(far.page)
+          const seen = await measure(far.page)
+          await far.page.screenshot({ path: path.join(out, `game-${pair.far}-from-${pair.near}-25m.png`) })
+          console.log(`FRAME game-${pair.far}-from-${pair.near}-25m: eye ${(live25.farEye[1] - placed.ground).toFixed(2)} m over the ground there, exposure ${Number(seen.exposure).toFixed(3)} (${clock()})`)
+          return { placed, ...seen }
+        } finally { await far.page.close() }
+      })
     } catch (e) {
+      if (e instanceof Stop) throw e
       row.error = String(e)
-      try { await page.screenshot({ path: path.join(out, `ingame-${name}-FAILED.png`) }) } catch { /* nothing to show */ }
-      results.failures.push(`${name}: ${e}`)
-      console.log(`FAILED ${name}: ${e}`)
+      if (near) try { await near.page.screenshot({ path: path.join(out, `${name}-FAILED.png`) }) } catch { /* nothing to show */ }
+      failed(name, e)
     }
     row.errors = row.errors.slice(0, 30)
-    await page.close()
+    for (const text of new Set(row.errors)) console.log(`PAGE ${name}: ${text.slice(0, 300)}`)
   }
 } catch (e) {
   results.failures.push(String(e))
-  console.log('FAILED capture: ' + e)
+  console.log('STOPPED capture: ' + e)
 } finally {
   await browser?.close().catch(() => {})
   // Stop the one process this script started, by its recorded id.
   if (serverPid) try { process.kill(serverPid) } catch { /* already gone */ }
   await writeFile(path.join(out, 'ingame.json'), JSON.stringify(results, null, 2))
 }
+console.log(`${results.pairs.flatMap(p => p.takes).filter(t => t.ok).length} takes made, ${results.failures.length} failures, ${clock()}`)
 process.exit(results.failures.length ? 1 : 0)

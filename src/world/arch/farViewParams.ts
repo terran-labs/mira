@@ -8,7 +8,7 @@ import { defineParam } from '../../../shared/params'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
 
 /**
- * How the far view is produced: 0 painted once into a cube, 1 redrawn small about ten times a
+ * How the far view is produced: 0 painted once as two stills, 1 redrawn small about ten times a
  * second with true parallax, 2 redrawn every frame. Set by the quality level.
  */
 export const archFarView = defineParam({
@@ -49,19 +49,16 @@ export const archFarPaint = defineParam({
 /** How much larger each way the one-sample picture is than the still it is smoothed down to. */
 export const FAR_PAINT_GROW = 1.4
 
-/** Side of one face of the painted cube, pixels. */
-export const FAR_CUBE_SIZE = 512
-/**
- * How the painted tier holds its picture. 'pictures': two stills from the far arch, a wide one
- * (120 degrees across) and a long one (40 degrees), which gives the opening about five times the
- * detail of the cube where a driver on the approach looks. 'cube': the six-faced picture it
- * replaces, kept until the two pictures are proven in frames.
- */
-export const FAR_PAINTED_AS: 'pictures' | 'cube' = 'pictures'
 /** Each of the two still pictures, pixels. */
 export const FAR_PICTURE_WIDTH = 1024, FAR_PICTURE_HEIGHT = 768
 /** Half the angle each still picture spans across, as a tangent: 60 degrees wide, 20 degrees long. Down, by the picture's shape. */
 export const FAR_WIDE_TAN = Math.tan(Math.PI / 3), FAR_LONG_TAN = Math.tan(Math.PI / 9)
+/**
+ * Where the stills are painted from: this high over the far sill and this far back from it, metres,
+ * which is about where the chase camera is as the vehicle comes up to the opening. The opening's
+ * shader slides the ground of that picture to where the driver's own eye would see it.
+ */
+export const FAR_PICTURE_EYE = 2.4, FAR_PICTURE_BACK = 14
 /** Samples a pixel when a still picture is painted (once per destination, so they are spent) and in the low rate and live pictures. */
 export const FAR_PICTURE_SAMPLES = 4, FAR_PLANE_SAMPLES = 4
 /** Width of the redrawn picture per tier, pixels; its height follows the opening's shape. */
@@ -77,20 +74,17 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
 /**
  * Bytes of GPU memory the far view's picture holds at a tier. Painted as two stills: their colour
  * (RGBA8) only; the many-sample picture and depth they are painted through live only while
- * painting (`farViewPaintBytes`). Painted as a cube: six faces and a depth buffer. Low rate and
+ * painting (`farViewPaintBytes`). Low rate and
  * live: the shown colour, and the many-sample colour and depth behind it.
  */
 export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
-  if (tier === FAR_VIEW_PAINTED) {
-    return FAR_PAINTED_AS === 'pictures' ? FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * 4 * 2 : FAR_CUBE_SIZE * FAR_CUBE_SIZE * 4 * 6 + FAR_CUBE_SIZE * FAR_CUBE_SIZE * 4
-  }
+  if (tier === FAR_VIEW_PAINTED) return FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * 4 * 2
   const w = FAR_PLANE_WIDTH[tier], h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }
 
 /** Bytes held only while the two still pictures are being painted, then freed: four-sample colour and depth and the colour they resolve to, or the larger one-sample colour and depth. */
 export function farViewPaintBytes(paint: number = archFarPaint.value): number {
-  if (FAR_PAINTED_AS !== 'pictures') return 0
   if (paint >= 0.5) return FAR_PICTURE_WIDTH * FAR_PICTURE_HEIGHT * (4 + FAR_PICTURE_SAMPLES * 8)
   return Math.round(FAR_PICTURE_WIDTH * FAR_PAINT_GROW) * Math.round(FAR_PICTURE_HEIGHT * FAR_PAINT_GROW) * 8
 }

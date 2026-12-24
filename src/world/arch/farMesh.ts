@@ -5,8 +5,11 @@
  * The ground is two tiles a side, centred on the far arch and read through the world's wrap, as a
  * driver standing there sees it: the same island again in the distance.
  */
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop } from './contract'
-import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, type FarWorld } from './farWorld'
+import {
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  archOpeningOutlineTop, type ArchSite,
+} from './contract'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, farHeightAt, type FarWorld } from './farWorld'
 
 /** Vertices a side of the far ground: two tiles of the coarse copy. Fixed, so its buffers never change layout. */
 export const FAR_MESH_SIDE = (FAR_WORLD_CELLS - 1) * 2 + 1
@@ -77,12 +80,40 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
 /** Half the side of the finer ring, metres: the coarse ground is not drawn inside it. */
 export const FAR_FINE_REACH = (FAR_FINE_SIDE - 1) / 2 * FAR_FINE_CELL
 
+/** The far arch's own axes on the ground: right and out of the front, as the stone is built (archShapes.ts). */
+function groundAxes(site: ArchSite): { rx: number; rz: number; nx: number; nz: number } {
+  const nx = site.pose.n[0], nz = site.pose.n[2], inv = 1 / (Math.hypot(nx, nz) || 1)
+  return { rx: nz * inv, rz: -nx * inv, nx: nx * inv, nz: nz * inv }
+}
+
+/** How far under the sill the drawn ground is held beneath the deck, metres, and how fast it may rise from its edge. */
+const UNDER_DECK = 0.35, DECK_BANK = 0.6
+/**
+ * The site search takes the highest true ground under the deck as the sill, so none stands through
+ * the real deck. This copy's ground is smoother and may stand higher there, and did: a dune lay
+ * across the slab. It is held down under the deck and a cell beyond it. `right` and `along` are metres in the arch's frame.
+ */
+function heldUnderDeck(height: number, right: number, along: number, sill: number): number {
+  const ox = Math.max(0, Math.abs(right) - ARCH_DECK_HALF_WIDTH), oz = Math.max(0, along - ARCH_DECK_FRONT, -ARCH_DECK_BACK - along)
+  return Math.min(height, sill - UNDER_DECK + Math.max(0, Math.hypot(ox, oz) - FAR_FINE_CELL) * DECK_BANK)
+}
+
 /**
  * The finer ring as vertex arrays, in the same frame as the far ground built about (cx, cz). Its
  * colour is the coarse copy's, read between its samples; its shape and its normals are its own.
+ * With the far arch's `site` the ground is held clear of its deck.
  */
-export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, out: FarMesh = emptyFarMesh(FAR_FINE_SIDE)): FarMesh {
-  const s = FAR_FINE_SIDE, half = (s - 1) / 2, cell = FAR_FINE_CELL, H = w.fine.heights
+export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, site: ArchSite | null = null, out: FarMesh = emptyFarMesh(FAR_FINE_SIDE)): FarMesh {
+  const s = FAR_FINE_SIDE, half = (s - 1) / 2, cell = FAR_FINE_CELL
+  let H = w.fine.heights
+  if (site) {
+    const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
+    H = new Float32Array(H)
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) {
+      const dx = w.fine.cx + (i - half) * cell - site.pose.p[0], dz = w.fine.cz + (j - half) * cell - site.pose.p[2]
+      H[j * s + i] = heldUnderDeck(H[j * s + i], dx * rx + dz * rz, dx * nx + dz * nz, sill)
+    }
+  }
   const { positions, normals, colors } = out
   const n = w.resolution, last = n - 1, inv2 = 0.5 / cell
   const at = (i: number, j: number) => H[Math.min(s - 1, Math.max(0, j)) * s + Math.min(s - 1, Math.max(0, i))]
@@ -105,6 +136,103 @@ export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, out: FarMe
     }
   }
   return out
+}
+
+/** Ground height at world (x, z) as the far view draws it: the finer ring inside its square, the coarse copy beyond. */
+export function farDrawnHeight(w: FarWorld, x: number, z: number): number {
+  const s = FAR_FINE_SIDE, half = (s - 1) / 2
+  const gx = (x - w.fine.cx) / FAR_FINE_CELL + half, gz = (z - w.fine.cz) / FAR_FINE_CELL + half
+  if (!(gx >= 0 && gz >= 0 && gx <= s - 1 && gz <= s - 1)) return farHeightAt(w, x, z)
+  const ix = Math.min(Math.floor(gx), s - 2), iz = Math.min(Math.floor(gz), s - 2), fx = gx - ix, fz = gz - iz, H = w.fine.heights, i = iz * s + ix
+  const a = H[i] + (H[i + 1] - H[i]) * fx, b = H[i + s] + (H[i + s + 1] - H[i + s]) * fx
+  return a + (b - a) * fz
+}
+
+/** The far arch's footing: its deck, the ways off it to the ground, and their walls. */
+export interface FarDeck {
+  /** Metres from the far arch's ground point (x, z) and true height (y), as the ground's. */
+  positions: Float32Array
+  normals: Float32Array
+  /** The same point in the arch's own frame: right, up from the sill, out of its front. The stone's grain, seams and drifts are laid out in it. */
+  local: Float32Array
+  /** Height above the ground under it, metres: the drift and the soil ride up from there. */
+  bed: Float32Array
+  /** The same for every world. */
+  indices: Uint16Array
+}
+
+/** Half the width of a ramp, and of a wet site's causeway, metres (archShapes.ts `footing`). */
+const WAY_HALF = 7, CAUSEWAY_HALF = 4.5
+/** How far a causeway may run to reach its shore, metres (archShapes.ts). */
+const CAUSEWAY_REACH = 140
+const LEVEL_ROWS = 6, RAMP_ROWS = 6
+
+/**
+ * The footing as the stone builds it (archShapes.ts `footing`), without the monolith on it: the
+ * level deck at the sill, a ramp off each end laid at the same slope down to this copy's own
+ * ground, and on a wet site the causeway to the shore. So the near sill runs on into the far
+ * world's own threshold and off it onto its ground. Left out: the terraces under a tall deck
+ * (one wall instead), the causeway's piers, and the floor plates' relief (they are drawn, flat).
+ */
+export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
+  const { rx, rz, nx, nz } = groundAxes(site), sill = site.pose.p[1] - ARCH_OPENING_HEIGHT / 2
+  const ground = (x: number, z: number): number => (w
+    ? heldUnderDeck(farDrawnHeight(w, site.pose.p[0] + rx * x + nx * z, site.pose.p[2] + rz * x + nz * z), x, z, sill) - sill
+    : -1)
+  const positions: number[] = [], normals: number[] = [], local: number[] = [], bed: number[] = [], indices: number[] = []
+  const grid = (columns: number, rows: number, at: (i: number, j: number) => [number, number, number], normal: (i: number, j: number) => [number, number, number]): void => {
+    const first = bed.length
+    for (let j = 0; j <= rows; j++) for (let i = 0; i <= columns; i++) {
+      const [x, y, z] = at(i, j), [a, b, c] = normal(i, j), inv = 1 / (Math.hypot(a, b, c) || 1)
+      local.push(x, y, z)
+      positions.push(rx * x + nx * z, sill + y, rz * x + nz * z)
+      normals.push((rx * a + nx * c) * inv, b * inv, (rz * a + nz * c) * inv)
+      bed.push(y - ground(x, z))
+    }
+    for (let j = 0; j < rows; j++) for (let i = 0; i < columns; i++) {
+      const a = first + j * (columns + 1) + i, c = a + columns + 1
+      indices.push(a, a + 1, c, a + 1, c + 1, c)
+    }
+  }
+  const hw = ARCH_DECK_HALF_WIDTH, front = ARCH_DECK_FRONT, back = ARCH_DECK_BACK, long = front + back
+  // The deck, in cells small enough to bend with the planet and to carry the ground's height under it.
+  grid(12, 8, (i, j) => [-hw + (hw * 2 * i) / 12, 0, -back + (long * j) / 8], () => [0, 1, 0])
+  // Its walls, down past the ground, spreading a little as the stone's do.
+  const wall = (columns: number, along: (k: number) => [number, number], out: [number, number]): void => grid(columns, 1, (i, j) => {
+    const [x, z] = along(i / columns)
+    if (j === 0) return [x, 0, z]
+    const deep = ground(x + out[0], z + out[1]) - 1.5
+    return [x - out[0] * 0.15 * deep, deep, z - out[1] * 0.15 * deep]
+  }, () => [out[0], 0.15, out[1]])
+  wall(8, k => [-hw + hw * 2 * k, front], [0, 1])
+  wall(8, k => [-hw + hw * 2 * k, -back], [0, -1])
+  wall(6, k => [hw, -back + long * k], [1, 0])
+  wall(6, k => [-hw, -back + long * k], [-1, 0])
+  // The way off each end: level to the shore where there is a causeway, then the ramp to the ground.
+  for (const dir of [1, -1] as const) {
+    const from = dir > 0 ? front : back, causeway = site.wet && dir > 0, half = causeway ? CAUSEWAY_HALF : WAY_HALF
+    let shore = from
+    if (causeway) {
+      shore = from + CAUSEWAY_REACH
+      for (let z = from + 2; z <= from + CAUSEWAY_REACH; z += 2) if (ground(0, z) > -1) { shore = z; break }
+    }
+    let length = 5, end = 0
+    for (let i = 0; i < 4; i++) {
+      end = ground(0, dir * (shore + length)) - UNDER_DECK
+      length = Math.min(ARCH_RAMP_MAX_LENGTH, Math.max(5, Math.abs(end) / ARCH_RAMP_SLOPE))
+    }
+    end = ground(0, dir * (shore + length)) - UNDER_DECK
+    const rows = LEVEL_ROWS + RAMP_ROWS
+    const line = (j: number): [number, number] => (j <= LEVEL_ROWS ? [from + ((shore - from) * j) / LEVEL_ROWS, 0] : [shore + (length * (j - LEVEL_ROWS)) / RAMP_ROWS, (end * (j - LEVEL_ROWS)) / RAMP_ROWS])
+    grid(4, rows, (i, j) => { const [z, y] = line(j); return [-half + (half * i) / 2, y, dir * z] }, (_, j) => (j < LEVEL_ROWS ? [0, 1, 0] : [0, length, -end * dir]))
+    for (const side of [1, -1] as const) grid(rows, 1, (i, j) => {
+      const [z, y] = line(i)
+      if (j === 0) return [side * half, y, dir * z]
+      const deep = Math.min(y, ground(side * half, dir * z)) - 1.5
+      return [side * (half + 0.6 * (y - deep)), deep, dir * z]
+    }, () => [side, 0.6, 0])
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), local: new Float32Array(local), bed: new Float32Array(bed), indices: new Uint16Array(indices) }
 }
 
 /**
