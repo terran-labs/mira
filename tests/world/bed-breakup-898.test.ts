@@ -45,13 +45,14 @@ describe('bed breakup (#898)', () => {
       // The steepest a sharp fault's ramp can be, metres of offset per metre of ground.
       const steepest = 1.5 * 2 * style.throwMetres * (1 + BED_BREAK.tilt) / (BED_BREAK.rampSharp * GEOLOGY_STYLES[look].block) + style.slope + 1
       for (const [dx, dz] of [[1, 0], [0, 1], [0.6, 0.8]] as const) {
-        let last = bedShift(-900 * dx, -900 * dz, style)
+        let last = bedShift(-900 * dx, -900 * dz, style), worst = 0
         for (let d = -900 + step; d < 900; d += step) {
           const now = bedShift(d * dx, d * dz, style)
-          expect(Number.isFinite(now)).toBe(true)
-          expect(Math.abs(now - last)).toBeLessThanOrEqual(steepest * step)
+          // Math.max keeps a NaN, so a height that is not a number fails too.
+          worst = Math.max(worst, Math.abs(now - last))
           last = now
         }
+        expect(worst, `look ${look}`).toBeLessThanOrEqual(steepest * step)
       }
     }
   })
@@ -59,21 +60,22 @@ describe('bed breakup (#898)', () => {
   // Beds once faded out for metres on both sides of a fault, which read as a bald smear down the cliff.
   it('cuts a fault as a crack a metre or two wide, with whole beds right up to it', () => {
     const B = BED_BREAK, style = styleOf(0), step = 0.05, widths: number[] = []
-    let steepOutside = 0, torn = 0, n = 0
+    let steepOutside = 0, torn = 0, n = 0, least = 1, most = 0
     for (let row = 0; row < 40; row++) {
       let run = 0, last = Number.NaN
       // Straight along the strike, so the distance walked is the distance across the crack.
       for (let d = -300; d < 300; d += step) {
         const x = d * B.strikeX - row * 47 * B.strikeZ, z = d * B.strikeZ + row * 47 * B.strikeX
         const { shift, crack } = bedMove(x, z, style, row * 2.3)
-        expect(crack).toBeGreaterThanOrEqual(0)
-        expect(crack).toBeLessThanOrEqual(1)
+        least = Math.min(least, crack); most = Math.max(most, crack)
         if (crack > 0.01) { run += step; torn++ } else { if (run) widths.push(run); run = 0 }
         // Beds dragged steeper than this read as a zipper, so only the crack may hold them.
         if (crack < 0.3 && Number.isFinite(last)) steepOutside = Math.max(steepOutside, Math.abs(shift - last) / step)
         last = shift; n++
       }
     }
+    expect(least).toBeGreaterThanOrEqual(0)
+    expect(most).toBeLessThanOrEqual(1)
     expect(widths.length).toBeGreaterThan(50)
     expect(Math.max(...widths)).toBeLessThan(2.6)
     expect(torn / n).toBeLessThan(0.05)
