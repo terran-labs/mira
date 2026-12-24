@@ -38,6 +38,8 @@ import { pathsFor } from './pathStore'
 import type { RoomBuild } from './roomBuild'
 import { cleanBuildPieces } from '../../shared/buildState'
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
+import { groundUnder, levelUnder, type Spot } from './cursorRay'
+import { copyCurveState } from '../world/curve'
 import { blockedByVehicle, clearArrival, returningBlocked } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import './build-mode.css'
@@ -222,6 +224,8 @@ export class BuildMode {
   private redoBefore: State[] = []
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
+  private readonly bend = new THREE.Vector3()
+  private readonly spot: Spot = { x: 0, y: 0, z: 0 }
   private readonly abort = new AbortController()
 
   private readonly course = new CourseRun()
@@ -617,35 +621,23 @@ export class BuildMode {
     this.ndc.set(((p.x - rect.left) / rect.width) * 2 - 1, -((p.y - rect.top) / rect.height) * 2 + 1)
     this.host.camera.updateMatrixWorld()
     this.ray.setFromCamera(this.ndc, this.host.camera)
-    const o = this.ray.ray.origin, d = this.ray.ray.direction
+    const ray = this.ray.ray, bend = copyCurveState(this.bend), spot = this.spot
     const size = this.size
-
-    // The ground: march until the ray is under it, then close in.
-    let ground = Infinity
-    let last = 0
-    for (let t = 1; t < REACH; t += Math.max(1, t * 0.03)) {
-      if (o.y + d.y * t < this.surface(o.x + d.x * t, o.z + d.z * t)) {
-        let lo = last, hi = t
-        for (let i = 0; i < 12; i++) {
-          const mid = (lo + hi) * 0.5
-          if (o.y + d.y * mid < this.surface(o.x + d.x * mid, o.z + d.z * mid)) hi = mid; else lo = mid
-        }
-        ground = hi
-        break
-      }
-      last = t
-    }
+    const ground = groundUnder(ray, bend, (x, z) => this.surface(x, z), REACH, spot)
+    // Into the tile here, once: everything built or brushed from a hit is stored inside the world,
+    // where the ground, the water and the course clock all look for it.
+    const gx = wrapCoord(spot.x, size), gz = wrapCoord(spot.z, size)
 
     // The level tops of what is already built.
     let best: Hit | null = null
     let bestT = ground
-    if (d.y < -0.01 && !groundOnly) {
+    if (!groundOnly) {
       for (const piece of this.save.pieces) {
         for (const top of pieceTops(piece)) {
-          const t = (top.y - o.y) / d.y
-          if (t <= 0 || t >= bestT) continue
+          const t = levelUnder(ray, bend, top.y, spot)
+          if (t >= bestT) continue
           // The nearest image of the deck: a piece saved across the tile's edge is still under the cursor.
-          const dx = wrapDelta(top.x, o.x + d.x * t, size), dz = wrapDelta(top.z, o.z + d.z * t, size)
+          const dx = wrapDelta(top.x, spot.x, size), dz = wrapDelta(top.z, spot.z, size)
           const away = Math.hypot(dx, dz)
           if (away > top.r || away < top.inner) continue
           bestT = t
@@ -654,11 +646,7 @@ export class BuildMode {
       }
     }
     if (best) return best
-    if (!Number.isFinite(ground)) return null
-    // Into the tile here, once: everything built or brushed from a hit is stored inside the world,
-    // where the ground, the water and the course clock all look for it.
-    const x = wrapCoord(o.x + d.x * ground, size), z = wrapCoord(o.z + d.z * ground, size)
-    return { x, y: this.surface(x, z), z }
+    return Number.isFinite(ground) ? { x: gx, y: this.surface(gx, gz), z: gz } : null
   }
 
   /** The side of the wrapping world, or 0 where it does not wrap (shared/wrap.ts treats 0 as no wrap). */

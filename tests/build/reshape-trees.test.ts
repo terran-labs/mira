@@ -13,9 +13,9 @@ import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
-import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { TREE_STRIDE, plannedTrees } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
-import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { SCATTER, treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
 import { groundIsHeld } from '../../src/world/terrain/heldGround'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapDelta } from '../../shared/wrap'
@@ -120,6 +120,12 @@ describe('the world\'s own trees under build mode', () => {
       if (far(plain, x, z, at.x + 60, at.z) < 100) continue
       expect(after.get(key)).toBe(species)
     }
+    // Rocks, boulders and animals are placed round the planned trees: a deck that takes its trees
+    // away, or a clearing brush, must not set a boulder down somewhere new.
+    expect(Array.from(plannedTrees(built))).toEqual(Array.from(plannedTrees(plain)))
+    const cleared = generateTerrain(SEED, settings(), { ...OPTS, scatter: [{ k: SCATTER.clear, x: at.x, z: at.z, r: 60, d: 1, s: 1 }] })
+    expect(cleared.trees.length).toBeLessThan(plain.trees.length)
+    expect(Array.from(plannedTrees(cleared))).toEqual(Array.from(plannedTrees(plain)))
     const vehicleOnly = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [{ ...deck, vehicle: true }] })
     expect(Array.from(vehicleOnly.trees)).toEqual(Array.from(plain.trees))
   })

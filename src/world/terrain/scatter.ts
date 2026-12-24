@@ -32,7 +32,7 @@ import { wrapCoord } from '../../../shared/wrap'
 import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
 import { MAX_BRUSH, MIN_BRUSH } from './sculpt'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, nearSea, riverEdgeDistance } from './forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, nearSea, onCliffFace, plannedTrees, riverEdgeDistance } from './forest'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import { SceneryOccupancy } from './sceneryOccupancy'
@@ -121,6 +121,8 @@ export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): v
   const trees = new Float32Array(keep.length * TREE_STRIDE)
   const original = new Uint16Array(keep.length)
   keep.forEach((j, n) => { trees.set(t.subarray(j * TREE_STRIDE, j * TREE_STRIDE + TREE_STRIDE), n * TREE_STRIDE); original[n] = slots?.[j] ?? j })
+  // Rocks and animals are placed round the planned trees: a piece takes its trees, and moves nothing else.
+  data.treePlan = plannedTrees(data)
   data.trees = trees
   data.treeOriginalSlots = original
 }
@@ -260,6 +262,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
     if (nearCavern(data, x, z, CAVERN_CLEAR)) return false
     for (const k of keepOut) if (keepOutGap(k, x, z, size) < k.r + trunk + KEEP_OUT_CLEAR) return false
     if (riverEdgeDistance(data, x, z, RIVER_CLEAR + 2) < RIVER_CLEAR) return false
+    if (onCliffFace((px, pz) => sampler.heightAt(px, pz), x, y, z)) return false
     return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
   }
   for (const stamp of stamps) {
@@ -312,6 +315,11 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
   const trees = new Float32Array(plants.length * TREE_STRIDE)
   const original = new Uint16Array(plants.length)
   plants.forEach((p, i) => { trees.set(p.slice(0, 5), i * TREE_STRIDE); original[i] = p[5] })
+  // The plan keeps what was cleared, so no rock moves into the clearing, and gains what was painted.
+  const plan = plannedTrees(data), painted = plants.filter(p => p[5] >= PAINTED_SLOT)
+  data.treePlan = new Float32Array(plan.length + painted.length * TREE_STRIDE)
+  data.treePlan.set(plan)
+  painted.forEach((p, i) => { data.treePlan!.set(p.slice(0, 5), plan.length + i * TREE_STRIDE) })
   data.trees = trees
   // Every tree keeps its own variant hash (trees.ts reads the slot, or the index when none).
   data.treeOriginalSlots = original

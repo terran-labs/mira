@@ -343,6 +343,13 @@ export interface TerrainData {
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
   /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
   scatter?: readonly ScatterStamp[]
+  /**
+   * Every tree the forest planted, before trees standing on cliff faces were taken off (#917).
+   * Placement planners read this (forestPass plannedTrees) so rocks, boulders and animals keep
+   * the places they had before the cull. The same holds for trees a player's pieces or brushes
+   * take away (scatter.ts), and trees they paint are added. Absent when it would equal `trees`.
+   */
+  treePlan?: Float32Array
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
   /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */

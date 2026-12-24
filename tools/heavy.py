@@ -22,6 +22,12 @@ log = root / 'heavy.log'
 # who and what. The release passes its own, longer limit (tools/release.sh), as may long proofs.
 TIMEOUT_S = float(os.environ.get('MIRA_HEAVY_TIMEOUT_S', '1800'))
 
+# A job that used under a twentieth of one core over this many seconds is idle. It is named in status and in
+# heavy.log and keeps its slot, but a release going quiet does not wait for it: on 23 December one waited its full
+# ten minutes for a file server with a phone at the other end (#918). Never refused, never stopped.
+IDLE_S = float(os.environ.get('MIRA_HEAVY_IDLE_S', '300'))
+IDLE_CORES = .05
+
 
 def alive(pid):
     try:
@@ -91,7 +97,8 @@ def slot_status_line(label, lock_path, owner_path):
             pid, start, command = record(owner_path)
             when = age(start or owner_path.stat().st_mtime)  # an older owner file: written at its start
             if alive(pid):
-                return f'  {label}: pid {pid}, {when}: {command[:160]}'
+                idle = idle_since(owner_path)
+                return f'  {label}: pid {pid}, {when}{f", idle for {age(idle)}" if idle else ""}: {command[:160]}'
             held = lsof_holders(lock_path)
             suffix = f': pid {", ".join(held)}' if held else ''
             return f'  {label}: held by a leftover of a finished job{suffix} (from pid {pid} gone, {when}: {command[:160]})'
@@ -106,6 +113,78 @@ def slot_status_line(label, lock_path, owner_path):
     finally:
         probe.close()
     return f'  {label}: free'
+
+
+def who(path):
+    """Whose job it is, from the note beside its owner file: the agent that started it and the folder it runs in."""
+    try:
+        return path.with_suffix('.who').read_text().strip()
+    except FileNotFoundError:
+        return ''
+
+
+def idle_since(owner_path):
+    """When the job now holding this slot went idle, or None. The mark names the job's PID, so one left behind by
+    a killed wrapper says nothing about the next job."""
+    try:
+        pid, since = owner_path.with_suffix('.idle').read_text().split()
+        return float(since) if int(pid) == record(owner_path)[0] and alive(int(pid)) else None
+    except (FileNotFoundError, ValueError, IndexError):
+        return None
+
+
+class IdleWatch:
+    """Marks this job's slot while the job and everything under it use next to no processor time."""
+
+    def __init__(self, child, owner):
+        self.child, self.owner, self.mark = child, owner, owner.with_suffix('.idle')
+        self.every = max(.2, IDLE_S / 10)
+        self.used, self.last = 0.0, self.times()  # seconds so far, and of each process when last read
+        self.seen = [(time.time(), 0.0)]
+
+    def times(self):
+        """Processor seconds of each process in the job: below it in the tree, or in its group."""
+        out = subprocess.run(['ps', '-Ao', 'pid=,ppid=,pgid=,time='], capture_output=True, text=True, timeout=120).stdout
+        rows = {int(pid): (int(ppid), int(pgid), spent) for pid, ppid, pgid, spent in (l.split() for l in out.splitlines() if len(l.split()) == 4)}
+        children = {}
+        for pid, (ppid, _, _) in rows.items():
+            children.setdefault(ppid, []).append(pid)
+        job, todo = set(), [self.child.pid, *(p for p, r in rows.items() if r[1] == self.child.pid)]
+        while todo:
+            pid = todo.pop()
+            if pid in rows and pid not in job:
+                job.add(pid)
+                todo += children.get(pid, [])
+        seconds = {}
+        for pid in job:
+            total = 0.0
+            for part in rows[pid][2].replace('-', ':').split(':'):  # 1-02:03:04.05, or 3:04.05
+                total = total * 60 + float(part)
+            seconds[pid] = total
+        return seconds
+
+    def look(self):
+        try:
+            now = self.times()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return  # a job is never disturbed because it could not be watched
+        self.used += sum(max(0.0, spent - self.last.get(pid, 0.0)) for pid, spent in now.items())
+        self.last = now
+        at = time.time()
+        self.seen.append((at, self.used))
+        while len(self.seen) > 2 and at - self.seen[1][0] >= IDLE_S:
+            self.seen.pop(0)
+        began, before = self.seen[0]
+        if at - began < IDLE_S:
+            return
+        if (self.used - before) / (at - began) >= IDLE_CORES:
+            self.mark.unlink(missing_ok=True)
+        elif idle_since(self.owner) is None:
+            draft = self.mark.with_suffix('.idle-draft')
+            draft.write_text(f'{os.getpid()} {began:.0f}\n')
+            os.replace(draft, self.mark)
+            with open(log, 'a') as f:
+                f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: idle in {self.owner.stem} for {age(began)}, {who(self.owner)}: {" ".join(sys.argv[1:])[:300]}\n')
 
 
 def reap(group, grace=3.0):
@@ -366,7 +445,8 @@ def holder():
 
 def ancestry(pid):
     """`pid` and every process above it."""
-    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=10).stdout.split()
+    # A long limit: a machine once stalled for 16 s (#913), and a release that gives up here goes on without its quiet.
+    rows = subprocess.run(['ps', '-Ao', 'pid=,ppid='], capture_output=True, text=True, timeout=120).stdout.split()
     parents = dict(zip(map(int, rows[::2]), map(int, rows[1::2])))
     line = []
     while pid and pid not in line:
@@ -419,9 +499,17 @@ def set_phase(phase):
     mine = [i for i in range(1, slots + 1) if owner(i) == pid]
     limit = float(os.environ.get('MIRA_HEAVY_QUIET_WAIT_S', '600'))
     started = time.time()
-    clear = 0
+    clear, passed = 0, set()
     while True:
         busy = [i for i in range(1, slots + 1) if i not in mine and not slot_free(i)]
+        for i in list(busy):
+            path = root / f'slot-{i}.owner'
+            if idle_since(path) is not None:  # it is using nothing, so there is nothing to wait for (#918)
+                busy.remove(i)
+                if owner(i) not in passed:
+                    passed.add(owner(i))
+                    print('heavy: not waiting for an idle job, which is left running:\n'
+                          + slot_status_line(f'slot {i}', root / f'slot-{i}.lock', path) + f'\n    {who(path)}', flush=True)
         # Twice in a row: a job that read the old phase may be taking its slot right now.
         clear = 0 if busy else clear + 1
         if clear == 2:
@@ -580,6 +668,8 @@ while True:
         owner = root / f'{lane_prefix}-{i}.owner'
         token = f'{os.getpid()} {uuid.uuid4()}'
         started = time.time()
+        owner.with_suffix('.idle').unlink(missing_ok=True)
+        owner.with_suffix('.who').write_text(f'started by agent {os.environ.get("PASEO_AGENT_ID") or "unknown"} in {os.getcwd()}\n')
         owner.write_text(token + f' {started:.0f} ' + ' '.join(sys.argv[1:]) + '\n')
         done_waiting()
         child = None
@@ -604,8 +694,18 @@ while True:
             if pending is not None:
                 forward(pending, None)
             try:
-                code = child.wait(timeout=TIMEOUT_S if TIMEOUT_S > 0 else None)
-            except subprocess.TimeoutExpired:
+                watch = IdleWatch(child, owner)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                watch = None
+            over = started + TIMEOUT_S if TIMEOUT_S > 0 else float('inf')
+            code = None
+            while code is None and time.time() < over:
+                try:
+                    code = child.wait(timeout=max(0, min(over - time.time(), watch.every if watch else 60)))
+                except subprocess.TimeoutExpired:
+                    if watch:
+                        watch.look()
+            if code is None:
                 # Over its limit: stop this job's own process group (never anything else),
                 # give it 15 s to end, then kill what is left; the slot frees when we exit.
                 line = (f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: stopped pid {child.pid} after '
@@ -631,6 +731,8 @@ while True:
             try:
                 if owner.read_text().startswith(token + ' '):
                     owner.unlink()
+                    owner.with_suffix('.idle').unlink(missing_ok=True)
+                    owner.with_suffix('.who').unlink(missing_ok=True)
             except FileNotFoundError:
                 pass
             lock.close()
