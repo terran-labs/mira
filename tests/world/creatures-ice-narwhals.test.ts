@@ -18,6 +18,8 @@ import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
+/** A clock time at `u` seconds into the pod's round. */
+const wrapTo = (pod: { offset: number; period: number }, u: number) => ((u - pod.offset) % pod.period + pod.period) % pod.period
 /** Body centre to tusk tip and to the fluke notch at scale 1, metres (the model's half extents). */
 const TUSK = 3.8, TAIL = 2.1
 
@@ -53,8 +55,9 @@ describe('the narwhal pod lives in water that fits it', () => {
     const acts = new Set<string>()
     for (let m = 0; m < pod.members.length; m++) {
       const s = pod.members[m].scale
-      let px = NaN, pz = NaN
-      for (let t = 0; t < pod.period; t += 0.25) {
+      let px = NaN, pz = NaN, pyaw = NaN
+      const step = 0.1
+      for (let t = 0; t < pod.period; t += step) {
         narwhalAt(pod, m, leads, world, data.cell, 1_800_000_000 + t, b, p)
         expect([b.x, b.y, b.z, b.yaw, b.pitch, ...Object.values(p)].every(Number.isFinite)).toBe(true)
         acts.add(b.act)
@@ -67,11 +70,41 @@ describe('the narwhal pod lives in water that fits it', () => {
         const depth = leadDepthAt(leads, world, b.x, b.z, data.cell)
         expect(b.y).toBeGreaterThan(sea - depth + 0.3)
         expect(b.y).toBeLessThan(sea)
-        if (Number.isFinite(px)) expect(Math.hypot(b.x - px, b.z - pz), `member ${m} at ${t} (${b.act})`).toBeLessThan(2.5)
-        px = b.x; pz = b.z
+        // What a 1.5 m/s animal can do: no faster than 3 m/s (the outer lane round a turn, a slow
+        // drift to the circle) and no quicker turn than 1.2 rad/s.
+        if (Number.isFinite(px)) {
+          expect(Math.hypot(b.x - px, b.z - pz), `member ${m} at ${t.toFixed(1)} (${b.act})`).toBeLessThan(3 * step)
+          expect(Math.abs(Math.atan2(Math.sin(b.yaw - pyaw), Math.cos(b.yaw - pyaw))), `turn, member ${m} at ${t.toFixed(1)} (${b.act})`).toBeLessThan(1.2 * step)
+        }
+        px = b.x; pz = b.z; pyaw = b.yaw
       }
     }
     for (const act of ['travel', 'breathe', 'rest', 'tusk']) expect(acts.has(act)).toBe(true)
+  })
+
+  it('greets: at the middle of the tusking the two tusks pass within 0.15 m, and no body comes within a body width of another', () => {
+    const { data, leads, world } = glacial(373048, 2.5)
+    const pod = planNarwhals(world, leads, data.cell)
+    if (!pod) return
+    // The middle of the greeting: 23 s into the rest (it eases in from 10 s and out by 36 s).
+    const t = 1_800_000_000 + wrapTo(pod, pod.out + 23)
+    const bodies = pod.members.map((_, m) => { const b = newBody(), p = newWhalePose(); narwhalAt(pod, m, leads, world, data.cell, t, b, p); return b })
+    expect(bodies[0].act).toBe('tusk')
+    expect(bodies[1].act).toBe('tusk')
+    const tusk = (b: typeof bodies[0], s: number, lx: number) => {
+      // Root frame point (lx, 0.017, -0.09) at scale s, turned by pitch about the root's z, then by yaw.
+      const x1 = lx * Math.cos(b.pitch) - 0.017 * Math.sin(b.pitch), y1 = lx * Math.sin(b.pitch) + 0.017 * Math.cos(b.pitch), z1 = -0.09
+      return [b.x + (x1 * Math.cos(b.yaw) + z1 * Math.sin(b.yaw)) * s, b.y + y1 * s, b.z + (-x1 * Math.sin(b.yaw) + z1 * Math.cos(b.yaw)) * s]
+    }
+    let closest = Infinity
+    for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) {
+      const a = tusk(bodies[0], pod.members[0].scale, 1.56 + 2.11 * i / 40), c = tusk(bodies[1], pod.members[1].scale, 1.56 + 2.11 * j / 40)
+      closest = Math.min(closest, Math.hypot(a[0] - c[0], a[1] - c[1], a[2] - c[2]))
+    }
+    expect(closest).toBeLessThan(0.15)
+    for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) {
+      expect(Math.hypot(bodies[i].x - bodies[j].x, bodies[i].z - bodies[j].z)).toBeGreaterThan(2.1)
+    }
   })
 
   it('never takes a run narrower or shallower than the pod needs, and plans the same pod twice', () => {

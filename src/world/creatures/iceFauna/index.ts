@@ -90,7 +90,7 @@ export function iceWorldOf(data: TerrainData, sampler: Pick<HeightSampler, 'heig
   const ground = leads && leads.count
     ? (x: number, z: number) => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), ice)
     : (x: number, z: number) => Math.max(sampler.heightAt(x, z), ice)
-  return { seed: data.seed, size: data.size, ice, clear, ground, leads }
+  return { seed: data.seed, size: data.size, ice, clear, ground, leads, cell: data.cell }
 }
 
 interface Animal<P> {
@@ -325,7 +325,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
       narwhalAt(pod, m, leadsNow, world, data.cell, shown, a.body, a.pose)
       const wants = m === looker && lookAt ? 1 : 0
-      a.interest += (wants - a.interest) * ease
+      // Slow: it takes some seconds to come over and as long to go back, never a dart.
+      a.interest += (wants - a.interest) * (1 - Math.exp(-dt * 0.3))
       if (a.interest > 0.01 && lookAt) {
         // Ten metres short of the person, and only where the water is deep enough; otherwise it just turns its head.
         const dx = a.body.x - lookAt.x, dz = a.body.z - lookAt.z, d = Math.sqrt(dx * dx + dz * dz) || 1

@@ -41,6 +41,8 @@ export interface IceWorld {
   /** False where a rock or built thing fills the disc. Asked only while planning. */
   clear?(x: number, z: number, radius: number): boolean  /** The open leads in the frozen sea (#892), when there are any. */
   leads?: LeadPlan | null
+  /** The terrain grid's cell, metres (the leads' shelf starts a cell inside the edge). */
+  cell?: number
 }
 
 /** A path sampled every `RouteStep` metres: x, y, z per sample. */

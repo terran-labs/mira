@@ -72,11 +72,15 @@ describe('penguins cross the leads', () => {
     for (const cr of planLeadCrossings(world, leads)) {
       const b = newBody(), p = newPenguinPose()
       for (let m = 0; m < cr.members.length; m++) {
-        let px = NaN, pz = NaN
+        let px = NaN, pz = NaN, pyaw = NaN
         for (let t = 0; t < 2 * cr.half; t += 0.05) {
           crossingPenguinAt(cr, m, world, 1_800_000_000 + t, b, p)
-          if (Number.isFinite(px)) expect(Math.hypot(b.x - px, b.z - pz), `member ${m} at ${t.toFixed(2)} (${b.act})`).toBeLessThan(0.5)
-          px = b.x; pz = b.z
+          if (Number.isFinite(px)) {
+            expect(Math.hypot(b.x - px, b.z - pz), `member ${m} at ${t.toFixed(2)} (${b.act})`).toBeLessThan(0.5)
+            // A penguin turns briskly, but never in one frame: under 4 rad/s.
+            expect(Math.abs(Math.atan2(Math.sin(b.yaw - pyaw), Math.cos(b.yaw - pyaw))), `turn, member ${m} at ${t.toFixed(2)} (${b.act})`).toBeLessThan(0.2)
+          }
+          px = b.x; pz = b.z; pyaw = b.yaw
         }
       }
     }
