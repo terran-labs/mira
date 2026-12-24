@@ -107,6 +107,7 @@ describe('Yeti skin', () => {
       expect(y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3()).distanceTo(free)).toBeLessThan(1e-5)
       const grip = palmPad(y.bones, new THREE.Vector3())
       y.bones.arms[1].foot.localToWorld(grip)
+      expect(grip.y).toBeLessThan(y.bones.gaze.getWorldPosition(new THREE.Vector3()).y)
       const leg = child.y.bones.limbs[0]
       const shin = new THREE.Line3(leg.foot.getWorldPosition(new THREE.Vector3()), leg.cannon.getWorldPosition(new THREE.Vector3()))
       expect(grip.distanceTo(shin.closestPointToPoint(grip, true, new THREE.Vector3()))).toBeLessThan(.19 * child.member.spec.scale)
@@ -148,7 +149,13 @@ describe('Yeti skin', () => {
           const nearest = shin.closestPointToPoint(hand, true, new THREE.Vector3())
           expect(hand.distanceTo(nearest)).toBeLessThan(.19 * small.member.spec.scale)
         }
-        if (down >= .84 && Math.abs(heel.y - ground(heel.x, heel.z)) > .001) throw Error('Released above the snow')
+        if (down >= .7) {
+          // Once the legs hang straight, both soles approach their respective
+          // patches of snow together. Neither should pop up through the slope.
+          const lift = heel.y - ground(heel.x, heel.z)
+          if (lift < -.001) throw Error('Foot through the snow')
+          if (down >= .84 && lift > .001) throw Error('Released above the snow')
+        }
         return [hand, arm.lower.getWorldPosition(new THREE.Vector3())]
       })
     }

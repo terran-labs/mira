@@ -40,9 +40,9 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   const gz = c.z + (c.hz * ahead + c.hx * side) * scale
   standPose(member, { x: gx, z: gz, hx: c.hx, hz: c.hz }, ground, pose)
   settlePose(member, ground, pose)
-  const off = 1 - lower
+  const off = 1 - lower, groundY = pose.y
   placeOf(adult.seat, b.root, seat, carried)
-  hip.set(lerp(seat.x, ahead, forward), lerp(seat.y + .115, (pose.y - c.y) / scale + 1.05 * ratio, lower) + .35 * lift,
+  hip.set(lerp(seat.x, ahead, forward), lerp(seat.y + .065, (groundY - c.y) / scale + 1.05 * ratio, lower) + .35 * lift,
     lerp(seat.z, side, across) + .18 * lift * across)
   pose.x = c.x + (c.hx * hip.x - c.hz * hip.z) * scale
   pose.z = c.z + (c.hz * hip.x + c.hx * hip.z) * scale
@@ -56,16 +56,19 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   child.rig.tread = ground
   applyCreaturePose(child.rig, member, pose)
   child.animate(t + 7.3, look)
-  // While airborne, get the landing slope in the final stance. The feet are
-  // then solved at fixed length in the child's own frame.
-  applyCreatureLegs(child.rig, member, pose)
+  // Take each foot's landing angle and height from the snow below it. Solving
+  // both to a level plane leaves a step at touchdown on a cross slope.
+  if (stand) applyCreatureLegs(child.rig, member, pose)
   if (off) for (const [i, limb] of small.limbs.entries()) {
     const spec = member.spec.species.legs[i], s = Math.sign(spec.hipZ)
-    placeOf(limb.foot, small.root, feet, turn)
-    feet.set(.79, -.945, 1.18 * s).applyQuaternion(carried)
-    feet.y += 1.05
-    feet.lerp(local.set(spec.footX, 0, spec.footZ), stand)
-    turn.slerp(toesDown, 1 - stand)
+    feet.set(.564, -.82, .933 * s).applyQuaternion(carried)
+    feet.y += spec.hipY
+    if (stand) {
+      placeOf(limb.foot, small.root, local, turn)
+      const height = (pose.feet[i].y - groundY) / member.spec.scale
+      feet.lerp(local.set(spec.footX, height, spec.footZ), stand)
+      turn.slerp(toesDown, 1 - stand)
+    } else turn.copy(toesDown)
     pole.set(1, .44 * (1 - stand), s * .64 * (1 - stand))
     solveLimb(limb, small.root, spec, { at: feet, turn, pole })
   }
@@ -98,7 +101,9 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
     const boot = small.limbs[s > 0 ? 0 : 1]
     placeOf(boot.foot, small.root, feet)
     placeOf(boot.cannon, small.root, local)
-    feet.lerp(local, .49)
+    // Cup the low end of the shin. The fingers wrap forward across it,
+    // leaving the child's toes visible and the adult's cheek clear.
+    feet.lerp(local, .16)
     feet.z += s * .17
     feet.y -= 1.05
     goal.copy(feet).multiplyScalar(ratio).add(hip)
@@ -111,10 +116,10 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
       goal.lerp(seat.lerp(ribs, cradle), take)
     }
     const cup = s > 0 ? take : 0
-    fingers.set(lerp(.32, -.64, cup), -.92 + .98 * cradle, s * lerp(.03, .26, cup))
+    fingers.set(lerp(-.86, -.64, cup), lerp(-.32, -.92 + .98 * cradle, cup), s * .26)
     palm.set(lerp(-.21, .39, cup) + .52 * cradle, lerp(.05, .74, cup) - .63 * cradle, -s * lerp(1, .66, cup))
     padTurn(fingers, palm, turn)
-    pole.set(-.27, lerp(-1, -.51, cup), s * lerp(.6, 1.33, cup)).applyQuaternion(carried)
+    pole.set(-.27, lerp(-1, -.51, cup), s * lerp(.27, 1.33, cup)).applyQuaternion(carried)
     if (grasp < 1) {
       placeOf(arm.foot, b.root, rest, away)
       rest.add(palmPad(b, local).applyQuaternion(away))
