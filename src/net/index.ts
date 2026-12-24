@@ -1025,9 +1025,9 @@ export class NetClient implements System {
    * pad when nobody else is here to see the sun move (#1004, sky/arrival.ts). In a room with
    * other people the sun is theirs and stays put. A guest cannot set world settings in any case.
    */
-  private arriveByDaylight(padX: number): void {
+  private arriveByDaylight(padX: number, everyoneArrives = false): void {
     let others = 0
-    for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
+    if (!everyoneArrives) for (const p of this.players.values()) if (p.id !== this.id && !isBotId(p.id)) others++
     if (this.connected && !this.isHost) return
     setArrivalClock(padX, this.ctx.terrain.size, { others, keepsHour: this.ctx.keepsArrivalHour?.() === true })
   }
@@ -2744,7 +2744,13 @@ export class NetClient implements System {
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
     // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
     if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
-    const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
+    // The room moved to a different world in place (its host picked another planet): everyone
+    // arrives at once, at a pad none of them has seen, so the host sets its morning (#1004).
+    // An arrival still waiting for its welcome is placed, and its clock set, after it.
+    if (entered && !this.arrivalSpawnNeeded) {
+      this.arriveByDaylight((this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)).position.x, true)
+    }
+    const h =(x: number, z: number) => this.ctx.terrain.heightAt(x, z)
     for (const r of this.remotes.values()) {
       const preserveNewest = !entered || r.lastPushedAt >= this.welcomedAt
       r.reseat(h, entered, preserveNewest)

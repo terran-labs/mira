@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
+import { emptyInputLike } from '../net/helpers'
 import { type Peer, Room } from '../../server/room'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
@@ -120,8 +121,14 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     const clock = { hour: room.snapshot().params['sun.timeOfDay'], epoch: room.snapshot().params['sun.dayEpoch'] }
     expect(clock).toEqual({ hour: 9.5, epoch: now })
 
-    // Later, a second player whose own page thinks it is the middle of the night, anchored now.
-    now += 400
+    // The first player drives for a minute (a room nobody has played in for five minutes is
+    // vacated, and a vacated room is an empty one: the next arrival brings its world).
+    const driving = () => room.receive(first, encodeState({
+      id: 0, t: now, p: [0, 0, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: emptyInputLike(),
+    }))
+    for (let i = 0; i < 60; i++) { driving(); now += 1 }
+    driving()
+    // Then a second player whose own page thinks it is the middle of the night, anchored now.
     room.connect(second)
     room.receive(second, hello('B', { 'sun.timeOfDay': 1, 'sun.dayEpoch': now }))
     const params2 = room.snapshot().params
