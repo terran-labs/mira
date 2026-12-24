@@ -13,7 +13,8 @@ import { luma, sampleAlbedoGrad, sampleNormRoughGrad, triWeights } from './pbrTe
  *   ground cover   everywhere above the shore (the base)
  *   shore or bed   from the sea bed up to the top of the beach
  *   loose rock     on the slopes under a wall, and cropping out of the shore round the waterline
- *   wall rock      on steep faces, projected from the sides so it never stretches
+ *   wall rock      on steep faces, projected from the sides so it never stretches; the generated
+ *                  beds, ledges and joints stay the cliff, and the photograph is the detail in them
  *
  * A biome can place the first three itself (`zones`); wall rock always follows slope.
  *
@@ -22,7 +23,8 @@ import { luma, sampleAlbedoGrad, sampleNormRoughGrad, triWeights } from './pbrTe
  *
  * A photograph is read as contrast round its own average, so all its grain, chips and stains
  * survive, and the average it is given is ours: `share` of it is the layer's `colour`, the rest
- * the generated ground's own colour with its broad patches, wet shore and height tones. Only the
+ * the generated ground's own colour with its broad patches, wet shore and height tones. `hue` is
+ * how much of the photograph's own change of hue is kept beside its light and dark. Only the
  * average is matched. The pack off, failed or still loading is exactly the generated ground.
  *
  * Every lookup uses the seam-shifted position (#784) and explicit gradients, so the taps are
@@ -76,7 +78,8 @@ export interface LayeredGroundResult {
   weight: GroundNode
 }
 
-type Role = typeof PACK_ROLE_WALL | typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
+type PlanarRole = typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
+type Role = typeof PACK_ROLE_WALL | PlanarRole
 const FACES = ['x', 'y', 'z'] as const
 type Face = typeof FACES[number]
 
@@ -142,7 +145,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
   // The generated colour is a large graph: evaluate it once, however many roles read it.
   const gen = vec3(generated).toVar()
 
-  const scale = (role: Role, which: 0 | 1) => 1 / look.tile[role][which]
+  const scale = (role: PlanarRole, which: 0 | 1) => 1 / look.tile[role][which]
   // The close tap of a planar role is turned 42 degrees so its repeat never lines up with the broad one.
   const turned = (v: GroundNode, s: number) => vec2(v.x.mul(0.74).sub(v.y.mul(0.67)), v.x.mul(0.67).add(v.y.mul(0.74))).mul(s)
   /** A layer's texel as contrast round its own average: 1 where it equals it. */
@@ -161,7 +164,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
    * eased there so the pair is not harsher than either photograph; averaging the two would wash both
    * out. Lean tiers draw one tile, and both only in the band where they change over.
    */
-  const planar = (role: Role) => {
+  const planar = (role: PlanarRole) => {
     const sA = scale(role, 0), sB = scale(role, 1)
     const broad = (shift: GroundNode) => contrast(role, xz.mul(sA).add(warp.mul(0.3)).add(shift), dX.mul(sA), dY.mul(sA))
     const close = () => contrast(role, turned(xz, sB).add(warp.mul(0.12)), turned(dX, sB), turned(dY, sB)).xyz
@@ -177,7 +180,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
   }
 
   /** Tilt (world xyz) and roughness of a flat-lying role, at its close tile where the relief is seen. */
-  const planarRelief = (role: Role) => {
+  const planarRelief = (role: PlanarRole) => {
     const sB = scale(role, 1)
     const nr = reliefAt(role, turned(xz, sB).add(warp.mul(0.12)), turned(dX, sB), turned(dY, sB)).toVar()
     // An image's rows run down its second axis and its green points up, so the tilt along that axis is minus green.
@@ -186,12 +189,16 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     return vec4(vec3(tx.mul(0.74).add(ty.mul(0.67)), 0, ty.mul(0.74).sub(tx.mul(0.67))).mul(look.relief[role]), nr.z)
   }
 
-  // A wall is read from the sides it faces, and a side with almost no weight is not read at all.
-  // Images stand upright on it: their rows run down the wall.
+  // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
+  // narrow, and a side with almost no weight is not read at all. Images stand upright on it: their
+  // rows run down the wall. Each side starts elsewhere in the tile: read from the same place, the
+  // two sides of a face between them are mirror images of each other.
   const facing = (() => {
-    const cut = max(vec3(triWeights(up)).sub(0.05), vec3(0)).toVar()
+    const w = vec3(triWeights(up)), sharp = w.mul(w).toVar()
+    const cut = max(sharp.div(max(sharp.x.add(sharp.y).add(sharp.z), 1e-6)).sub(0.05), vec3(0)).toVar()
     return cut.div(max(cut.x.add(cut.y).add(cut.z), 1e-4)).toVar()
   })()
+  const startOf: Record<Face, GroundNode> = { x: vec2(0.37, 0.61), y: vec2(0.71, 0.13), z: vec2(0, 0) }
   const onFace: Record<Face, (v: GroundNode) => GroundNode> = {
     x: v => vec2(v.z, v.y.negate()), y: v => vec2(v.x, v.z), z: v => vec2(v.x, v.y.negate()),
   }
@@ -200,51 +207,26 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     for (const face of FACES) {
       const w = facing[face]
       If(w.greaterThan(0), () => {
-        out.addAssign(vec4(read(onFace[face](at).mul(s).add(shift), onFace[face](gx).mul(s), onFace[face](gy).mul(s), face)).mul(w))
+        out.addAssign(vec4(read(onFace[face](at).mul(s).add(startOf[face]).add(shift), onFace[face](gx).mul(s), onFace[face](gy).mul(s), face)).mul(w))
       })
     }
     return out
   }
+  // One tile of a few metres: anything broader is the generated cliff's to draw. Far off, the mips
+  // bring it to its average and the generated cliff stands alone.
+  const wallScale = 1 / look.tile[PACK_ROLE_WALL]
   const wallShift = vec2(warp.x, warp.y).mul(0.05)
-  const wallContrast = () => {
-    const sA = scale(PACK_ROLE_WALL, 0), sB = scale(PACK_ROLE_WALL, 1)
-    const read = (uv: GroundNode, dx: GroundNode, dy: GroundNode) => contrast(PACK_ROLE_WALL, uv, dx, dy)
-    const broad = (shift: GroundNode) => onFaces(sA, wallShift.add(shift), read)
-    const close = () => onFaces(sB, vec2(0), read).xyz
-    const near = rich ? detailFade : closeFade
-    const out = vec3(1).toVar()
-    if (rich) {
-      out.assign(varied(broad, brighterFirst).xyz)
-      If(near.greaterThan(0.01), () => { out.assign(together(out, close(), near)) })
-    } else {
-      If(near.lessThan(0.99), () => { out.assign(varied(broad, brighterFirst).xyz) })
-      If(near.greaterThan(0.01), () => { out.assign(mix(out, close(), near)) })
-    }
-    return out
-  }
+  const onWall = (read: (uv: GroundNode, dx: GroundNode, dy: GroundNode, face: Face) => GroundNode) =>
+    (shift: GroundNode) => onFaces(wallScale, wallShift.add(shift), read)
+  const wallContrast = () => varied(onWall((uv, dx, dy) => contrast(PACK_ROLE_WALL, uv, dx, dy)), brighterFirst).xyz
   const wallRelief = () => {
-    const sA = scale(PACK_ROLE_WALL, 0), sB = scale(PACK_ROLE_WALL, 1)
-    const read = (uv: GroundNode, dx: GroundNode, dy: GroundNode, face: Face) => {
+    const out = varied(onWall((uv, dx, dy, face) => {
       const nr = reliefAt(PACK_ROLE_WALL, uv, dx, dy).toVar()
       // Along the image's columns the tilt is red; up the wall it is green.
       const tx = nr.x.mul(2).sub(1), ty = nr.y.mul(2).sub(1)
       const tilt = face === 'x' ? vec3(0, ty, tx) : face === 'z' ? vec3(tx, ty, 0) : vec3(tx, 0, ty.negate())
       return vec4(tilt, nr.z)
-    }
-    const broad = (shift: GroundNode) => onFaces(sA, wallShift.add(shift), read)
-    const close = () => onFaces(sB, vec2(0), read)
-    const near = rich ? detailFade : closeFade
-    const out = vec4(0, 0, 0, 0.9).toVar()
-    if (rich) {
-      out.assign(varied(broad, evenly))
-      If(near.greaterThan(0.01), () => {
-        const c = close().toVar()
-        out.assign(vec4(out.xyz.add(c.xyz.mul(near)), mix(out.w, c.w, near.mul(0.6))))
-      })
-    } else {
-      If(near.lessThan(0.99), () => { out.assign(varied(broad, evenly)) })
-      If(near.greaterThan(0.01), () => { out.assign(mix(out, close(), near)) })
-    }
+    }), evenly)
     return vec4(out.xyz.mul(look.relief[PACK_ROLE_WALL]), out.w)
   }
 
@@ -252,7 +234,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
   const dress = (role: Role, detail: GroundNode) => {
     const [r, g, b] = look.colour[role]
     const own = vec3(r, g, b).mul(float(1).sub(wetK.mul(look.wetDarken)))
-    const seen = vec3(detail).clamp(0, 3.2)
+    const seen = (look.hue[role] < 1 ? mix(vec3(luma(detail)), vec3(detail), look.hue[role]) : vec3(detail)).clamp(0, 3.2)
     return min(mix(gen, own, look.share[role]).mul(clear ? mix(vec3(1), seen, clear) : seen), vec3(0.92))
   }
   /** A layer's edge follows its own surface: bright stones stand clear of the layer below and dark gaps fill first. */

@@ -14,9 +14,10 @@
  *  - beach: on the shore at the waterline, eye 1.6 m up, looking along the wet edge.
  *  - soil: level ground well inland and `--soil-min` metres over the water, eye 1.6 m up, looking
  *    down at the ground 6 m ahead. Lower it for a flat world such as the Mire.
- *  - slope: a broad hillside seen from about 40 m away.
+ *  - slope: a broad hillside seen from about 40 m away, with no tree in the way.
  *  - rock: a broad face steeper than 55 degrees and more than 20 m up, seen from about 12 m.
  *  - wide: 70 m over the pad, facing the highest ground.
+ * Soil, slope and rock stand clear of roads and pads, where the pack is off by design.
  * A pose the world has no place for is reported as missing and skipped, never faked.
  *
  * `--variants` compares tunings in one run: a JSON list of { name, look?, query? }. `look` is laid
@@ -89,6 +90,18 @@ const helpers = soilMin => {
   const grad = (x, z, e = 2) => [(h(x + e, z) - h(x - e, z)) / (2 * e), (h(x, z + e) - h(x, z - e)) / (2 * e)]
   const slopeAt = (x, z, e) => Math.hypot(...grad(x, z, e))
   const near = (x, z) => Math.hypot(x - pad.x, z - pad.z)
+  const roadAt = (x, z) => d.roadDist[Math.round((z + d.size / 2) / d.cell) * d.resolution + Math.round((x + d.size / 2) / d.cell)] ?? 0
+  /** Natural ground: off every road's shoulder and every pad's collar. */
+  const wild = (x, z) => roadAt(x, z) > 22 && d.layout.spawns.every(q => Math.hypot(x - q.x, z - q.z) > 40)
+  /** Whether a tree stands within `gap` metres of the line from one point to another. `d.trees` holds five numbers a tree, x and z first. */
+  const treeBetween = (ax, az, bx, bz, gap) => {
+    const lx = bx - ax, lz = bz - az, ll = lx * lx + lz * lz || 1
+    for (let i = 0; i < d.trees.length; i += 5) {
+      const t = Math.max(0, Math.min(1, ((d.trees[i] - ax) * lx + (d.trees[i + 1] - az) * lz) / ll))
+      if (Math.hypot(ax + lx * t - d.trees[i], az + lz * t - d.trees[i + 1]) < gap) return true
+    }
+    return false
+  }
   let summit = { x: 0, z: 0, y: -1e9 }
   for (let x = -half; x <= half; x += 16) for (let z = -half; z <= half; z += 16) { const y = h(x, z); if (y > summit.y) summit = { x, y, z } }
   /** The best sample on a grid: `score` returns null to skip a point, lower is better. */
@@ -108,7 +121,7 @@ const helpers = soilMin => {
       const ex = at.x - ux * away, ez = at.z - uz * away, ey = Math.max(h(ex, ez), 0) + EYE + 0.6
       let clear = Math.max(h(ex, ez), 0) < at.y
       for (let t = 0.1; t < 0.85 && clear; t += 0.08) clear = h(ex + (at.x - ex) * t, ez + (at.z - ez) * t) < ey + (at.y + 1 - ey) * t
-      if (clear) return new V(ex, ey, ez)
+      if (clear && !treeBetween(ex, ez, at.x, at.z, 7)) return new V(ex, ey, ez)
     }
     return null
   }
@@ -117,7 +130,7 @@ const helpers = soilMin => {
     let best = null
     for (let x = -half; x <= half; x += 6) for (let z = -half; z <= half; z += 6) {
       const y = h(x, z)
-      if (y < minY) continue
+      if (y < minY || !wild(x, z)) continue
       const a = slopeAt(x, z, 2), b = slopeAt(x, z, 8)
       if (a < lo || a > hi || b < lo * 0.75 || b > hi) continue
       const v = near(x, z) * 0.002 + Math.abs(a - b)
@@ -137,7 +150,7 @@ const helpers = soilMin => {
       return { eye: new V(ex, h(ex, ez) + EYE, ez), look: new V(lx, Math.max(h(lx, lz), 0), lz), fov: 62, at }
     },
     soil() {
-      const at = search(4, (x, z, y) => (y < soilMin || slopeAt(x, z) > 0.12 || slopeAt(x, z, 8) > 0.12 || near(x, z) < 60 ? null : near(x, z)))
+      const at = search(4, (x, z, y) => (y < soilMin || !wild(x, z) || slopeAt(x, z) > 0.12 || slopeAt(x, z, 8) > 0.12 || near(x, z) < 60 ? null : near(x, z)))
       if (!at) return null
       const l = Math.hypot(summit.x - at.x, summit.z - at.z) || 1
       const lx = at.x + ((summit.x - at.x) / l) * 6, lz = at.z + ((summit.z - at.z) / l) * 6
