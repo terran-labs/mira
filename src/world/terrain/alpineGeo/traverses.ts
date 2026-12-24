@@ -48,11 +48,19 @@ export const BENCH_TRAVERSES = {
   minRise: 24,
   maxLength: 700,
   /** Where a traverse may start: reachable ground at least this high above the pad. */
-  startRise: 30,
+  startRise: 10,
   /** Starts are sought on this lattice (m) and kept at least this far apart (m). */
   lattice: 16,
   spacing: 140,
-  maxTraverses: 18,
+  maxTraverses: 8,
+  /**
+   * What climbs aim at (#1009, 24 December 2026: "aim climbs at the unreached standable pieces, and that is the
+   * whole job now"): unreached ground a Buggy can stand on, at least targetRise over the pad, in pieces of at
+   * least targetArea (m2). Each piece gets its targetStarts nearest starts; one climb per piece, the biggest first.
+   */
+  targetRise: 40,
+  targetArea: 2000,
+  targetStarts: 16,
   /** Trace step (m) and the sharpest turn per step (cosine). */
   step: 2,
   turnCos: 0.9,
@@ -66,6 +74,8 @@ export const BENCH_TRAVERSES = {
   climb: 0.249,
   /** Rounds of starts: each round starts from ground the rounds before it opened. */
   rounds: 5,
+  /** Ledge landings on a hard bed's top: off, a climb now ends only on a target piece (#1009: one landing on a broad alp is worth ten on ledges). */
+  landings: 0,
   /** Roads this high over the pad (m) may be crossed but not followed, for at most roadCross cells in a row. */
   roadLift: 15,
   roadCross: 7,
@@ -197,14 +207,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
 
   // Starts: reachable ground high enough up, with a face rising behind it.
   type Start = { x: number; z: number; y: number; ux: number; uz: number }
-  const tried = new Uint8Array(n * n)
   let startCount = 0
   const findStarts = (): Start[] => {
   const starts: Start[] = []
   const steps = Math.max(1, Math.round(size / T.lattice))
   for (let b = 0; b < steps; b++) for (let a = 0; a < steps; a++) {
     const x = -half + (a + 0.5) * size / steps, z = -half + (b + 0.5) * size / steps
-    if (!reach[cellOf(x, z)] || tried[cellOf(x, z)]) continue
+    if (!reach[cellOf(x, z)]) continue
     const y = height(x, z)
     if (y < padY + T.startRise || kept(x, z, 20)) continue
     // The face: within 8 to 40 m uphill (the massif's fall over 80 m) the ground must already be steep. A single
@@ -222,6 +231,46 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   starts.sort((p, q) => q.y - p.y)
   startCount += starts.length
   return starts
+  }
+
+  // Targets: unreached ground a Buggy can stand on (the flood's own slope test), in pieces, 8-connected.
+  type Target = { id: number; k: number; area: number; y: number; top: number; xs: number[]; zs: number[] }
+  const piece = new Int32Array(n * n)
+  let goalTop = Infinity
+  const standable = (k: number) => {
+    const i = k % n, j = (k - i) / n
+    if (i === span || j === span || reach[k] || options.water?.[k] || options.protect?.[k]) return false
+    if (heights[k] < padY + T.targetRise) return false
+    const sx = (at(i + 1, j) - at(i - 1, j)) / (2 * cell), sz = (at(i, j + 1) - at(i, j - 1)) / (2 * cell)
+    return sx * sx + sz * sz <= T.climb * T.climb && !kept(i * cell - half, j * cell - half, 0)
+  }
+  const findTargets = (): Target[] => {
+    piece.fill(-1)
+    const out: Target[] = [], cells: number[] = []
+    for (let k0 = 0; k0 < n * n; k0++) {
+      if (piece[k0] !== -1 || !standable(k0)) continue
+      cells.length = 0; piece[k0] = -2; cells.push(k0)
+      for (let a = 0; a < cells.length; a++) {
+        const k = cells[a], i = k % n, j = (k - i) / n
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          const r = wrapI(j + dj) * n + wrapI(i + di)
+          if (piece[r] === -1 && standable(r)) { piece[r] = -2; cells.push(r) }
+        }
+      }
+      if (cells.length * cell * cell < T.targetArea) continue
+      const id = out.length, xs: number[] = [], zs: number[] = []
+      let y = Infinity, top = -Infinity
+      const every = Math.max(1, Math.floor(cells.length / 48))
+      for (let a = 0; a < cells.length; a++) {
+        const k = cells[a]; piece[k] = id
+        y = Math.min(y, heights[k]); top = Math.max(top, heights[k])
+        if (a % every === 0) { xs.push((k % n) * cell - half); zs.push(Math.floor(k / n) * cell - half) }
+      }
+      out.push({ id, k: cells[0], area: cells.length * cell * cell, y, top, xs, zs })
+    }
+    // Biggest first, ground above 85 m over the pad counted double (#1009's measure).
+    const score = (t: Target) => t.area * (t.top > padY + 85 ? 2 : 1)
+    return out.sort((a, b) => score(b) - score(a))
   }
 
   const carvedFloor = new Float32Array(n * n).fill(NaN)
@@ -249,16 +298,31 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const local = new Uint8Array(n * n)
   for (let round = 0; round < T.rounds && traverses.length < T.maxTraverses; round++) {
   const placedBefore = traverses.length
-  for (const s of findStarts()) {
+  // Each target's nearest starts below it, within a traverse's reach; the biggest pieces (and those above 85 m,
+  // the owner's missing ground) first. A climb counts only where it joins a target piece.
+  const starts = findStarts(), plan: { s: Start; goal: Target }[] = []
+  for (const goal of findTargets()) {
+    const near2 = starts.map(s => {
+      let d = Infinity
+      for (let q = 0; q < goal.xs.length; q++) d = Math.min(d, Math.hypot(wrapD(goal.xs[q] - s.x), wrapD(goal.zs[q] - s.z)))
+      return { s, d }
+    }).filter(({ s, d }) => goal.y - s.y >= 6 && goal.y - s.y <= T.maxLength * T.maxGrade && d <= T.maxLength)
+    near2.sort((a, b) => a.d - b.d)
+    for (const { s } of near2.slice(0, T.targetStarts)) plan.push({ s, goal })
+  }
+  const landedOn = new Set<number>()
+  for (const { s, goal } of plan) {
     if (traverses.length >= T.maxTraverses) break
-    tried[cellOf(s.x, s.z)] = 1
+    if (landedOn.has(goal.id) || reach[goal.k]) continue
     if (near(s.x, s.z, T.spacing)) continue
+    goalTop = goal.top
     high = s.y >= padY + 60
     if (high) why['high.tried'] = (why['high.tried'] ?? 0) + 1
     let best: { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null = null
+    // The shorter of the two ways onto the piece: few and good, and a short climb is one a player finds.
     for (const side of [1, -1]) {
       const t = climb(s, side)
-      if (t && (!best || t.pts.length > best.pts.length)) best = t
+      if (t && (!best || t.pts.length < best.pts.length)) best = t
     }
     if (!best) continue
     const kept0 = carve(best.pts, best.shape)
@@ -306,6 +370,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
     traverses.push({ path, x0: s.x, z0: s.z, x: wrapD(cx), z: wrapD(cz), y: best.pts[best.pts.length - 2], end: best.end })
+    landedOn.add(goal.id)
   }
   if (traverses.length === placedBefore) break
   }
@@ -354,7 +419,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       // Joined a tread at our level (gentle ground at the floor, not where we started, not yet reached).
       // (Gentle means under the same slope that otherwise ends a trace as flat: a tread's lip between the two
       // used to end every climb that topped out onto it.)
-      if (along > 24 && gr.s < T.minFace * 0.5 && Math.abs(ground - floor) < 1.5 && floor - y0 >= 3 && !reach[cellOf(x, z)]) {
+      if (along > 24 && gr.s < T.minFace * 0.5 && Math.abs(ground - floor) < 1.5 && floor - y0 >= 3 && !reach[cellOf(x, z)] && piece[cellOf(x, z)] >= 0) {
         const u = shape.length ? [shape[shape.length - 5], shape[shape.length - 4]] : [1, 0]
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
@@ -386,7 +451,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       pts.push(x, z, floor, w / 2)
       shape.push(ux, uz, w / 2 + bite * T.biteShift, Math.max(0.5, w / 2 - bite * (1 - T.biteShift)), cross)
       // A landing on a hard bed's top, once it has climbed enough.
-      if (floor - y0 >= T.minRise && options.bedPhase) {
+      // Past the piece's top: it has missed it.
+      if (floor > goalTop + 6) return fail('over')
+      if (T.landings && floor - y0 >= T.minRise && options.bedPhase) {
         const ph = options.bedPhase(x, z, floor)
         if (ph <= T.landTop && ph >= T.landTop - T.landBand && landingFits(x, z, floor)) {
           pts.push(x + ux * T.landing * 0.5, z + uz * T.landing * 0.5, floor, T.landing)
