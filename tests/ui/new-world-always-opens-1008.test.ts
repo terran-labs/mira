@@ -115,6 +115,8 @@ describe('New World for me opens a world whatever the room service does', () => 
     await open('volcanic', proposal, () => true, enterPublic, alone)
     expect(state.entered).toBe(1)
     expect(state.shared).toEqual([])
+    time.waits.shift() // the grace, which the failed claim beat
+    expect(time.waits.map(w => w.ms)).toEqual([2000])
     await time.pass() // the first quiet retry fails too
     expect(state.shared).toEqual([])
     await time.pass() // the room service is back
@@ -146,6 +148,7 @@ describe('New World for me opens a world whatever the room service does', () => 
     const claim = vi.fn(async (): Promise<ClaimedPublicWorld> => { throw failure('request-failed') })
     const open = createNewWorldForMe({ ...navigation, claim, wait: time.wait })
     await open('volcanic', proposal, () => true, enterPublic, alone)
+    time.waits.shift() // the grace, which the failed claim beat
     state.alone = false
     await time.pass()
     expect(claim).toHaveBeenCalledOnce()

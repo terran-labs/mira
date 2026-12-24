@@ -84,8 +84,12 @@ export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorl
   const claim = { room: world.room, attempt, expiresAt: Date.now() + ttlMs }
   // Blocked storage costs the claim its life across a reload, never the world (#1008): this
   // page's own hello still carries the proof from memory.
-  memoryClaim = claim
-  try { sessionStore()?.setItem(CLAIM_KEY, JSON.stringify(claim)) } catch { /* Memory holds it for this page. */ }
+  memoryClaim = null
+  try {
+    const storage = sessionStore()
+    if (!storage) memoryClaim = claim
+    else storage.setItem(CLAIM_KEY, JSON.stringify(claim))
+  } catch { memoryClaim = claim }
   return { ...world, expiresAt, ttlMs }
 }
 

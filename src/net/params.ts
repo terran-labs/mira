@@ -88,3 +88,12 @@ export function applyRoomWorld(values: Record<string, unknown>): void {
   }
   params.applySnapshot(values, 'remote')
 }
+
+/**
+ * How long New World for me waits on the room service before the player drives the suggested
+ * world alone (#1008). Feel, not a rule: the claim goes on being asked behind the player.
+ */
+export const newWorldGrace = defineParam({
+  id: 'net.newWorldGrace', label: 'New world: wait for room (s)', group: 'Network', scope: 'client',
+  default: 2.5, min: 0, max: 10, step: 0.5,
+})

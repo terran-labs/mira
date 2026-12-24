@@ -1,5 +1,6 @@
 import { worldNameSeed, worldSeed } from '../../../shared/params'
 import type { RecipeId } from '../../../shared/recipes'
+import { newWorldGrace } from '../../net/params'
 import { randomSeed } from '../../world/planets'
 import { generatedWorldName, randomNameSeed, worldName } from '../../world/worldName'
 import { twinWorldCode } from './twinActions'
@@ -40,7 +41,7 @@ interface NewWorldNavigation {
   navigate(url: URL): void
   claim(recipe: RecipeId, proposal: NewWorldProposal, attempt: string): Promise<ClaimedPublicWorld>
   newAttempt?: () => string
-  /** How long the room service may take before the player drives off alone. */
+  /** How long the room service may take before the player drives off alone. Default: net.newWorldGrace. */
   graceMs?: number
   /** The first and the longest pause between quiet retries of the claim. */
   retryMs?: readonly [first: number, longest: number]
@@ -65,7 +66,6 @@ export function suggestionTaken(error: unknown): boolean {
   return code === 'proposal-conflict' || code === 'attempt-mismatch'
 }
 
-export const NEW_WORLD_GRACE_MS = 2500
 const RETRY_MS = [2000, 30_000] as const
 
 /**
@@ -78,7 +78,7 @@ const RETRY_MS = [2000, 30_000] as const
  */
 export function createNewWorldForMe({
   roomURL, navigate, claim, newAttempt = () => crypto.randomUUID(),
-  graceMs = NEW_WORLD_GRACE_MS, retryMs = RETRY_MS,
+  graceMs, retryMs = RETRY_MS,
   wait = ms => new Promise<void>(resolve => setTimeout(resolve, ms)),
 }: NewWorldNavigation) {
   const attempts = new WeakMap<NewWorldProposal, string>()
@@ -91,8 +91,14 @@ export function createNewWorldForMe({
   ): Promise<void> => {
     let pause = retryMs[0]
     for (;;) {
+      if (!inFlight) {
+        await wait(pause)
+        pause = Math.min(retryMs[1], pause * 2)
+        if (!alone.wanted()) return
+        inFlight = claim(recipe, proposal, attempt)
+      }
       try {
-        const world = await (inFlight ?? claim(recipe, proposal, attempt))
+        const world = await inFlight
         if (alone.wanted()) alone.share(world)
         return
       } catch (error) {
@@ -100,9 +106,6 @@ export function createNewWorldForMe({
         if (suggestionTaken(error)) return
       }
       inFlight = null
-      await wait(pause)
-      pause = Math.min(retryMs[1], pause * 2)
-      if (!alone.wanted()) return
     }
   }
 
@@ -125,7 +128,7 @@ export function createNewWorldForMe({
         type Outcome = { world: ClaimedPublicWorld } | { error: unknown } | null
         const outcome = await Promise.race<Outcome>([
           claiming.then(claimed => ({ world: claimed }), error => ({ error })),
-          wait(graceMs).then(() => null),
+          wait(graceMs ?? newWorldGrace.value * 1000).then(() => null),
         ])
         if (!stillSelected()) { claiming.catch(() => {}); return false }
         if (!outcome || 'error' in outcome) {
