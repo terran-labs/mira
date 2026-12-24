@@ -6,12 +6,15 @@
  * here, never a branch there. Worlds whose card promises nothing that falls have no row: Desert and Moon
  * are dry, and the dust and spores of Badlands, Mars and the Mire hang in the air.
  *
+ * Rain and snow fall only from cloud the sky draws; diamond dust and ash have their own sources.
+ *
  * It is a look and a sound. Nothing here reaches physics.
  */
 import type { RecipeId } from '../../../../shared/recipes'
 
 /**
- * What makes it fall. 'cloud': the weather's rain at that place, and only under the cloud's base.
+ * What makes it fall. 'cloud': the weather's rain at that place, from the cloud's top down: a summit that stands
+ * in its cap has snow coming down through the cloud, and one that stands out of it has none.
  * 'clear': ice crystals that form in clear air, so it thins as cloud comes over. 'vents': ash, thick round
  * whatever throws it and down the wind from there (ashFall.ts), whatever the cloud does.
  */
@@ -107,8 +110,8 @@ export const fallLookFor = (recipe: RecipeId | null | undefined): FallLook | nul
 const unit = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0)
 const smooth = (lo: number, hi: number, v: number) => { const t = unit((v - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
-/** Metres below the base over which the fall begins. */
-export const BASE_FADE = 40
+/** Metres below the top over which the fall begins. */
+export const TOP_FADE = 40
 /** Metres to each side of the snow line over which a fall that is heavier up high grows to all of itself. */
 export const LINE_FADE = 60
 /** Cover at which diamond dust begins to thin, and at which there is none. */
@@ -118,8 +121,8 @@ export const CLEAR_COVER = [0.25, 0.6] as const
 export interface FallPlace {
   /** The weather there: weatherState.ts `at`. */
   rain: number; cover: number
-  /** Height it falls from: the cloud's base, or the top of the ash plume. */
-  base: number
+  /** Height it falls from: the top of the cloud, or of the ash plume. */
+  top: number
   /** Share of the ash that lands here (ashFall.ts ashShare). */
   ash: number
   /** World height, and the height of the snow line. */
@@ -137,8 +140,8 @@ export function fallAmount(look: FallLook | null, p: FallPlace, hold = -1): numb
     : look.source === 'vents' ? p.ash
       : look.source === 'clear' ? 1 - smooth(CLEAR_COVER[0], CLEAR_COVER[1], p.cover)
         : p.cover > 0 ? p.rain : 0
-  // It begins under the base. Held for a film it keeps to that too: no snow above the clouds.
-  const under = look.source !== 'clear' && Number.isFinite(p.base) ? 1 - smooth(p.base - BASE_FADE, p.base, p.y) : 1
+  // It begins at the top. Held for a film it keeps to that too: no snow above the clouds.
+  const under = look.source !== 'clear' && Number.isFinite(p.top) ? 1 - smooth(p.top - TOP_FADE, p.top, p.y) : 1
   const high = look.low < 1 && Number.isFinite(p.snowLine) ? smooth(p.snowLine - LINE_FADE, p.snowLine + LINE_FADE, p.y) : 1
   const amount = unit(fromSky) * under * (look.low + (1 - look.low) * high) * (1 - unit(p.enclosure))
   return Number.isFinite(amount) ? amount : 0

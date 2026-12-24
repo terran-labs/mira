@@ -22,7 +22,7 @@ import { type WeatherAt, type WeatherState, emptyWeather } from '../../src/world
 import { validateShaderMesh } from '../lib/shaderScope'
 
 const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
-const open: FallPlace = { rain: 1, cover: 0.9, base: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
+const open: FallPlace = { rain: 1, cover: 0.9, top: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
 
 const made: FallingWeather[] = []
 function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown; backend?: 'webgpu' | 'webgl'; weather?: Partial<WeatherAt> | null } = {}) {
@@ -33,7 +33,7 @@ function world(options: { prepare?: (label: string, apply: () => void) => void; 
     horizonColor: new THREE.Color(0.4, 0.5, 0.6), sunColor: new THREE.Color(3, 3, 3), lightDirection: new THREE.Vector3(0, 1, 0),
   } as unknown as FallSky
   const game = { scene, camera, backend: options.backend ?? 'webgpu', ...options.prepare ? { quality: { preparePostChange: options.prepare } } : {} }
-  const said: WeatherAt = { ...emptyWeather(), rain: 1, cover: 0.7, base: 300, windX: 3, windZ: 1, ...options.weather }
+  const said: WeatherAt = { ...emptyWeather(), rain: 1, cover: 0.7, base: 300, top: 500, windX: 3, windZ: 1, ...options.weather }
   const state = { at: (_x: number, _z: number, _t?: number, out = emptyWeather()) => Object.assign(out, said) } as Pick<WeatherState, 'at'>
   const fall = new FallingWeather(game as never, terrain, sky, () => (options.vehicle ?? null) as never, () => options.weather === null ? null : state)
   made.push(fall)
@@ -212,18 +212,21 @@ describe('falling weather', () => {
     expect(fallNow.amount).toBe(0)
   })
 
-  it('stops at the cloud everyone shares, whatever this player has done to the picture of it', () => {
-    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 1)
-    const slider = params.get('post.cloudBase')!
-    params.set('post.cloudBase', slider.def.max!)
+  it('falls through the cloud from its top and never over it, whatever this player has done to the picture of it', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 2)
+    const sliders = ['post.cloudBase', 'post.cloudDepth'].map(id => params.get(id)!)
+    for (const slider of sliders) params.set(slider.def.id, slider.def.max!)
     try {
-      // The camera is at 40 m.
-      for (const [base, falls] of [[30, false], [300, true]] as const) {
-        const { fall } = world({ weather: { base } })
+      // The camera is at 40 m: under the cloud, on a summit inside it, and on one that stands out of it.
+      for (const [base, top, falls] of [[300, 500, true], [10, 300, true], [10, 30, false]] as const) {
+        const { fall } = world({ weather: { base, top } })
         fall.update(1 / 60)
-        expect(fall.meshes[0].visible, `base ${base}`).toBe(falls)
+        expect(fall.meshes.map(m => m.visible), `cloud from ${base} to ${top}`).toEqual([falls, falls])
+        expect(fallNow.amount > 0).toBe(falls)
+        // What is drawn ends where what is heard does: a cut at the base would leave a summit the sound of snow and none to see.
+        if (falls) expect((fall as unknown as { u: { between: { value: THREE.Vector2 } } }).u.between.value.y).toBe(top)
       }
-    } finally { params.set('post.cloudBase', slider.def.default) }
+    } finally { for (const slider of sliders) params.set(slider.def.id, slider.def.default) }
     // No world, as in the lobby: no weather to fall.
     const { fall } = world({ weather: null })
     fall.update(1 / 60)
@@ -269,7 +272,7 @@ describe('what falls where', () => {
       expect(fallAmount(look, { ...open, submerged: true }, 1), id).toBe(0)
       if (look.source !== 'cloud') continue
       expect(fallAmount(look, open), id).toBeGreaterThan(0)
-      expect(fallAmount(look, { ...open, y: open.base + 1 }), id).toBe(0)
+      expect(fallAmount(look, { ...open, y: open.top + 1 }), id).toBe(0)
       expect(fallAmount(look, { ...open, cover: 0 }), id).toBe(0)
     }
     // Ice crystals are the other way about: they need the clear sky.

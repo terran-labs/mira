@@ -81,7 +81,7 @@ const WATER_SOFT = 0.06, NO_WATER = -1e4
 const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
 /** A camera that moves faster than this was carried or cut, metres a second. */
 const CAMERA_MOST = 400
-/** Metres in front of a surface over which a curtain fades out, and over the sea and under the cloud's base. */
+/** Metres in front of a surface over which a curtain fades out, and over the sea and under the cloud's top. */
 const CURTAIN_SOFT = 14, CURTAIN_FOOT = 10, CURTAIN_HEAD = 30
 /** After the water and before the see-through parts of vehicles (-1 and up), so glass tints what falls behind it. */
 export const FLAKE_ORDER = -1.4, VEIL_ORDER = -1.5
@@ -129,7 +129,7 @@ export class FallingWeather implements System {
   private readonly last = { x: 0, y: 0, z: 0 }
   private readonly carried = { x: 0, y: 0, z: 0 }
   private readonly here = emptyWeather()
-  private readonly place: FallPlace = { rain: 0, cover: 0, base: 0, ash: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
+  private readonly place: FallPlace = { rain: 0, cover: 0, top: 0, ash: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
   /** Where the ash comes from, and the vents it was worked out from: a terrain built again has new ones. */
   private ash: AshField | null = null
   private ashVents: unknown = null
@@ -159,7 +159,7 @@ export class FallingWeather implements System {
     sky: uniform(new THREE.Vector3()),
     sun: uniform(new THREE.Vector3()),
     toLight: uniform(new THREE.Vector3(0, 1, 0)),
-    /** The liquid's height at the camera or the sea's, the higher (x), for `waterUnder`, and the cloud's base, over which nothing falls (y). */
+    /** The liquid's height at the camera or the sea's, the higher (x), for `waterUnder`, and the top of the cloud or the ash, over which nothing falls (y). */
     between: uniform(new THREE.Vector2(-1e9, 1e9)),
     waves: uniform(new THREE.Vector4()),
     /** Phases of the two waves, and how far it clears between them. */
@@ -434,7 +434,7 @@ export class FallingWeather implements System {
     const water = this.waterUnder(at.xz, u.between.x).toVar()
     const show = Fn(() => {
       const ring = smoothstep(20, 34, flat).mul(float(1).sub(smoothstep(54, 72, flat))).mul(float(1).sub(smoothstep(10, 24, abs(local.y))))
-      // One wholly over the base or under the sea draws nothing; its fragments fade the rest, below.
+      // One wholly over the top or under the sea draws nothing; its fragments fade the rest, below.
       const some = step01(at.y, u.between.y.add(26 + CURTAIN_HEAD / 3)).mul(step01(water, at.y.add(26)))
       return ring.mul(this.amountAt(at, step)).mul(u.fall.w).mul(some)
     })().toVar()
@@ -448,7 +448,7 @@ export class FallingWeather implements System {
       .add(side.mul(corner.x.mul(kind.w.mul(28).add(56))).mul(drawn))
       .sub(upright.mul(drawn))
     const colour = vec4(u.colour.mul(this.lit(toLens.negate())), show).toVarying('vCurtain') as N
-    // Two numbers of its own, then how far this part of it is over the sea and under the base.
+    // Two numbers of its own, then how far this part of it is over the sea and under the top.
     const height = at.y.sub(upright.y)
     const own = vec4(kind.w, seat.w, height.sub(water), u.between.y.sub(height)).toVarying('vCurtainOwn') as N
     const depth = createSoftDepthTexture()
@@ -523,11 +523,11 @@ export class FallingWeather implements System {
 
     const surface = this.terrain.liquidHeightAt?.(cam.x, cam.z) ?? -Infinity
     const p = this.place, land = this.terrain as AudioTerrain, ground = land.data
-    p.rain = w.rain; p.cover = w.cover; p.base = w.base; p.y = cam.y
+    p.rain = w.rain; p.cover = w.cover; p.top = w.top; p.y = cam.y
     if (look.source === 'vents') {
       const ash = this.ashHere()
       p.ash = ashShare(ash, cam.x, cam.z, prevailingWindHeading(), prevailingWindStrength(), wrap)
-      p.base = ash.top
+      p.top = ash.top
     }
     const line = ground?.settings && ground.layout ? terrainSnowHeight(ground as Pick<TerrainData, 'settings' | 'layout'>) : Infinity
     // A world with no snow line gives a height nothing reaches: there it falls the same everywhere.
@@ -547,7 +547,7 @@ export class FallingWeather implements System {
       this.u.phases.value.set(s.phaseA, s.phaseB, fallSquall.value)
       here *= squallShare(s, cam.x, cam.z, fallSquall.value)
     }
-    this.write(look, box, Math.max(surface, seaLevel()), p.base)
+    this.write(look, box, Math.max(surface, seaLevel()), p.top)
     this.flakes.geometry.instanceCount = count
     this.flakes.visible = true
     if (this.veils) {
@@ -566,7 +566,7 @@ export class FallingWeather implements System {
     return this.ash
   }
 
-  private write(look: FallLook, box: number, floor: number, base: number): void {
+  private write(look: FallLook, box: number, floor: number, top: number): void {
     const u = this.u, sky = this.sky.horizonColor, sun = this.sky.sunColor, light = this.sky.lightDirection
     u.fall.value.set(this.amount, box, look.opacity * fallOpacity.value, look.veil * fallVeilOpacity.value)
     this.game.camera.getWorldDirection(u.ahead.value).multiplyScalar(AHEAD)
@@ -578,7 +578,7 @@ export class FallingWeather implements System {
     if (Number.isFinite(sky.r + sky.g + sky.b)) u.sky.value.set(sky.r, sky.g, sky.b).multiplyScalar(look.sky)
     if (Number.isFinite(sun.r + sun.g + sun.b)) u.sun.value.set(sun.r, sun.g, sun.b).multiplyScalar(look.sun)
     if (Number.isFinite(light.x + light.y + light.z) && light.lengthSq() > 0) u.toLight.value.copy(light).normalize()
-    u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source !== 'clear' && Number.isFinite(base) ? base : 1e9)
+    u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source !== 'clear' && Number.isFinite(top) ? top : 1e9)
     u.lean.value.set(this.here.windX * look.drift, -Math.max(0.5, look.speed * fallSpeed.value) * 2, this.here.windZ * look.drift).normalize()
   }
 
