@@ -3,7 +3,7 @@ import { If, abs, float, inverseSqrt, max, mix, smoothstep, time, vec3 } from 't
 
 type Scalar = Node<'float'>
 
-/** Foam, coverage and lateral support (1 inside the ribbon's skirt) from the two existing noise
+/** Foam, coverage and the sheet itself (1 up to the ribbon's buried skirt) from the two existing noise
  * octaves. Both renderers use the same shoreline. Only the refraction path fills a settled mouth. */
 export function riverFlow(
   noise: (v: Node<'vec3'>) => Scalar, uv: Node<'vec2'>,
@@ -45,7 +45,8 @@ export function riverFlow(
   If(churn.lessThan(-0.5), () => {
     cover.assign(smoothstep(0, 1.4, edge).mul(smoothstep(0, 0.46, depth)))
   })
-  return vec3(foam, cover, margin)
+  // `edge` is 1.25 where the channel's own water ends and its skirt starts down into the bank.
+  return vec3(foam, cover, smoothstep(0.85, 1.25, edge))
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

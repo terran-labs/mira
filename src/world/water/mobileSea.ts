@@ -576,7 +576,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
       })
       riverRipple.assign(rxR)
-      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
+      const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).mul(riverChop.mul(0.65).add(0.35)).toConst()
       const wKeep = resolved(1).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
@@ -701,7 +701,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
-        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
+        // Haze takes a far hill toward the sky behind it and never past it: on a stream's facets that
+        // excess showed as white bars.
+        const hill = land.rgb.mul(envIntensityU).toConst()
+        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(mix(hill, hill.min(envSpec), waterModeU.y)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()

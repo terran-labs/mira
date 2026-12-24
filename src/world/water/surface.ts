@@ -2050,7 +2050,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
       })
       // The middle of the channel cools a little with depth, as river water does.
-      receiver.mulAssign(mix(vec3(1), vec3(0.62, 0.8, 0.82), smoothstep(0.05, 1.3, submerged).mul(stream)))
+      receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
       const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
       return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
         ripple, gain, stream, mix(float(1), streamFrequency, stream))

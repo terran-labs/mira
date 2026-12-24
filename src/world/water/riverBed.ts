@@ -191,7 +191,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
       const soft = view.pixel.mul(1.5).max(0.05).toVar()
       const weight = smoothstep(soft.negate(), soft, bed.x.add(ragged).add(0.5))
-        .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.2)))
+        .mul(smoothstep(soft.mul(-0.4), soft.mul(0.4), depth.add(ragged.mul(0.24)).add(0.17)))
         .mul(smoothstep(0.5, 0.78, view.normal.y)).mul(float(1).sub(smoothstep(reach * 0.72, reach, view.distance))).toVar()
       If(weight.greaterThan(0.001), () => {
         // Finer sediment settles where the water slows and thins.
@@ -232,7 +232,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         const dry = smoothstep(0.045, 0.1, depth.negate().add(ragged.mul(0.07)))
         const film = smoothstep(0.08, 0.7, depth).mul(drift.mul(0.4).add(0.6))
         const grey = vec3(colour.dot(vec3(0.2126, 0.7152, 0.0722))).toVar()
-        colour.assign(mix(mix(grey, colour, 1.2).mul(0.68), mix(grey, colour, 0.62).mul(1.4), dry))
+        colour.assign(mix(colour.mul(0.7), mix(grey, colour, 0.6).mul(1.15), dry))
         colour.mulAssign(mix(vec3(1), vec3(0.93, 0.86, 0.68), film))
         colour.mulAssign(rockTint)
         // Water that draws no refracted bed cannot light it (surface.ts bedLight): every phone, and
