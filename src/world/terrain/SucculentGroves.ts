@@ -30,7 +30,7 @@ import { LodSlots, lodWholeShape } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
-import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
+import { addPartingPlants, landPartingPosition, partInMeshes, refreshPartingKeys, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
 import { GROTTO_HEIGHT } from './grottoShapes'
@@ -621,7 +621,7 @@ interface GroveRenderGroup {
   kinds: { plants: readonly SucculentInstance[]; slots: LodSlots; first: number }[]
 }
 
-/** Where one succulent is drawn: its slot in its grove's two level-of-detail meshes. */
+/** Which succulent it is in its grove's two level-of-detail meshes. */
 interface SucculentSlot {
   slots: LodSlots
   index: number
@@ -828,12 +828,11 @@ export class SucculentGroves implements System {
       root.updateMatrix()
 
       const kinds: GroveRenderGroup['kinds'] = []
-      const add = (plants: SucculentInstance[], meshes: THREE.InstancedMesh[]): void => {
-        const levels = new LodSlots(meshes, this.field, first)
+      const add = (plants: SucculentInstance[], meshes: THREE.InstancedMesh[], parting?: PartingPlant[]): void => {
+        const levels = new LodSlots(meshes, this.field, first, parting && partInMeshes(meshes, parting))
         plants.forEach((p, index) => slots.set(p, { slots: levels, index, gx: center.x, gz: center.z }))
         kinds.push({ plants, slots: levels, first })
         first += plants.length
-        meshes[1].visible = false
         root.add(...meshes)
       }
       if (bucket.paddles.length) {
@@ -844,12 +843,9 @@ export class SucculentGroves implements System {
       if (bucket.rosettes.length) {
         const m0 = buildInstanced(this.rosetteGeos.lod0, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 0)
         const m1 = buildInstanced(this.rosetteGeos.lod1, bucket.rosettes, center.x, center.z, 'mire-succulent-rosettes', 1)
-        for (const mesh of [m0, m1]) {
-          const patch = landPartPatch()
-          mesh.userData.partPatch = patch
-          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
-        }
-        add(bucket.rosettes, [m0, m1])
+        const parting = bucket.rosettes.map((r): PartingPlant => ({ x: r.x, y: r.y, z: r.z, reach: r.canopyRadius, keys: [] }))
+        this.partList.push(...parting)
+        add(bucket.rosettes, [m0, m1], parting)
       }
       root.updateMatrixWorld(true)
       this.group.add(root)
@@ -1086,6 +1082,7 @@ export class SucculentGroves implements System {
       }
     }
     this.elapsed = 0
+    refreshPartingKeys()
   }
 
   private clear(): void {

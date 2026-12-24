@@ -27,7 +27,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { SpringFlora } from './springFlora'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { stationaryHistory } from './chainSlots'
-import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
+import { addPartingPlants, landPartingPosition, partInMeshes, refreshPartingKeys, type PartingPlant } from './landParting'
 
 export { buildFernGeometry }
 
@@ -127,7 +127,7 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
   }).filter(sites => sites.length > 0)
 }
 
-/** `first`: the place of its first fern in the field. Each fern keeps its slot, which its parting key is made of. */
+/** `first`: the place of its first fern in the field. */
 interface Stand { x: number; z: number; first: number; sites: readonly FernSite[]; slots: LodSlots; meshes: THREE.InstancedMesh[] }
 
 /**
@@ -255,9 +255,9 @@ export class ArchipelagoFerns implements System {
     for (const sites of groups) {
       const { x, z } = sites[0]
       const meshes = geometry.map(level => new THREE.InstancedMesh(shape(level, sites.length), this.material!, sites.length))
-      const patches = meshes.map(mesh => { const patch = landPartPatch(); mesh.userData.partPatch = patch; return patch })
+      const parting = sites.map((p): PartingPlant => ({ x: p.x, y: p.y - 0.08, z: p.z, reach: reach * p.scale, keys: [] }))
+      this.partList.push(...parting)
       for (const [i, p] of sites.entries()) {
-        for (const patch of patches) this.partList.push({ x: p.x, y: p.y - 0.08, z: p.z, key: landPartKey(patch, i), reach: reach * p.scale })
         if (this.springs && this.chain) {
           const chain = plantChain(this.chain, p.scale, p.height, p.yaw)
           this.springs.register({ x: p.x, y: p.y - 0.08, z: p.z, yaw: p.yaw, radius: reach * p.scale, chain, wake: reach * p.scale + 16,
@@ -275,7 +275,7 @@ export class ArchipelagoFerns implements System {
         mesh.computeBoundingSphere()
         this.group.add(mesh)
       }
-      this.stands.push({ x, z, first, sites, slots: new LodSlots(meshes, this.field, first), meshes })
+      this.stands.push({ x, z, first, sites, slots: new LodSlots(meshes, this.field, first, partInMeshes(meshes, parting)), meshes })
       first += sites.length
     }
     this.shadows.ready(this.ground.data.size)
@@ -307,6 +307,7 @@ export class ArchipelagoFerns implements System {
         mesh.matrixWorld.copy(mesh.matrix)
       }
     }
+    refreshPartingKeys()
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
