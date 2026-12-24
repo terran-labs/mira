@@ -659,7 +659,9 @@ Enforced today, so a change need not re-prove it:
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.
 - `tools/build-size-check.mjs`, in `tools/release.sh` and `npm run test:tools` (settled owner
   rule, 8 December 2026, `#476`): enforces zero video/gif binaries in deployed `dist/`, total
-  deployed `dist/` (excluding `.map` and `v/`) `<= 21.0 MiB` raw and `<= 8.2 MiB` gzip,
+  deployed `dist/` (excluding `.map` and `v/`) `<= 23.5 MiB` raw and `<= 10.5 MiB` gzip
+  (raised from 21.0 and 8.2 on 20 December 2026 for the terrain texture packs and their
+  decoder, `f05390542`, #762),
   zero GLBs in the game and laboratory (#622), `<= 320 KiB` for the generated share card, and `<= 250 KiB` for any
   other deployed image. Welcome/About stills stay lightweight WebP files loaded only after
   deliberate entry, and external reference meshes stay outside git in `/tmp/`.
