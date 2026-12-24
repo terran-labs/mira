@@ -39,6 +39,10 @@ import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
 import { setSculptSource } from './world/terrain/sculpt'
+import { scatterKindsFor, setScatterSource } from './world/terrain/scatter'
+import { hasGroundFlora } from './world/terrain/flora'
+import { currentTerrainSettings } from './world/terrain/settings'
+import { scatterInPlay } from './build/scatterStore'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -333,6 +337,7 @@ async function main(): Promise<void> {
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
     setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
+    setScatterSource(() => scatterInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -1144,6 +1149,7 @@ async function main(): Promise<void> {
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
+    scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value

@@ -23,6 +23,7 @@
  * the determinism rules this file must follow.
  */
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
+import { scatterPass, type ScatterStamp } from './scatter'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -337,6 +338,8 @@ export interface TerrainData {
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
+  scatter?: readonly ScatterStamp[]
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
   /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
@@ -380,6 +383,8 @@ export interface GenerateOptions {
   passes?: TerrainPass[]
   /** Ground the player shaped by hand, applied straight after the planet's own shape (sculpt.ts). */
   sculpt?: readonly SculptStamp[]
+  /** Plants the player painted by hand, applied straight after the forest (scatter.ts). */
+  scatter?: readonly ScatterStamp[]
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1584,6 +1589,12 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       const pour = after >= 0 ? after + 1 : forest >= 0 ? forest : passes.length
       passes = [...passes.slice(0, pour), pondPass(options.sculpt), ...passes.slice(pour)]
     }
+  }
+  if (options.scatter?.length && !options.passes) {
+    // After the forest, once every generated plant stands; else last.
+    const forest = passes.indexOf(forestPass)
+    const at = forest >= 0 ? forest + 1 : passes.length
+    passes = [...passes.slice(0, at), scatterPass(options.scatter), ...passes.slice(at)]
   }
   for (const pass of passes) {
     t = now()

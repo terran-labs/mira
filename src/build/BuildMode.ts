@@ -26,6 +26,9 @@ import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { scatterFor, saveScatter } from './scatterStore'
+import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
+import { MAX_SCATTER, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -57,6 +60,8 @@ export interface BuildHost {
   solo(): boolean
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
+  scatterKinds?(): readonly ScatterKind[]
 }
 
 const STORE = 'mira.build.v1:'
@@ -79,7 +84,7 @@ const BRUSHES: readonly Brush[] = [
 const LAND = 'Land'
 type DockGroup = PieceGroup | typeof LAND
 
-interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[] }
+interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly scatter?: readonly ScatterStamp[] }
 
 interface Hit {
   x: number; y: number; z: number
@@ -104,7 +109,10 @@ export class BuildMode {
   private land: readonly SculptStamp[] = []
   private undone: State[] = []
   private history: State[] = []
-  private brush: Brush = BRUSHES[0]
+  private brush: Brush | ScatterBrush = BRUSHES[0]
+  /** Plants painted by hand in this world (#542, scatter.ts). */
+  private scatter: readonly ScatterStamp[] = []
+  private scatterSeed = 0
   private brushRadius = 30
   private brushStrength = 4
   private stroke: { x: number; z: number; level: number } | null = null
@@ -197,6 +205,7 @@ export class BuildMode {
       try { raw = JSON.parse(localStorage.getItem(STORE + key) ?? 'null') } catch { raw = null }
       this.save = parseSave(raw)
       this.land = landFor(key)
+      this.scatter = scatterFor(key)
     }
     this.apply(false)
   }
@@ -219,7 +228,7 @@ export class BuildMode {
   }
 
   private remember(): void {
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, scatter: this.scatter })
     if (this.history.length > HISTORY) this.history.shift()
     this.undone = []
   }
@@ -227,20 +236,21 @@ export class BuildMode {
   private restore(state: State): void {
     this.save = state.save
     if (state.land !== this.land) this.setLand(state.land, 0)
+    if (state.scatter && state.scatter !== this.scatter) this.setScatter(state.scatter, 0)
     this.apply()
   }
 
   undo(): void {
     const previous = this.history.pop()
     if (!previous) return
-    this.undone.push({ save: this.save, land: this.land })
+    this.undone.push({ save: this.save, land: this.land, scatter: this.scatter })
     this.restore(previous)
   }
 
   redo(): void {
     const next = this.undone.pop()
     if (!next) return
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, scatter: this.scatter })
     this.restore(next)
   }
 
@@ -252,11 +262,20 @@ export class BuildMode {
     this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
   }
 
+  /** Keep the painted plants and regenerate the world to them, as setLand does for the ground. */
+  private setScatter(stamps: readonly ScatterStamp[], delay = 350): void {
+    this.scatter = stamps
+    saveScatter(this.key, stamps)
+    clearTimeout(this.reshapeTimer)
+    this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
+  }
+
   clearAll(): void {
-    if (!this.save.pieces.length && !this.land.length) return
+    if (!this.save.pieces.length && !this.land.length && !this.scatter.length) return
     this.remember()
     this.save = { v: 1, n: this.save.n, pieces: [] }
     if (this.land.length) this.setLand([], 0)
+    if (this.scatter.length) this.setScatter([], 0)
     this.apply()
   }
 
@@ -556,17 +575,27 @@ export class BuildMode {
   private beginStroke(hit: Hit): void {
     this.remember()
     this.stroke = { x: Infinity, z: Infinity, level: this.host.heightAt(hit.x, hit.z) }
+    this.scatterSeed = strokeSeed()
     this.paint(hit)
   }
 
   /** Lay a stamp where the brush is, once it has moved far enough from the last one. */
   private paint(hit: Hit): void {
     const stroke = this.stroke
-    if (!stroke || this.land.length >= MAX_STAMPS) return
+    if (!stroke) return
     if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushRadius * 0.45) return
+    const brush = this.brush
+    if ('scatter' in brush) {
+      if (this.scatter.length >= MAX_SCATTER) return
+      stroke.x = hit.x; stroke.z = hit.z
+      this.setScatter([...this.scatter, scatterStamp(brush.scatter, hit.x, hit.z, this.brushRadius, this.scatterSeed)])
+      this.renderState()
+      return
+    }
+    if (this.land.length >= MAX_STAMPS) return
     stroke.x = hit.x
     stroke.z = hit.z
-    const t = this.brush.kind
+    const t = brush.kind
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
     this.setLand([...this.land, { t, x: hit.x, z: hit.z, r: this.brushRadius, a }])
     // A pond is poured once per press, not smeared along a drag.
@@ -574,7 +603,10 @@ export class BuildMode {
     this.renderState()
   }
 
-  private chooseBrush(brush: Brush): void {
+  /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
+  private get sculptKind(): SculptKind | -1 { return 'kind' in this.brush ? this.brush.kind : -1 }
+
+  private chooseBrush(brush: Brush | ScatterBrush): void {
     this.brush = brush
     this.tool = 'land'
     this.spanStart = null
@@ -772,7 +804,7 @@ export class BuildMode {
   private renderShelf(): void {
     for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
     if (this.group === LAND) {
-      this.shelf.replaceChildren(...BRUSHES.map(brush => {
+      this.shelf.replaceChildren(...[...BRUSHES, ...scatterBrushesFor(this.host.scatterKinds?.())].map(brush => {
         const card = el('button', 'mb-card')
         card.type = 'button'
         card.classList.toggle('is-on', brush === this.brush && this.tool === 'land')
@@ -800,7 +832,7 @@ export class BuildMode {
     const placing = this.tool === 'place'
     const shaping = this.tool === 'land'
     const sized = shaping || (placing && !this.kind.fixedSize && !this.kind.form)
-    const lifted = shaping ? this.brush.kind === SCULPT.raise || this.brush.kind === SCULPT.carve : placing && this.kind.form !== 'span'
+    const lifted = shaping ? this.sculptKind === SCULPT.raise || this.sculptKind === SCULPT.carve : placing && this.kind.form !== 'span'
     t.erase.classList.toggle('is-on', this.tool === 'erase')
     t.grid.classList.toggle('is-on', this.grid)
     t.size.textContent = shaping ? `${this.brushRadius} m` : `${Math.round(this.scale * 100)}%`
@@ -835,7 +867,7 @@ export class BuildMode {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
-        : this.brush.kind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'
