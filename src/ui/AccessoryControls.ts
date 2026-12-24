@@ -77,7 +77,7 @@ export class AccessoryControls {
       const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, level: -2, ariaLabel: '', visible: true }
       button.addEventListener('click', () => {
         this.wake()
-        if (!row.unavailable) { accessory.toggle(this.input); this.onToggle?.() }
+        if (!row.unavailable) { accessory.toggle(this.input); if (!accessory.quiet) this.onToggle?.() }
         button.blur()
       })
       button.addEventListener('pointerenter', () => this.showTip(row, 450))

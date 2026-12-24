@@ -20,13 +20,6 @@ export { MAX_WORLD_VEHICLES }
 
 export const PROTOCOL_VERSION = 2
 
-/**
- * A Mira release as a client names it to the room server (/ws?rel=): the calendar version,
- * with or without its leading v. Every release may change terrain or vehicle tuning, so two
- * releases can disagree about where the same vehicle is. Players therefore share a room only
- * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
- * version, or null for anything else (a development build has none).
- */
 /** The pitches a relayed horn may have, in Hz (#847). The game's own horns sit near the middle. */
 export const HORN_HZ_MIN = 200
 export const HORN_HZ_MAX = 1100
@@ -36,6 +29,13 @@ export function cleanHornHz(value: unknown): number | null {
   return Math.round(Math.min(HORN_HZ_MAX, Math.max(HORN_HZ_MIN, value)) * 10) / 10
 }
 
+/**
+ * A Mira release as a client names it to the room server (/ws?rel=): the calendar version,
+ * with or without its leading v. Every release may change terrain or vehicle tuning, so two
+ * releases can disagree about where the same vehicle is. Players therefore share a room only
+ * with players on the same release (the owner, 10 December 2026, #836). Returns the bare
+ * version, or null for anything else (a development build has none).
+ */
 export function releaseOf(value: string | null | undefined): string | null {
   return value ? (/^v?(\d{1,4}\.\d{1,4}\.\d{1,6})$/.exec(value.trim())?.[1] ?? null) : null
 }
@@ -192,7 +192,11 @@ export interface WireState {
   userPaused?: boolean
   /** True for a bot state (kind BIN_BOT_STATE). */
   bot?: boolean
-  /** Actual hovercraft mode, independent of the special button's press latch. */
+  /**
+   * One bit the sender's vehicle kind gives its meaning. Hovercraft: its actual submarine mode,
+   * independent of the special button's press latch. Rey: waving (#889). Other kinds leave it
+   * clear, and a receiver that does not know a kind's meaning ignores it.
+   */
   hoverSub?: boolean
   /** Discontinuous snap (Portal Gun transit or teleport): do not interpolate from the previous state. */
   teleported?: boolean

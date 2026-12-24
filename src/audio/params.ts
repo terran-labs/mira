@@ -75,6 +75,9 @@ export const hrtf = defineParam({ id: 'audio.hrtf', label: 'Head-related spatial
 /** The panning model `hrtf` asks for. */
 export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equalpower'
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
+/** The horn (#847): the least time between two from one vehicle, and its level against the other cues. Tuning, not shown in Settings. */
+export const hornGap = defineParam({ id: 'audio.hornGap', label: 'Horn: least gap (s)', group: 'Audio', scope: 'client', default: 0.6, min: 0.55, max: 3, step: 0.05, hidden: true })
+export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level', group: 'Audio', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05, hidden: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })

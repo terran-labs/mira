@@ -20,8 +20,8 @@ import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
 import { HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
-/** The least time between two horns from one vehicle, in seconds: a held key cannot machine-gun it. */
-export const HORN_GAP = 0.6
+/** The least time between two horns from one vehicle, in seconds, as shipped (`audio.hornGap`): a held key cannot machine-gun it. */
+export const HORN_GAP = hornGap.def.default
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -73,7 +73,7 @@ import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
-import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
+import { hornGap, hornLevel, cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
 import { VehicleLiquidFx, type LiquidFxSink } from '../world/water/vehicleWaterFx'
 import type { VoiceChannel } from '../../shared/voice'
@@ -88,6 +88,8 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+/** Below this applied gain a voice counts as unheard for who-is-talking marks (about 36 dB under full). */
+const SPEECH_AUDIBLE_GAIN = 0.03
 
 /** Metres the camera sits below a real liquid surface; 0 above liquid, on dry ground, or on ice. */
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
@@ -852,8 +854,29 @@ export class GameAudio implements System {
     let routedChannel: VoiceChannel = 'spatial'
     let targetGain: number | undefined
     gain.connect(panner)
+    // Who-is-talking marks (#852) read the received speech here, before distance and volume.
+    // The analyser feeds nothing onward: it is a meter, not a route.
+    const analyser = context.createAnalyser()
+    analyser.fftSize = 256
+    source.connect(analyser)
+    const samples = new Float32Array(analyser.fftSize)
 
     return {
+      /**
+       * Mean square of the speech this listener can hear right now, 0 when it is silenced
+       * (muted, voice volume zero, or a Nearby speaker out of range), so a mark never shows
+       * someone talking whom the player cannot hear. The game's own mute and a master volume of
+       * zero count too: they suspend the audio clock, and a stopped analyser keeps handing back
+       * its last block, which would freeze a mark on.
+       */
+      level: (): number => {
+        if (this.silenced || context.state !== 'running') return 0
+        if (targetGain === undefined || targetGain < SPEECH_AUDIBLE_GAIN) return 0
+        analyser.getFloatTimeDomainData(samples)
+        let energy = 0
+        for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i]
+        return energy / samples.length
+      },
       position(point?: Position, channel: VoiceChannel = 'spatial', muted = false) {
         const now = context.currentTime
         if (muted || voiceVolume.value === 0 || (channel === 'spatial' && !point)) {
@@ -895,6 +918,7 @@ export class GameAudio implements System {
         playback.pause()
         playback.srcObject = null
         source.disconnect()
+        analyser.disconnect()
         gain.disconnect()
         panner.disconnect()
       },
@@ -1164,21 +1188,36 @@ export class GameAudio implements System {
   }
   /**
    * Sound the local vehicle's horn (#847): two notes pitched from the chord the music is on,
-   * so it plays in key, or a fixed pitch with the music off. At most one every HORN_GAP
+   * so it plays in key, or a fixed pitch with the music off. At most one every `audio.hornGap`
    * seconds, and at a level that leaves the motor in front.
+   *
+   * A player who has muted their own sound still honks for everyone else: the horn is something
+   * you say to other players, and they have not muted you.
    */
   horn(): void {
     const context = this.context
-    if (context?.state !== 'running' || this.paused) return
+    if (this.paused) return
+    const hz = this.score?.hornHz ?? HORN_HZ
+    if (context?.state !== 'running') {
+      // Muted, the audio clock is stopped, so the gap is kept on the wall clock instead.
+      if (!this.silenced) return
+      const wall = performance.now() / 1000
+      if (wall - this.mutedHornAt < hornGap.value) return
+      this.mutedHornAt = wall
+      this.onHornSounded?.(hz)
+      return
+    }
     const now = context.currentTime
-    if (now - this.hornAt < HORN_GAP) return
+    if (now - this.hornAt < hornGap.value) return
     this.hornAt = now
-    const hz = this.hornOptions.hz = this.score?.hornHz ?? HORN_HZ
+    this.hornOptions.hz = hz
     this.hornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    this.hornOptions.level = hornLevel.value
     this.cue('horn', undefined, this.hornOptions)
     this.onHornSounded?.(hz)
   }
-  /** Called each time the local horn actually sounds, with its pitch: networking relays it from here. */
+  private mutedHornAt = -Infinity
+  /** Called each time the local horn sounds, or would have with the sound unmuted, with its pitch: networking relays it from here. */
   onHornSounded?: (hz: number) => void
   /**
    * Another player's horn, heard from their vehicle at `position`. `hz` is the pitch they heard.
@@ -1191,6 +1230,7 @@ export class GameAudio implements System {
     const sent = Number.isFinite(hz) ? Math.min(1100, Math.max(200, hz)) : HORN_HZ
     this.remoteHornOptions.hz = this.score?.hornHz ?? sent
     this.remoteHornOptions.ratio = this.score?.hornMinor ? HORN_MINOR : HORN_MAJOR
+    this.remoteHornOptions.level = hornLevel.value
     this.cue('horn', position, this.remoteHornOptions, true)
   }
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }

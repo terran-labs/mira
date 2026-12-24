@@ -2,13 +2,14 @@
 import { describe, expect, it, vi } from 'vitest'
 import { GameAudio, HORN_GAP } from '../../src/audio'
 import { HORN_HZ } from '../../src/audio/Cues'
+import { muted } from '../../src/audio/params'
 import { Score } from '../../src/audio/score/Score'
 import { ACCESSORIES, HORN, accessoriesOf } from '../../src/vehicles/accessories'
 
 function fixture(hornHz: number | null) {
   const context = { state: 'running', currentTime: 10 }
   const audio = Object.assign(Object.create(GameAudio.prototype), {
-    context, paused: false, score: { hornHz }, cue: vi.fn(), hornAt: -Infinity, hornOptions: { hz: HORN_HZ },
+    context, paused: false, score: { hornHz }, cue: vi.fn(), hornAt: -Infinity, mutedHornAt: -Infinity, hornOptions: { hz: HORN_HZ },
   }) as any
   return { audio, context }
 }
@@ -74,7 +75,22 @@ describe('horn', () => {
     const asleep = fixture(null); asleep.context.state = 'suspended'; asleep.audio.horn()
     expect(asleep.audio.cue).not.toHaveBeenCalled()
   })
-  // Bug caught: a vehicle, or a phone player with no N key, left without a horn.
+  // Bug caught: a player who muted their own sound could not honk to anyone else.
+  it('still tells the room while the player has muted their own sound, at the same pace', () => {
+    const { audio, context } = fixture(330)
+    const sent: number[] = []
+    audio.onHornSounded = (hz: number) => sent.push(hz)
+    context.state = 'suspended'
+    muted.value = true
+    try {
+      audio.horn(); audio.horn()
+      expect(sent).toEqual([330])
+      expect(audio.cue).not.toHaveBeenCalled()
+      audio.mutedHornAt = -Infinity; audio.paused = true; audio.horn()
+      expect(sent).toEqual([330])
+    } finally { muted.value = muted.def.default }
+  })
+  // Bug caught: a vehicle, or a phone player with no key, left without a horn.
   it('is on every vehicle and asks the input exactly as the key does', () => {
     for (const kind of Object.keys(ACCESSORIES)) expect(accessoriesOf(kind)).toContain(HORN)
     let asked = 0
