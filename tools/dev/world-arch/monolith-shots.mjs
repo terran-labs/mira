@@ -23,7 +23,8 @@ const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archi
 const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const HOURS =[['day', 14], ['dusk', 18.6]]
+// 18.6 is full night on Alpine (first pass, 24 December), so dusk is tried earlier and night kept.
+const HOURS = (hoursArg ?? 'day:14,dusk:17.3,night:18.6').split(',').map(h => { const [label, hour] = h.split(':'); return [label, Number(hour)] })
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
 const looks = looksArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
