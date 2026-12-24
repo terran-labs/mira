@@ -21,7 +21,7 @@ import {
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
 import { asideUntil, creatureOrigin, planAside } from './makeWay'
-import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
+import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit, type VisitParked } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
@@ -114,10 +114,12 @@ function buildTrip(plan: CreaturePlan, e: Omit<CreatureEvent, 'end'>): CreatureV
  * Propose a trip for one animal: a visit toward a person at (x, z), or a step aside from a vehicle
  * at (x, z). It starts on the next half second after `now` plus the lead, so the room's echo
  * reaches every client before it begins. Returns the trip it planned, which it sends to the room
- * when the trip is one the room accepts; nothing when it cannot plan one.
+ * when the trip is one the room accepts; nothing when it cannot plan one. `parked` is the vehicle
+ * a visit is paid to: the animal then stops wide of its nose (visit.ts), and the record carries
+ * that stop like any other target, so every client plays the same walk.
  */
 export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number,
-  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number): CreatureVisit | undefined {
+  kind: typeof CREATURE_VISIT | typeof CREATURE_ASIDE, now: number, x: number, z: number, who: number, parked?: VisitParked): CreatureVisit | undefined {
   if (!Number.isFinite(now + x + z)) return
   const target = room?.active() && room.speaksFor(who) ? room : undefined
   if (!target) return
@@ -130,11 +132,15 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
   for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
     const point = kind === CREATURE_VISIT ? visitTarget(herd, member, seat, x, z, share) : asideTarget(herd, member, seat, x, z)
     if (!point) return
-    const e = { plan: planKey, group, member, kind, start, x: toQuarters(point[0]), z: toQuarters(point[1]), who }
-    const trip = buildTrip(plan, e)
-    if (!trip) continue
-    if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
-    return trip
+    // Beside the nose first; straight at the person, as before, where the ground there will not have it.
+    const beside = kind === CREATURE_VISIT && parked ? visitTarget(herd, member, seat, x, z, share, undefined, parked) : undefined
+    for (const to of beside && (beside[0] !== point[0] || beside[1] !== point[1]) ? [beside, point] : [point]) {
+      const e = { plan: planKey, group, member, kind, start, x: toQuarters(to[0]), z: toQuarters(to[1]), who }
+      const trip = buildTrip(plan, e)
+      if (!trip) continue
+      if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
+      return trip
+    }
   }
 }
 

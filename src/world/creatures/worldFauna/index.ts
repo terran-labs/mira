@@ -1035,9 +1035,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
           // and a few seconds before trying again when the ground would not allow one. In a room
           // the visit is proposed instead, and plays only once the room's record comes back.
           let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,key,group,index,CREATURE_VISIT,shown,gx,gz,guest.id))
+          // It stops wide of a parked vehicle's nose, where the driver can see it (visit.ts).
+          const parked = guest.heading === undefined ? undefined : { heading: guest.heading, hull: guest.hull }
+          if (agreeing) planned = Boolean(proposeCreatureTrip(plan,key,group,index,CREATURE_VISIT,shown,gx,gz,guest.id,parked))
           else {
-            deer.trip = planVisit(plan.groups[group],index,standing,Math.ceil(shown*2)/2,gx,gz,spare)
+            deer.trip = planVisit(plan.groups[group],index,standing,Math.ceil(shown*2)/2,gx,gz,spare,undefined,parked)
             deer.visitor = guest.id
             planned = Boolean(deer.trip)
           }
