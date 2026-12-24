@@ -1,4 +1,4 @@
-import { Vector3, VelocityNode, type NodeFrame, type NodeBuilder } from 'three/webgpu'
+import { Matrix4, Vector3, VelocityNode, type NodeFrame, type NodeBuilder } from 'three/webgpu'
 import { cameraViewMatrix, dot, float, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
 import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
 
@@ -13,6 +13,27 @@ export class CurvedVelocity extends VelocityNode {
   private readonly currentBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.currentState)
   private readonly previousBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.previousState)
 
+  /** A carry waiting for the next frame, its inverse, and the frame it was applied in (see `carry`). */
+  private readonly carryTurn = new Matrix4()
+  private readonly carryBack = new Matrix4()
+  private readonly carryPoint = new Vector3()
+  private carryHeight = 0
+  private carryDue = false
+  private carryFrame = -1
+
+  /**
+   * The camera was carried by one rigid turn and the picture with it (PostChain.carryHistory).
+   * In the next frame the last camera is read through the turn, so the world, which did not
+   * move, has no motion; and an object that went with the camera has its own last place taken
+   * through the turn as well. `height` is the last camera's, for the round world's anchor.
+   */
+  carry(turn: Matrix4, height: number): void {
+    if (this.carryDue) this.carryTurn.premultiply(turn)
+    else this.carryTurn.copy(turn)
+    this.carryHeight = height
+    this.carryDue = true
+  }
+
   override update(frame: NodeFrame): undefined {
     super.update(frame)
     if (this.frame !== frame.frameId) {
@@ -20,6 +41,24 @@ export class CurvedVelocity extends VelocityNode {
       copyCurveState(this.currentState)
       if (this.frame < 0) this.previousState.copy(this.currentState)
       this.frame = frame.frameId
+      if (this.carryDue) {
+        this.carryDue = false
+        this.carryFrame = frame.frameId
+        ;(this.previousCameraViewMatrix.value as Matrix4).multiply(this.carryBack.copy(this.carryTurn).invert())
+        // The bend's anchor (x, z) went with the camera; its curvature is unchanged.
+        const at = this.carryPoint.set(this.previousState.x, this.carryHeight, this.previousState.y).applyMatrix4(this.carryTurn)
+        this.previousState.x = at.x; this.previousState.y = at.z
+      }
+    }
+    if (this.carryFrame === frame.frameId && frame.object) {
+      // Carried with the camera, or part of the world that stayed? Whichever leaves it nearer to
+      // where it is now. The world's own objects have not moved at all.
+      const last = this.previousModelWorldMatrix.value as Matrix4, was = last.elements, now = frame.object.matrixWorld.elements
+      const stayed = (now[12] - was[12]) ** 2 + (now[13] - was[13]) ** 2 + (now[14] - was[14]) ** 2
+      if (stayed > 1e-6) {
+        const moved = this.carryPoint.set(was[12], was[13], was[14]).applyMatrix4(this.carryTurn)
+        if ((now[12] - moved.x) ** 2 + (now[13] - moved.y) ** 2 + (now[14] - moved.z) ** 2 < stayed) last.premultiply(this.carryTurn)
+      }
     }
     return undefined
   }
