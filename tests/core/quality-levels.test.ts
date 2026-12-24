@@ -578,6 +578,24 @@ describe('levels, fine-tuning and the governor', () => {
     }
   })
 
+  it('prepares the shade table behind the veil only where it changes the sky, with the painted deck on (#954)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const labels: string[] = []
+    c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+    try {
+      params.set('sky.shadeTable', 1)
+      expect(labels).toEqual([])
+      params.set('sky.paintedDeck', 2)
+      expect(labels).toHaveLength(1)
+      params.set('sky.shadeTable', 0)
+      expect(labels).toHaveLength(2)
+    } finally {
+      params.set('sky.shadeTable', 0)
+      params.set('sky.paintedDeck', 0)
+      c.dispose()
+    }
+  })
+
   it('reports measured displayHz and keeps gfx.cap60 off by default (#105)', async () => {
     expect(fpsCap60.def.default).toBe(false)
     expect(fpsCap60.value).toBe(false)

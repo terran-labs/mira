@@ -64,6 +64,14 @@ export const skyViewLut = defineParam({ id: 'sky.viewLut', label: 'Sky-View LUT 
  * with depth through the slab. A look the owner has not picked yet, so 0, the same on beta and production.
  */
 export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
+/**
+ * The shade table (issue 954, shadeTable.ts): the shadow mountains and clouds cast through the air, for the levels
+ * whose sky takes no shade in its own steps (sky.limbShafts 0: desktop Minimal to Medium, phone Minimal to High).
+ * It is part of the painted deck's sky and acts only while sky.paintedDeck is above 0: with either of the two at 0
+ * no table is made, no shade is worked out for it and the sky's shader is the shipped one. The value is how strong
+ * the shade is. A look the owner has not picked yet, so 0, the same on beta and production.
+ */
+export const skyShadeTable = defineParam<number>({ id: 'sky.shadeTable', label: 'Mountain and cloud shadows in the painted sky, only with the painted cloud deck on (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 /** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
 export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness', label: 'Painted cloud deck edge softness', group: 'Graphics', scope: 'client', default: 0.1, min: 0, max: 0.3, step: 0.01 })
 /**

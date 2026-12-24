@@ -12,6 +12,10 @@
  *
  * When sun, atmosphere, and camera altitude are unchanged (parked or panning), update() skips
  * rendering completely (0 GPU draws).
+ *
+ * With sky.shadeTable (issue 954, shadeTable.ts) the same table over the same directions also carries the shade
+ * mountains and clouds cast through the air, in one of two ways (SkyTableKind). Those two depend on where the
+ * camera stands and on the shade itself, so they are drawn again as either changes.
  */
 import {
   ClampToEdgeWrapping,
@@ -50,7 +54,7 @@ import {
 } from 'three/tsl'
 import { atmoLive } from './planetaryAtmo'
 import { deferTextureDispose } from '../../core/textureLifecycle'
-import { atmoMarchNode, atmoU, getAtmoLutVersion, type AtmoRayVars } from './atmoNodes'
+import { atmoMarchNode, atmoShade, atmoU, getAtmoLutVersion, getAtmoShadeMaps, shadeTableU, type AtmoRayVars, type AtmoTableShade } from './atmoNodes'
 import { terminatorLive } from './terminator'
 import {
   SKY_VIEW_LUT_ABOVE_MIN_V,
@@ -69,6 +73,62 @@ type N = any
 const TWO_PI = Math.PI * 2
 const INV_TWO_PI = 1 / TWO_PI
 export const SKY_VIEW_STATE_FLOATS = 43
+
+/**
+ * What the table holds:
+ *  - `sky`        the graded sky (sky.viewLut), the shipped table
+ *  - `shadedSky`  the graded sky with the mountains' and clouds' shade in its air: `sky`'s place at the levels that
+ *                 draw the sky from it, so their pixels read nothing more
+ *  - `shade`      only the share of the sunlight in the air that shade leaves, per channel, 1 for all of it, for the
+ *                 levels whose pixels march their own light
+ */
+export type SkyTableKind = 'sky' | 'shadedSky' | 'shade'
+/**
+ * Steps a shaded table's ray takes. The first level above the table takes 8 on both profiles (sky.atmoRaySteps:
+ * desktop High, phone Cinematic), so the shade on the two sides of the step is worked out alike.
+ */
+export const SHADE_TABLE_STEPS = 8
+/** The camera moves this far, metres, before a shaded table is drawn again. The shade's own edge is 36 m wide or more (atmoNodes SHAFT_SOFT). */
+export const SHADE_TABLE_MOVE = 0.5
+const SHADE_STATE_FLOATS = 17, SHADE_CAM_X = 2, SHADE_CAM_Z = 3
+/** Those that glide with the sun or the weather, and the change in them that is worth a redraw: under half a grey level. */
+const SHADE_GLIDES = [0, 6, 9, 10], SHADE_GLIDE_LEAST = 0.002
+
+/** What the shade itself is worked out from, beside the sky's own state. */
+function captureShadeState(out: Float64Array, strength: number): void {
+  // By night there is no shade to move, so driving on costs the table nothing.
+  if (!(strength > 0)) { out.fill(0); return }
+  const { shade, weather } = getAtmoShadeMaps()
+  out[0] = strength
+  out[1] = atmoShade.invSize
+  out[SHADE_CAM_X] = atmoShade.camX
+  out[SHADE_CAM_Z] = atmoShade.camZ
+  out[4] = atmoShade.top
+  out[5] = atmoShade.landTop
+  out[6] = atmoShade.cloud
+  out[7] = atmoShade.cloudHeight
+  out[8] = atmoShade.weatherInvSize
+  out[9] = atmoShade.skyFloor
+  out[10] = atmoShade.cloudMost
+  out[11] = atmoShade.blend
+  // A map is redrawn in place (its version) or swapped for another (its id).
+  out[12] = shade.id
+  out[13] = shade.version
+  out[14] = weather.id
+  out[15] = weather.version
+  out[16] = terminatorLive.lightSpread
+}
+
+function shadeStateMatches(s: Float64Array, prev: Float64Array): boolean {
+  for (let i = 0; i < SHADE_STATE_FLOATS; i++) {
+    if (s[i] === prev[i]) continue
+    const diff = Math.abs(s[i] - prev[i])
+    if ((i === SHADE_CAM_X || i === SHADE_CAM_Z) && diff < SHADE_TABLE_MOVE) continue
+    if (SHADE_GLIDES.includes(i) && diff <= SHADE_GLIDE_LEAST) continue
+    return false
+  }
+  return true
+}
 
 /** Snapshot the live sky inputs that affect the 192x108 Sky-View LUT into `out` (length SKY_VIEW_STATE_FLOATS). */
 export function captureSkyViewState(
@@ -170,12 +230,14 @@ export class SkyViewLut {
   private readonly horizonEncodeU: N
   private readonly lastState = new Float64Array(SKY_VIEW_STATE_FLOATS)
   private readonly curState = new Float64Array(SKY_VIEW_STATE_FLOATS)
+  private readonly lastShade = new Float64Array(SHADE_STATE_FLOATS)
+  private readonly curShade = new Float64Array(SHADE_STATE_FLOATS)
   private valid = false
   private discovered = false
   private disposed = false
   readonly stats = { renders: 0, skips: 0 }
 
-  constructor(inputs: SkyViewLutInputs) {
+  constructor(inputs: SkyViewLutInputs, readonly kind: SkyTableKind = 'sky') {
     this.inputs = inputs
     this.target = new RenderTarget(SKY_VIEW_LUT_WIDTH, SKY_VIEW_LUT_HEIGHT, {
       depthBuffer: false,
@@ -248,7 +310,11 @@ export class SkyViewLut {
         column: float(0.0).toVar(),
         ground: float(0.0).toVar(),
       }
-      atmoMarchNode(direction, sunDir, gU, ray, cosTheta, mieParams, false)
+      // The share is worked out at full strength: the shade is in proportion to its strength, so the dome mixes it in.
+      const kept = kind === 'shade' ? vec3(1.0).toVar() as N : undefined
+      const table: AtmoTableShade | undefined = kind === 'sky' ? undefined : { strength: kept ? float(1.0) : shadeTableU, steps: SHADE_TABLE_STEPS, kept }
+      atmoMarchNode(direction, sunDir, gU, ray, cosTheta, mieParams, kind !== 'sky', table)
+      if (kept) return vec4(kept, 1.0)
       const graded = inputs.gradePlanetarySky(ray, sunTerms.x, glowTint, duskTint, direction)
       return vec4(graded, ray.column)
     })()
@@ -274,6 +340,9 @@ export class SkyViewLut {
     return this.textureNode.sample(vec2(u, v)).level(float(0))
   }
 
+  /** The table has been drawn, so what it holds may be read. */
+  get ready(): boolean { return this.valid }
+
   invalidate(): void {
     this.valid = false
   }
@@ -296,7 +365,7 @@ export class SkyViewLut {
     }
   }
 
-  /** Re-render the 192x108 LUT only when atmosphere, sun, or camera altitude changed. */
+  /** Re-render the 192x108 LUT only when atmosphere, sun, or camera altitude changed (and, for a shaded table, the shade or the camera's place). */
   update(renderer: WebGPURenderer): void {
     if (this.disposed || atmoLive.on < 0.5) return
 
@@ -309,7 +378,16 @@ export class SkyViewLut {
       }
     }
 
-    if (this.valid && skyViewStateMatches(s, this.lastState)) {
+    const shaded = this.kind !== 'sky'
+    if (shaded) {
+      captureShadeState(this.curShade, this.kind === 'shade' ? 1 : atmoShade.table)
+      if (!this.curShade.every(Number.isFinite)) {
+        this.stats.skips++
+        return
+      }
+    }
+
+    if (this.valid && skyViewStateMatches(s, this.lastState) && (!shaded || shadeStateMatches(this.curShade, this.lastShade))) {
       this.stats.skips++
       return
     }
@@ -323,6 +401,7 @@ export class SkyViewLut {
       this.quad.render(renderer)
       renderer.setRenderTarget(null)
       this.lastState.set(s)
+      if (shaded) this.lastShade.set(this.curShade)
       this.valid = true
       this.stats.renders++
     } finally {
