@@ -156,7 +156,9 @@ test('clean-parking lists exactly the parking records, needs confirmation, and r
   const listed = run(['clean-parking'])
   fails(listed, /--confirm-delete/)
   assert.match(listed.stdout, /A www\.mira\.cc -> 192\.64\.119\.207[\s\S]*A \*\.mira\.cc -> 192\.64\.119\.207/)
-  assert.doesNotMatch(listed.stdout, /MX|A mira\.cc ->/)
+  // The record lines alone. The output also names the export folder, whose random name once held
+  // "MX" and failed a release gate (#832).
+  assert.deepEqual([...listed.stdout.matchAll(/^ {2}(\S+ \S+) -> /gm)].map(m => m[1]).sort(), ['A *.mira.cc', 'A www.mira.cc'])
   assert.equal(changes().length, 0)
   const dry = run(['clean-parking', '--confirm-delete', '--dry-run'])
   ok(dry)
