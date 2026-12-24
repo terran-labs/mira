@@ -890,7 +890,7 @@ export class ProceduralTerrain implements Terrain {
     if (!(this.iceTop > -Infinity)) return -Infinity
     if (!this.iceTops) return this.iceTop
     const top = iceTopAt(this.data, this.iceTops, x, z)
-    return top < this.iceTop - LEAD_WATER_EPS ? (top < this.iceTop - 2.6 ? -Infinity : top) : this.iceTop
+    return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
@@ -1910,7 +1910,7 @@ export class ProceduralTerrain implements Terrain {
     const key = this.mapColourKey()
     if (key !== this.mapKey || layers !== this.mapLayers) {
       const sea = this.seaHere(), lava = (worldSeaKind.value as number) === 0
-      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight() }, this.waterRivers(sea), layers)
+      this.mapGrid = bakeMapColours(this.data, this.sampler, { sea, lava, frozen: this.iceTop > -Infinity, snow: this.snowHeight(), open: (x, z) => this.iceTopHere(x, z) < this.iceTop - LEAD_WATER_EPS }, this.waterRivers(sea), layers)
       this.mapKey = key
       this.mapLayers = layers
     }
@@ -1925,16 +1925,17 @@ export class ProceduralTerrain implements Terrain {
   private mapColourKeyKind = -1
   private mapColourKeyIce = Number.NaN
   private mapColourKeyStr = ''
+  private mapColourKeyLeads = ''
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
     if (
       this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
-      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce
+      || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leadKey !== this.mapColourKeyLeads
     ) {
       this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
-      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice
-      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}`
+      this.mapColourKeyKind = kind; this.mapColourKeyIce = ice; this.mapColourKeyLeads = this.leadKey
+      this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}:${this.leadKey}`
     }
     return this.mapColourKeyStr
   }

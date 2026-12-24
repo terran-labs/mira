@@ -1,0 +1,116 @@
+/**
+ * Open leads in the Glacial sea ice (#892).
+ *
+ * Bugs these catch: two players seeing different leads; ice a vehicle drives on where the water
+ * says liquid, or water where the ice is solid (the collider and the liquid disagreeing); a lead
+ * cut through a spawn pad, a road or a base; a lead in water too shallow for the whales it is for.
+ */
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { applyPlanet } from '../../src/world/planets'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
+import {
+  LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads,
+  type LeadOptions, type LeadPlan, type LeadPoint,
+} from '../../src/world/terrain/seaLeads'
+import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { sharedTerrain } from './sharedTerrain'
+
+const SEEDS = [373048, 1, 4242, 90210]
+const options = (): LeadOptions => ({ leads: seaLeadCount.value, pools: seaLeadPools.value, width: seaLeadWidth.value, length: seaLeadLength.value, shelf: seaLeadShelf.value })
+
+beforeAll(initPhysics)
+afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
+
+function glacial(seed: number) {
+  applyPlanet('ice', seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings())
+  return { data, sea: seaLevel() }
+}
+const wrap = (d: number, size: number) => d - size * Math.round(d / size)
+
+describe('leads are seeded and the same for everyone', () => {
+  it.each(SEEDS)('seed %i plans leads, and two plans built apart are identical', seed => {
+    const { data, sea } = glacial(seed)
+    const a = planLeads(data, sea, options()), b = planLeads(data, sea, options())
+    expect(a.count).toBeGreaterThan(0)
+    expect(Array.from(b.caps)).toEqual(Array.from(a.caps))
+  })
+})
+
+describe('leads keep their distance', () => {
+  it.each(SEEDS)('seed %i: deep water under every lead, and well clear of land, pads, roads and bases', seed => {
+    const { data, sea } = glacial(seed)
+    const plan = planLeads(data, sea, options())
+    const sampler = new HeightSampler(data)
+    const sites: [number, number][] = []
+    for (const p of [...data.layout.spawns, ...data.layout.routeAnchors]) sites.push([p.x, p.z])
+    for (const r of data.roads) for (const p of r.points) sites.push([p.x, p.z])
+    for (const b of data.spaceBases ?? []) sites.push([b.x, b.z])
+    for (let c = 0; c < plan.count; c++) {
+      const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(c * 5, c * 5 + 5))
+      for (const u of [0, 0.5, 1]) {
+        const x = ax + (bx - ax) * u, z = az + (bz - az) * u
+        expect(sampler.heightAt(x, z)).toBeLessThan(sea - LEAD_MIN_DEPTH)
+        // Every site lies outside the lead by the clearance (a site point against the capsule).
+        for (const [sx, sz] of sites) expect(Math.hypot(wrap(sx - x, data.size), wrap(sz - z, data.size)) - r).toBeGreaterThan(LEAD_SITE_CLEAR - (u === 0.5 ? Math.hypot(bx - ax, bz - az) / 2 : 0) - 1e-6)
+        // No land within the land clearance of the lead's edge, sampled round it.
+        for (let k = 0; k < 16; k++) {
+          const ang = k / 16 * Math.PI * 2
+          expect(sampler.heightAt(x + Math.cos(ang) * (r + LEAD_LAND_CLEAR * 0.9), z + Math.sin(ang) * (r + LEAD_LAND_CLEAR * 0.9))).toBeLessThan(sea)
+        }
+      }
+    }
+  })
+})
+
+describe('what you drive on and where the water is agree', () => {
+  it.each([373048, 4242])('seed %i: a ray onto the ice collider lands on the ice top, and the ice top is below the sea exactly where a lead is', seed => {
+    const { data, sea } = glacial(seed)
+    const plan: LeadPlan = planLeads(data, sea, options())
+    const tops = iceTopGrid(data, plan)
+    const world = createWorld(9.81)
+    try {
+      createTerrainCollider(world, data, 0, 0)
+      createGridCollider(world, data, tops, 0, 0, 0.06)
+      world.step()
+      const sampler = new HeightSampler(data)
+      let inWater = 0
+      for (let c = 0; c < plan.count; c++) {
+        const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(c * 5, c * 5 + 5))
+        // A cross through the capsule's middle, out past its edge: open water, shelf and solid ice.
+        const mx = (ax + bx) / 2, mz = (az + bz) / 2
+        for (let k = -24; k <= 24; k++) {
+          const x = mx + k * (r + 12) / 24, z = mz + (k % 3) * 1.7
+          const ray = new RAPIER.Ray({ x, y: sea + 50, z }, { x: 0, y: -1, z: 0 })
+          const hit = world.castRay(ray, 200, true)
+          expect(hit).not.toBeNull()
+          const top = Math.max(sampler.heightAt(x, z), iceTopAt(data, tops, x, z))
+          expect(Math.abs(sea + 50 - hit!.timeOfImpact - top)).toBeLessThan(0.02)
+          // Below the sea is water, and only inside a lead.
+          const water = iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS
+          if (water) { inWater++; expect(leadEdgeAt(plan, x, z)).toBeLessThan(data.cell * 1.5) }
+          else expect(leadEdgeAt(plan, x, z)).toBeGreaterThan(-data.cell * 1.5)
+        }
+      }
+      expect(inWater).toBeGreaterThan(0)
+    } finally { world.free() }
+  })
+})
+
+describe('the cast can find a lead cheaply', () => {
+  it('nearestLead reports a point on the lead, its heading and the distance to its edge', () => {
+    const { data, sea } = glacial(373048)
+    const plan = planLeads(data, sea, options())
+    const [ax, az, bx, bz] = Array.from(plan.caps.subarray(0, 4))
+    const out: LeadPoint = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
+    const got = nearestLead(plan, (ax + bx) / 2 + 3, (az + bz) / 2, 200, out)
+    expect(got).not.toBeNull()
+    expect(Math.hypot(out.hx, out.hz)).toBeCloseTo(1, 6)
+    expect(out.edge).toBeCloseTo(leadEdgeAt(plan, (ax + bx) / 2 + 3, (az + bz) / 2), 6)
+  })
+})

@@ -7,10 +7,10 @@
  *
  * One function decides it all: `iceTopAt`, the height of the ice top at (x, z).
  *  - On solid ice it is the sea level.
- *  - Inside a lead's edge the ice slopes down under the water across a shelf (`sea.leads.shelf`
- *    metres wide, SHELF_DROP deep at its inner edge), as rotten ice and brash shelve in a real lead.
- *    A vehicle in the water meets a ramp it can drive out up, not a wall.
- *  - Further in the ice is gone: the top lies below the sea bed, so the bed is the bottom.
+ *  - Inside a lead's edge the ice slopes down under the water at a steady grade, SHELF_DROP metres
+ *    for every `sea.leads.shelf` metres in, as rotten ice and brash shelve in a real lead, until it
+ *    meets the sea bed or the slope from the far side. Nowhere is there a wall: a vehicle floating
+ *    at the surface or sunk on the bottom meets a ramp it can drive out up.
  * The ice collider is a heightfield of exactly these heights on the terrain's grid, and `iceTopAt`
  * interpolates them on the collider's own triangles, so the physics and every query match to float
  * precision. Wherever the ice top is below the sea level, the sea is liquid water there.
@@ -291,11 +291,9 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
   return out
 }
 
-/** Metres the ice top lies below the sea at signed edge distance `d` (see leadEdgeAt); Infinity where it is gone. */
+/** Metres the ice top lies below the sea at signed edge distance `d` (see leadEdgeAt). */
 export function shelfDrop(d: number, shelf: number): number {
-  if (!(d < 0)) return 0
-  const e = -d
-  return e < shelf ? SHELF_DROP * e / shelf : Infinity
+  return d < 0 ? SHELF_DROP * -d / shelf : 0
 }
 
 /**
@@ -312,10 +310,9 @@ export function iceTopGrid(data: TerrainData, plan: LeadPlan): Float32Array {
       const x = -half + ix * cell
       const i = iz * n + ix
       const drop = shelfDrop(leadEdgeAt(plan, x, z), plan.shelf)
-      // Open water: below the bed, so the bed is what a sinking vehicle meets. Planning keeps the
-      // bed at least LEAD_MIN_DEPTH down under every lead, well below the shelf.
+      // Where the slope runs below the bed the bed is the bottom; the ice top is clamped a little under it.
       const bed = data.heights[i] - UNDER_BED
-      out[i] = drop === 0 ? sea : drop === Infinity ? Math.min(bed, sea - SHELF_DROP - 1) : Math.max(bed, sea - drop)
+      out[i] = drop === 0 ? sea : Math.max(bed, sea - drop)
     }
   }
   return out

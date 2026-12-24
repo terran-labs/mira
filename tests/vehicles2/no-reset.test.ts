@@ -218,7 +218,7 @@ describe('nets that may move a player are for broken states only', () => {
 describe('every vehicle leaves an open lead in sea ice under its own power (#892)', () => {
   // A round lead in a frozen sea, built from the real lead code: the ice collider is the shelved
   // heightfield seaLeads.ts makes, the water is where its top lies below the sea, the bed is 12 m
-  // down. A vehicle in the water drives out up the shelf onto the ice. The bound is the lead's outer
+  // down. The shelving ice may meet in the middle above the bed; that is the lead's bottom. A vehicle in the water drives out up the shelf onto the ice. The bound is the lead's outer
   // radius at walking pace.
   const SEA = 0, BED = -12, OPEN = 20, SHELF = seaLeadShelf.value, OUTER = OPEN + SHELF, BOUND_S = OUTER / 1
   function lead() {
@@ -241,7 +241,8 @@ describe('every vehicle leaves an open lead in sea ice under its own power (#892
       const { h, top } = lead()
       const input = new Input(new EventTarget() as unknown as Window)
       ;(h.game as unknown as { input: Input }).input = input
-      const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, start === 'surface' ? SEA + 1 : BED + 1.2, 0))
+      // The bottom of the lead is the shelving ice where it meets in the middle, or the bed.
+      const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, start === 'surface' ? SEA + 1 : h.terrain.heightAt(0, 0) + 1.2, 0))
       v.isLocal = true
       const writes = watchWrites(v)
       h.step(v, 150)

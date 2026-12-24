@@ -17,7 +17,8 @@ export const seaLeadWidth = defineParam({ ...P, id: 'sea.leads.width', label: 'L
 /** Length of a lead, metres. */
 export const seaLeadLength = defineParam({ ...P, id: 'sea.leads.length', label: 'Lead length (m)', default: 240, min: 60, max: 700, step: 10 })
 /**
- * Width of the submerged shelf at a lead's edge, metres: the ice slopes down under the water over
- * this distance, so a vehicle in the water meets a ramp it can drive out up, not a wall.
+ * How gently a lead's edge shelves, metres: the ice slopes down under the water 2.6 m for every this
+ * many metres in, all the way to the bed, so a vehicle in the water, floating or sunk on the bottom,
+ * meets a ramp it can drive out up, never a wall. Wider is gentler.
  */
 export const seaLeadShelf = defineParam({ ...P, id: 'sea.leads.shelf', label: 'Lead edge shelf (m)', default: 10, min: 6, max: 24, step: 1 })
