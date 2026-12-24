@@ -357,7 +357,7 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
     // Drawn nearer along the line of sight: the same place on the screen, in front of the rock's bumps.
     const toEye = cameraPosition.sub(centre).add(aPos).sub(on).toVar()
     on.addAssign(toEye.mul(float(WASH_PULL).div(toEye.length().max(1e-3)).min(0.5)))
-    return vec4(on, aData.y.mul(calmNode(centre, aData.x)).mul(reachFade(dist)))
+    return vec4(on as N, aData.y.mul(calmNode(centre, aData.x)).mul(reachFade(dist)))
   })().toVar()
   const material = new THREE.MeshBasicNodeMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false,
@@ -371,7 +371,7 @@ export function createGlowWormWashMaterial(): THREE.MeshBasicNodeMaterial {
   material.colorNode = Fn(() => {
     const p = uv().mul(2).sub(1).toVar()
     const edge = float(1).sub(p.dot(p)).max(0).toVar()
-    return (exp as (x: N) => N)(vec3(u.wash).mul(edge.mul(edge)).mul(vWash)).sub(1)
+    return exp(vec3(u.wash).mul(edge.mul(edge)).mul(vWash)).sub(1)
   })()
   material.opacityNode = float(1)
   applyCurve(material)
