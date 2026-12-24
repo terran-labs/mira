@@ -2,7 +2,7 @@
 //
 //   cd <the worktree to film> && tools/heavy.sh node <this file> <out> [list,list] [--only=text]
 //
-// Lists: ice, pod, leads, drive, sky. Each opens the worlds it needs, side by side, so a run takes about as long
+// Lists: ice, pod, leads, drive, sky, sea. Each opens the worlds it needs, side by side, so a run takes about as long
 // as its longest world. It starts and stops its own server for the folder it is run from, on a free
 // port, with no room server. Every take is checked by the stage; a refused one fails the run.
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { CHROME_ARGS, openWorld, stageFor } from './creature-stage.mjs'
 const [out = '/tmp/creature-shots', which = 'ice,leads', ...flags] = process.argv.slice(2)
 const only = flags.find(f => f.startsWith('--only='))?.slice(7)
 const DESKTOP = { width: 1280, height: 720 }, PHONE = { width: 390, height: 844 }
-const SEED = { ice: 373048, alpine: 4 }
+const SEED = { ice: 373048, alpine: 4, archipelago: 373048 }
 const ICE = ['/src/world/creatures/iceFauna/index.ts', 'activeIceFauna']
 
 /** The middle of the longest unbroken run of an act, by any animal whose name starts with `who`. */
@@ -209,6 +209,56 @@ const LISTS = {
     } }
   },
 
+  /** The Tropic lagoon. Needs a build that carries feat/863-sea-life. */
+  async sea(browser, base, folder, size, tag) {
+    const page = await openWorld(browser, { base, planet: 'archipelago', seed: SEED.archipelago, ...size })
+    const film = await stageFor(page, folder)
+    const m = await lagoonMoments(page), T = m.turtle, O = m.octopus, phone = size === PHONE
+    await writeFile(join(folder, `${tag}moments.json`), JSON.stringify(m, null, 1))
+    console.log(`SEA ${tag}${JSON.stringify(m.counts)}, best leap ${m.leap?.height.toFixed(1)} m high and ${m.leap?.seconds.toFixed(1)} s clear of the water`)
+    // A turtle lies on a shelf or sleeps afloat as its round allows: a world without one of them is not a fault.
+    const ifAny = take => take.need ? [take] : (console.log('NOT ON THIS WORLD', take.file), [])
+    const eel = m.eels, puffer = m.puffer, at = ([x, y, z], dx, dy, dz) => [x + dx, y + dy, z + dz]
+    const eels = { mesh: 'Garden eels level', at: 'eelAt', need: 6, reach: 5 }
+    const school = s => ({ mesh: `Reef school ${s} level`, at: 'fishAt', need: 8 })
+    const side = { file: 'dolphins-side.jpg', need: m.cruise, also: m.mates.slice(0, 2), shows: 'the pod under way, fins and backs breaking the surface', offset: [1.5, 3.4, 8], side: 'air', fov: 48, minPixels: 60 }
+    const glide = { file: 'turtle-gliding.jpg', need: T.glide, shows: 'fore flippers in a stroke, shell pattern readable', offset: [1.1, .35, 1.6], side: 'water', minPixels: 200 }
+    const walk = { file: 'octopus-out.jpg', need: O?.out ?? null, shows: 'walking the bed in rust red, arms spread, on the sand and not under it', offset: [.9, .5, .8], side: 'water', fov: 44, minPixels: 120 }
+    const colony = { file: 'eels-side.jpg', need: eel && { clock: m.day + 30 }, shows: 'the colony standing out of the sand, all facing one way', eye: eel && at(eel, 3.2, .5, 2.2), look: eel && at(eel, 0, .2, 0), side: 'water', fov: 40, shoal: eels }
+    const beside = s => ({ file: `school-${s}-side.jpg`, need: m.schools[s] ?? null, shows: `school of species ${s} at its own height: a loose school, near the bed`, offset: [2.6, .3, 1.8], side: 'water', fov: 52, shoal: school(s) })
+    if (phone) await roll(film, tag, [
+      { ...side, fov: 60, also: m.mates.slice(0, 1), minPixels: 40 }, { ...glide, fov: 60, minPixels: 120 }, { ...walk, fov: 60, minPixels: 80 }, { ...colony, fov: 60 }, { ...beside(0), fov: 65 },
+    ])
+    else await roll(film, tag, [
+      side,
+      { file: 'dolphins-under-water.jpg', need: m.cruise, also: m.mates.slice(0, 1), shows: 'from below and behind, tails at different points of the stroke', offset: [-4.5, -1.6, 2.5], side: 'water', fov: 52 },
+      { file: 'dolphin-close.jpg', need: m.cruise, shows: 'the near level: skin, eye, beak, flipper', offset: [.5, .05, -2.4], side: 'water', fov: 40, minPixels: 400 },
+      { file: 'dolphin-leap-rising.jpg', need: m.leap?.rise ?? null, shows: 'leaving the water nose first, a splash where it came out', offset: [.5, .9, 6.5], side: 'air', fov: 44 },
+      { file: 'dolphin-leap-top.jpg', need: m.leap?.top ?? null, shows: 'the top of the arc, clear of the water, in mid spin', offset: [.5, .9, 6.5], side: 'air', fov: 44, clear: true },
+      { file: 'dolphin-leap-falling.jpg', need: m.leap?.fall ?? null, shows: 'going back in, nose first', offset: [.5, .9, 6.5], side: 'air', fov: 44 },
+      { file: 'dolphin-spyhop.jpg', need: m.hop, shows: 'standing on its tail with its head out, looking round', offset: [3.2, .7, 2.2], side: 'air' },
+      { file: 'dolphins-passing-seaweed.jpg', need: m.pass ?? null, shows: 'a green strand crossing from one flipper to the next', offset: [1.2, -.3, -2.8], side: 'water', fov: 50 },
+      { file: 'dolphins-far.jpg', need: m.cruise, also: m.mates.slice(0, 2), shows: 'the pod at the far level, as a flying player meets it', offset: [10, 30, 50], side: 'air', fov: 40, minPixels: 10 },
+      { file: 'dolphins-dusk.jpg', need: m.cruise, also: m.mates.slice(0, 1), shows: 'the pod at dusk', offset: [1.5, 1.2, 7], side: 'air', fov: 46, hour: 18 },
+      { file: 'dolphins-night.jpg', need: m.cruise, shows: 'at night: visible, and not glowing', offset: [1.5, 1.2, 7], side: 'air', fov: 46, hour: .5 },
+      glide,
+      { file: 'turtle-breathing.jpg', need: T.breath, shows: 'at the surface, head out of the water', offset: [1.5, .42, 1.6], side: 'air', minPixels: 200 },
+      { file: 'turtle-middle.jpg', need: T.glide, shows: 'the middle level from fifteen metres: the same animal', offset: [.2, 1.2, 14], fov: 40, minPixels: 30 },
+      ...ifAny({ file: 'turtle-on-the-shelf.jpg', need: T.shelf, shows: 'asleep on the sand: belly on the bed, neither sunk in nor floating over it', offset: [1.3, .35, 1.5], side: 'water', minPixels: 200 }),
+      ...ifAny({ file: 'turtle-afloat.jpg', need: T.afloat, shows: 'asleep at the surface, shell awash', offset: [1.3, .5, 1.5], side: 'air', minPixels: 200 }),
+      ...ifAny({ file: 'turtle-afloat-below.jpg', need: T.afloat, shows: 'the same from below, against the bright surface', offset: [.4, -1.2, 2.4], side: 'water' }),
+      { file: 'octopus-in-its-den.jpg', need: O?.den ?? null, shows: 'folded into its ring of cobbles, the colour of the sand', offset: [1.5, .6, 1.1], side: 'water', fov: 36 },
+      { file: 'octopus-leaving.jpg', need: O?.leaving ?? null, shows: 'just out of the den, colour part way between sand and rust', offset: [1, .45, .9], side: 'water', fov: 44 },
+      walk,
+      colony,
+      { file: 'eels-close.jpg', need: eel && { clock: m.day + 50 }, shows: 'faces and spots, from eel height', eye: eel && at(eel, 1.1, .35, .8), look: eel && at(eel, 0, .2, 0), side: 'water', fov: 48, shoal: { ...eels, need: 3 } },
+      { file: 'puffer-circle.jpg', need: puffer && { subject: 'Pufferfish 0', clock: m.day + 30, from: puffer }, shows: 'the sand circle from above, lying along the slope of the bed, the fish on a spoke', eye: puffer && at(puffer, .5, 2.6, .5), look: puffer, side: 'water', fov: 50, minPixels: 20 },
+      { file: 'puffer-close.jpg', need: puffer && { subject: 'Pufferfish 0', clock: m.day + 36, from: puffer }, shows: 'nose down on the sand, never puffed up', offset: [.5, .2, .45], side: 'water', fov: 40, minPixels: 80 },
+      ...[0, 1, 2].flatMap(s => [beside(s), { ...beside(s), file: `school-${s}-above.jpg`, shows: `species ${s} from above: the shape of the school and the turn passing through it`, offset: [.5, 4, .5] }]),
+    ])
+    return film
+  },
+
   async sky(browser, base, folder, size, tag) {
     const page = await openWorld(browser, { base, planet: 'alpine', seed: SEED.alpine, ...size })
     const film = await stageFor(page, folder)
@@ -241,6 +291,69 @@ const LISTS = {
     ])
     return film
   },
+}
+
+/**
+ * The lagoon's moments, read from its plan and its own pose functions: every animal's place is a pure function of
+ * the room clock, so nothing has to be drawn to find when a dolphin is highest or a turtle lies still.
+ */
+function lagoonMoments(page) {
+  return page.evaluate(async () => {
+    const plan = (await import('/src/world/creatures/seaFauna/index.ts')).activeTropicSea()?.plan()
+    if (!plan) throw new Error('the lagoon family is not mounted on this build')
+    const { podPose, dwellerPose, newSwimPose } = await import('/src/world/creatures/swim/pose.ts')
+    const day = 86400 * 3, pod = plan.dolphins, top = plan.sea.sea, bed = plan.bed ?? plan.sea
+    const start = (period, from = 0) => day - ((day - from) % period) + period * 2
+    /** Poses at each `step` of one round. */
+    const round = (pose, period, step, from) => Array.from({ length: Math.floor(period / step) }, (_, i) => { const t = start(period, from) + i * step; return { t, ...pose(t) } })
+    /** The middle of the longest unbroken stretch where `ok` holds. */
+    const during = (rows, ok) => {
+      let best = null
+      for (let i = 0; i < rows.length; i++) if (ok(rows[i])) {
+        let j = i
+        while (rows[j + 1] && ok(rows[j + 1])) j++
+        if (!best || j - i > best.run) best = { run: j - i, row: rows[(i + j) >> 1] }
+        i = j
+      }
+      return best?.row ?? null
+    }
+    const most = (rows, score) => rows.length ? rows.reduce((a, b) => score(b) > score(a) ? b : a) : null
+    const need = (subject, r) => r ? { subject, clock: r.t, from: [r.x, r.y, r.z] } : null
+    const out = { counts: { dolphins: pod.members.length, turtles: plan.turtles.length, octopuses: plan.octopuses.dwellers.length, eels: plan.eels.dwellers.length, puffers: plan.puffers.dwellers.length, schools: plan.schools.map(s => s.schools.length) } }
+    const D = m => `Spinner dolphin ${m}`, member = (m, t) => podPose(pod, plan.sea, m, t, newSwimPose())
+    const lead = round(t => member(0, t), pod.path.period, .5)
+    /** Another of the pod near this one at that moment, for a frame of two. */
+    const mate = r => r && pod.members.map((_, m) => [m, member(m, r.t)]).slice(1)
+      .map(([m, p]) => [Math.hypot(p.x - r.x, p.z - r.z), D(m)]).sort((a, b) => a[0] - b[0]).map(([, name]) => name)
+    const cruise = during(lead, r => r.mood === 'travelling' && r.speed > 1)
+    out.cruise = need(D(0), cruise); out.mates = mate(cruise) ?? []
+    // The highest leap of all: its top, and the moments the body leaves the water and is back in it.
+    const jump = pod.events.filter(e => e.kind === 'leap').map(e => {
+      const rows = Array.from({ length: Math.ceil(e.duration / .05) }, (_, i) => { const t = start(pod.path.period) + e.start + i * .05; return { t, ...member(e.member, t) } })
+      return { e, rows, best: most(rows, r => r.y), dry: rows.filter(r => r.y > top) }
+    }).filter(j => j.dry.length).sort((a, b) => b.best.y - a.best.y)[0]
+    if (jump) out.leap = { rise: need(D(jump.e.member), jump.dry[0]), top: need(D(jump.e.member), jump.best), fall: need(D(jump.e.member), jump.dry.at(-1)), height: jump.best.y - top, seconds: jump.dry.length * .05 }
+    const hop = pod.events.filter(e => e.kind === 'spyhop').map(e => { const t = start(pod.path.period) + e.start + e.duration * .5; return { m: e.member, t, ...member(e.member, t) } }).find(r => r.upright > .8)
+    out.hop = hop ? need(D(hop.m), hop) : null
+    const pass = pod.events.find(e => e.kind === 'pass')
+    if (pass) { const t = start(pod.path.period) + pass.start + pass.duration * .5; out.pass = { ...need(D(pass.member), { t, ...member(pass.member, t) }), also: [D(pass.turns)] } }
+    // Turtles: the first that does each thing, since not every round has a shelf to lie on.
+    const turtles = plan.turtles.map((p, i) => ({ name: `Green sea turtle ${i}`, rows: round(t => podPose(p, plan.sea, 0, t, newSwimPose()), p.path.period, 1) }))
+    const turtle = find => { for (const t of turtles) { const r = find(t.rows); if (r) return need(t.name, r) } return null }
+    out.turtle = {
+      glide: turtle(rows => during(rows, r => r.rest < .05 && r.speed > .3 && top - r.y > 1.2)), breath: turtle(rows => during(rows, r => r.breath > .85)),
+      shelf: turtle(rows => during(rows, r => r.rest > .95 && r.afloat < .1)), afloat: turtle(rows => during(rows, r => r.rest > .95 && r.afloat > .9)),
+    }
+    const oc = plan.octopuses.dwellers[0]
+    if (oc) {
+      const rows = round(t => dwellerPose(oc, bed, .06, t, newSwimPose()), oc.cycle, .5, oc.leaves), O = 'Day octopus 0'
+      out.octopus = { den: need(O, during(rows, r => r.away < .01)), out: need(O, during(rows, r => r.away > .95)), leaving: need(O, rows.find(r => r.away > .35)) }
+    }
+    const spot = d => d && [d.x, d.y, d.z]
+    out.eels = spot(plan.eels.dwellers[0]); out.puffer = spot(plan.puffers.dwellers[0]); out.day = day
+    out.schools = plan.schools.map((s, i) => s.schools.length ? { subject: `Reef school ${i} shoal 0`, clock: day + 40, from: [s.schools[0].path.xz[0], s.schools[0].y, s.schools[0].path.xz[1]], fish: s.schools[0].fish.length } : null)
+    return out
+  })
 }
 
 /**

@@ -12,6 +12,8 @@
 //
 // `offset` is metres [ahead, up, right] of the animal, in the direction it faces. `eye` and `look`
 // are world points for a fixed camera. `hour` is the LOCAL solar hour where the camera stands.
+// Fish and eels are drawn as instances and have no body to measure: `shoal` names their meshes and the
+// attribute that holds their places, and enough of them must be in the frame.
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -151,10 +153,40 @@ async function install(page) {
       return rows.sort((a, b) => a.t - b.t)
     }
 
+    /** How many of a shoal's fish are in the frame, near the point looked at, and the box they fill. */
+    S.shoal = (v, centre) => {
+      const { mesh, at, need = 8, reach = 9 } = v.shoal, why = [], q = new T(), W = innerWidth, H = innerHeight
+      let drawn = 0, inside = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity
+      camera.updateMatrixWorld()
+      m.game.scene.traverse(n => {
+        if (!n.isMesh || !n.visible || !n.name.startsWith(mesh)) return
+        const places = n.geometry.getAttribute(at)
+        for (let i = 0; i < n.geometry.instanceCount; i++) {
+          q.set(places.getX(i), places.getY(i), places.getZ(i))
+          if (q.distanceTo(centre) > reach) continue
+          drawn++
+          if (q.clone().applyMatrix4(camera.matrixWorldInverse).z >= 0) continue
+          q.project(camera)
+          const x = (q.x + 1) * W / 2, y = (1 - q.y) * H / 2
+          if (x < 0 || x > W || y < 0 || y > H) continue
+          inside++
+          x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y)
+        }
+      })
+      const pixels = inside ? Math.round(Math.max(x1 - x0, y1 - y0)) : 0
+      if (inside < need) why.push(`${inside} of ${drawn} drawn are in the frame, wanted ${need}`)
+      if (pixels < v.minPixels) why.push(`they fill ${pixels} pixels, wanted ${v.minPixels}`)
+      return { why, drawn, inside, pixels, box: [x0, y0, x1, y1].map(n => Math.round(n)) }
+    }
+
     /** What the frame holds of one animal, in pixels, and why it would not do. */
     S.measure = (name, v) => {
       const o = S.find(name), why = []
       if (!o) return { name, why: ['not in this world'] }
+      if (v.shoal && name === v.subject) {
+        const seen = S.shoal(v, o.getWorldPosition(new T())), rest = S.measureView({ ...v, eye: null, look: o.position.toArray() })
+        return { ...rest, ...seen, name, why: [...seen.why, ...rest.why], at: o.position.toArray().map(n => +n.toFixed(2)) }
+      }
       let mesh = null
       m.game.scene.traverse(n => {
         if (mesh || !n.isMesh || !n.visible || !n.name.startsWith(name + ', ')) return
@@ -190,7 +222,8 @@ async function install(page) {
       if (e.y < ground(e.x, e.z)) why.push('the camera is under the ground')
       const eyeUnder = e.y < water(e.x, e.z), bodyUnder = middle.y < water(middle.x, middle.z)
       if (v.side && eyeUnder !== (v.side === 'water')) why.push(`the camera is ${eyeUnder ? 'under' : 'above'} water, the shot says ${v.side}`)
-      const act = S.family?.animals().find(a => a.name === name)?.act ?? null
+      if (v.clear && name === v.subject && bodyUnder) why.push('it is in the water, the shot says clear of it')
+      const act = S.family?.animals?.().find(a => a.name === name)?.act ?? null
       if (v.act && name === v.subject && act !== v.act) why.push(`it is at '${act}', the shot says '${v.act}'`)
       const light = +liquidDaylight.value.toFixed(3)
       if (v.day && light < .6) why.push(`the shot says day and the daylight is ${light}`)
@@ -204,7 +237,7 @@ async function install(page) {
     S.measureView = v => {
       const why = [], e = camera.position, light = +liquidDaylight.value.toFixed(3), eyeUnder = e.y < water(e.x, e.z)
       if (e.y < ground(e.x, e.z)) why.push('the camera is under the ground')
-      if (e.distanceTo(spot.set(...v.eye)) > 1) why.push(`the camera was pushed ${e.distanceTo(spot).toFixed(1)} m off its place`)
+      if (v.eye && e.distanceTo(spot.set(...v.eye)) > 1) why.push(`the camera was pushed ${e.distanceTo(spot).toFixed(1)} m off its place`)
       if (v.side && eyeUnder !== (v.side === 'water')) why.push(`the camera is ${eyeUnder ? 'under' : 'above'} water, the shot says ${v.side}`)
       if (v.day && light < .6) why.push(`the shot says day and the daylight is ${light}`)
       let hill = false
@@ -213,6 +246,10 @@ async function install(page) {
         hill = ground(x, z) > y + .1
       }
       if (hill) why.push('the look point is behind the ground')
+      if (v.shoal && v.eye) {
+        const seen = S.shoal(v, new T(...v.look))
+        return { name: 'the view', light, eyeUnder, eye: e.toArray().map(n => +n.toFixed(2)), ...seen, why: [...why, ...seen.why] }
+      }
       return { name: 'the view', why, light, eyeUnder, eye: e.toArray().map(n => +n.toFixed(2)) }
     }
     /** One second of an animal's motion, so a settle or a start-up on the first frame can be read. */
@@ -260,13 +297,13 @@ export async function stageFor(page, out) {
      * keeps the terrain there detailed; give false to leave it where it is. `from` is where the animal is
      * known to be ([x, y, z], from `scan`): an animal out of range is not placed at all, so the camera has
      * to arrive before the animal can be followed. `act` is what the family must say it is doing, before
-     * and after the picture; scan with the family first.
+     * and after the picture; scan with the family first. `clear` says its body must be out of the water.
      */
     async take({ file, shows, subject, offset = [2, 1, 3], aim = 0, eye, look, also = [], fov = 42, hour = 12, day = hour >= 8 && hour <= 16,
-      clock, lead = 2.5, side, minPixels = 60, park = 45, from, act, nudge = 0 }) {
+      clock, lead = 2.5, side, minPixels = 60, park = 45, from, act, clear, shoal, nudge = 0 }) {
       if (!subject && !(eye && look)) throw new Error(`${file}: give a subject, or an eye and a look point`)
       const names = [subject, ...also].filter(Boolean)
-      const view = { subject, follow: !eye, offset, aim, eye, look, fov, side, minPixels, day, act }
+      const view = { subject, follow: !eye, offset, aim, eye, look, fov, side, minPixels, day, act, clear, shoal }
       const missing = await page.evaluate(names => names.filter(n => !window.__stage.find(n)), names)
       let seen = missing.map(name => ({ name, why: ['not in this world'] })), trace = null, light = null
       if (!missing.length) {
@@ -291,7 +328,7 @@ export async function stageFor(page, out) {
       const measure = () => page.evaluate(({ names, view }) => names.length ? names.map(n => window.__stage.measure(n, view)) : [window.__stage.measureView(view)], { names, view })
       if (!missing.length) seen = await measure()
       // A short act can be over in a slow frame or two: try either side of the moment before refusing.
-      if (act && clock !== undefined && !nudge && seen.some(s => s.why.some(w => w.startsWith('it is at')))) for (const by of [-.4, .4])
+      if ((act || clear) && clock !== undefined && !nudge && seen.some(s => s.why.some(w => /^it is (at|in) /.test(w)))) for (const by of [-.4, .4, -.8])
         if (await this.take({ ...arguments[0], nudge: by })) return true
       const jpeg = /\.jpe?g$/.test(file)
       const image = await page.screenshot({ type: jpeg ? 'jpeg' : 'png', ...(jpeg ? { quality: 90 } : {}) })
