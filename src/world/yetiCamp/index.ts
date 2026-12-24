@@ -8,7 +8,7 @@ import { retire } from '../../core/retire'
 import type { CastFamily, CastMember } from '../creatures/cast'
 import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
 import { markStaticCurveTree } from '../curve'
-import { currentDeclination, dayNow } from '../sky/dayCycle'
+import { dayNow } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
@@ -16,6 +16,7 @@ import { isGlacialWorld } from '../terrain/glacialFlora/glacialPlacement'
 import { createCampFire } from './fire'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph, yetiSpeechAt } from './language'
 import { createCampObjects } from './objects'
+import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 wind, 3 tall)', group: 'World: Animals',
@@ -99,7 +100,7 @@ export const YETI_CAMP_FAMILY: CastFamily = {
       }
       const hour = hourWhere(hearth.x, size, room)
       solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
-      sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, currentDeclination(room))
+      sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, glacialDeclinationAt(room))
       const night = nightAmount(sun[1])
       const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
       const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
