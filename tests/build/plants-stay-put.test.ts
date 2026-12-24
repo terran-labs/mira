@@ -113,6 +113,11 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
     for (const spot of at) {
       const shaped = world([{ t: SCULPT.carve, ...spot, r: 40, a: 12 }, { t: SCULPT.raise, x: spot.x + 60, z: spot.z, r: 24, a: 9 }]), after = planted(shaped)
       const far = (o: Spot) => Math.hypot(wrapDelta(o.x, spot.x, plain.size), wrapDelta(o.z, spot.z, plain.size)) > REACH
+      let ground = 0
+      for (let i = 0; i < plain.heights.length; i++) {
+        if (shaped.heights[i] !== plain.heights[i] && far({ x: (i % plain.resolution) * plain.cell - plain.size / 2, z: Math.floor(i / plain.resolution) * plain.cell - plain.size / 2 })) ground++
+      }
+      if (ground) moved.push(`the ground itself at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${ground} places`)
       for (const [name, gap] of Object.entries(gaps(shaped, after, o => !far(o)))) {
         if (gap > sits[name] + 0.1) hanging.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${(gap - sits[name]).toFixed(1)} m`)
       }

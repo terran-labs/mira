@@ -22,6 +22,7 @@
  * Rapier or the DOM, so it runs in tests, a worker or a server unchanged. See noise.ts for
  * the determinism rules this file must follow.
  */
+import { sealSeam } from './sampler'
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
 import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
@@ -1616,6 +1617,9 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
     const made = options.made ? complete(structuredClone(data), base.slice(planet.length)) : undefined
+    // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
+    // or one stroke anywhere shifts the ground all along the edge.
+    sealSeam(data)
     complete(data, after).shaped = true
     if (made) data.made = made
     return data
