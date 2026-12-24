@@ -3,17 +3,19 @@
  * quality levels that do not march clouds (desktop Minimal to Medium, phone Minimal to High).
  *
  * It is the lowest fidelity of the one medium, not a second sky. For a view direction it meets
- * the deck at two or three fixed heights inside the column that stands there, and at each one
+ * the deck at one, two or three fixed heights inside the column that stands there, and at each one
  * evaluates the march's own density (src/fx/post/cloudStrata.ts, look 2): the same weather map
  * (coverage, kind, moisture, lift), the same baked shape noise at the same world scale, the same
  * wind drift and the same column base and top. The taps are composited front to back and lit by
  * the same per-frame colours the march works out (cloudLook.ts), so a change of graphics level
  * changes how the sky is computed and not what the sky is.
  *
- * Three looks, chosen by `sky.paintedDeck` (0 keeps the dome's own noise clouds):
- *   1  two taps, lit flat: the march's colours with nothing in the way of the sun
+ * Three looks, chosen by `sky.paintedDeck` (0 keeps the dome's own noise clouds). The look is read when
+ * a graph is built (paintedDeckLook), so each is its own shader:
+ *   1  one tap on the column's one weather read, lit flat: the phone's look, two texture reads a cloud
+ *      pixel and one a clear one. It gives up depth through the column and its own shading.
  *   2  two taps and one tap toward the sun: shaded bases, bright sunward heads, a silver rim
- *   3  three taps, each with its own tap toward the sun: depth through the slab
+ *   3  three taps, each with its own tap toward the sun: depth through the slab. Desktop only.
  *
  * What the march has and this does not: the fine detail noise that eats a cloud's edge into
  * wisps, more than three samples along a sight line, and the march's own haze mix (the dome's
@@ -36,6 +38,7 @@ import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { resolvedQualityProfile } from '../../core/quality'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { bakedCloudAtlas, blankCloudVolume, cloudAtlas } from '../../fx/post/cloudAtlas'
 import {
@@ -77,6 +80,11 @@ export const BASE_BLEED = 0.03, GROUND_BOUNCE = 0.09
 export const SUN_GAIN = 2.2, FILL_GAIN = 0.45, SHADOW_GAIN = 2.5
 
 /** Where in its column each tap stands (share of the column, base 0 to top 1) and the share of the column it stands for. */
+/**
+ * Look 1, the phone's: one tap, [height within the column, share of the column's depth it stands for].
+ * It reads no weather of its own: the column's one reference read serves it (see build).
+ */
+export const PAINTED_TAPS_1: readonly (readonly [number, number])[] = [[0.35, 0.6]]
 export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.45], [0.58, 0.55]]
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
@@ -417,9 +425,22 @@ export interface PaintedDeck {
  * textures or functions, and both are exactly the shipped ones. A change of sky.paintedDeck rebuilds
  * both behind the settings veil (core/quality.ts).
  */
-export function paintedDeckBuilt(): boolean { return Math.round(skyPaintedDeck.value) > 0 }
-/** The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged. */
-export function paintedDeckKey(): string { return paintedDeckBuilt() ? '|pd' : '' }
+export function paintedDeckBuilt(): boolean { return paintedDeckLook() > 0 }
+/**
+ * The look graphs built now paint, 0 for none. Each look is its own shader: look 1 holds one shape tap,
+ * look 3 its thirteen, and neither carries the other's code. Look 3 does not fit a phone's frame (thirteen
+ * taps a cloud pixel), so the phone profile builds look 2 in its place: a choice by profile, never by level.
+ */
+export function paintedDeckLook(): 0 | 1 | 2 | 3 {
+  const look = Math.max(0, Math.min(3, Math.round(skyPaintedDeck.value))) as 0 | 1 | 2 | 3
+  return look === 3 && resolvedQualityProfile() === 'mobile' ? 2 : look
+}
+/**
+ * The post chain's build key fragment: empty at 0, so the shipped graph's key is unchanged.
+ * SLOT(954, slice A): sharedTurn is a build-time choice too. When this deck calls it, add
+ * `weatherShared.value > 0` here and to the dome's build flags (AlienSkyMesh wantSkyFlags, bit 22).
+ */
+export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}` : '' }
 
 let domeDeck: PaintedDeck | null = null
 /** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */
@@ -448,7 +469,7 @@ export function createPaintedDeck(): PaintedDeck {
     if (id !== undefined && id === s.id) return s
     s.id = id
     const source = deck.source
-    const mode = Math.round(skyPaintedDeck.value)
+    const mode = paintedDeckLook()
     // Nothing is baked while drawing: without the shape noise (prepare) the dome's own clouds stay.
     const atlas = mode > 0 ? bakedCloudAtlas() : null
     s.on = source && atlas ? mode : 0
@@ -511,8 +532,11 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean): N => Fn((_: unknown[], builder: N) => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook()): N => Fn((_: unknown[], builder: N) => {
     deck.prepare()
+    // The look is fixed when the graph is built (paintedDeckLook): its taps are counted here in JavaScript.
+    const taps = look === 3 ? PAINTED_TAPS_3 : look === 2 ? PAINTED_TAPS_2 : PAINTED_TAPS_1
+    const oneRead = look <= 1
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
@@ -522,8 +546,9 @@ export function createPaintedDeck(): PaintedDeck {
      * The march's density at a world point (cloudStrata.ts makeSampleDensityAtlas), without the
      * detail noise: writes density to `rho` and the height within the cloud to `within`.
      * `blur` softens the edge as the march does for a long step; a tap toward the sun passes none.
+     * `known` is a weather read already taken for this column, used in place of one here.
      */
-    const sampleDeck = (point: N, blur: N | null, rho: N, within: N) => {
+    const sampleDeck = (point: N, blur: N | null, rho: N, within: N, known: N | null = null) => {
       const radial = point.sub(centre).toVar()
       const invDist = float(1).toVar()
       const xz2 = float(0).toVar()
@@ -551,7 +576,8 @@ export function createPaintedDeck(): PaintedDeck {
         })
       })
       const place01 = horizontal.mul(invTileSize).toVar()
-      const weather = deckWeather(place01).toVar()
+      // Look 1 hands in the column's reference read: no second look at the weather map.
+      const weather = known ?? deckWeather(place01).toVar()
       /** The shape noise's place for this column, as the march moves and stretches it. */
       const shapeAt = (kind: N, sheet: N, tower: N, hb: N): N => {
         const moved = vec2(0, 0).toVar()
@@ -688,7 +714,8 @@ export function createPaintedDeck(): PaintedDeck {
         // Clear air here and a steep sight line: every tap stands within a map cell of this read, so none is taken.
         const steep = select(curved, abs(b.add(tRef)).div(radius.add(base)), abs(direction.y)).greaterThan(0.5)
         const clearHere = coverBase.add(refWeather.r.mul(coverScale)).add(refWeather.a.mul(liftScale)).add(rKind.mul(anvilScale)).lessThanEqual(0.004)
-        If(steep.and(clearHere).not(), () => {
+        // Look 1 takes its weather from this read alone, so clear air here is clear at any slant.
+        If(oneRead ? clearHere.not() : steep.and(clearHere).not(), () => {
 
         // The light, as the march sets it up once a pixel. None of it is built for the opacity alone.
         const L = !lit ? null : (() => {
@@ -720,23 +747,22 @@ export function createPaintedDeck(): PaintedDeck {
         return { deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
         })()
 
-        const three = mode.greaterThan(2.5).toVar()
-        const shadowed = mode.greaterThan(1.5).toVar()
-        const tapCount = select(three, int(3), int(2)).toVar()
+        const tapCount = taps.length
+        /** A tap's height or share (column 0 or 1 of its row), picked by the tap's index. */
+        const pick = (k: N, column: 0 | 1): N => taps.slice(1).reduce<N>((rest, row, i) => select(k.equal(i + 1), float(row[column]), rest), float(taps[0][column]))
         // From over the deck the taps run top down, so the nearest is still composited first.
         const fromAbove = origin.y.greaterThan(base.add(refHeight.mul(thickness))).toVar()
         const transmission = float(1).toVar(), radiance = vec3(0).toVar()
         const tau = float(0).toVar()
-        const [a2, b2] = PAINTED_TAPS_2, [a3, b3, c3] = PAINTED_TAPS_3
         Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'tap' } as never, ({ tap }: N) => {
-          const k = select(fromAbove, tapCount.sub(1).sub(tap), tap).toVar()
-          const at = select(three, select(k.equal(0), float(a3[0]), select(k.equal(1), float(b3[0]), float(c3[0]))), select(k.equal(0), float(a2[0]), float(b2[0]))).toVar()
-          const share = select(three, select(k.equal(0), float(a3[1]), select(k.equal(1), float(b3[1]), float(c3[1]))), select(k.equal(0), float(a2[1]), float(b2[1])))
+          const k = select(fromAbove, int(tapCount - 1).sub(tap), tap).toVar()
+          const at = pick(k, 0).toVar()
+          const share = pick(k, 1)
           const t = reach(rShift.add(at.mul(rSpan))).toVar()
           If(t.greaterThan(0).and(t.lessThan(stop)).and(transmission.greaterThan(0.02)), () => {
             const point = origin.add(direction.mul(t)).toVar()
             const rho = float(0).toVar(), within = float(0).toVar()
-            sampleDeck(point, softness, rho, within)
+            sampleDeck(point, softness, rho, within, oneRead ? refWeather : null)
             If(rho.greaterThan(0.001), () => {
               // How far the sight line runs through this tap's share of the column: longer at a slant.
               const upright = select(curved, abs(b.add(t)).div(radius.add(base)), abs(direction.y)).max(0.06)
@@ -753,13 +779,13 @@ export function createPaintedDeck(): PaintedDeck {
               If(hasSun, () => {
                 // Look 2 reads toward the sun at its first tap and lets the next keep a share of that depth;
                 // look 3 reads at every tap. Look 1 has nothing in the sun's way.
-                If(shadowed.and(three.or(tap.equal(0))), () => {
+                const sunTap = () => {
                   const rhoSun = float(0).toVar(), unused = float(0).toVar()
                   sampleDeck(point.add(sunTapVec), null, rhoSun, unused)
                   tau.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
-                }).ElseIf(shadowed, () => {
-                  tau.mulAssign(0.6)
-                })
+                }
+                if (look === 3) sunTap()
+                else if (look === 2) If(tap.equal(0), sunTap).Else(() => { tau.mulAssign(0.6) })
                 if (useF16) {
                   const step = (paintedDirectF16({
                     tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare, backlitIn: backlit,
