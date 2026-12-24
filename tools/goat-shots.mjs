@@ -21,7 +21,7 @@ import { chromium } from 'playwright-core'
 const [out = '/tmp/mira820-goats', ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const SIZES = flag('sizes', 'desktop,phone').split(',')
-const TAKES = flag('takes', 'road,portrait,billy,detail,bound,aside,creep,weave').split(',')
+const TAKES = flag('takes', 'road,portrait,billy,detail,bound,aside,creep,weave,touch').split(',')
 const SEED = Number(flag('seed', 894493)), BAND = Number(flag('band', 0))
 const LEVEL = Number(flag('level', 4)), HOUR = Number(flag('hour', 10))
 const VIEW = { desktop: { width: 1280, height: 720 }, phone: { width: 390, height: 844 } }
@@ -39,9 +39,11 @@ const initHook = () => {
   performance.now = () => virtual
   const raf = window.requestAnimationFrame.bind(window)
   window.__frames = 0
+  // Time stops of itself at this frame, however long the script takes to notice.
+  window.__until = Infinity
   window.requestAnimationFrame = cb => raf(t => {
     // While a screenshot is taken (`__hold`), time stands still, so saved frames are consecutive.
-    if (t !== lastReal) { lastReal = t; if (!window.__hold) { virtual += 1000 / 60; window.__frames++ } }
+    if (t !== lastReal) { lastReal = t; if (!window.__hold && window.__frames < window.__until) { virtual += 1000 / 60; window.__frames++ } }
     cb(virtual)
     window.__afterFrame?.()
   })
@@ -73,8 +75,8 @@ const install = async ([band, seconds]) => {
     return new V(x, Math.max(land(x, z), target.y) + up, z)
   }
   const look = (eye, target, fov) => { window.__afterFrame = () => s.camera.setCinematicPose(eye, target, fov); s.camera.setCinematicPose(eye, target, fov) }
-  /** As `look`, turning with the goats, and with the buggy while it is among them. */
-  const follow = (eye, target, fov) => {
+  /** As `look`, turning with the goats, and with the buggy while it is among them; or only with the goat nearest the buggy. */
+  const follow = (eye, target, fov, one = false) => {
     const aim = target.clone(), to = target.clone(), up = target.y - land(target.x, target.z)
     let seen = window.__frames
     look(eye, target, fov)
@@ -86,7 +88,11 @@ const install = async ([band, seconds]) => {
         for (const { at } of goats) { to.x += at[0] / 4; to.z += at[2] / 4 }
         const dx = buggy.at[0] - to.x, dz = buggy.at[2] - to.z, share = .4 * Math.max(0, Math.min(1, (12 - Math.hypot(dx, dz)) / 6))
         to.x += dx * share; to.z += dz * share; to.y = land(to.x, to.z) + up
-        aim.lerp(to, .03)
+        if (one) {
+          const near = goats.map(({ at }) => ({ at, off: Math.hypot(at[0] - buggy.at[0], at[2] - buggy.at[2]) })).sort((a, b) => a.off - b.off)[0]
+          to.set(near.at[0], near.at[1] + .5, near.at[2])
+        }
+        aim.lerp(to, one ? .06 : .03)
       }
       s.camera.setCinematicPose(eye, aim, fov)
     }
@@ -160,8 +166,8 @@ const install = async ([band, seconds]) => {
       cue(t, lead); look(eye, all, phone ? 50 : 36)
       return { t, bounding: best, reach: round(reach), dist: round(eye.distanceTo(all)), eye: spot(eye), at: spot(all) }
     }
-    if (name === 'creep' || name === 'weave') {
-      const weaving = name === 'weave', pace = weaving ? CARELESS : CREEP
+    if (name === 'creep' || name === 'weave' || name === 'touch') {
+      const touch = name === 'touch', weaving = name === 'weave' || touch, pace = weaving ? CARELESS : CREEP
       const shelf = (s.terrain.data.graniteShelves ?? []).find(l => l.x === home.x && l.z === home.z)
       if (!shelf) throw Error(`band ${band} does not live on a shelf`)
       // The shelf's own line, from the way up to it onto the floor.
@@ -193,7 +199,7 @@ const install = async ([band, seconds]) => {
       const [ax, az] = onLine(d - 2), [bx, bz] = onLine(d + 2)
       const eye = camera(all, 14 * wide, 3, Math.atan2(bz - az, bx - ax) + .75)
       // Two seconds under way before the first recorded frame, at which it is some seventeen metres off.
-      cue(t + 1, lead); follow(eye, all, phone ? 55 : 42)
+      cue(t + 1, lead); follow(eye, all, touch ? (phone ? 34 : 20) : phone ? 55 : 42, touch)
       window.goatDrive = () => {
         const [x, z] = onLine(from), [nx, nz] = onLine(from + 2), dx = (nx - x) / 2, dz = (nz - z) / 2
         s.player.teleport({ x, y: land(x, z) + .8, z }, Math.atan2(-dx, -dz))
@@ -265,10 +271,12 @@ const install = async ([band, seconds]) => {
 }
 
 const SECONDS = 5
+/** Let time run on by exactly `n` frames, and stop there. */
 const ticks = async (page, n) => {
-  const from = await page.evaluate(() => window.__frames)
-  await page.waitForFunction(({ from, n }) => window.__frames >= from + n, { from, n }, { timeout: 180000 })
+  const until = await page.evaluate(n => window.__until = window.__frames + n, n)
+  await page.waitForFunction(until => window.__frames >= until, until, { timeout: 180000 })
 }
+const run = page => page.evaluate(() => { window.__until = Infinity })
 const veil = page => page.waitForFunction(() => !document.querySelector('.quality-change-veil'), null, { timeout: 120000 })
 const shot = async (page, path) => {
   await page.evaluate(() => { window.__hold = true })
@@ -307,10 +315,10 @@ try {
       const entry = { size, name, level: LEVEL, hour: HOUR, world }
       report.push(entry)
       try {
-        const driven = name === 'aside' || name === 'creep' || name === 'weave', clip = driven || name === 'bound'
+        const driven = name === 'aside' || name === 'creep' || name === 'weave' || name === 'touch', clip = driven || name === 'bound'
         entry.take = await page.evaluate(([n, lead, phone]) => window.goatTake(n, lead, phone), [name, 3, phone])
         // The camera settles and the goats are about their business before anything is recorded.
-        await ticks(page, 30); await veil(page)
+        await ticks(page, 30); await run(page); await veil(page)
         await ticks(page, clip ? 60 : 150)
         if (name === 'detail') {
           entry.frames = []
@@ -327,7 +335,7 @@ try {
           // The buggy is set down out of frame and is at speed before the first recorded frame.
           if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'aside' ? 66 : name === 'creep' ? 120 : 60) } else await ticks(page, 90)
           entry.frames = []
-          const count = (name === 'creep' ? 22 : name === 'weave' ? 14 : name === 'aside' ? 9 : SECONDS) * 30
+          const count = (name === 'creep' ? 22 : name === 'weave' ? 14 : name === 'touch' ? 9 : name === 'aside' ? 9 : SECONDS) * 30
           for (let f = 0; f < count; f++) {
             await ticks(page, 2)
             entry.frames.push(await shot(page, `${dir}/f${String(f).padStart(3, '0')}.jpg`))
@@ -336,6 +344,7 @@ try {
         }
         console.log(JSON.stringify({ size, name, take: entry.take, first: entry.frames[0], errors: errors.length }))
       } catch (e) { failed++; entry.error = String(e); console.log(JSON.stringify({ size, name, error: entry.error })) }
+      await run(page)
       entry.errors = errors.splice(0)
       await save()
     }

@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
-import { bubbleHeight, newBubbleRide, stepBubbleRide, type BubbleRide, type Rammer } from '../bubbleRide'
+import { applyBubbleRide, newBubbleRide, stepBubbleRide, type BubbleRide, type Rammer } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planMakeWay, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -815,7 +815,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   /** Forget what a goat was doing: its body is about to be another band's. */
   const release = (goat: Deer) => {
     forgetTrips(goat)
-    goat.quietSince = goat.visit = undefined
+    goat.quietSince = goat.visit = goat.ride = goat.landed = undefined
     goat.feed = undefined
     goat.touching?.clear()
     goat.shieldState = createCreatureShieldState()
@@ -1051,14 +1051,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.visitor = undefined
         break
       }
-      // One that could not get clear in time is carried clear in its bubble, and shakes its head once it is down.
-      let carried = false, asideX = 0, asideZ = 0, up = 0
+      // One still in the way takes a few quick steps, or is carried clear in its bubble when there is no
+      // time for them, and then shakes its head once it is down.
+      let dodging = false
       if (of.sidesteps && faunaShield.value > 0) {
-        const ride = deer.ride ??= newBubbleRide(), was = ride.lift > .01
-        carried = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: member.spec.species.radius*member.spec.scale },
+        const ride = deer.ride ??= newBubbleRide(), was = ride.lift > .01, { species, scale } = member.spec
+        dodging = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: species.radius*scale, scale },
           rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
-        if (carried) { asideX = ride.x; asideZ = ride.z; up = bubbleHeight(ride,land(pose.x+asideX,pose.z+asideZ)-land(pose.x,pose.z)) }
-        else if (was) deer.landed = simTime
+        if (was && ride.lift <= .01) deer.landed = simTime
+        if (dodging) applyBubbleRide(ride,member,land,pose)
       }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < Math.min(of.most,of.range*reach)**2 && !(of === goatHerd && index >= goatsDrawn.value)
@@ -1071,14 +1072,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         continue
       }
       shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
-      deer.shieldState.carrying = carried && deer.ride!.lift > .05
-      if (!paused) syncShield(deer,pose.x+asideX,pose.y+up,pose.z+asideZ,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
+      deer.shieldState.carrying = dodging && deer.ride!.lift > .04
+      if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
-      root.position.x += of.offsetX+asideX; root.position.z += of.offsetZ+asideZ; root.position.y += up
+      root.position.x += of.offsetX; root.position.z += of.offsetZ
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
         const patch = deer.hooves[i], foot = pose.feet[i]
-        patch.visible = close && foot.stance === 1 && distance < 45*45 && !carried
+        patch.visible = close && foot.stance === 1 && distance < 45*45
         if (patch.visible) patch.position.set(foot.x+of.offsetX,foot.y+.014,foot.z+of.offsetZ)
       }
       // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
@@ -1121,8 +1122,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
-      let feed = Math.max(pose.graze,pose.drink)
-      if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
+      let feed = dodging ? 0 : Math.max(pose.graze,pose.drink)
+      if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*(dodging ? 6 : 2.5))
       const down = deer.landed === undefined ? 1.4 : Math.min(1.4,simTime-deer.landed), shaking = Math.max(0,Math.sin(Math.PI*down/1.4))
       deer.animate(shown%3600+phase,{
         feed: feed*(1-shaking), alert: Math.max(.75*pose.look,curiosity,shaking),
