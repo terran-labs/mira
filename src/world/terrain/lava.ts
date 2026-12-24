@@ -40,6 +40,7 @@ import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { FORD_ROAD_GRADE, FORD_STRETCH, fordsTested } from './roadFords'
 import { HeightSampler } from './sampler'
 import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed } from './hydrology'
 
@@ -115,6 +116,8 @@ export interface LavaRiver {
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
   source?: LavaPool
+  /** Set where the river stopped at a road the ford rule would not let it cross (roadFords.ts). */
+  stoppedAtRoad?: true
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -154,15 +157,19 @@ function fordsOn(data: TerrainData): boolean {
 
 /** Half the width of a ford along the river: the road's level strip plus 2 m each side. */
 const FORD_HALF = ROAD_FLAT_HALF + 2
-/** The steepest a road may run where a river fords it: water cannot lie level across a slope. */
-const FORD_ROAD_GRADE = 0.06
+/** The grade a ford's ramp rises at, unless the stream arrives too deep for it. */
+const FORD_RAMP_GRADE = MAX_GRADE * 0.8
+/** The grades a ramp may take on a road held to the ford rule, gentlest first. Its limit is the road's. */
+const FORD_RAMP_GRADES = [FORD_RAMP_GRADE, MAX_GRADE * 0.9, MAX_GRADE]
 /**
- * How far along a road, each way from the channel's edge, a ford's ramp may regrade it
- * (gradeFordBanks), and so how far each way a road must be gentle to be forded (fordableAt).
- * A ramp at the usual 0.16 meets a road rising at FORD_ROAD_GRADE within this run where the
- * stream arrives up to 2.2 m below the road.
+ * The river planner holds a river's points FORD_STRETCH from a steep stretch; the line between two
+ * points 6 m apart can pass a little nearer. The check on the carved river allows for that.
  */
-const FORD_RAMP_RUN = 22
+const FORD_GENTLE_WITHIN = FORD_STRETCH - 2
+/** How far inside the edge of its reach a ramp must have met the road: one cell. */
+const FORD_RAMP_RIM = 4
+/** Where across a road a ramp is checked: the centre, the flat's edges and half way up each shoulder. */
+const FORD_MEET_OFFSETS = [0, -ROAD_FLAT_HALF, ROAD_FLAT_HALF, -ROAD_FLAT_HALF - ROAD_SHOULDER / 2, ROAD_FLAT_HALF + ROAD_SHOULDER / 2]
 
 /** Lake surface above the flat caldera floor. */
 export const LAKE_DEPTH = 1.5
@@ -249,20 +256,14 @@ function calderaOutflow(data: TerrainData, sampler: HeightSampler): Planned {
 }
 
 /**
- * Whether a river may cross `road` at (x, z) as a shallow ford.
- *
- * The ring round the mountain's foot is level ground and may be forded anywhere. A hill road or
- * a planned outer road (#1009; they run at up to MAX_GRADE, where the classic level stubs they
- * replace were fordable outright) only where it is gentle over the whole stretch the ford's
- * ramp may regrade. A stream that arrives below the road has the road cut down to it on either
- * bank (gradeFordBanks), and a ramp rising at 0.16 never meets a road that climbs away at 0.19:
- * the cut just stopped, a 1.1 m step in the road two points past its ford (Desert 417,
- * 24 December 2026, 18 degrees on the collider against a rule of 15). Elsewhere the river stops
- * at the road, as it does at the road that climbs the mountain.
+ * Whether the classic river planner may cross `road` at (x, z) as a shallow ford: the plan's half
+ * of the ford rule (roadFords.ts). The ring round the mountain's foot anywhere; a hill road or a
+ * planned outer road only where every step of it within FORD_STRETCH along the road is gentle.
+ * Elsewhere the river stops at the road, as it does at the road that climbs the mountain.
  */
 function fordableAt(road: Road, x: number, z: number, minGround?: number): boolean {
-  if (road.kind === 'plain' && !road.arrives) return true
   if (road.kind !== 'hill' && road.kind !== 'plain') return false
+  if (!fordsTested(road)) return true
   const pts = road.points
   if (pts.length < 2) return false
   let bestI = 0
@@ -272,17 +273,15 @@ function fordableAt(road: Road, x: number, z: number, minGround?: number): boole
     if (d < bestD) { bestD = d; bestI = i }
   }
   if (minGround !== undefined && minGround < pts[bestI].y - 0.5) return false
-  // Gentle on every step of the road within the ramp's reach, each way from the crossing.
-  const reach = CHANNEL_HALF + FORD_RAMP_RUN
   for (const dir of [-1, 1]) {
     let run = 0
-    for (let i = bestI; run < reach; i += dir) {
+    for (let i = bestI; run < FORD_STRETCH; i += dir) {
       const j = i + dir
       if (j < 0 || j >= pts.length) break
       const ds = Math.sqrt(sq(pts[j].x - pts[i].x) + sq(pts[j].z - pts[i].z))
       if (Math.abs(pts[j].y - pts[i].y) > FORD_ROAD_GRADE * ds) return false
       // (Two points on one spot would never advance the run.)
-      run += ds > 1e-4 ? ds : reach
+      run += ds > 1e-4 ? ds : FORD_STRETCH
     }
   }
   return true
@@ -491,33 +490,239 @@ function scorch(data: TerrainData, i: number, d: number): void {
   if (w > data.volcanic[i]) data.volcanic[i] = w
 }
 
-/**
- * A stream can arrive below a graded road. Give the player a ramp down to
- * the crossing on either bank, sized by that height difference.
- *
- * The ramp runs FORD_RAMP_RUN from the channel's edge, the stretch a forded road is gentle over
- * (fordableAt), and is cut only where it lies below the road. Rising at 0.16 it has met a road
- * that gentle inside the run wherever the stream arrives up to 2.2 m down; for a deeper stream
- * it rises as steeply as it must to meet the road by the end of the run, up to the road limit.
- * So it ends on the road and never in a step.
- */
-function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRiver): void {
-  for (let j = 1; j < river.points.length; j++) {
-    const a = river.points[j - 1], b = river.points[j]
+/** One ford: the road, and the river's segments beside it (river points `from - 1` to `to`). */
+interface FordCrossing {
+  road: Road
+  from: number
+  to: number
+}
+
+/** Where a river runs over or right beside a road, one crossing for each road and stretch. */
+function fordCrossings(data: TerrainData, points: readonly LavaRiverPoint[]): FordCrossing[] {
+  const out: FordCrossing[] = []
+  const near = FORD_HALF + data.cell
+  let open: FordCrossing | null = null
+  for (let j = 1; j < points.length; j++) {
+    const a = points[j - 1], b = points[j]
     const x = (a.x + b.x) / 2, z = (a.z + b.z) / 2
     const ix = Math.round((x + data.size / 2) / data.cell), iz = Math.round((z + data.size / 2) / data.cell)
-    if (data.roadDist[iz * data.resolution + ix] > FORD_HALF + data.cell) continue
-    const cut = Math.max(sampler.heightAt(a.x, a.z) - a.y, sampler.heightAt(b.x, b.z) - b.y) + FORD_DEPTH
-    if (cut <= 0) continue
-    const approachGrade = Math.min(MAX_GRADE, Math.max(MAX_GRADE * 0.8, FORD_ROAD_GRADE + cut / FORD_RAMP_RUN))
-    const reach = CHANNEL_HALF + FORD_RAMP_RUN + data.cell
-    visitNearPolyline(data, [a, b], false, reach, (i, distance, _seg, t) => {
-      const road = smoothstep(ROAD_FLAT_HALF + ROAD_SHOULDER, ROAD_FLAT_HALF, data.roadDist[i])
-      if (!road) return
-      const bed = a.y + (b.y - a.y) * t - FORD_DEPTH
-      const ramp = bed + Math.max(0, distance - CHANNEL_HALF) * approachGrade
-      if (ramp < data.heights[i]) data.heights[i] += road * (ramp - data.heights[i])
-    })
+    if (data.roadDist[iz * data.resolution + ix] > near) { open = null; continue }
+    // The road it is: the nearest one. (The grid's distance is read a cell off, hence the slack.)
+    let road: Road | null = null
+    let best = near + data.cell
+    for (const r of data.roads) {
+      const d = distanceToPolylineCapped(r.points, r.closed, x, z, best)
+      if (d < best) { best = d; road = r }
+    }
+    if (!road) { open = null; continue }
+    if (open && open.road === road) open.to = j
+    else { open = { road, from: j, to: j }; out.push(open) }
+  }
+  return out
+}
+
+/** Scratch for fordRampAt and roadPlanAt, so the cut's inner loop allocates nothing. */
+const fordAt = { ramp: 0, d: 0 }
+const planAt = { y: 0, d: 0 }
+
+/**
+ * A ford's ramp at (x, z): it leaves the river's bed at the channel's edge and rises with the
+ * distance from the river's line. Fills `fordAt` with its height there and that distance.
+ */
+function fordRampAt(points: readonly LavaRiverPoint[], c: FordCrossing, x: number, z: number, grade: number): void {
+  let ramp = Infinity
+  let near = Infinity
+  for (let j = c.from; j <= c.to; j++) {
+    const a = points[j - 1], b = points[j]
+    const dx = b.x - a.x, dz = b.z - a.z
+    const len2 = dx * dx + dz * dz
+    let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const d = Math.sqrt(sq(a.x + dx * t - x) + sq(a.z + dz * t - z))
+    const h = a.y + (b.y - a.y) * t - FORD_DEPTH + Math.max(0, d - CHANNEL_HALF) * grade
+    if (h < ramp) ramp = h
+    if (d < near) near = d
+  }
+  fordAt.ramp = ramp
+  fordAt.d = near
+}
+
+/** A road's planned height at its nearest point to (x, z), and the distance to it, in `planAt`. */
+function roadPlanAt(road: Road, x: number, z: number): void {
+  const pts = road.points
+  const n = pts.length
+  const steps = road.closed ? n : n - 1
+  let best = Infinity
+  let y = n ? pts[0].y : 0
+  for (let k = 0; k < steps; k++) {
+    const a = pts[k], b = pts[k + 1 < n ? k + 1 : 0]
+    const dx = b.x - a.x, dz = b.z - a.z
+    const len2 = dx * dx + dz * dz
+    let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+    t = t < 0 ? 0 : t > 1 ? 1 : t
+    const d2 = sq(a.x + dx * t - x) + sq(a.z + dz * t - z)
+    if (d2 < best) { best = d2; y = a.y + (b.y - a.y) * t }
+  }
+  planAt.y = y
+  planAt.d = Math.sqrt(best)
+}
+
+/**
+ * Whether a ford's ramp has met its road by the edge of its reach, so that the cut ends on the
+ * road and not in a step. The cut is made only inside the reach and only where the ramp lies
+ * below the road's plan, so it ends cleanly exactly when, in the last FORD_RAMP_RIM of the
+ * reach, the ramp is nowhere below the plan. An open road that ends inside the reach must have
+ * been met by its end: what lies past it is a junction or a turnout, and neither is this road.
+ */
+function fordRampMeets(points: readonly LavaRiverPoint[], c: FordCrossing, grade: number, reach: number): boolean {
+  const pts = c.road.points
+  const n = pts.length
+  const steps = c.road.closed ? n : n - 1
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (let j = c.from - 1; j <= c.to; j++) {
+    const p = points[j]
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.z < minZ) minZ = p.z
+    if (p.z > maxZ) maxZ = p.z
+  }
+  const pad = reach + ROAD_FLAT_HALF + ROAD_SHOULDER + 16
+  for (let k = 0; k < steps; k++) {
+    const a = pts[k], b = pts[k + 1 < n ? k + 1 : 0]
+    if (a.x < minX - pad || a.x > maxX + pad || a.z < minZ - pad || a.z > maxZ + pad) continue
+    const dx = b.x - a.x, dz = b.z - a.z
+    const len = Math.sqrt(dx * dx + dz * dz)
+    if (len < 1e-6) continue
+    const nx = -dz / len, nz = dx / len
+    const parts = Math.max(1, Math.ceil(len / 2))
+    for (let q = 0; q < parts; q++) {
+      const t = q / parts
+      const x = a.x + dx * t, z = a.z + dz * t, y = a.y + (b.y - a.y) * t
+      for (const off of FORD_MEET_OFFSETS) {
+        fordRampAt(points, c, x + nx * off, z + nz * off, grade)
+        if (fordAt.d <= reach && fordAt.d > reach - FORD_RAMP_RIM && fordAt.ramp < y - 0.02) return false
+      }
+    }
+  }
+  if (!c.road.closed && n > 0) {
+    for (const e of [pts[0], pts[n - 1]]) {
+      fordRampAt(points, c, e.x, e.z, grade)
+      if (fordAt.d <= reach && fordAt.ramp < e.y - 0.02) return false
+    }
+  }
+  return true
+}
+
+/**
+ * The grade a ford's ramp takes on a road held to the ford rule (roadFords.ts), or 0 where the
+ * river may not ford it: a step of the road within reach of the river's line is steeper
+ * than FORD_ROAD_GRADE, or the ramp, even at the road's own limit, has not met the road inside
+ * that stretch. This is the rule itself, read on the river as it will be carved; the planners
+ * only steer rivers away from crossings it would refuse.
+ */
+function fordRampGrade(points: readonly LavaRiverPoint[], c: FordCrossing): number {
+  const pts = c.road.points
+  const n = pts.length
+  const steps = c.road.closed ? n : n - 1
+  for (let k = 0; k < steps; k++) {
+    const a = pts[k], b = pts[k + 1 < n ? k + 1 : 0]
+    const rise = b.y - a.y
+    if (rise * rise <= FORD_ROAD_GRADE * FORD_ROAD_GRADE * (sq(b.x - a.x) + sq(b.z - a.z))) continue
+    fordRampAt(points, c, a.x, a.z, FORD_RAMP_GRADE)
+    if (fordAt.d <= FORD_GENTLE_WITHIN) return 0
+    fordRampAt(points, c, b.x, b.z, FORD_RAMP_GRADE)
+    if (fordAt.d <= FORD_GENTLE_WITHIN) return 0
+  }
+  for (const grade of FORD_RAMP_GRADES) if (fordRampMeets(points, c, grade, FORD_STRETCH)) return grade
+  return 0
+}
+
+/**
+ * The first ford along a river that the ford rule refuses, as the number of the river's points
+ * to keep so that it stops clear of that road; or -1 where every ford holds.
+ */
+function refusedFord(data: TerrainData, points: readonly LavaRiverPoint[]): number {
+  for (const c of fordCrossings(data, points)) {
+    if (!fordsTested(c.road) || fordRampGrade(points, c) > 0) continue
+    let k = c.from - 1
+    while (k > 0 && withinPolyline(c.road.points, c.road.closed, points[k].x, points[k].z, ROAD_CLEARANCE)) k--
+    return k + 1
+  }
+  return -1
+}
+
+/**
+ * A stream can arrive below a graded road. Give the player a ramp down to the crossing on
+ * either bank: the road's own plan, lowered to the ramp wherever the ramp lies below it.
+ *
+ * The ramp regrades only the road it fords, and that road's shoulder with it. Another road's
+ * flat is left alone and blended to from the side: nothing built beside a road regrades the road
+ * (Badlands 1, 24 December 2026: a ford on the foot ring cut 1.2 m out of a coast road 30 m
+ * away that had no ford at all).
+ *
+ * On a road held to the ford rule the cut stays inside FORD_STRETCH and the ramp takes the
+ * gentlest grade that has met the road by there; refusedFord has already stopped any river
+ * whose ramp could not. On the foot ring, level ground a river may ford anywhere, the ramp runs
+ * as far as the depth of the stream needs.
+ */
+function gradeFordBanks(data: TerrainData, sampler: HeightSampler, river: LavaRiver): void {
+  const points = river.points
+  const n = data.resolution
+  const cell = data.cell
+  const half = data.size / 2
+  for (const c of fordCrossings(data, points)) {
+    let grade = FORD_RAMP_GRADE
+    let reach = 0
+    if (fordsTested(c.road)) {
+      grade = fordRampGrade(points, c)
+      if (!(grade > 0)) continue
+      reach = FORD_STRETCH
+    } else {
+      for (let j = c.from; j <= c.to; j++) {
+        const a = points[j - 1], b = points[j]
+        const cut = Math.max(sampler.heightAt(a.x, a.z) - a.y, sampler.heightAt(b.x, b.z) - b.y) + FORD_DEPTH
+        if (cut > 0) reach = Math.max(reach, CHANNEL_HALF + cut / grade + cell)
+      }
+      if (!(reach > 0)) continue
+      // A little further where that lets the ramp end on the road.
+      for (let more = 0; more <= 24; more += 8) {
+        if (fordRampMeets(points, c, grade, reach + more)) { reach += more; break }
+      }
+    }
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (let j = c.from - 1; j <= c.to; j++) {
+      const p = points[j]
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.z < minZ) minZ = p.z
+      if (p.z > maxZ) maxZ = p.z
+    }
+    const ix0 = Math.max(0, Math.floor((minX - reach + half) / cell)), ix1 = Math.min(n - 1, Math.ceil((maxX + reach + half) / cell))
+    const iz0 = Math.max(0, Math.floor((minZ - reach + half) / cell)), iz1 = Math.min(n - 1, Math.ceil((maxZ + reach + half) / cell))
+    const edge = ROAD_FLAT_HALF + ROAD_SHOULDER
+    for (let iz = iz0; iz <= iz1; iz++) {
+      const z = iz * cell - half
+      for (let ix = ix0; ix <= ix1; ix++) {
+        const i = iz * n + ix
+        if (data.roadDist[i] >= edge) continue
+        const x = ix * cell - half
+        fordRampAt(points, c, x, z, grade)
+        if (fordAt.d > reach) continue
+        const ramp = fordAt.ramp
+        const h = data.heights[i]
+        if (!(h > ramp)) continue
+        roadPlanAt(c.road, x, z)
+        const cut = planAt.y - ramp
+        if (planAt.d >= edge || cut <= 0) continue
+        let w = smoothstep(edge, ROAD_FLAT_HALF, planAt.d)
+        for (const r of data.roads) {
+          if (r === c.road || !(w > 0)) continue
+          const d = distanceToPolylineCapped(r.points, r.closed, x, z, edge)
+          if (d < edge) w *= smoothstep(ROAD_FLAT_HALF, edge, d)
+        }
+        if (w > 0) data.heights[i] = Math.max(ramp, h - w * cut)
+      }
+    }
   }
 }
 
@@ -1065,123 +1270,155 @@ export const lavaPass: TerrainPass = {
       }
     }
 
+    // (#1009) Whether a river so far has stopped at a road it might not ford.
+    let stoppedAny = false
     for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
-      // Pool at the river mouth, backing up the river if the pool would touch a road.
-      let pts = plan.pts
-      const end = pts[pts.length - 1]
-      const noPoolDisc = Boolean(plan.seaMouth || plan.tributary)
-      let pool: LavaPool | null = noPoolDisc
-        ? { x: end.x, z: end.z, radius: CHANNEL_HALF, surface: plan.endSurface ?? 0 }
-        : null
-      if (v2 && !pool && plan.lakeRadius) {
-        // Broad natural terminal lake inside a truly landlocked basin (#569 Pillar 3).
-        const radius = plan.lakeRadius
-        pool = { x: end.x, z: end.z, radius, surface: ringMin(s, end.x, end.z, radius) - 0.4 }
-      }
-      const maxBack = plan.overflow ? 10 : 5
       const basePoolRoll = next()
-      for (let back = 0; back < maxBack && pts.length > 9 && !pool; back++) {
-        const end = pts[pts.length - 1]
-        const prev = pts[Math.max(0, pts.length - 4)]
-        const [dx, dz] = normalize2(end.x - prev.x, end.z - prev.z)
-        // A short stretch between two wraps of the road gets a small pool that fits there.
-        const radius = pts.length < 34 || (plan.overflow && back >= 4)
-          ? 9 + basePoolRoll * 5
-          : 18 + basePoolRoll * 18
-        const px = end.x + dx * radius * 0.7
-        const pz = end.z + dz * radius * 0.7
-        const roadLimit = radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4
-        const clear = data.roads.every(
-          (r) => distanceToPolylineCapped(r.points, r.closed, px, pz, roadLimit + 0.001) > roadLimit,
-        ) && pools.every((p) => sq(p.x - px) + sq(p.z - pz) > sq(p.radius + radius + 20))
-        if (clear) pool = { x: px, z: pz, radius, surface: ringMin(s, px, pz, radius) - 0.4 }
-        else pts = pts.slice(0, pts.length - 3)
+      let from = plan.pts
+      let seaMouth = plan.seaMouth
+      let tributary = plan.tributary
+      let lakeRadius = plan.lakeRadius
+      let stopped = false
+      if (tributary && stoppedAny) {
+        // The river this one was to join may have stopped above where they met: then it has
+        // no water to join and ends in a pool of its own.
+        const end = from[from.length - 1]
+        if (!rivers.some((r) => distanceToPolylineCapped(r.points, false, end.x, end.z, 24.001) <= 24)) tributary = false
       }
-      if (!pool) continue
-      // A forded river that ran down to the shore ends in the sea: its mouth pool lies at
-      // sea level, under the sea's own surface.
-      const mouth = pts[pts.length - 1]
-      if (v2 && plan.seaMouth) pool.surface = Math.min(pool.surface, -1.2)
-      else if (plan.seaMouth) pool.surface = 0
-      else if (fordsOn(data) && s.heightAt(mouth.x, mouth.z) < 4) pool.surface = Math.min(pool.surface, 0)
+      // The ford rule (roadFords.ts) is read on the river as it will be carved. Where it refuses a
+      // ford the river is laid again, stopping clear of that road in a pool, as a river does at
+      // the road that climbs the mountain. Each pass is shorter, so this ends.
+      for (;;) {
+        // Pool at the river mouth, backing up the river if the pool would touch a road.
+        let pts = from
+        const end = pts[pts.length - 1]
+        const noPoolDisc = Boolean(seaMouth || tributary)
+        let pool: LavaPool | null = noPoolDisc
+          ? { x: end.x, z: end.z, radius: CHANNEL_HALF, surface: plan.endSurface ?? 0 }
+          : null
+        if (v2 && !pool && lakeRadius) {
+          // Broad natural terminal lake inside a truly landlocked basin (#569 Pillar 3).
+          const radius = lakeRadius
+          pool = { x: end.x, z: end.z, radius, surface: ringMin(s, end.x, end.z, radius) - 0.4 }
+        }
+        const maxBack = plan.overflow ? 10 : 5
+        for (let back = 0; back < maxBack && pts.length > 9 && !pool; back++) {
+          const end = pts[pts.length - 1]
+          const prev = pts[Math.max(0, pts.length - 4)]
+          const [dx, dz] = normalize2(end.x - prev.x, end.z - prev.z)
+          // A short stretch between two wraps of the road gets a small pool that fits there.
+          const radius = pts.length < 34 || (plan.overflow && back >= 4)
+            ? 9 + basePoolRoll * 5
+            : 18 + basePoolRoll * 18
+          const px = end.x + dx * radius * 0.7
+          const pz = end.z + dz * radius * 0.7
+          const roadLimit = radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 4
+          const clear = data.roads.every(
+            (r) => distanceToPolylineCapped(r.points, r.closed, px, pz, roadLimit + 0.001) > roadLimit,
+          ) && pools.every((p) => sq(p.x - px) + sq(p.z - pz) > sq(p.radius + radius + 20))
+          if (clear) pool = { x: px, z: pz, radius, surface: ringMin(s, px, pz, radius) - 0.4 }
+          else pts = pts.slice(0, pts.length - 3)
+        }
+        if (!pool) break
+        // A forded river that ran down to the shore ends in the sea: its mouth pool lies at
+        // sea level, under the sea's own surface.
+        const mouth = pts[pts.length - 1]
+        if (v2 && seaMouth) pool.surface = Math.min(pool.surface, -1.2)
+        else if (seaMouth) pool.surface = 0
+        else if (fordsOn(data) && s.heightAt(mouth.x, mouth.z) < 4) pool.surface = Math.min(pool.surface, 0)
 
-      // Bed follows the ground down, never rising, so the lava always flows downhill.
-      const points: LavaRiverPoint[] = []
-      const ringR = rimRoadRadius(data)
-      let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
-      for (let pi = 0; pi < pts.length; pi++) {
-        const p = pts[pi]
-        let target: number
-        if (plan.seaMouth && !v2) {
-          // Keep the submerged inlet at lake level. Downstream, incise any
-          // intervening ridges and grade the final reach to the sea surface.
-          const radial = Math.hypot(p.x - v.x, p.z - v.z)
-          const ground = radial < lake.radius ? lake.surface : s.heightAt(p.x, p.z) - 1
-          const minimum = Math.min(lake.surface, (pts.length - 1 - pi) * 0.012)
-          target = Math.max(minimum, ground) - RIVER_LAVA_DEPTH
-        } else if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
-          // The spillway bed descends gently from the lake through the rim.
-          const fall = data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC
-            ? Math.min(0.45, pi * 0.05)
-            : pi * 0.05
-          target = lake.surface - RIVER_LAVA_DEPTH - fall
-        } else {
-          // Toward a road the channel shallows, so the water arrives level with the road and
-          // crosses it as a ford instead of in a trench.
-          target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
-          if (fording) {
-            // The nearest point of any fordable road, and the road's height there.
-            // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
-            let near = Infinity
-            let pad = FORD_HALF + 20 + 1e-6
-            let roadY = 0
-            for (let ri = 0; ri < fordableRoadBoxes.length; ri++) {
-              const rb = fordableRoadBoxes[ri]
-              if (p.x < rb.minX - pad || p.x > rb.maxX + pad || p.z < rb.minZ - pad || p.z > rb.maxZ + pad) continue
-              const rPts = rb.points
-              for (let qi = 0; qi < rPts.length; qi++) {
-                const q = rPts[qi]
-                const d2 = sq(q.x - p.x) + sq(q.z - p.z)
-                if (d2 < near) { near = d2; roadY = q.y; const d = Math.sqrt(d2); if (d + 1e-6 < pad) pad = d + 1e-6 }
+        // Bed follows the ground down, never rising, so the lava always flows downhill.
+        const points: LavaRiverPoint[] = []
+        const ringR = rimRoadRadius(data)
+        let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
+        for (let pi = 0; pi < pts.length; pi++) {
+          const p = pts[pi]
+          let target: number
+          if (seaMouth && !v2) {
+            // Keep the submerged inlet at lake level. Downstream, incise any
+            // intervening ridges and grade the final reach to the sea surface.
+            const radial = Math.hypot(p.x - v.x, p.z - v.z)
+            const ground = radial < lake.radius ? lake.surface : s.heightAt(p.x, p.z) - 1
+            const minimum = Math.min(lake.surface, (pts.length - 1 - pi) * 0.012)
+            target = Math.max(minimum, ground) - RIVER_LAVA_DEPTH
+          } else if (plan.overflow && Math.hypot(p.x - v.x, p.z - v.z) < ringR + 24) {
+            // The spillway bed descends gently from the lake through the rim.
+            const fall = data.settings.macroShapes && data.settings.kind !== KIND_VOLCANIC
+              ? Math.min(0.45, pi * 0.05)
+              : pi * 0.05
+            target = lake.surface - RIVER_LAVA_DEPTH - fall
+          } else {
+            // Toward a road the channel shallows, so the water arrives level with the road and
+            // crosses it as a ford instead of in a trench.
+            target = s.heightAt(p.x, p.z) - CHANNEL_DEPTH
+            if (fording) {
+              // The nearest point of any fordable road, and the road's height there.
+              // Smoothstep saturates at FORD_HALF + 20, so roads farther than FORD_HALF + 20 cannot change target.
+              let near = Infinity
+              let pad = FORD_HALF + 20 + 1e-6
+              let roadY = 0
+              for (let ri = 0; ri < fordableRoadBoxes.length; ri++) {
+                const rb = fordableRoadBoxes[ri]
+                if (p.x < rb.minX - pad || p.x > rb.maxX + pad || p.z < rb.minZ - pad || p.z > rb.maxZ + pad) continue
+                const rPts = rb.points
+                for (let qi = 0; qi < rPts.length; qi++) {
+                  const q = rPts[qi]
+                  const d2 = sq(q.x - p.x) + sq(q.z - p.z)
+                  if (d2 < near) { near = d2; roadY = q.y; const d = Math.sqrt(d2); if (d + 1e-6 < pad) pad = d + 1e-6 }
+                }
               }
+              near = Math.sqrt(near)
+              // Over the road the water lies level with the road it crosses; the carve then
+              // lowers the road by FORD_DEPTH under it.
+              if (near < FORD_HALF) target = roadY - RIVER_LAVA_DEPTH
+              else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
             }
-            near = Math.sqrt(near)
-            // Over the road the water lies level with the road it crosses; the carve then
-            // lowers the road by FORD_DEPTH under it.
-            if (near < FORD_HALF) target = roadY - RIVER_LAVA_DEPTH
-            else target = s.heightAt(p.x, p.z) - (RIVER_LAVA_DEPTH + (CHANNEL_DEPTH - RIVER_LAVA_DEPTH) * smoothstep(FORD_HALF, FORD_HALF + 20, near))
+          }
+          bed = Math.min(target, bed - (seaMouth ? 0.012 : 0.05))
+          points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
+        }
+        pool.surface = Math.min(pool.surface, points[points.length - 1].y)
+        // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
+        const runout = Math.max(0, points.length - (v2 && seaMouth ? 8 : 4))
+        for (let i = runout + 1; i < points.length - 1; i++) {
+          const t = smoothstep(runout, points.length - 1, i)
+          points[i].y += (pool.surface - points[i].y) * t
+        }
+        points[points.length - 1].y = pool.surface
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+        for (const p of points) {
+          minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
+          minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z)
+        }
+        if (fording && data.layout.massif) {
+          const keep = refusedFord(data, points)
+          if (keep >= 0) {
+            from = pts.slice(0, keep)
+            seaMouth = false
+            tributary = false
+            lakeRadius = undefined
+            stopped = true
+            continue
           }
         }
-        bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
-        points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
+        if (stopped) stoppedAny = true
+        rivers.push({
+          ...(stopped ? { stoppedAtRoad: true as const } : {}),
+          points,
+          // Where the parabolic channel crosses the lava surface.
+          width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
+          pool,
+          drops: findDrops(points),
+          overflow: plan.overflow,
+          seaMouth,
+          tributary,
+          bounds: { minX, maxX, minZ, maxZ },
+        })
+        if (seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]
+        // The sea and tributary confluences already have receiving water; omit terminal pool disc.
+        if (!noPoolDisc) pools.push(pool)
+        break
       }
-      pool.surface = Math.min(pool.surface, points[points.length - 1].y)
-      // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
-      const runout = Math.max(0, points.length - (v2 && plan.seaMouth ? 8 : 4))
-      for (let i = runout + 1; i < points.length - 1; i++) {
-        const t = smoothstep(runout, points.length - 1, i)
-        points[i].y += (pool.surface - points[i].y) * t
-      }
-      points[points.length - 1].y = pool.surface
-      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
-      for (const p of points) {
-        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
-        minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z)
-      }
-      rivers.push({
-        points,
-        // Where the parabolic channel crosses the lava surface.
-        width: 2 * CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH),
-        pool,
-        drops: findDrops(points),
-        overflow: plan.overflow,
-        seaMouth: plan.seaMouth,
-        tributary: plan.tributary,
-        bounds: { minX, maxX, minZ, maxZ },
-      })
-      if (plan.seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]
-      // The sea and tributary confluences already have receiving water; omit terminal pool disc.
-      if (!noPoolDisc) pools.push(pool)
     }
 
     // Carve after planning, so every river was traced on the same ground.

@@ -13,6 +13,7 @@
 import { type TerrainData, SPAWN_BLEND_RADIUS } from './generate'
 import { distanceToPolylineCapped, normalize2, sq, withinPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
+import { FORD_STRETCH, steepStretches } from './roadFords'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 
@@ -277,14 +278,23 @@ export function buildWatershedContext(data: TerrainData, sampler: HeightSampler,
   const volcanic = data.settings.kind === KIND_VOLCANIC
   const allowOcean = data.settings.dry === 0
   // `volcano` climb roads and `rim` overlooks are never fordable (only `plain`/`hill` grade fords in lava.ts).
+  // Nor is a stretch of a hill road or a planned outer road that is too steep to ford (#1009,
+  // roadFords.ts): a river keeps `hardClear` from each, which is the stretch the ford rule wants
+  // gentle, and so stops at it or goes round as it does at the climb.
   const allRoads = buildRoadBounds(data.roads)
+  const steepRoads: TerrainData['roads'] = []
+  if (fords) {
+    for (const road of data.roads) {
+      for (const points of steepStretches(road)) steepRoads.push({ ...road, points, closed: false, fords: [] })
+    }
+  }
   const hardRoads = fords
-    ? allRoads.filter(rb => rb.road.kind !== 'plain' && rb.road.kind !== 'hill')
+    ? allRoads.filter(rb => rb.road.kind !== 'plain' && rb.road.kind !== 'hill').concat(buildRoadBounds(steepRoads))
     : allRoads
   const fordRoads = fords
     ? allRoads.filter(rb => rb.road.kind === 'plain' || rb.road.kind === 'hill')
     : []
-  const hardClear = fords ? ROAD_FLAT_HALF + ROAD_SHOULDER + 5 : ROAD_CLEAR_NO_FORD
+  const hardClear = fords ? FORD_STRETCH : ROAD_CLEAR_NO_FORD
   // Mild coarse-grid padding; exact edge-midpoint and 6 m refined checks enforce strict road clearance without strangling flanks.
   const hardCellPad = hardClear + cellC * 0.2
   const fordCellPad = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
