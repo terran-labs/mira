@@ -577,7 +577,8 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
 
 /** 1: an arched door frame between two leaning obelisks, 47 m to their tips, and a keystone floating between the tips. */
 function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
-  const T = 1.5, lean = 0.11, foot = 9.2, tall = 44, webTop = 13.2
+  // The web's top follows the contract's crown, so a taller opening keeps its 2.2 m of stone over it.
+  const T = 1.5, lean = 0.11, foot = 9.2, tall = 44, webTop = H + 2.2
   const inner = (y: number): number => foot - lean * Math.max(0, y)
   const half = (y: number): number => 2.4 - (1.4 * clamp(y, 0, tall)) / tall
   const glass: Paint = { c: mixc(k.C.body, k.C.obsidian, 0.5), gloss: 0.5, course: 1 }
