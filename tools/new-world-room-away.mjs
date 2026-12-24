@@ -64,6 +64,9 @@ const startRoom = async () => {
   assert.ok(await answers(`http://127.0.0.1:${roomPort}/presence`, 60_000), 'the room service started')
 }
 
+// src/core/device.ts knows a phone by its user agent, not its size: without this a phone-sized
+// page runs the desktop profile.
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const results = []
 const record = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  ${detail}` : ''}`) }
 let browser
@@ -78,7 +81,7 @@ try {
 
   const views = [
     { name: 'desktop', context: { viewport: { width: 1440, height: 900 } } },
-    { name: 'phone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } },
+    { name: 'phone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } },
   ]
   for (const view of views.filter(view => !only || view.name === only)) {
     await stop('room') // each size starts with the room service away
@@ -134,6 +137,9 @@ try {
       return shell?.playing && !shell.transitioning && !game.input.suspended && window.mira.player
     }, null, { timeout: 120_000 })
     const alone = await state()
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (view.context.hasTouch && profile !== 'mobile') throw new Error(`the game runs its ${profile} profile on a phone page`)
+    record(`${view.name}: graphics profile`, true, profile)
     record(`${view.name}: room service away, New World for Me ends in a playable world`, alone.playing === true, `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press`)
     record(`${view.name}: the world is a private one of the player's own`, /^p-[a-z0-9]{22}$/.test(alone.room ?? '') && alone.connected === false, String(alone.room))
     record(`${view.name}: the line shown while alone`, /yours alone/i.test(alone.notice), JSON.stringify(alone.notice))
