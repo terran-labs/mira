@@ -484,5 +484,5 @@ export function buildDeer(ctx: Coat, root: THREE.Group, kind: string, legs: read
   hide(ctx,root,bones,legs,coat,.986+.028*ctx.random(),kind)
   const lip = face(ctx,root,bones,coat,kind)
   const rig: CreatureRig = { root, trunk:bones.trunk, legs:bones.limbs, fold:[.95,.45], tread:land }
-  return { rig, animate:deerMotion(root,bones,lip,land,kind,ctx.random()*2*Math.PI) }
+  return { rig, drinks: true, animate:deerMotion(root,bones,lip,land,kind,ctx.random()*2*Math.PI) }
 }
