@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { meetStartAt } from '../creatures/meet'
+import { meetAtVent, meetStartAt } from '../creatures/meet'
 import type { MeetStart } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2084,6 +2084,13 @@ export class ProceduralTerrain implements Terrain {
    * Undefined when none lives here, or when nowhere round it is fit to start on.
    */
   meetStart(animal: string, floats = false): MeetStart | undefined {
+    if (meetAtVent(animal)) {
+      // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
+      const site = this.thermalVentSites()[0]
+      const surface = site ? this.liquidHeightAt(site.x, site.z) : NaN
+      if (!site || !floats || !(surface > site.y)) return undefined
+      return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: { x: site.x, y: site.y + site.height, z: site.z } }
+    }
     const at = this.fauna?.whereabouts(animal, dayNow())
     if (!at) return undefined
     const up = new THREE.Vector3()

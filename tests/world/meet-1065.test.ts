@@ -10,7 +10,7 @@ import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaP
 import { CAST } from '../../src/world/creatures/cast'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import {
-  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_LEVEL, meetAfloat, meetAnimal, meetLink, meetStartAt, meetSurface,
+  MEET, MEET_ANIMALS, MEET_DRAUGHT, MEET_LEVEL, meetAfloat, meetAnimal, meetAtVent, meetLink, meetStartAt, meetSurface,
   planWhereabouts, type MeetAnimal, type MeetGround, type Whereabouts,
 } from '../../src/world/creatures/meet'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
@@ -30,7 +30,6 @@ const UNANSWERED: Record<string, string> = {
   'desert-sea': 'not yet built: the next push, with the other animals of the water',
   'mire-sea': 'not yet built: the next push, with the other animals of the water',
   'badlands-sea': 'not yet built: the next push, with the other animals of the water',
-  'glacial-ice': 'penguins and narwhals: not yet built, the next push',
   'volcanic-cast': 'not yet built: the next push',
   'obsidian-cast': 'not yet built: the next push',
   'drylands-cast': 'not yet built: the next push',
@@ -41,14 +40,20 @@ const UNANSWERED: Record<string, string> = {
 
 describe('the list', () => {
   it('has every family in the cast answer the link, or names it here with the reason', () => {
-    const answering = new Set<string>(MEET_ANIMALS.map(animal => MEET[animal].family))
+    const family = (animal: MeetAnimal) => (MEET[animal] as { family?: string }).family
+    const answering = new Set(MEET_ANIMALS.map(family))
     for (const family of CAST) {
       const named = family.id in UNANSWERED
       expect(answering.has(family.id) || named, `${family.id} neither answers ?meet= nor is named as not answering`).toBe(true)
       expect(answering.has(family.id) && named, `${family.id} answers ?meet= and is still named as not answering`).toBe(false)
     }
     const ids = new Set(CAST.map(family => family.id))
-    for (const animal of MEET_ANIMALS) expect(ids.has(MEET[animal].family), `${animal} names a family that is not in the cast`).toBe(true)
+    // An animal is answered by its family, or by the terrain when it is scenery of the sea bed.
+    for (const animal of MEET_ANIMALS) {
+      const from = family(animal)
+      if (from === undefined) expect(meetAtVent(animal), `${animal} names neither a family nor a place the terrain answers for`).toBe(true)
+      else expect(ids.has(from), `${animal} names a family that is not in the cast`).toBe(true)
+    }
     for (const id of Object.keys(UNANSWERED)) expect(ids.has(id), `${id} is named here and is not in the cast`).toBe(true)
   })
 

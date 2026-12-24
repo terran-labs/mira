@@ -125,7 +125,8 @@ async function main(): Promise<void> {
     if (!start) console.info(`[meet] no ${animal} in this world, or nowhere beside it that a ${kind} can start; starting at the pad`)
     else {
       const { position: p, animal: a } = start
-      console.info(`[meet] ${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}; starting ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`)
+      const below = p.y - a.y > 3 ? `, ${(p.y - a.y).toFixed(0)} m above it` : ''
+      console.info(`[meet] ${animal} at ${a.x.toFixed(0)}, ${a.z.toFixed(0)}; starting ${Math.hypot(p.x - a.x, p.z - a.z).toFixed(0)} m from it at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}${below}`)
     }
     return start
   }

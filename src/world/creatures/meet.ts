@@ -28,6 +28,8 @@ export interface Whereabouts {
  * Every animal the link accepts: the family in `cast.ts` that answers for it, and one world
  * where it surely lives, for the laboratory's and the preview page's "Meet in the world" links.
  * `afloat` marks the ones met on the water: a link that names no vehicle is given one that floats.
+ * The animals of the hot vents are scenery of the sea bed and belong to no family: the terrain
+ * answers for them (`at: 'vent'`), with a start on the surface straight above the first vent.
  * This is the one table. A new animal adds its line here and its answer in its family.
  */
 export const MEET = {
@@ -36,12 +38,21 @@ export const MEET = {
   yeti: { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   'polar-bear': { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   dolphin: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
-} as const satisfies Record<string, { family: string; planet: string; seed: number; afloat?: boolean }>
+  penguin: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
+  seal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
+  'arctic-fox': { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
+  narwhal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), afloat: true },
+  'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
+  'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
+  'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
+} as const satisfies Record<string, { family?: string; at?: 'vent'; planet: string; seed: number; afloat?: boolean }>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
 /** The vehicle a link is given when it names an animal of the water and no vehicle of its own. */
 export const MEET_BOAT = 'hovercraft'
 export const meetAfloat = (name: string): boolean => (MEET as Record<string, { afloat?: boolean }>)[name]?.afloat === true
+/** True for an animal of the hot vents, which the terrain answers for. */
+export const meetAtVent = (name: string): boolean => (MEET as Record<string, { at?: string }>)[name]?.at === 'vent'
 /**
  * Places the link also accepts that are not animals, such as an ice floe to land on. The terrain
  * answers for each by name at the top of its `meetStart`; none needs a family or a line in MEET.
