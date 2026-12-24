@@ -300,7 +300,7 @@ try {
           // The buggy is set down out of frame and is at speed before the first recorded frame.
           if (driven) { await page.evaluate(() => window.goatDrive()); await ticks(page, name === 'creep' ? 120 : 66) } else await ticks(page, 90)
           entry.frames = []
-          const count = (name === 'creep' ? 16 : name === 'aside' ? 9 : SECONDS) * 30
+          const count = (name === 'creep' ? 22 : name === 'aside' ? 9 : SECONDS) * 30
           for (let f = 0; f < count; f++) {
             await ticks(page, 2)
             entry.frames.push(await shot(page, `${dir}/f${String(f).padStart(3, '0')}.jpg`))

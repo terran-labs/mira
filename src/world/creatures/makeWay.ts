@@ -28,6 +28,8 @@ const STRIDES = 3.5
 const PATIENCE = 30
 /** How much further than it must a goat walks off the line, and how much less will do once it is on its way, metres. */
 const ROOM = .25, ENOUGH = .4
+/** A bound that would only clip the edge of near counts as well: it looks ahead in steps, and a leap runs ahead of its pace. */
+const EDGE = 1
 /** The most a way there, and a way back, may cost it (metres, more on a slope): further round than this is no step aside. */
 const WAY_OUT = 30, WAY_BACK = 150
 const LEAST = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least
@@ -228,6 +230,6 @@ export function heedVehicle(group: CreatureGroup, index: number, trip: CreatureV
     if (aside && doing && (doing.leg === aside.halt?.leg || doing.leg === aside.out) && reach >= clear) continue
     const gx = at.x - p.x - p.vx * ahead, gz = at.z - p.z - p.vz * ahead, gap = gx * gx + gz * gz
     if (off <= notice && gap < clear * clear && gx * p.vx + gz * p.vz > 0) return heed
-    if (ahead <= FORESIGHT && gap < NEAR * NEAR && doing?.leg.gait.bound && !doing.leg.still) return heed
+    if (ahead <= FORESIGHT && gap < (NEAR + EDGE) ** 2 && doing?.leg.gait.bound && !doing.leg.still) return heed
   }
 }
