@@ -51,7 +51,7 @@ import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import {
-  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudRimSoft, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
@@ -749,6 +749,11 @@ export function cloudVolumeStrata(
   const atlasMoistScale = frameNumber(f => f.atlasMoistScale)
   const under2 = frameVec(f => f.under2)
   const detailAmount = live(() => Math.max(0, Math.min(1, postCloudDetail.value)))
+  // post.cloudRimSoft (#859): the band of the shape field over which a cloud goes from nothing to full
+  // density. It is 0.025 to 0.055 wide as built, so a rim is opaque within a step or two and the body reads
+  // as a solid. Widening it is a slower falloff of the same field: no new noise, no extra read, and the
+  // light's own samples take the same band so a soft rim is lit as a soft rim.
+  const rimSoft = live(() => Math.max(0, Math.min(0.3, postCloudRimSoft.value)))
   const footprint = live(() => options.reduced ? postCloudDetailFootprint.value : 0)
   const smoothing = options.reduced ? live(() => postCloudUpsample.value) : null
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
@@ -805,7 +810,10 @@ export function cloudVolumeStrata(
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
-      const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
+      const sampleAfterColumn = (needIn: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
+        // The softer band is centred on the old edge: half of it reaches out as thin vapour, half eats in,
+        // so a softer cloud keeps its size instead of shrinking (post.cloudRimSoft).
+        const need = needIn.sub(rimSoft.mul(0.5))
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
           const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
@@ -821,7 +829,7 @@ export function cloudVolumeStrata(
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         if (useF16) {
           const dense = (cloudAtlasShapeF16({
-            shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
+            shape, needIn: need, wIn: w, blur15: coarse ? rimSoft : blur.mul(1.5).add(rimSoft),
           }) as N).toVar()
           If(dense.greaterThan(0), () => {
             if (coarse) {
@@ -842,7 +850,7 @@ export function cloudVolumeStrata(
             // The base shape with creases cut into it by the cell noise.
             const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(need), () => {
-              const edge = coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const edge = coarse ? w.mul(0.03).add(0.025).add(rimSoft) : w.mul(0.03).add(0.025).add(blur.mul(1.5)).add(rimSoft)
               const dense = smoothstep(need, need.add(edge), body).toVar()
               if (coarse) {
                 result.assign(dense.mul(deckDensity))

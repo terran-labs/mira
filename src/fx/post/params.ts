@@ -207,6 +207,8 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/** Issue 859: how gradually a cloud's edge thins to nothing (0 as built: a rim is opaque within a step or two). */
+export const postCloudRimSoft = defineParam({ id: 'post.cloudRimSoft', label: 'Cloud edge softness (0 as now)', group: g, scope: c, default: 0, min: 0, max: 0.3, step: 0.01 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
