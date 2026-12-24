@@ -1,0 +1,180 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import {
+  buildFox, buildPenguin, buildSeal, buildBeluga, buildNarwhal, type IceBuilder, type IceHeadPose,
+} from '../../src/world/creatures/iceFauna/models'
+import { newBody, newSealPose, sealAt } from '../../src/world/creatures/iceFauna/pose'
+import type { IceWorld, SealMember } from '../../src/world/creatures/iceFauna/plan'
+
+function checkSurface(mesh: THREE.BufferGeometry, fur: boolean) {
+  const { position, normal, color, uv } = mesh.attributes
+  for (const attribute of [position,normal,color,uv]) {
+    expect(attribute.count).toBe(position.count)
+    expect(attribute.array.every(Number.isFinite)).toBe(true)
+  }
+  const index = mesh.getIndex()!.array
+  const uses = new Uint16Array(position.count)
+  for (const i of index) uses[i]++
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  for (let i = 0; i < index.length; i += 3) {
+    a.fromBufferAttribute(normal,index[i])
+    b.fromBufferAttribute(normal,index[i+1])
+    c.fromBufferAttribute(normal,index[i+2])
+    if (!(a.lengthSq() > .99 && b.lengthSq() > .99 && c.lengthSq() > .99)) throw Error('Invalid normal')
+    // Only the individual guard hairs in Sculpt are single triangles.
+    const hair = fur && uses[index[i]] === 1 && uses[index[i+1]] === 1 && uses[index[i+2]] === 1
+    if (!hair && a.equals(b) && b.equals(c)) throw Error('Flat body surface')
+  }
+}
+
+class Sample extends FaunaBatch {
+  anchors: THREE.Object3D[] = []
+  bounds = new Map<THREE.Object3D, THREE.Box3>()
+  constructor(readonly fur: boolean) { super() }
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]) {
+    this.anchors.push(anchor)
+    levels.forEach((mesh,i) => {
+      if (mesh) checkSurface(mesh, this.fur && i === 0)
+    })
+    if (!glossy) {
+      expect(levels.every(Boolean)).toBe(true)
+      levels[0]!.computeBoundingBox()
+      this.bounds.set(anchor.parent!, levels[0]!.boundingBox!.clone())
+    }
+    super.add(anchor,glossy,levels)
+  }
+}
+
+function animal<P extends IceHeadPose>(name: string, build: IceBuilder<P>, neutral: P,
+  bones: number, limits: readonly number[]) {
+  it.each([false,true])(name+' has a connected rig and smooth detail levels (mobile %s)', mobile => {
+    const palette = materials(mobile)
+    const batch = new Sample(name === 'Fox')
+    const { model,root } = build({ palette, batch, mobile, random: randomStream(3) })
+    const top = new THREE.Group()
+    top.add(root)
+    batch.build(top,palette.fur,palette.polished,false)
+    console.info(name,batch.triangles)
+    expect(batch.anchors.length).toBeLessThanOrEqual(bones)
+    expect(root.getObjectById(model.nose.id)).toBe(model.nose)
+    for (const anchor of batch.anchors) {
+      expect(anchor.parent?.name).toBeTruthy()
+      expect(root.getObjectById(anchor.id)).toBe(anchor)
+    }
+    for (const level of [0,1,2]) {
+      root.userData.level = level
+      batch.sync()
+      const visible = top.children.filter((node): node is THREE.SkinnedMesh =>
+        node.visible && node instanceof THREE.SkinnedMesh)
+      expect(visible.length).toBeGreaterThan(0)
+      expect(visible.length).toBeLessThanOrEqual(level ? 1 : 2)
+      expect(batch.triangles[level]).toBeLessThanOrEqual(limits[level])
+      const bound = new Set<THREE.Object3D>()
+      for (const mesh of visible) {
+        const { skinIndex, skinWeight } = mesh.geometry.attributes
+        for (let i = 0; i < skinIndex.count; i++) {
+          if (skinWeight.getX(i) !== 1) throw Error('Unbound rigid vertex')
+          bound.add(mesh.skeleton.bones[skinIndex.getX(i)])
+        }
+      }
+      if (!level) for (const anchor of batch.anchors) expect(bound.has(anchor)).toBe(true)
+    }
+    function pose(p: P) {
+      model.pose(p,1.25)
+      root.updateMatrixWorld(true)
+      for (const anchor of batch.anchors) {
+        if (!anchor.matrixWorld.elements.every(Number.isFinite)) throw Error('Invalid pose on ' + anchor.name)
+      }
+      // Catch a separated neck, spine, paw or flipper at either end of a control.
+      for (const [node,box] of batch.bounds) {
+        const parent = node.parent && batch.bounds.get(node.parent)
+        if (parent && !box.clone().applyMatrix4(node.matrix).intersectsBox(parent)) {
+          throw Error('Gap at ' + node.name)
+        }
+      }
+      return batch.anchors.map(anchor => anchor.matrixWorld.toArray())
+    }
+    const rest = pose(neutral)
+    for (const key of Object.keys(neutral)) {
+      for (const amount of [-1,1]) pose({ ...neutral, [key]: amount })
+    }
+    pose(Object.fromEntries(Object.keys(neutral).map(k => [k,1])) as unknown as P)
+    if (name === 'Penguin') {
+      // A spread swimming stroke used to lift a flipper above the back on ice.
+      for (const flap of [-1,0,1]) for (const flipperSpread of [0,.4,1]) {
+        pose({ ...neutral, prone:1, flap, flipperSpread })
+        for (const id of ['flipperL','flipperR']) {
+          const wing = root.getObjectByName(id)!
+          const box = batch.bounds.get(wing)!
+          const tip = box.getCenter(new THREE.Vector3())
+          tip.y = box.min.y
+          tip.transformDirection(wing.matrixWorld)
+          expect(tip.x).toBeLessThan(0)
+          expect(Math.abs(tip.y)).toBeLessThan(Math.abs(tip.x))
+        }
+      }
+    }
+    if (name === 'Fox') {
+      pose({ ...neutral, curl:1, blink:1 })
+      const brush = root.getObjectByName('tail2')!
+      const nose = brush.worldToLocal(model.nose.getWorldPosition(new THREE.Vector3()))
+      expect(batch.bounds.get(brush)!.containsPoint(nose)).toBe(true)
+    }
+    expect(pose(neutral)).toEqual(rest)
+    batch.dispose()
+    palette.dispose()
+  })
+}
+
+const look = {headYaw:0,headPitch:0,headRoll:0,blink:0}
+animal('Penguin',buildPenguin,{...look,prone:0,stride:0,gait:0,flap:0,flipperSpread:0,
+  kickPhase:0,kick:0,bill:0,display:0},9,[2500,1000,300])
+animal('Seal',buildSeal,{...look,bend:0,strokePhase:0,stroke:0,arch:0,hump:0,humpPhase:0,foreL:0,foreR:0,
+  scratch:0,yawn:0},9,[8000,3500,1200])
+animal('Fox',buildFox,{...look,stride:0,gait:0,crouch:0,pounce:0,curl:0,tailLift:0,tailSway:0,
+  ears:0,playBow:0},14,[6000,2500,400])
+const whale = {...look,strokePhase:0,stroke:0,bend:0,arch:0,flipperL:0,flipperR:0,melon:0,purse:0,blowhole:0}
+animal('Beluga',buildBeluga,whale,11,[9000,4000,1200])
+animal('Narwhal',buildNarwhal,whale,10,[9000,4000,1200])
+
+// The hitch used to pulse the lounging arch, which lifts chest and tail together: the seal rocked
+// on one point of its belly like a boat while it slid along at a steady ease. A seal that floats,
+// sinks into the ice or slides backward is what this would catch.
+it('Seal hitches along on its chest or its hips and never slides backward', () => {
+  const palette = materials(false)
+  const { model, root } = buildSeal({ palette, mobile: false, random: randomStream(3) })
+  root.position.y = model.stand
+  const seal: SealMember = { scale: 1, a: [5,0], b: [0,0], ha: [1,0], hb: [1,0], period: 60, offset: 0 }
+  const world: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+  const body = newBody(), pose = newSealPose(), v = new THREE.Vector3()
+  const parts: THREE.Mesh[] = []
+  root.traverse(node => {
+    if (node instanceof THREE.Mesh && (node.name === 'Silver dapple' || node.name === 'Hindquarters')) parts.push(node)
+  })
+  expect(parts).toHaveLength(2)
+  let before = -Infinity, humped = 0
+  // The hitch is the first 14 seconds of the round, from spot b to spot a along +X.
+  for (let step = 0; step < 280; step++) {
+    const t = step * 0.05
+    sealAt(seal,0,world,t,body,pose)
+    expect(body.act).toBe('hitch')
+    expect(body.x).toBeGreaterThanOrEqual(before)
+    before = body.x
+    humped = Math.max(humped,pose.hump)
+    model.pose(pose,t)
+    root.updateMatrixWorld(true)
+    let low = Infinity
+    for (const mesh of parts) {
+      const position = mesh.geometry.attributes.position
+      for (let i = 0; i < position.count; i++) {
+        low = Math.min(low,v.fromBufferAttribute(position,i).applyMatrix4(mesh.parent!.matrixWorld).y)
+      }
+    }
+    expect(Math.abs(low),'lowest point at ' + t.toFixed(2) + ' s').toBeLessThan(.03)
+  }
+  expect(humped).toBe(1)
+  expect(before).toBeCloseTo(5,6)
+  palette.dispose()
+})
