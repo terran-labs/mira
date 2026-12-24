@@ -29,7 +29,9 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
 
 /** Surface heights in v26.12.2401, at places level enough to park on. */
-const OLD_CLIFF_TOP = { x: -59, z: -201.5, surface: 423.1 }
+const OLD_CLIFF_TOP = { x: -59, z: -201.5, surface: 423.1 }, OPEN_GROUND = { x: -36, z: -472.5, surface: 498.2 }
+/** Level ground that is still open, 8 m from a wall 24 m tall. */
+const BESIDE_A_WALL = { x: 393, z: -480, surface: 14.22 }
 /** A person's walking pace, m/s. */
 const WALKING_PACE = 1.4
 
@@ -65,18 +67,19 @@ afterAll(() => { vi.unstubAllGlobals(); sim?.free(); applyPlanet('volcanic', 1, 
 
 /** Inside a wall by the engine's own colliders: an odd number of one wall's surfaces straight overhead. */
 function insideWall(p: { x: number; y: number; z: number }): boolean {
-  let found = false
-  sim.forEachCollider(c => {
-    if (found || c.parent() || !(c.shape instanceof RAPIER.TriMesh)) return
+  // The engine allows no question about a collider while it is walking the list of them.
+  const walls: RAPIER.Collider[] = []
+  sim.forEachCollider(c => { walls.push(c) })
+  return walls.some(c => {
+    if (c.parent() || c.shapeType() !== RAPIER.ShapeType.TriMesh) return false
     let y = p.y, over = 0
     for (let i = 0; i < 40; i++) {
       const hit = c.castRay(new RAPIER.Ray({ x: p.x, y, z: p.z }, { x: 0, y: 1, z: 0 }), 200, false)
       if (hit < 0) break
       over++; y += hit + 1e-3
     }
-    found = over % 2 === 1
+    return over % 2 === 1
   })
-  return found
 }
 
 /** A buggy in the world, stepped as in play, with every write of its place that physics did not make. */
@@ -118,7 +121,7 @@ const report = (name: string, from: number[], buggy: Vehicle, more: object) => {
   console.info(`[830 parked] ${name}: from ${from.map(n => n.toFixed(1))} to ${[p.x, p.y, p.z].map(n => n.toFixed(1))}, inside ${insideWall(p)}, ${JSON.stringify(more)}`)
 }
 
-it.each([['an old cliff top now deep in rock', OLD_CLIFF_TOP]])('a vehicle saved on %s is in the open after a reload', (name, spot) => {
+it.each([['an old cliff top now deep in rock', OLD_CLIFF_TOP], ['open ground now under a cliff', OPEN_GROUND]])('a vehicle saved on %s is in the open after a reload', (name, spot) => {
   withBuggy((buggy, play) => {
     const p = reload(buggy, spot), t0 = performance.now(), put = { ...buggy.body.translation() }
     expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
@@ -130,6 +133,17 @@ it.each([['an old cliff top now deep in rock', OLD_CLIFF_TOP]])('a vehicle saved
     expect(up, 'on top of the rock').toBeGreaterThan(rise)
     expect(after.writes, 'moved only by physics from there').toBe(0)
     expect(after.speed, 'at rest').toBeLessThan(WALKING_PACE)
+  })
+}, 30_000)
+
+it('a vehicle saved on open ground beside a cliff stays where it was', () => {
+  withBuggy((buggy, play) => {
+    const p = reload(buggy, BESIDE_A_WALL), put = buggy.body.translation()
+    ;[put.x, put.y, put.z].forEach((n, i) => expect(n, 'comes back as saved').toBeCloseTo(p[i], 3))
+    const after = play(5)
+    report('beside a wall', p, buggy, after)
+    expect(after.moved, 'no more than its suspension settling').toBeLessThan(buggy.restHeight())
+    expect(after.writes).toBe(0)
   })
 }, 30_000)
 

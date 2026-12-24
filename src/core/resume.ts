@@ -200,7 +200,7 @@ export class ResumeSession implements System {
       // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
       const raised = groundRoseOver(s, o.terrain) ? reseatPosition(at, o.terrain, o.player.restHeight()) : null
       // A cliff that has grown over the spot since (#830) is ground too: on top of it, the same way.
-      const stood = onTopOfCliffs(o.player.body, o.terrain, raised ?? at, raised ? null : q, heading, o.player.restHeight()) ?? raised
+      const stood = onTopOfCliffs(o.player, o.terrain, raised ?? at, raised ? null : q, heading) ?? raised
       if (stood) {
         o.player.teleport(stood, heading)
       } else {

@@ -9,7 +9,7 @@
  * it can answer before they load.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
-import type { RAPIER } from '../../core/physics'
+import type { Vehicle } from '../../vehicles/Vehicle'
 import type { Terrain } from '../Terrain'
 import { hullOf } from './seaShaft'
 
@@ -37,15 +37,14 @@ const uprightAt = (heading: number) => new Quaternion().setFromAxisAngle(UP, hea
  * Where a vehicle whose spot is inside rock stands instead: straight up, upright, facing `heading`.
  * Null when the spot is clear, which is nearly always: the caller then keeps the pose it had.
  *
- * `at` and `turn` are the pose to be tried (`turn` null: upright). `rest` is the height its origin
- * rests at above the ground.
+ * `at` and `turn` are the pose to be tried (`turn` null: upright).
  */
-export function onTopOfCliffs(body: RAPIER.RigidBody, terrain: Ground, at: Point, turn: Turn | null, heading: number, rest: number): Vector3 | null {
+export function onTopOfCliffs(vehicle: Pick<Vehicle, 'body' | 'restHeight'>, terrain: Ground, at: Point, turn: Turn | null, heading: number): Vector3 | null {
   const rocks = terrain.rocks
   if (!rocks || !Number.isFinite(at.x + at.y + at.z + heading)) return null
   // A cave under a cliff is not cut out of the cliff's shell: whoever is parked in one is in the open.
   if (terrain.isInsideEnclosureAt?.(at.x, at.y, at.z)) return null
-  const hull = hullOf(body)
+  const hull = hullOf(vehicle.body)
   const within = (n: number) => Math.max(0, n - TOUCHING)
   pose.copy(turn ? new Quaternion(turn.x, turn.y, turn.z, turn.w) : uprightAt(heading))
   let buried = rocks.inside(at.x, at.y, at.z)
@@ -62,5 +61,5 @@ export function onTopOfCliffs(body: RAPIER.RigidBody, terrain: Ground, at: Point
     const side = (i & 1 ? 1 : -1) * hull.halfWidth, along = (i & 2 ? 1 : -1) * hull.halfLength
     top = Math.max(top, surface(at.x + side * cos + along * sin, at.z - side * sin + along * cos))
   }
-  return new Vector3(at.x, top + rest, at.z)
+  return new Vector3(at.x, top + vehicle.restHeight(), at.z)
 }
