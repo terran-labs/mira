@@ -9,6 +9,7 @@
  * ordinary frame near the crossing, so retuning the vehicle or the camera moves the limit with it.
  */
 import { describe, expect, it } from 'vitest'
+import { VEHICLE_KINDS } from '../../src/vehicles'
 import { printCrossing, traceCrossing, type CrossingSetup } from './portalCrossingTrace'
 
 const drives: { name: string; setup: CrossingSetup }[] = [
@@ -18,6 +19,12 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   // The view that eases into the driver's seat on the way in and back out on the far side.
   { name: 'at speed, easing into the seat and out again', setup: { speed: 18, onApproach: (chase, seconds) => chase.approach(seconds) } },
   { name: 'walking pace, easing into the seat and out again', setup: { speed: 1.5, onApproach: (chase, seconds) => chase.approach(seconds) } },
+  { name: 'a crawl, straight in', setup: { speed: 0.4 } },
+  { name: 'at speed, glancing: 65 degrees off', setup: { speed: 18, angle: 65 } },
+  { name: 'through water a metre and a half deep', setup: { speed: 5, water: 1.5 } },
+  // Every vehicle a player can be in, on the ground; and the ones that fly, in the air.
+  ...VEHICLE_KINDS.filter(({ kind }) => kind !== 'buggy').map(({ kind }) => ({ name: `the ${kind}, at speed on the ground`, setup: { speed: 12, kind } })),
+  { name: 'the jet, in level flight', setup: { speed: 60, kind: 'jet' as const, height: 40 } },
 ]
 
 describe('a portal crossing has no jump in the vehicle or the camera (#1075)', () => {

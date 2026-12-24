@@ -1,6 +1,7 @@
 /**
- * A crossing of a portal pair as numbers (#1075). The real buggy drives over flat ground through a
- * real pair while the real chase camera follows; every frame records where the vehicle and the
+ * A crossing of a portal pair as numbers (#1075). A real vehicle (the buggy unless another is asked
+ * for) drives over flat ground, flies level above it or crosses water, through a real pair while
+ * the real chase camera follows; every frame records where the vehicle and the
  * camera are, how fast and which way. The frames after the crossing are also given "unfolded":
  * mapped back through the pair, as if the far portal stood exactly behind the near one. In that
  * frame a continuous crossing is a straight line, and any step in it is a jolt the player feels.
@@ -14,7 +15,7 @@ import { emptyInput } from '../../src/core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
 import { type PortalPose, portalTurn } from '../../src/gear/portal/portalMath'
-import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Terrain } from '../../src/world/Terrain'
 
 export const TRACE_DT = 1 / 60
@@ -74,13 +75,19 @@ export interface CrossingSetup {
   beside?: number
   /** Seconds to keep recording after the crossing. */
   seconds?: number
+  /** Which vehicle. The buggy when not given. */
+  kind?: VehicleKind
+  /** Metres above the ground to fly level at on the way in, with the pair up there too. */
+  height?: number
+  /** Metres of water over the ground, with the pair standing in it. */
+  water?: number
   /** Wire the camera the way the game does (main.ts). Given the gun's own arguments. */
   onTransit?: (chase: ChaseCamera, turn: THREE.Matrix4, exit: PortalPose) => void
   /** The gun's prediction each step: seconds to the crossing ahead, or null. */
   onApproach?: (chase: ChaseCamera, seconds: number | null) => void
 }
 
-function flat(world: RAPIER.World, size = 2048): Terrain {
+function flat(world: RAPIER.World, water = 0, size = 2048): Terrain {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0))
   world.createCollider(RAPIER.ColliderDesc.cuboid(size * 0.5, 0.5, size * 0.5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), body)
   return {
@@ -90,8 +97,8 @@ function flat(world: RAPIER.World, size = 2048): Terrain {
     spawnPoint: () => ({ position: new THREE.Vector3(0, 1.2, 0), heading: 0 }),
     surfaceAt: () => 'rock',
     gripAt: () => 1,
-    liquidHeightAt: () => -1e6,
-    liquidKindAt: () => null,
+    liquidHeightAt: () => water > 0 ? water : -1e6,
+    liquidKindAt: () => water > 0 ? 'water' : null,
     windAt: (_x: number, _y: number, _z: number, out = new THREE.Vector3()) => out.set(0, 0, 0),
   } as unknown as Terrain
 }
@@ -125,7 +132,7 @@ function largest(frames: TraceFrame[], from: number, to: number, skip: number): 
 export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace> {
   await initPhysics()
   const world = createWorld(9.81)
-  const terrain = flat(world)
+  const terrain = flat(world, setup.water ?? 0)
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 20000)
   let time = 10
   const game = {
@@ -136,8 +143,10 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   } as unknown as Game
 
   const angle = (setup.angle ?? 0) * Math.PI / 180
-  const entry: PortalPose = { p: [-(setup.beside ?? 0), 2.6, 0], n: [Math.sin(angle), 0, Math.cos(angle)], up: [0, 1, 0] }
-  const exit: PortalPose = { p: [140, 2.6, -90], n: [0.6, 0, 0.8], up: [0, 1, 0] }
+  // Standing on the ground, or with its middle on the path of a vehicle that flies or floats.
+  const level = Math.max(2.6, (setup.height ?? 0) + 0.5, (setup.water ?? 0) + 1.4)
+  const entry: PortalPose = { p: [-(setup.beside ?? 0), level, 0], n: [Math.sin(angle), 0, Math.cos(angle)], up: [0, 1, 0] }
+  const exit: PortalPose = { p: [140, level, -90], n: [0.6, 0, 0.8], up: [0, 1, 0] }
   // The pair's own turn, undone. On this flat ground the gun adds no lead and no lift to it, so
   // any it did add would show as a step in the unfolded frames.
   const back = new THREE.Matrix4().fromArray(portalTurn(entry, exit)).invert()
@@ -146,7 +155,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
 
   // Far enough out that the push to cruising speed has settled before the entry.
   const startZ = setup.speed * 1.5 + 4
-  const buggy = new MiraBuggy(game, terrain, new THREE.Vector3(0, 1.2, startZ))
+  const flying = (setup.height ?? 0) > 0
+  const buggy = createVehicle(game, terrain, setup.kind ?? 'buggy', new THREE.Vector3(0, Math.max(1.2, setup.height ?? 0, (setup.water ?? 0) + 0.6), startZ))
   buggy.isLocal = false
   const chase = new ChaseCamera(game, terrain)
   chase.setVehicle(buggy)
@@ -164,9 +174,9 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   const frames: TraceFrame[] = []
   const frame = (cruise: boolean) => {
     if (cruise) {
-      // Hold the pace on the way in. Nothing is held once the vehicle is through.
+      // Hold the pace on the way in, and the height of one that flies. Nothing is held once the vehicle is through.
       const lv = buggy.body.linvel()
-      buggy.body.setLinvel({ x: 0, y: lv.y, z: -setup.speed }, true)
+      buggy.body.setLinvel({ x: 0, y: flying ? 0 : lv.y, z: -setup.speed }, true)
     }
     // The game's own order (Game.ts): fixed updates, the step, what follows the step, then the frame.
     buggy.fixedUpdate(TRACE_DT); gun.fixedUpdate(TRACE_DT); world.step(); buggy.postPhysics(TRACE_DT); gun.postPhysics(TRACE_DT)
@@ -174,8 +184,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     time += TRACE_DT
   }
   try {
-    // Parked and settled on its springs, with the camera at rest behind it.
-    for (let i = 0; i < 120; i++) frame(false)
+    // Parked and settled on its springs, with the camera at rest behind it. One that flies is held level instead.
+    for (let i = 0; i < 120; i++) frame(flying)
     if (!gun.placeLocalPose(0, entry) || !gun.placeLocalPose(1, exit)) throw new Error('the pair was not placed')
 
     const q = new THREE.Quaternion(), t0 = time
