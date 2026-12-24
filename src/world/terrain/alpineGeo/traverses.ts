@@ -82,6 +82,8 @@ export const BENCH_TRAVERSES = {
    * rock holds on most routes (route.fill on every row).
    */
   routeNotch: 8,
+  /** Pieces this far (m) from every landing are routed first, so climbs open separate places. */
+  placeSpacing: 300,
   /**
    * Longest move of the search, in cells. Eight neighbours could not climb at all: on a 0.8 face every step but
    * one along the contour rises at 0.57 or more. Moves to every cell up to routeMove away turn in steps of about
@@ -350,9 +352,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const placedBefore = traverses.length
   // Each target, biggest first (double above 85 m), routed from the edge of the ground already reached. One
   // climb per piece; a piece another climb's ground has since reached is skipped.
-  for (const goal of findTargets().slice(0, T.routeTargets)) {
+  // Pieces at least placeSpacing from every landing first, then the rest: #1009 counts separate places.
+  const goals = findTargets().slice(0, T.routeTargets), routed = new Set<number>()
+  const spaced = (g: Target) => !traverses.some(t => g.xs.some((x, q) => Math.hypot(wrapD(x - t.x), wrapD(g.zs[q] - t.z)) < T.placeSpacing))
+  for (const { goal, spread } of [...goals.map(goal => ({ goal, spread: true })), ...goals.map(goal => ({ goal, spread: false }))]) {
     if (traverses.length >= T.maxTraverses) break
-    if (reach[goal.k]) continue
+    if (routed.has(goal.id) || reach[goal.k] || (spread && !spaced(goal))) continue
+    routed.add(goal.id)
     goalTop = goal.top
     const best = route(goal)
     if (!best) continue
@@ -506,11 +512,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       if (edge) { dist[l] = 0; push(0, l) }
     }
     let end = -1, nearL = -1, nearD = Infinity
-    const limit = T.maxLength * 1.6
+    // The search's own length, not its cost, bounds it: on a 0.8 face a 480 m climb costs past any cost cap.
+    const gone = new Float32Array(N), longest = T.maxLength * 1.3
     while (hk.length) {
       const c = hk[0], l = pop()
       if (c > dist[l]) continue
-      if (c > limit) break
       const k = gk[l]
       if (piece[k] === goal.id) { end = l; break }
       // The nearest settled ground to the piece, for a miss's reason.
@@ -538,7 +544,8 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
           if (!ok) continue
           cost = len * (1 + T.routeSteep * f * f)
         }
-        if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; push(c + cost, q) }
+        if (gone[l] + len > longest) continue
+        if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; gone[q] = gone[l] + len; push(c + cost, q) }
       }
     }
     const missAt = (reason: TraverseMiss['reason']) => {
