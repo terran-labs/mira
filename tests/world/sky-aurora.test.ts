@@ -75,7 +75,8 @@ describe('sky auroras, meteors, and world audio voices', () => {
       const moon = PLANETS.find((p) => p.id === 'moon')
       const ice = PLANETS.find((p) => p.id === 'ice')
       expect(moon?.values['sky.aurora']).toBe(0)
-      expect(Number(moon?.values['sky.meteors'])).toBeGreaterThan(1)
+      // Airless Moon has no atmosphere to ablate meteors (#808).
+      expect(Number(moon?.values['sky.meteors'])).toBe(0)
       expect(Number(ice?.values['sky.aurora'])).toBeGreaterThan(1)
       expect(Number(ice?.values['sky.meteors'])).toBeGreaterThan(1)
 

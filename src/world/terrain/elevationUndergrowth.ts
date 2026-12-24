@@ -40,6 +40,8 @@ export function sierraFern(far = false): THREE.BufferGeometry {
       return [dx * reach * t, y, dz * reach * t]
     }
     const tipCol = sun
+    const middle = on(0.5)
+    b.blade(middle[0], middle[2])
     if (far) {
       // One broad tapered leaf per frond: two triangles, wide enough to hold lush fern mass past 40 m.
       const a = on(0), m = on(0.5), t = on(1)
@@ -91,6 +93,7 @@ export function sierraShrub(far = false, willow = false): THREE.BufferGeometry {
     const lean = (willow ? 0.12 : 0.22) + 0.18 * r01(s + 2, 31)
     const h = 0.35 + 0.14 * r01(s + 3, 37)
     const top = [ox * lean, h, oz * lean]
+    b.blade(top[0], top[2])
     if (!far) {
       const w = 0.012
       b.tri([-oz * w, -0.03, ox * w], [oz * w, -0.03, -ox * w], top, [bark, bark, bark], [0, 0, 0.6], 0.3)
@@ -165,21 +168,20 @@ export function sierraLitter(far = false): THREE.BufferGeometry {
 }
 
 /**
- * Knee-high meadow bunchgrass for the lake's sward (#762): a dense clump of arching blades, near
- * black at the root, mid green through the body and pale at the tips, with a few sun-cured straw
- * blades. Read from standing height it has volume and a lit top, not a flat carpet. Three
- * triangles a blade; the far shape is a third of the blades at one triangle each.
+ * The first blades of each tuft are its entire distant mesh. Keep their positions, tint,
+ * wind weights and root blend identical across a batch change. Negative glow marks extra
+ * blades that shrink away in the vertex shader before the detailed mesh is dropped.
  */
+const DETAIL_BLADE = [-1, -1, -1] as const
+const BLADE_EARTH = 0.18
 export const MEADOW_CLUMP = { blades: 22, farBlades: 11 } as const
 export function sierraMeadowClump(far = false): THREE.BufferGeometry {
-  // Natural wild Yosemite meadow grass: deep shadowed pine-green roots, rich mossy mid-blades,
-  // and earthy sunlit green tips (calibrated for sky.exposure=0.2 without neon saturation).
   const b = new Builder(0.03)
-  const root = C(0x0c1e09), body = C(0x224b18), tip = C(0x4f782b), warm = C(0x667832), dark = C(0x163210)
+  const root = C(0x365624), body = C(0x3c622a), tip = C(0x4f782b), warm = C(0x667832), dark = C(0x33531e)
   const blades = far ? MEADOW_CLUMP.farBlades : MEADOW_CLUMP.blades
   for (let i = 0; i < blades; i++) {
-    // The far clump keeps every other blade, widened so adjacent 0.8 m tufts knit smoothly past 24 m.
-    const k = far ? i * 2 : i
+    const detail = i >= MEADOW_CLUMP.farBlades
+    const k = detail ? (i - MEADOW_CLUMP.farBlades) * 2 + 1 : i * 2
     const a = 2.39996 * k + 0.35 * r01(k + 1, 37)
     const ox = Math.cos(a), oz = Math.sin(a)
     // Overlapping organic tuft footprint (~0.8 m across) with natural height variation.
@@ -187,10 +189,10 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
     const h = 0.28 + 0.24 * inner
     const lean = 0.32 + 0.36 * (1 - inner) + 0.12 * r01(k + 3, 71)
     const seat = 0.05 + 0.34 * Math.sqrt((k + 0.5) / MEADOW_CLUMP.blades)
-    // Graceful arching blades (1.6 to 2.4 cm near, 4.6 to 6.0 cm far): crisp close up, zero speckle far.
-    const width = (far ? 0.046 : 0.016) + (far ? 0.014 : 0.008) * r01(k + 4, 29)
+    const width = (detail ? 0.016 : 0.039) + (detail ? 0.008 : 0.014) * r01(k + 4, 29)
     const wx = -oz * width, wz = ox * width
     const cx = ox * seat, cz = oz * seat
+    b.blade(cx, cz)
     // Natural wild-meadow depth: shaded emerald inner blades, rich green mid blades, subtle sunlit olive tips.
     const shaded = r01(k + 6, 61) < 0.36
     const sunTip = !shaded && r01(k + 5, 43) < 0.14
@@ -199,14 +201,16 @@ export function sierraMeadowClump(far = false): THREE.BufferGeometry {
     const m = [cx + ox * h * lean * 0.48, h * 0.64, cz + oz * h * lean * 0.48]
     const t = [cx + ox * h * lean * 1.28, h * (0.94 - 0.22 * (1 - inner)), cz + oz * h * lean * 1.28]
     const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
-    if (far) {
-      b.tri(a0, a1, t, [root, root, top], [0, 0, 1], 1)
+    // Keep some soil colour through the blades. At pixel scale a dark blade and its
+    // brighter background alternate as the camera moves across the meadow.
+    if (!detail) {
+      b.tri(a0, a1, t, [root, root, top], [0, 0, 1], 1, undefined, BLADE_EARTH)
       continue
     }
     const m0 = [m[0] - wx * 0.75, m[1], m[2] - wz * 0.75], m1 = [m[0] + wx * 0.75, m[1], m[2] + wz * 0.75]
-    b.tri(a0, a1, m1, [root, root, mid], [0, 0, 0.5], 1)
-    b.tri(a0, m1, m0, [root, mid, mid], [0, 0.5, 0.5], 1)
-    b.tri(m0, m1, t, [mid, mid, top], [0.5, 0.5, 1], 1)
+    b.tri(a0, a1, m1, [root, root, mid], [0, 0, 0.5], 1, DETAIL_BLADE, BLADE_EARTH)
+    b.tri(a0, m1, m0, [root, mid, mid], [0, 0.5, 0.5], 1, DETAIL_BLADE, BLADE_EARTH)
+    b.tri(m0, m1, t, [mid, mid, top], [0.5, 0.5, 1], 1, DETAIL_BLADE, BLADE_EARTH)
   }
   return b.build()
 }
@@ -231,6 +235,7 @@ export function sierraRush(far = false): THREE.BufferGeometry {
     const wx = -oz * w, wz = ox * w
     const seat = 0.04 + 0.20 * (1 - inner)
     const cx = ox * seat, cz = oz * seat
+    b.blade(cx, cz)
     const topCol = r01(k + 4, 47) < 0.32 ? body.clone().lerp(tip, 0.50) : tip
     const t = [cx + ox * h * arch * 1.18, h * (0.94 - 0.18 * (1 - inner)), cz + oz * h * arch * 1.18]
     const a0 = [cx - wx, -0.025, cz - wz], a1 = [cx + wx, -0.025, cz + wz]
@@ -257,23 +262,25 @@ export function sierraRush(far = false): THREE.BufferGeometry {
 export const SWARD = { blades: 26, farBlades: 14 } as const
 export function sierraSward(far = false): THREE.BufferGeometry {
   const b = new Builder(0.025)
-  const root = C(0x0e210a), body = C(0x204716), tip = C(0x4b7228)
+  const root = C(0x345421), body = C(0x385e24), tip = C(0x4b7228)
   const blades = far ? SWARD.farBlades : SWARD.blades
   for (let i = 0; i < blades; i++) {
-    const k = far ? i * 2 : i
+    const detail = i >= SWARD.farBlades
+    const k = detail ? (i - SWARD.farBlades) * 2 + 1 : Math.min(i * 2, SWARD.blades - 1)
     // Broad overlapping disc so adjacent 0.4 m and 0.8 m mats carpet hills without showing bare soil.
     const a = 2.39996 * k
     const r = 0.48 * Math.sqrt((k + 0.5) / SWARD.blades)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    b.blade(cx, cz)
     const h = 0.14 + 0.15 * r01(k + 1, 53) * (1 - 0.25 * r / 0.48)
     const lean = 0.32 + 0.40 * r01(k + 2, 31)
     const d = a + 1.1 * (r01(k + 3, 71) - 0.5)
     const ox = Math.cos(d), oz = Math.sin(d)
-    const w = far ? 0.038 : 0.016
+    const w = detail ? 0.016 : 0.033
     const wx = -oz * w, wz = ox * w
     const top = body.clone().lerp(tip, 0.40 + 0.60 * r01(k + 5, 29))
     b.tri([cx - wx, -0.02, cz - wz], [cx + wx, -0.02, cz + wz], [cx + ox * h * lean, h, cz + oz * h * lean],
-      [root, root, top], [0, 0, 1], 1)
+      [root, root, top], [0, 0, 1], 1, detail ? DETAIL_BLADE : undefined, BLADE_EARTH)
   }
   return b.build()
 }
@@ -291,6 +298,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
   for (let i = 0; i < 28; i++) {
     const a = 2.39996 * i, r = 0.4 * Math.sqrt((i + 0.5) / 28)
     const cx = Math.cos(a) * r, cz = Math.sin(a) * r
+    b.blade(cx, cz)
     const d = a + 1.3 * (r01(i + 1, 37) - 0.5), ox = Math.cos(d), oz = Math.sin(d)
     // Taller toward the mat's heart, so neighbouring mats knit into one turf from standing height.
     const h = (0.1 + 0.09 * r01(i + 2, 53)) * (1 - 0.35 * r / 0.4), w = 0.0085
@@ -304,6 +312,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     const a = (i / 12) * Math.PI * 2 + 0.7 * r01(i + 7, 43), ox = Math.cos(a), oz = Math.sin(a)
     const r0 = 0.05 + 0.12 * r01(i + 8, 31), len = 0.14 + 0.06 * r01(i + 9, 59), w = 0.016
     const bx = ox * r0, bz = oz * r0
+    b.blade(bx, bz)
     b.tri([bx - oz * w, 0.012, bz + ox * w], [bx + oz * w, 0.012, bz - ox * w], [bx + ox * len, 0.03 + 0.02 * r01(i, 23), bz + oz * len],
       [thatch, thatch, i % 3 ? thatch : thatchPale], [0.1, 0.1, 0.4], 1)
   }
@@ -311,6 +320,7 @@ export function sierraHeathMat(): THREE.BufferGeometry {
     // A heather sprig: a short dark stem of tiny leaves, sometimes a bell at its tip.
     const a = 2.39996 * (s * 3 + 1), r = 0.36 * Math.sqrt((s + 0.5) / 8)
     const sx = Math.cos(a) * r, sz = Math.sin(a) * r
+    b.blade(sx, sz)
     const lean = a + 0.8, lx = Math.cos(lean), lz = Math.sin(lean)
     for (let k = 0; k < 3; k++) {
       const y = 0.03 + 0.035 * k, px = sx + lx * 0.012 * k, pz = sz + lz * 0.012 * k

@@ -45,7 +45,7 @@ import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
-import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, starlightAmbientFill, starlightKeyColor } from './sky/starlightNight'
+import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
 import { IONO_INSIDE_SKYLIGHT, createIonoState, ionoInside, updateIonoState } from './sky/ionosphere'
@@ -101,7 +101,10 @@ const AURORA_PALETTES: readonly [readonly [number, number, number], readonly [nu
   [[0.34, 0.62, 1.00], [0.62, 0.40, 0.92]], // 9 ares: faint, cold blue to violet
 ]
 
-const LUNAR_STORM_PALETTE = [[0.35, 0.55, 0.83], [0.54, 0.38, 0.74]] as const
+/** True when sun shadow cascades should render and sample: requires user shadow quality > 0 and non-zero horizon fade (#808). */
+export function shouldRenderSunShadows(shadowsPrefEnabled: boolean, shadowIntensity: number): boolean {
+  return shadowsPrefEnabled && Number.isFinite(shadowIntensity) && shadowIntensity > 1e-4
+}
 
 /** Live sky settings. Offset is locally accumulated wind drift, not a shared room phase. */
 export interface CloudInputs {
@@ -550,8 +553,12 @@ export function createEnvironment(
   let csmAspect = 0
   let csmFov = 0
   let cascadeCount = 0
+  let shadowsPrefEnabled = false
+  let shadowsActive = false
   const buildLight = (quality: number) => {
     const enabled = quality > 0
+    shadowsPrefEnabled = enabled
+    shadowsActive = enabled
     const table = resolvedQualityProfile() === 'mobile' ? MOBILE_QUALITY : QUALITY
     const [levelCascades, levelSize] = table[Math.max(1, Math.round(quality))]
     // ?shadowCascades=1 and ?shadowMap= (core/flashSwitches.ts) override the level for the visit.
@@ -1011,8 +1018,9 @@ export function createEnvironment(
   let cachedSunXzX = 1, cachedSunXzZ = 0
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
-  let lastAuroraLook = -1, lastAuroraStorm = false
+  let lastAuroraLook = -1
   let lastIonoOn = true
+  const nightKeyDirScratch: Vec3 = [NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z]
   let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
   let lastStarHour = NaN, lastStarLatDeg = NaN, lastStarAz = NaN
   let starFrameLatDeg = 0, starFrameAz = 0
@@ -1336,11 +1344,9 @@ export function createEnvironment(
     }
     const confluence = skyAuroraConfluence.value > 0
     sky.curtainClock.value = confluence ? (now * skyAuroraSpeed.value) % 3600 : -1
-    const lunarStorm = confluence && lookIdx === 7
-    if (lookIdx !== lastAuroraLook || lunarStorm !== lastAuroraStorm) {
+    if (lookIdx !== lastAuroraLook) {
       lastAuroraLook = lookIdx
-      lastAuroraStorm = lunarStorm
-      const [aurA, aurB] = lunarStorm ? LUNAR_STORM_PALETTE : AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
+      const [aurA, aurB] = AURORA_PALETTES[lookIdx] ?? AURORA_PALETTES[2]
       sky.auroraColorA.value.set(aurA[0], aurA[1], aurA[2])
       sky.auroraColorB.value.set(aurB[0], aurB[1], aurB[2])
     }
@@ -1365,8 +1371,8 @@ export function createEnvironment(
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
       const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
-      // A trace of charged-particle emission on the otherwise airless Moon.
-      sky.auroraStrength.value = lunarStorm ? 0.55 : P.skyAurora.value * airVis
+      // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
+      sky.auroraStrength.value = P.skyAurora.value * airVis
       auroraLit = aurora.drawn ? gate * sky.auroraStrength.value : 0
       sky.aurora.gate.value = aurora.style === 0 ? gate : auroraLit
       const ah = skyAuroraHeight.value
@@ -1413,7 +1419,8 @@ export function createEnvironment(
       lastIonoOn = ionoOn
       writeIonoUniforms(sky.iono, iono, ionoOn)
     }
-    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0)
+    // Meteors require an atmosphere to ablate; airless vacuum worlds show zero shooting stars (#808).
+    sky.meteorStrength.value = night * P.skyMeteors.value * (P.skyStars.value > 0 ? 1 : 0) * smoothstep(0.08, 0.25, airVis)
     sky.syncShaderFeatures()
     sky.position.copy(game.camera.position)
 
@@ -1440,9 +1447,10 @@ export function createEnvironment(
       sunColor.setRGB(cachedSunlight[0] * k, cachedSunlight[1] * k, cachedSunlight[2] * k, THREE.LinearSRGBColorSpace)
       light.position.copy(sunDirection).multiplyScalar(500)
     } else if (starlightOn) {
-      // Uniform shadowless starlight key from a fixed angle (NIGHT_SKY_DIR): zero moon lottery
-      // across planets while preserving crisp 3D relief on terrain, clouds and vehicles (#659).
-      lightDirection.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+      // Shadowless stylized night key at raking 19 deg elevation, cross-lit from sun.azimuth
+      // with a gentle nocturnal drift so ridges and cliffs sculpt cleanly on every world (#659, #808).
+      starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
+      lightDirection.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
       starlightKeyColor(moon, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
       sunColor.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
@@ -1509,7 +1517,8 @@ export function createEnvironment(
       // side takes a quarter of that. In the camera's own night it is the night's light in full.
       const nightScale = skyTerminatorNight.value * (0.25 + 0.75 * smoothstep(0.1, -0.2, sun[1]))
       if (starlightOn) {
-        nightDirScratch.set(NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z)
+        starlightKeyDirection(P.sunAzimuth.value, hour, nightKeyDirScratch)
+        nightDirScratch.set(nightKeyDirScratch[0], nightKeyDirScratch[1], nightKeyDirScratch[2])
         starlightKeyColor(1, starBrightness, nightRefExp, sunNightSkyFill.value, starKeyScratch)
         nightColorScratch.setRGB(starKeyScratch[0], starKeyScratch[1], starKeyScratch[2], THREE.LinearSRGBColorSpace)
       } else {
@@ -1636,8 +1645,10 @@ export function createEnvironment(
       natHemiScratch[0] = (z[0] * amb + m[0] * fill) * nightLevelNow
       natHemiScratch[1] = (z[1] * amb + m[1] * fill) * nightLevelNow
       natHemiScratch[2] = (z[2] * amb + m[2] * fill) * nightLevelNow
-      // Shade's sky light keeps only part of the sky's colour (sky.fillSaturation, #762).
-      const fillSat = skyFillSaturation.value
+      // Shade's sky light keeps only part of the sky's colour by day (sky.fillSaturation, #762);
+      // ease back to full saturation into night so nocturnal indigo fill stays rich (#808).
+      const rawFillSat = skyFillSaturation.value
+      const fillSat = rawFillSat + (1 - rawFillSat) * night
       if (fillSat < 1) {
         const lum = luminance(natHemiScratch), keep = Math.max(0, fillSat), lean = 1 - keep
         natHemiScratch[0] = lum * (1 + 0.04 * lean) + (natHemiScratch[0] - lum) * keep
@@ -1652,10 +1663,11 @@ export function createEnvironment(
         natHemiScratch[2] + starAmbScratch[2] + ga.z * glow,
         THREE.LinearSRGBColorSpace,
       )
+      const gt = starlightGroundTint(lookIdx)
       skyGround.setRGB(
-        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * 0.30,
-        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * 0.30,
-        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * 0.30,
+        m[0] * amb * 0.5 * nightLevelNow + starAmbScratch[0] * STARLIGHT_GROUND_SHARE * gt[0],
+        m[1] * amb * 0.5 * nightLevelNow + starAmbScratch[1] * STARLIGHT_GROUND_SHARE * gt[1],
+        m[2] * amb * 0.5 * nightLevelNow + starAmbScratch[2] * STARLIGHT_GROUND_SHARE * gt[2],
         THREE.LinearSRGBColorSpace,
       )
     } else {
@@ -1671,11 +1683,13 @@ export function createEnvironment(
     }
     // Without air nothing lights a shadow: a floor of starlight, regolith bounce and the light
     // of a body in the sky keeps it very dark but never black (#510, light.airlessFloor).
-    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, moon, starlightOn ? 0 : (celestial ? brightest : 0))
+    // Under uniform starlight night (#808), hand off smoothly before twilight so Moon is never double-filled.
+    const airlessNightFade = starlightOn ? Math.max(moon, smoothstep(0.15, -0.045, sun[1])) : moon
+    addAirlessFloor(hemi.color, skyGround, airVis, sun[1], sunColor, airlessNightFade, starlightOn ? 0 : (celestial ? brightest : 0))
     // Warm bounce off the ground and the sky reflection strength (src/world/lightRig.ts);
-    // both at their defaults leave this exactly as before.
-    // light.position is unit sunDirection/lightDirection * 500, so its normalized y is direct.
-    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y)
+    // both at their defaults leave this exactly as before. Damp night bounce under starlight
+    // so bright snow/ice does not overpower the deep indigo sky fill from below (#808).
+    applyBounce(hemi.groundColor, skyGround, sunColor, moon <= 0 ? sunDirection.y : lightDirection.y * (starlightOn ? STARLIGHT_GROUND_SHARE : 1))
     const twilightBoost = lightTwilightReadability.value
     const marsGroundReflect = marsRealismActive(Number(terrainLookParam?.value ?? 0), terrainMarsRealism.value) && sunDirection.y > 0.02
       ? 0.85 * Math.min(1, sunDirection.y * 4.5)
@@ -1975,11 +1989,31 @@ export function createEnvironment(
     const grazing = stabilize ? 1 - smoothstep(0, cachedSinShadowFloor, sun[1]) : 0
     const shadowRad = shadowSoftness.value
     const shadowInt = shadowStrength.value * horizonFade
+    const wantShadows = shouldRenderSunShadows(shadowsPrefEnabled, shadowInt)
     light.shadow.radius = shadowRad
     light.shadow.intensity = shadowInt
     if (csm) {
+      // Skip all CSM depth-pass renders and fragment PCF lookups at night when shadows are off
+      // (zero shader recompiles, #408, #808). Restores cleanly on sunrise via resetCadence().
+      if (wantShadows !== shadowsActive) {
+        shadowsActive = wantShadows
+        csm.enabled.value = wantShadows
+        light.shadow.autoUpdate = wantShadows
+        light.shadow.needsUpdate = wantShadows
+        if (wantShadows) {
+          csm.resetCadence()
+        } else {
+          for (let i = 0; i < csm.lights.length; i++) {
+            const sh = csm.lights[i].shadow
+            if (sh) {
+              sh.autoUpdate = false
+              sh.needsUpdate = false
+            }
+          }
+        }
+      }
       const lights = csm.lights
-      const needAdjust = (stabilize || restoreBias) && csmAspect !== 0
+      const needAdjust = shadowsActive && (stabilize || restoreBias) && csmAspect !== 0
       const baseFar = light.shadow.camera.far
       const adjustNow = needAdjust && (!lastCsmAdjusted || grazing !== lastCsmGrazing || baseFar !== lastCsmBaseFar || csmAspect !== lastCsmAspect)
       if (adjustNow) {

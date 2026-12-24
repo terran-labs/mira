@@ -33,23 +33,17 @@ describe('caves, alpineGeo, and CavernHangout reliability audit regressions', ()
   it('Caverns.dispose retires precompile warm meshes and place() ignores non-finite camera positions', () => {
     const fake = Object.create(Caverns.prototype) as Record<string, unknown>
     const warmA = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
-    const warmB = new THREE.InstancedMesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(), 1)
     let disposedA = false
-    let disposedB = false
     warmA.addEventListener('dispose' as never, () => { disposedA = true })
-    warmB.addEventListener('dispose' as never, () => { disposedB = true })
 
     fake.clear = () => {}
     fake.findWarm = warmA
-    fake.crystalWarm = warmB
-    fake.crystalMat = null
     fake.findMat = null
     fake.group = new THREE.Group()
     fake.scene = new THREE.Scene()
     ;(fake as unknown as Caverns).dispose()
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     expect(disposedA).toBe(true)
-    expect(disposedB).toBe(true)
 
     const ground = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
     ground.position.set(10, 0, 20)

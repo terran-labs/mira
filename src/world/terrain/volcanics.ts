@@ -36,6 +36,7 @@ import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
+import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -955,10 +956,12 @@ export class Volcanics implements System {
       const layout = clipmapLayoutFor(this.clipLevel)
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
       this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
       this.clip.renderOrder = seaOrder
       markStaticCurveTree(this.clip.group)
       this.group.add(this.clip.group)
       this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+      bakeIceShore(this.apron.geometry)
       this.apron.renderOrder = seaOrder
       this.apron.frustumCulled = false
       this.apron.matrixAutoUpdate = false
@@ -1015,6 +1018,7 @@ export class Volcanics implements System {
         }
       }
       if (ice) {
+        bakeIceShore(ice, worldUv ? this.sampler : undefined)
         ice.computeVertexNormals()
         this.alpineIceGround.add(ice)
         const positions = ice.getAttribute('position')
@@ -1549,6 +1553,7 @@ export class Volcanics implements System {
       const clipMat = want === this.seaIce ? this.seaIceClip : want
       if (this.clip.material !== clipMat) {
         this.clip.material = clipMat
+        this.clip.setIceGround(want === this.seaIce ? this.sampler : undefined)
         markStaticCurveTree(this.clip.group)
       }
       this.clip.renderOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER

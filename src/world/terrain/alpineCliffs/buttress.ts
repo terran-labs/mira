@@ -6,6 +6,7 @@ import { DIP_X, DIP_Z, MAX_PIECES } from './bands'
 // Coarser rings use exact subsets, so the rock cannot change phase at a LOD seam.
 const COLUMNS = 64
 const ROWS = 40
+export const CONTACT_STRIDE = COLUMNS * ROWS + 2
 const SEED = 807
 
 /** One closed, star-shaped shell. Local +Z is downhill. Y is in units of exposed height. */
@@ -70,7 +71,8 @@ export function buildButtress(lod: number): THREE.BufferGeometry {
     for (let i = 0; i < (j === rows ? 1 : n); i++) {
       const v = at(i, j)
       vertices.push(v.x, v.y, v.z)
-      cavity.push(v.cavity, v.tilt)
+      // Every coarser shell is a subset of the same sampled surface.
+      cavity.push(v.cavity, v.tilt, (j * COLUMNS + i) * stride)
       if (lod < 3 && ((i | j) & 1)) {
         const a = at(i - (i & 1), j + (j & 1))
         const b = at(i + (i & 1), j - (j & 1))
@@ -80,7 +82,7 @@ export function buildButtress(lod: number): THREE.BufferGeometry {
     }
   }
   vertices.push(0, -0.75, 0)
-  cavity.push(0.4, 0)
+  cavity.push(0.4, 0, CONTACT_STRIDE - 1)
   deltas.push(0, 0, 0, 0)
   for (let i = 0; i < n; i++) {
     const next = (i + 1) % n
@@ -93,7 +95,8 @@ export function buildButtress(lod: number): THREE.BufferGeometry {
   }
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
-  geo.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(cavity, 2))
+  geo.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(cavity, 3))
+  geo.setAttribute('cliffGround', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 4), 4))
   geo.setAttribute('cliffDelta', new THREE.Float32BufferAttribute(deltas, 4))
   geo.setAttribute('cliffDip', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 2), 2))
   geo.setAttribute('cliffTile', new THREE.InstancedBufferAttribute(new Float32Array(MAX_PIECES * 3), 3))
