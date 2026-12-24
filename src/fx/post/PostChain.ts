@@ -2354,7 +2354,7 @@ export class PostChain {
         })
         return layer
       })
-      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa)
+      backdrop = new CloudBackdrop(scenePass, cloudCover, this.isWebGPU(renderer), atmosphereAtSurface(screenUV, positionView), !!temporalNode, cloudMsaa, `clouded-${tier}`)
       if (temporalNode) temporalNode.cloudBackdrop = backdrop
       else {
         color = backdrop.outputTexture
