@@ -512,13 +512,13 @@ export class TerrainOutcroppings implements System {
    * frustum, compacts visible matrices into slots 0..visibleCount-1, and updates `mesh.count`.
    * Zero per-frame heap allocations; keeps <= 4 draw calls.
    */
-  update(): void {
+  update(dt = 0): void {
     if (!this.batches.length || this.size <= 0) return
     const cam = this.camera
     const camX = cam.position.x
     const camY = cam.position.y
     const camZ = cam.position.z
-    this.talus?.update(camX, camZ)
+    this.talus?.follow(dt, cam)
     const hs = horizonState()
 
     cam.getWorldDirection(this.fwdScratch)

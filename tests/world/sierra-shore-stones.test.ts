@@ -89,11 +89,12 @@ describe('Alpine lake shore stones', () => {
     const data = sierra(1), sampler = new HeightSampler(data)
     stones.rebuild(plantShoreBoulders(data, sampler), data.size)
     const meshes = [...stones.precompileMeshes()]
-    // One per form and detail present (four boulder forms in three details, two cobble details).
+    // One per form and detail present (four boulder forms in three details, two cobble details),
+    // and a shadow caster for each boulder form.
     expect(meshes.length).toBeGreaterThanOrEqual(8)
-    expect(meshes.length).toBeLessThanOrEqual(14)
+    expect(meshes.length).toBeLessThanOrEqual(18)
     expect(validateShaderMesh(meshes[0])).toEqual([])
-    stones.update(0, -120)
+    stones.update({ x: 0, y: 0, z: -120 })
     stones.dispose()
   })
 
@@ -105,17 +106,18 @@ describe('Alpine lake shore stones', () => {
     stones.rebuild(planted, data.size)
     const drawnBoulders = () => {
       let n = 0
-      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.visible && !o.name.includes('cobble')) n += o.count })
+      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.visible && !/cobble|shadow/.test(o.name)) n += o.count })
       return n
     }
     stones.setDrawDistance(data.size)
+    const middle = { x: 0, y: 0, z: 0 }
     params.set(terrainSierraShoreStones.def.id, 0)
-    stones.update(0, 0)
+    stones.update(middle)
     // Rank 0 is every solid stone and each islet's heart stone.
     expect(planted.filter(s => s.solid).every(s => s.rank === 0)).toBe(true)
     expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0 && s.rank === 0).length)
     params.set(terrainSierraShoreStones.def.id, 1)
-    stones.update(0, 0)
+    stones.update(middle)
     expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0).length)
     stones.dispose()
   })
@@ -148,7 +150,8 @@ describe('Alpine lake shore stones', () => {
         const matrix = new THREE.Matrix4(), vertex = new THREE.Vector3()
         world.forEachCollider(collider => {
           const center = collider.translation()
-          group.update(center.x, center.z)
+          // Long enough for a stone seen from afar a moment ago to finish both hand-overs.
+          for (let k = 0; k < 5; k++) group.update(center, 1)
           const meshes = [...group.precompileMeshes()].filter(m => m.visible) as THREE.InstancedMesh[]
           for (const mesh of meshes) for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, matrix)

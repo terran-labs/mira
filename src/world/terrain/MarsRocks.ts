@@ -948,12 +948,12 @@ export class MarsRocks implements System {
     return this.precompileMeshes()
   }
 
-  update(): void {
+  update(dt = 0): void {
     if (this.disposed) return
     const camX = this.camera.position.x
     const camZ = this.camera.position.z
     if (!Number.isFinite(camX + camZ)) return
-    this.shoreBoulders?.update(camX, camZ)
+    this.shoreBoulders?.follow(dt, this.camera)
     if (!this.blocks.length) return
     if (camX === this.lastCamX && camZ === this.lastCamZ) return
     this.lastCamX = camX
