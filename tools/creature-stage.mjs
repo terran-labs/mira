@@ -25,7 +25,7 @@ export async function openWorld(browser, { base, planet, seed, gfx = 3, width = 
   const fault = text => { if (page.faults.length < 12 && !/failed to load resource|websocket/i.test(text)) page.faults.push(text) }
   await page.routeWebSocket(/\/ws/, s => s.close())
   page.on('pageerror', e => fault(e.message))
-  page.on('console', m => { if (m.type() === 'error' || /validation error|uncaptured error/i.test(m.text())) fault(m.text()) })
+  page.on('console', m => { if (m.type() === 'error' || /validation error|uncaptured error|pipeline creation failed|exceeds the maximum/i.test(m.text())) fault(m.text()) })
   const url = new URL(`/?planet=${planet}&seed=${seed}&autoplay=1&daydream=0&gfx=${gfx}&room=stage-${seed}-${width}-${Date.now()}${query}`, base)
   await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 120000 })
   await page.waitForFunction(() => {
