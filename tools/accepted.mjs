@@ -65,23 +65,26 @@ export function carries(cwd, target, sha) {
 /** Branches named by a `Left-behind: <branch> (<why>)` trailer in a git log text of trailer values. A name without a reason does not count. */
 export const parseLeftBehind = (text) => new Map(text.split('\n').map((l) => /^\s*(\S+)\s+\((.+)\)\s*$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]))
 
-/** Reverts since `previous` by git's own words, as [the revert, what it takes back]. One that was itself reverted takes nothing back. */
+/** Reverts by git's own words, as [the revert, what it takes back], from thirty days before the previous beta on. One that was itself reverted takes nothing back. */
 function reverts(cwd, previous, rev) {
-  const pairs = [], undone = new Set()
-  for (const entry of git(cwd, 'log', '--topo-order', '--format=%x00%H%n%B', `${previous}..${rev}`).split('\0').filter(Boolean)) {
+  const pairs = [], undone = new Set(), since = Number(git(cwd, 'show', '-s', '--format=%ct', previous)) - 30 * 86_400
+  for (const entry of git(cwd, 'log', '--topo-order', `--since=${since}`, '--grep=This reverts commit', '--format=%x00%H%n%B', rev).split('\0').filter(Boolean)) {
     const by = entry.slice(0, 40)
     if (!undone.has(by)) for (const m of entry.matchAll(/This reverts commit ([0-9a-f]{40})/g)) { undone.add(m[1]); pairs.push([by, m[1]]) }
   }
   return pairs
 }
 
+/** Whether `sha` holds any commit that `c` brought. A branch that was merged and went on from its own tip holds what the merge brought, and not the merge. */
+function partOf(cwd, sha, c) {
+  const brought = (...not) => Number(git(cwd, 'rev-list', '--count', `${c}^1..${c}`, ...not))
+  try { return brought(`^${sha}`) < brought() } catch { return false }
+}
+
 /** Whether `sha` has the change of commit `c`, or any of what merge `c` brought: as that commit, or as a copy picked from one to the other. */
 function shares(cwd, sha, c) {
-  if (inside(cwd, c, sha)) return true
+  if (inside(cwd, c, sha) || partOf(cwd, sha, c)) return true
   try {
-    // A branch that was merged, taken back, and went on from its own tip holds what the merge brought, not the merge.
-    const brought = (...not) => Number(git(cwd, 'rev-list', '--count', `${c}^1..${c}`, ...not))
-    if (brought(`^${sha}`) < brought()) return true
     return git(cwd, 'cherry', sha, c, `${c}^`).split('\n').some((l) => l.startsWith('-'))
   } catch { return false }
 }
@@ -98,9 +101,10 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   }
   const pairs = reverts(cwd, previous, rev)
   // Taken back on the way here: a commit of the branch, a copy of one, or the merge that brought it. A revert
-  // the accepted work holds itself is part of that work. One made before the previous beta is not seen: that
-  // beta's own check was asked about it.
-  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && ((shares(cwd, sha, c) && !inside(cwd, c, previous)) || (inside(cwd, sha, c) && !inside(cwd, sha, `${c}^1`))))?.[1]
+  // the accepted work holds itself is part of that work. What an earlier beta had already is the ground the work
+  // stands on, not the work, unless the work holds what a merge brought and not that merge: then it was merged
+  // before, taken back in this train or an earlier one, and merging it again does not bring that part back.
+  const reverted = (sha) => pairs.find(([by, c]) => !shares(cwd, sha, by) && (inside(cwd, c, previous) ? (c === sha || !inside(cwd, c, sha)) && partOf(cwd, sha, c) : shares(cwd, sha, c)))?.[1]
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {
     const held = carries(cwd, rev, a.sha), back = held ? reverted(a.sha) : null

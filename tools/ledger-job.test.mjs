@@ -88,7 +88,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.notEqual(job(['install']).status, 0)
     assert.equal(job(['install', 'HEAD'], { NO_PAGE: log }).status, 1); assert.deepEqual([existsSync(file), existsSync(copy)], [false, false])
     fake('launchctl', '[ "$1" != print ] && [ "$1" != bootstrap ]')
-    assert.equal(job(['install', 'HEAD']).status, 1); assert.equal(existsSync(begun), false)
+    assert.equal(job(['install', 'HEAD']).status, 1); assert.deepEqual([existsSync(begun), existsSync(file)], [false, false]) // or launchd would load it at the next login, with no start
     fake('launchctl', 'echo "launchctl $1" >> "$FAKE_LOG"; [ "$1" != print ]')
     const done = job(['install', 'HEAD'])
     assert.equal(done.status, 0, done.stderr)

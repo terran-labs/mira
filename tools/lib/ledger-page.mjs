@@ -1,10 +1,11 @@
 // The lost work ledger as one page (tools/lost-work-ledger.mjs, #1063): no requests, readable on a
 // phone, red first. The page works out its own age when it is opened, so a stale one says so.
-import { age, backlogText, DEFAULTS, when } from './ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, olderText, when } from './ledger-judge.mjs'
 
 const esc = (text) => String(text ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
 
 const SECTIONS = [
+  ['older', 'Untouched for over a week, undecided', 'They count toward nothing. Each one still needs somebody to say: push it, park it or drop it.'],
   ['watch', 'Watch', 'Not lost yet.'],
   ['owner', 'Waiting on the owner', ''],
   ['ok', 'In hand', 'Somebody is working, or something is due to wake them.'],
@@ -68,6 +69,7 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 <h1 class="${data.stopped ? 'no' : 'yes'}">${esc(data.headline)}</h1>
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
 ${data.backlog ? `<p class="problem" id="backlog">${esc(backlogText(data.backlog))}</p>` : ''}
+${data.older ? `<p class="problem" id="older">${esc(olderText(data.older))}</p>` : ''}
 <p id="trees" class="${data.treesAt && now - data.treesAt <= DEFAULTS.treesMs ? 'dim' : 'problem'}">${esc(trees)}</p>
 ${data.nexusAt === undefined ? '' : `<p class="${data.nexusAt && now - data.nexusAt <= DEFAULTS.nexusMs ? 'dim' : 'problem'}">${esc(jobs)}</p>`}
 ${unanswered.length ? `<p>${unanswered.length} of his requests have no answer or nobody on them: see the end of this page.</p>` : ''}
@@ -85,7 +87,7 @@ ${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-wor
 ${askFold('Red', unanswered, true)}${askFold('Not settled', asks.filter((a) => a.level === 'watch' || a.level === 'owner'))}${askFold('In hand', asks.filter((a) => a.level === 'ok' || a.level === 'parked'))}${askFold('Done', asks.filter((a) => a.level === 'done'))}
 <p class="dim">Not listed: ${data.skipped.relayed} messages from other agents, ${data.skipped.housekeeping} about accounts, ${data.skipped.short} under six words or with no words. "On an issue" means eight of his words in a row are quoted there.</p>` : ''}
 <h2>What this run looked at</h2>
-<p class="dim">${{ rescue: `Worktrees: as the local rescue found them.${data.looked?.older ? ` ${data.looked.older} more hold commits or changed files nobody touched in the week before ${data.start ? 'the rule started' : 'this page'}: they are not listed.` : ''}`, walk: `Worktrees: ${data.looked?.looked} of ${data.looked?.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.`, memory: 'Worktrees: as the last check left them. This run did not look again.' }[data.looked?.from] ?? 'Worktrees: not read.'}
+<p class="dim">${{ rescue: 'Worktrees: as the local rescue found them. A commit whose change is on GitHub under another commit id is not counted.', walk: `Worktrees: ${data.looked?.looked} of ${data.looked?.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.`, memory: 'Worktrees: as the last check left them. This run did not look again.' }[data.looked?.from] ?? 'Worktrees: not read.'}
 ${hidden ? ` Nexus called ${hidden} jobs passed although a test or a check in them failed: ${esc([['open', 'still red'], ['passed', 'passed later'], ['meant', 'meant to fail'], ['settled', 'settled by hand']].filter(([k]) => data.hidden[k]).map(([k, words]) => `${data.hidden[k]} ${words}`).join(', '))}.` : ''}
 ${spent.length ? ` Accounts at 85 percent or more: ${esc(spent.join('; '))}.` : ''} A pause written only as a sentence cannot be read: it shows as nothing due to wake the thread.</p>
 </main><script>

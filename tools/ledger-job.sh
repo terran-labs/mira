@@ -170,10 +170,12 @@ case "$COMMAND" in
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
     # Unloading returns before it is done, and loading again too early fails.
     tries=0; while launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 && [ $tries -lt 20 ]; do sleep 1; tries=$((tries + 1)); done
+    # An install that fails here leaves nothing that launchd would start at the next login, and no start.
+    undo() { rm -f "$PLIST"; [ $started = no ] || rm -f "$DIR/start.json"; fail "$1, so nothing is installed"; }
     rm -rf "$JOB"
-    mv "$JOB.new" "$JOB" || fail "could not put the new copy in place"
+    mv "$JOB.new" "$JOB" || undo "could not put the new copy in place"
     plist "$@" > "$PLIST"
-    launchctl bootstrap "gui/$(id -u)" "$PLIST" || { [ $started = no ] || rm -f "$DIR/start.json"; fail "launchctl would not load $PLIST"; }
+    launchctl bootstrap "gui/$(id -u)" "$PLIST" || undo "launchctl would not load $PLIST"
     echo "Installed $LABEL from $COMMIT. Log: $DIR/job.log. Remove it with: tools/ledger-job.sh uninstall" ;;
   uninstall)
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || echo "It was not loaded."

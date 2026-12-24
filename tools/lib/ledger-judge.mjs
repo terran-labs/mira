@@ -39,6 +39,9 @@ const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : '
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
+/** What nobody had touched for a week when the page began. It counts toward nothing, so it is said out loud. */
+export const olderText = (o) => `${o.all} worktrees and branches nobody has touched for over a week hold commits or changed files that are not on GitHub, and nobody has decided about them. ${o.safe ? `${o.safe} are backed up. ${o.all - o.safe}` : 'All'} are on this Mac only. They count toward nothing and stop nothing.`
+
 /** The allowance a thread has used up, or null. Readings that are missing or old answer null. */
 export function spentScope(thread, accounts, now, options = DEFAULTS) {
   for (const { scope, percent, at } of accounts?.[thread.account] ?? []) {
@@ -221,7 +224,7 @@ export function judge(record, overrides = {}) {
   const start = record.start
   const before = (key, w, at) => {
     const was = start && record.now < start.until && !(at > start.at) && (start.rows[key] ?? Object.values(start.rows).find((x) => w.unpushed && x.head === w.head))
-    return !was || w.files > was.files ? null : w.unpushed ? 'push' : 'backup'
+    return !was ? null : w.unpushed ? 'push' : 'backup'
   }
 
   for (const w of record.worktrees ?? []) {
@@ -229,12 +232,14 @@ export function judge(record, overrides = {}) {
     const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files || w.untracked ? w.newestEdit ?? 0 : 0) || null
     const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
     // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
-    const level = w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
+    // Copied to Nexus is not decided: a bundle of commits, or old work that was only copied, stays on the list.
+    const safe = w.backedUp || (w.bundled && (w.copied || !(w.files || w.untracked)))
+    const level = w.old ? 'older' : w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: `disk:${w.path}`, backlog: level === 'red' ? before(`disk:${w.path}`, w, at) : null, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
-      notes: [w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
+      notes: [w.bundleHeld && `Its commits are in no bundle, so they are on this disk only until somebody looks: ${w.bundleHeld}.`, w.skipped?.length && `Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`,
         // Git was told these are not work, so they hold no row open. They are named, because nobody else will.
         w.ignored?.all > 0 && `Ignored by git, so not copied: ${w.ignored.some.join(', ')}${w.ignored.all > w.ignored.some.length ? ` and ${w.ignored.all - w.ignored.some.length} more` : ''}.`].filter(Boolean),
-      reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
+      reasons: [{ kind: 'one-disk', text: safe && (w.old || w.unpushed) ? `Backed up, undecided: ${what}, ${[w.bundled, w.copied].filter(Boolean).join(', ') || w.backedUp}.` : w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }], safe: Boolean(safe),
       // A push is only ever the rescue's own, of a commit it has looked through: this repository is public. The
       // command is not shown, because nobody runs it before the coordinator says so (24 December 2026).
       next: w.unpushed && w.push === 'ready' ? 'The local rescue has looked through it and can push it, when the coordinator says so.' : w.unpushed && w.push === 'held' ? `Not to be pushed as it is: ${w.heldBecause}.`
@@ -255,18 +260,19 @@ export function judge(record, overrides = {}) {
     add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: h.maybe ? 'watch' : 'red', who: attention({ issue, branch }, h.endedAt).who,
       reasons: [{ kind: 'hidden-failure', text: h.maybe ? `Unmarked failure, may be deliberate${h.files.length ? `: ${h.files.join(', ')}` : ''}.` : h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
       notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
-        h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say, and until then the branch cannot be accepted. A job that marks its proof is never asked about: put "; echo WANT_FAIL=$?" right after the test that must fail.`,
+        h.mayBeMeant && !h.maybe && /WANT_FAIL/.test(h.mayBeMeant) ? `Its author marked a test that must fail: "${h.mayBeMeant}". The mark was not taken, because it does not stand right behind one failed test with nothing else failing beside it.` : h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say, and until then the branch cannot be accepted. A job that marks its proof is never asked about: put "; echo WANT_FAIL=$?" right after the test that must fail.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
       next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. ${h.failedChecks?.length ? `No test run can clear this one. When it has passed, or if it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "passed ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."${h.maybe ? ', and if it was one: "real ..."' : ''}`}` })
   }
 
-  const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }
+  const order = { red: 0, older: 1, watch: 2, owner: 3, ok: 4, parked: 5, done: 6 }
   rows.sort((a, b) => order[a.level] - order[b.level] || (b.at ?? 0) - (a.at ?? 0))
   const red = rows.filter((r) => r.level === 'red')
   const stoppers = red.filter((r) => r.since && !r.backlog && now - Math.max(r.since, start?.at ?? 0) > options.stopMs)
   const waiting = (what) => red.filter((r) => r.backlog === what).length
   const backlog = red.some((r) => r.backlog) ? { until: start.until, push: waiting('push'), backup: waiting('backup') } : null
   const blind = (record.problems ?? []).filter((p) => p.blind)
+  const aged = rows.filter((r) => r.level === 'older'), older = aged.length ? { all: aged.length, safe: aged.filter((r) => r.safe).length } : null
   const counts = Object.fromEntries(Object.keys(order).map((level) => [level, rows.filter((r) => r.level === level).length]))
   // A run that could not see is never a green light, and an old reading takes the shine off one.
   const late = (at, limit) => at !== undefined && (at === null || now - at > limit)
@@ -279,7 +285,7 @@ export function judge(record, overrides = {}) {
   // What the backlog excuses is said in the first line too: a go that leaves it out would be forgotten by its end.
   const buts = [unseen.length && `this page has no recent reading of ${unseen.join(' or ')}`, backlog && `${rowsOf(backlog)} from before the start ${rowsOf(backlog) === '1 row' ? 'does' : 'do'} not count until ${when(backlog.until)}`].filter(Boolean)
   const headline = stops.length ? `New work is stopped: ${stops.join(', and ')}` : `New work may start${buts.length ? `, but ${buts.join(', and ')}` : ''}`
-  return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, rows, counts, attention: (issue) => attention({ issue }, null) }
+  return { headline, stopped: stops.length > 0, stoppers: stoppers.map((r) => r.key), backlog, older, rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 
 /**

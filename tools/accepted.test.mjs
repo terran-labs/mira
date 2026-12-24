@@ -114,7 +114,7 @@ describe('the real tools on a small train', { concurrency: true }, () => {
   }))
 
   // Bug: a branch that had reverted a commit of its own counted as taken back, and stopped a train that carried all of it.
-  test('a revert counts when the train made it, and not when it is part of the accepted work', inFolder(async ({ git, beta, commit, accepted }) => {
+  test('a revert counts when the train made it, and not when it is part of the accepted work', inFolder(async ({ git, repo, beta, commit, accepted }) => {
     const start = (name) => git('checkout', '-q', '-b', name, beta), undo = (what) => { git('revert', '--no-edit', what); return git('rev-parse', 'HEAD') }
     start('fix/21-changed-its-mind'); commit('first-try'); undo('HEAD'); commit('second-try')
     start('fix/22-back-again'); commit('there'); undo('HEAD'); undo('HEAD'); commit('and-more')
@@ -136,6 +136,17 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge 24 again', 'fix/24-merged-twice')
     assert.match((await accepted('check')).stdout, /MISSING fix\/24-merged-twice .*taken back by the revert/)
     undo(taken); assert.doesNotMatch((await accepted('check')).stdout, /MISSING fix\/24/)
+    // Bug: the same over three betas, merged in one, taken back in the next and merged again in the third, was not seen at all.
+    const ships = (n) => { writeFileSync(join(repo, 'release-notes/betas.tsv'), `v26.12.${n}\ttag\t${git('rev-parse', 'HEAD')}\t2026-12-24 12:00 PST\n`); commit(`record-${n}`) }
+    start('fix/25-over-betas'); commit('half'); git('checkout', '-q', 'train'); git('merge', '-q', '--no-ff', '-m', 'Merge 25', 'fix/25-over-betas'); const first = git('rev-parse', 'HEAD'); ships(2404)
+    git('checkout', '-q', 'fix/25-over-betas'); commit('other-half'); git('push', '-q', 'origin', 'fix/25-over-betas'); assert.equal((await accepted('accept', 'fix/25-over-betas')).status, 0)
+    git('checkout', '-q', 'train'); git('checkout', '-q', '-b', 'fix/26-on-top'); commit('on-top'); git('push', '-q', 'origin', 'fix/26-on-top'); assert.equal((await accepted('accept', 'fix/26-on-top')).status, 0)
+    git('checkout', '-q', 'train'); git('revert', '--no-edit', '-m', '1', first); const later = git('rev-parse', 'HEAD')
+    const again = () => git('merge', '-q', '--no-ff', '-m', 'Merge 25 and 26', 'fix/25-over-betas', 'fix/26-on-top'), missing = async () => (await accepted('check')).stdout.match(/MISSING fix\/2[56]\S*/g)
+    git('checkout', '-q', '-b', 'same-train'); again(); assert.deepEqual(await missing(), ['MISSING fix/25-over-betas'])
+    // Work built on the beta that had it lost nothing of its own.
+    git('checkout', '-q', 'train'); ships(2405); again(); assert.deepEqual(await missing(), ['MISSING fix/25-over-betas'])
+    undo(later); assert.equal(await missing(), null)
   }))
 
   // Bug: a "before" run on the beta a branch was built on was filed under the branch, by the issue number in its name.

@@ -45,7 +45,7 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, issuesIn, judge, labelsFor, nudgesFor, parkedLines, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
@@ -104,6 +104,9 @@ export function accountsFrom(history) {
   return out
 }
 
+/** Where all of a worktree's work is besides this disk, or null: its commits on GitHub, and its files copied. */
+const backedUp = (w) => (w.unpushed || (!w.copied && (w.files || w.untracked)) ? null : [w.pushedTo && `pushed to ${w.pushedTo}`, w.copied].filter(Boolean).join(', ') || null)
+
 /** Worktree rows from local-rescue.json, or null when it is missing, failing or older than `limit`. */
 export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   const good = time(rescue?.goodAt ?? rescue?.at)
@@ -114,11 +117,11 @@ export function worktreesFrom(rescue, now, limit = 2 * 3_600_000) {
   for (const r of rescue.rows) if (!r.path && (r.push === 'ready' || !named.has(r.head))) named.set(r.head, { branch: r.branch, push: r.push, heldBecause: r.heldBecause })
   return rescue.rows.filter((r) => r.path || !shown.has(r.head)).map((own) => {
     const r = own.branch ? own : { ...own, ...named.get(own.head) }
-    const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
+    const edited = time(r.newestEdit), copied = (r.files || r.untracked) && r.copiedAt && (!edited || edited <= time(r.copiedAt)) ? `copied ${when(time(r.copiedAt))}` : null
     return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       ignored: { some: (r.skipped?.ignored ?? []).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
-      backedUp: pushed && copied ? [r.pushedTo && `pushed to ${r.pushedTo}`, (r.files || r.untracked) && `copied ${when(time(r.copiedAt))}`].filter(Boolean).join(', ') : null }
+      pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, backedUp: backedUp({ ...r, copied }) }
   })
 }
 
@@ -138,6 +141,22 @@ async function patchIds(cwd, args) {
   return text
 }
 
+/** For each of `heads`, the commits it holds that are on no branch of GitHub, read once for all of them. A merge, or a commit that changes nothing, holds no work of its own. */
+async function looseWork(root, heads) {
+  if (!heads.length) return () => []
+  const loose = new Map((await run('git', ['--no-optional-locks', 'log', '--format=%H %ct %P', ...heads, '--not', '--remotes=origin'], { cwd: root })).trim().split('\n').filter(Boolean)
+    .map((l) => { const [commit, at, ...from] = l.split(' '); return [commit, { at: Number(at) * 1000, from }] }))
+  for (const line of (await patchIds(root, [...heads, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
+    const [patch, commit] = line.split(' ')
+    if (loose.has(commit)) loose.get(commit).patch = patch
+  }
+  return (head) => {
+    const own = new Set(), queue = [head]
+    while (queue.length) { const c = queue.pop(); if (loose.has(c) && !own.has(c)) { own.add(c); queue.push(...loose.get(c).from) } }
+    return [...own].map((c) => loose.get(c)).filter((c) => c.patch)
+  }
+}
+
 /** Worktrees touched in the last week that hold commits on no remote branch, or edits to tracked files. */
 async function walkWorktrees(root, common, always) {
   const git = (cwd, ...args) => run('git', ['--no-optional-locks', ...args], { cwd })
@@ -152,21 +171,11 @@ async function walkWorktrees(root, common, always) {
     moved.set(readFileSync(join(common, 'worktrees', name, 'gitdir'), 'utf8').trim().replace(/\/\.git$/, ''), at)
   } catch { /* a worktree being made or removed */ }
   const recent = trees.filter((t) => t.path === root || Date.now() - (moved.get(t.path) ?? 0) < WEEK || always.has(t.path))
-  // Every commit on no remote branch, once, instead of asking per worktree.
-  const heads = [...new Set(recent.map((t) => t.head))]
-  const loose = new Map((await git(root, 'log', '--format=%H %ct %P', ...heads, '--not', '--remotes=origin')).trim().split('\n').filter(Boolean)
-    .map((l) => { const [commit, at, ...from] = l.split(' '); return [commit, { at: Number(at) * 1000, from }] }))
-  for (const line of (await patchIds(root, [...heads, '--not', '--remotes=origin'])).trim().split('\n').filter(Boolean)) {
-    const [patch, commit] = line.split(' ')
-    if (loose.has(commit)) loose.get(commit).patch = patch
-  }
+  const own = await looseWork(root, [...new Set(recent.map((t) => t.head))])
   const rows = await pool(recent, async (tree) => {
     let files = []
     try { files = (await git(tree.path, '-c', 'core.preloadIndex=false', 'status', '--porcelain', '--untracked-files=no')).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, '')) } catch { /* removed while we looked */ }
-    const own = new Set(), queue = [tree.head]
-    while (queue.length) { const c = queue.pop(); if (loose.has(c) && !own.has(c)) { own.add(c); queue.push(...loose.get(c).from) } }
-    // A merge, or a commit that changes nothing, holds no work of its own.
-    const commits = [...own].map((c) => loose.get(c)).filter((c) => c.patch)
+    const commits = own(tree.head)
     if (!files.length && !commits.length) return null
     const edited = files.map((f) => { try { return statSync(join(tree.path, f)).mtimeMs } catch { return 0 } })
     return { ...tree, files: files.length, newestEdit: Math.max(0, ...edited) || null, unpushed: commits.length, patches: commits.map((c) => c.patch), newestCommit: Math.max(0, ...commits.map((c) => c.at)) || null }
@@ -240,17 +249,19 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   const accepted = part('the accepted list', true, async () => readAccepted(root))
   const behind = part('GitHub', false, async () => {
     const [theirs, ours] = await Promise.all([run('git', ['ls-remote', '--heads', 'origin'], { cwd: root }), run('git', ['for-each-ref', '--format=%(objectname)\t%(refname:lstrip=3)', 'refs/remotes/origin'], { cwd: root })])
-    const have = new Set(ours.split('\n'))
-    return theirs.split('\n').filter((l) => l && !have.has(l.replace('refs/heads/', ''))).length
+    // A branch that is gone there and still remembered here hides the commits only it had: they look pushed.
+    const there = theirs.replaceAll('refs/heads/', '').split('\n').filter(Boolean), here = ours.split('\n').filter((l) => l && !l.endsWith('\tHEAD'))
+    const have = new Set(here), names = new Set(there.map((l) => l.split('\t')[1]))
+    return [[there.filter((l) => !have.has(l)).length, 'on GitHub are newer than this checkout'], [here.filter((l) => !names.has(l.split('\t')[1])).length, 'are gone from GitHub and still count here']].filter(([n]) => n).map(([n, what]) => `${n} branches ${what}`).join(', and ')
   })
   const rescue = json(join(out, 'local-rescue.json')), collector = json(join(out, 'nexus-collector.json'))
   const rescuedAt = time(rescue?.goodAt ?? rescue?.at) ?? 0
   const fromRescue = noWalk && rescuedAt < (memory.treesAt ?? 0) ? null : worktreesFrom(rescue, now, noWalk ? Infinity : undefined)
   // The week goes back from the page the rule started with, and stays there: a row never leaves by growing old.
   const listed = (w) => Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) > (start?.page ?? now) - WEEK
-  const walked = part('the worktrees', false, async () => (fromRescue ? { from: 'rescue', at: rescuedAt, rows: fromRescue.filter(listed), older: fromRescue.filter((w) => !listed(w) && !w.backedUp && (w.unpushed || w.files)).length }
+  const walked = part('the worktrees', false, async () => (fromRescue ? { from: 'rescue', at: rescuedAt, rows: fromRescue.map((w) => ({ ...w, old: !listed(w) })) }
     : noWalk ? { from: 'memory', at: memory.treesAt ?? null, rows: memory.treesAt ? memory.worktrees ?? [] : [] }
-    : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).map((w) => w.path)]))))
+    : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).filter((w) => !w.old).map((w) => w.path)]))))
 
   // Quotations found once are remembered, so later runs read only the issues that changed since.
   const asked = part("the owner's requests", false, async () => {
@@ -263,7 +274,7 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
   })
 
   const record = { now, start, problems, threads: await threads, branches: await branches, beta: await beta, accounts: accountsFrom(json(join(state, 'provider-usage-history.json'))) }
-  if (await behind) problems.push({ source: 'GitHub', text: `${await behind} branches on GitHub are newer than this checkout. Run git fetch origin --prune, then this again.` })
+  if (await behind) problems.push({ source: 'GitHub', text: `${await behind}. Run git fetch origin --prune, then this again.` })
   for (const [name, file] of [['The Nexus collector', collector], ['The local rescue', rescue]]) {
     const good = time(file?.goodAt ?? file?.at)
     if (file?.notWorktrees?.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${file.notWorktrees.map((w) => w.path ?? w).join(', ')}.` })
@@ -301,23 +312,23 @@ async function readRecord({ root, common, out, state, memory, start, noWalk }) {
 
   // A check that failed is named in `problems`, and the last one stands, with its age.
   const found = (await walked) ?? { from: 'memory', at: memory.treesAt ?? null, rows: memory.worktrees ?? [] }
-  record.looked = { looked: found.looked, total: found.total, from: found.from, older: found.older }
+  record.looked = { looked: found.looked, total: found.total, from: found.from }
   record.treesAt = found.at
   record.firstAt = memory.firstAt ?? now // where a page that has never read them counts from
-  // An older check may list commits that have been pushed since. One question settles all of them.
+  // The rescue counts commits, and an older check may list some that have been pushed since: read them again here.
   if (found.from !== 'walk') try {
-    const heads = [...new Set(found.rows.filter((w) => w.unpushed && w.head).map((w) => w.head))]
-    const loose = new Set(heads.length ? (await run('git', ['rev-list', ...heads, '--not', '--remotes=origin'], { cwd: root })).split('\n') : [])
-    for (const w of found.rows) if (w.unpushed && w.head && !loose.has(w.head)) w.unpushed = 0
+    const own = await looseWork(root, [...new Set(found.rows.filter((w) => w.unpushed && w.head).map((w) => w.head))])
+    for (const w of found.rows) if (w.unpushed && w.head) w.patches = own(w.head).map((c) => c.patch)
   } catch { /* a commit that is gone from this checkout: the rows stay as they were */ }
   // A commit rebased or picked onto any branch on GitHub is not on one disk only: its patch is there.
   let onGitHub = new Set()
   try { onGitHub = new Set(readFileSync(patchFile, 'utf8').split('\n')); rmSync(patchFile) } catch { /* every local commit counts */ }
   record.worktrees = found.rows.map(({ patches, ...w }) => {
     const issue = (w.branch && issueOf(w.branch)) || (w.path.startsWith('/') ? issueOf(`x/${w.path.split('/').at(-1)}`) : null)
-    return { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed, issue, title: titles.get(issue) ?? '' }
-  }).filter((w) => w.unpushed || w.files || w.untracked)
-  const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch).map((w) => [w.branch, w.path]))
+    const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
+    return { ...left, backedUp: backedUp(left), issue, title: titles.get(issue) ?? '' }
+  }).filter((w) => w.unpushed || w.files || (w.untracked && !w.old))
+  const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch && !w.old).map((w) => [w.branch, w.path]))
   for (const b of record.branches ?? []) b.path = byBranch.get(b.branch.replace(/^origin\//, ''))
   record.asked = await asked
   return record
@@ -367,9 +378,10 @@ async function main(argv) {
   if (flag('--start')) {
     if (existsSync(startFile)) { console.log(`The rule started ${when(time(JSON.parse(readFileSync(startFile, 'utf8')).at))}. That stays.`); return 0 }
     const last = existsSync(dataFile) ? JSON.parse(readFileSync(dataFile, 'utf8')) : {}
-    if (!last.treesAt) { console.error('There is no page yet that has read the worktrees, so nobody can say what was there before. Run: tools/ledger-job.sh run'); return 1 }
+    // A run that walked the worktrees itself does not know the branches without one.
+    if (!last.treesAt || last.looked?.from !== 'rescue') { console.error('The last page does not show everything that is on this disk only, so nobody can say what was there before. Run: tools/ledger-job.sh run'); return 1 }
     const at = Date.now(), red = new Set(last.rows.filter((r) => r.level === 'red').map((r) => r.key))
-    const rows = Object.fromEntries(last.worktrees.filter((w) => red.has(`disk:${w.path}`)).map((w) => [`disk:${w.path}`, { head: w.head, files: w.files }]))
+    const rows = Object.fromEntries(last.worktrees.filter((w) => red.has(`disk:${w.path}`)).map((w) => [`disk:${w.path}`, { head: w.head }]))
     writeWhole(startFile, JSON.stringify({ version: 1, at: new Date(at).toISOString(), until: new Date(at + DEFAULTS.backlogMs).toISOString(), page: last.at, rows }, null, 1))
     console.log(`The rule starts now. ${Object.keys(rows).length} rows on one disk only do not count until ${when(at + DEFAULTS.backlogMs)}. They are from the page of ${when(time(last.at))}, which read the worktrees ${when(last.treesAt)}.`)
     return 0
@@ -382,7 +394,7 @@ async function main(argv) {
   const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees, treesAt: memory.treesAt }, start, noWalk: flag('--no-walk') })
   if (record.keep) rememberHidden(out, record.keep)
   const verdict = judge(record)
-  const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows, verdict.attention) })
+  const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows.filter((r) => r.level !== 'older'), verdict.attention) })
   const actions = []
   if (flag('--label')) for (const issue of labelsFor(verdict.rows)) {
     try { await run('gh', ['issue', 'edit', String(issue), '--add-label', 'built-unshipped'], { cwd: root }); actions.push(`Labelled #${issue} built-unshipped.`) } catch (error) { actions.push(`Could not label #${issue}: ${why(error)}`) }
@@ -401,12 +413,13 @@ async function main(argv) {
   }
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
-  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, counts: verdict.counts,
+  const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, counts: verdict.counts,
     problems: record.problems, actions, beta: record.beta, looked: record.looked, treesAt: record.treesAt, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
     memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)
   if (verdict.backlog) console.log(backlogText(verdict.backlog))
+  if (verdict.older) console.log(olderText(verdict.older))
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)
   for (const a of actions) console.log(a)
   console.log(record.treesAt ? `Worktrees last checked ${age(Date.now() - record.treesAt)} ago${Date.now() - record.treesAt > DEFAULTS.treesMs ? ': too long' : ''}` : 'Worktrees have never been checked')
