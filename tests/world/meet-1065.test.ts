@@ -694,8 +694,10 @@ describe('in the worlds the table names', () => {
     for (const other of at.herd ?? []) expect(wrapDistance(other.x, other.z, spot.x, spot.z, home.ground.size!), `${animal}: in among its herd`).toBeGreaterThanOrEqual(Math.min(MEET_HERD, from) - .01)
     const liquid = home.ground.liquidHeightAt(spot.x, spot.z), bed = home.ground.heightAt(spot.x, spot.z)
     // On the ground or on the water, never under either or inside anything.
-    expect(spot.y).toBe(liquid > bed ? liquid : bed)
-    if (!(liquid > bed)) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'steepest' ? MEET_STAND : MEET_LEVEL)
+    // A film of water under 15 cm at a shore is ground still, as the search has it (`meetSurface`).
+    const wet = liquid > bed + .15
+    expect(spot.y).toBe(wet ? liquid : bed)
+    if (!wet) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'steepest' ? MEET_STAND : MEET_LEVEL)
     expect(home.ground.clear?.(spot.x, spot.z, 0) ?? true).toBe(true)
     // The nearest copy of the animal is left of the nose, where the camera behind shows it clear of the hull.
     const ax = spot.x + wrapDelta(spot.x, at.x, home.ground.size!), az = spot.z + wrapDelta(spot.z, at.z, home.ground.size!)
