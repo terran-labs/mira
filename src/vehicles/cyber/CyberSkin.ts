@@ -488,6 +488,8 @@ export class CyberSkin implements BuggySkin {
     this.detachDetail = () => {}
     this.detach?.()
     this.detach = undefined
+    this.linkages?.dispose()
+    this.linkages = null
     const dropped: T.Object3D[] = []
     for (const group of [this.body, this.lod1, this.lod2]) {
       group.traverse(o => {
@@ -513,8 +515,6 @@ export class CyberSkin implements BuggySkin {
     if (dropped.length) retire(...dropped)
     this.wheelHandles.length = 0
     this.glbTonneau.length = 0
-    this.linkages?.dispose()
-    this.linkages = null
     this.hubCap.length = 0
     for (const g of this.owned) releaseVehicleGeometry(g)
     this.owned.length = 0
@@ -940,7 +940,7 @@ export class CyberSkin implements BuggySkin {
         if (!(o instanceof T.Mesh)) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        n += o instanceof T.InstancedMesh ? tris * o.count : tris
       })
     }
     countRoot(this.body)
