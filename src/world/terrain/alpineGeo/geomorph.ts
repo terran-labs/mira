@@ -1121,6 +1121,23 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const dist = new Float64Array(fineCount)
     const FAR = 1e9
     for (let k = 0; k < fineCount; k++) dist[k] = mass[k] > T.massLevel ? FAR : 0
+    // Ground this pass leaves alone is valley floor to the range: the horn's kept disc and the
+    // arrival pads. A massif rises away from their edge by its footslope. Without this the range
+    // stood at shoulder height right round the horn's disc, a wall that shut the arrival meadow in.
+    const openGround = [
+      ...(options.keep ?? []).map(o => ({ x: o.x, z: o.z, radius: o.radius + 80 })),
+      ...options.pads.map(o => ({ x: o.x, z: o.z, radius: options.padClear + 24 })),
+    ]
+    for (const o of openGround) {
+      const ci = Math.round((o.x + size / 2) / fineCell), cj = Math.round((o.z + size / 2) / fineCell)
+      const reach = Math.ceil(o.radius / fineCell)
+      for (let dj = -reach; dj <= reach; dj++) {
+        const row = wrapIndex(cj + dj, fineN) * fineN
+        for (let di = -reach; di <= reach; di++) {
+          if ((di * di + dj * dj) * fineCell * fineCell <= o.radius * o.radius) dist[row + wrapIndex(ci + di, fineN)] = 0
+        }
+      }
+    }
     const dD = fineCell * SQRT2
     const nM1 = fineN - 1
     // Chamfer distance, forward then back, twice so it settles across the tile's wrap.
