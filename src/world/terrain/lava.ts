@@ -1031,9 +1031,15 @@ function carveRiverChannelV2(
   }
 }
 
-export const lavaPass: TerrainPass = {
-  name: 'lava',
-  run(data) {
+/**
+ * A world's own rivers, laid again with new springs (caves/springRenewal.ts): the rivers and pools
+ * as this pass first left them, and how far the nearest thing placed since stands from a point.
+ */
+export interface LaidRivers { rivers: readonly LavaRiver[]; pools: readonly LavaPool[]; taken: (x: number, z: number) => number }
+
+export const lavaPass: TerrainPass = { name: 'lava', run: data => layRivers(data) }
+
+export function layRivers(data: TerrainData, again?: LaidRivers): void {
     // A dry world (the Moon) has nothing that flows: an empty crater and bare ground.
     if (data.settings.dry > 0) { data.lava = { lake: null, rivers: [], pools: [] }; return }
     const s = new HeightSampler(data)
@@ -1043,7 +1049,7 @@ export const lavaPass: TerrainPass = {
     }
     const next = rng(subSeed(data.seed, 52))
     const rivers: LavaRiver[] = []
-    const pools: LavaPool[] = []
+    const pools: LavaPool[] = again ? again.pools.map(p => ({ ...p })) : []
     const h = data.heights
     let outflow: LavaRiver | undefined
     const v2 = Boolean(data.settings.waterwaysV2)
@@ -1064,18 +1070,21 @@ export const lavaPass: TerrainPass = {
       }
     }
 
-    const plans = v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
-    if (v2 && data.settings.springRevision === 1) {
+    const plans: Planned[] = again
+      ? again.rivers.map(r => ({ pts: r.points.map(({ x, z }) => ({ x, z })), dirX: 0, dirZ: 0, overflow: r.overflow, seaMouth: r.seaMouth, tributary: r.tributary }))
+      : v2 ? planRiversV2(data, s, lake) : planRivers(data, s)
+    if (again || (v2 && data.settings.springRevision === 1)) {
       // Each spring in a hill of its own first; a river with no hill to spring from rises in the open.
-      const inHills = openSprings(data, plans, ROAD_CLEARANCE, HEADWATER)
-      leadHeadwaters(data, plans, ROAD_CLEARANCE, RIVER_STEP, HEADWATER, inHills)
+      const inHills = openSprings(data, plans, ROAD_CLEARANCE, HEADWATER, again?.taken)
+      leadHeadwaters(data, plans, ROAD_CLEARANCE, RIVER_STEP, HEADWATER, inHills, again?.taken)
     }
-    for (const plan of plans) {
+    for (const [index, plan] of plans.entries()) {
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
       const noPoolDisc = Boolean(plan.seaMouth || plan.tributary)
-      let pool: LavaPool | null = noPoolDisc
+      const laid = again?.rivers[index].pool
+      let pool: LavaPool | null = laid ? pools[again!.pools.indexOf(laid)] ?? { ...laid } : noPoolDisc
         ? { x: end.x, z: end.z, radius: CHANNEL_HALF, surface: plan.endSurface ?? 0 }
         : null
       if (v2 && !pool && plan.lakeRadius) {
@@ -1189,7 +1198,7 @@ export const lavaPass: TerrainPass = {
       })
       if (plan.seaMouth && plan.overflow) outflow = rivers[rivers.length - 1]
       // The sea and tributary confluences already have receiving water; omit terminal pool disc.
-      if (!noPoolDisc) pools.push(pool)
+      if (!noPoolDisc && !laid) pools.push(pool)
     }
 
     // Carve after planning, so every river was traced on the same ground.
@@ -1244,7 +1253,7 @@ export const lavaPass: TerrainPass = {
         }
       })
     }
-    if (data.settings.kind !== KIND_VOLCANIC) {
+    if (data.settings.kind !== KIND_VOLCANIC && !again) {
       const roll = rng(subSeed(data.seed, 224))
       let placed = 0
       for (let attempt = 0; attempt < 96 && placed < 4; attempt++) {
@@ -1313,7 +1322,6 @@ export const lavaPass: TerrainPass = {
         road.fords = fords
       }
     }
-  },
 }
 
 /**

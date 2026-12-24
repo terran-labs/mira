@@ -6,6 +6,7 @@
  *  - two players in one world given different caves;
  *  - a pool nobody can drive to;
  *  - ground that drops a vehicle through the hill over a cave, or through the cave's floor;
+ *  - a saved world opened again with its roads, buildings or other caves moved, or a spring with no cave;
  *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -13,7 +14,7 @@ import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { type TerrainData, SPAWN_BLEND_RADIUS, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
+import { type TerrainData, SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
@@ -162,6 +163,34 @@ describe('spring caves in real worlds (#819)', () => {
         }
         expect(asked, `${name}, cave ${i}`).toBeGreaterThan(50)
         expect(off / asked, `${name}, cave ${i}`).toBeLessThan(0.01)
+      }
+    }
+  })
+
+  it('gives an older world new springs and moves nothing else', () => {
+    for (const [planet, seed] of [['alpine', 373048], ['archipelago', 751482]] as const) {
+      applyPlanet(planet, seed, { fresh: true, nameSeed: 1 })
+      const settings = { ...currentTerrainSettings(), springRevision: 0 }
+      // The old hollows had bitten into the edge of a road or two: there the road's own ground comes back.
+      let paved = new Float32Array(0)
+      const was = generateTerrain(seed, settings, { passes: defaultPasses().map(p => ({ ...p, run: (d: TerrainData) => { p.run(d); if (p.name === 'roads') paved = d.heights.slice() } })) })
+      const now = generateTerrain(seed, settings)
+      const { cell, resolution: n } = was, half = was.size / 2, name = `${planet} ${seed}`
+      const springs = (d: TerrainData) => d.lava.rivers.filter(r => !r.overflow).map(r => r.points[0])
+      const others = (d: TerrainData) => (d.caverns ?? []).filter(c => c.kind !== 'spring-outlet').map(c => [c.x, c.y, c.z])
+      expect(now.caverns!.filter(c => c.solved).length, name).toBeGreaterThan(0)
+      expect(now.caves, name).toEqual([])
+      expect(now.lava.rivers.every(r => r.overflow || r.headwater), name).toBe(true)
+      expect(others(now), name).toEqual(others(was))
+      expect(now.architectures, name).toEqual(was.architectures)
+      expect(now.spaceBases, name).toEqual(was.spaceBases)
+      const heads = [...springs(was), ...springs(now)]
+      for (let i = 0; i < was.heights.length; i++) {
+        const by = Math.abs(now.heights[i] - was.heights[i]), x = i % n * cell - half, z = Math.floor(i / n) * cell - half
+        if (by < 0.5) continue
+        if (was.roadDist[i] <= ROAD_FLAT_HALF) expect(Math.abs(now.heights[i] - paved[i]), `${name}, road at ${x}, ${z}`).toBeLessThan(0.5)
+        for (const s of was.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), `${name}, pad`).toBeGreaterThan(SPAWN_BLEND_RADIUS)
+        expect(Math.min(...heads.map(h => Math.hypot(h.x - x, h.z - z))), `${name}, ground at ${x}, ${z}`).toBeLessThan(200)
       }
     }
   })

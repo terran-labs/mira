@@ -34,6 +34,7 @@ import { type ArchitecturePlacement, architecturePass } from './architectureLayo
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
+import { withNewSprings } from './caves/springRenewal'
 import type { CavernPlacement } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
@@ -1543,7 +1544,9 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   // Revisions 0 and 1 of the glacial basin keep their own pipeline, so their saves keep their ground.
   // From revision 2 an Alpine world runs the core planetary generator (#762, the owner).
   if (usesGlacialBasinPasses(data)) return [sierraBasinPass, cliffShelterPass, forestPass]
-  return defaultPasses()
+  // A world made before each spring had a cave of its own keeps its ground, all but its springs (#819).
+  const { springRevision, waterwaysV2, dry } = data.settings
+  return springRevision !== 1 && waterwaysV2 && !(dry > 0) ? withNewSprings(defaultPasses()) : defaultPasses()
 }
 
 /** Only for profiling: never feeds into heights. */

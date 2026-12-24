@@ -655,7 +655,7 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
 }
 
 /** Keep the ground under and around a cavern as it stands, before anything is cut from it. Returns the patch's grid box. */
-function captureGround(data: TerrainData, c: CavernPlacement): { ix0: number; iz0: number; ix1: number; iz1: number } {
+export function captureGround(data: TerrainData, c: CavernPlacement): { ix0: number; iz0: number; ix1: number; iz1: number } {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const reach = c.clearRadius + CAVERN_REACH + 3 * cell
   const ix0 = Math.max(0, Math.floor((c.centreX - reach + half) / cell))

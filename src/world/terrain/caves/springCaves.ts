@@ -18,8 +18,11 @@ interface PlannedRiver { pts: { x: number; z: number }[]; overflow?: boolean; he
 const LEAVES = 0.3
 const NO_GROUND = { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) }
 
-/** Give every planned river that can have one its cave, in place. Returns the rivers that got one. */
-export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: readonly T[], roadClear: number, grow: number): Set<T> {
+/**
+ * Give every planned river that can have one its cave, in place. Returns the rivers that got one.
+ * `taken` is how far the nearest thing already built stands, in a world whose rivers are laid again.
+ */
+export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: readonly T[], roadClear: number, grow: number, taken: (x: number, z: number) => number = () => Infinity): Set<T> {
   const opened = new Set<T>()
   if (!data.settings.caves) return opened
   const { cell, resolution: n, size, roadDist, heights } = data, half = size / 2
@@ -32,7 +35,7 @@ export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: re
     /** How far the nearest thing a hill may not be shaped under is, metres past where it must stay untouched. */
     const room = (x: number, z: number): number => {
       const i = Math.round((z + half) / cell) * n + Math.round((x + half) / cell)
-      let least = roadDist[i] - roadClear
+      let least = Math.min(roadDist[i] - roadClear, taken(x, z))
       if (lake) least = Math.min(least, Math.sqrt((x - lake.x) ** 2 + (z - lake.z) ** 2) - lake.radius - 24)
       for (const s of data.layout.spawns) least = Math.min(least, Math.sqrt((x - s.x) ** 2 + (z - s.z) ** 2) - SPAWN_BLEND_RADIUS - 10)
       for (const p of others) least = Math.min(least, Math.sqrt((x - p.x) ** 2 + (z - p.z) ** 2) - 14)
