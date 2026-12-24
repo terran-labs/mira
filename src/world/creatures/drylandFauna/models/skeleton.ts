@@ -125,7 +125,8 @@ export function eyes(ctx: Coat, frame: T.Group, head: T.Group, x: number, y: num
     const profile = [[-.64,.47],[-.31,.95],[0,1],[.21,.88],[.32,.67],[.39,.57],[.44,.08]]
     const face = owl ? 1 : .61, flank = owl ? 0 : .792
     glass.loft(profile.map(([d,r]) => [d*radius*face,0,s*(z+d*radius*flank),r*radius]),
-      (_,h,__,u) => mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
+      (_,h,__,u) => owl ? mix(iris,dark,smooth(u,.69,.84))
+        : mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
       { rings:10, nearRings:12, steps:2, fixedUp:[0,1,0] })
     glass.oval([radius*(.37*face+.19*flank),.31*radius,s*(z+radius*(.37*flank-.19*face))],
       [radius*.12,radius*.138,radius*.13],0xfff7e5,0,6,'only')

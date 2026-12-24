@@ -18,7 +18,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
   const look = neckMotion(frame,chest,base,middle,head)
   const legs = sides.map(s => leg(frame,pelvis,true,s,V(-1.12,-3.26,s*2.07),V(-.93,0,s*2.04),4.45,5.97,1.04))
   const holes = legs.map(l => socket(l,-1.23,8.61,2.16,1.57,1.3))
-  const shoulder: Socket[] = sides.map(s => ({ at:V(.38,15.46,s*4.85),way:V(0,0,s),along:3.06,across:1.76 }))
+  const shoulder: Socket[] = sides.map(s => ({ at:V(.38,15.46,s*4.85),way:V(0,0,s),along:4.23,across:2.12 }))
   const back = strand(frame,pelvis,[
     { bone:chest,at:V(0,14.43),way:V(0,1),soft:3.51 },
     { bone:base,at:V(0,17.26),way:V(0,1),soft:2.33 },
@@ -30,11 +30,25 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
     [.69,17.66,0,3.81,4.39],[.97,19.24,0,3.91,4.76],[1.12,20.56,0,4.55,5.68],
     [.96,21.86,0,4.43,5.39],[.68,23.05,0,3.56,4.71],[.56,23.93,0,2.43,3.13],[.55,24.29,0,.86,1.12]],
   (p,h,f) => {
-    const stripe = .5+.5*Math.cos(3.46*p.y+5*f*f)
-    const bib = mix(milk,umber,.64*smooth(stripe,.28,.91)*(1-smooth(p.y,14,17)))
-    const crown = mix(umber,wheat,.49*smooth(Math.cos(p.x*3.21)*Math.sin(17*f),.33,.92))
-    return mix(crown,bib,smooth(-h,-.29,.48)*(1-smooth(p.y,18.36,20.79)))
-  },{ sockets:[...holes,...shoulder], rings:11, nearRings:19, steps:2, fixedUp:[-1,0,0], grain })
+    const z = Math.abs(p.z), side = smooth(z,1.9,4.4)
+    const row = Math.cos(2.39*p.y+.24*z*z)
+    const speckle = Math.cos(3.15*p.z+.46*p.y)
+    const bars = smooth(row+(1-side)*.71*speckle,-.34,.93)
+    const bib = mix(milk,umber,(.1+.77*bars)*(1-smooth(p.y,14.6,17.4)))
+    const crown = mix(umber,wheat,.54*smooth(Math.sin(p.x*2.89)*Math.cos(15*f),.16,.91))
+    const body = mix(crown,bib,smooth(-h,-.34,.34)*(1-smooth(p.y,18.36,20.79)))
+    if (p.y<17.32 || h>0) return body
+    // The facial feathers are part of the skull. Roll a pale arch
+    // into the mantle, then bring the outside of each socket forward
+    // to meet the rim of the iris, including on the side of the face.
+    const radius = Math.hypot(z-2.18,p.y-20.33)
+    const disc = 1-smooth(radius,1.89,3.08)
+    const arch = 22.47-.174*(z-2.08)**2-.056*z
+    const brow = (1-smooth(Math.abs(p.y-arch),.16,.82))*smooth(z,.08,.88)
+    const chin = (1-smooth(Math.abs(p.y-18.19),.2,.91))*disc
+    p.x += (5.32-p.x)*disc*.92
+    return mix(mix(body,tawny,disc*.86),milk,Math.max(chin,brow))
+  },{ sockets:[...holes,...shoulder], rings:11, nearRings:26, steps:2, fixedUp:[-1,0,0], grain })
   for (const [i,l] of legs.entries()) {
     const { knee,foot } = l
     const x = foot.x, z = foot.z
@@ -63,22 +77,26 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
     // A continuous leading edge from shoulder to outer primary. Keep
     // the trailing bars in the wing itself underneath the fine vanes.
     feathers.over(span).limb(shoulder[i],[
-      [.08,16.39,s*5.71,3.72,1.43],[-.51,16.53,s*7.16,4.43,1.47],
-      [-1.21,16.56,s*8.37,4.97,1.36],[-1.49,16.47,s*10.86,5.07,1.24],
-      [-1.31,16.38,s*13.48,4.64,1.09],[-1.24,16.28,s*16.74,4.48,.94],
-      [-1.53,16.08,s*20.34,3.87,.79],[-2.12,15.82,s*23.61,2.57,.43],
-      [-3.19,15.53,s*26.34,.47,.15]],
-    (_,h,f,u) => {
-      const spot = .15+.59*smooth(Math.cos(u*38)*Math.cos(h*13),.33,.91)
-      const covert = mix(umber,milk,spot*(1-smooth(u,.41,.69)))
-      return mix(mix(covert,dark,.7*smooth(u,.45,.92)),milk,.53*smooth(-s*f,.17,.86))
-    },{ rings:9,nearRings:13,steps:2,fixedUp:[1,0,0],grain })
-    for (let j=0;j<8;j++) {
-      const x = 1.15-.93*j, tip = 26.48-.126*(j-1.41)**2
-      feathers.loft([[x,16.15,s*13.24,.49,.28],[x-.54,16.18,s*16.94,.91,.34],
-        [x-1.3,15.85,s*(tip-2.31),.81,.21],[x-2.96,15.56,s*tip,.17,.09]],
-      (_,__,___,u) => mix(mix(umber,dark,.73*smooth(u,.41,.68)),wheat,smooth(u,.88,1)),
-      { rings:6,steps:1,fixedUp:[1,0,0],near:'only',grain })
+      [-.63,16.39,s*5.71,5.33,1.43],[-.84,16.58,s*7.16,5.65,1.47],
+      [-1.13,16.69,s*8.37,6.04,1.36],[-1.19,16.72,s*10.86,6.48,1.24],
+      [-1.07,16.69,s*13.48,6.89,1.09],[-.83,16.43,s*16.74,6.68,.94],
+      [-.58,16.14,s*20.34,5.88,.79],[-.63,15.85,s*23.61,4.36,.43],
+      [-1.26,15.46,s*25.74,2.37,.15]],
+    (p,h,f,u) => {
+      const row = Math.cos(1.72*Math.abs(p.z)+.33*p.x)
+      const dot = Math.cos(p.x*1.89-.29*Math.abs(p.z))
+      const spot = .09+.76*smooth(row+dot,.51,1.57)
+      const covert = mix(umber,milk,spot*(1-smooth(u,.47,.93)))
+      const bar = .19+.43*smooth(Math.cos(u*27+h*2.7),-.1,.9)
+      return mix(mix(covert,dark,bar*smooth(u,.38,.96)),milk,.53*smooth(-s*f,.17,.86))
+    },{ rings:10,nearRings:16,steps:2,fixedUp:[1,0,0],grain })
+    for (let j=0;j<9;j++) {
+      const x = 4.73-1.39*j, tip = 27.37-.17*(j-3.4)**2
+      const spread = .3*(4-j)
+      feathers.loft([[x,16.49,s*13.24,.6,.27],[x-.39,16.33,s*17.44,1.04,.32],
+        [x-.84+spread,15.69,s*(tip-1.38),.91,.21],[x-1.31+spread,15.41,s*tip,.42,.088]],
+      (_,__,___,u) => mix(mix(umber,dark,.67*smooth(u,.41,.68)),wheat,smooth(u,.88,1)),
+      { rings:5,steps:1,fixedUp:[1,0,0],near:'only',grain })
     }
     return { arm,elbow,wrist,s }
   })
@@ -92,21 +110,10 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
   feathers.finish(false,trimSockets)
 
   const face = new Sculpt(ctx,head,'facial discs',false,fixed(frame,head))
-  for (const s of sides) {
-    face.oval([3.06,-.09,s*2.24],[1.74,2.56,2.69],tawny,0,10,true)
-    face.oval([3.95,.01,s*2.22],[1.12,1.94,1.96],0x56362b,0,9,true)
-    // Both ends of the ivory arch rest above the iris. The inner
-    // end is higher, even when the bird is looking down.
-    face.loft([[4.36,1.86,s*.46,.23],[4.36,2.33,s*1.46,.39],
-      [3.97,2.48,s*2.61,.46],[3.29,2.18,s*3.75,.38],[2.03,1.56,s*5,.12]],
-    milk,{ rings:7,steps:2,axis:[-s,0,0],near:true,grain })
-    face.loft([[4.46,-1.49,s*.61,.14],[4.53,-1.98,s*2.18,.31],[3.08,-1.77,s*4.12,.12]],
-      milk,{ rings:6,steps:2,axis:[-s,0,0],near:'only',grain })
-  }
   face.loft([[3.81,.12,0,.68,.89],[4.91,-.36,0,.78,.72],[5.54,-.98,0,.51,.42],[5.39,-1.63,0,.15]],
     wheat,{ rings:8,steps:2,grain })
   face.finish()
-  const blink = eyes(ctx,frame,head,4.65,.02,2.22,1.56,color(0xffbe32),true)
+  const blink = eyes(ctx,frame,head,4.04,.11,2.18,1.64,color(0xffbe32),true)
   const parent = new T.Quaternion(), absolute = new T.Quaternion(), angles = new T.Euler(), point = V()
   const local = new T.Quaternion()
   return {
@@ -131,15 +138,16 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
         // the tail. Each target is absolute, so length stays constant.
         const beat = fly*p.flap
         local.copy(parent)
-        function bend(bone: T.Group, sweep: number, lift: number, flex: number) {
-          angles.set(s*(fold*1.49-stretch*lift-beat*flex),0,sweep*fold,'ZXY')
+        function bend(bone: T.Group, sweep: number, lift: number, flex: number, camber: number) {
+          angles.set(s*(fold*1.49-stretch*lift-beat*flex+fly*camber),0,sweep*fold-.24*fly,'ZXY')
           absolute.setFromEuler(angles)
           bone.quaternion.copy(local).invert().multiply(absolute)
           local.copy(absolute)
         }
-        bend(arm,-1.29,.29,.56)
-        bend(elbow,.93,.64,.84)
-        bend(wrist,-.79,.45,1.06)
+        // On the glide the wrist stays up and the tips hang below it.
+        bend(arm,-1.14,.29,.38,-.23)
+        bend(elbow,.84,.64,.72,-.11)
+        bend(wrist,-.71,.45,.94,.16)
       }
     },
   }
