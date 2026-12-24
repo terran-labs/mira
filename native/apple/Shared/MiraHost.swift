@@ -19,6 +19,8 @@ import Photos
 ///   - `lowPowerMode()`, the same signal undisguised, for diagnostics.
 ///   - `saveImage`, `copyImage`, `openExternal`, each resolving to a boolean.
 ///   - `version()`, naming this host in the copied Diagnostics report.
+///   - `haptic(strength)`, on iPhone only: one thump, 0 to 1, for a landing, a splash or the
+///     grapple catching (#874). The game paces them (src/audio/haptics.ts).
 ///
 /// Trust: the shim installs itself only in the top frame of a Mira origin, and every message is
 /// checked again here against the frame and origin WebKit reports, which the page cannot forge.
@@ -66,6 +68,12 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
     static func shim() -> String {
         let process = ProcessInfo.processInfo
         let hosts = MiraConfig.gameHosts.map { "'\($0)'" }.joined(separator: ",")
+        #if os(iOS)
+        // Fire and forget: nothing waits on a thump.
+        let haptic = "haptic: strength => { port.postMessage(['haptic', Number(strength)]).catch(() => {}); },"
+        #else
+        let haptic = ""
+        #endif
         return """
         (() => {
           if (window.top !== window || location.protocol !== 'https:' || ![\(hosts)].includes(location.hostname)) return;
@@ -81,6 +89,7 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
             saveImage: (base64Png, fileName) => call('saveImage', String(base64Png), String(fileName)),
             copyImage: base64Png => call('copyImage', String(base64Png)),
             openExternal: url => call('openExternal', String(url)),
+            \(haptic)
           }) });
           Object.defineProperty(window, '__miraHostState', { value: (thermal, lowPower) => {
             const heat = state.thermal !== thermal, power = state.lowPower !== lowPower;
@@ -121,6 +130,13 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(false, nil)
             return
         }
+        if name == "haptic" {
+            #if os(iOS)
+            if parts.count == 2, let strength = (parts[1] as? NSNumber)?.doubleValue { thump(strength) }
+            #endif
+            replyHandler(true, nil)
+            return
+        }
         let text = parts.dropFirst().compactMap { $0 as? String }
         switch (name, text.count) {
         case ("openExternal", 1):
@@ -134,6 +150,21 @@ final class MiraHost: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(false, nil)
         }
     }
+
+    // MARK: Haptics
+
+    #if os(iOS)
+    private let impact = UIImpactFeedbackGenerator(style: .heavy)
+
+    /// One impact, its intensity from `strength` 0 to 1. The floor keeps a light landing a tap
+    /// that can still be felt through a case. Does nothing on a device without a Taptic Engine
+    /// or with System Haptics switched off: the system decides, and says nothing.
+    private func thump(_ strength: Double) {
+        guard strength.isFinite, strength > 0 else { return }
+        impact.impactOccurred(intensity: CGFloat(0.35 + 0.65 * min(1, strength)))
+        impact.prepare()
+    }
+    #endif
 
     // MARK: Images
 

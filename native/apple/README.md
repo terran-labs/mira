@@ -14,6 +14,7 @@ The app loads the live game, so every release reaches it at once. What makes it 
 - **Full screen on iPhone.** The home indicator hides, system edge gestures need a second swipe, and the screen stays awake during play.
 - **Recovery.** When iOS ends the page's process to reclaim memory, the app reloads once and the game resumes the saved pose.
 - **Invitations.** `mira://?room=...` (`mirabeta://` for the beta app) opens that room. A tapped `https://mira.cc/?room=...` does the same once the site vouches for the app: set the Worker variable `APPLE_TEAM_ID` to the Developer Program Team ID and the site serves `/.well-known/apple-app-site-association` (`server/worker.ts`). Without it, links open in the browser as before.
+- **Haptics** (iPhone, #874). `MiraNative.haptic(strength)` plays one impact, harder for a harder landing. The game asks for it only with its experimental setting on (`audio.nativeHaptics`, off by default), and never felt on a phone yet.
 - **Measuring.** The beta app can be inspected from Safari on a Mac (Develop menu) with the phone on USB. Production cannot.
 
 None of this has run on a physical iPhone yet. Store copy, privacy answers and review notes are drafted in `store/`.
