@@ -269,12 +269,15 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
     const r = grid.cell * (0.28 + 0.14 * draw(seed, k, 5))
     const turn = draw(seed, k, 6) < 0.5 ? 1 : -1
     const first = Math.floor(draw(seed, k, 7) * 8)
-    // Where on the round it settles: half way if the bed there is clear, else the nearest corner that is.
-    let restAt = -1
+    // Where on the round it settles: half way if the bed there is clear, else the nearest corner
+    // that is. A stop with no bed fit to lie on (a lagoon whose shelves are too narrow or too
+    // deep) still has its rest: the animal sleeps afloat at the surface, half way round.
+    let restAt = -1, restKind = 1
     for (const v of [4, 3, 5, 2, 6, 1, 7]) {
       const [cx, cz] = OCT[(((first + turn * v) % 8) + 8) % 8]
       if (!restOk || restOk(here[0] + cx * r, here[1] + cz * r)) { restAt = v; break }
     }
+    if (restAt < 0) { restAt = 4; restKind = 2 }
     for (let v = 0; v <= 8; v++) {
       const [cx, cz] = OCT[(((first + turn * v) % 8) + 8) % 8]
       points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
@@ -283,7 +286,7 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
       resting.push(0); waits.push(0)
       if (restFor > 0 && v === restAt) {
         // Settle: the same point again, with the rest as the wait between the two.
-        resting[resting.length - 1] = 1; waits[waits.length - 1] = restFor
+        resting[resting.length - 1] = restKind; waits[waits.length - 1] = restFor
         speeds[speeds.length - 1] = options.mill
         points.push(here[0] + ox + cx * r, here[1] + oz + cz * r)
         speeds.push(options.mill); milling.push(1); resting.push(0); waits.push(0)

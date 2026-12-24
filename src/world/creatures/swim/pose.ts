@@ -41,11 +41,13 @@ export interface SwimPose {
   away: number
   /** 0 to 1: settled on the bed for a rest. */
   rest: number
+  /** 0 to 1: the share of that rest spent afloat at the surface, where no bed was fit to lie on. */
+  afloat: number
   mood: SwimMood
 }
 
 export function newSwimPose(): SwimPose {
-  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, rest: 0, mood: 'travelling' }
+  return { x: 0, y: 0, z: 0, hx: 1, hz: 0, yaw: 0, pitch: 0, roll: 0, speed: 0, breath: 0, air: 0, spin: 0, upright: 0, away: 0, rest: 0, afloat: 0, mood: 'travelling' }
 }
 
 const TAU = Math.PI * 2
@@ -94,7 +96,7 @@ export function podPassAt(plan: PodPlan, t: number): { from: number; to: number;
   return null
 }
 
-interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; mood: SwimMood }
+interface Spot { x: number; y: number; z: number; hx: number; hz: number; breath: number; air: number; spin: number; upright: number; rest: number; afloat: number; hold: number; mood: SwimMood }
 
 /** Seconds an animal takes to sink onto the bed for a rest, and to lift off it. */
 export const REST_EASE = 14
@@ -102,6 +104,10 @@ export const REST_EASE = 14
 export const REST_SINK = 0.4
 /** How far above the bed a resting body's centre lies. */
 export const REST_CLEAR = 0.3
+/** Seconds over which a member's heading passes to the plan's before a rest, and back after it. */
+export const REST_TURN = 5
+/** How far under the surface line a body sleeping afloat hangs. */
+export const FLOAT_UNDER = 0.1
 const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
 
 /** Where the pod's middle is at `t`, corners rounded. */
@@ -119,14 +125,21 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   const hl = Math.hypot(hx, hz)
   if (hl > 1e-6) { hx /= hl; hz /= hl } else { hx = 1; hz = 0 }
   const vertex = pathVertexAt(plan.path, t)
+  // How far the plan's heading has taken over from the member's own motion: wholly through a
+  // rest, easing in over the last seconds of the swim up to it and out over the first after.
+  const stretch = Math.min(REST_TURN, (plan.path.at[vertex + 1] - plan.path.at[vertex]) * 0.5)
+  out.hold = plan.resting[vertex] > 0 ? 1
+    : plan.resting[vertex + 1] > 0 ? smooth(1 - (plan.path.at[vertex + 1] - tc) / stretch)
+      : vertex > 0 && plan.resting[vertex - 1] > 0 ? 1 - smooth((tc - plan.path.at[vertex]) / stretch) : 0
   // A rest: how settled it is, by how long it has been on the bed and how long it has left.
   let rest = 0
-  if (plan.resting[vertex] === 1) {
+  const kind = plan.resting[vertex]
+  if (kind > 0) {
     const from = plan.path.at[vertex], to = plan.path.at[vertex + 1]
     // The further down the bed is, the longer the settle takes, so it sinks at a glide's pace
     // and never dives. The settle takes at most three tenths of the rest, so it always lies still
     // for a good share of it.
-    const drop = Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
+    const drop = kind === 2 ? 0 : Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
     const ease = Math.min((to - from) * 0.3, Math.max(REST_EASE, drop * 1.5 / REST_SINK))
     rest = smooth((tc - from) / ease) * smooth((to - tc) / ease)
     // The path stands still here, so the heading comes from the plan: the way it arrived,
@@ -200,15 +213,17 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
   // Settling starts from where the swimming animal already is, the bed's clearance included,
   // so there is no step at the moment the rest begins.
   if (rest > 0) {
-    y += (Math.min(top, sea.sea - depth + REST_CLEAR) - y) * rest
+    // On the bed, or afloat just under the surface line where the plan found no bed to lie on.
+    const lie = kind === 2 ? Math.max(floor, top - FLOAT_UNDER) : Math.min(top, sea.sea - depth + REST_CLEAR)
+    y += (lie - y) * rest
     if (rest > 0.5) mood = 'resting'
   }
   if (y > top && !(air > 0) && !(upright > 0)) y = top
-  out.rest = rest
+  out.rest = rest; out.afloat = kind === 2 ? rest : 0
   out.x = x; out.y = y; out.z = z; out.breath = breath; out.air = air; out.spin = spin; out.upright = upright; out.mood = mood
 }
 
-const s0: Spot = { x: 0, y: 0, z: 0, hx: 1, hz: 0, breath: 0, air: 0, spin: 0, upright: 0, rest: 0, mood: 'travelling' }
+const s0: Spot = { x: 0, y: 0, z: 0, hx: 1, hz: 0, breath: 0, air: 0, spin: 0, upright: 0, rest: 0, afloat: 0, hold: 0, mood: 'travelling' }
 const s1: Spot = { ...s0 }, s2: Spot = { ...s0 }
 const STEP = 0.12
 
@@ -238,12 +253,16 @@ export function podPose(plan: PodPlan, sea: SwimSea, m: number, t: number, pose:
   // pose never depends on the frame before it.
   pose.hx = s1.hx; pose.hz = s1.hz
   attitude(pose, s0, s1, s2, STEP)
-  if (s1.rest > 0) {
-    const w = smooth(s1.rest * 6)
+  // The plan's heading takes over in the seconds before a rest, holds through it and hands
+  // back after. A member's own motion is the path plus its slow drift within the pod, and once
+  // the path stands still the drift alone points anywhere: following it swung a turtle's head
+  // a sixth of a turn in a quarter of a second as it came to rest.
+  const w = s1.hold
+  if (w > 0) {
     const mx = pose.hx + (s1.hx - pose.hx) * w, mz = pose.hz + (s1.hz - pose.hz) * w, ml = Math.hypot(mx, mz)
     if (ml > 1e-6) { pose.hx = mx / ml; pose.hz = mz / ml; pose.yaw = Math.atan2(-pose.hz, pose.hx) }
   }
-  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.rest = s1.rest; pose.mood = s1.mood
+  pose.breath = s1.breath; pose.air = s1.air; pose.spin = s1.spin; pose.upright = s1.upright; pose.away = 0; pose.rest = s1.rest; pose.afloat = s1.afloat; pose.mood = s1.mood
   return pose
 }
 
@@ -281,7 +300,7 @@ export function schoolFishPose(school: School, sea: number, f: number, t: number
   fishSpot(school, sea, f, t, s1)
   pose.x = s1.x; pose.y = s1.y; pose.z = s1.z
   attitude(pose, s0, s1, s2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.rest = 0; pose.mood = 'schooling'
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = 0; pose.rest = 0; pose.afloat = 0; pose.mood = 'schooling'
   return pose
 }
 
@@ -345,7 +364,7 @@ export function dwellerPose(d: Dweller, sea: SwimSea, hover: number, t: number, 
   dwellerSpot(d, sea, hover, t, d1)
   pose.x = d1.x; pose.y = d1.y; pose.z = d1.z
   attitude(pose, d0, d1, d2, STEP)
-  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.rest = 0; pose.mood = d1.mood
+  pose.breath = 0; pose.air = 0; pose.spin = 0; pose.upright = 0; pose.away = d1.away; pose.rest = 0; pose.afloat = 0; pose.mood = d1.mood
   return pose
 }
 
@@ -424,7 +443,7 @@ export function hopperPose(h: Hopper, sea: number, t: number, pose: SwimPose): S
   pose.pitch = h1.air > 0 ? 0.6 * Math.cos(Math.PI * w) : 0
   pose.roll = 0
   pose.speed = h1.air > 0 ? 1 : 0
-  pose.breath = 0; pose.air = h1.air; pose.spin = 0; pose.upright = h1.upright; pose.away = 0; pose.rest = 0; pose.mood = h1.mood
+  pose.breath = 0; pose.air = h1.air; pose.spin = 0; pose.upright = h1.upright; pose.away = 0; pose.rest = 0; pose.afloat = 0; pose.mood = h1.mood
   return pose
 }
 

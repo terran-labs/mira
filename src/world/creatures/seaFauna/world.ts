@@ -38,8 +38,9 @@ export const TURTLES = 4
  * Green sea turtles: slow glides and long dives. A real active dive runs about three minutes
  * and ends in a bout of several breaths; the dive is kept to two and a half minutes so a
  * player who waits sees one come up, and the bout is long enough for three lifts of the head.
- * At each stop it settles on the bed beside the reef for a while, as a resting turtle does,
- * and takes no breath until it lifts off again.
+ * At each stop it rests for a while and takes no breath until it moves off: on a clear shallow
+ * shelf where the stop has one, and asleep afloat at the surface where the lagoon gives it
+ * none, as green turtles do over deep water.
  */
 /** Deepest bed a turtle settles on, metres under the surface: it rests on a shelf, not in the deep. */
 export const REST_BED = 18

@@ -74,7 +74,7 @@ export interface SeaTroupe<P> {
  * tips nose down with the tail a little raised and the lip works at the bed.
  */
 export function poseGrazer(root: THREE.Object3D, j: SandGrazerJoints, pose: SwimPose, member: PodMember, t: number, x: number, z: number, calf: boolean): void {
-  const graze = pose.rest
+  const graze = pose.rest - pose.afloat
   // A calf at play rolls right over, slowly, once in a while and never while feeding or breathing.
   const slot = Math.floor(t / 37), into = (t - slot * 37) / 6
   const roll = calf && into < 1 && (slot + (member.seed & 3)) % 3 === 0 ? TAU * smooth(into) * (1 - graze) * (1 - pose.breath) : 0

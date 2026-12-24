@@ -87,12 +87,14 @@ describe('everything stays in the water it was given', () => {
     }
   })
 
-  it.each(SEEDS)('seed %i: a turtle settles on the bed for its rest and lifts off again without a jump or a snap of the head', seed => {
+  it.each(SEEDS)('seed %i: a turtle settles for its rest, on a shelf or afloat, and moves off again without a jump or a snap of the head', seed => {
     const plan = lagoon(seed), sea = plan.sea
-    // The first turtle whose round has a shelf to rest on; a lagoon must give at least one of them one.
-    const pod = plan.turtles.find(t => t.resting.indexOf(1) > 0)!
+    // Every turtle rests: on a clear shallow shelf where its round has one, afloat at the surface
+    // where it has none (this lagoon's bed lies 50 m down and its shelves are narrow).
+    for (const t of plan.turtles) expect(t.resting.some(k => k > 0)).toBe(true)
+    const pod = plan.turtles.find(t => t.resting.includes(1)) ?? plan.turtles[0]
     expect(pod).toBeTruthy()
-    const v = pod.resting.indexOf(1)
+    const v = pod.resting.findIndex(k => k > 0), afloat = pod.resting[v] === 2
     const from = pod.path.at[v], to = pod.path.at[v + 1]
     const pose = newSwimPose()
     let settled = 0, px = NaN, py = NaN, pz = NaN, hx = NaN, hz = NaN
@@ -105,7 +107,8 @@ describe('everything stays in the water it was given', () => {
         settled++
         expect(pose.mood).toBe('resting')
         expect(pose.breath).toBeLessThan(0.01)
-        expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
+        if (afloat) expect(sea.sea - pose.y).toBeLessThan(0.5)
+        else expect(pose.y - (sea.sea - depth)).toBeLessThan(0.45)
         expect(pose.speed).toBeLessThan(0.1)
       }
       if (Number.isFinite(px)) {
