@@ -23,6 +23,10 @@
  *
  * The Buggy is placed, braked and left for 240 ticks before every frame, so it is at rest on its
  * suspension with its lamps settled when the frame is taken.
+ *
+ * The sky is held for where each camera stands, after the pose is set, and a take whose sun is on
+ * the wrong side of the horizon for its hour throws. The first run of this tool (24 December 2026)
+ * set the hour before the pose and gave daylight frames named for night.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
@@ -64,8 +68,34 @@ const ticks = async (page, n) => {
   await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 120000 })
 }
 
+/**
+ * Hold the sky at local solar hour `want` where the camera now stands. The hour of a place is the
+ * room's hour plus the camera's longitude (Environment.ts), so it is set after the pose, read back
+ * after the game has stepped, and corrected until it agrees. Throws when it cannot be reached.
+ * The same hold as tools/alpine-landform-shots.mjs (#1009).
+ */
+const holdLocalHour = async (page, want) => {
+  let local = NaN
+  for (let pass = 0; pass < 6; pass++) {
+    local = await page.evaluate(async () => (await import('/src/world/sky/localHour.ts')).localSolarHour.value)
+    const off = ((want - local + 36) % 24) - 12
+    if (Math.abs(off) < 0.1) return +local.toFixed(2)
+    await page.evaluate(off => {
+      const { params } = window.mira
+      params.set('sun.timeOfDay', (((Number(params.get('sun.timeOfDay').value) + off) % 24) + 24) % 24)
+    }, off)
+    await ticks(page, 30)
+  }
+  throw new Error(`the sky's local hour is ${local}, not ${want}`)
+}
+
 const helpers = () => {
   const s = window.mira, V = s.game.camera.position.constructor
+  /** The height of the sun's direction, as the Diagnostics panel reports it (sunY): above 0 is day. */
+  window.sunY = () => {
+    const sky = s.game.systems.find(x => x && x.sunDirection && typeof x.sunDirection.y === 'number' && 'hour' in x)
+    return sky ? sky.sunDirection.y : NaN
+  }
   window.hideUi = () => {
     const canvas = document.querySelector('canvas')
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
@@ -156,6 +186,8 @@ try {
       game.quality.setAuto(false)
       game.quality.setLevel(level)
       params.set('bots.keepCount', true); params.set('bots.count', 0)
+      // Hold the clock. Each take then sets the hour for where its camera stands.
+      params.set('sun.dayLength', 0)
       window.hideUi()
     }, { level: view.level })
     const outcrops = await page.evaluate(() => window.meadowOutcrops())
@@ -180,34 +212,28 @@ try {
 
     for (const hour of hours) {
       if (size === 'phone' && isNight(hour)) continue
-      // Hold the clock, then correct the planet's hour by what the local solar hour reads here.
-      const local = await page.evaluate(async hour => {
-        const { params } = window.mira
-        const { localSolarHour } = await import('/src/world/sky/localHour.ts')
-        params.set('sun.dayLength', 0)
-        params.set('sun.timeOfDay', hour)
-        await new Promise(r => setTimeout(r, 1500))
-        const read = localSolarHour.value
-        if (Number.isFinite(read)) {
-          params.set('sun.timeOfDay', ((hour + (hour - read)) % 24 + 24) % 24)
-          await new Promise(r => setTimeout(r, 1500))
-        }
-        return Number.isFinite(localSolarHour.value) ? +localSolarHour.value.toFixed(2) : null
-      }, hour)
       for (const [name, p, site] of poses) {
         await page.evaluate(p => window.park(p.buggy, p.rock), p)
         // The Buggy drops a metre onto its suspension and comes to rest before the camera moves.
         await ticks(page, 180)
         const pose = await page.evaluate(p => window.look(p.eye, p.target, p.fov), p)
-        // The camera eases to its pose, the ground refines round it and the exposure settles.
+        // The camera eases to its pose, then the sky is set for where it stands, the ground refines
+        // round it and the exposure settles.
+        await ticks(page, 30)
+        const local = await holdLocalHour(page, hour)
         await ticks(page, 240)
+        // The sky that was drawn, not the hour that was asked: the take fails on a wrong one.
+        const sunY = await page.evaluate(() => window.sunY())
+        if (!Number.isFinite(sunY) || (isNight(hour) ? sunY > -0.05 : sunY < 0.05)) {
+          throw new Error(`${name} at hour ${hour}: the sun stands at y ${sunY}, which is not ${isNight(hour) ? 'night' : 'day'}`)
+        }
         const file = `${name}-seed${seed}-${size}-h${hour}.png`
         await page.screenshot({ path: `${out}/${file}` })
         const state = await page.evaluate(() => {
           const s = window.mira, v = s.player.body.linvel(), p = s.player.object.position
           return { level: s.game.quality.governor.level, speed: +Math.hypot(v.x, v.y, v.z).toFixed(3), buggy: [p.x, p.y, p.z].map(n => +n.toFixed(1)) }
         })
-        const row = { file, seed, size, hour, localHour: local, profile, settings, pose, site: site ?? null, ...state, errors: errors.splice(0) }
+        const row = { file, seed, size, hour, localHour: local, sunY: +sunY.toFixed(3), profile, settings, pose, site: site ?? null, ...state, errors: errors.splice(0) }
         report.push(row)
         console.log(JSON.stringify(row))
       }
