@@ -14,7 +14,8 @@ const soar: BirdPose = {
 }
 const perch = { ...soar, spread: 0, tail: 0, legs: 1, grip: 1, level: 0 }
 const poses = [
-  soar, perch, { ...soar, tuck: 1, tail: 0 },
+  soar, perch, { ...soar, spread: 0, tail: 0 },
+  { ...soar, tuck: 1, tail: 0 }, { ...soar, spread: .25, flex: 1, tuck: 1, tail: 0 },
   { ...soar, flex: 1, headPitch: -.5, headYaw: -1, flap: -1, tailPitch: -.6, tailTwist: -.7 },
   { ...soar, flap: 1, headPitch: .5, headYaw: 1, beak: 1, tailPitch: .6, tailTwist: .7, dihedral: .25 },
   { ...perch, grip: 0, stride: Math.PI / 2, beak: .6 },
@@ -59,6 +60,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           top.updateMatrixWorld(true)
           for (const tier of [0, 1, 2]) {
             const box = new T.Box3()
+            const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3()
             for (const mesh of meshes.slice(tier ? tier + 1 : 0, tier + 2)) {
               const pos = mesh.geometry.attributes.position
               for (let i = 0; i < pos.count; i++) {
@@ -66,14 +68,30 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
                 mesh.applyBoneTransform(i, v)
                 if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
                 box.expandByPoint(v)
+                const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
+                if (part === 'Crown and cheeks') crown.expandByPoint(v)
+                if (part === 'Primaries') hands.expandByPoint(v)
+                if (part === 'Mantle and breast') trunk.expandByPoint(v)
+                if (part === 'Feathered hock') shins.expandByPoint(v)
               }
             }
             const size = box.getSize(v).divideScalar(bird.length)
             if (pose === soar) expect(Math.abs(size.z * bird.length / bird.span - 1)).toBeLessThan(.05)
-            if (pose === perch) {
-              expect(size.x).toBeLessThanOrEqual(1)
-              expect(size.y).toBeLessThanOrEqual(.4)
-              expect(size.z).toBeLessThanOrEqual(.45)
+            if (pose.spread === 0 || pose.tuck === 1) {
+              const label = name + ' tier ' + tier + (pose.level === 0 ? ' perched' : ' tucked')
+              expect(size.x, label).toBeLessThanOrEqual(1)
+              expect(size.z, label).toBeLessThanOrEqual(.45)
+              expect(hands.min.x, label).toBeLessThan(trunk.min.x)
+              if (pose.level === 0) {
+                // The crown rises above the trunk even when the hooked bill points down.
+                expect(crown.getCenter(new T.Vector3()).y, label).toBeGreaterThan(trunk.max.y)
+                expect(shins.min.y, label).toBeLessThan(trunk.min.y)
+                expect(Math.abs(shins.min.y - bird.perch.y), label).toBeLessThan(.04 * bird.length)
+              } else {
+                expect(size.y, label).toBeLessThanOrEqual(.4)
+                expect(hands.max.x, label).toBeGreaterThan(0)
+                expect(hands.min.x, label).toBeLessThan(-.35 * bird.length)
+              }
             }
           }
         }

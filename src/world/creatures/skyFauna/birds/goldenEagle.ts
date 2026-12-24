@@ -15,16 +15,19 @@ export const goldenEagle = bird({
   nape: hackles,
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
-  fan: .23, wedge: .005,
-  outline: [[.173, -.178], [.143, -.222], [.179, -.201], [.166, -.172]],
-  fingers: true,
+  fan: .215, wedge: .048, train: .425, neck: 0,
+  outline: [[.15, -.135], [.132, -.214], [.207, -.145], [.127, -.171]],
+  split: .785,
   tips: [[.215, .913, .089], [.146, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
     const shoulder = mix(umber, mantle, .65 + .23 * Math.cos(chord * 18 - z * 4))
     const coverts = mix(shoulder, sun, .23 * smooth(top, 0, 1) * (1 - z))
-    return mix(coverts, shaft, smooth(chord, .58, .98) + smooth(z, .56, .94))
+    const back = mix(coverts, shaft, smooth(chord, .58, .98) + smooth(z, .56, .94))
+    const base = smooth(chord, .23, .48) * (1 - smooth(z, .57, .86))
+    const bars = .6 + .31 * Math.cos(36 * chord + 6 * z)
+    return mix(back, mix(mantle, ash, base * bars), smooth(-top, .02, .48))
   },
-  vane: (z, top, u) => mix(shaft, ash, (.22 + .1 * Math.cos(23 * u) - .09 * top) *
-    (1 - smooth(u, .64, .94)) * (1 - .63 * z)),
+  vane: (z, top, u) => mix(shaft, ash, (.23 + .37 * smooth(-top, .04, .76) + .19 * Math.cos(14 * u)) *
+    (1 - smooth(u, .55, .96)) * (1 - .37 * z)),
 })

@@ -5,7 +5,7 @@ import type { BirdPose } from './types'
 import { part, type Plumage } from './plumage'
 
 const leading = .157
-const stations = [0, .25, .55, .795]
+const stations = [0, .25, .55]
 
 export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
   const reach = plum.span / (2 * plum.length) - .068
@@ -15,69 +15,99 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
   const wrist = joint(elbow, 'Wrist', 0, 0, .30 * span)
   const feathers = [arm, elbow, wrist].map((pivot, segment) => {
     const name = ['Scapulars', 'Secondaries', 'Primaries'][segment]
-    const start = stations[segment], end = stations[segment + 1]
+    const start = stations[segment]
+    const hand = segment === 2
+    const end = hand ? plum.split : stations[segment + 1]
     const [front, back] = plum.outline[segment]
     const [nextFront, nextBack] = plum.outline[segment + 1]
+    const bow = segment === 1 ? .053 : hand ? .018 : .019
+    const trailing = (u: number) => back + (nextBack - back) * u - 4 * u * (1 - u) * bow
+
     return part(ctx, pivot, name, (s, tier) => {
-      // Elliptic cross sections close both sides of the aerofoil. The
-      // leading edges overlap the next joint, as do the flight feathers.
-      const hand = segment === 2
-      const rows = tier === 2 ? (segment === 0 ? 1 : 2) : tier === 1 ? 3 : 6
+      const axis: [number, number, number] = [-side, 0, 0]
+      const farHand = hand && tier === 2 && plum.tips.length > 0
+      const rows = tier === 2 ? (hand ? 3 : 2) : tier === 1 ? (segment ? 4 : 3) : (segment ? 6 : 4)
       const sections = []
+      const centers: number[] = []
       for (let i = 0; i <= rows; i++) {
         const f = i / rows
-        const at = start - .034 + f * (end - start + (hand ? .034 : .071))
         const arch = 4 * f * (1 - f)
-        const a = front + (nextFront - front) * f + .013 * arch
-        const b = back + (nextBack - back) * f - .018 * arch
-        const height = (.048 - .043 * at) * (hand && i === rows ? .34 : 1)
-        sections.push([(a + b) / 2 - leading, .009 * arch, span * (at - start), height, (a - b) / 2])
+        const at = start - .036 + f * ((farHand ? 1 : end) - start + (hand ? .036 : .072))
+        const u = Math.min(1, Math.max(0, (at - start) / (end - start)))
+        let a = front + (nextFront - front) * u
+        let b = trailing(u)
+        if (hand && !plum.tips.length) {
+          // The falcon's leading edge arcs back to a single point.
+          a += .061 * arch
+          b -= .061 * arch
+        } else if (hand) {
+          a += .018 * arch
+          b -= .023 * arch
+        }
+        if (farHand && i === rows) {
+          a = plum.tips[1][0]
+          b = plum.tips[plum.tips.length - 2][0]
+        }
+        const h = (.042 - .035 * at) * (hand && i === rows ? .25 : 1)
+        centers.push((a + b) * .5 - leading)
+        sections.push([0, 0, span * (at - start), h, (a - b) * .5])
       }
-      const axis: [number, number, number] = [-side, 0, 0]
-      s.loft(sections, (p, top, edge) => {
+
+      // Work in parallel chord planes. Sculpt samples the surface point before
+      // storing the vertex and computing normals. Shift its centre here so
+      // sweeping the leading edge never twists a cross section past its neighbour.
+      s.loft(sections, (p, top, edge, along) => {
+        const chord = .5 + .5 * edge * side
+        p.x += centers[Math.round(along * rows)]
+        p.y += .014 * Math.sin(Math.PI * chord) * (1 - along * .55)
+        if (farHand && along === 1) {
+          // One shallow notch replaces separate fingers below a pixel.
+          p.z -= span * .044 * Math.abs(top)
+          p.y += .03
+        }
         const at = start + p.z / span
-        const tint = plum.wing(at, (.5 + .5 * edge * side), top)
-        return tint.multiplyScalar(.92 + .08 * Math.cos(at * 68))
-      }, { axis, rings: [12, 7, 4][tier], steps: 1, grain: 1.1 })
+        return plum.wing(at, chord, top).multiplyScalar(.91 + .09 * Math.cos(at * 68))
+      }, { axis, rings: tier === 2 ? 4 : tier ? 8 : hand ? 12 : 16, steps: 1, grain: 1.1 })
 
       if (!hand) {
-        if (tier !== 0) return
-        // Scallop the trailing edge with overlapping, individually arched vanes.
-        const count = segment ? 8 : 5
+        if (tier) return
+        // The inner flight feathers overlap the rear half of the coverts.
+        const count = segment ? 7 : 4
         for (let i = 0; i < count; i++) {
           const f = (i + .5) / count, at = start + (end - start) * f
-          const z = (at - start) * span
-          const w = reach * (end - start) / count * .77
-          const x = back + (nextBack - back) * f - leading - .048
-          const curl = .009 * Math.cos(i * 1.6)
+          const z = (at - start) * span, width = reach * (end - start) / count * .72
+          const x = trailing(f) - leading
+          const depth = front + (nextFront - front) * f - trailing(f)
+          const h = .042 - .035 * at
           s.loft([
-            [x, curl, z - side * .022, .002, .005],
-            [x + .026, curl + .003, z - side * .018, .005, w],
-            [x + .112, .009, z, .012, w * 1.1],
-            [x + .21, .01, z + side * .009, .013, w * .55],
-          ], (_, top, edge, f) => plum.vane(at, top, 1 - f).multiplyScalar(1 - .32 * Math.abs(edge)),
-          { rings: 6, steps: 1 })
+            [x - .018, -.002, z - side * .012, .001, width * .4],
+            [x, 0, z - side * .01, .007, width],
+            [x + depth * .14, .004, z, h * .86, width],
+            [x + depth * .28, .009, z, h * 1.03, width * .84],
+            [x + depth * .47, .01, z + side * .012, h * .81, width * .51],
+          ], (_, top, edge, u) => plum.vane(at, top, 1 - u).multiplyScalar(1 - .38 * Math.abs(edge)),
+          { rings: 5, steps: 1 })
         }
         return
       }
-
-      const tips = tier === 2 ? (plum.fingers ? [plum.tips[0], plum.tips[2], plum.tips[4]] : [plum.tips[0]])
-        : plum.tips
+      if (tier === 2) return
+      const tips = plum.tips
       for (let i = 0; i < tips.length; i++) {
         const [x, z, up] = tips[i]
         const f = (i + .5) / tips.length
         const base = nextFront * (1 - f) + nextBack * f
-        const width = (nextFront - nextBack) / tips.length * (plum.fingers ? .8 : 1.18)
-        const profile = tier === 2 ? [0, 1] : tier === 1 ? [0, .5, .95, 1] : [0, .3, .58, .8, .955, 1]
+        const width = (nextFront - nextBack) / tips.length * .83
+        const root = end - .135
+        const profile = tier ? [0, .55, .94, 1] : [0, .33, .55, .8, .95, 1]
         s.loft(profile.map(u => {
-          const fan = u * u
-          const chord = base + (x - base) * fan + .012 * Math.sin(Math.PI * u)
-          const r = tier === 2 ? (u ? .26 : .88) : u === 1 ? .075 : 1 - (plum.fingers ? .65 : .34) * fan
-          return [chord - leading, up * fan + .006 * f, (.695 + (z - .695) * u - start) * span,
-            .009 * (1 - .88 * u), width * r]
-        }), (_, top, edge, u) => plum.vane(.695 + u * (z - .695), top, u)
-          .multiplyScalar((1.05 - .29 * Math.abs(edge)) * (1 - f * .12)),
-        { axis, rings: [7, 5, 3][tier], steps: 1 })
+          const r = u === 1 ? .12 : 1 - .66 * u * u
+          return [0, up * u * u + .004, (root + (z - root) * u - start) * span,
+            .012 * (1 - .91 * u), width * r]
+        }), (p, top, edge, along) => {
+          const u = profile[Math.round(along * (profile.length - 1))]
+          p.x += base - leading + (x - base) * u * u + .012 * Math.sin(Math.PI * u)
+          return plum.vane(root + u * (z - root), top, u).multiplyScalar(1 - .32 * Math.abs(edge))
+        }, { axis, rings: tier ? 5 : 6, steps: 1 })
       }
     })
   })
@@ -86,45 +116,66 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     const open = p.spread * (1 - p.tuck)
     const fold = 1 - open, m = p.flex * open
     const stroke = p.flap * open
-    const back = fold * 1.48 + m * .48
-    const forward = fold * 1.54 + m * .62
-    const sweep = fold * 1.565 + m * .89
+    // Fold the elbow aft, return the wrist to the front of the chest,
+    // then lay the primaries back along the spine. The two hands overlap.
+    const back = fold * 1.49 + m * .52
+    const forward = fold * 1.53 + m * .6
+    const sweep = fold * 1.78 + m * .93
+    const rest = fold * (1 - p.level)
+    arm.position.y = .045 + .024 * fold
+    wrist.position.z = span * (.30 - .092 * fold)
     arm.rotation.set(-side * (p.dihedral * open + stroke * .83), -side * back, 0, 'XYZ')
     elbow.rotation.set(side * stroke * .13, side * (forward + back), 0, 'YXZ')
-    wrist.rotation.set(side * stroke * .29, -side * (forward + sweep), 0, 'YXZ')
-    for (const sheet of feathers) {
-      sheet.rotation.z = 1.27 * fold
-      sheet.scale.x = 1 - fold * (.67 + .08 * p.tuck) - .16 * m
+    wrist.rotation.set(side * (stroke * .29 - .47 * rest), -side * (forward + sweep), 0, 'YXZ')
+    for (let i = 0; i < feathers.length; i++) {
+      const sheet = feathers[i]
+      sheet.rotation.z = fold * 1.48
+      sheet.scale.x = 1 - fold * (.62 + p.tuck * .11) - .16 * m
+      // Slide the inner primaries over one another as their roots rotate.
+      if (i === 2) sheet.scale.z = open + fold * (1.29 / reach)
+      else if (i === 1) sheet.scale.z = 1 - .30 * fold
     }
   }
 }
 
 export function tail(ctx: Coat, body: Group, plum: Plumage) {
-  const fan = joint(body, 'Tail fan', -.19, .016)
+  const fan = joint(body, 'Tail fan', plum.train + plum.neck - .595, .015)
   part(ctx, fan, 'Tail feathers', (s, tier) => {
-    const rows = tier === 2 ? 2 : tier === 1 ? 5 : 10
-    const profile = []
-    for (let i = 0; i <= rows; i++) {
-      const u = i / rows * 2 - 1
-      const outer = Math.abs(u)
-      const end = -.406 + plum.wedge * outer + .023 * u * u
-      const base = .055 - .16 * outer
-      profile.push([(base + end) * .5, -.025 + .029 * u * u, u * plum.fan, .019 - .015 * outer, (base - end) * .5])
-    }
-    s.loft(profile, plum.tail, { rings: [12, 7, 4][tier], axis: [-1, 0, 0], steps: 1 })
-    if (tier) return
-    for (let i = -5; i <= 5; i++) {
-      const u = i / 5, w = plum.fan * .128
-      const end = -.41 + plum.wedge * Math.abs(u) + .02 * u * u
-      const z = plum.fan * u, y = -.025 + .029 * u * u
-      s.loft([[end, y, z, .001, .004], [end + .032, y, z * .96, .007, w],
-        [end + .17, y * .65, z * .62, .012, w], [.014, 0, z * .13, .01, w * .35]],
-      (v, top, edge, t) => mix(plum.tail(v, top, edge, t), color(0x140f20), .22 * Math.abs(edge)),
-      { rings: 6, steps: 1 })
+    const length = plum.train, width = plum.fan
+    // A thick, narrow rump opens into a fan. The longer the central pair
+    // projects beyond the outer feathers, the deeper the wedge.
+    const edge = -length + plum.wedge
+    const profile = [
+      [-length, .003, 0, .003, width * .095],
+      [-length + plum.wedge * .48, .003, 0, .006, width * .55],
+      [edge, .005, 0, .009, width],
+      [edge * .84, .006, 0, .014, width * .94],
+      [edge * .43, .006, 0, .021, width * .68],
+      [0, 0, 0, .043, .074],
+      [.076, -.008, 0, .03, .048],
+    ]
+    s.loft(tier === 2 ? [profile[0], profile[2], profile[4], profile[5]] : profile,
+      plum.tail, { rings: [10, 6, 4][tier], steps: 1 })
+    if (tier === 2) return
+    const n = tier ? 2 : 5
+    for (let i = -n; i <= n; i++) {
+      const f = i / n, u = Math.abs(f)
+      const end = -length + plum.wedge * u
+      const z = width * f, w = width * .68 / n
+      const rows = [
+        [end, .004, z, .002, w * .4],
+        [end + .023, .005, z * .96, .009, w],
+        [end * .7, .007, z * .81, .018, w * .92],
+        [end * .38, .008, z * .57, .022, w * .77],
+        [.027, 0, z * .22, .021, w * .43],
+      ]
+      s.loft(tier ? [rows[0], rows[2], rows[4]] : rows,
+        (v, top, edge, t) => mix(plum.tail(v, top, edge, t), color(0x140f20), .37 * Math.abs(edge)),
+        { rings: tier ? 4 : 6, steps: 1 })
     }
   })
   return (p: BirdPose) => {
-    fan.scale.z = .43 + .57 * p.tail
-    fan.rotation.set(-p.tailTwist, 0, p.tailPitch, 'ZXY')
+    fan.scale.z = .35 + .65 * p.tail * (1 - p.tuck)
+    fan.rotation.set(-p.tailTwist, 0, p.tailPitch - .69 * (1 - p.level), 'ZXY')
   }
 }
