@@ -133,7 +133,8 @@ describe('a bell in a private world', () => {
 describe('where no bell is offered', () => {
   it('a public planet offers none and keeps none', () => {
     const { r, saved, join } = world('public-alpine')
-    const p = join('Aubrey')
+    const p = join('Aubrey', { alpineRelief4: true, sparseWorld: true })
+    expect(welcome(p)).toBeDefined()
     expect(welcome(p).bell).toBeUndefined()
     r.receive(p, bell(true))
     expect(saved).toEqual([])
