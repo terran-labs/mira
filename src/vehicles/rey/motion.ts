@@ -18,7 +18,16 @@ export interface ReyMotionInput {
   readonly swimming?: boolean
   /** World-space direction from the rider toward the grapple anchor. */
   readonly towDirection?: Readonly<Vector3>
+  /** True while the rider waves (#889): the right arm goes up and sways until this is false. */
+  readonly waving?: boolean
 }
+
+/**
+ * The wave (#889). Arms hang along -Y and a positive roll lifts the right arm out to the side,
+ * so WAVE_RAISE radians puts the hand above the shoulder. The arm sways WAVE_SWAY either side
+ * of that, WAVE_RATE radians a second, with the elbow bent a little toward the front.
+ */
+const WAVE_RAISE = 2.45, WAVE_SWAY = 0.3, WAVE_RATE = 15, WAVE_ELBOW = 0.4, WAVE_PITCH = -0.12
 
 interface Leg {
   readonly hip: Object3D
@@ -68,12 +77,19 @@ class FootPose {
 /** Procedural poses for the existing two-joint legs. The rig retains mesh and secondary motion ownership. */
 export class ReyMotion {
   private readonly gait = new ReyFootGait()
+  /** Boots that have come down so far, for the footstep sound (#883). */
+  get footfalls(): number { return this.gait.footfalls }
+  /** Where the newest of them landed, for the print it leaves (#887). */
+  get footfall(): ReyFootGait['footfall'] { return this.gait.footfall }
   private readonly pose: ReyMotionPose = { gaitPhase: 0, boardBlend: 0, bankRad: 0, crouch: 0, grounded: false }
   private readonly leftFoot = new FootPose()
   private readonly rightFoot = new FootPose()
   private groundWeight = 0
   private strideWeight = 0
   private headYaw = 0
+  /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
+  private waveWeight = 0
+  private waveClock = 0
   private readonly rootPosition = new Vector3()
   private readonly rootScale = new Vector3()
   private readonly rootRotation = new Quaternion()
@@ -186,6 +202,22 @@ export class ReyMotion {
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow, 0, 0)
       rig.rightArm.elbow.rotation.set(elbow, 0, 0)
+    }
+
+    // A wave eases the right arm from whatever it was doing up over the shoulder, sways it and
+    // eases it back (#889). A towed rider keeps both hands on the line.
+    const waving = Boolean(p.waving) && !p.towed
+    this.waveWeight = mix(this.waveWeight, waving ? 1 : 0, 1 - Math.exp(-(waving ? 11 : 7) * dt))
+    if (this.waveWeight > 0.003) {
+      this.waveClock += dt
+      const w = this.waveWeight
+      const shoulder = rig.rightArm.shoulder.rotation, elbowBend = rig.rightArm.elbow.rotation
+      shoulder.set(mix(shoulder.x, WAVE_PITCH, w), mix(shoulder.y, 0, w),
+        mix(shoulder.z, WAVE_RAISE + WAVE_SWAY * Math.sin(this.waveClock * WAVE_RATE), w))
+      elbowBend.set(mix(elbowBend.x, WAVE_ELBOW, w), mix(elbowBend.y, 0, w), mix(elbowBend.z, 0, w))
+    } else {
+      this.waveWeight = 0
+      this.waveClock = 0
     }
 
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
