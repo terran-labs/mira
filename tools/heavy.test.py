@@ -339,6 +339,7 @@ runpy.run_path({script!r}, run_name='__main__')
             (bin_dir / tool).write_text('#!/bin/sh\necho ran-$0\n'); (bin_dir / tool).chmod(0o755)
         capture = self.root / 'shots.mjs'; capture.write_text("import { chromium } from 'playwright-core'\n")
         report = self.root / 'report.mjs'; report.write_text("console.log('no browser')\n")
+        phone = self.root / 'device.mjs'; phone.write_text("import { chromium } from 'playwright-core'\nexecFileSync('adb', ['forward', 'tcp:9222', 'localabstract:chrome_devtools_remote'])\n")
         env = {**self.env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
         run = lambda command, **extra: subprocess.run(['sh', str(SCRIPT), *command], env={**env, **extra}, capture_output=True, text=True, timeout=LIMIT)
         for command, line in (
@@ -354,8 +355,10 @@ runpy.run_path({script!r}, run_name='__main__')
             self.assertIn(line, out.stderr, command)
             self.assertNotIn('ran-', out.stdout, command)
         self.assertIn(f"-- 'node {capture} --out /tmp/x'", run(['node', str(capture), '--out', '/tmp/x']).stderr)
-        # What may run here still does: named tests, a typecheck, a script that opens no browser.
-        for command in (['npx', 'vitest', 'run', 'tests/net/wire.test.ts'], ['npm', 'run', 'typecheck'], ['node', str(report)]):
+        # What may run here still does: named tests, a typecheck, a script that opens no browser, a preview's
+        # dev server, and a script that drives the phone over USB.
+        for command in (['npx', 'vitest', 'run', 'tests/net/wire.test.ts'], ['npm', 'run', 'typecheck'], ['node', str(report)],
+                        ['npx', 'vite', '--host', '127.0.0.1', '--port', '5183'], ['node', str(phone)]):
             out = run(command)
             self.assertEqual(out.returncode, 0, f'{command}: {out.stderr}')
             self.assertIn('ran-', out.stdout, command)

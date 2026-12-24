@@ -1,6 +1,7 @@
 """Unix job slots. Roll out only after all previous shell wrappers have drained."""
 import os as _os, sys as _sys; _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__))); import legacy_env  # noqa: E401,E702,F401  legacy environment names, see docs/NAMES.md
 import fcntl
+import re
 import os
 from pathlib import Path
 import signal
@@ -398,8 +399,10 @@ BROWSER_WORDS = ('playwright', 'puppeteer')
 
 
 def _script_opens_a_browser(args):
-    """True when the first script file among the arguments drives a browser: it imports Playwright or
-    Puppeteer. Read from the file itself, so a new capture tool is caught without a list to keep."""
+    """True when the first script file among the arguments drives a browser on this machine: it imports
+    Playwright or Puppeteer. Read from the file itself, so a new capture tool is caught without a list to
+    keep. A script that talks to a phone over USB (it calls adb) drives the phone's browser, which only
+    this machine can reach, so it is not one."""
     for tok in args:
         if tok.startswith('-') or not tok.endswith(('.mjs', '.js', '.cjs', '.ts', '.mts')):
             continue
@@ -407,7 +410,7 @@ def _script_opens_a_browser(args):
             text = Path(tok).read_text(errors='replace')[:400_000]
         except OSError:
             return False
-        return any(word in text for word in BROWSER_WORDS)
+        return any(word in text for word in BROWSER_WORDS) and not re.search(r'\badb\b', text)
     return False
 
 

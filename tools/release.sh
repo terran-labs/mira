@@ -762,7 +762,8 @@ if ! (
 fi
 # The showcase is a separate step: a full-quality capture holds a heavy slot for about half an
 # hour, so it never runs inside a release. See docs/RELEASE-SHOWCASE.md.
-echo "Next, when no release is running: /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/showcase.mjs --version $CALVER --publish"
+# It is a browser capture, so tools/heavy.sh refuses it on this machine (#1050): the coordinator says where it runs.
+echo "Next, when no release is running: the showcase, node tools/showcase.mjs --version $CALVER --publish (not on this machine: ask the coordinator where, #1050)"
 echo "After pushing main and the tags: tools/vantage.sh $CALVER (the hosted check, with this release's own checker)"
 
 # The second vantage point (the same short public check from a GitHub-hosted machine) is no
