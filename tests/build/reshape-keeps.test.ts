@@ -9,6 +9,8 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RAPIER, initPhysics } from '../../src/core/physics'
+import { params } from '../../shared/params'
+import { worldSpaceBases } from '../../shared/previewParams'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
@@ -97,19 +99,25 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
   const strokes: [string, SculptStamp[]][] = []
   beforeAll(() => {
     expect(PLANETS.some(p => p.id === planet)).toBe(true)
-    // Fresh: the world a player starting one today gets, with its forest.
+    // Fresh: the world a player starting one today gets, with its forest, and its base as main.ts asks for it.
     applyPlanet(planet, SEED, { fresh: true })
+    params.set(worldSpaceBases.def.id, 2, 'preset')
     // At rest: a sea still gliding to the new world's level is higher in whichever world is looked at last.
     snapSeaLevel()
     old = world()
     const ground = new HeightSampler(old), cliffs = new TerrainOutcroppings(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera, DEFAULT_OUTCROP_RECIPES)
     cliffs.rebuild()
-    const rock = cliffs.obstacles()[0], base = old.spaceBases?.[0], river = old.lava.rivers[0]?.points[4]
-    const spawn = old.layout.spawns[0]
     const at = (p: { x: number; z: number }, a: number): SculptStamp => ({ t: a > 0 ? SCULPT.raise : SCULPT.carve, x: p.x, z: p.z, r: 18, a: Math.abs(a) })
+    // Along the ground the base's ramps and footings read: one that kept its old shape would be left standing on air.
+    const bases = new SpaceBaseSystem(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera)
+    bases.rebuild()
+    const read = (bases as unknown as { entries: { footing: number[] }[] }).entries[0].footing, rows = read.length / 3
+    const feet = Array.from({ length: 14 }, (_, i) => 3 * Math.floor(rows * i / 14)).map(i => at({ x: read[i], z: read[i + 1] }, -4))
+    const rock = cliffs.obstacles()[0], river = old.lava.rivers[0]?.points[4]
+    const spawn = old.layout.spawns[0]
     strokes.push(['in the open', [at({ x: spawn.x + 90, z: spawn.z + 60 }, 4)]])
     const cavern = old.caverns?.[0], cave = old.caves?.[0]
-    const busy = [cavern && at({ x: cavern.centreX + cavern.clearRadius * 0.5, z: cavern.centreZ }, 2), cave && at({ x: cave.x + 20, z: cave.z }, 2), rock && at(rock, 5), base && at({ x: base.x + base.footprintRadius + 30, z: base.z }, -4), river && at(river, 3)].filter(s => !!s)
+    const busy = [cavern && at({ x: cavern.centreX + cavern.clearRadius * 0.5, z: cavern.centreZ }, 2), cave && at({ x: cave.x + 20, z: cave.z }, 2), rock && at(rock, 5), ...feet, river && at(river, 3)].filter(s => !!s)
     if (busy.length) strokes.push(['on rock, base, river and caves', busy])
   })
 
