@@ -156,7 +156,7 @@ export interface ArchGround {
   heightAt(x: number, z: number): number
   /** The liquid's surface at rest at (x, z), or -Infinity where the ground there is dry. */
   liquidAt(x: number, z: number): number
-  /** Metres from (x, z) to the nearest edge of anything built or carved; negative inside one. */
+  /** Metres from (x, z) to the nearest edge of anything built or carved within the search's reach; negative inside one. */
   structureClearance(x: number, z: number): number
   /** Metres from (x, z) to the nearest road centreline (may be capped). */
   roadDistance(x: number, z: number): number
@@ -220,6 +220,8 @@ function textHash(text: string): number {
 
 /** The grid a base's streets and buildings are marked on, and how far out from them clearance is measured, metres. */
 const BASE_CELL = 8, BASE_REACH = 96
+/** The most `structureClearance` can change between two places beyond the distance between them, metres: the base grid's own rounding. */
+const CLEARANCE_SLACK = BASE_CELL * Math.SQRT2 + 0.5
 
 /**
  * Metres from a place to the nearest thing a base really has there: its streets, decks, rooms and
@@ -271,10 +273,16 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   const seaLevel = noSea || ice ? -Infinity : sea.level
   const iceTop = ice ? sea.level : -Infinity
 
-  // Everything built or carved that the arch must not stand on, as discs.
+  const spot = materializationPointOf(sampler)
+  const landing = { x: spot.x, z: spot.z, heading: spot.heading }
+
+  // Everything built or carved that the arch must not stand on, as discs: those the farthest site,
+  // its corridor and its footing could come near.
   const discs: number[] = []
+  const discReach = ARCH_FARTHEST + ARCH_APPROACH + BASE_REACH
   const disc = (x: number, z: number, r: number) => {
-    if (Number.isFinite(x) && Number.isFinite(z) && Number.isFinite(r)) discs.push(x, z, r)
+    if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(r)) return
+    if (sq(wrapCoord(x - landing.x, size)) + sq(wrapCoord(z - landing.z, size)) <= sq(discReach + Math.max(0, r))) discs.push(x, z, r)
   }
   // Where a vehicle is put when it has no other place: a bot's hop back, a full landing, the nets.
   for (const s of data.layout.spawns) disc(s.x, s.z, SPAWN_FLAT_RADIUS)
@@ -294,9 +302,6 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   for (const c of data.caves ?? []) disc(c.x, c.z, c.depthBack + c.depthFront + 20)
   for (const a of data.arches ?? []) disc(a.x, a.z, a.halfSpan + a.pierRadius + 20)
   for (const a of data.architectures ?? []) disc(a.x, a.z, a.radius * Math.max(1, a.scale) + 10)
-
-  const spot = materializationPointOf(sampler)
-  const landing = { x: spot.x, z: spot.z, heading: spot.heading }
 
   // Trees within reach of any candidate, so scoring can prefer open ground.
   const standing: number[] = []
@@ -521,6 +526,8 @@ function consider(
   const frontLen = pass === 1 ? 32 : ARCH_APPROACH
   const backLen = pass === 1 ? 20 : ARCH_RUNOUT
   let rough = 0, wade = 0, samples = 0
+  // Where the clearance was last measured, and what it was: places nearer than that need no look.
+  let clearX = x, clearZ = z, clear = clearance
   for (let side = 0; side < 2; side++) {
     const sign = side === 0 ? 1 : -1
     const len = side === 0 ? ARCH_APPROACH : ARCH_RUNOUT
@@ -536,7 +543,11 @@ function consider(
         const rise = h - sill
         if (iu === 0 && d - edge <= ARCH_RAMP_MAX_LENGTH && -rise <= ARCH_RAMP_SLOPE * (d - edge) + 0.35) landed = true
         const wall = rise > ARCH_WALL_STEP + ARCH_WALL_GRADE * d
-        const built = g.structureClearance(px, pz) < 2
+        if (clear - CLEARANCE_SLACK - Math.sqrt(sq(px - clearX) + sq(pz - clearZ)) < 2) {
+          clear = g.structureClearance(px, pz)
+          clearX = px; clearZ = pz
+        }
+        const built = clear < 2
         if (wall || built) {
           if (!last && d <= hard) return out_(wall ? (side === 0 ? 'wallFront' : 'wallBehind') : 'builtOnApproach')
           penalty += wall ? 14 : 6
