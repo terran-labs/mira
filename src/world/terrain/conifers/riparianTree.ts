@@ -25,6 +25,25 @@ import { clampRadius, leafCard, limb, shell, type Crown } from './broadleafTree'
 
 export type RiparianKind = 'aspen' | 'cottonwood' | 'willow'
 
+/** The foot of each trunk, unit frame: where it starts below ground and its first ring above, with their radii. */
+const FOOT_Y = -0.5
+const TRUNK_FOOT: Record<RiparianKind, { ringY: number; radius: readonly [number, number] }> = {
+  aspen: { ringY: 1.0, radius: [0.56, 0.46] },
+  cottonwood: { ringY: 1.2, radius: [0.66, 0.56] },
+  willow: { ringY: 1.5, radius: [0.62, 0.52] },
+}
+
+/**
+ * The drawn trunk radius of a bank tree `y` metres up its own frame, over the span a vehicle meets
+ * (issue 1011). These trees draw in a conifer's slot; their collider takes this radius, not the
+ * conifer's, so a slim aspen stops a hull at its bark and not a hand's width outside it.
+ */
+export function riparianTrunkRadiusAt(kind: RiparianKind, y: number): number {
+  const foot = TRUNK_FOOT[kind]
+  const t = Math.min(1, Math.max(0, (y - FOOT_Y) / (foot.ringY - FOOT_Y)))
+  return foot.radius[0] + (foot.radius[1] - foot.radius[0]) * t
+}
+
 type RGB = readonly [number, number, number]
 
 /** Leaf colour per kind, multiplied into the atlas tile by vertex colour. */
@@ -83,8 +102,8 @@ function aspen(seed: number, limit: number): BufferGeometry {
   const whole: Crown = { center: v3(0, (crownBase + top) / 2, 0), radius: v3(3.0, (top - crownBase) / 2 + 0.4, 3.0) }
   // A slender, slightly sinuous stem: pale and bare to half its height.
   const sway = () => (random() - 0.5) * 0.35
-  const stem = [v3(0, -0.5, 0), v3(0, 1.0, 0), v3(sway(), 4.5, sway()), v3(sway(), 9, sway()), v3(sway(), 13, sway()), v3(sway() * 0.5, top - 0.3, sway() * 0.5)]
-  trunk(out, stem, [0.56, 0.46, 0.36, 0.25, 0.14, 0.04], 'aspen', 7, 0.95)
+  const stem = [v3(0, FOOT_Y, 0), v3(0, TRUNK_FOOT.aspen.ringY, 0), v3(sway(), 4.5, sway()), v3(sway(), 9, sway()), v3(sway(), 13, sway()), v3(sway() * 0.5, top - 0.3, sway() * 0.5)]
+  trunk(out, stem, [...TRUNK_FOOT.aspen.radius, 0.36, 0.25, 0.14, 0.04], 'aspen', 7, 0.95)
   // Small lobes up the upper stem, alternating sides, so the crown is narrow and broken.
   const lobes: Crown[] = []
   const n = 9
@@ -121,8 +140,8 @@ function cottonwood(seed: number, limit: number): BufferGeometry {
   const top = 17, fork = 5.6
   const whole: Crown = { center: v3(0, 11.5, 0), radius: v3(4.6, 6.2, 4.6) }
   // A stout trunk to the fork, then two or three leaders spreading into the crown.
-  const base = [v3(0, -0.5, 0), v3(0, 1.2, 0), v3((random() - 0.5) * 0.3, fork, (random() - 0.5) * 0.3)]
-  trunk(out, base, [0.66, 0.56, 0.44], 'alder', 8, 0.78)
+  const base = [v3(0, FOOT_Y, 0), v3(0, TRUNK_FOOT.cottonwood.ringY, 0), v3((random() - 0.5) * 0.3, fork, (random() - 0.5) * 0.3)]
+  trunk(out, base, [...TRUNK_FOOT.cottonwood.radius, 0.44], 'alder', 8, 0.78)
   const leaders = 2 + Math.floor(random() * 2)
   const lobes: Crown[] = []
   for (let k = 0; k < leaders; k++) {
@@ -164,9 +183,9 @@ function willow(seed: number, limit: number): BufferGeometry {
   const out = new MeshOut()
   // Straight up through the collider (4.2 m), then out over the water towards +x.
   const lean = lerp(0.55, 0.8, random())
-  const stem = [v3(0, -0.5, 0), v3(0, 1.5, 0), v3(0.12, 3.9, 0), v3(0.12 + 2.0 * Math.sin(lean), 3.9 + 3.2 * Math.cos(lean), (random() - 0.5) * 0.4)]
+  const stem = [v3(0, FOOT_Y, 0), v3(0, TRUNK_FOOT.willow.ringY, 0), v3(0.12, 3.9, 0), v3(0.12 + 2.0 * Math.sin(lean), 3.9 + 3.2 * Math.cos(lean), (random() - 0.5) * 0.4)]
   const crownC = add(stem[3], v3(0.6, 1.4, 0))
-  trunk(out, stem, [0.62, 0.52, 0.42, 0.2], 'alder', 7, 0.8)
+  trunk(out, stem, [...TRUNK_FOOT.willow.radius, 0.42, 0.2], 'alder', 7, 0.8)
   const dome: Crown = { center: crownC, radius: v3(3.8, 2.4, 3.5) }
   // Limbs arch from the top of the stem out over the dome.
   const arms = 6

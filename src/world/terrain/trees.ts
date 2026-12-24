@@ -41,6 +41,7 @@ import { sierraTreeGeometry } from './coniferTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
 import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor } from './conifers/riparianPlanting'
+import { riparianTrunkRadiusAt } from './conifers/riparianTree'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
@@ -495,6 +496,8 @@ export class Trees implements System {
   private readonly chains = new Map<number, ChainShape>()
   private readonly chainPatches: number[] = []
   private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
+  /** The lake basin's frame, for telling which bank trees draw as broadleaves; made on first use. */
+  private bankFrame?: SierraBasinFrame
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
   private readonly capsuleQuat = new THREE.Quaternion()
@@ -672,6 +675,7 @@ export class Trees implements System {
   rebuild(): void {
     if (this.disposed) return
     this.clear()
+    this.bankFrame = undefined
     const data = this.sampler.data
     if (scenerySpringPhysics.value) this.springs = new SpringFlora(this.world, data.size)
     const trees = data.trees
@@ -1028,6 +1032,8 @@ export class Trees implements System {
     this.lastZ = pz
     const { trees, treeOriginalSlots, size, seed } = this.sampler.data
     const sierraWorld = sierraForestActive(this.sampler.data)
+    // Bank trees drawn as aspen, cottonwood or willow collide by their own trunk (issue 1011).
+    const bankFrame = sierraWorld ? (this.bankFrame ??= sierraBasinFrame({ seed, settings: this.sampler.data.settings, size })) : undefined
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -1089,7 +1095,14 @@ export class Trees implements System {
             existing.collider.setTranslation(pos)
           } else {
             // The radius drawn where a bumper meets it, root flare and all (issue 1011).
-            const radius = stemRadiusAt(stem, vegBumperHeight.value / scale) * girth
+            let radius = stemRadiusAt(stem, vegBumperHeight.value / scale) * girth
+            if (sierraWorld && species !== SPECIES.alpineKrum) {
+              const kind: ConiferKind = species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+              const bank = riparianKindFor(kind, scale, hash, trees[k], trees[k + 1], trees[k + 2], bankFrame, this.sampler)?.kind
+              if (bank === 'aspen' || bank === 'cottonwood' || bank === 'willow') {
+                radius = riparianTrunkRadiusAt(bank, FOOT_SINK[species] + vegBumperHeight.value / scale) * girth
+              }
+            }
             const axisLen = axis.length()
             axis.divideScalar(axisLen || 1)
             const shape = RAPIER.ColliderDesc.capsule(Math.max(0.01, axisLen / 2 - radius), radius)
