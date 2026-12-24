@@ -37,6 +37,8 @@ interface Animal {
   life: number
   /** True when it filed an ask this frame, so the budget's grant is applied to it. */
   asked: boolean
+  /** The level the budget last drew it at (0, 1, 2, or hidden), or -1 when the budget did not decide. */
+  given: number
 }
 
 const IDENTITY = new THREE.Matrix4()
@@ -120,6 +122,7 @@ export class FaunaBatch {
   /** True once the budget has narrowed shadow casting to near coats, so it is put back when the setting goes off. */
   private narrowed = false
   private readonly at = new THREE.Vector3()
+  private readonly byRoot = new Map<THREE.Object3D, Animal>()
 
   add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]): void {
     this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false })
@@ -147,7 +150,7 @@ export class FaunaBatch {
       const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
       while (bones.length < maxBones) bones.push(root as unknown as THREE.Bone)
       const skeleton = new THREE.Skeleton(bones, bones.map(() => IDENTITY.clone()))
-      const animal: Animal = { root, parts, meshes: [], life: -1, asked: false }
+      const animal: Animal = { root, parts, meshes: [], life: -1, asked: false, given: -1 }
       for (const level of [0, 1, 2]) for (const glossy of [false, true]) {
         const geometry = merge(parts, glossy, level)
         if (!geometry) { animal.meshes.push(undefined); continue }
@@ -169,6 +172,7 @@ export class FaunaBatch {
         animal.meshes.push(mesh)
       }
       this.animals.push(animal)
+      this.byRoot.set(root, animal)
     }
     this.shadows = shadows
     if (this.budget) {
@@ -245,10 +249,10 @@ export class FaunaBatch {
       const root = animal.root
       // An animal whose family, or whose whole group, is hidden asks for nothing.
       animal.asked = false
-      if (!root.visible) { for (const mesh of animal.meshes) if (mesh) mesh.visible = false; continue }
+      if (!root.visible) { animal.given = -1; for (const mesh of animal.meshes) if (mesh) mesh.visible = false; continue }
       let seen = true
       for (let node = root.parent; seen && node; node = node.parent) seen = node.visible
-      if (!seen) continue
+      if (!seen) { animal.given = -1; continue }
       root.updateWorldMatrix(true, false)
       at.setFromMatrixPosition(root.matrixWorld)
       budget.ask(animal.life, at.x, at.y, at.z, at.distanceToSquared(camera), root.userData.level ?? 0)
@@ -276,12 +280,26 @@ export class FaunaBatch {
       animal.asked = false
       const given = budget.granted(animal.life)
       const level = given < 0 ? animal.root.userData.level ?? 0 : given
+      animal.given = given
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
         if (!mesh) continue
         mesh.visible = level !== LIFE_HIDDEN && (i >> 1) === level
       }
     }
+  }
+
+  /**
+   * The level an animal is drawn at: the family's own `userData.level` (0, 1, 2), or, with the
+   * shared life budget on, what the budget gave it on the frame before, which may be plainer or
+   * `LIFE_HIDDEN` (3). A family reads this for anything that should follow what is actually drawn,
+   * such as the shade under an animal: `batch.drawn(root) < 2`.
+   */
+  drawn(root: THREE.Object3D): number {
+    const level = root.userData.level ?? 0
+    if (!this.budget?.active) return level
+    const given = this.byRoot.get(root)?.given ?? -1
+    return given < 0 ? level : given
   }
 
   private syncParts(animal: Animal): void {
@@ -467,5 +485,6 @@ export class FaunaBatch {
     }
     this.parts.length = 0
     this.animals.length = 0
+    this.byRoot.clear()
   }
 }
