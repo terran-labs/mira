@@ -2155,11 +2155,24 @@ class Layer {
     const ix = ((wx + this.halfSize) * this.invCell + 0.5) | 0
     const gi = (iz < this.maxIdx ? iz : this.maxIdx) * data.resolution + (ix < this.maxIdx ? ix : this.maxIdx)
     // A granite fissure's bed (#820, alpineGeo/fissureDressing.ts) is broken rock and scree: plants keep
-    // to its grass patches and wet line, where the bed value is low, and thin out plant by plant between.
+    // to its grass patches and wet line. The bed value is read between cells, as the ground's shading
+    // reads it, and each plant is judged against its own number, so the grass thins out over a couple
+    // of metres and its edge never follows the 4 m cells.
     const fissureBed = data.graniteFissures?.bed
-    if (fissureBed && fissureBed[gi] && this.kind !== 'motes') {
-      const bare = (data.volcanic[gi] - 0.3) * 2.5
-      if (bare > 0 && unit(phash2(cx, cz, this.seed + 17, cells), 3) < 0.95 * (bare < 1 ? bare * bare * (3 - 2 * bare) : 1)) return false
+    if (fissureBed && this.kind !== 'motes') {
+      const res = data.resolution, top = this.maxIdx
+      const gx = (wx + this.halfSize) * this.invCell, gz = (wz + this.halfSize) * this.invCell
+      let i0 = Math.floor(gx), j0 = Math.floor(gz)
+      if (i0 < 0) i0 = 0; else if (i0 > top - 1) i0 = top - 1
+      if (j0 < 0) j0 = 0; else if (j0 > top - 1) j0 = top - 1
+      const k00 = j0 * res + i0, k10 = k00 + 1, k01 = k00 + res, k11 = k01 + 1
+      if (fissureBed[k00] || fissureBed[k10] || fissureBed[k01] || fissureBed[k11]) {
+        const u = Math.min(1, Math.max(0, gx - i0)), v = Math.min(1, Math.max(0, gz - j0)), rock = data.volcanic
+        const bare = (rock[k00] * (1 - u) + rock[k10] * u) * (1 - v) + (rock[k01] * (1 - u) + rock[k11] * u) * v
+        const own = phash2(cx, cz, this.seed + 17, cells)
+        // One plant in twenty holds on in the rock.
+        if (bare + (unit(own, 3) - 0.5) * 0.5 > 0.5 && unit(own, 13) < 0.95) return false
+      }
     }
     const g = this.ground
     g.x = x; g.z = z; g.y = y

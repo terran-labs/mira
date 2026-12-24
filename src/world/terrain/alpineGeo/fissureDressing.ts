@@ -22,7 +22,7 @@
  *    (TerrainOutcroppings): no new draw call, material or pipeline.
  *
  * The safety rule: no stone with a collider reaches a cleft's level floor. A solid block stands on a
- * wall-foot cell and its footprint stays outside the hull of the floor's cell centres (`clearOfFloor`),
+ * wall-foot cell and its footprint stays off the level floor, the edges between floor cells (`clearOfFloor`),
  * so the floor a vehicle drives stays as wide as the carve made it. Small scree has no collider.
  * Held by tests/world/granite-fissure-dressing-820.test.ts.
  *
@@ -53,8 +53,10 @@ export const FISSURE_DRESSING = {
   solidRadius: 0.66,
   /** A stone lying over the level floor is at most this wide in radius (m): a chip, never an obstacle. */
   floorChip: 0.38,
-  /** A wall-foot block's base lies no higher than this above the floor (m): it is at the foot, not up the wall. */
-  footLift: 4.5,
+  /** A wall-foot block's low side rests no higher than this above the floor (m): where the ramp meets the floor. */
+  footLift: 1.2,
+  /** A stone under this radius (m) draws as a light chip; wider ones are angular slabs and wedges. */
+  chip: 0.26,
   /** Ceilings per world, so a world with many clefts cannot flood the talus batch. */
   maxBlocks: 220,
   maxScree: 3200,
@@ -105,12 +107,12 @@ export function dressFissureBeds(data: BedWorld): void {
       floor.push(k)
     }
   }
+  // The noise level the grassiest `grassShare` of the floor lies above. The bed value falls through 0.5
+  // there and changes gently either side, so the shader's noise has a slope to wander along and a
+  // patch's edge never follows the 4 m cells (the hard squares of the first frames).
   floor.sort((a, b) => noise[b] - noise[a] || a - b)
-  for (let q = 0; q < floor.length; q++) {
-    // Full grass on the first three fifths of the share, easing to bare rock a little past it.
-    const rank = q / Math.max(1, floor.length)
-    volcanic[floor[q]] = smooth((rank - D.grassShare * 0.6) / (D.grassShare * 0.8))
-  }
+  const level = floor.length ? noise[floor[Math.min(floor.length - 1, Math.floor(floor.length * D.grassShare))]] : 0
+  for (const k of floor) volcanic[k] = Math.max(0, Math.min(1, 0.5 + (level - noise[k]) * 2.5))
 
   // The wet line: one cell wide, wandering up to 0.45 of the floor's half width either side of the axis.
   f.clefts.forEach((cleft, ci) => {
@@ -131,21 +133,36 @@ export function dressFissureBeds(data: BedWorld): void {
   for (let i = 0; i < n; i++) volcanic[span * n + i] = volcanic[i]
 }
 
+/** Distance from a point to the segment a-b. */
+function toSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez
+  let t = l2 > 0 ? ((px - ax) * ex + (pz - az) * ez) / l2 : 0
+  t = t < 0 ? 0 : t > 1 ? 1 : t
+  const dx = px - ax - ex * t, dz = pz - az - ez * t
+  return Math.sqrt(dx * dx + dz * dz)
+}
+/** A floor cell and the neighbours it shares level ground with: itself, along each axis and both diagonals. */
+const LINKS: readonly (readonly [number, number])[] = [[0, 0], [1, 0], [0, 1], [1, 1], [1, -1]]
+
 /**
- * Whether a disc stays outside a cleft's level floor: outside the hull of the floor's cell centres.
- * Floor cells that neighbour each other lie at most a cell's diagonal apart, so a centre at least
- * sqrt(r² + (diagonal / 2)²) from every floor cell centre is at least r from every edge between them.
+ * Whether a disc stays off a cleft's level floor: its centre's own cell is not a floor cell, and it
+ * keeps `margin` clear of every edge between neighbouring floor cells (the ground is level only
+ * between floor cells; from a floor cell to a wall-foot cell it is already the wall's ramp).
  */
-export function clearOfFloor(grid: Grid, bed: Uint8Array, x: number, z: number, radius: number, margin = 0.3): boolean {
+export function clearOfFloor(grid: Grid, bed: Uint8Array, x: number, z: number, radius: number, margin = 0.1): boolean {
   const { resolution: n, cell, size } = grid
   const span = n - 1, half = size / 2
-  const need = Math.sqrt(radius * radius + cell * cell * 0.5) + margin
-  const reach = Math.ceil(need / cell) + 1
+  const at = (i: number, j: number) => bed[(((j % span) + span) % span) * n + ((i % span) + span) % span]
   const ci = Math.round((x + half) / cell), cj = Math.round((z + half) / cell)
+  if (at(ci, cj) === FISSURE_BED.cleftFloor) return false
+  const need = radius + margin, reach = Math.ceil(need / cell) + 1
   for (let j = cj - reach; j <= cj + reach; j++) for (let i = ci - reach; i <= ci + reach; i++) {
-    if (bed[(((j % span) + span) % span) * n + ((i % span) + span) % span] !== FISSURE_BED.cleftFloor) continue
-    const dx = i * cell - half - x, dz = j * cell - half - z
-    if (dx * dx + dz * dz < need * need) return false
+    if (at(i, j) !== FISSURE_BED.cleftFloor) continue
+    const ax = i * cell - half, az = j * cell - half
+    for (const [di, dj] of LINKS) {
+      if (at(i + di, j + dj) !== FISSURE_BED.cleftFloor) continue
+      if (toSegment(x, z, ax, az, ax + di * cell, az + dj * cell) < need) return false
+    }
   }
   return true
 }
@@ -156,16 +173,15 @@ interface DebrisWorld extends BedWorld {
 }
 interface Ground {
   heightAt(x: number, z: number): number
-  heightAndNormalAt(x: number, z: number, out: { x: number; y: number; z: number }): number
 }
 
 /**
  * The fallen stones of every cleft, largest first within each cell:
  *
- * - blocks at the wall's foot (solid, on wall-foot cells only, seated on their low side and sunk into
- *   the wall behind), so the floor does not meet the wall on a line;
- * - a skirt of scree over the foot and a little way onto the floor (no collider; over the floor only
- *   chips), thinning with distance from the wall;
+ * - blocks where the wall's ramp meets the floor, in clusters (solid, on wall-foot cells only, their low
+ *   side resting at the floor's level and the rest sunk into the wall behind), each with scree spilled
+ *   a metre or two onto the floor in front of it, so the floor does not meet the wall on a line;
+ * - a thinner skirt of scree along the rest of the foot (no collider; over the floor only small stones);
  * - a few blocks standing on the rim above the wall, so its top edge is not one curve.
  *
  * `blocked(x, z, radius)` is the caller's check against trees, structures and water. `share` (0..1)
@@ -182,7 +198,6 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
   const index = (i: number, j: number) => (((j % span) + span) % span) * n + ((i % span) + span) % span
   const out: FissureStone[] = []
   const blocks: FissureStone[] = []
-  const nrm = { x: 0, y: 1, z: 0 }
   let salt = 0
   /** The next number of a cell's own stream, 0..1. */
   const next = (i: number, j: number) => unit(hash2(i, j, seed + (salt++) * 7919))
@@ -195,23 +210,30 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
     }
     return low
   }
-  const apart = (x: number, z: number, r: number) => {
+  const apartBy = (x: number, z: number, r: number, share: number) => {
     for (const b of blocks) {
-      const dx = wrap(x - b.x, size), dz = wrap(z - b.z, size), need = 0.7 * (r + b.sx)
+      const dx = wrap(x - b.x, size), dz = wrap(z - b.z, size), need = share * (r + b.sx)
       if (dx * dx + dz * dz < need * need) return false
     }
     return true
   }
+  /**
+   * One stone. Slabs and wedges (the talus forms, broken along joints) at every size but the smallest
+   * chips; flat or tall, long or stubby by its own numbers; loose stones lie a third sunk and tipped,
+   * so what shows is a broken edge and not a whole rounded stone.
+   */
   const stone = (x: number, y: number, z: number, r: number, solid: boolean, a: number, b: number, c: number, d: number): FissureStone => {
     const block = r > 1.1
-    const sy = r * ((block ? 0.85 : 0.62) + a * 0.45)
+    const sy = r * ((block ? 0.78 : 0.5) + a * 0.6)
     return {
-      x, y: y - sy * (solid ? 0.1 : 0.14), z, radius: r * 1.17, sx: r, sy, sz: r * (0.73 + b * 0.31),
-      yaw: c * 6.2832, pitch: (d - 0.5) * 0.5, roll: (a - 0.5) * 0.6,
-      form: b < (block ? 0.31 : 0.55) ? 6 : 7, kind: r < 0.41 ? 1 : 0,
+      x, y: y - sy * (solid ? 0.1 : 0.3), z, radius: r * 1.17, sx: r, sy, sz: r * (0.6 + b * 0.45),
+      yaw: c * 6.2832, pitch: (d - 0.5) * (solid ? 0.5 : 0.9), roll: (a - 0.5) * (solid ? 0.6 : 0.9),
+      form: b < (block ? 0.31 : 0.5) ? 6 : 7, kind: r < D.chip ? 1 : 0,
       solid, rank: solid ? 0 : c * 0.76,
     }
   }
+  const cellAt = (x: number, z: number) => bed[index(Math.round((x + half) / cell), Math.round((z + half) / cell))]
+  const AROUND: readonly (readonly [number, number])[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]
 
   let screeCount = 0
   for (let cj = 0; cj < span; cj++) for (let ci = 0; ci < span; ci++) {
@@ -220,24 +242,46 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
     salt = 0
     const cx = ci * cell - half, cz = cj * cell - half
     if (code === FISSURE_BED.cleftWallFoot) {
-      const floor = floorNear(ci, cj)
-      if (!(floor === floor)) continue
-      // One block in about every third wall-foot cell, the first of three tries that fits.
-      if (next(ci, cj) < 0.36 && blocks.length < D.maxBlocks) {
-        for (let t = 0; t < 3; t++) {
-          const u = next(ci, cj), r = 0.75 + 0.8 * u * u
-          const x = cx + (next(ci, cj) - 0.5) * 3.4, z = cz + (next(ci, cj) - 0.5) * 3.4
+      // The floor cell this wall-foot cell rises from: along an axis first, then a diagonal.
+      let fi = 0, fj = 0
+      for (const [di, dj] of AROUND) if (bed[index(ci + di, cj + dj)] === FISSURE_BED.cleftFloor) { fi = di; fj = dj; break }
+      if ((fi || fj) && blocks.length < D.maxBlocks) {
+        const fl = Math.sqrt(fi * fi + fj * fj), ox = -fi / fl, oz = -fj / fl
+        const fx = cx + fi * cell, fz = cz + fj * cell, floorY = heights[index(ci + fi, cj + fj)]
+        // Clusters: a slow noise along the wall says where rock has come down; there a cell holds one
+        // block, or two interlocked, and between clusters most cells hold none.
+        const fall = smooth((valueNoise(cx, cz, 9, seed + 5) - 0.3) / 0.4)
+        const first = next(ci, cj), second = next(ci, cj)
+        const want = first < 0.25 + 0.75 * fall ? (second < 0.7 * fall ? 2 : 1) : 0
+        let placed = 0
+        for (let t = 0; t < 5 && placed < want; t++) {
+          const u = next(ci, cj), r = placed ? 0.7 + 0.45 * u : 0.7 + 1.1 * u * u, radius = r * 1.17
+          // As near the floor as the rule allows: its own cell, its footprint just clear of the level floor.
+          const off = Math.max(cell * 0.5 * fl + 0.08, radius + 0.15) + next(ci, cj) * 0.6
+          const lat = (next(ci, cj) - 0.5) * 3.6
+          const x = fx + ox * off - oz * lat, z = fz + oz * off + ox * lat
           const a = next(ci, cj), b = next(ci, cj), c = next(ci, cj), d = next(ci, cj)
-          const radius = r * 1.17
-          if (!clearOfFloor(data, bed, x, z, radius) || !apart(x, z, r) || blocked(x, z, radius)) continue
-          // Seat it on its low side: the ground under the downhill edge, the uphill side sunk in the wall.
-          ground.heightAndNormalAt(x, z, nrm)
-          const nl = Math.sqrt(nrm.x * nrm.x + nrm.z * nrm.z)
-          const seat = nl > 1e-4 ? ground.heightAt(x + nrm.x / nl * r * 0.7, z + nrm.z / nl * r * 0.7) : ground.heightAt(x, z)
-          if (seat - floor > D.footLift) continue
+          const spill = 4 + Math.floor(next(ci, cj) * 5)
+          if (!clearOfFloor(data, bed, x, z, radius) || !apartBy(x, z, r, 0.6) || blocked(x, z, radius)) continue
+          // Seated on its low side, toward the floor; the uphill side is sunk in the wall.
+          const seat = ground.heightAt(x - ox * r * 0.9, z - oz * r * 0.9)
+          if (!(seat - floorY <= D.footLift)) continue
           const s = stone(x, seat, z, r, true, a, b, c, d)
           blocks.push(s); out.push(s)
-          break
+          placed++
+          // What broke off it: scree out over the floor in front, a metre or two, and round its sides.
+          for (let q = 0; q < spill; q++) {
+            const keep = next(ci, cj), ur = next(ci, cj)
+            const fwd = radius * 0.5 + next(ci, cj) * 2.4, side = (next(ci, cj) - 0.5) * 2 * (radius + 1.2)
+            const gx = x - ox * fwd - oz * side, gz = z - oz * fwd + ox * side
+            const e = next(ci, cj), g = next(ci, cj), h = next(ci, cj), w = next(ci, cj)
+            if (keep > share || screeCount >= D.maxScree) continue
+            const cr = cellAt(gx, gz) === FISSURE_BED.cleftFloor ? 0.12 + (D.floorChip - 0.12) * ur : 0.16 + 0.46 * ur * ur
+            const gy = ground.heightAt(gx, gz)
+            if (!(gy - floorY < 2.4)) continue
+            out.push(stone(gx, gy, gz, cr, false, e, g, h, w))
+            screeCount++
+          }
         }
       }
     }
@@ -247,7 +291,7 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
     if (onFloor) for (let j = cj - 1; j <= cj + 1 && !beside; j++) for (let i = ci - 1; i <= ci + 1; i++) {
       if (bed[index(i, j)] === FISSURE_BED.cleftWallFoot) { beside = true; break }
     }
-    const tries = onFloor ? (beside ? 3 : 1) : 8
+    const tries = onFloor ? (beside ? 2 : 1) : 4
     const floor = onFloor ? heights[cj * n + ci] : floorNear(ci, cj)
     for (let t = 0; t < tries && screeCount < D.maxScree; t++) {
       const u = next(ci, cj), keep = next(ci, cj)
@@ -255,7 +299,7 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
       const a = next(ci, cj), b = next(ci, cj), c = next(ci, cj), d = next(ci, cj)
       // Away from any wall the floor keeps only an odd chip, and none on its grass.
       if (keep > share * (onFloor && !beside ? 0.5 * data.volcanic[cj * n + ci] : 1)) continue
-      const r = onFloor ? 0.12 + (D.floorChip - 0.12) * u * u : 0.14 + (D.solidRadius - 0.16) * u * u
+      const r = onFloor ? 0.12 + (D.floorChip - 0.12) * u * u : 0.12 + (D.solidRadius - 0.14) * u * u
       const y = ground.heightAt(x, z)
       // At the foot only: scree does not hang on the wall above.
       if (!(y - floor < 2.4)) continue
@@ -304,7 +348,7 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
       const x = wrap(p[4 * s] + nx * at, size), z = wrap(p[4 * s + 1] + nz * at, size)
       const a = next(fi, key), b = next(fi, key), c = next(fi, key), d = next(fi, key)
       const radius = r * 1.17
-      if (!offCuts(x, z, radius) || !apart(x, z, r) || blocked(x, z, radius)) continue
+      if (!offCuts(x, z, radius) || !apartBy(x, z, r, 0.7) || blocked(x, z, radius)) continue
       const block = stone(x, ground.heightAt(x, z), z, r, true, a, b, c, d)
       blocks.push(block); out.push(block)
       const chips = 2 + Math.floor(next(fi, key) * 3)
@@ -314,7 +358,7 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
         const gx = x + (next(fi, key) - 0.5) * 2 * (r + 1.2), gz = z + (next(fi, key) - 0.5) * 2 * (r + 1.2)
         const e = next(fi, key), g = next(fi, key), h = next(fi, key), w = next(fi, key)
         // Over the floor only chips may lie; a rim chip that would land there is left out.
-        if (!kept || bed[index(Math.round((gx + half) / cell), Math.round((gz + half) / cell))] === FISSURE_BED.cleftFloor) continue
+        if (!kept || cellAt(gx, gz) === FISSURE_BED.cleftFloor) continue
         out.push(stone(gx, ground.heightAt(gx, gz), gz, cr, false, e, g, h, w))
         screeCount++
       }
