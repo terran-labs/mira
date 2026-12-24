@@ -20,6 +20,7 @@ import { describeFailure, failureName } from './captureFailure'
 import { VoiceReadout } from './VoiceReadout'
 import { masterVolume, muted } from '../audio/params'
 import type { VoiceSwitches } from './switches'
+import { localStore } from '../core/safeStorage'
 
 export type { VoiceSwitches }
 
@@ -63,6 +64,16 @@ const endText: Record<VoiceEndReason, string> = {
 
 type Speaker = NonNullable<ReturnType<GameAudio['attachSpeech']>>
 
+// The microphone picker and level meter (#855). The chosen microphone's id is remembered on this
+// device only; ids and names never leave it.
+const MIC_KEY = 'mira.voice.mic'
+/** RMS that fills the meter: ordinary speech into a built-in microphone lands around half. */
+const METER_FULL_RMS = 0.2
+const METER_STEPS = 20
+function rememberedMic(): string | undefined {
+  try { return localStore()?.getItem(MIC_KEY) || undefined } catch { return undefined }
+}
+
 // Who is talking (#852), measured on this device from the speech it plays. Nothing is sent.
 /** Milliseconds between level reads. */
 const SPEAKING_POLL_MS = 80
@@ -100,6 +111,14 @@ export class VoiceControl {
   private readonly channels = document.createElement('div')
   private readonly channelButtons: HTMLButtonElement[] = []
   private readonly roster = document.createElement('ul')
+  private readonly inputRow = document.createElement('div')
+  private readonly inputLabel = document.createElement('span')
+  private readonly inputPick = document.createElement('select')
+  private readonly meter = document.createElement('progress')
+  private inputsKey = ''
+  private inputCount = 0
+  private meterShown = -1
+  private readonly onDevices = () => { void this.refreshInputs() }
   private readonly room = document.createElement('button')
   private readonly chip = document.createElement('button')
   private readonly readout: VoiceReadout
@@ -176,12 +195,21 @@ export class VoiceControl {
       this.channelButtons.push(button)
       this.channels.append(button)
     }
+    this.inputRow.className = 'voice-input'
+    this.inputLabel.textContent = 'Microphone'
+    this.inputPick.setAttribute('aria-label', 'Microphone')
+    this.inputPick.onchange = () => { void this.chooseInput(this.inputPick.value) }
+    this.meter.className = 'voice-meter'
+    this.meter.max = 1
+    this.meter.value = 0
+    this.meter.setAttribute('aria-label', 'Microphone level')
+    this.inputRow.append(this.inputLabel, this.inputPick, this.meter)
     this.roster.className = 'voice-roster'
     this.roster.setAttribute('aria-label', 'In voice')
     const hostRow = document.createElement('div')
     hostRow.className = 'wi-actions voice-host'
     hostRow.append(this.room)
-    this.body.append(this.blurb, actions, this.channels, this.status, this.roster, hostRow, this.readout.element)
+    this.body.append(this.blurb, actions, this.channels, this.inputRow, this.status, this.roster, hostRow, this.readout.element)
 
     this.join.onclick = () => {
       if (this.session || this.starting || this.wanted) { this.wanted = false; this.message = ''; this.stop(true, 'player') }
@@ -198,6 +226,8 @@ export class VoiceControl {
     this.unsubscribe = host.onMuteChange(() => { this.sendMutes(); this.positionSpeakers(); this.render() })
     window.addEventListener('pagehide', this.pageExit)
     window.addEventListener('keydown', this.onKeyDown)
+    // A headset plugged in or pulled out while voice is on updates the list.
+    globalThis.navigator?.mediaDevices?.addEventListener?.('devicechange', this.onDevices)
     this.render()
   }
 
@@ -233,6 +263,7 @@ export class VoiceControl {
       const session = this.session = new VoiceSession({
         muted: this.keptMute,
         listenOnly: this.host.switches.listenOnly,
+        inputId: rememberedMic(),
         echoCancellation: this.host.switches.echoCancellation,
         relayOnly: this.host.switches.relayOnly,
         audioContext: this.host.audio.voiceContext,
@@ -266,6 +297,8 @@ export class VoiceControl {
       const ok = await enablePromise
       if (epoch !== this.epoch || !ok) return
       this.readout.afterCapture(session)
+      this.inputsKey = ''
+      void this.refreshInputs()
       this.wanted = true
       this.wantedRoom = this.roomName
       this.liveSince = performance.now()
@@ -337,6 +370,7 @@ export class VoiceControl {
     this.driving = driving
     this.rejoin(performance.now())
     this.readout.frame(driving, this.live)
+    this.showLevel()
     this.positionSpeakers()
     this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
@@ -364,6 +398,47 @@ export class VoiceControl {
   /** Refresh the voice roster when a remote player's profile name changes. */
   refreshRoster(): void {
     if (this.session) this.render()
+  }
+
+  /** The meter follows the microphone while the Voice tab can be seen; in steps, so quiet frames write nothing. */
+  private showLevel(): void {
+    const live = this.live && !this.host.switches.listenOnly && this.host.panelsOpen?.() !== false
+    const rms = live ? this.session!.level ?? 0 : 0
+    const shown = Math.round(Math.min(1, rms / METER_FULL_RMS) * METER_STEPS) / METER_STEPS
+    if (shown === this.meterShown) return
+    this.meterShown = shown
+    this.meter.value = shown
+  }
+
+  /** Fill the picker with the microphones the browser offers; it shows only when there is a choice. */
+  private async refreshInputs(): Promise<void> {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || this.host.switches.listenOnly) return
+    const inputs = await session.inputs()
+    if (this.session !== session) return
+    const current = session.inputId
+    const key = `${inputs.map(input => `${input.id}:${input.label}`).join('|')}>${current ?? ''}`
+    if (key === this.inputsKey) return
+    this.inputsKey = key
+    this.inputCount = inputs.length
+    this.inputPick.replaceChildren(...inputs.map((input, i) => new Option(input.label || `Microphone ${i + 1}`, input.id, false, input.id === current)))
+    this.render()
+  }
+
+  private async chooseInput(id: string): Promise<void> {
+    const session = this.session
+    if (!session || !id || id === session.inputId) return
+    const ok = await session.setInput(id)
+    if (this.session !== session) return
+    if (ok) {
+      try { localStore()?.setItem(MIC_KEY, id) } catch { /* private mode: the choice lasts for this visit */ }
+      this.message = ''
+    } else {
+      this.message = 'That microphone could not be opened. Still using the one before.'
+    }
+    this.inputsKey = ''
+    await this.refreshInputs()
+    this.render()
   }
 
   /** True while this listener hears that player speaking. A muted or out-of-range player never is. */
@@ -489,6 +564,8 @@ export class VoiceControl {
     if (this.mic.title !== micTitle) this.mic.title = micTitle
     setAttr(this.mic, 'aria-pressed', s?.muted ? 'true' : 'false')
     this.channels.hidden = !live || listen
+    this.inputRow.hidden = !live || listen
+    this.inputLabel.hidden = this.inputPick.hidden = this.inputCount < 2
     for (let i = 0; i < this.channelButtons.length; i++) {
       const button = this.channelButtons[i]
       const on = button.dataset.channel === this.channel
@@ -598,6 +675,7 @@ export class VoiceControl {
     this.unsubscribe()
     window.removeEventListener('pagehide', this.pageExit)
     window.removeEventListener('keydown', this.onKeyDown)
+    globalThis.navigator?.mediaDevices?.removeEventListener?.('devicechange', this.onDevices)
     this.stop()
     this.readout.dispose()
     this.chip.remove()
