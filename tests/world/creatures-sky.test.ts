@@ -5,7 +5,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
-import { ALPINE_CANOPY, ALPINE_SKY_CAST, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
+import { ALPINE_CANOPY, ALPINE_SKY_CAST, ALPINE_SKY_MEET, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
+import { birdWhereabouts, nextSeat } from '../../src/world/creatures/flight/seat'
+import { MEET, MEET_LATER, MEET_SHOW_BY } from '../../src/world/creatures/meet'
 import { MODE_PERCH, SEAT, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import { CAST, hasCast } from '../../src/world/creatures/cast'
@@ -23,6 +25,37 @@ function skyWorld(seed: number, revision: number) {
 const FLIGHT_WORLDS: [number, number][] = [...SIERRA_WORLDS, [7, 1]]
 
 describe('creatures-sky', () => {
+  /**
+   * `?meet=<bird>` (#1065). The fault it holds off: a link that starts under a speck in the sky
+   * when the bird was about to sit, or beside a seat the bird is not coming to.
+   */
+  it('meets every bird a link can ask for at its own seat, whenever it is on it or nearly', () => {
+    const [seed, revision] = FLIGHT_WORLDS[0]
+    const { flight, home } = skyWorld(seed, revision)
+    const plan = planAlpineSky(flight, home)
+    for (const [animal, name] of Object.entries(ALPINE_SKY_MEET)) {
+      expect((MEET as Record<string, { family?: string }>)[animal]?.family, animal).toBe('alpine-sky')
+      const path = plan.paths[ALPINE_SKY_CAST.findIndex(kind => kind.name === name)]
+      expect(path, name).toBeDefined()
+      let seated = 0
+      // A circuit and a little more from an arbitrary room clock, so the seam of the circuit is crossed.
+      for (let t = 1_800_000_000; t < 1_800_000_000 + path.period + 60; t += 7) {
+        const where = birdWhereabouts(path, t)!
+        expect(where, `${name} at ${t}`).toBeDefined()
+        for (const value of [where.x, where.y, where.z, where.hx, where.hz]) expect(Number.isFinite(value), `${name} at ${t}`).toBe(true)
+        const seat = nextSeat(path, t + MEET_LATER)!
+        expect(seat, `${name} never sits`).toBeDefined()
+        if (seat.t - t > MEET_SHOW_BY) continue
+        seated++
+        // Beside the seat itself, which is one of the circuit's own, and near to.
+        expect(Math.min(...path.perches.map(perch => Math.hypot(perch.x - where.x, perch.y - where.y, perch.z - where.z))), `${name} at ${t}`).toBeLessThan(1)
+        expect(where.keep).toBeLessThan(6)
+        expect(where.note).toMatch(/sit/)
+      }
+      expect(seated, `${name} is never met at a seat`).toBeGreaterThan(0)
+    }
+  })
+
   it.each(FLIGHT_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
     const { flight, home, ground } = skyWorld(seed, revision)
     const plan = planAlpineSky(flight, home)

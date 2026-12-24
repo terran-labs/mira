@@ -54,7 +54,7 @@ import {
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
-import { planWhereabouts, type Whereabouts } from '../meet'
+import { MEET_SMALL, planWhereabouts, swimWhereabouts, type Whereabouts } from '../meet'
 
 export {
   resolveFreshwaterHabitat,
@@ -203,6 +203,9 @@ const SMALL = [
   [['Chipmunk','chipmunk',0x4b8a3,.125]],
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
+
+/** The small animals a link can ask for (`?meet=`), by their group in `SMALL`. */
+const SMALL_MEET: Readonly<Record<string, number>> = { cottontail: 0, chipmunk: 1, beaver: 2 }
 
 /** How far a grazer's flat shade is drawn across the body, along it and to each side. */
 const SHADE = [.86,.36] as const
@@ -1587,8 +1590,25 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // as any) and the doe that leads the valley's herd.
   // A goat stands where it is while a parked vehicle is near; only one that is moving has it step
   // aside. So it is met as near as a deer is.
-  const whereabouts = (animal: string, t: number): Whereabouts | undefined =>
-    animal === 'deer' ? planWhereabouts(plan, 0, 0, t, land) : animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
+  const whereabouts = (animal: string, t: number): Whereabouts | undefined => {
+    if (animal === 'deer') return planWhereabouts(plan, 0, 0, t, land)
+    if (animal === 'goat') return planWhereabouts(bands?.plan, 0, 0, t, land)
+    // The first of each small group, on the same plan and near to: a cottontail, the chipmunk, the beaver on the bank.
+    const group = SMALL_MEET[animal]
+    if (group !== undefined) {
+      const at = planWhereabouts(smallPlan, group, 0, t, land)
+      return at && { ...at, keep: MEET_SMALL }
+    }
+    // The lake's own, each from the function that draws it, at the asked time and with nobody near:
+    // the grown otter, the painted turtle and the loon, met from the water beside them.
+    const lake = newAquaticPose()
+    if (animal === 'otter' && freshwater.otterHome) evaluateRiverOtterPose(freshwater.otterHome, freshwater.sunkenLogs[0], land, surface, t, 0, 1, undefined, lake)
+    else if (animal === 'pond-turtle' && freshwater.turtleGlide) evaluatePondTurtlePose(freshwater.turtleBask, freshwater.turtleGlide, land, surface, t, 4, 0, lake)
+    else if (animal === 'loon' && freshwater.loonHome) evaluateDivingLoonPose(freshwater.loonHome, land, surface, t, 7.5, 0, lake)
+    else return undefined
+    // rotation.y turns local +X onto the heading, as for every animal here.
+    return swimWhereabouts({ x: lake.x, y: lake.y, z: lake.z, hx: Math.cos(lake.yaw), hz: -Math.sin(lake.yaw) }, MEET_SMALL)
+  }
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
 }
 

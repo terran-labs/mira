@@ -56,6 +56,12 @@ export interface Whereabouts {
 export const MEET = {
   goat: { family: 'alpine-valley-fauna', planet: 'alpine', seed: 894493 },
   deer: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
+  cottontail: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
+  chipmunk: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
+  beaver: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine') },
+  otter: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
+  'pond-turtle': { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
+  loon: { family: 'alpine-valley-fauna', planet: 'alpine', seed: canonicalSeed('alpine'), afloat: true },
   yeti: { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   'polar-bear': { family: 'glacial-residents', planet: 'ice', seed: canonicalSeed('ice') },
   dolphin: { family: 'tropic-sea', planet: 'archipelago', seed: canonicalSeed('archipelago'), afloat: true },
@@ -67,19 +73,27 @@ export const MEET = {
   'sand-grazer': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
   'sand-ray': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
   'mire-walker': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp'), afloat: true },
+  'mud-hopper': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp') },
   'shell-drifter': { family: 'badlands-sea', planet: 'badlands', seed: canonicalSeed('badlands'), afloat: true },
   'basalt-tortoise': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
+  'cinder-moth': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
   emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
+  glasswing: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
   'prairie-dog': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   'burrowing-owl': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
   capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
+  heron: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
+  'tree-frog': { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
   'black-bear': { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
   elk: { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
   'rust-tumbler': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
   'dust-skimmer': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
   eagle: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
+  hawk: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
+  peregrine: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
+  raven: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
   'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
@@ -204,16 +218,29 @@ export const MEET_FURTHEST = 130
  */
 export const MEET_LATER = 10
 /**
- * How far the vehicle is turned off the line to the animal, radians: the animal shows left of the
- * middle of the picture. Dead ahead, the hull and the arrival beam stand between the chase camera
- * and the animal, and the right of the screen is under the game's panel. Near to, that angle is
- * not enough: at 6 m an animal 18 degrees off the nose has its feet behind the hull, so it is
- * kept `MEET_WIDE` metres to the side of the line through the nose (where a visiting animal
- * stops, `VISIT_BESIDE` in visit.ts).
+ * How far left of the middle of the picture the animal is put, radians, as the chase camera sees
+ * it. Dead ahead, the hull and the arrival beam stand between the camera and the animal, and the
+ * right of the screen is under the game's panel.
+ *
+ * It is measured from the camera and not from the vehicle. The camera sits `MEET_CAMERA_BACK`
+ * behind the hull, so the hull is nearer to it than the animal and looks wider than it is beside
+ * the animal: the rear wheels of a buggy reach 12 degrees off the middle, those of the widest
+ * vehicle 15. An animal kept three metres beside the line through the nose, which was the rule
+ * before, showed 9 degrees off and stood behind the left wheel (the polar bear link in preview
+ * round 15, 24 December 2026).
  */
-export const MEET_ASIDE = 18 * Math.PI / 180, MEET_WIDE = 3
-/** The turn off the line to an animal `distance` metres away. */
-export const meetAside = (distance: number): number => Math.max(MEET_ASIDE, Math.asin(Math.min(1, MEET_WIDE / Math.max(distance, MEET_WIDE))))
+export const MEET_ASIDE = 21 * Math.PI / 180
+/**
+ * The turn off the line to an animal `distance` metres from the vehicle that puts it `MEET_ASIDE`
+ * left of the middle for the camera behind: 53 degrees at 6 m, 41 at 9.5, 33 at 15, 27 at 30.
+ * Near to, the animal is then abreast of the door and not ahead of the nose, and nearer the camera for it.
+ */
+export const meetAside = (distance: number): number => {
+  const tan = Math.tan(MEET_ASIDE), t2 = tan * tan, back = MEET_CAMERA_BACK, d = Math.max(distance, 4)
+  // Ahead of the vehicle by `ahead` and to its left by tan * (back + ahead), and `d` from it.
+  const ahead = (-t2 * back + Math.sqrt(t2 * t2 * back * back - (1 + t2) * (t2 * back * back - d * d))) / (1 + t2)
+  return Math.atan2(tan * (back + ahead), ahead)
+}
 /**
  * Where the chase camera sits at a start: metres behind the vehicle and above it. And how high an
  * animal's back and its feet are taken to be.
