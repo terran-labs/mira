@@ -1,4 +1,9 @@
 import type * as THREE from 'three/webgpu'
+import {
+  Fn, If, abs, atan, cos, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
+  materialColor, materialNormal, max, min, mix as blend, normalize, positionView, sign, sin, smoothstep,
+  uv, vec2, vec3, vec4,
+} from 'three/tsl'
 import { Sculpt, color, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 
 import { swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
@@ -16,39 +21,114 @@ export function turtleJoints(root: THREE.Group, scale = 1) {
 export type TurtleJoints = ReturnType<typeof turtleJoints>
 export type TurtleSkin = ReturnType<typeof turtleSkin>
 
-const straw = color(0xffe4a6), olive = color(0x566039), umber = color(0x503726)
-const amber = color(0xc89549), moss = color(0x455540), sand = color(0xeace90)
+const straw = color(0xe5cf98), olive = color(0x515731), umber = color(0x3b271c)
+const amber = color(0x8c5b2e), moss = color(0x536345), sand = color(0xb4945d)
 
-// Five vertebral shields between four paired costals. Curving the seams toward
-// the rim keeps the rays on each shield centred as the shell narrows aft.
-const shellPaint: Paint = (p, top, side) => {
-  if (top < -.16) return mix(straw, sand, Math.abs(side) ** 4)
-  if (top < .09) return sand
-  const lateral = Math.abs(side)
-  const row = (.5 - p.x) * 5 + lateral * lateral * .63
-  const edge = lateral - .37 - .07 * Math.cos(2 * Math.PI * row)
-  const spinal = edge < 0
-  const u = spinal ? row : row * .8 + .3
-  const v = spinal ? lateral : lateral - .67
-  const x = u - Math.floor(u) - .5
-  const ray = Math.atan2(v, x)
-  const sun = .5 + .29 * Math.sin(11 * ray + 3 * u) + .2 * Math.cos(21 * ray + v)
-  const base = mix(olive, umber, .35 + .32 * Math.cos(3 * Math.floor(u)))
-  const shield = mix(base, amber, sun * (.33 + Math.hypot(x, v)))
-  const gap = Math.min(Math.abs(edge), .5 - Math.abs(x))
-  return mix(shield, sand, .69 * (1 - smooth(gap, .008, .063)) + smooth(lateral, .93, 1) * .5)
+// Base colour at every distance. The game still sees the olive back, warm
+// costals, honey rim and cream plastron after the fine markings fade away.
+const shellPaint: Paint = (p,top,side) => {
+  if (top < -.15) return mix(straw,sand,Math.abs(side)**5)
+  const flank = mix(olive,amber,.19+.42*side*side+.09*Math.cos(p.x*22))
+  return mix(flank,sand,.6*(1-smooth(top,.005,.26)))
 }
 
-// Staggered dark plates, broken by a fine warm reticulum.
-function plates(u: number, v: number, top: number) {
-  const row = Math.round(v)
-  u += .5 * (row & 1)
-  const r = Math.hypot(u - Math.round(u), v - row)
-  const scale = mix(moss, umber, .4 + .33 * Math.cos(4 * Math.round(u) + row))
-  return mix(sand, scale, (1 - smooth(r, .39, .56)) * smooth(top, -.7, .1))
+type Scalar = THREE.Node<'float'>
+
+// A millimetre dark line with a raised lip on either side. Five vertebral
+// scutes, four costals per side and eleven little marginal plates per side.
+// x is distance from the tail, v follows the arc from the ridge to the rim.
+function scutes(x: Scalar, v: Scalar, seed: Scalar, pixel: Scalar) {
+  const row = x.mul(5).toVar()
+  const edge = v.sub(.145).sub(cos(row.mul(Math.PI*2)).mul(.028)).toVar()
+  const rim = v.sub(.408).add(abs(x.sub(.5)).pow(4).mul(1.35)).toVar()
+  const central = edge.lessThan(0), margin = rim.greaterThan(0)
+  const columns = margin.select(11,central.select(5,4)).toVar()
+  const sweep = margin.select(float(0),central.select(v.mul(v).mul(5),v.sub(.245).mul(.98)))
+  const u = x.mul(columns).add(sweep.mul(sin(x.mul(Math.PI)))).toVar()
+  const across = fract(u).sub(.5).div(columns).toVar()
+  const along = v.sub(margin.select(.466,central.select(0,.277))).toVar()
+  const border = min(abs(edge),abs(rim))
+  const gap = min(border,float(.5).sub(abs(fract(u).sub(.5))).div(columns)).toVar()
+  const fade = smoothstep(.003,.022,pixel).oneMinus().mul(smoothstep(.48,.535,v).oneMinus()).toVar()
+  const seam = smoothstep(.001,pixel.mul(.95).add(.003),gap).oneMinus()
+  const ridge = smoothstep(0,pixel.add(.005),gap).mul(smoothstep(.005,pixel.add(.012),gap).oneMinus())
+  const delta = vec2(across,along)
+  const radius = length(delta).toVar()
+  const phase = floor(u).mul(1.79).add(seed.mul(.91)).add(columns)
+  const angle = atan(along,across.add(.00001))
+  const rays = angle.mul(15).add(phase).add(radius.mul(37)).toVar()
+  const rayFade = smoothstep(pixel.mul(4),pixel.mul(11).add(.0001),radius)
+  const gold = sin(rays).mul(.24).add(cos(rays.mul(2).add(phase)).mul(.1)).mul(rayFade)
+  const sun = gold.add(.44).add(sin(phase).mul(.17))
+  const plate = blend(vec3(.46,.44,.58),vec3(1.72,1.33,.8),sun)
+  const tint = blend(plate,vec3(.13,.115,.10),seam)
+  return vec4(blend(vec3(1),tint,fade),ridge.mul(fade).mul(.00086))
+}
+
+// Stagger the scales in rows. Bigger cells wrap the leading edge of the
+// paddle. Its narrowing tip and the cheek take smaller ones.
+function scales(x: Scalar, v: Scalar, pixel: Scalar) {
+  const head = x.greaterThan(.46)
+  const fore = x.greaterThan(0)
+  const lead = fore.select(float(.42).sub(v.sub(.46).max(0).pow(2).mul(1.15)),float(-.30))
+  const back = lead.sub(x).clamp(0,.26)
+  const grid = head.select(x.sub(.53).mul(36),back.mul(13).add(back.mul(back).mul(49))).toVar()
+  const row = floor(grid).toVar()
+  const span = head.select(float(.027),float(.068).div(row.mul(.25).add(1)))
+  const u = v.div(span).add(row.mul(.5)).toVar()
+  const cell = abs(fract(vec2(grid,u)).sub(.5))
+  const dist = max(cell.x,max(cell.y,cell.x.add(cell.y).mul(.62)))
+  const gap = float(.5).sub(dist).mul(span)
+  const seam = smoothstep(.0008,pixel.mul(.87).add(.0026),gap).oneMinus()
+  const patch = sin(row.mul(5.18).add(floor(u).mul(1.83))).mul(.14)
+  const tint = blend(vec3(.42,.49,.51).add(patch),vec3(5.3,3.6,3.3),seam)
+  const reach = head.select(smoothstep(.53,.57,x).mul(smoothstep(.673,.712,x).oneMinus())
+    .mul(smoothstep(.12,.17,v).oneMinus()),smoothstep(.03,.104,v.sub(fore.select(.26,.13))))
+  const fade = smoothstep(.002,.012,pixel).oneMinus().mul(reach)
+  return vec4(blend(vec3(1),tint,fade),0)
+}
+
+const painted = new WeakSet<Coat['palette']['fur']>()
+
+function turtleDetail(material: Coat['palette']['fur']) {
+  if (painted.has(material)) return
+  painted.add(material)
+  // Only the near turtle writes negative coordinates. Share the lagoon coat
+  // and its warm-up. Keep derivatives in uniform flow for WebGPU and WebGL.
+  const detail = Fn(() => {
+    const st = uv(), footprint = fwidth(st).toVar()
+    const pixel = max(footprint.x,footprint.y).max(.00001).toVar()
+    const result = vec4(1,1,1,0).toVar()
+    If(st.x.lessThan(-4),()=>{
+      If(st.x.lessThan(-6),()=>{
+        result.assign(scales(st.x.add(8),st.y,pixel))
+      }).Else(()=>{
+        const seed = floor(st.y.add(.2).mul(.5))
+        result.assign(scutes(st.x.add(5.5).clamp(.001,.999),st.y.sub(seed.mul(2)),seed,pixel))
+      })
+    })
+    return result
+  })()
+  material.colorNode = materialColor.mul(vec4(detail.rgb,1))
+  // Surface gradient of the low scute lip, in metres. Only its slopes
+  // need the cross products. This keeps highlights tied to the real light.
+  material.normalNode = Fn(()=>{
+    const base = materialNormal.toVar(), out = vec3(base).toVar()
+    const dx = dFdx(detail.w).toVar(), dy = dFdy(detail.w).toVar()
+    const sx = dFdx(positionView).toVar(), sy = dFdy(positionView).toVar()
+    If(abs(dx).add(abs(dy)).greaterThan(1e-8),()=>{
+      const a = cross(sy,base), b = cross(base,sx)
+      const det = dot(sx,a).mul(faceDirection)
+      const grad = a.mul(dx).add(b.mul(dy)).mul(sign(det))
+      out.assign(normalize(base.mul(max(1e-10,abs(det))).sub(grad)))
+    })
+    return out
+  })()
 }
 
 export function turtleSkin(ctx: Coat, j: TurtleJoints) {
+  turtleDetail(ctx.palette.fur)
+  const seed = Math.floor(ctx.random()*8)
   const shell = new Sculpt(ctx, j.shell, 'Sunburst carapace and plastron')
   const eyes = new Sculpt(ctx, j.root, 'Turtle eyes', true, fixed(j.root,j.spine[0]))
   shell.loft([
@@ -69,7 +149,7 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
       [.18,-.052,s*.815,.09,.019],[.095,-.043,s*.909,.05,.011],
       [.035,-.037,s*.949,0,0],
     ],
-    paint:(p,top)=>plates(14*p.x,15*(Math.abs(p.z)-.3),top),
+    paint:(_,top)=>mix(straw,moss,smooth(top,-.86,-.05)),
   })
   const hind = (s: number): Fin => ({
     ...(s < 0 ? j.hindL : j.hindR), angle:s*Math.PI/2, from:3, to:5, spread:.42,
@@ -78,7 +158,7 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
       [-.41,-.053,s*.255,.087,.034],[-.476,-.062,s*.316,.084,.027],
       [-.552,-.071,s*.357,.063,.016],[-.6,-.074,s*.375,0,0],
     ],
-    paint:(p,top)=>plates(14*p.x,15*Math.abs(p.z),top),
+    paint:(_,top)=>mix(straw,moss,smooth(top,-.86,-.05)),
   })
   const body = swimBody(ctx,j,[
     [-.56,-.042,.003,.004],[-.484,-.036,.025,.026],[-.45,-.031,.035,.061],
@@ -92,11 +172,12 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   ],(p,top) => {
     const neck = mix(straw,olive,smooth(top,-.66,.52)*(.73+.07*Math.sin(105*p.x)))
     if (p.x < .52) return neck
-    const pattern = plates(25*(p.x-.54),28*(p.y+.02+Math.abs(p.z)*.31),top)
+    const pattern = mix(straw,moss,smooth(top,-.73,.04))
     const beak = smooth(p.x,.666,.701)*(1-smooth(p.y,-.054,.014))
     const mouth = smooth(p.x,.655,.683)*(1-smooth(Math.abs(top+.31),.04,.18))
     return mix(mix(neck,mix(pattern,straw,beak),smooth(p.x,.52,.56)),umber,mouth)
   },[fore(-1),fore(1),hind(-1),hind(1)],{
+    nearUV:(x,y,z)=>[x-8,x>.46 ? .075*Math.atan2(Math.abs(z),y+.02) : Math.abs(z)],
     detail:[ctx.mobile ? [20,2,9] : [24,2,13], [16,1,7], [8,1,3]],
   })
   for (const s of sides) {
@@ -104,5 +185,15 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
     eyes.oval([.653,.006,s*.081],[.016,.016,.01],0x18232b,0,9)
     eyes.oval([.709,.003,s*.019],[.005,.003,.004],umber,0,6)
   }
-  return { body, shell:shell.finish(), eyes:eyes.finish() }
+  const carapace = shell.finish(false,(geometry,level)=>{
+    const { position,uv } = geometry.attributes
+    // Loft supplies one turn around each ring. Fold it at the spine so
+    // both sides share a pattern, with no discontinuity at the midline.
+    for (let i=0;i<uv.count;i++) {
+      const v = uv.getY(i)
+      const arc = .34*Math.PI*2*Math.min(v,1-v)
+      uv.setXY(i,level ? 0 : position.getX(i)-5,level ? 0 : arc+2*seed)
+    }
+  })
+  return { body, shell:carapace, eyes:eyes.finish() }
 }
