@@ -117,6 +117,14 @@ describe('horn tunes in the game', () => {
     expect(near.at(-1)).toBe(together); expect(far.at(-1)).toBe(together)
   })
 
+  // Bug caught: a bot dancing on its own dropping its voice for the punchline, the notes written for the whole band.
+  it('gives one bot playing by itself the same level from first note to last', () => {
+    const { audio, context } = fixture()
+    audio.hornTune(1, [seat(12)], 0); run(audio, context, 12)
+    expect(audio.notes.length).toBeGreaterThan(4)
+    expect(new Set(audio.notes.map((n: any) => n.level)).size).toBe(1)
+  })
+
   // Bug caught: the end of a tune blurted out minutes later, when you come back from a pause.
   it('is over once the game has been paused', () => {
     const { audio, context } = fixture(), clock = vi.spyOn(performance, 'now').mockReturnValue(1000)
