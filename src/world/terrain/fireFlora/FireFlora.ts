@@ -17,7 +17,7 @@ import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
-import { grow, species, type Level } from './plants'
+import { fireHardShape, grow, species, type Level } from './plants'
 import { atlas, fireSurface } from './surface'
 
 export interface FireFloraRecord {
@@ -55,6 +55,8 @@ export function buildFireFloraPhysics(
         z: p.z,
         radius: 0.44 * p.scale,
         height: 9.5 * p.scale,
+        // Its drawn trunk and roots (issue 1011); the numbers above are the fallback.
+        hard: { shape: fireHardShape('araucaria'), girth: p.scale, scale: p.scale, yaw: p.yaw },
       })
     } else if (p.kind === 'fern') {
       springs.push({
@@ -66,6 +68,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 3.4 * p.scale,
         shape: fernShape,
+        hard: fireHardShape('fern'),
         tilt: entry.tilt,
       })
     } else if (p.kind === 'cycad') {
@@ -78,6 +81,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 2.2 * p.scale,
         shape: cycadShape,
+        hard: fireHardShape('cycad'),
         tilt: entry.tilt,
       })
     } else {

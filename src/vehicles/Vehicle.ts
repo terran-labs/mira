@@ -28,6 +28,7 @@ import { DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import { localBox } from '../world/water/vehicleWaterFx'
+import { setPadAir } from '../world/terrain/padMovers'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -477,6 +478,8 @@ export abstract class Vehicle implements System {
     this.state = new BodyState(this.body, game.world)
     this.matrixWalk = new VehicleMatrixWalk(this.object)
     registerLiquidTerrain(this.body,terrain,this.liquidState)
+    // Floating pads part for its cushion or downwash too (issue 1011), by this measure and not its kind.
+    setPadAir(this.body, () => (this.zorbed ? null : this.liquidAir()))
     // Gear leaves from the middle of the cockpit (gear/cockpit.ts): just below the driver's
     // eye, read when fired so a seat set later in a subclass counts. No seat: the prefab's 0.95 m.
     setCockpit(this.body.handle,out=>this.ridePosition?out.copy(this.ridePosition.position).setY(this.ridePosition.position.y-COCKPIT_BELOW_EYE):out.set(0,.95-COCKPIT_BELOW_EYE,0))

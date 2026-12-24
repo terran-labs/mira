@@ -30,7 +30,8 @@ import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
 import { alpineNeedleAtlas, NEEDLE_BARK_U, needleSprayU, SIERRA_NEEDLE_CUTOFF, sierraNeedleAtlas } from './alpineNeedleAtlas'
-import { SceneryCatalog } from './sceneryCatalog'
+import { ROOT_FLARE, ROOT_FLARE_FALL, SceneryCatalog, stemRadiusAt } from './sceneryCatalog'
+import { vegBumperHeight } from './vegetationContact'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraForestActive, sierraHeadlandWillowHeight } from './forestLayout'
@@ -215,10 +216,10 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   function vertex(y: number, side: number, expY: number, soilW: number) {
     const a = side * (Math.PI / 6)
     const ca = Math.cos(a), sa = Math.sin(a)
-    const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
+    const root = radius * ROOT_FLARE * (1 + 0.45 * Math.cos(3 * a)) * expY
     const r = radius + (tip - radius) * y * invHeight + root
     const dr = drBase - 2 * root
-    const da = -radius * 0.65 * 1.35 * Math.sin(3 * a) * expY
+    const da = -radius * ROOT_FLARE * 1.35 * Math.sin(3 * a) * expY
     const invR = 1 / r
     const nx = ca + sa * da * invR
     const ny = -dr - leanSlope * nx
@@ -235,7 +236,7 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const base = pos.length / 3
   for (let row = 0; row < rings.length; row++) {
     const y = rings[row]
-    const expY = Math.exp(-y * 2)
+    const expY = Math.exp(-y * ROOT_FLARE_FALL)
     const soilW = expY < 1 ? expY : 1
     for (let i = 0; i < 12; i++) vertex(y, i, expY, soilW)
   }
@@ -1087,10 +1088,11 @@ export class Trees implements System {
             existing.wx = x; existing.wz = z
             existing.collider.setTranslation(pos)
           } else {
-            const radius = (stem.radius + stem.tip) * 0.5 * girth
+            // The radius drawn where a bumper meets it, root flare and all (issue 1011).
+            const radius = stemRadiusAt(stem, vegBumperHeight.value / scale) * girth
             const axisLen = axis.length()
             axis.divideScalar(axisLen || 1)
-            const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
+            const shape = RAPIER.ColliderDesc.capsule(Math.max(0.01, axisLen / 2 - radius), radius)
               .setRotation(quat.setFromUnitVectors(up, axis))
               .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })

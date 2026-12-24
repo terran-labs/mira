@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { HardParts, type HardRole, type HardShape } from '../hardParts'
 
 export const species = ['bristlecone', 'sunrose', 'chimes'] as const
 export type GlacialSpeciesKind = (typeof species)[number]
@@ -28,6 +29,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     glow: number[] = [],
     tissue: number[] = [],
     index: number[] = []
+  /** The trunks and roots it draws, for the colliders (issue 1011). */
+  const hard = new HardParts()
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
     for (let j = 0; j <= ny; j++)
       for (let i = 0; i <= nx; i++) {
@@ -59,7 +62,11 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     sides: number,
     steps: number,
     upright = false,
+    role?: HardRole,
   ) {
+    // The same taper as the section below, at a rib's crest (0.92 + 0.22).
+    if (role)
+      hard.record(role, path, (t) => radius * 1.14 * (0.12 + 0.88 * (1 - t) ** 0.72 + (upright ? 0.84 : 0.2) * (1 - t) ** 9))
     patch(sides, steps, (u, t) => {
       const axis = path(t + 0.001)
         .sub(path(t - 0.001))
@@ -87,7 +94,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
 
   if (kind === 'bristlecone') {
     const spine = (t: number) => new V(2.3 * t - 1.05 * sin(7 * t), 9 * t - 0.19, 0.52 * sin(11 * t))
-    limb(spine, 0.58, pick(28, 14, 6), pick(23, 12, 6), true)
+    limb(spine, 0.58, pick(28, 14, 6), pick(23, 12, 6), true, 'trunk')
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
@@ -95,6 +102,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
           0.33,
           pick(7, 4, 3),
           pick(6, 3, 2),
+          false,
+          'root',
         )
       }
     for (let i = 0; i < 13; i++) {
@@ -245,7 +254,18 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'tissue' ? 4 : 3))
   geo.computeVertexNormals()
   geo.computeBoundingBox()
+  geo.userData.hard = hard.shape()
+  if (tier === 0 && !hardShapes.has(kind)) hardShapes.set(kind, geo.userData.hard as HardShape)
   return geo
+}
+
+const hardShapes = new Map<string, HardShape>()
+/**
+ * A species' trunks and roots as its closest level draws them, whatever level is on screen: a
+ * collider must not change with the level of detail or the device (issue 1011).
+ */
+export function glacialHardShape(kind: GlacialSpeciesKind): HardShape {
+  return hardShapes.get(kind) ?? (grow(kind, 0, 802).userData.hard as HardShape)
 }
 
 export function buildGlacialVariants() {

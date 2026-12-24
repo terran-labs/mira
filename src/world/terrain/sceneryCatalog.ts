@@ -14,6 +14,20 @@ const feature = (radius: number, clearance: number, parts: Record<string, Scener
 const trunk = (height: number, radius: number, tip: number, lean: number) =>
   ({ height, radius, tip, lean })
 
+/** How far a planted stem's root flare stands out at the ground, as a share of its radius, averaged round its flutes. */
+export const ROOT_FLARE = 0.65
+/** How quickly the flare dies away with height, per metre at unit scale. */
+export const ROOT_FLARE_FALL = 2
+/**
+ * The drawn radius of a planted stem `y` metres above its foot at unit scale: its taper plus its
+ * root flare. The one profile the forest's trunks are drawn by (trees.ts `rooted`) and collide by
+ * (issue 1011: the collider was the mean of foot and tip, thinner than the flare a driver sees).
+ */
+export function stemRadiusAt(stem: { height: number; radius: number; tip: number }, y: number): number {
+  const up = Math.max(0, y)
+  return stem.radius + (stem.tip - stem.radius) * Math.min(1, up / stem.height) + stem.radius * ROOT_FLARE * Math.exp(-up * ROOT_FLARE_FALL)
+}
+
 /** Footprint metres at unit horizontal scale. Spring and brush coefficients are Phase 2 defaults. */
 export const SceneryCatalog = {
   rockSpire: feature(4, 0.4, { stone: solid() }),

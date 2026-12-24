@@ -3,7 +3,8 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { SPECIES, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
-import { SceneryCatalog } from './sceneryCatalog'
+import { SceneryCatalog, stemRadiusAt } from './sceneryCatalog'
+import { vegBumperHeight } from './vegetationContact'
 
 const STEMS: Readonly<Record<number, { height: number; radius: number; tip: number; lean: number }>> = {
   [SPECIES.conifer]: SceneryCatalog.conifer.stem,
@@ -29,7 +30,8 @@ export function solidTreeStemRadius(species: number, scale: number, hash: number
   if (!stem) return 0
   const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
   const leanExtra = stem.lean > 0 ? Math.min(0.45, stem.lean * 0.25 * girth) : 0
-  return Math.max(0.25, stem.radius * girth + leanExtra)
+  // The radius its collider has: the drawn stem where a bumper meets it (trees.ts, issue 1011).
+  return Math.max(0.25, stemRadiusAt(stem, vegBumperHeight.value / Math.max(1e-3, scale)) * girth + leanExtra)
 }
 
 /**

@@ -11,6 +11,8 @@ import {
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { bendChainColliders, chainColliders, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
+import { sampleMushroomBend } from './mushroomBend'
+import type { HardCapsule, StandContact } from './vegetationContact'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -24,6 +26,12 @@ export interface FloraPlant {
   mushroom?: MushroomContact
   /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
   chain?: PlantChain
+  /**
+   * A solid plant taller than a vehicle (vegetationContact.ts, issue 1011): capsules along its drawn
+   * trunk on the mushrooms' spring. It never gives way and never launches; it sways a little and
+   * pushes back.
+   */
+  stand?: StandContact
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
   wake?: number
   shapes(): RAPIER.ColliderDesc[]
@@ -38,6 +46,7 @@ interface Active {
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
   chain?: PlantChain
+  stand?: StandContact
   /** Seconds a solid chain has been held at its bend limit by a body still touching it. */
   pressed: number
   /** Its bend at the last press, radians, to see whether it is still going over. */
@@ -164,13 +173,14 @@ export class SpringFlora {
 
   private inertiaOf(entry: Active): number {
     if (entry.chain) return entry.chain.resistance
+    if (entry.stand) return entry.stand.resistance
     if (!entry.mushroom) return 1
     const res = mushroomResistance(entry.mushroom, mushroomSpringResistance.value)
     return Math.pow(res, 0.85)
   }
 
   private heightOf(entry: Active): number {
-    return entry.mushroom ? entry.mushroom.height : entry.chain ? entry.chain.height : Math.max(1.5, entry.plant.radius * 0.65)
+    return entry.mushroom ? entry.mushroom.height : entry.chain ? entry.chain.height : entry.stand ? entry.stand.height : Math.max(1.5, entry.plant.radius * 0.65)
   }
 
   private addLeanVel(lean: Lean, dvx: number, dvz: number): void {
@@ -469,24 +479,28 @@ export class SpringFlora {
       if (dx * dx + dz * dz > wake * wake || !plant.visible()) continue
       const existing = this.active.get(plant)
       const mushroom = mushroomSpringUpgrade.value ? plant.mushroom : undefined
-      const chain = mushroom ? undefined : plant.chain
-      if (existing && existing.x === x && existing.z === z && existing.mushroom === mushroom && existing.chain === chain) continue
+      const stand = mushroom ? undefined : plant.stand
+      // A standing plant's capsules take the place of a chain's hulls.
+      const chain = mushroom || stand ? undefined : plant.chain
+      if (existing && existing.x === x && existing.z === z && existing.mushroom === mushroom && existing.chain === chain && existing.stand === stand) continue
       if (existing) this.remove(existing)
-      // A mushroom's or chain's pieces carry their own yaw; a plain shape turns with its hinge.
-      const halfYaw = mushroom || chain ? 0 : plant.yaw * 0.5
+      // A mushroom's, chain's or standing plant's pieces carry their own yaw; a plain shape turns with its hinge.
+      const halfYaw = mushroom || chain || stand ? 0 : plant.yaw * 0.5
       const yawSin = Math.sin(halfYaw), yawCos = Math.cos(halfYaw)
       const hinge = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(x, plant.y, z).setRotation(rotation.set(0, yawSin, 0, yawCos)))
-      const shapes = mushroom ? mushroomColliders(mushroom) : chain ? chainColliders(chain) : plant.shapes()
+      const shapes = mushroom ? mushroomColliders(mushroom) : stand ? standColliders(stand) : chain ? chainColliders(chain) : plant.shapes()
       const colliders: RAPIER.Collider[] = new Array(shapes.length)
       for (let s = 0; s < shapes.length; s++) {
-        colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
+        // A trunk and its roots are slippery, as the streamed trunks are: a hull slides round and backs off freely.
+        colliders[s] = this.world.createCollider(shapes[s].setFriction(stand ? 0.15 : 0.45)
           .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),
-        touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, holdX: 0, holdZ: 0, yielding: false,
-        curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
+        touchingBodies: new Set(), mushroom, popArmed: true, chain, stand, pressed: 0, lastBend: 0, holdX: 0, holdZ: 0, yielding: false,
+        curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck }
+          : stand ? { height: stand.height, stem: 0, cap: 0, scale: 1, neckHeight: stand.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
       this.active.set(plant, entry)
@@ -555,10 +569,10 @@ export class SpringFlora {
       const wheels = give > 0 ? wheelsOf!(b) : undefined
       for (let k = 0; k < list.length; k++) {
         const entry = list[k]
-        const { plant, lean, mushroom, chain } = entry
+        const { plant, lean, mushroom, chain, stand } = entry
         const soft = Boolean(mushroom && smallMushroom(mushroom))
         // Solid stems take the approach and a brush; a sensor stalk takes the whole push.
-        const firm = Boolean((mushroom && !soft) || (chain && !chain.soft))
+        const firm = Boolean((mushroom && !soft) || (chain && !chain.soft) || stand)
         let dx = bpx - entry.x
         if (size > 0 && (dx > half || dx < -half)) dx = wrapDelta(entry.x, bpx, size)
         let dz = bpz - entry.z
@@ -566,7 +580,7 @@ export class SpringFlora {
         const d2 = dx * dx + dz * dz
         let touching = false, chassisTouch = false, wheelCount = 0
         if (speed3 < 0) speed3 = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
-        const sweep = mushroom || chain ? speed3 * dt : 0
+        const sweep = mushroom || chain || stand ? speed3 * dt : 0
         const reach = plant.radius + 8 + sweep
         if (d2 < reach * reach) {
           if (!chassisReady) {
@@ -704,7 +718,8 @@ export class SpringFlora {
             if (soft && smallPopUsed) entry.popArmed = false
             // The rebound lift answers the chassis striking the plant; wheels already stand on it.
             // A chained plant gives no launch: its bands stand in the way and bend, as a real plant does.
-            if (!chain && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+            // Nor does a standing plant (issue 1011): a tree is not a springboard.
+            if (!chain && !stand && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
               const desired = (soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
                 : (impact * floraLaunch.value) / resistance) * (mushroom?.pop ?? 1)
@@ -818,7 +833,7 @@ export class SpringFlora {
     const maxBend = floraBend.value
     for (let k = 0; k < list.length; k++) {
       const entry = list[k]
-      const { plant, hinge, lean, mushroom, chain } = entry
+      const { plant, hinge, lean, mushroom, chain, stand } = entry
       // A yielded chain is solid again once nothing is in it and it has risen past half its bend.
       if (entry.yielding && entry.touchingBodies.size === 0) entry.yielding = false
       if (entry.yielding) {
@@ -835,13 +850,14 @@ export class SpringFlora {
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
       // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer. A chain
       // goes the same way by its height against a grown mushroom's few metres.
-      const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
-      const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
-      const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
+      const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : stand ? Math.max(1, stand.height / 4) : 1
+      const stiffness = mushroom || chain || stand ? stemK / Math.pow(heightScale, 0.75) : stemK
+      const damping = mushroom || chain || stand ? 4 / Math.pow(heightScale, 0.45) : 4
+      recover(lean, dt, stiffness, damping, chain ? chain.bend : stand ? stand.sway : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
+      else if (stand) bendStandColliders(hinge, stand, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin
         rotation.set(tilt.x * yc - tilt.z * ys, tilt.w * ys, tilt.z * yc + tilt.x * ys, tilt.w * yc)
@@ -874,6 +890,49 @@ export class SpringFlora {
   dispose() {
     this.castHit = undefined
     for (let k = this.activeList.length - 1; k >= 0; k--) this.removeAt(k)
+  }
+}
+
+const standUp = new THREE.Vector3(0, 1, 0), standAxis = new THREE.Vector3(), standAt = new THREE.Vector3()
+const standRest = new THREE.Quaternion(), standTurn = new THREE.Quaternion()
+const standSample = { offset: 0, height: 0, angle: 0 }
+
+// Its own quaternion each: a description may keep the one it is given until its collider is made.
+const capsuleDesc = (c: HardCapsule): RAPIER.ColliderDesc =>
+  RAPIER.ColliderDesc.capsule(c.halfHeight, c.radius).setTranslation(c.x, c.y, c.z)
+    .setRotation(new THREE.Quaternion().setFromUnitVectors(standUp, standAxis.set(c.ax, c.ay, c.az)))
+
+/** A standing plant's colliders at rest: its trunk and stems, then its roots. */
+export function standColliders(s: StandContact): RAPIER.ColliderDesc[] {
+  const shapes: RAPIER.ColliderDesc[] = []
+  for (const c of s.capsules) shapes.push(capsuleDesc(c))
+  for (const c of s.roots) shapes.push(capsuleDesc(c))
+  return shapes
+}
+
+/**
+ * Pose the trunk and stem colliders of `body` (made by `standColliders`, in that order) for a lean
+ * of (x, z) radians: each capsule at the mushrooms' curve's point and tangent for its height, as a
+ * chain's bands are (`bendChainColliders`). The roots after them are left where they are planted.
+ */
+export function bendStandColliders(body: RAPIER.RigidBody, s: StandContact, x: number, z: number, angle: number): void {
+  if (!Number.isFinite(x + z + angle)) return
+  const dx = angle ? x / angle : 0, dz = angle ? z / angle : 0
+  standAxis.set(dz, 0, -dx)
+  const count = Math.min(s.capsules.length, body.numColliders())
+  for (let k = 0; k < count; k++) {
+    const c = s.capsules[k]
+    const yc = Math.max(0, Math.min(c.y, s.neck))
+    sampleMushroomBend(s.neck, angle, yc / s.neck, standSample)
+    if (angle > 0) standTurn.setFromAxisAngle(standAxis, standSample.angle)
+    else standTurn.identity()
+    standAt.set(c.x, c.y - yc, c.z).applyQuaternion(standTurn)
+    standAt.x += dx * standSample.offset; standAt.y += standSample.height; standAt.z += dz * standSample.offset
+    const col = body.collider(k)
+    col.setTranslationWrtParent(standAt)
+    // Its rest attitude, then the curve's turn. The axis is rebuilt after: `standAxis` is the bend's.
+    standRest.setFromUnitVectors(standUp, standAt.set(c.ax, c.ay, c.az))
+    col.setRotationWrtParent(standTurn.multiply(standRest))
   }
 }
 

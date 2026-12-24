@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 import { tile } from './biomeFloraAtlas'
+import { HardParts, type HardRole, type HardShape } from '../hardParts'
 
 export const species = ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const
 export type Species = typeof species[number]
@@ -19,6 +20,8 @@ export function grow(name: Species, lod: Tier, seed: number) {
   const detail = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   const pos: number[] = [], rgb: number[] = [], sap: number[] = [], uv: number[] = [], faces: number[] = []
   const root = new V(0, -.17, 0)
+  /** The trunks and roots it draws, for the colliders (issue 1011). */
+  const hard = new HardParts()
   function patch(w: number, h: number, region: number, sample: Sample) {
     for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
       const i = pos.length / 3, u = x / w, t = y / h
@@ -32,7 +35,9 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   // Parallel transport keeps rings continuous around elbows and pendant tips.
   function limb(path: (t: number) => T.Vector3, radius: (t: number) => number,
-    w: number, h: number, from: number, to: number, ribs = 0, glow = 0) {
+    w: number, h: number, from: number, to: number, ribs = 0, glow = 0, role?: HardRole) {
+    // Flutes stand 0.127 of the radius proud; a hull stops on their crests.
+    if (role) hard.record(role, path, radius, ribs ? .127 : 0)
     const axis = new V(1, 0, .17), side = new V(), tangent = new V()
     let center = root
     patch(w, h, tile.rind, (u, t) => {
@@ -95,11 +100,11 @@ export function grow(name: Species, lod: Tier, seed: number) {
   if (name === 'Sunvault') {
     const trunk = (t: number) => radial(root, .2, .76 * sin(t * 4), 6.55 * t, .57 * t)
     limb(trunk, t => .97 - .59 * t + .51 * (1 - t) ** 6, detail(24, 12, 6), detail(14, 8, 4),
-      0x552637, 0xffb766, 8, 0x582006)
+      0x552637, 0xffb766, 8, 0x582006, 'trunk')
     if (lod !== 2) for (let i = 0; i < 7; i++) {
       const a = i * golden
       limb(t => radial(trunk(.47 * (1 - t)), a + .41 * t, .16 + 2.16 * t ** 2, -.11 * t),
-        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3)
+        t => .32 + .15 * sin(t * PI), detail(7, 4, 0), detail(7, 3, 0), 0xb25634, 0x53223a, 3, 0, 'root')
     }
     for (let i = 0; i < 6; i++) {
       const a = i * golden, length = 3.6 + random() * 1.6, branch = trunk(.54 + .077 * i)
@@ -132,7 +137,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
       const spine = (t: number) => radial(root, a + .35 * t, i ? (.19 + .23 * i) * (1 - cos(PI * t)) : .13 * t,
         height * t, .21 * sin(t * tau))
       const r = (t: number) => (i ? .31 : .57) * (.66 + .53 * sin(PI * t) ** .65 + .27 * cos(3 * PI * t))
-      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a)
+      limb(spine, r, detail(24, 10, 4), detail(16, 9, 4), 0x123348, 0x56cfa0, 8, 0x26846a, i ? 'stem' : 'trunk')
       if (lod === 0) for (let k = 1; k <= 9; k++) for (let j = 0; j < 5; j++) {
         const t = k / 11, b = tau * j / 5 + t * 1.72
         const base = radial(spine(t), b, .86 * r(t), 0)
@@ -183,5 +188,16 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   geo.computeVertexNormals()
   geo.computeBoundingSphere()
+  geo.userData.hard = hard.shape()
+  if (lod === 0 && !hardShapes.has(name)) hardShapes.set(name, geo.userData.hard as HardShape)
   return geo
+}
+
+const hardShapes = new Map<string, HardShape>()
+/**
+ * A species' trunks and roots as its closest level draws them, whatever level is on screen: a
+ * collider must not change with the level of detail or the device (issue 1011).
+ */
+export function desertHardShape(kind: Species): HardShape {
+  return hardShapes.get(kind) ?? (grow(kind, 0, 802).userData.hard as HardShape)
 }

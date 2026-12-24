@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { HardParts, type HardRole, type HardShape } from '../hardParts'
 function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }
@@ -19,7 +20,12 @@ class Surface {
   uv: number[] = []
   botanics: number[] = []
   faces: number[] = []
+  /** The trunks and roots it draws, for the colliders (issue 1011). */
+  hard = new HardParts()
+  /** Record the hard parts only: no vertices. The random draws all happen outside `point`, so the record is the drawn plant's. */
+  dry = false
   patch(n: number, m: number, tile: number, point: Point) {
+    if (this.dry) return
     const start = this.pos.length / 3
     for (let j = 0; j <= m; j++)
       for (let i = 0; i <= n; i++) {
@@ -37,7 +43,8 @@ class Surface {
         }
       }
   }
-  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2) {
+  tube(n: number, m: number, path: Path, radius: (t: number) => number, color: number, light = 0, tile = 2, role?: HardRole) {
+    if (role) this.hard.record(role, path, radius)
     let axis = new V(0.77, 0.2, 0.6).normalize()
     this.patch(n, m, tile, (u, t) => {
       const d = path(Math.min(1, t + 0.001))
@@ -64,9 +71,10 @@ class Surface {
 }
 
 export const species = ['Sunscroll Tree Fern', 'Cathedral Fig', 'Tidewheel Lily Pad', 'Moonfire Lotus'] as const
-export function grow(kind: number, lod: number, seed = 802 + kind) {
+export function grow(kind: number, lod: number, seed = 802 + kind, dry = false) {
   const s = new Surface(),
     rng = random(seed)
+  s.dry = dry
   const q = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   function spray(
     o: T.Vector3,
@@ -89,7 +97,7 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   }
   if (kind === 0) {
     const stem = (t: number) => new V(1.8 * t * t, 10 * t - 0.3, sin(t * 4) * 0.56)
-    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852)
+    s.tube(q(16, 9, 5), q(24, 12, 5), stem, (t) => 0.33 + 0.43 * (1 - t) ** 6 + 0.19 * t ** 9, 0xc58852, 0, 2, 'trunk')
     if (lod < 2)
       for (let j = 0; j < q(38, 14, 0); j++) {
         const t = 0.05 + j * 0.024
@@ -140,6 +148,9 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       (t) => new V(0.5 * sin(4 * t), t * 7, 0),
       (t) => 0.64 + 1.2 * (1 - t) ** 4,
       bark,
+      0,
+      2,
+      'trunk',
     )
     for (let i = 0; i < q(10, 8, 5); i++) {
       const a = i * 2.4,
@@ -162,6 +173,9 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
               .add(radial(a + 0.5 * sin(t * 6 + j), lean * t, -(o.y + 0.6) * t)),
           (t) => 0.1 + 0.21 * t ** 6 + 0.19 * (1 - t) ** 7,
           bark,
+          0,
+          2,
+          'root',
         )
       }
       for (let k = 0; k < q(4, 2, 0); k++) {
@@ -260,5 +274,20 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
       )
     }
   }
-  return s.geometry()
+  if (dry) return Object.assign(new T.BufferGeometry(), { userData: { hard: s.hard.shape() } })
+  const geometry = s.geometry()
+  geometry.userData.hard = s.hard.shape()
+  if (lod === 0 && !hardShapes.has(kind)) hardShapes.set(kind, geometry.userData.hard as HardShape)
+  return geometry
+}
+
+const hardShapes = new Map<number, HardShape>()
+/**
+ * A species' trunks and roots as its closest level draws them, whatever level is on screen: a
+ * collider must not change with the level of detail or the device (issue 1011).
+ */
+export function tropicHardShape(kind: number): HardShape {
+  let shape = hardShapes.get(kind)
+  if (!shape) hardShapes.set(kind, (shape = grow(kind, 0, 802 + kind, true).userData.hard as HardShape))
+  return shape
 }

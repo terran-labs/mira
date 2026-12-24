@@ -18,7 +18,7 @@ import { desertAtlas, SIZE } from './biomeFloraAtlas'
 import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
 import { desertSurface } from './biomeFloraMaterial'
 import { buildDesertFloraLayout, LOOK_DESERT, type DesertFloraLayout } from './desertLayout'
-import { species } from './desertSpecies'
+import { desertHardShape, species } from './desertSpecies'
 
 export { LOOK_DESERT } from './desertLayout'
 
@@ -210,6 +210,8 @@ export class BiomeFloraSystem implements System {
           z: s.z,
           radius: 0.72 * s.girth,
           height: 5.5 * s.height,
+          // Its drawn trunk and surface roots (issue 1011); the numbers above are the fallback.
+          hard: { shape: desertHardShape('Sunvault'), girth: s.girth, scale: s.height, yaw: s.yaw },
         })
       } else if (s.species === 'Ember Harp' && emberShape) {
         springs.push({
@@ -221,6 +223,7 @@ export class BiomeFloraSystem implements System {
           scale: s.height,
           radius: 2.2 * s.girth,
           shape: emberShape,
+          hard: desertHardShape('Ember Harp'),
           tilt: forest.tilts[i],
         })
       } else if (s.species === 'Dawnwheel' && dawnShape) {

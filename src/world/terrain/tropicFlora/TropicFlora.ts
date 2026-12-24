@@ -26,10 +26,12 @@ import {
   createTropicLagoonMaterial,
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
-import { grow, species } from './tropicSpecies'
+import { grow, species, tropicHardShape } from './tropicSpecies'
+import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
+import { padMovers } from '../padMovers'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
+type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; pad?: Pad }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
@@ -122,6 +124,20 @@ export class TropicFlora implements System {
 
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
     this.physics.stepSprings(body, dt, extraBodies)
+    const moving = this.floating.step(dt, padMovers(body, extraBodies, this.movers), this.seaAt)
+    // Redrawn while any pad is away from its root, and once more as the last one comes home.
+    if (moving || this.padsMoving) this.dirty = true
+    this.padsMoving = moving
+  }
+
+  private readonly floating = new FloatingPads(0)
+  private readonly movers: PadMover[] = []
+  private padsMoving = false
+  private readonly seaAt = () => this.layoutSea
+
+  /** How many floating plants are away from rest: for tests and the cost report. */
+  get movingPadCount(): number {
+    return this.floating.activeCount
   }
 
   private enabled() {
@@ -238,14 +254,9 @@ export class TropicFlora implements System {
     })
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
+    const pads: Pad[] = []
     const sunscrollShape = this.batches[0]?.[1]
       ? cachedAstraChainShape('tropic:sunscroll', this.batches[0][1].mesh.geometry)
-      : null
-    const tidewheelShape = this.batches[2]?.[1]
-      ? cachedAstraChainShape('tropic:tidewheel', this.batches[2][1].mesh.geometry)
-      : null
-    const moonfireShape = this.batches[3]?.[1]
-      ? cachedAstraChainShape('tropic:moonfire', this.batches[3][1].mesh.geometry)
       : null
     for (const item of this.candidates) {
       const site = item.site
@@ -257,6 +268,8 @@ export class TropicFlora implements System {
             z: site.z,
             radius: 0.85 * site.scale,
             height: 6.2 * site.scale,
+            // Its drawn trunk and every prop root (issue 1011); the numbers above are the fallback.
+            hard: { shape: tropicHardShape(1), girth: site.scale, scale: site.scale, yaw: site.yaw },
           })
         } else if (sunscrollShape) {
           springs.push({
@@ -268,30 +281,17 @@ export class TropicFlora implements System {
             scale: site.scale,
             radius: 4.6 * site.scale,
             shape: sunscrollShape,
+            hard: tropicHardShape(0),
             tilt: item.tilt,
           })
         }
       } else {
-        const shape = site.kind === 'tidewheel' ? tidewheelShape : moonfireShape
-        if (shape) {
-          springs.push({
-            x: site.x,
-            y: this.layoutSea,
-            z: site.z,
-            yaw: site.yaw,
-            girth: site.scale,
-            scale: site.scale,
-            radius: site.radius,
-            shape,
-            soft: true,
-            softBend: 0.42,
-            wake: site.radius + 12,
-            tilt: item.tilt,
-          })
-        }
+        // A floating pad or lotus slides and turns out of a hull's way (issue 1011): no body to drive through.
+        pads.push((item.pad = newPad(site.x, site.z, site.radius)))
       }
     }
     this.physics.setSites(size, trunks, springs)
+    this.floating.setPads(size, pads)
     this.dirty = true
   }
 
@@ -519,7 +519,7 @@ export class TropicFlora implements System {
     let heroes = 0,
       total = 0
     for (let i = 0; i < end; i++) {
-      const { site, position, distance, tilt } = this.visible[i]
+      const { site, position, distance, tilt, pad } = this.visible[i]
       const land = 'y' in site
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
@@ -530,12 +530,13 @@ export class TropicFlora implements System {
       if (!lod) heroes++
       const { mesh, cost } = tiers[lod]
       const slot = mesh.count++
+      // A pad is drawn where it has slid to, turned, and a little under if a hull holds it down.
       composeTiltedMatrix(
         this.matrix,
-        position.x,
-        position.y,
-        position.z,
-        site.yaw,
+        position.x + (pad ? pad.ox : 0),
+        position.y - (pad ? 0.12 * pad.sink : 0),
+        position.z + (pad ? pad.oz : 0),
+        site.yaw + (pad ? pad.turn : 0),
         site.scale,
         site.scale,
         site.scale,

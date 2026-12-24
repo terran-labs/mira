@@ -1,5 +1,6 @@
 import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
 import { random, tile } from './surface'
+import { HardParts, type HardRole, type HardShape } from '../hardParts'
 
 export const species = ['araucaria', 'fern', 'cycad', 'rosette'] as const
 export type Species = (typeof species)[number]
@@ -52,7 +53,11 @@ class Plant {
         }
       }
   }
-  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0) {
+  /** The trunks and roots it draws, for the colliders (issue 1011). */
+  hard = new HardParts()
+  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
+    // The bark's ripple stands 0.055 of the radius proud.
+    if (role) this.hard.record(role, path, r, 0.055)
     // Parallel transport prevents the cross section flipping on tight curls.
     let frame = east.clone()
     this.grid(
@@ -121,6 +126,9 @@ export function grow(kind: Species, lod: Level, seed: number) {
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
       tier(23, 13, 6),
       tier(12, 7, 4),
+      tile.bark,
+      0,
+      'trunk',
     )
     if (!far)
       for (let i = 0; i < tier(9, 5, 0); i++) {
@@ -130,6 +138,9 @@ export function grow(kind: Species, lod: Level, seed: number) {
           (t) => 0.26 * (1 - 0.95 * t),
           tier(6, 3, 0),
           tier(5, 3, 0),
+          tile.bark,
+          0,
+          'root',
         )
       }
     if (pine) {
@@ -214,7 +225,7 @@ export function grow(kind: Species, lod: Level, seed: number) {
     }
   } else if (kind === 'cycad') {
     const trunk = (t: number) => new V(0.08 * t, t * 1.39 - 0.09, 0)
-    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4))
+    p.stem(trunk, (t) => 0.28 + 0.11 * sin(t * PI), 8, tier(12, 7, 4), tile.bark, 0, 'trunk')
     // Overlapping leaf scars with a raised keel on each diamond.
     if (!far)
       for (let i = 0; i < tier(84, 40, 0); i++) {
@@ -333,5 +344,17 @@ export function grow(kind: Species, lod: Level, seed: number) {
         )
       }
   }
-  return p.finish()
+  const geometry = p.finish()
+  geometry.userData.hard = p.hard.shape()
+  if (lod === 0 && !hardShapes.has(kind)) hardShapes.set(kind, geometry.userData.hard as HardShape)
+  return geometry
+}
+
+const hardShapes = new Map<string, HardShape>()
+/**
+ * A species' trunks and roots as its closest level draws them, whatever level is on screen: a
+ * collider must not change with the level of detail or the device (issue 1011).
+ */
+export function fireHardShape(kind: Species): HardShape {
+  return hardShapes.get(kind) ?? (grow(kind, 0, 802).userData.hard as HardShape)
 }
