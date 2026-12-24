@@ -18,7 +18,7 @@ import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
 import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
-import { TREE_STRIDE } from './forest'
+import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
@@ -111,7 +111,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const faunaFrame = basinFrame ?? multiLakeFaunaFrame(data, sampler)
   const top = zoneTop(data)
   const treeLineCeiling = top * ZONE_BANDS.krummholz
-  const treeClear = buildTreeGrid(data.trees, size)
+  const treeClear = buildTreeGrid(plannedTrees(data), size)
   const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(faunaFrame, g))
   const caverns = data.caverns ?? []
   const out: TerrainOutcropping[] = []
