@@ -25,6 +25,8 @@ import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
 import { hornLevel } from './params'
 /** The local player's place among the horns sounding. Players in a room are numbered from 1. */
 const OWN_HORN = 0
+/** The most horns held at once that are worth hearing: a crowd leaning on them must leave room for everything else. */
+const HORNS_AT_ONCE = 6
 interface HeldHorn {
   voice: HornVoice
   /** Its pitch as pressed, Hz, kept to while no music is playing here. */
@@ -663,6 +665,7 @@ export class GameAudio implements System {
       this.rollingSample = undefined
       this.score?.resetTravel?.()
       this.stopRoomArrival?.()
+      this.endHorns()
       if (!this.warpLoadingOutput(options?.descentSeconds)) this.fadeLoadingOutput(0, .12)
       this.sweepScrapes(true)
       for (const listener of this.loadingListeners) listener(true)
@@ -1367,7 +1370,8 @@ export class GameAudio implements System {
   private holdHorn(from: number, hz: number, part: number, longest: number, at?: () => Position | undefined): void {
     this.heldHorns.get(from)?.voice.release()
     const position = at?.()
-    if ((at && !position) || this.cueStops.size >= 16) return
+    // Your own horn always sounds. Another's gives way like any cue, and to the horns already going.
+    if (at ? !position || this.cueStops.size >= 16 || this.heldHorns.size >= HORNS_AT_ONCE : this.cueStops.size >= TRANSIENT_LIMIT) return
     const route = this.cueRoute('horn', position, at !== undefined)
     if (!route) return
     const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }

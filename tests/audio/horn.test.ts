@@ -188,6 +188,14 @@ describe('another player\'s horn', () => {
     audio.remoteHornDown(5, () => ({ x: 0, y: 0, z: 0 }), 99999)
     expect(notes[2].hz).toBe(HORN_HZ_MAX)
   })
+  // Bug caught: a room full of held horns using up every voice, so nothing else, your own horn included, is heard.
+  it('leaves room for everything else however many are held', () => {
+    const { audio } = fixture(null)
+    for (let id = 1; id <= 40; id++) audio.remoteHornDown(id, () => ({ x: 0, y: 0, z: 0 }), 440)
+    expect(audio.cueStops.size).toBeLessThan(16)
+    audio.hornDown()
+    expect(audio.heldHorns.has(0)).toBe(true)
+  })
   it('is one toot from a game that cannot hold it', () => {
     const { audio, notes } = fixture(330)
     const at = { x: 5, y: 1, z: -3 }
