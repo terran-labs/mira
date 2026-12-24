@@ -5,8 +5,7 @@
  *    "toString" is taken for a real finish;
  *  - a pond stamped just past the tile edge leaves a carved hole with no water: the pool is found
  *    by distance from a centre outside the tile;
- *  - a race gate saved past the edge can never be taken;
- *  - a painted tree is planted on the player's vehicle.
+ *  - a race gate saved past the edge can never be taken.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -17,9 +16,8 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { parseSave } from '../../src/build/playerBase'
 import { gatesOf, passes } from '../../src/build/course'
 import { buildTileSize } from '../../src/build/tile'
-import { VEHICLE_REACH, keepOutFor, setVehicleSource } from '../../src/build/scatterStore'
 
-afterEach(() => { params.set(terrainPlanetSize.def.id, terrainPlanetSize.def.default); setVehicleSource(() => null) })
+afterEach(() => { params.set(terrainPlanetSize.def.id, terrainPlanetSize.def.default) })
 
 function flat(n = 129, cell = 4): TerrainData {
   const heights = new Float32Array(n * n).fill(10)
@@ -87,20 +85,5 @@ describe('saves past the tile edge', () => {
     // And a gate placed live just inside one edge, driven through just across it.
     const near = { x: half - 1, y: 0, z: 0, r: 0, half: 7 }
     expect(passes(near, -half + 2, 1, -3, -half + 2, 1, 3, size)).toBe(true)
-  })
-})
-
-describe('painted trees keep off the vehicle', () => {
-  it('adds the vehicle to the ground painted trees keep off, and nothing when there is no vehicle', () => {
-    setVehicleSource(() => null)
-    expect(keepOutFor('nowhere:1:1')).toEqual([])
-    setVehicleSource(() => ({ x: 101, z: -49 }))
-    const k = keepOutFor('nowhere:1:1')
-    expect(k.length).toBe(1)
-    expect(Math.hypot(k[0].x - 101, k[0].z + 49)).toBeLessThanOrEqual(2)
-    expect(k[0].r).toBe(VEHICLE_REACH)
-    // In company every screen must grow the same trees, and each has a different vehicle.
-    expect(keepOutFor('nowhere:1:1', 1)).toEqual([])
-    expect(keepOutFor('nowhere:1:1', 1, { live: true, mayEdit: false, heldWorld: 'nowhere:1:1', pieces: () => [] })).toEqual([])
   })
 })

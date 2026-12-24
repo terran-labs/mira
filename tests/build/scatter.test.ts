@@ -13,7 +13,9 @@ import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/wo
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { MIN_PLANT_HEIGHT, ROAD_CLEARANCE, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
-import { FLORA_TRIES, MAX_SCATTER, SCATTER, floraAt, parseScatter, scatterKey, scatterKindsFor, type ScatterStamp } from '../../src/world/terrain/scatter'
+import { FLORA_TRIES, MAX_SCATTER, SCATTER, VEHICLE_REACH, floraAt, keepOutKey, parseScatter, scatterKey, scatterKindsFor, type ScatterStamp } from '../../src/world/terrain/scatter'
+import { scatterStamp } from '../../src/build/scatterBrush'
+import { keepOutFor } from '../../src/build/scatterStore'
 import { hasGroundFlora } from '../../src/world/terrain/flora'
 import { wrapCoord } from '../../shared/wrap'
 
@@ -105,6 +107,38 @@ describe('painted plants', () => {
       expect(gap).toBeGreaterThan(piece.r)
     }
     expect(fresh).toBeGreaterThan(0)
+  })
+
+  it('plants no tree on a vehicle under the brush, and driving away afterwards changes nothing', () => {
+    const site = treeSite(plain)
+    const parked = { x: site.x + 12.34, z: site.z - 8.76 }, far = { x: site.x + 400, z: site.z }
+    const size = plain.size
+    // What build mode keeps for the stroke: the vehicle under the brush, not the one far off.
+    const [stamp] = parseScatter([scatterStamp(SCATTER.trees, site.x, site.z, 70, 777, [far, parked], size)])
+    expect(stamp.v).toEqual([Math.round(parked.x * 10) / 10, Math.round(parked.z * 10) / 10])
+    expect(scatterStamp(SCATTER.clear, site.x, site.z, 70, 777, [parked], size).v).toBeUndefined()
+    expect(scatterStamp(SCATTER.trees, site.x, site.z, 70, 777, [far], size).v).toBeUndefined()
+    const clear: ScatterStamp = { k: SCATTER.clear, x: site.x, z: site.z, r: 70, d: 1, s: 1 }
+    const dense = { ...stamp, d: 1 }, { v: _, ...bare } = dense
+    const gap = (stamps: ScatterStamp[]) => {
+      const d = generateTerrain(SEED, settings(), { ...OPTS, scatter: stamps })
+      let least = Infinity, fresh = 0
+      for (let i = 0, j = 0; i < d.trees.length; i += TREE_STRIDE, j++) if (slotOf(d, j) >= 20000) { fresh++; least = Math.min(least, near(d, d.trees[i], d.trees[i + 2], parked.x, parked.z)) }
+      expect(fresh).toBeGreaterThan(0)
+      return least
+    }
+    expect(gap([clear, bare])).toBeLessThan(VEHICLE_REACH)
+    expect(gap([clear, dense])).toBeGreaterThan(VEHICLE_REACH)
+    // The world is named by its stamps and pieces alone: nothing about it follows a vehicle about.
+    const world = globalThis as { mira?: unknown }, before = world.mira
+    try {
+      const key = () => `${scatterKey([stamp])}${keepOutKey(keepOutFor('nowhere:1:1'))}`
+      world.mira = { player: { body: { translation: () => parked } } }
+      const here = key()
+      world.mira = { player: { body: { translation: () => far } } }
+      expect(key()).toBe(here)
+    } finally { world.mira = before }
+    expect(scatterKey([stamp])).not.toBe(scatterKey([{ ...stamp, v: [1, 2] }]))
   })
 
   it('clears every tree under the brush and leaves the others, and their looks, as they were', () => {

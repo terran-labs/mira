@@ -1659,7 +1659,7 @@ function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: Terrai
   // Rivers last: one ends in the lakes, ponds and rivers already there.
   if (options.paths?.s.length) ground.push(playerRiversPass(options.paths, options.pathTuning))
   // The world's own trees keep off the player's built pieces: straight after the forest.
-  const plants: TerrainPass[] = options.scatterKeepOut?.some(k => !k.vehicle) ? [keepOffPass(options.scatterKeepOut)] : []
+  const plants: TerrainPass[] = options.scatterKeepOut?.length ? [keepOffPass(options.scatterKeepOut)] : []
   // Painted plants after every generated one stands.
   if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
   if (!ground.length && !plants.length) return { planet: base, after: [] }

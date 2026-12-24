@@ -1093,7 +1093,7 @@ export class ProceduralTerrain implements Terrain {
   /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
   private static key(seed: number, settings: TerrainSettings): string {
     const paths = pathsKey(currentPaths())
-    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${paths ? `:${paths}` : ''}${scatterKey(currentScatter())}${keepOutKey(currentScatter(), currentKeepOut())}`
+    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${paths ? `:${paths}` : ''}${scatterKey(currentScatter())}${keepOutKey(currentKeepOut())}`
   }
 
   /**
@@ -1226,9 +1226,17 @@ export class ProceduralTerrain implements Terrain {
     // Each stage is a `mira:terrain ...` user-timing measure, so a frame profile can name it.
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
-    const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    const settings = currentTerrainSettings()
+    let key = ProceduralTerrain.key(this.seed, settings)
     this.builtKey = key
     if (token !== 0 && !this.prepared.has(key)) {
+      // The worker makes one world at a time, so one is asked of it at a time (#542): brush strokes
+      // in quick succession wait here, all but the newest give way, and none is timed while it queues.
+      while (this.preparing.size && !this.preparing.has(key)) {
+        yield this.preparing.values().next().value!
+        if (superseded()) return
+        this.builtKey = key = ProceduralTerrain.key(this.seed, settings)
+      }
       yield this.prepare(this.seed, settings)
       if (superseded()) return
       mark = performance.now()

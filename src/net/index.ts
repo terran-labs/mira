@@ -3008,7 +3008,7 @@ export class NetClient implements System {
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
         this.roomPortals = msg.portalSync === true
-        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => this.send(m), isHost: () => this.isHost })
+        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => this.send(m), isHost: () => this.isHost, me: () => this.id })
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {

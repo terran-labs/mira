@@ -101,7 +101,7 @@ describe('the world\'s own trees under build mode', () => {
     expect(treeInsideKeepOut(built, { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 10 })).toBe(false)
   })
 
-  it('keeps every generated tree off the built pieces, leaves the rest, and moves nothing for the vehicle', () => {
+  it('keeps every generated tree off the built pieces, and leaves the rest', () => {
     const at = site(plain)
     const deck: KeepOut = { x: at.x, z: at.z, x2: at.x, z2: at.z, r: 20 }
     const ramp: KeepOut = { x: at.x + 60, z: at.z, x2: at.x + 120, z2: at.z, r: 4.8 }
@@ -126,7 +126,5 @@ describe('the world\'s own trees under build mode', () => {
     const cleared = generateTerrain(SEED, settings(), { ...OPTS, scatter: [{ k: SCATTER.clear, x: at.x, z: at.z, r: 60, d: 1, s: 1 }] })
     expect(cleared.trees.length).toBeLessThan(plain.trees.length)
     expect(Array.from(plannedTrees(cleared))).toEqual(Array.from(plannedTrees(plain)))
-    const vehicleOnly = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [{ ...deck, vehicle: true }] })
-    expect(Array.from(vehicleOnly.trees)).toEqual(Array.from(plain.trees))
   })
 })

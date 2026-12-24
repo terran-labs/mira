@@ -1091,6 +1091,9 @@ export class Room {
       this.holdFrac.clear()
       this.lastContact.clear()
       this.koth.out = {}
+      // The last player's build leaves with them (#542): whoever comes next must not find a
+      // stranger's base, or save it as their own. Its maker keeps it, and brings it back.
+      this.build = null
     }
     this.broadcast({ type: 'leave', id })
     const now = this.now()

@@ -8,11 +8,11 @@
  *    oversized lists are dropped;
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
  */
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
+  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
   MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
@@ -20,8 +20,8 @@ import { RoomBuild } from '../../src/build/roomBuild'
 import { clearArrival } from '../../src/build/vehicleGuard'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
 import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
-import { MAX_SCATTER, SCATTER, parseScatter, type ScatterStamp } from '../../src/world/terrain/scatter'
-import { MAX_BRUSH, MAX_PONDS, MAX_STAMPS, MIN_BRUSH, SCULPT, parseSculpt, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { MAX_PARKED, MAX_SCATTER, SCATTER, parseScatter, scatterKey, type ScatterStamp } from '../../src/world/terrain/scatter'
+import { MAX_BRUSH, MAX_PONDS, MAX_STAMPS, MIN_BRUSH, SCULPT, parseSculpt, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 class FakePeer implements Peer {
   json: ServerMessage[] = []
@@ -39,11 +39,10 @@ let clock = 0
 let room: Room
 
 /** A client in the room: its socket, and its copy of the room's build fed by what the room sends. */
-function join(name: string, reads = true) {
+function join(name: string, reads = true, resume = '', copy = new RoomBuild()) {
   const peer = new FakePeer()
-  const copy = new RoomBuild()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}) }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}) }))
   const welcome = peer.of('welcome')[0]
   let host = welcome.game.host === welcome.id
   let read = 0
@@ -51,7 +50,7 @@ function join(name: string, reads = true) {
     for (; read < peer.json.length; read++) {
       const msg = peer.json[read]
       if (msg.type === 'welcome') {
-        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), isHost: () => host })
+        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), isHost: () => host, me: () => msg.id })
       } else if (msg.type === 'build') copy.onPart(msg)
     }
   }
@@ -64,6 +63,7 @@ const plants = (count: number): ScatterStamp[] => parseScatter(Array.from({ leng
 const roads = (): PlayerPaths => parsePaths({ v: 1, r: [[0, 0, 40, 0, 80, 30], Array.from({ length: 128 }, (_, i) => i * 9.5)], s: [[-120, 300.4], [55, -70]] })
 const stamps = (count: number): SculptStamp[] => Array.from({ length: count }, (_, i) => ({ t: SCULPT.raise, x: i, z: -i, r: 30, a: 4 }))
 
+afterEach(() => { vi.useRealTimers() })
 beforeEach(() => {
   clock = 100_000
   room = new Room('build', { now: () => clock })
@@ -178,6 +178,54 @@ describe('a room carries its host\'s build', () => {
     expect(cleanBuildStamps(stamps(MAX_BUILD_STAMPS + 50).map(s => [s.t, s.x, s.z, s.r, s.a])).length).toBe(MAX_BUILD_STAMPS)
   })
 
+  it('keeps the host\'s last edits through a dropped connection, and gives them to the room', () => {
+    vi.useFakeTimers()
+    const token = 'host-token-0123456789abcdef'
+    const host = join('Host', true, token)
+    const guest = join('Guest')
+    host.copy.push('s', KEY, stamps(4))
+    host.copy.push('r', KEY, roads())
+    host.copy.push('c', KEY, plants(6))
+    host.copy.push('p', KEY, pieces(3))
+    // A second edit inside the gap between sends has not gone out when the connection drops.
+    host.copy.push('p', KEY, pieces(5))
+    guest.pump()
+    expect(guest.copy.pieces(KEY)!.length).toBe(3)
+    room.disconnect(host.peer)
+    const back = join('Host', true, token, host.copy)
+    expect(back.welcome.id).toBe(host.welcome.id)
+    expect(back.copy.mayEdit).toBe(true)
+    vi.advanceTimersByTime(3000)
+    guest.pump()
+    expect(back.copy.pieces(KEY)!.length).toBe(5)
+    expect(guest.copy.pieces(KEY)).toEqual(back.copy.pieces(KEY))
+    expect(guest.copy.land(KEY)).toEqual(back.copy.land(KEY))
+    expect(guest.copy.scatter(KEY)).toEqual(back.copy.scatter(KEY))
+    expect(guest.copy.paths(KEY)).toEqual(back.copy.paths(KEY))
+  })
+
+  it('takes the room\'s after a dropped connection where someone else built meanwhile', () => {
+    const copy = new RoomBuild()
+    const sent: unknown[] = []
+    const link = { send: (m: unknown) => { sent.push(m) }, isHost: () => true, me: () => 1 }
+    copy.onWelcome(true, undefined, link)
+    copy.push('p', KEY, pieces(3))
+    copy.onWelcome(true, KEY, link)
+    sent.length = 0
+    copy.onPart({ h: 'p', w: KEY, rev: 9, from: 2, i: 0, n: 1, d: pieces(7) })
+    expect(copy.pieces(KEY)!.length).toBe(7)
+    expect(sent).toEqual([])
+  })
+
+  it('lets a build go with the last player, so a stranger never finds or saves it', () => {
+    const host = join('Host')
+    host.copy.push('p', KEY, pieces(3))
+    room.disconnect(host.peer)
+    const next = join('Stranger')
+    expect(next.welcome.buildWorld).toBeUndefined()
+    expect(next.copy.pieces(KEY)).toBeNull()
+  })
+
   it('knows exactly the kinds and finishes the game builds', () => {
     expect(Object.fromEntries(PIECE_KINDS.map(k => [k.id, k.form ?? 'piece']))).toEqual({ ...BUILD_KINDS })
     expect([...BUILD_FINISHES].sort()).toEqual(Object.keys(ARCH_PALETTES).sort())
@@ -186,6 +234,9 @@ describe('a room carries its host\'s build', () => {
     expect(MAX_BUILD_PONDS).toBe(MAX_PONDS)
     expect(MAX_BUILD_PIECES).toBe(MAX_PIECES)
     expect(MAX_BUILD_SCATTER).toBe(MAX_SCATTER)
+    expect(MAX_BUILD_PARKED).toBe(MAX_PARKED)
+    // The vehicles a stamp of trees keeps off travel with it; on any other stamp they are junk.
+    expect(cleanBuildScatter([[0, 1, 2, 30, 0.5, 7, 3.3, -4.4], [2, 1, 2, 30, 1, 7, 3.3, -4.4], [0, 1, 2, 30, 0.5, 7, 3.3]])).toEqual([[0, 1, 2, 30, 0.5, 7, 3.3, -4.4]])
     expect([MAX_BUILD_ROADS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_RIVERS]).toEqual([MAX_ROADS, MAX_ROAD_POINTS, MAX_RIVERS])
     // What the game stores passes the room unchanged, so host and guests make the same world.
     for (const k of Object.values(SCATTER)) expect(cleanBuildScatter([[k, 12.3, -4.5, 30, 0.5, 77]])).toEqual([[k, 12.3, -4.5, 30, 0.5, 77]])
@@ -206,7 +257,7 @@ describe('a room carries its host\'s build', () => {
       x2: -8191.99, y2: -5999.99, z2: -8191.99, g2: 0, seed: 0xffffffff, c: 'volcanic',
     }))
     const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
-    const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [2, -8191.9, -8191.9, 159.9, 0.5, 2147483646])
+    const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [0, -8191.9, -8191.9, 159.9, 0.5, 2147483646, -8191.9, -8191.9, -8191.9, -8191.9])
     const long = [...Array.from({ length: MAX_BUILD_ROADS }, () => Array.from({ length: MAX_BUILD_ROAD_POINTS * 2 }, () => -8191.9)), ...Array.from({ length: MAX_BUILD_RIVERS }, () => [-8191.9, -8191.9])]
     for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)], ['c', cleanBuildScatter(thick)], ['r', cleanBuildPaths(long)]] as const) {
       expect(list.length).toBeGreaterThan(0)
@@ -277,14 +328,34 @@ describe('joining a room that has been built in', () => {
     guest.pump()
     expect(guest.copy.joined).toBe(guest.copy.epoch)
     // Welcomed again to the room still holding this world: nothing vanishes, and it is no join.
-    guest.copy.onWelcome(true, KEY, { send: () => {}, isHost: () => false })
+    guest.copy.onWelcome(true, KEY, { send: () => {}, isHost: () => false, me: () => 2 })
     expect(guest.copy.pieces(KEY)!.length).toBe(3)
     expect(guest.copy.ready(KEY)).toBe(true)
     expect(guest.copy.joined).not.toBe(guest.copy.epoch)
     // Welcomed to a room holding nothing, or another world: the old build goes.
-    guest.copy.onWelcome(true, undefined, { send: () => {}, isHost: () => false })
+    guest.copy.onWelcome(true, undefined, { send: () => {}, isHost: () => false, me: () => 2 })
     expect(guest.copy.pieces(KEY)).toBeNull()
     expect(guest.copy.joined).toBe(guest.copy.epoch)
+  })
+})
+
+describe('what is saved here and what a room hands back', () => {
+  it('compare equal, so a host keeps saving after a reconnect', async () => {
+    const { landFor, saveLand } = await import('../../src/build/landStore')
+    const { saveScatter, scatterFor } = await import('../../src/build/scatterStore')
+    const host = join('Host'), guest = join('Guest')
+    // As the brushes make them: places to the last digit.
+    const land: SculptStamp[] = [{ t: SCULPT.raise, x: 10.123456, z: -7.98765, r: 18, a: 4 }, { t: SCULPT.level, x: 33.3333, z: 0.05, r: 22.4, a: 41.23456 }]
+    const trees: ScatterStamp[] = [{ k: SCATTER.trees, x: 1.23456, z: 9.87654, r: 30, d: 0.6, s: 99, v: [2.22222, 3.33333] }]
+    saveLand(KEY, land)
+    saveScatter(KEY, trees)
+    host.copy.push('s', KEY, land)
+    host.copy.push('c', KEY, trees)
+    guest.pump()
+    expect(sculptKey(landFor(KEY))).toBe(sculptKey(guest.copy.land(KEY)!))
+    expect(scatterKey(scatterFor(KEY))).toBe(scatterKey(guest.copy.scatter(KEY)!))
+    expect(guest.copy.scatter(KEY)![0].v).toEqual([2.2, 3.3])
+    saveScatter(KEY, [])
   })
 })
 

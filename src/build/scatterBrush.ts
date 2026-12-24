@@ -7,7 +7,8 @@
  * cover, and nothing on the moon or Mars.
  */
 import { defineParam } from '../../shared/params'
-import { SCATTER, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
+import { wrapCoord } from '../../shared/wrap'
+import { MAX_PARKED, SCATTER, VEHICLE_REACH, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
 
 /** How thickly a scatter brush plants, 0..1 (each stamp's density). Same default on every channel. */
 export const scatterDensity = defineParam({ id: 'build.scatterDensity', label: 'Scatter brush density', group: 'World', scope: 'client', default: 0.6, min: 0.05, max: 1, step: 0.05 })
@@ -29,7 +30,17 @@ export function scatterBrushesFor(kinds: readonly ScatterKind[] | undefined): Sc
 /** A random stroke seed: the stroke's plants then stay the same on every reload. */
 export function strokeSeed(): number { return Math.floor(Math.random() * 2147483646) + 1 }
 
-/** One stamp of a scatter stroke at (x, z). */
-export function scatterStamp(kind: ScatterKind, x: number, z: number, r: number, seed: number): ScatterStamp {
-  return { k: kind, x, z, r, d: kind === SCATTER.clear ? 1 : scatterDensity.value, s: seed }
+/**
+ * One stamp of a scatter stroke at (x, z). A stamp of trees also keeps where the `vehicles` it
+ * passes over stand now, so no trunk is ever planted on one (ScatterStamp.v). `size`: the
+ * wrapping world's side, m, or 0 for none.
+ */
+export function scatterStamp(kind: ScatterKind, x: number, z: number, r: number, seed: number, vehicles: readonly { x: number; z: number }[] = [], size = 0): ScatterStamp {
+  const stamp = { k: kind, x, z, r, d: kind === SCATTER.clear ? 1 : scatterDensity.value, s: seed }
+  if (kind !== SCATTER.trees) return stamp
+  const wrap = (d: number) => size > 0 ? wrapCoord(d, size) : d
+  // Past the reach itself, room for the widest trunk and the gap trees keep.
+  const v = vehicles.map(at => ({ at, d: Math.hypot(wrap(at.x - x), wrap(at.z - z)) }))
+    .filter(e => e.d < r + VEHICLE_REACH * 2).sort((a, b) => a.d - b.d).slice(0, MAX_PARKED).flatMap(e => [e.at.x, e.at.z])
+  return v.length ? { ...stamp, v } : stamp
 }

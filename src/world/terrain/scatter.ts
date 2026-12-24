@@ -23,9 +23,10 @@
  * inserted (generate.ts).
  *
  * The data is plain bounded JSON, cheap to send through a room later:
- *   ScatterStamp = { k: 0 | 1 | 2, x, z, r, d, s }
+ *   ScatterStamp = { k: 0 | 1 | 2, x, z, r, d, s, v? }
  *   k  SCATTER kind: 0 trees, 1 ground flora, 2 clear
  *   x, z  world metres; r  radius, MIN_BRUSH..MAX_BRUSH m; d  density 0..1; s  integer stroke seed
+ *   v  trees only: where up to MAX_PARKED vehicles stood under the brush, [x0, z0, x1, z1]
  * at most MAX_SCATTER stamps, read through parseScatter, which drops anything malformed.
  */
 import { wrapCoord } from '../../../shared/wrap'
@@ -54,7 +55,17 @@ export interface ScatterStamp {
   readonly d: number
   /** Stroke seed: the same stroke plants the same plants on every machine. */
   readonly s: number
+  /**
+   * Trees only: where the vehicles under the brush stood as it passed, [x0, z0, x1, z1, ...]. This
+   * stamp's trees keep off them. Settled once, with the stroke, so driving away regenerates nothing
+   * and every screen in a room grows the same trees.
+   */
+  readonly v?: readonly number[]
 }
+/** Vehicles one stamp keeps its trees off, at most: the nearest to the brush. */
+export const MAX_PARKED = 2
+/** Room round a vehicle that a painted tree keeps clear of, m: its half length and a turn's swing. */
+export const VEHICLE_REACH = 7
 
 export const MAX_SCATTER = 600
 /** Painted trees stand on a world-aligned grid this many metres apart, so overlapping strokes never stack trees. */
@@ -79,42 +90,34 @@ let source: (() => readonly ScatterStamp[]) | null = null
  */
 export interface KeepOut {
   readonly x: number; readonly z: number; readonly x2: number; readonly z2: number; readonly r: number
-  /** The player's vehicle: painted trees keep off it; the world's own trees are not moved for it. */
-  readonly vehicle?: true
 }
 let keepOutSource: (() => readonly KeepOut[]) | null = null
 export function setScatterKeepOutSource(read: (() => readonly KeepOut[]) | null): void { keepOutSource = read }
 export function currentKeepOut(): readonly KeepOut[] {
   try { return keepOutSource?.() ?? [] } catch { return [] }
 }
-/**
- * Part of the cache key. Built pieces always count: the world's own trees keep off them
- * (keepOffPass). The vehicle counts only where painted trees exist, the only plants it moves.
- */
-export function keepOutKey(stamps: readonly ScatterStamp[], keepOut: readonly KeepOut[]): string {
-  const painted = stamps.some(s => s.k === SCATTER.trees)
-  const counted = keepOut.filter(k => painted || !k.vehicle)
-  if (!counted.length) return ''
+/** Part of the cache key: the world's own trees and the painted ones keep off built pieces (keepOffPass). */
+export function keepOutKey(keepOut: readonly KeepOut[]): string {
+  if (!keepOut.length) return ''
   let h = 2166136261
-  for (const k of counted) for (const v of [k.x, k.z, k.x2, k.z2, k.r]) { h ^= Math.round(v * 10) | 0; h = Math.imul(h, 16777619) }
-  return `k${counted.length}.${(h >>> 0).toString(36)}`
+  for (const k of keepOut) for (const v of [k.x, k.z, k.x2, k.z2, k.r]) { h ^= Math.round(v * 10) | 0; h = Math.imul(h, 16777619) }
+  return `k${keepOut.length}.${(h >>> 0).toString(36)}`
 }
 
 /**
  * The world's own trees keep off the pieces the player built (#542): no generated trunk stands on a
  * deck, a plaza, a ramp or in a gate, on the first generation or after any reshape. Runs straight
- * after the forest. Painted trees keep off them in applyScatter; the vehicle is not a piece here.
+ * after the forest. Painted trees keep off them in applyScatter.
  * Removing trees never reorders the rest: each keeps its own slot and so its look.
  */
 export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): void {
-  const pieces = keepOut.filter(k => !k.vehicle)
-  if (!pieces.length || !data.trees.length) return
+  if (!keepOut.length || !data.trees.length) return
   const { size } = data, t = data.trees, slots = data.treeOriginalSlots
   const keep: number[] = []
   for (let i = 0, j = 0; i < t.length; i += TREE_STRIDE, j++) {
     const trunk = t[i + 3] * SceneryCatalog.tree.radius
     let clear = true
-    for (const k of pieces) if (keepOutGap(k, t[i], t[i + 2], size) < k.r + trunk + KEEP_OUT_CLEAR) { clear = false; break }
+    for (const k of keepOut) if (keepOutGap(k, t[i], t[i + 2], size) < k.r + trunk + KEEP_OUT_CLEAR) { clear = false; break }
     if (clear) keep.push(j)
   }
   if (keep.length === t.length / TREE_STRIDE) return
@@ -165,7 +168,7 @@ export function scatterKey(stamps: readonly ScatterStamp[]): string {
   if (!stamps.length) return ''
   let h = 2166136261
   for (const s of stamps) {
-    for (const v of [s.k, s.x, s.z, s.r, s.d, s.s]) {
+    for (const v of [s.k, s.x, s.z, s.r, s.d, s.s, ...(s.v ?? [])]) {
       h ^= Math.round(v * 100) | 0
       h = Math.imul(h, 16777619)
     }
@@ -182,7 +185,7 @@ export function parseScatter(raw: unknown): ScatterStamp[] {
   for (const item of raw) {
     if (out.length >= MAX_SCATTER) break
     if (!item || typeof item !== 'object') continue
-    const { k, x, z, r, d, s } = item as Record<string, unknown>
+    const { k, x, z, r, d, s, v } = item as Record<string, unknown>
     if (k !== 0 && k !== 1 && k !== 2) continue
     if (![x, z, r, d, s].every(v => typeof v === 'number' && Number.isFinite(v))) continue
     if (Math.abs(x as number) > 1e6 || Math.abs(z as number) > 1e6) continue
@@ -191,11 +194,18 @@ export function parseScatter(raw: unknown): ScatterStamp[] {
       r: round1(Math.max(MIN_BRUSH, Math.min(MAX_BRUSH, r as number))),
       d: round1(Math.max(0, Math.min(1, d as number))),
       s: Math.abs(Math.trunc(s as number)) % 2147483647,
+      ...(k === SCATTER.trees ? parked(v) : {}),
     })
   }
   return out
 }
+/** A stamp's vehicles, or nothing where there are none or they are malformed. */
+function parked(v: unknown): { v?: readonly number[] } {
+  if (!Array.isArray(v) || !v.length || v.length % 2 || v.length > MAX_PARKED * 2) return {}
+  return v.every(n => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= 1e6) ? { v: v.map(round1) } : {}
+}
 
+const NO_PARKED: readonly number[] = []
 const unit = (bits: number) => (bits & 1023) / 1023
 
 /** The tree species a world grows that a brush may plant: never lava crystals, which need a lava river. */
@@ -248,7 +258,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
   const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
   const lake = data.lava.lake
   const caves = (data.caves ?? []).map(c => ({ x: c.x, z: c.z, r: c.clearRadius }))
-  const clearAt = (x: number, z: number, y: number, trunk: number): boolean => {
+  const clearAt = (x: number, z: number, y: number, trunk: number, parked: readonly number[]): boolean => {
     if (y < MIN_PLANT_HEIGHT) return false
     if (sampler.normalAt(x, z, n).y < MIN_UP) return false
     const i = Math.round((z + half) * invCell) * resolution + Math.round((x + half) * invCell)
@@ -261,6 +271,9 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
     for (const c of caves) if (Math.hypot(wrapCoord(x - c.x, size), wrapCoord(z - c.z, size)) < c.r) return false
     if (nearCavern(data, x, z, CAVERN_CLEAR)) return false
     for (const k of keepOut) if (keepOutGap(k, x, z, size) < k.r + trunk + KEEP_OUT_CLEAR) return false
+    for (let v = 0; v + 1 < parked.length; v += 2) {
+      if (Math.hypot(wrapCoord(x - parked[v], size), wrapCoord(z - parked[v + 1], size)) < VEHICLE_REACH + trunk + KEEP_OUT_CLEAR) return false
+    }
     if (riverEdgeDistance(data, x, z, RIVER_CLEAR + 2) < RIVER_CLEAR) return false
     if (onCliffFace((px, pz) => sampler.heightAt(px, pz), x, y, z)) return false
     return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
@@ -304,7 +317,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       const scale = Math.max(0.45, kind.scale * (0.8 + 0.4 * unit(hash2(gx, gz, stamp.s + 3))))
       const trunk = scale * SceneryCatalog.tree.radius
       const y = sampler.heightAt(x, z)
-      if (!clearAt(x, z, y, trunk)) continue
+      if (!clearAt(x, z, y, trunk, stamp.v ?? NO_PARKED)) continue
       if (trunks.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)) continue
       trunks.register({ x, z, radius: trunk, clearance: 0, category: 'tree' })
       plants.push([x, y, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])

@@ -29,6 +29,8 @@ describe('the build cursor', () => {
 
     it(`finds a deck drawn under it on ${name}`, () => {
       for (const d of [15, 60, 120, 160]) for (const y of [8, 22, 40]) {
+        // On the round planet a deck's top is out of sight past the horizon of its own height.
+        if (bend.z > 0 && d > 0.95 * Math.sqrt(2 * (eye.y - y) / bend.z)) continue
         const p = { x: eye.x + d * 0.6, y, z: eye.z - d * 0.8 }, out: Spot = { x: 0, y: 0, z: 0 }
         expect(levelUnder(through(p, bend), bend, y, out)).toBeLessThan(700)
         expect(Math.hypot(out.x - p.x, out.z - p.z)).toBeLessThan(0.1)

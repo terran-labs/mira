@@ -112,6 +112,8 @@ export interface BuildHost {
 }
 
 const STORE = 'mira.build.v1:'
+/** In sessionStorage: the world whose room was last sent this player's own save. */
+const SENT_OWN = 'mira.build.sentOwn'
 const NO_LAND: readonly SculptStamp[] = []
 const NO_SCATTER: readonly ScatterStamp[] = []
 const REACH = 700
@@ -133,7 +135,7 @@ const BRUSHES: readonly Brush[] = [
   ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
 const LAND = 'Land'
-/** The keys build mode's tools answer to (onKey), beside N and Escape. */
+/** The keys build mode's tools answer to (onKey), beside T and Escape. */
 const BUILD_KEYS: ReadonlySet<string> = new Set(['KeyR', 'BracketRight', 'BracketLeft', 'Period', 'Comma', 'KeyX', 'KeyG', 'Enter'])
 type DockGroup = PieceGroup | typeof LAND
 
@@ -354,6 +356,12 @@ export class BuildMode {
         this.paths.show(key, room!.paths(key) ?? NO_PATHS, false)
         this.storeOk = this.paths.store = this.sameAsOwn()
         if (!mayEdit) { this.history = []; this.undone = [] }
+        // A host who reloaded the page inside the gap between two sends: the room's copy is theirs,
+        // less their last edits. Their own save here has everything, so it goes back to the room.
+        if (mayEdit && room!.ready(key) && room!.joined === room!.epoch && room!.lastBy === room!.me && this.sentOwn(key)) {
+          this.loadOwn()
+          this.sendAll()
+        }
       }
       this.shown = true
       // Not before both halves are here: an edit sends a whole half, and must not send a blank one.
@@ -365,13 +373,7 @@ export class BuildMode {
       }
     } else if (live && mayEdit) {
       if (!this.storeOk) this.loadOwn()
-      if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) {
-        room!.push('s', key, this.land)
-        room!.push('r', key, this.paths.paths)
-        room!.push('c', key, this.scatter)
-        room!.push('p', key, this.save.pieces)
-        this.sentVersion = room!.version
-      }
+      if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) this.sendAll()
       this.shown = this.canEdit = true
     } else if (live) {
       this.save = EMPTY_SAVE
@@ -434,6 +436,23 @@ export class BuildMode {
     if (!room) return
     push(room)
     this.sentVersion = room.version
+    // Remembered for this tab, through a reload: what the room was sent is the player's own save.
+    try { if (this.storeOk) sessionStorage.setItem(SENT_OWN, this.key); else sessionStorage.removeItem(SENT_OWN) } catch { /* Then a reload takes the room's. */ }
+  }
+
+  /** The whole build, the ground first. */
+  private sendAll(): void {
+    this.send(room => {
+      room.push('s', this.key, this.land)
+      room.push('r', this.key, this.paths.paths)
+      room.push('c', this.key, this.scatter)
+      room.push('p', this.key, this.save.pieces)
+    })
+  }
+
+  /** True when the last build this tab sent for the world was the player's own save. */
+  private sentOwn(key: string): boolean {
+    try { return sessionStorage.getItem(SENT_OWN) === key } catch { return false }
   }
 
   private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
@@ -996,7 +1015,7 @@ export class BuildMode {
     if ('scatter' in brush) {
       if (this.scatter.length >= MAX_SCATTER) return
       stroke.x = hit.x; stroke.z = hit.z
-      this.setScatter([...this.scatter, scatterStamp(brush.scatter, hit.x, hit.z, this.brushRadius, this.scatterSeed)])
+      this.setScatter([...this.scatter, scatterStamp(brush.scatter, hit.x, hit.z, this.brushRadius, this.scatterSeed, this.drivers(), this.size)])
       this.renderState()
       return
     }
@@ -1056,14 +1075,14 @@ export class BuildMode {
     if (isEditableTarget(e.target) || e.altKey) return
     const command = e.ctrlKey || e.metaKey
     if (!this.active) {
-      if (e.code === 'KeyN' && !command && !e.repeat && this.host.playing()) { this.open(); e.preventDefault(); e.stopImmediatePropagation() }
+      if (e.code === 'KeyT' && !command && !e.repeat && this.host.playing()) { this.open(); e.preventDefault(); e.stopImmediatePropagation() }
       return
     }
     let used = true
     if (command && e.code === 'KeyZ') { if (e.shiftKey) this.redo(); else this.undo() }
     else if (command) used = false
     else if (e.code === 'Escape') { if (this.spanStart) this.spanStart = null; else this.close() }
-    else if (e.code === 'KeyN') { if (!e.repeat) this.close() }
+    else if (e.code === 'KeyT') { if (!e.repeat) this.close() }
     // A player who may only look has no tools: their keys do nothing, and stay out of the game's.
     // Enter still presses Done when Done has the focus.
     else if (!this.canEdit) used = BUILD_KEYS.has(e.code) && !(e.code === 'Enter' && e.target instanceof HTMLElement && this.dock.contains(e.target))
@@ -1147,13 +1166,13 @@ export class BuildMode {
 
   private buildDom(): void {
     this.chip.type = 'button'
-    this.chip.innerHTML = `${icon('M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5')}<span>Build</span><kbd>N</kbd>`
+    this.chip.innerHTML = `${icon('M4 20h16M6 20V10l6-5 6 5v10M10 20v-5h4v5')}<span>Build</span><kbd>T</kbd>`
     this.chip.title = 'Build your own base here'
     this.chip.addEventListener('click', e => { e.stopPropagation(); this.toggle(); this.chip.blur() })
 
     const head = el('div', 'mb-head')
     const title = el('div', 'mb-title', 'Build')
-    const done = this.button('Done', 'Leave build mode (N or Esc)', () => this.close())
+    const done = this.button('Done', 'Leave build mode (T or Esc)', () => this.close())
     done.classList.add('mb-done')
     head.append(title, this.count, this.hint, done)
 

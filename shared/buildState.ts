@@ -6,7 +6,7 @@
  *
  * A build has four halves that travel separately, so setting down a piece does not resend the
  * ground: `p` pieces (the objects `serializeSave` writes), `s` sculpt stamps (`[t, x, z, r, a]`),
- * `c` painted plants (`[k, x, z, r, d, s]`, scatter.ts) and `r` roads and river sources
+ * `c` painted plants (`[k, x, z, r, d, s, ...v]`, scatter.ts) and `r` roads and river sources
  * (playerPaths.ts: a road is its flat `[x0, z0, x1, z1, ...]`, a river source is `[x, z]`, told
  * apart by length). Each half is sent whole, in parts small enough for the ordinary message budget.
  */
@@ -20,7 +20,9 @@ export const MAX_BUILD_ROAD_POINTS = 64
 export const MAX_BUILD_RIVERS = 12
 export const BUILD_PIECES_PER_PART = 40
 export const BUILD_STAMPS_PER_PART = 150
-export const BUILD_SCATTER_PER_PART = 120
+export const BUILD_SCATTER_PER_PART = 100
+/** Vehicles one stamp of trees may say it keeps off (scatter.ts MAX_PARKED). */
+export const MAX_BUILD_PARKED = 2
 /** Roads and river sources to a part: a full road is 128 numbers. */
 export const BUILD_PATHS_PER_PART = 5
 /** Whole sends of any half a player may make in ten seconds. */
@@ -104,21 +106,22 @@ export function cleanBuildStamps(raw: unknown): WireStamp[] {
   return out
 }
 
-export type WireScatter = [k: number, x: number, z: number, r: number, d: number, s: number]
+export type WireScatter = [k: number, x: number, z: number, r: number, d: number, s: number, ...v: number[]]
 /** A road, `[x0, z0, x1, z1, ...]` of two to 64 points, or a river source, `[x, z]`. */
 export type WirePath = number[]
 
-/** Painted plants from untrusted JSON, as `[k, x, z, r, d, s]`; anything else is dropped. */
+/** Painted plants from untrusted JSON, as `[k, x, z, r, d, s]`, trees with up to two vehicles' `x, z` after; anything else is dropped. */
 export function cleanBuildScatter(raw: unknown): WireScatter[] {
   if (!Array.isArray(raw)) return []
   const out: WireScatter[] = []
   for (const item of raw) {
     if (out.length >= MAX_BUILD_SCATTER) break
-    if (!Array.isArray(item) || item.length !== 6) continue
-    const [k, x, z, r, d, seed] = item as unknown[]
+    if (!Array.isArray(item) || item.length < 6 || item.length % 2 || item.length > 6 + MAX_BUILD_PARKED * 2) continue
+    const [k, x, z, r, d, seed, ...parked] = item as unknown[]
     if (k !== 0 && k !== 1 && k !== 2) continue
+    if (parked.length && (k !== 0 || !parked.every(v => within(v, FAR)))) continue
     if (!within(x, FAR) || !within(z, FAR) || !num(r) || !num(d) || !within(seed, 0xffffffff)) continue
-    out.push([k, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(0, Math.min(1, d)), 1), Math.abs(Math.trunc(seed)) % 2147483647])
+    out.push([k, round(x, 1), round(z, 1), round(Math.max(8, Math.min(160, r)), 1), round(Math.max(0, Math.min(1, d)), 1), Math.abs(Math.trunc(seed)) % 2147483647, ...(parked as number[]).map(v => round(v, 1))])
   }
   return out
 }
