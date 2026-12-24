@@ -1,7 +1,7 @@
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph, bedPhase } from './geomorph'
-import { carveTraverses } from './traverses'
+import { carveTraverses, type TraverseMiss } from './traverses'
 import { BENCH_LINKS, carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
 import { BENCH_PATCHES, findBenchPatches, type BenchPatch } from './benchPatches'
 import { visitNearPolyline } from '../raster'
@@ -117,6 +117,9 @@ function linkTreads(data: TerrainData): void {
   const climbs = carveTraverses(data, {
     seed, pads, keep, protect: noCut, water, roads, timings: data.timings,
     bedPhase: (x, z, y) => bedPhase(seed, size, x, z, y, 2),
+    // Pieces no climb got onto, and why, for the coverage probe (#1009 reads wall against lip from them).
+    // Kept off TerrainData's declared fields: nothing in the game reads it.
+    misses: ((data as { benchMisses?: TraverseMiss[] }).benchMisses = []),
   })
   data.benchTraverses = climbs.traverses
   for (let k = 0; k < climbs.clear.length; k++) if (climbs.clear[k]) links.clear[k] = 1

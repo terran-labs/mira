@@ -61,6 +61,21 @@ export const BENCH_TRAVERSES = {
   targetRise: 40,
   targetArea: 2000,
   targetStarts: 16,
+  /**
+   * The route search onto a piece (after the roads branch's settle, roadArrivals.ts): how far round the piece
+   * it looks (m); the ground a move is graded on, averaged over routeBlur cells either side; the steepest grade
+   * on it; the steepest face it crosses (a 16 m tread's cut on a steeper face passes maxCut); the farthest the
+   * ground may stand from its average (a crag no tread cuts); and what steep ground costs. Its floor is laid
+   * within routeFloor on the tightest edge through each bend. At most routeTargets pieces are tried a round.
+   */
+  routeReach: 360,
+  routeBlur: 3,
+  routeGrade: 0.2,
+  routeFace: 1.8,
+  routeDepth: 14,
+  routeSteep: 2,
+  routeFloor: 0.22,
+  routeTargets: 24,
   /** Trace step (m) and the sharpest turn per step (cosine). */
   step: 2,
   turnCos: 0.9,
@@ -131,6 +146,29 @@ export interface TraverseOptions {
   /** Per grid vertex, 1 on ground a road pass graded: the reach flood crosses but never follows it (#1009). */
   roads?: Uint8Array
   timings?: Record<string, number>
+  /** Pieces no climb reached, with why: for #1009, whose landform owns a wall too tall and ours a lip. */
+  misses?: TraverseMiss[]
+}
+
+/** A target piece no climb got onto, and why. */
+export interface TraverseMiss {
+  /** A point of the piece, its lowest and highest ground (m), and its area (m2). */
+  x: number
+  z: number
+  y: number
+  top: number
+  area: number
+  /**
+   * 'wall': the search stopped more than 40 m short (ground too steep or too tall to cut on the way); 'lip': it
+   * came within 40 m but could not step onto the piece; 'floor': a route was found but its floor would not lie
+   * within the grade, cut or fill; 'unreached': carved, but the flood did not get onto it.
+   */
+  reason: 'wall' | 'lip' | 'floor' | 'unreached'
+  /** From the nearest ground the search reached: horizontal distance (m) and the rise still to climb (m). */
+  gap: number
+  rise: number
+  fromX: number
+  fromZ: number
 }
 
 /** Cut climbing traverses into `grid` in place. Returns what it kept and a per-vertex clear mask (no trees). */
@@ -298,33 +336,16 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const local = new Uint8Array(n * n)
   for (let round = 0; round < T.rounds && traverses.length < T.maxTraverses; round++) {
   const placedBefore = traverses.length
-  // Each target's nearest starts below it, within a traverse's reach; the biggest pieces (and those above 85 m,
-  // the owner's missing ground) first. A climb counts only where it joins a target piece.
-  const starts = findStarts(), plan: { s: Start; goal: Target }[] = []
-  for (const goal of findTargets()) {
-    const near2 = starts.map(s => {
-      let d = Infinity
-      for (let q = 0; q < goal.xs.length; q++) d = Math.min(d, Math.hypot(wrapD(goal.xs[q] - s.x), wrapD(goal.zs[q] - s.z)))
-      return { s, d }
-    }).filter(({ s, d }) => goal.y - s.y >= 6 && goal.y - s.y <= T.maxLength * T.maxGrade && d <= T.maxLength)
-    near2.sort((a, b) => a.d - b.d)
-    for (const { s } of near2.slice(0, T.targetStarts)) plan.push({ s, goal })
-  }
-  const landedOn = new Set<number>()
-  for (const { s, goal } of plan) {
+  // Each target, biggest first (double above 85 m), routed from the edge of the ground already reached. One
+  // climb per piece; a piece another climb's ground has since reached is skipped.
+  for (const goal of findTargets().slice(0, T.routeTargets)) {
     if (traverses.length >= T.maxTraverses) break
-    if (landedOn.has(goal.id) || reach[goal.k]) continue
-    if (near(s.x, s.z, T.spacing)) continue
+    if (reach[goal.k]) continue
     goalTop = goal.top
-    high = s.y >= padY + 60
-    if (high) why['high.tried'] = (why['high.tried'] ?? 0) + 1
-    let best: { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null = null
-    // The shorter of the two ways onto the piece: few and good, and a short climb is one a player finds.
-    for (const side of [1, -1]) {
-      const t = climb(s, side)
-      if (t && (!best || t.pts.length < best.pts.length)) best = t
-    }
+    const best = route(goal)
     if (!best) continue
+    const s = { x: best.pts[0], z: best.pts[1], y: best.pts[2] }
+    high = s.y >= padY + 60
     const kept0 = carve(best.pts, best.shape)
     if (!kept0) { fail('carveUndone'); continue }
     // The landing must be reached on the carved ground, or the whole traverse is undone. Checked by a flood
@@ -357,7 +378,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       if (landed && local[k] && !reach[k]) { reach[k] = 1; opened.push(k) }
       local[k] = 0
     }
-    if (!landed) { undo(kept0); fail('unreached'); continue }
+    if (!landed) {
+      undo(kept0); fail('unreached')
+      options.misses?.push({ x: goal.xs[0], z: goal.zs[0], y: goal.y, top: goal.top, area: goal.area, reason: 'unreached', gap: 0, rise: 0, fromX: Math.round(s.x), fromZ: Math.round(s.z) })
+      continue
+    }
     spread(reach, opened)
     for (const k of kept0.cells) clear[k] = 1
     for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
@@ -370,7 +395,6 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
     traverses.push({ path, x0: s.x, z0: s.z, x: wrapD(cx), z: wrapD(cz), y: best.pts[best.pts.length - 2], end: best.end })
-    landedOn.add(goal.id)
   }
   if (traverses.length === placedBefore) break
   }
@@ -384,6 +408,182 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     for (const r in why) options.timings[label + '.why.' + r] = why[r]
   }
   return { traverses, clear }
+
+  /**
+   * Route a climb onto `goal` (#1009, 24 December 2026: the contour tracer could not steer to a piece; method after
+   * the roads branch's settle, roadArrivals.ts). A least-cost search over the 4 m grid in a box round the piece,
+   * from the edge of the ground already reached. Each move is graded on the ground averaged over routeBlur cells
+   * either side, the shape the floor will take, within routeGrade; ground steeper across than routeFace is barred
+   * (a tread's cut there would pass maxCut), as is ground standing more than routeDepth off its average, reserved
+   * ground, water and the keep discs. Steep ground costs more, so the cheapest way up follows the easy rock and
+   * bends with the wall. The line is smoothed and resampled every step, and its floor laid on the ground within
+   * routeFloor, so it rests where the ground eases. The grade is read on the floor's tightest edge through each
+   * bend: the roads branch found a 17 degree step on the inside of a curve its centre line held to grade.
+   */
+  function route(goal: Target): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
+    const ox = goal.xs[0], oz = goal.zs[0]
+    let minX = 0, maxX = 0, minZ = 0, maxZ = 0
+    for (let q = 0; q < goal.xs.length; q++) {
+      const dx = wrapD(goal.xs[q] - ox), dz = wrapD(goal.zs[q] - oz)
+      minX = Math.min(minX, dx); maxX = Math.max(maxX, dx); minZ = Math.min(minZ, dz); maxZ = Math.max(maxZ, dz)
+    }
+    const R = T.routeReach, B = T.routeBlur
+    const i0 = Math.floor((ox + minX - R + half) / cell), j0 = Math.floor((oz + minZ - R + half) / cell)
+    const W = Math.min(span, Math.ceil((maxX - minX + 2 * R) / cell) + 1), H = Math.min(span, Math.ceil((maxZ - minZ + 2 * R) / cell) + 1)
+    const N = W * H
+    const gk = new Int32Array(N), hs = new Float32Array(N), bar = new Uint8Array(N)
+    // The averaged ground, a box blur in two passes over rows padded by B on each side.
+    const rows = new Float32Array((H + 2 * B) * W)
+    for (let r = 0; r < H + 2 * B; r++) for (let di = 0; di < W; di++) {
+      let sum = 0
+      for (let d = -B; d <= B; d++) sum += at(i0 + di + d, j0 + r - B)
+      rows[r * W + di] = sum / (2 * B + 1)
+    }
+    for (let dj = 0; dj < H; dj++) for (let di = 0; di < W; di++) {
+      let sum = 0
+      for (let d = 0; d <= 2 * B; d++) sum += rows[(dj + d) * W + di]
+      const l = dj * W + di, k = wrapI(j0 + dj) * n + wrapI(i0 + di)
+      gk[l] = k; hs[l] = sum / (2 * B + 1)
+      const x = (i0 + di) * cell - half, z = (j0 + dj) * cell - half
+      if (options.protect?.[k] || options.water?.[k] || kept(x, z, T.minWidth)) bar[l] = 1
+    }
+    const face = (l: number) => {
+      const di = l % W, dj = (l - di) / W
+      if (di < 1 || dj < 1 || di >= W - 1 || dj >= H - 1) return Infinity
+      return Math.hypot(hs[l + 1] - hs[l - 1], hs[l + W] - hs[l - W]) / (2 * cell)
+    }
+    // Least cost from every reached cell that borders unreached ground.
+    const dist = new Float32Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
+    const hk: number[] = [], hv: number[] = []
+    const push = (c: number, l: number) => {
+      let a = hk.length
+      hk.push(c); hv.push(l)
+      while (a > 0) { const p = (a - 1) >> 1; if (hk[p] <= c) break; hk[a] = hk[p]; hv[a] = hv[p]; a = p }
+      hk[a] = c; hv[a] = l
+    }
+    const pop = () => {
+      const top = hv[0], lastK = hk.pop()!, lastV = hv.pop()!
+      if (hk.length) {
+        let a = 0
+        for (;;) {
+          const l = 2 * a + 1, r = l + 1
+          let m = a, mk = lastK
+          if (l < hk.length && hk[l] < mk) { m = l; mk = hk[l] }
+          if (r < hk.length && hk[r] < mk) { m = r; mk = hk[r] }
+          if (m === a) break
+          hk[a] = hk[m]; hv[a] = hv[m]; a = m
+        }
+        hk[a] = lastK; hv[a] = lastV
+      }
+      return top
+    }
+    const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1]
+    for (let dj = 1; dj < H - 1; dj++) for (let di = 1; di < W - 1; di++) {
+      const l = dj * W + di
+      if (!reach[gk[l]] || bar[l]) continue
+      let edge = false
+      for (let d = 0; d < 8 && !edge; d++) edge = !reach[gk[l + DJ[d] * W + DI[d]]]
+      if (edge) { dist[l] = 0; push(0, l) }
+    }
+    let end = -1, nearL = -1, nearD = Infinity
+    const limit = T.maxLength * 1.6
+    while (hk.length) {
+      const c = hk[0], l = pop()
+      if (c > dist[l]) continue
+      if (c > limit) break
+      const k = gk[l]
+      if (piece[k] === goal.id) { end = l; break }
+      // The nearest settled ground to the piece, for a miss's reason.
+      let d = Infinity
+      const x = (i0 + l % W) * cell - half, z = (j0 + Math.floor(l / W)) * cell - half
+      for (let q = 0; q < goal.xs.length; q += 4) d = Math.min(d, Math.hypot(wrapD(goal.xs[q] - x), wrapD(goal.zs[q] - z)))
+      if (d < nearD) { nearD = d; nearL = l }
+      const di = l % W, dj = (l - di) / W
+      for (let e = 0; e < 8; e++) {
+        const ii = di + DI[e], jj = dj + DJ[e]
+        if (ii < 1 || jj < 1 || ii >= W - 1 || jj >= H - 1) continue
+        const q = jj * W + ii
+        if (bar[q]) continue
+        const len = cell * (e < 4 ? 1 : Math.SQRT2)
+        let cost = len
+        if (!reach[gk[q]]) {
+          if (Math.abs(hs[q] - hs[l]) > T.routeGrade * len) continue
+          const f = face(q)
+          if (f > T.routeFace || Math.abs(heights[gk[q]] - hs[q]) > T.routeDepth) continue
+          cost = len * (1 + T.routeSteep * f * f)
+        }
+        if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; push(c + cost, q) }
+      }
+    }
+    const missAt = (reason: TraverseMiss['reason']) => {
+      if (!options.misses) return
+      const l = nearL < 0 ? 0 : nearL
+      const fx = (i0 + l % W) * cell - half, fz = (j0 + Math.floor(l / W)) * cell - half
+      options.misses.push({ x: ox, z: oz, y: goal.y, top: goal.top, area: goal.area, reason, gap: Math.round(nearD), rise: Math.round(goal.y - heights[gk[l]]), fromX: Math.round(fx), fromZ: Math.round(fz) })
+    }
+    if (end < 0) { const r = nearD > 40 ? 'wall' : 'lip'; fail('route.' + r); missAt(r); return null }
+    // The line, start first, smoothed (five passes of a 1-2-1 average, ends held) and resampled every step.
+    const line: number[] = []
+    for (let l = end; l >= 0; l = prev[l]) line.push((i0 + l % W) * cell - half, (j0 + Math.floor(l / W)) * cell - half)
+    const cnt = line.length / 2
+    const lx = new Float64Array(cnt), lz = new Float64Array(cnt)
+    for (let a = 0; a < cnt; a++) { lx[a] = line[2 * (cnt - 1 - a)]; lz[a] = line[2 * (cnt - 1 - a) + 1] }
+    for (let pass = 0; pass < 5; pass++) for (let a = 1; a < cnt - 1; a++) {
+      lx[a] = (lx[a - 1] + 2 * lx[a] + lx[a + 1]) / 4; lz[a] = (lz[a - 1] + 2 * lz[a] + lz[a + 1]) / 4
+    }
+    const px: number[] = [lx[0]], pz: number[] = [lz[0]]
+    for (let a = 1, carry = 0; a < cnt; a++) {
+      const sx = lx[a] - lx[a - 1], sz = lz[a] - lz[a - 1], sl = Math.hypot(sx, sz)
+      let t = T.step - carry
+      while (t <= sl) { px.push(lx[a - 1] + sx * t / sl); pz.push(lz[a - 1] + sz * t / sl); t += T.step }
+      carry = sl - (t - T.step)
+    }
+    const m = px.length
+    if (m < 4) { fail('route.short'); return null }
+    // Each point: the tread's normal (square to the line, uphill side), its width and bites.
+    let rng = (Math.imul(Math.round(ox * 7) ^ Math.imul(Math.round(oz * 13), 0x9e3779b1), 0x85ebca6b) ^ options.seed) >>> 0
+    const rand = () => { rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0; return rng / 4294967296 }
+    const nx = new Float64Array(m), nz = new Float64Array(m), w = new Float64Array(m)
+    for (let a = 0; a < m; a++) {
+      const tx = px[Math.min(m - 1, a + 1)] - px[Math.max(0, a - 1)], tz = pz[Math.min(m - 1, a + 1)] - pz[Math.max(0, a - 1)]
+      const tl = Math.hypot(tx, tz) || 1
+      let ax = -tz / tl, az = tx / tl
+      const gr = gradient(px[a], pz[a])
+      const flip = gr.s > 0.05 ? ax * gr.x + az * gr.z < 0 : a > 0 && ax * nx[a - 1] + az * nz[a - 1] < 0
+      if (flip) { ax = -ax; az = -az }
+      nx[a] = ax; nz[a] = az
+      const wob = pperlin((px[a] + half) / size * 24, (pz[a] + half) / size * 24, noiseSeed, 24, 24)
+      w[a] = T.minWidth + (T.maxWidth - T.minWidth) * (0.5 + 0.5 * wob)
+    }
+    // The floor: from the start's ground, each step within routeFloor of the last over the tightest of the
+    // tread's outer edge, middle and inner edge through the bend, as near the ground as that allows.
+    const fl = new Float64Array(m), ground = new Float64Array(m)
+    for (let a = 0; a < m; a++) ground[a] = height(px[a], pz[a])
+    fl[0] = ground[0]
+    for (let a = 1; a < m; a++) {
+      let d = T.step
+      for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
+        d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
+      }
+      const rise = T.routeFloor * d
+      fl[a] = Math.min(fl[a - 1] + rise, Math.max(fl[a - 1] - rise, ground[a]))
+    }
+    if (ground[m - 1] - fl[m - 1] > 1) { fail('route.grade'); missAt('floor'); return null }
+    const pts: number[] = [], shape: number[] = []
+    let runEnd = 0, bite = 0
+    for (let a = 0; a < m; a++) {
+      if (fl[a] - ground[a] > T.maxFill) { fail('route.fill'); missAt('floor'); return null }
+      if (height(px[a] + nx[a] * (w[a] - T.lip), pz[a] + nz[a] * (w[a] - T.lip)) - fl[a] > T.maxCut) { fail('route.cut'); missAt('floor'); return null }
+      const along = a * T.step
+      if (along >= runEnd) {
+        runEnd = along + T.biteRun * (1 + 1.3 * rand())
+        bite = rand() < T.biteShare ? T.biteMin + (T.biteMax - T.biteMin) * rand() : 0
+      }
+      pts.push(px[a], pz[a], fl[a], w[a] / 2)
+      shape.push(nx[a], nz[a], w[a] / 2 + bite * T.biteShift, Math.max(0.5, w[a] / 2 - bite * (1 - T.biteShift)), 0)
+    }
+    return { pts, shape, end: 'join' }
+  }
 
   /** Trace a climb from `s` along the face on `side`; points as x, z, floor, half width. */
   function climb(s: Start, side: number): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
