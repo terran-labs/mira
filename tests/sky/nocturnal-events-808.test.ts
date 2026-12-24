@@ -1,19 +1,19 @@
 /**
  * Issue #808 Phase 3 invariants (zero pinned tuning numbers; derives all bounds from the
  * parameter registry):
- *  1. Every nocturnal event & pre-dawn mist parameter is world-scoped with identical beta and
+ *  1. Every nocturnal event parameter is world-scoped with identical beta and
  *     production defaults (#680).
  *  2. Deterministic multi-client & room-server agreement: same nightIndex, event, and stage
  *     for every client from (worldSeed, sunTimeOfDay, sunDayEpoch, sunDayLength, sunNightShare),
  *     with zero mid-night event flip across 00:00 midnight.
- *  3. Airless Moon (world.atmosphere = 0, look = 7) gets strictly nothing: no mist boost, no
- *     aurora surge, no meteor shower, even under forced slider overrides.
+ *  3. Airless Moon (world.atmosphere = 0, look = 7) gets strictly nothing: no aurora surge,
+ *     and no meteor shower, even under forced slider overrides.
  *  4. Smooth C1 act boundaries across all 24 hours (no pop-in or midnight seam) and exact zero
  *     during daytime [06:00, 18:00].
  *  5. All 7 active Lobby biomes produce finite bounded outputs; turning sky.nocturnalEvents off
  *     restores neutral multipliers; non-finite inputs never produce NaN/Infinity.
  */
-import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
 import { applyRoomWorld } from '../../src/net/params'
@@ -39,11 +39,8 @@ import {
   skyNightMeteorChance,
   skyNightMeteorBurst,
   skyNightAuroraChance,
-  skyNightPredawnMist,
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
-import { fogLighting, updateFogLighting } from '../../src/world/weather/fog'
-import { createFogBanks } from '../../src/world/weather/fogBanks'
 import { meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
 
 const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 'volcanic', 'moon'] as const
@@ -54,18 +51,16 @@ const ALL_NOCTURNAL_PARAMS = [
   skyNightAuroraChance,
   skyNightAuroraSurge,
   skyNightMeteorBurst,
-  skyNightPredawnMist,
 ] as const
 
 afterEach(() => {
   applyChannelDefaults('production')
   applyPlanet('volcanic', 1)
   setDayClock(() => Date.now() / 1000)
-  fogLighting.predawnMist = 0
 })
 
-describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () => {
-  it('registers all nocturnal event and pre-dawn mist params as world-scoped with beta/prod parity (#680)', () => {
+describe('#808 Phase 3: staged nocturnal events invariants', () => {
+  it('registers all nocturnal event params as world-scoped with beta/prod parity (#680)', () => {
     for (const p of ALL_NOCTURNAL_PARAMS) {
       expect(p.def.scope, p.def.id).toBe('world')
       applyChannelDefaults('beta')
@@ -82,14 +77,12 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
       const w = nocturnalActWeights(h)
       expect(w.act1).toBe(0)
       expect(w.act2).toBe(0)
-      expect(w.act3).toBe(0)
     }
     // Midnight crossing 23.99 -> 0.01 is strictly continuous in Act 2 plateau.
     const preMid = nocturnalActWeights(23.99)
     const postMid = nocturnalActWeights(0.01)
     expect(Math.abs(postMid.act1 - preMid.act1)).toBeLessThan(1e-3)
     expect(Math.abs(postMid.act2 - preMid.act2)).toBeLessThan(1e-3)
-    expect(Math.abs(postMid.act3 - preMid.act3)).toBeLessThan(1e-3)
     expect(preMid.act2).toBeGreaterThan(0.95)
     expect(postMid.act2).toBeGreaterThan(0.95)
 
@@ -103,9 +96,8 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
           maxJ,
           Math.abs(cur.act1 - prev.act1),
           Math.abs(cur.act2 - prev.act2),
-          Math.abs(cur.act3 - prev.act3),
         )
-        prev.act1 = cur.act1; prev.act2 = cur.act2; prev.act3 = cur.act3
+        prev.act1 = cur.act1; prev.act2 = cur.act2
       }
       return maxJ
     }
@@ -117,7 +109,6 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     // Each act reaches its peak cleanly in its intended nocturnal phase.
     expect(nocturnalActWeights(19.75).act1).toBeGreaterThan(0.9)
     expect(nocturnalActWeights(0.0).act2).toBeGreaterThan(0.9)
-    expect(nocturnalActWeights(4.5).act3).toBeGreaterThan(0.9)
   })
 
   it('gives every client in a room the exact same nightIndex and nocturnal event with zero midnight flip', () => {
@@ -241,7 +232,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
       const aurora = evaluateNocturnalStage(2, 1, 0, 0, 1)
       expect(aurora.auroraActivityFloor).toBeGreaterThan(0.5)
       followNocturnalStage(shown, calm, 0)
-      expect(shown).toEqual({ auroraBoost: 1, auroraActivityFloor: 0, meteorBoost: 1, mistBoost: 0 })
+      expect(shown).toEqual({ auroraBoost: 1, auroraActivityFloor: 0, meteorBoost: 1 })
       followNocturnalStage(shown, aurora, 1 / 60)
       expect(shown.auroraActivityFloor).toBeLessThan(aurora.auroraActivityFloor * 0.05)
       for (let i = 0; i < 60 * 30; i++) followNocturnalStage(shown, aurora, 1 / 60)
@@ -252,7 +243,7 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
     }
   })
 
-  it('gives airless Moon strictly nothing (zero mist, zero aurora, zero meteors) even under forced sliders', () => {
+  it('gives airless Moon strictly nothing (zero aurora, zero meteors) even under forced sliders', () => {
     const moon = planetById('moon')!
     const moonLook = Number(moon.values['terrain.look'])
     for (let night = 0; night < 40; night++) {
@@ -264,16 +255,14 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
         expect(st.auroraBoost).toBe(1)
         expect(st.auroraActivityFloor).toBe(0)
         expect(st.meteorBoost).toBe(1)
-        expect(st.mistBoost).toBe(0)
       }
     }
 
-    // Live Environment check on Moon at Act 2 (midnight) and Act 3 (04:30 pre-dawn) under forced max sliders.
+    // Live Environment check on Moon at Act 2 (midnight) and 04:30 under forced max sliders.
     const saved = params.snapshot('all')
     applyPlanet('moon', 894493, { timeOfDay: 4.5 })
     params.set('sun.dayLength', 0)
     params.set(skyNightMeteorChance.def.id, 1)
-    params.set(skyNightPredawnMist.def.id, skyNightPredawnMist.def.max!)
     params.set('sky.aurora', 2)
     params.set('sky.meteors', 2)
     const scene = new Scene()
@@ -289,8 +278,6 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
         aurora: { gate: { value: number } }
       }
       expect(env.nocturnal.event).toBe('calm')
-      expect(env.nocturnal.mistBoost).toBe(0)
-      expect(fogLighting.predawnMist).toBe(0)
       expect(sky.meteorStrength.value).toBe(0)
       expect(sky.auroraStrength.value).toBe(0)
       expect(sky.aurora.gate.value).toBe(0)
@@ -316,21 +303,14 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
             expect(Number.isFinite(out.auroraBoost)).toBe(true)
             expect(Number.isFinite(out.auroraActivityFloor)).toBe(true)
             expect(Number.isFinite(out.meteorBoost)).toBe(true)
-            expect(Number.isFinite(out.mistBoost)).toBe(true)
             expect(out.auroraBoost).toBeGreaterThanOrEqual(1)
             expect(out.meteorBoost).toBeGreaterThanOrEqual(1)
-            expect(out.mistBoost).toBeGreaterThanOrEqual(0)
             if (h === 0) seen.add(out.event)
           }
         }
         if (id === 'moon') {
           expect(seen).toEqual(new Set(['calm']))
         } else {
-          // Atmosphere-bearing active biomes stage pre-dawn mist in Act 3 when sky.nightPredawnMist > 0.
-          if (skyNightPredawnMist.value > 0) {
-            evaluateNocturnalStage(look, 894493, 0, 4.5, air, out)
-            expect(out.mistBoost, `${id} Act 3 mist`).toBeGreaterThan(0)
-          }
           // A chance of 1 is every night on every world; two of 0 leave every night calm.
           for (let night = 0; night < 30; night++) {
             expect(pickNocturnalEvent(look, 894493, night, air, 0, 0)).toBe('calm')
@@ -346,7 +326,6 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
       expect(out.event).toBe('calm')
       expect(out.auroraBoost).toBe(1)
       expect(out.meteorBoost).toBe(1)
-      expect(out.mistBoost).toBe(0)
 
       // Non-finite inputs never produce NaN/Infinity.
       params.set(skyNocturnalEvents.def.id, true)
@@ -354,34 +333,8 @@ describe('#808 Phase 3: staged nocturnal events & pre-dawn mist invariants', () 
       evaluateNocturnalStage(Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN, out)
       expect(Number.isFinite(out.auroraBoost)).toBe(true)
       expect(Number.isFinite(out.meteorBoost)).toBe(true)
-      expect(Number.isFinite(out.mistBoost)).toBe(true)
     } finally {
       params.applySnapshot(saved)
-    }
-  })
-
-  it('thickens the mist lying in the valleys before dawn and not the haze over the whole sky', () => {
-    applyPlanet('swamp', 894490)
-    updateFogLighting(1, 1, 0)
-    const haze = fogLighting.densityScale
-    updateFogLighting(1, 1, 2)
-    expect(fogLighting.densityScale).toBe(haze)
-    const size = 1024
-    const land = { size, heightAt: (x: number) => 40 * Math.abs(x) / size, liquidKindAt: () => null }
-    const banks = createFogBanks(land as unknown as Terrain)
-    try {
-      const valley = (thicken: number) => {
-        banks.update(4.5, new Vector3(), -0.5, 300, thicken)
-        return (banks.input.weights as unknown as { value: { y: number } }).value.y
-      }
-      const plain = valley(0)
-      expect(plain).toBeGreaterThan(0)
-      expect(valley(1)).toBeGreaterThan(plain)
-      // Changing only the thickness must reach the shader, and so must taking it away.
-      expect(valley(0)).toBe(plain)
-      expect(valley(Number.NaN)).toBe(plain)
-    } finally {
-      banks.dispose()
     }
   })
 })

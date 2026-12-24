@@ -1,5 +1,5 @@
 /**
- * World-scoped nocturnal event and pre-dawn mist parameters (#808 Phase 3).
+ * World-scoped nocturnal event parameters (#808 Phase 3).
  * Kept free of rendering imports so the room server (via dayParams.ts) validates and syncs
  * them identically on beta and production (#680).
  */
@@ -8,7 +8,7 @@ import { defineParam } from '../../../shared/params'
 const w = 'world' as const
 const group = 'Sky'
 
-/** Master toggle for staged nocturnal acts (dusk settle, deep-night feature, pre-dawn mist). */
+/** Master toggle for staged nocturnal acts (dusk settle, deep-night feature). */
 export const skyNocturnalEvents = defineParam({
   id: 'sky.nocturnalEvents',
   label: 'Staged nocturnal events',
@@ -72,16 +72,4 @@ export const skyNightMeteorBurst = defineParam({
   min: 1,
   max: 5,
   step: 0.1,
-})
-
-/** How much thicker the fog banks and Alpine's valley mist grow in Act 3 (1 is twice as thick; 0 on airless worlds). */
-export const skyNightPredawnMist = defineParam({
-  id: 'sky.nightPredawnMist',
-  label: 'Pre-dawn mist boost',
-  group,
-  scope: w,
-  default: 1,
-  min: 0,
-  max: 3,
-  step: 0.05,
 })

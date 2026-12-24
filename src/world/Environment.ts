@@ -1257,6 +1257,8 @@ export function createEnvironment(
     // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    updateFogLighting(night, nightLevelNow)
+    fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
     const diffuse = diffuseSkyLevel(sun[1], sp)
     sky.nightColor.value.set(cachedNightTint[0] * diffuse, cachedNightTint[1] * diffuse, cachedNightTint[2] * diffuse)
@@ -1275,9 +1277,6 @@ export function createEnvironment(
     const auroraStaged = auroraFrequency.value > 0 && skyAuroraActivity.value < 0
     evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
-    // By the night's share, which reaches 0 with the sun on the horizon: the mist leaves with no step.
-    updateFogLighting(night, nightLevelNow, nocturnal.mistBoost * night)
-    fogState.density = P.fogDensity.value * fogLighting.densityScale
     sky.starBrightness.value = night * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
     const starAir = skyOrbitalStars.value > 0 ? effectiveAir : airVis
@@ -1963,7 +1962,7 @@ export function createEnvironment(
     if (!banks.pending || !game.coveredIdle) {
       if (banks.pending) banks.ensureBuilt()
       fogCloudBridge.update()
-      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base, fogLighting.predawnMist)
+      banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
     }
 
     // Age the capture during simulation, even when the opaque lobby skips world draws.
@@ -2100,7 +2099,7 @@ export function createEnvironment(
       await banks.warmCpuDuringBatch(yieldFrame)
       if (!envDisposed && banks.map) {
         fogCloudBridge.update()
-        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base, fogLighting.predawnMist)
+        banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
       }
     },
     prepareClimb: () => { reflections.invalidate() },
@@ -2134,7 +2133,6 @@ export function createEnvironment(
       aerialLive.on = 0
       terminatorLive.on = 0
       sunOpticsLive.on = 0
-      fogLighting.predawnMist = 0
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel

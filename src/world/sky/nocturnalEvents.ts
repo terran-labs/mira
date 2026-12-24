@@ -2,18 +2,18 @@
  * Issue #808 Phase 3: Staged nocturnal events across the 7 active Lobby biomes
  * (alpine, ice, archipelago, desert, swamp, volcanic, moon).
  *
- * Every solar night (18:00 to 06:00) unfolds across three C1-smooth overlapping acts:
+ * Every solar night (18:00 to 06:00) unfolds across two C1-smooth overlapping acts:
  *   - Act 1 (18:00-21:00): Dusk Settle. A quiet lead-in: it names the act and changes nothing drawn.
  *   - Act 2 (21:00-03:00): Deep Night Feature. An aurora the world's own weather brings
  *     (weather.auroraFrequency) grows brighter toward the middle of the night and settles again;
  *     nothing here makes one more often, unless sky.nightAuroraChance is raised. Some nights bring
  *     a meteor shower, chosen from (worldSeed, nightIndex) so every client in a room has the same.
  *     Hours are the camera's local hours, so the night is counted there too.
- *   - Act 3 (03:00-06:00): Pre-Dawn Mist, valley mist and low haze thicken smoothly before
- *     dissolving cleanly into sunrise.
+ * Nothing is staged before sunrise: thicker mist there was invisible in the dark and only washed
+ * out the dawn, which has fog banks of its own (weather/fogMap.ts, FOG_DAWN).
  *
- * Airless Moon (look === 7 or world.atmosphere <= 0) receives strictly zero mist, zero aurora,
- * and zero meteors. Retired biomes (badlands, obsidian, ares) receive no bespoke staging and
+ * Airless Moon (look === 7 or world.atmosphere <= 0) receives strictly zero aurora and
+ * zero meteors. Retired biomes (badlands, obsidian, ares) receive no bespoke staging and
  * follow the general atmosphere rule safely for legacy bookmarks.
  */
 import { auroraNoise } from './auroraNoise'
@@ -25,7 +25,6 @@ import {
   skyNightAuroraSurge,
   skyNightMeteorBurst,
   skyNightMeteorChance,
-  skyNightPredawnMist,
   skyNocturnalEvents,
 } from './nocturnalParams'
 
@@ -38,8 +37,6 @@ export interface NocturnalActWeights {
   act1: number
   /** Act 2 (Deep Night Feature, 21:00-03:00) smooth envelope [0..1]. */
   act2: number
-  /** Act 3 (Pre-Dawn Mist, 03:00-06:00) smooth envelope [0..1]. */
-  act3: number
 }
 
 export interface NocturnalStage extends NocturnalActWeights {
@@ -47,16 +44,14 @@ export interface NocturnalStage extends NocturnalActWeights {
   event: NocturnalEventKind
   /** Deterministic night counter, the same for every client at the same place (flips only at local 06:00). */
   nightIndex: number
-  /** Active dominant act: 0 daytime/off, 1 Dusk Settle, 2 Deep Night Feature, 3 Pre-Dawn Mist. */
-  act: 0 | 1 | 2 | 3
+  /** Active dominant act: 0 daytime/off, 1 Dusk Settle, 2 Deep Night Feature. */
+  act: 0 | 1 | 2
   /** Smooth multiplier on whatever aurora is out (>= 1; strictly 1 on the Moon and outside Act 2). */
   auroraBoost: number
   /** Smooth floor on automatic space-weather activity [0..1] on a night that stages its own aurora. */
   auroraActivityFloor: number
   /** Smooth multiplier on how often shooting stars appear (>= 1; strictly 1 on Moon or non-meteor nights). */
   meteorBoost: number
-  /** Smooth pre-dawn mist/haze thickening boost (>= 0; strictly 0 on Moon or daytime). */
-  mistBoost: number
 }
 
 /** Look index of the airless Moon recipe (planetRecipes.ts). */
@@ -68,29 +63,6 @@ const LOOK_MOON = 7
  */
 function showerLeaning(lookIdx: number): number {
   return lookIdx === 1 ? 1.4 : lookIdx === 8 ? 0.6 : 1
-}
-
-/**
- * Relative pre-dawn mist weight for the 7 active Lobby biomes (terrain.look):
- * Alpine valleys, Mire wetlands, and Tropic lagoons pool cool mist before sunrise; Ice and
- * Volcanic carry moderate low haze; Desert stays mostly crisp; Moon is strictly 0.
- */
-function biomePredawnMistWeight(lookIdx: number): number {
-  switch (lookIdx) {
-    case 2: // alpine
-    case 3: // archipelago (Tropic)
-    case 8: // swamp (Mire)
-      return 1.0
-    case 0: // volcanic
-    case 4: // ice
-      return 0.6
-    case 1: // desert
-      return 0.3
-    case 7: // moon (airless)
-      return 0
-    default:
-      return 0.5
-  }
 }
 
 /**
@@ -126,19 +98,18 @@ export function nocturnalNightIndex(
 }
 
 /**
- * C1-smooth overlapping envelopes for the three nocturnal acts across solar night (18:00 to 06:00).
- * Daytime hours [06:00, 18:00] return exact 0 on all three acts; midnight (23:59 -> 00:01) is
+ * C1-smooth overlapping envelopes for the two nocturnal acts across solar night (18:00 to 06:00).
+ * Daytime hours [06:00, 18:00] return exact 0 on both acts; midnight (23:59 -> 00:01) is
  * strictly continuous in the middle of Act 2.
  */
 export function nocturnalActWeights(
   hour: number,
-  out: NocturnalActWeights = { nightProgress: -1, act1: 0, act2: 0, act3: 0 },
+  out: NocturnalActWeights = { nightProgress: -1, act1: 0, act2: 0 },
 ): NocturnalActWeights {
   if (!Number.isFinite(hour)) {
     out.nightProgress = -1
     out.act1 = 0
     out.act2 = 0
-    out.act3 = 0
     return out
   }
   const h = wrapHour(hour)
@@ -147,7 +118,6 @@ export function nocturnalActWeights(
     out.nightProgress = -1
     out.act1 = 0
     out.act2 = 0
-    out.act3 = 0
     return out
   }
   const nightHours = h >= 18 ? h - 18 : h + 6
@@ -157,8 +127,6 @@ export function nocturnalActWeights(
   out.act1 = smoothstep(0.02, 0.125, t) * (1 - smoothstep(0.21, 0.33, t))
   // Act 2 (Deep Night Feature): rises 20:25..22:20, plateaus across midnight, fades 01:40..03:35.
   out.act2 = smoothstep(0.20, 0.36, t) * (1 - smoothstep(0.64, 0.80, t))
-  // Act 3 (Pre-Dawn Mist): rises 02:10..03:50, peaks 04:00..05:00, dissolves cleanly by 06:00 sunrise.
-  out.act3 = smoothstep(0.68, 0.82, t) * (1 - smoothstep(0.91, 1.0, t))
   return out
 }
 
@@ -195,11 +163,9 @@ export function createNocturnalStage(): NocturnalStage {
     nightProgress: -1,
     act1: 0,
     act2: 0,
-    act3: 0,
     auroraBoost: 1,
     auroraActivityFloor: 0,
     meteorBoost: 1,
-    mistBoost: 0,
   }
 }
 
@@ -230,11 +196,9 @@ export function evaluateNocturnalStage(
     out.nightProgress = -1
     out.act1 = 0
     out.act2 = 0
-    out.act3 = 0
     out.auroraBoost = 1
     out.auroraActivityFloor = 0
     out.meteorBoost = 1
-    out.mistBoost = 0
     return out
   }
 
@@ -245,37 +209,31 @@ export function evaluateNocturnalStage(
     out.auroraBoost = 1
     out.auroraActivityFloor = 0
     out.meteorBoost = 1
-    out.mistBoost = 0
     return out
   }
 
   const event = pickNocturnalEvent(safeLook, worldSeed, safeNight, safeAir)
   out.event = event
-  out.act = out.act2 >= out.act1 && out.act2 >= out.act3 && out.act2 > 0.01 ? 2
-    : out.act3 >= out.act1 && out.act3 > 0.01 ? 3
-      : out.act1 > 0.01 ? 1
-        : 0
+  out.act = out.act2 >= out.act1 && out.act2 > 0.01 ? 2 : out.act1 > 0.01 ? 1 : 0
 
   const auroraSurge = Math.max(1, Number.isFinite(skyNightAuroraSurge.value) ? skyNightAuroraSurge.value : 1)
   const meteorBurst = Math.max(1, Number.isFinite(skyNightMeteorBurst.value) ? skyNightMeteorBurst.value : 1)
-  const predawnMist = Math.max(0, Number.isFinite(skyNightPredawnMist.value) ? skyNightPredawnMist.value : 0)
 
   out.auroraBoost = auroraAllowed ? 1 + (auroraSurge - 1) * out.act2 : 1
   out.auroraActivityFloor = event === 'aurora' && auroraAllowed ? 0.88 * out.act2 : 0
 
   out.meteorBoost = event === 'meteors' ? 1 + (meteorBurst - 1) * out.act2 : 1
-  out.mistBoost = predawnMist * out.act3 * safeAir * biomePredawnMistWeight(safeLook)
   return out
 }
 
-/** What the sky and fog are drawn with: the stage's four effects, eased. */
-export type NocturnalEffects = Pick<NocturnalStage, 'auroraBoost' | 'auroraActivityFloor' | 'meteorBoost' | 'mistBoost'>
+/** What the sky is drawn with: the stage's three effects, eased. */
+export type NocturnalEffects = Pick<NocturnalStage, 'auroraBoost' | 'auroraActivityFloor' | 'meteorBoost'>
 
 /** Seconds for a changed night to settle in. The acts themselves move far slower than this. */
 const EFFECT_SETTLE_SECONDS = 3
 
 export function createNocturnalEffects(): NocturnalEffects {
-  return { auroraBoost: Number.NaN, auroraActivityFloor: 0, meteorBoost: 1, mistBoost: 0 }
+  return { auroraBoost: Number.NaN, auroraActivityFloor: 0, meteorBoost: 1 }
 }
 
 /**
@@ -288,5 +246,4 @@ export function followNocturnalStage(shown: NocturnalEffects, stage: Readonly<No
   shown.auroraBoost = k === 1 ? stage.auroraBoost : shown.auroraBoost + (stage.auroraBoost - shown.auroraBoost) * k
   shown.auroraActivityFloor += (stage.auroraActivityFloor - shown.auroraActivityFloor) * k
   shown.meteorBoost += (stage.meteorBoost - shown.meteorBoost) * k
-  shown.mistBoost += (stage.mistBoost - shown.mistBoost) * k
 }
