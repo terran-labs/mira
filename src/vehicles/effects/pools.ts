@@ -45,6 +45,7 @@ import { cameraInWaterNode } from '../../world/water/daylight'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
+import { NEAR_OPEN } from './rideLamps'
 
 type N = any // TSL node
 
@@ -90,6 +91,8 @@ export interface PoolSource {
   readonly size: number
   /** 0 to 1 and beyond: night ramp times the lamp's and the kind's factors times groundPools. */
   readonly strength: number
+  /** Dims the light close to the lamp for a driver in the seat (rideLamps.ts rideNearGain); absent for everyone else. */
+  readonly nearGain?: number
 }
 
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water. */
@@ -105,17 +108,17 @@ let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSprea
 
 /**
  * A pool vertex's floats, side by side in one buffer: position, slope (x, z and the reach scale),
- * strength, beneath, tint, lamp (place and cosine of its spread) and axis (and reach). A frame's
+ * strength, beneath, tint, lamp (place and cosine of its spread), axis (and reach) and near gain. A frame's
  * pools are then one upload, not seven.
  */
-const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, STRIDE = 19
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, NEAR = 19, STRIDE = 20
 
 export class GroundPools {
   readonly mesh: T.Mesh
   /** The pools beyond the water from the camera, drawn before it (see the constructor). */
   readonly beyond: T.Mesh
   readonly capacity: number
-  /** Every vertex's values (POS to AXIS). */
+  /** Every vertex's values (POS to NEAR). */
   private readonly data: Float32Array
   private readonly vertices: T.InterleavedBuffer
   private readonly indices: Uint32Array
@@ -140,6 +143,7 @@ export class GroundPools {
     // Per vertex, its pool's lamp: place and the cosine of its spread; axis and reach.
     at('poolLamp', 4, LAMP)
     at('poolAxis', 4, AXIS)
+    at('poolNear', 1, NEAR)
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
@@ -246,7 +250,7 @@ export class GroundPools {
       const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
       const tx = lx + alongX * 8, tz = lz + alongZ * 8
       tintAt(tx, tz, this.tint, hasGroundAt && groundAt(tx, tz) < heightAt(tx, tz) - 0.01)
-      const first = vertexCount
+      const first = vertexCount, near = s.nearGain ?? NEAR_OPEN
       // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
       const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
       const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
@@ -263,6 +267,7 @@ export class GroundPools {
           d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
           d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
           d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
+          d[o + NEAR] = near
         }
       }
       // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
@@ -340,6 +345,7 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
   ), 'vPoolParams') as N
   const slope = attribute('poolSlope', 'vec3') as N
+  const near = attribute('poolNear', 'float') as N
   const lamp = vec3(BEAM.r, BEAM.g, BEAM.b) as N
   const vPoolBase = varying(lamp.mul(tint), 'vPoolBase') as N
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
@@ -387,7 +393,7 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
               })
               rangeGain.assign(mix(float(1), slope.z, far).pow2().mul(mix(float(1), under, depthMix)))
             })
-            const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
+            const shape = clamp(spot.mul(facing).mul(cutoff).mul(min(invDist, float(2))).mul(rangeGain).mul(min(distSq.mul(near), 1)).mul(1 / POOL_REFERENCE), 0, 1.5).toVar() as N
             out.assign(vPoolBase.mul(shape).add(lamp.mul(shape.mul(shape).mul(POOL_CORE))).mul(st))
           })
         })

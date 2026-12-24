@@ -10,6 +10,7 @@ import {HeadlightSpot} from './headlightSpot'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
+import {NEAR_OPEN,rideLampLevel,rideLampPose,rideNearGain} from './rideLamps'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {farHalfWanted,hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {readInstancedHeights} from '../../world/water/heightEnvelope'
@@ -691,7 +692,7 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0}
+    this.pool={object:vehicle.object,pose,size:s,strength:0,nearGain:NEAR_OPEN}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -766,7 +767,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number}
+  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;nearGain:number}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -839,6 +840,8 @@ class VehicleEffects {
     }
   }
   get isLocal():boolean{return this.local}
+  /** The player is in this vehicle's seat, so its lamps are shaped for the driver (rideLamps.ts). */
+  private get riding():boolean{return this.local&&this.world.game.camera?.userData.firstPerson===true}
   /**
    * Other vehicles by default (your own vehicle uses real spot lights when enabled), plus the
    * local vehicle when real-time SpotLights are off and #549 twilight readability supplies a
@@ -846,8 +849,10 @@ class VehicleEffects {
    */
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
-    this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)
-    this.pool.pose=lampPoseFor(this.vehicle.kind)
+    const riding=this.riding
+    this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*(riding?rideLampLevel.value:1)
+    this.pool.pose=rideLampPose(lampPoseFor(this.vehicle.kind),riding)
+    this.pool.nearGain=rideNearGain(riding)
     return this.pool
   }
   writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3,waterSplit=true):number {
@@ -1062,6 +1067,8 @@ class VehicleEffects {
     const coneFade=this.coneFade.value
     this.coneLevel=v.zorbed?0:coneFade??night
     if(this.headlightRig){
+      const riding=this.riding,nearGain=rideNearGain(riding)
+      for(const spot of this.spots)if(spot instanceof HeadlightSpot)spot.nearGain=nearGain
       const wantAttached=headlightsEnabled.value||(fade!==undefined&&fade>0)
       const isAttached=this.headlightRig.parent===w.game.scene
       if(wantAttached&&!isAttached){
@@ -1077,7 +1084,7 @@ class VehicleEffects {
       // The Jet's two spots share the same total intensity as its former single spot.
       const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH
       if(intensity>0){
-        const pose=lampPoseFor(v.kind)
+        const pose=rideLampPose(lampPoseFor(v.kind),riding)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){
@@ -1096,7 +1103,7 @@ class VehicleEffects {
         }
       }
       const beamBoost=twilightBeamBoost(lightTwilightReadability.value,w.game.renderer.toneMappingExposure)
-      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*beamBoost
+      this.headlightRig.beamIntensity=intensity*headlightBrightness.value*beamBoost*(riding?rideLampLevel.value:1)
     }
     const far=p.distanceToSquared(w.game.camera.position)>drawDistSq
     // Share one liquidKindAt + liquidHeightAt(p.x, p.z) sample between lavaFire, splash detection, and dry checks;
