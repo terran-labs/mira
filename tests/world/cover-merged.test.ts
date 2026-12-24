@@ -138,24 +138,31 @@ describe('merged ground cover draw', () => {
 
   // A kind of plant with none in reach of the spawn pad was never drawn behind the cover, so the
   // first one the player drove up to had its shader built in view (#1045).
-  it('draws every kind of plant in a covered draw, including those that do not grow round the spawn', () => {
+  it('draws every kind of plant in a covered draw, including those that do not grow there', () => {
     const { cover, camera, scene } = coverAt(false)
     try {
       const all = (cover as unknown as { layers: LayerView[] }).layers.flatMap((l) => l.allBatches)
       const absent = () => all.filter((b) => b.drawn === 0)
       const seen = () => all.map((b) => b.mesh.visible)
-      camera.position.set(pad.x, 0, pad.z)
-      cover.update()
+      // The nearest place to the spawn where some kinds grow and others do not.
+      for (let step = 0; step < 80; step++) {
+        const turn = step * 2.4, away = 30 * Math.sqrt(step)
+        camera.position.set(pad.x + Math.cos(turn) * away, 0, pad.z + Math.sin(turn) * away)
+        cover.update()
+        if (absent().length > 0 && absent().length < all.length) break
+      }
+      expect(absent().length, 'no place found where a kind of plant is missing').toBeGreaterThan(0)
+      expect(absent().length).toBeLessThan(all.length)
       const there = seen()
-      expect(absent().length).toBeGreaterThan(0)
       cover.prepareCoveredDraw()
-      const missing = new Set(all.map((b) => b.mesh))
-      // What Game does for a covered draw: show each of these meshes, then hide it again.
+      // What Game draws: the meshes on show, and these, which it shows for the draw and hides again.
+      const shown = new Set(all.map((b) => b.mesh).filter((mesh) => mesh.visible))
       for (const mesh of cover.precompileMeshes()) {
         expect(mesh.parent).toBe(scene.getObjectByName('groundcover'))
-        if ((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount > 0) missing.delete(mesh)
+        shown.add(mesh)
       }
-      expect(missing.size).toBe(0)
+      const undrawn = all.filter(({ mesh }) => !shown.has(mesh) || !((mesh.geometry as THREE.InstancedBufferGeometry).instanceCount > 0))
+      expect(undrawn.length, 'kinds of plant whose shader would first be needed in view').toBe(0)
       // The plant drawn for an absent kind has no size, counts as none, and is not left on show.
       for (const b of absent()) expect(b.paramArr[1]).toBe(0)
       expect(absent().length).toBeGreaterThan(0)
