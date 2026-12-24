@@ -185,8 +185,11 @@ describe('voice earshot', () => {
     f.place(b, 0); f.place(a, BEYOND)
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
-    // Far more repeats of the range the room already holds than the voice budget has tokens.
-    for (let i = 0; i < 200; i++) f.send(b, { type: 'voice-range', m: voiceRange.def.max ?? 1600 })
+    // More repeats of the range the room already holds than the voice budget has tokens (24),
+    // inside one second and under the room's cap on messages a second (40), so only the voice
+    // budget could stop the change that follows.
+    f.pass(1_001)
+    for (let i = 0; i < 30; i++) f.send(b, { type: 'voice-range', m: voiceRange.def.max ?? 1600 })
     f.send(b, { type: 'voice-range', m: RANGE })
     await f.settle([a, b])
     expect(b.hears).toEqual([])
