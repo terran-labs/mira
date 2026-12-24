@@ -26,6 +26,7 @@ import { ALPINE_BIG_CAST } from './alpineBig'
 import { ARES_CAST } from './aresFauna'
 import { LifeBudget, setWorldLifeBudget, worldLifeBudget } from './lifeBudget'
 import { params } from '../../../shared/params'
+import { worldVehicles } from '../people'
 
 /**
  * The most times a shadow caster is drawn again in a frame at a shadow level (`gfx.shadowQuality`):
@@ -102,6 +103,9 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       if (!budget.active) { for (let i = 0; i < members.length; i++) members[i].update(seconds); return }
       // Every family asks while it updates; then the budget answers once, before the frame is drawn.
       budget.eye = camera.position
+      // The ring follows every hull this screen simulates, not the camera alone.
+      budget.hulls = worldVehicles()
+      budget.wrap = ctx.data.size
       // The sun's cascades at this shadow level: each one draws every shadow caster again.
       budget.shadowPasses = lifeShadowPasses(Number(params.get('gfx.shadowQuality')?.value ?? 0))
       for (let i = 0; i < members.length; i++) members[i].update(seconds)

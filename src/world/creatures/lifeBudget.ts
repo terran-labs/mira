@@ -13,6 +13,7 @@
  *   - While everyone's asks fit the budget, everyone gets exactly what they asked.
  *   - Over budget, it steps the least visible animals down first: one level each from the far end
  *     inwards, again if that was not enough, and only then hides from the far end.
+ *   - The ring is drawn round every hull this screen simulates as well as round the camera.
  *   - (The ring's edge holds too: once protected, an animal stays so until a quarter further out.)
  *   - An animal inside the protected ring (`life.keepNear` body radii, `life.keepNearMetres`) and
  *     the single nearest animal are never touched. If those alone cost more than the budget, the
@@ -75,6 +76,9 @@ export interface LifeBudgetStats {
   protectedDraws: number
 }
 
+/** A hull the ring is drawn round: its place, and its radius in metres (2 when not given). */
+export interface LifeHull { x: number; y: number; z: number; radius?: number }
+
 export class LifeBudget {
   private size = 0
   /** Per animal, four slots: this frame's cost at near, middle, far, and hidden (always 0), shadow passes included. */
@@ -95,6 +99,15 @@ export class LifeBudget {
   shadowPasses = 0
   /** Where the camera is, in the world: what distance is measured from. The cast sets it before the families update. */
   eye?: THREE.Vector3
+  /**
+   * Every hull this screen simulates (the player's, the bots'), set by the cast each frame. The
+   * protected ring is drawn round each of them as well as round the camera: an animal the budget
+   * hides raises no force field, so no hull may come within reach of a hidden one. The camera is
+   * not always with the vehicle (the stationary and roam cameras, a long orbit), and bots never are.
+   */
+  hulls?: readonly LifeHull[]
+  /** The world's size where it wraps, so a hull across the map's edge is measured the short way; 0 for none. */
+  wrap = 0
   private radius = new Float32Array(0)
   private dist2 = new Float64Array(0)
   private want = new Uint8Array(0)
@@ -210,6 +223,22 @@ export class LifeBudget {
     return l
   }
 
+  /** True when the animal is within the ring (squared metres) of any hull's surface. */
+  private byHull(id: number, ring2: number): boolean {
+    const hulls = this.hulls
+    if (!hulls || !(ring2 > 0)) return false
+    const x = this.px[id], y = this.py[id], z = this.pz[id], wrap = this.wrap > 0 ? this.wrap : 0
+    for (let i = 0; i < hulls.length; i++) {
+      const hull = hulls[i]
+      let dx = hull.x - x, dz = hull.z - z
+      if (wrap) { dx -= Math.round(dx / wrap) * wrap; dz -= Math.round(dz / wrap) * wrap }
+      const dy = hull.y - y, centre = Math.sqrt(dx * dx + dy * dy + dz * dz)
+      const gap = Math.max(0, centre - (hull.radius !== undefined && hull.radius > 0 ? hull.radius : 2))
+      if (gap * gap < ring2) return true
+    }
+    return false
+  }
+
   /** Every animal at its ask, then stepped down from the far end until the totals fit. */
   private allocate(out: Uint8Array, maxTriangles: number, maxDraws: number): void {
     const { sorted, want, tri, drw, kept } = this
@@ -270,8 +299,8 @@ export class LifeBudget {
       // protected until it is a quarter further out (or a quarter further than the nearest), so
       // one standing on the line is not handed its level and stripped of it on alternate frames.
       const reach = grantedIn[id] === frame - 1 && kept[id] ? KEEP_HOLD : 1
-      const near = id === nearest || d2 < keepMetres2 * reach || d2 < keepNear * keepNear * r * r * reach
-        || (reach > 1 && d2 < nearestD2 * reach)
+      const ring2 = Math.max(keepMetres2, keepNear * keepNear * r * r) * reach
+      const near = id === nearest || d2 < ring2 || (reach > 1 && d2 < nearestD2 * reach) || this.byHull(id, ring2)
       kept[id] = near ? 1 : 0
       if (near) { protectedTriangles += this.tri[id * 4 + want[id]]; protectedDraws += this.drw[id * 4 + want[id]] }
       let b = OFFSCREEN - 1, k = OUT_OF_VIEW - 1

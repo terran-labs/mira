@@ -114,6 +114,28 @@ describe('the shared life budget', () => {
     }
   })
 
+  it('keeps an animal beside any hull at its ask, with the camera somewhere else', () => {
+    const h = herd(3, 200)
+    // The animal farthest from the camera, and a hull three metres from it.
+    let far = 0
+    for (let i = 0; i < h.ids.length; i++) if (h.x[i] ** 2 + h.z[i] ** 2 > h.x[far] ** 2 + h.z[far] ** 2) far = i
+    const starved = limits(100, 1)
+    for (let frame = 0; frame < 3; frame++) { ask(h, 0, 0); h.budget.resolve(undefined, starved) }
+    expect(h.budget.granted(h.ids[far]), 'hidden while no hull is near').toBe(LIFE_HIDDEN)
+    h.budget.hulls = [{ x: h.x[far] + 3, y: 0, z: h.z[far], radius: 1.5 }]
+    ask(h, 0, 0); h.budget.resolve(undefined, starved)
+    expect(h.budget.granted(h.ids[far])).toBe(h.want[far])
+    // And across the map's edge, the short way round.
+    h.budget.wrap = 2048
+    h.budget.hulls = [{ x: h.x[far] + 3 - 2048, y: 0, z: h.z[far] + 2048 }]
+    for (let frame = 0; frame < 3; frame++) { ask(h, 0, 0); h.budget.resolve(undefined, starved) }
+    expect(h.budget.granted(h.ids[far])).toBe(h.want[far])
+    h.budget.hulls = []
+    // Its hold on the ring lapses a frame after the hull has gone.
+    for (let frame = 0; frame < 3; frame++) { ask(h, 0, 0); h.budget.resolve(undefined, starved) }
+    expect(h.budget.granted(h.ids[far])).toBe(LIFE_HIDDEN)
+  })
+
   it('does not flip an animal between levels while the camera sways across a line', () => {
     const h = herd(5, 160), cap = limits(30000, 40)
     const last: number[] = []
