@@ -9,7 +9,7 @@ import { VoiceControl } from '../../src/voice/VoiceControl'
 afterEach(() => vi.unstubAllGlobals())
 
 function control(mutedIds: Set<number>) {
-  const makeEl = (): Record<string, unknown> => Object.assign(new EventTarget(), {
+  const makeEl = (): unknown => Object.assign(new EventTarget(), {
     className: '', textContent: '', type: '', hidden: false, open: false, disabled: false, title: '',
     classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
     dataset: {} as Record<string, string>,
