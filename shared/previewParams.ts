@@ -1420,6 +1420,15 @@ export const buildModeEnabled = defineParam<boolean>({
 })
 
 /**
+ * Issue 877 (the owner chose it from the Factory ideas card, 23 December 2026): a built base
+ * as a link. On shows "Copy base link" in the build dock and offers a base that arrives in a
+ * link (?base=) for placing. Off, the default, changes nothing for anyone (src/build/shareBase.ts).
+ */
+export const buildShareLinks = defineParam<boolean>({
+  id: 'build.shareLinks', label: 'Build mode: share a base as a link', group: 'World', scope: 'client', default: false,
+})
+
+/**
  * Issue 559 (Balanced A, owner-selected 10 December 2026). Smooth distant horizon blending and
  * strictly distance-monotonic aerial depth across biomes (src/world/weather/horizonBlend.ts):
  * keeps near water vivid while melting curved oceans into the directional sky horizon color,

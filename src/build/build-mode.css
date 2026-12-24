@@ -137,3 +137,7 @@ html.mira-building .mira-build-chip { display: none; }
 }
 /* While building with a mouse, the world shows a placing cursor. */
 html.mira-building canvas { cursor: crosshair; }
+
+/* A built base as a link (#877). */
+.mira-build-dock .mb-share { border-color: var(--mb-line); padding: 0 12px; }
+.mira-build-chip.has-shared { border-color: var(--mb-lit); color: var(--mb-lit); }

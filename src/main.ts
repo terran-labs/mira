@@ -35,7 +35,7 @@ import { PauseState, type PauseControl } from './core/pause'
 import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
-import { buildModeEnabled } from '../shared/previewParams'
+import { buildModeEnabled, buildShareLinks } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
 import { setSculptSource } from './world/terrain/sculpt'
@@ -1145,6 +1145,7 @@ async function main(): Promise<void> {
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
     solo: () => roomHumans() === 0,
+    shareLinks: () => buildShareLinks.value,
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()

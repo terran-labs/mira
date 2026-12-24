@@ -26,6 +26,7 @@ import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { SHARE_PARAM, decodeBase, placeBlueprint, shareLink, type Blueprint } from './shareBase'
 import './build-mode.css'
 import {
   EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
@@ -57,6 +58,8 @@ export interface BuildHost {
   solo(): boolean
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** True when a built base can be copied as a link and a linked base is offered (#877). */
+  shareLinks?(): boolean
 }
 
 const STORE = 'mira.build.v1:'
@@ -112,7 +115,10 @@ export class BuildMode {
   private readonly cache = new PlacementCache()
   private key = ''
   private active = false
-  private tool: 'place' | 'erase' | 'land' = 'place'
+  private tool: 'place' | 'erase' | 'land' | 'blueprint' = 'place'
+  /** A base that arrived in this page's link, offered for placing (#877). Read once at start. */
+  private shared: Blueprint | null = null
+  private sharing = false
   private kind: PieceKind = PIECE_KINDS[0]
   private group: DockGroup = PIECE_GROUPS[0]
   private yaw = 0
@@ -151,6 +157,7 @@ export class BuildMode {
 
   constructor(private readonly host: BuildHost) {
     this.buildDom()
+    try { this.shared = decodeBase(new URLSearchParams(location.search).get(SHARE_PARAM)) } catch { this.shared = null }
     const { signal } = this.abort
     const capture = { capture: true, signal }
     window.addEventListener('keydown', e => this.onKey(e), capture)
@@ -272,6 +279,8 @@ export class BuildMode {
     document.documentElement.classList.add('mira-building')
     this.dock.hidden = false
     this.chip.classList.add('is-on')
+    // A base that came in the link is in hand as build mode opens.
+    if (this.shared && this.sharing) this.holdShared()
     this.renderShelf()
     this.renderState()
   }
@@ -432,6 +441,12 @@ export class BuildMode {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
+    const sharing = this.host.shareLinks?.() ?? false
+    if (sharing !== this.sharing) {
+      this.sharing = sharing
+      if (!sharing && this.tool === 'blueprint') this.tool = 'place'
+      this.renderState()
+    }
     const solo = this.host.solo()
     if (solo !== this.solo) {
       // Someone arrived or the last guest left: withdraw or restore what was built and shaped.
@@ -451,8 +466,12 @@ export class BuildMode {
       this.renderHint(null)
       return
     }
-    const hit = this.pick(this.tool === 'land')
-    if (this.tool === 'land') {
+    const hit = this.pick(this.tool === 'land' || this.tool === 'blueprint')
+    if (this.tool === 'blueprint') {
+      this.target = null
+      this.candidate = null
+      this.showRing(hit, this.shared?.radius ?? 0, 'blueprint')
+    } else if (this.tool === 'land') {
       this.target = null
       this.candidate = null
       this.showBrush(hit)
@@ -513,6 +532,7 @@ export class BuildMode {
       if (ground) { this.beginStroke(ground); this.stroke = null }
       return
     }
+    if (this.tool === 'blueprint') { this.placeShared(); return }
     const hit = this.pick()
     if (this.tool === 'erase') {
       const target = this.pieceUnder(hit)
@@ -533,14 +553,53 @@ export class BuildMode {
     if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
-  private showBrush(hit: Hit | null): void {
-    if (!hit) {
+  /** Take the base that came in the link in hand, to be set down like any whole base. */
+  private holdShared(): void {
+    if (!this.shared) return
+    this.tool = 'blueprint'
+    this.spanStart = null
+    this.shownShape = ''
+    this.host.setPreview(null)
+    this.renderShelf()
+    this.renderState()
+  }
+
+  private placeShared(): void {
+    const blueprint = this.shared
+    const hit = this.pick(true)
+    if (!blueprint || !hit || this.save.pieces.length + blueprint.pieces.length > MAX_PIECES) return
+    const x = this.snap(hit.x), z = this.snap(hit.z)
+    const y = this.seat(x, z, Math.min(blueprint.radius, 60), true) + this.lift
+    const pieces = placeBlueprint(blueprint, { x, y, z }, this.yaw, this.save.n)
+    this.shownShape = ''
+    this.host.setPreview(null)
+    this.commit({ v: 1, n: this.save.n + pieces.length, pieces: [...this.save.pieces, ...pieces] })
+    this.tool = 'place'
+    this.renderShelf()
+    this.renderState()
+  }
+
+  private copyLink(button: HTMLButtonElement): void {
+    const link = shareLink(this.save, location.origin, location.pathname)
+    if (!link) return
+    const done = (text: string): void => {
+      button.textContent = text
+      setTimeout(() => { button.textContent = 'Copy base link' }, 2200)
+    }
+    const copy = navigator.clipboard?.writeText(link)
+    if (copy) copy.then(() => done('Link copied'), () => done('Could not copy'))
+    else done('Could not copy')
+  }
+
+  private showBrush(hit: Hit | null): void { this.showRing(hit, this.brushRadius, 'brush') }
+
+  private showRing(hit: Hit | null, r: number, what: string): void {
+    if (!hit || r <= 0) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
     // The brush is drawn as a thin lit ring, built from the same parts as a deck.
-    const r = this.brushRadius
-    const shape = `brush|${r}`
+    const shape = `${what}|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
       const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
@@ -731,7 +790,11 @@ export class BuildMode {
       t.clear.textContent = 'Clear all?'
       setTimeout(() => { if (armed) { armed = 0; t.clear.textContent = 'Clear' } }, 4000)
     })
-    this.tools.append(t.erase, el('i'), t.left, t.right, el('i'), t.smaller, t.size, t.bigger, el('i'), t.lower, t.lift, t.raise, el('i'), t.grid, t.shuffle, el('i'), t.undo, t.redo, t.clear)
+    t.share = this.button('Copy base link', 'Copy a link that carries this whole base. Whoever opens it can place it in their own world.', () => this.copyLink(t.share))
+    t.share.classList.add('mb-share')
+    t.shared = this.button('Place shared base', 'Set down the base that came in your link', () => this.holdShared())
+    t.shared.classList.add('mb-share')
+    this.tools.append(t.erase, el('i'), t.left, t.right, el('i'), t.smaller, t.size, t.bigger, el('i'), t.lower, t.lift, t.raise, el('i'), t.grid, t.shuffle, el('i'), t.undo, t.redo, t.clear, el('i'), t.shared, t.share)
 
     for (const finish of FINISHES) {
       const b = el('button', 'mb-finish')
@@ -809,7 +872,13 @@ export class BuildMode {
     t.lift.title = shaping ? 'Brush strength' : 'Height above the ground'
     for (const b of [t.smaller, t.size, t.bigger]) b.disabled = !sized
     for (const b of [t.lower, t.lift, t.raise]) b.disabled = !lifted
-    for (const b of [t.left, t.right]) b.disabled = !placing || this.kind.form === 'span'
+    for (const b of [t.left, t.right]) b.disabled = this.tool === 'blueprint' ? false : !placing || this.kind.form === 'span'
+    t.share.hidden = !this.sharing || !this.save.pieces.length
+    t.shared.hidden = !this.sharing || !this.shared
+    t.shared.classList.toggle('is-on', this.tool === 'blueprint')
+    this.chip.classList.toggle('has-shared', this.sharing && !!this.shared)
+    const label = this.chip.querySelector('span')
+    if (label) label.textContent = this.sharing && this.shared ? 'Place shared base' : 'Build'
     t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
@@ -831,6 +900,13 @@ export class BuildMode {
     let can = false
     if (!this.solo) {
       text = 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+    } else if (this.tool === 'blueprint') {
+      const count = this.shared?.pieces.length ?? 0
+      const room = this.save.pieces.length + count <= MAX_PIECES
+      can = !!hit && room
+      text = !room ? 'This world has no room left for the shared base. Remove some pieces first.'
+        : touch ? `Tap the ground, then press Place to set down the shared base (${count} pieces).`
+          : `Click the ground to set down the shared base (${count} pieces). Wheel turns it.`
     } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
