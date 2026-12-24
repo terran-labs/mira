@@ -18,6 +18,7 @@ import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
+import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import {
@@ -486,6 +487,46 @@ class MeshCollector {
     }
   }
 
+  /**
+   * Tell the guards a level floor is here without drawing it: the same test addTri applies to a
+   * drivable deck face. A fused deck draws a cut top but still opens rails over its whole disc.
+   */
+  addRouteFloor(a: V3, b: V3, c: V3): void {
+    if (this.clearanceOnly) return
+    if ((b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])) this.guards.addSurface(this.clearance.owner, a, b, c)
+  }
+
+  /** Part of a torus ring, from angle `from` to `to`, with its joints where the whole ring has them. */
+  addTorusArc(
+    role: ArchMaterialRole,
+    cx: number, cy: number, cz: number,
+    majorR: number, minorR: number,
+    segU: number, segV: number, from: number, to: number,
+  ): void {
+    const step = (Math.PI * 2) / segU
+    const stops = [from]
+    for (let k = Math.floor(from / step) + 1; k * step < to - 1e-6; k++) if (k * step > from + 1e-6) stops.push(k * step)
+    stops.push(to)
+    for (let i = 0; i + 1 < stops.length; i++) {
+      const cu0 = Math.cos(stops[i]), su0 = Math.sin(stops[i])
+      const cu1 = Math.cos(stops[i + 1]), su1 = Math.sin(stops[i + 1])
+      for (let j = 0; j < segV; j++) {
+        const v0 = (j / segV) * Math.PI * 2
+        const v1 = ((j + 1) / segV) * Math.PI * 2
+        const r0 = majorR + Math.cos(v0) * minorR, y0 = cy + Math.sin(v0) * minorR
+        const r1 = majorR + Math.cos(v1) * minorR, y1 = cy + Math.sin(v1) * minorR
+        this.addQuad(
+          role,
+          [cx + cu0 * r0, y0, cz + su0 * r0],
+          [cx + cu1 * r0, y0, cz + su1 * r0],
+          [cx + cu1 * r1, y1, cz + su1 * r1],
+          [cx + cu0 * r1, y1, cz + su0 * r1],
+          false,
+        )
+      }
+    }
+  }
+
   addTorusRing(
     role: ArchMaterialRole,
     cx: number, cy: number, cz: number,
@@ -593,11 +634,15 @@ function emitPlinth(
   }
 }
 
+/** How far outside a deck's edge its glowing rim runs, m. */
+const DECK_RIM_OFFSET = 0.08
+
 function emitDeck(
   m: MeshCollector,
   d: DeckSpec,
   lod: SpaceBaseLod,
   localGroundY?: (lx: number, lz: number) => number,
+  fused?: FusedDeck,
 ): void {
   const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
@@ -624,7 +669,9 @@ function emitDeck(
       m.addQuad('shell', oB0, oB1, iB1, iB0, false)
       m.addQuad('shell', iT0, iB0, iB1, iT1, true)
     } else {
-      m.addTri('deck', [x, yTop, z], oT1, oT0, true)
+      // A deck fused with a level neighbour draws its cut top below; the rails still see the whole disc.
+      if (fused) m.addRouteFloor([x, yTop, z], oT1, oT0)
+      else m.addTri('deck', [x, yTop, z], oT1, oT0, true)
       m.addTri('shell', [x, yBot, z], oB0, oB1, false)
       // Gentle drivable perimeter bevel apron on ground plazas so low-clearance vehicles roll onto the plaza smoothly.
       if (isGroundPlaza) {
@@ -649,7 +696,28 @@ function emitDeck(
       }
     }
   }
-  if (d.glowRim && lod <= 2) {
+  if (fused) {
+    // One floor over the overlap (deckFuse.ts). Rails were told about the whole disc above, so
+    // these faces are drawn and collide but are not offered to the guards a second time.
+    const route = m.routeSurface
+    m.routeSurface = false
+    for (const poly of fused.top) {
+      const at = (p: readonly [number, number]): V3 => [p[0], yTop, p[1]]
+      if (poly.length === 3) { m.addTri('deck', at(poly[0]), at(poly[1]), at(poly[2]), true); continue }
+      // Corners shared with a neighbour can lie along one side, so fan from the middle: no
+      // triangle is flat and every shared corner stays a corner.
+      let mx = 0, mz = 0
+      for (const p of poly) { mx += p[0]; mz += p[1] }
+      const middle: V3 = [mx / poly.length, yTop, mz / poly.length]
+      for (let i = 0; i < poly.length; i++) m.addTri('deck', middle, at(poly[i]), at(poly[(i + 1) % poly.length]), true)
+    }
+    m.routeSurface = route
+  }
+  if (d.glowRim && lod <= 2 && fused) {
+    // The rim runs only round the outside of the fused floor.
+    const segV = lod === 0 ? 7 : 5
+    for (const [from, to] of fused.rim) m.addTorusArc('glow', x, yTop - thickness * 0.25, z, radius + DECK_RIM_OFFSET, 0.16, sides, segV, from, to)
+  } else if (d.glowRim && lod <= 2) {
     const segV = lod === 0 ? 7 : 5
     m.addTorusRing('glow', x, yTop - thickness * 0.25, z, radius + 0.08, 0.16, sides, segV)
     if (innerRadius > 0.2) {
@@ -2057,6 +2125,10 @@ function emitBasePrimitives(
     const { x, y, z, radius } = plan.arrivalDisc
     m.clearance.reserve(x, z, radius, y, y + LEVIATHAN_MIN_CEILING)
   }
+  // Only a base a player built asks for this; every other plan takes the plain path below.
+  const fused = plan.fuseDecks
+    ? fuseDecks(plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck'), d => deckSideCount(d, lod), d => d.radius + DECK_RIM_OFFSET)
+    : null
   for (const [index, prim] of plan.primitives.entries()) {
     m.clearance.owner = index
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'
@@ -2067,7 +2139,7 @@ function emitBasePrimitives(
     if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
-      case 'deck': emitDeck(m, prim, lod, localGroundY); break
+      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim)); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break

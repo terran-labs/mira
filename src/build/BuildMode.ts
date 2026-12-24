@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
+import { params } from '../../shared/params'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
@@ -35,7 +36,7 @@ import type { PlayerPaths } from '../world/terrain/playerPaths'
 import { CourseRun, courseTime, gatesOf, type Gate } from './course'
 import './build-mode.css'
 import {
-  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
+  EMPTY_SAVE, MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceKind, pieceRadius, pieceTops,
   previewPlan, serializeSave, spanAllowed,
   type BuildPiece, type BuildSave, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
@@ -186,6 +187,9 @@ export class BuildMode {
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
+    // Turning deck fusing on or off rebuilds what stands, so the setting shows at once.
+    const offFuse = params.onChange(id => { if (id === buildFuse.def.id) this.apply(false) })
+    signal.addEventListener('abort', offFuse, { once: true })
     this.loadWorld(true)
     this.tick()
   }
