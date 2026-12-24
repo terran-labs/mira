@@ -44,41 +44,47 @@ export function buildFloeGeometry(shape: number, lod: number): FloeMeshData {
   const blocks = Array.from({ length: corners }, (_, i) => {
     const hollow = i === bite || i === (bite + Math.floor(corners / 2)) % corners
     return {
-      foot: hollow ? 0.8 : 0.88 + random() * 0.1,
-      depth: hollow ? 1.22 : T - random() * 0.65,
+      foot: hollow ? 0.81 : 0.9 + random() * 0.078,
+      depth: hollow ? 1.46 : T - random() * 0.48,
       split: 0.23 + random() * 0.54,
     }
   })
+  const rake = blocks.map(() => random() * 0.042 - 0.018)
   for (let k = 0; k < corners; k++) {
     const next = (k + 1) % corners
-    const a = blocks[k], b = blocks[next]
+    const a = blocks[k]
     const samples = [0, a.split - 0.08, a.split + 0.05, (a.split + 1) / 2]
     for (let j = 0; j < 4; j++) {
       const chip = random() ** 3, lip = random(), cut = random(), ledge = random()
       if (j % stride !== 0) continue
-      const u = samples[j], i = (4 * k + j) / stride
-      const x = poly[2 * k] * (1 - u) + poly[2 * next] * u
-      const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u
-      const block = j < 2 ? a : b
-      const foot = block.foot - 0.014 * cut
-      const depth = block.depth - 0.11 * lip
+      const i = (4 * k + j) / stride
+      const block = j < 2 ? k : next
+      const { foot, depth } = blocks[block]
       const shelf = 1 - 0.016 * ledge
+      const bevel = 0.07 + 0.32 * chip
+      // Both ends of a block share a fracture plane. Trim its lower corners at
+      // different heights and shear the joint sideways as it descends.
+      const base = depth - bevel
+      const joint = j === 0 ? 0 : (a.split - 0.5) * 0.28
       // (fraction of the outline, depth in metres). The sea cuts back under the snow.
       // The ledge below it projects again, then splits into partly submerged blocks.
       const section = [
         [0.997 - 0.003 * chip, 0],
-        [1 - 0.019 * chip, 0.05 + 0.13 * lip],
-        [0.998 - 0.028 * chip, 0.2 + 0.1 * lip],
+        [0.993 - 0.02 * chip, 0.05 + 0.13 * lip],
+        [0.991 - 0.022 * chip, 0.2 + 0.1 * lip],
         [0.99 - 0.029 * cut, W - 0.17 + 0.07 * lip],
         [shelf, W - 0.065 + 0.1 * ledge],
         [shelf - 0.003, W + 0.1 + 0.08 * cut],
-        [0.94 - 0.06 * cut, W + 0.23 + 0.1 * chip],
-        [foot + 0.012, 0.88 + 0.13 * ledge],
-        [foot, depth],
-        [foot - 0.047, depth - 0.08 - 0.18 * cut],
+        [0.97 - 0.042 * cut, W + 0.21 + 0.07 * chip],
+        [foot + rake[block], 0.84],
+        [foot + rake[block] * bevel / (depth - 0.84), base],
+        [foot - 0.012 - 0.026 * cut, depth - 0.6 * bevel],
       ]
       for (let r = 0; r < m; r++) {
         const [s, down] = section[rings[r]]
+        const u = samples[j] + joint * Math.max(0, down - W) / (T - W)
+        const x = poly[2 * k] * (1 - u) + poly[2 * next] * u
+        const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u
         const v = 1 + r * n + i
         positions[v * 3] = x * s
         positions[v * 3 + 1] = -down
