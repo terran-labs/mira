@@ -70,6 +70,7 @@ import { ParamPanel } from './ui/ParamPanel'
 import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
+import { bootLoading } from './ui/LoadingScreen'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, createVehicle } from './vehicles'
@@ -213,6 +214,8 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
+  // The veil stays up while the first world is built, so the lobby is not seen standing still (#866).
+  bootLoading?.firstWorld.expect()
   const lobby = createLobby(game, physics, query.get('name'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
@@ -316,6 +319,7 @@ async function main(): Promise<void> {
   let camera!: ChaseCamera
   try {
     await game.init(() => physics.ready)
+    bootLoading?.firstWorld.engineReady()
     {
       const onLost = game.renderer.onDeviceLost
       game.renderer.onDeviceLost = (info) => {
@@ -1142,6 +1146,8 @@ async function main(): Promise<void> {
   shell.setLobbyAddress(lobbyAddress)
   if (localView && !forgeVisit) shell.restoreLocalReloadView(localView)
   game.start()
+  // After the game's own first frame, which is long too.
+  requestAnimationFrame(() => setTimeout(() => bootLoading?.firstWorld.built()))
   if (showUpdates && !forgeVisit) openUpdatesWhenReady(shell)
 }
 
