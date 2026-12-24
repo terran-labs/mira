@@ -458,8 +458,12 @@ Tropic's Ultra counts 106,529 (248,690). The other worlds have no plants that ca
 Measured on a Pixel 11 Pro (WebGL 2, Medium, one glacial view, 24 December 2026): 60.1 frames a second before and after,
 and 31,784 fewer triangles a frame, the same as the count for that view. The same phone and view on WebGPU with the
 shadows forced on (`?shadows=1`): GPU time a frame 11.14 ms before and 10.98 after at Medium, 12.73 and 12.78 at High,
-inside the spread of one build. The phone stood upright; sideways, and other worlds, are not measured. Nor is desktop
-frame cost.
+inside the spread of one build. The phone stood upright; sideways, and other worlds, are not measured.
+
+Measured on an Apple M2 Max (Chrome, WebGPU, 1280 by 720, four parked bots, four interleaved runs a build, load 4 to 13 on
+12 cores, 24 December 2026), median GPU time a frame before and after: beside an Alpine wood at High 17.6 and 17.2 ms, and
+18.1 with the reach set to 90 m; in a Tropic palm grove 15.6 and 15.9 ms at High, 16.9 and 16.6 at Ultra. A second set of
+the before build gave 17.7, 16.2 and 17.4, so none of these is a measured change.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
