@@ -240,11 +240,16 @@ const helpers = () => {
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const report = {}
+const PHONE_UA = 'Mozilla/5.0 (Linux; Android 16; Pixel 11) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36'
 
 /** A page in the world, by day, settled. */
 async function open(world, seed, size) {
   const phone = size === 'phone'
-  const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
+  // A phone is more than a small window: the game picks its phone budgets from the browser's name and
+  // touch (src/core/device.ts), so a "phone" frame has to announce itself as one.
+  const page = await browser.newPage(phone
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_UA }
+    : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
   const errors = []
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
@@ -262,8 +267,9 @@ async function open(world, seed, size) {
     set('sun.dayLength', 0); set('sun.spatialScale', 0); set('sun.timeOfDay', 13); set('weather.storminess', 0)
     window.hideUi()
     const value = (id) => { const p = s.params.get(id); return p?.value ?? p }
-    return { look: value('terrain.look'), seed: s.terrain.data?.seed, quality: value('gfx.quality'), backend: s.game.renderer.backend?.device ? 'webgpu' : 'webgl2' }
+    return { look: value('terrain.look'), seed: s.terrain.data?.seed, quality: value('gfx.quality'), backend: s.game.renderer.backend?.device ? 'webgpu' : 'webgl2', phoneBrowser: /Mobile/.test(navigator.userAgent), touchPoints: navigator.maxTouchPoints }
   })
+  console.log(`OPEN ${world} seed=${seed} ${size} ${JSON.stringify(setting)}`)
   // Long enough for the start-up veil to lift and the landing to settle.
   await ticks(page, 480)
   return { page, errors, setting }
@@ -292,7 +298,7 @@ async function sheet(world, seed, rows) {
   const cell = (r) => r ? `<figure><img src="${r.path.split('/').pop()}" style="height:${r.size === 'phone' ? 520 : 450}px"><figcaption>${r.shot} · ${r.size} · ${r.drawCalls} draws · ${Math.round(r.triangles / 1000)}k triangles</figcaption></figure>` : '<figure class="none">not taken</figure>'
   const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:18px;background:#14161a;color:#e8e6e1;font:15px/1.3 system-ui}h1{font-size:22px;margin:0 0 12px}.row{display:flex;gap:12px;align-items:flex-end;margin-bottom:14px}figure{margin:0}figcaption{padding:4px 0;color:#b9b6ae}.none{width:240px;height:120px;color:#777}</style>
 <h1>${NAMES[world] ?? world} (${world}), seed ${seed}: vegetation census</h1>
-<p>Entered as an ordinary fresh start (?planet=${world}&amp;seed=${seed}), not a world link.</p>
+<p>Entered as an ordinary fresh start (?planet=${world}&amp;seed=${seed}), not a world link. Desktop frames are level 4 at 1440 by 900. Phone frames are level 2 in a browser that presents as an Android phone with touch, so the game's phone budgets apply; it is still this machine's GPU, not a phone's.</p>
 ${SHOTS.map((shot) => `<div class="row">${sizes.map((size) => cell(rows.find((r) => r.shot === shot && r.size === size && r.path))).join('')}</div>`).join('\n')}`
   const file = `${out}/sheet-${world}-${seed}.html`, png = `${out}/sheet-${world}-${seed}.png`
   await writeFile(file, html)
