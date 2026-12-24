@@ -57,7 +57,8 @@ export function lodWholeShape(drawn: THREE.BufferGeometry, count: number): THREE
   return shape
 }
 
-function put({ mesh, cost, fade }: LodLevelMesh, matrix: THREE.Matrix4, color: THREE.Color | null, share: number): number {
+/** Add one instance to one level, keeping `share` of its pixels. Returns the triangles added. */
+export function putLod({ mesh, cost, fade }: LodLevelMesh, matrix: THREE.Matrix4, color: THREE.Color | null, share: number): number {
   const slot = mesh.count++
   mesh.setMatrixAt(slot, matrix)
   if (color) mesh.setColorAt(slot, color)
@@ -72,8 +73,8 @@ function put({ mesh, cost, fade }: LodLevelMesh, matrix: THREE.Matrix4, color: T
  */
 export function placeLod(levels: readonly LodLevelMesh[], field: LodField, i: number, matrix: THREE.Matrix4, color: THREE.Color | null, edge = 1): number {
   const mix = field.mix[i]
-  if (mix >= 1 || !levels[0].fade) return put(levels[field.level[i]], matrix, color, edge)
-  return put(levels[field.level[i]], matrix, color, lodFadeValue(mix, false)) + put(levels[field.from[i]], matrix, color, lodFadeValue(mix, true))
+  if (mix >= 1 || !levels[0].fade) return putLod(levels[field.level[i]], matrix, color, edge)
+  return putLod(levels[field.level[i]], matrix, color, lodFadeValue(mix, false)) + putLod(levels[field.from[i]], matrix, color, lodFadeValue(mix, true))
 }
 
 /** After the last object: show the mesh if it holds any, and send only the slots in use. */

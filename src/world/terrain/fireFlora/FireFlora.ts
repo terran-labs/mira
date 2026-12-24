@@ -1,9 +1,13 @@
 import * as T from 'three/webgpu'
+import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
+import { LOD_FADE_SHOWN, lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
+import { lodLevelMesh, putLod, uploadLod } from '../../lod/lodInstances'
+import { lodEdge, LodField, lodHysteresis, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -20,15 +24,23 @@ import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, fireSurface } from './surface'
 
+const levels = ['hero', 'mid', 'far'] as const
+/**
+ * The Fire plants' levels (issue 1015): each plant's own distance for its own size, one with an
+ * araucaria's reach (`TREE`, metres) being 1. The last level is an impostor for the three tall kinds
+ * and a light mesh for the rosette, which ends at a reach of its own. Before, near and middle shapes
+ * were dealt out nearest first from a count, so a tree changed because of what else was in view.
+ */
+const TREE = 6.3
+const view = { detail: 1, small: false }
+export const FIRE_LOD = registerLodKind({
+  id: 'fire.flora', levels, transition: 'dither', shadow: 'none',
+  reaches: () => [(view.small ? 16 : 48) * view.detail, (view.small ? 42 : 115) * view.detail],
+})
+
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
-  index: number
-  variant: number
-  x: number
-  z: number
-  d: number
   tilt: T.Quaternion
-  wasTilted: boolean
 }
 
 /** Build shared solid-trunk and spring-plant physics registrations for Fire flora (#710, #802). */
@@ -123,23 +135,14 @@ export function createFireFlora(
   }
   prepare(surface.material, 'instance')
   const tiers = species.map((kind) => {
-    const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
-    return levels.map((lod) => {
-      const geometry = grow(kind, lod, 802)
-      const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
-      mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-      mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
-      mesh.frustumCulled = false
-      mesh.visible = false
-      mesh.receiveShadow = true
-      scene.add(mesh)
-      return {
-        mesh,
-        triangles: geometry.index!.count / 3,
-        indices: new Int32Array(mesh.count).fill(-1),
-        count: 0,
-        dirty: false,
-      }
+    const meshed: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
+    const count = Math.max(1, sites.filter((p) => p.kind === kind).length)
+    return meshed.map((lod) => {
+      const level = lodLevelMesh(grow(kind, lod, 802), surface.material, count, 'Fire ' + kind + ' ' + levels[lod], {
+        tinted: false,
+      })
+      scene.add(level.mesh)
+      return level
     })
   })
   const baked = bakeImpostors(
@@ -151,15 +154,19 @@ export function createFireFlora(
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
   const forms = farGeometry.getAttribute('form') as T.InstancedBufferAttribute
+  const shares = new T.InstancedBufferAttribute(new Float32Array(sites.length).fill(LOD_FADE_SHOWN), 1)
+  farGeometry.setAttribute('lodFade', shares)
   trees.setUsage(T.StreamDrawUsage)
   forms.setUsage(T.StreamDrawUsage)
+  shares.setUsage(T.StreamDrawUsage)
   const far = { value: 0 }
-  // Classify each root once on the CPU. Near and far never overlap,
-  // even when the nearest mesh budget is exhausted inside a dense grove.
+  // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
+  // over to the other, and then each pixel belongs to one of the two.
   const farMaterial = impostorMaterial(
     baked,
     { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
     mobile ? 2 : 3,
+    lodDitherKeep(attribute<'float'>('lodFade', 'float')),
   )
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)
@@ -172,12 +179,14 @@ export function createFireFlora(
     p,
     index,
     variant: species.indexOf(p.kind),
+    size: (tiers[species.indexOf(p.kind)][0].mesh.geometry.boundingSphere!.radius * p.scale) / TREE,
     x: p.x,
     z: p.z,
     d: 0,
     tilt: new T.Quaternion(),
-    wasTilted: false,
   }))
+  const field = new LodField(FIRE_LOD, records.length)
+  const largest = records.reduce((most, entry) => (entry.p.kind === 'rosette' ? most : Math.max(most, entry.size)), 0)
   let tiltDirty = false
   const physics = buildFireFloraPhysics(
     records,
@@ -220,7 +229,8 @@ export function createFireFlora(
     lastY = Infinity,
     lastZ = Infinity,
     lastSmall = false,
-    lastSea = NaN
+    lastSea = NaN,
+    elapsed = 0
   return {
     sites,
     stats,
@@ -262,6 +272,7 @@ export function createFireFlora(
         wForms.setUsage(T.StreamDrawUsage)
         wForms.setXYZW(0, 0.001, 0.001, 0, 1)
         wForms.needsUpdate = true
+        warmImpostorGeo.setAttribute('lodFade', new T.InstancedBufferAttribute(new Float32Array([LOD_FADE_SHOWN]), 1))
         warmImpostor = new T.Mesh(warmImpostorGeo, farMaterial)
         warmImpostor.name = 'Fire impostors warm-up'
         warmImpostor.visible = false
@@ -285,15 +296,20 @@ export function createFireFlora(
         surface.dusk.value = 1 - T.MathUtils.smoothstep(sun.y, -0.06, 0.24)
       }
       const small = mobile || qualityLevel.value <= 2
+      elapsed += Math.max(0, Math.min(0.1, dt))
       if (
         !tiltDirty &&
+        // A change of level runs on the clock, so it is drawn to its end with a still camera too.
+        !field.fading &&
         small === lastSmall &&
         lastSea === sea &&
         Math.abs(lastRotation.dot(camera.quaternion)) > 0.99999 &&
         lastProjection.equals(camera.projectionMatrix) &&
         (eye.x - lastX) ** 2 + (eye.y - lastY) ** 2 + (eye.z - lastZ) ** 2 < 0.25
-      )
+      ) {
+        elapsed = 0
         return
+      }
       tiltDirty = false
       lastX = eye.x
       lastY = eye.y
@@ -308,7 +324,15 @@ export function createFireFlora(
       nearby.length = 0
       distant.length = 0
       const farSq = far.value * far.value
-      const nearLimitSq = (small ? 82 : 155) ** 2
+      view.small = small
+      view.detail = qualityBudget(resolvedQualityProfile()).detail
+      const reaches = FIRE_LOD.reaches(),
+        zoom = lodViewFactor(camera.fov)
+      // Every tree past this is an impostor. A fifth over the last switch, so a tree leaving at
+      // speed is done handing over before it gets there.
+      const rosettes = small ? 82 : 155
+      const meshes = (1.2 * (1 + lodHysteresis.value) * reaches[1] * largest) / zoom
+      const nearLimitSq = Math.max(rosettes, meshes) ** 2
       const visit = (list: typeof records) => {
         for (let i = 0; i < list.length; i++) {
           const entry = list[i]
@@ -317,7 +341,7 @@ export function createFireFlora(
           entry.x = nearestImage(p.x, eye.x, size)
           entry.z = nearestImage(p.z, eye.z, size)
           const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
-          if (d2 > farSq || (p.kind === 'rosette' && d2 > nearLimitSq)) continue
+          if (d2 > farSq || (p.kind === 'rosette' && d2 > rosettes * rosettes)) continue
           entry.d = d2
           // Only sort candidates for a mesh. Keep the distant forest in stable
           // planting order so tiny camera movements do not reshuffle the batch.
@@ -325,7 +349,7 @@ export function createFireFlora(
             distant.push(entry)
             continue
           }
-          // Do not spend the limited mesh slots on trunks behind the driver.
+          // Draw no trunk behind the driver.
           // Enclose both the upright and curved positions, including the crown.
           const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
           const drop = Math.abs(curveDrop(entry.x, entry.z))
@@ -349,68 +373,52 @@ export function createFireFlora(
         distant.sort((a, b) => a.index - b.index)
       }
       nearby.sort((a, b) => a.d - b.d)
-      for (const entry of distant) nearby.push(entry)
-      for (const b of batches) {
-        b.count = 0
-        b.dirty = false
-      }
+      for (const b of batches) b.mesh.count = 0
       stats.hero = stats.mid = stats.far = stats.draws = stats.triangles = 0
       let count = 0,
-        dirty = false
-      for (const entry of nearby) {
-        const { p, index, variant, x, z, d } = entry
-        if (small && stats.triangles >= 69500) break
-        const lod =
-          d < (small ? 16 : 32) ** 2 && stats.hero < (small ? 3 : 18)
-            ? 0
-            : d < (small ? 42 : 85) ** 2 && stats.mid < (small ? 6 : 64)
-              ? 1
-              : 2
-        const batch = tiers[variant][lod]
-        if (!batch) {
-          if (previous[count] !== index) {
-            trees.setXYZW(count, p.x, p.y - 0.08, p.z, p.yaw)
-            forms.setXYZW(count, p.scale, p.scale, variant, 1)
-            previous[count] = index
-            dirty = true
-          }
-          count++
-          stats.far++
-          stats.triangles += 2
-          continue
+        moved = false,
+        faded = false
+      const draw = (entry: (typeof records)[number], level: number, share: number) => {
+        const { p, index, variant } = entry
+        const batch = tiers[variant][level]
+        stats[levels[level]]++
+        if (batch) {
+          stats.triangles += putLod(batch, matrix, null, share)
+          return
         }
-        if (lod === 2 && batch.count >= (small ? 20 : 60)) continue
-        const { mesh, indices } = batch,
-          i = batch.count++
-        const tilted = entry.tilt.w < 0.9999995 || entry.tilt.x !== 0 || entry.tilt.z !== 0
-        if (
-          tilted ||
-          entry.wasTilted ||
-          indices[i] !== index ||
-          mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
-          mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)
-        ) {
-          entry.wasTilted = tilted
-          composeTiltedMatrix(matrix, x, p.y - 0.08 * p.scale, z, p.yaw, p.scale, p.scale, p.scale, entry.tilt)
-          mesh.setMatrixAt(i, matrix)
-          indices[i] = index
-          batch.dirty = true
+        if (previous[count] !== index) {
+          trees.setXYZW(count, p.x, p.y - 0.08, p.z, p.yaw)
+          forms.setXYZW(count, p.scale, p.scale, variant, 1)
+          previous[count] = index
+          moved = true
         }
-        if (lod === 0) stats.hero++
-        else if (lod === 1) stats.mid++
-        else stats.far++
-        stats.triangles += batch.triangles
+        if (shares.array[count] !== Math.fround(share)) {
+          shares.array[count] = share
+          faded = true
+        }
+        count++
+        stats.triangles += 2
       }
+      field.begin()
+      for (const entry of nearby) {
+        const { p, index } = entry,
+          distance = Math.sqrt(entry.d)
+        const level = field.step(index, (distance * zoom) / entry.size, elapsed, reaches),
+          mix = field.mix[index]
+        composeTiltedMatrix(matrix, entry.x, p.y - 0.08 * p.scale, entry.z, p.yaw, p.scale, p.scale, p.scale, entry.tilt)
+        if (mix < 1) {
+          draw(entry, level, lodFadeValue(mix, false))
+          draw(entry, field.from[index], lodFadeValue(mix, true))
+        } else draw(entry, level, p.kind === 'rosette' ? lodEdge(distance, rosettes) : LOD_FADE_SHOWN)
+      }
+      elapsed = 0
+      for (const entry of distant) draw(entry, 2, LOD_FADE_SHOWN)
       farGeometry.instanceCount = count
       impostors.visible = count > 0
       if (count) stats.draws++
-      if (dirty) trees.needsUpdate = forms.needsUpdate = true
-      for (const b of batches) {
-        b.mesh.count = b.count
-        b.mesh.visible = b.count > 0
-        if (b.count) stats.draws++
-        if (b.dirty) b.mesh.instanceMatrix.needsUpdate = true
-      }
+      if (moved) trees.needsUpdate = forms.needsUpdate = true
+      if (faded) shares.needsUpdate = true
+      for (const b of batches) if (uploadLod(b)) stats.draws++
     },
     dispose() {
       physics.dispose()

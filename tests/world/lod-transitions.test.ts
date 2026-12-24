@@ -19,6 +19,7 @@ import '../../src/world/terrain/tropicFlora/TropicFlora'
 import '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import '../../src/world/terrain/starBloom/StarBlooms'
 import '../../src/world/terrain/mireFlora/grove'
+import '../../src/world/terrain/fireFlora/FireFlora'
 
 const FRAME = 1 / 60
 
