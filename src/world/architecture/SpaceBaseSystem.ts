@@ -22,6 +22,8 @@ import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
+import { ARRIVAL_KEY, buildArrival, buildArrivalGlow, buildArrivalSeconds, type ArrivalState } from './baseArrival'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
@@ -95,6 +97,17 @@ interface PendingBaseBuild {
   readonly localGroundY?: (lx: number, lz: number) => number
 }
 
+/** The piece a player has just placed, in world coordinates: its centre, its foot and its radius (m). */
+export interface BaseArrivalCue {
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly radius: number
+}
+
+const reducedMotion = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
   readonly isArrival: boolean
@@ -124,6 +137,15 @@ export class SpaceBaseSystem implements System {
   private readonly clock = uniform(0).setGroup(renderGroup)
   private readonly glowGain = uniform(0.85).setGroup(renderGroup)
   private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
+  // The build-in sweep (baseArrival.ts): one branch of the shared materials, off while look is 0.
+  private readonly arrivalLook = uniform(0).setGroup(renderGroup)
+  private readonly arrivalSeconds = uniform(1.1).setGroup(renderGroup)
+  private readonly arrivalGain = uniform(1).setGroup(renderGroup)
+  // Night lighting (baseNight.ts): 0 by day or with the setting off.
+  private readonly night = uniform(0).setGroup(renderGroup)
+  private nightSky = 0
+  /** Player bases whose newest piece is still arriving. */
+  private readonly arriving: THREE.Group[] = []
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
@@ -159,8 +181,9 @@ export class SpaceBaseSystem implements System {
     private readonly streamColliders = false,
   ) {
     this.group.name = 'space-bases'
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock)
+    const arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, arrival, this.night)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, arrival, this.night)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
@@ -212,6 +235,8 @@ export class SpaceBaseSystem implements System {
   setDaylight(daylight: number): void {
     const d = Math.max(0, Math.min(1, Number.isFinite(daylight) ? daylight : 0.5))
     this.glowGain.value = 1.45 - d * 0.83
+    this.nightSky = nightLevel(d)
+    this.night.value = this.nightSky * basesNightLights.value
   }
 
   /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
@@ -234,6 +259,8 @@ export class SpaceBaseSystem implements System {
   }
 
   private disposeEntry(entry: BaseEntry): void {
+    const arriving = this.arriving.indexOf(entry.root)
+    if (arriving >= 0) this.arriving.splice(arriving, 1)
     entry.buildCtx = null
     entry.colliderData = null
     for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
@@ -275,8 +302,12 @@ export class SpaceBaseSystem implements System {
    * plan. A placement object already shown keeps its meshes and collider, so an edit rebuilds
    * only the island it touched. The world's own bases are never rebuilt here, and the shared
    * materials are reused, so nothing new is compiled.
+   *
+   * `arrive` names the piece the player has just placed. Only then does the island that holds it
+   * play the build-in sweep, over that piece alone. A save loading, an undo, a world rebuild or
+   * any other call passes nothing and the bases are simply there.
    */
-  setPlayerBases(placements: readonly SpaceBasePlacement[]): void {
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
     this.playerBases = placements
     const keep = new Set(placements)
     const shown = new Set<SpaceBasePlacement>()
@@ -287,11 +318,58 @@ export class SpaceBaseSystem implements System {
       this.disposeEntry(entry)
       this.entries.splice(i, 1)
     }
-    placements.forEach((p, i) => { if (!shown.has(p)) this.buildEntry(p, i, false, true) })
+    placements.forEach((p, i) => {
+      if (shown.has(p)) return
+      this.buildEntry(p, i, false, true)
+      if (arrive) this.beginArrival(this.entries[this.entries.length - 1], arrive)
+    })
     this.group.visible = this.entries.length > 0
     this.resetPlacementCache()
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /**
+   * Start the build-in sweep on a base just built around a newly placed piece. Does nothing when
+   * the look is off, the player asked for reduced motion, or the piece is not part of this base.
+   */
+  private beginArrival(entry: BaseEntry, cue: BaseArrivalCue): void {
+    this.syncArrivalParams()
+    if (this.arrivalLook.value < 0.5 || reducedMotion()) return
+    if (![cue.x, cue.y, cue.z, cue.radius].every(Number.isFinite) || !(cue.radius > 0)) return
+    const p = entry.placement
+    const dx = cue.x - p.x, dz = cue.z - p.z
+    if (Math.hypot(dx, dz) > (p.plan?.footprintRadius ?? p.footprintRadius) + cue.radius) return
+    // World to the base's own frame: the inverse of the turn buildEntry gives its root.
+    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+    const lx = dx * cosY - dz * sinY, lz = dx * sinY + dz * cosY, foot = cue.y - p.y
+    // The sweep climbs the new piece, not the whole island: find the top of what stands in it.
+    let top = foot + 1
+    const position = (entry.solidMeshes[1] ?? entry.solidMeshes[3]).geometry.getAttribute('position')
+    const reach = (cue.radius + 0.5) ** 2
+    for (let v = 0; v < position.count; v++) {
+      const y = position.getY(v)
+      if (y > top && (position.getX(v) - lx) ** 2 + (position.getZ(v) - lz) ** 2 <= reach) top = y
+    }
+    const state: ArrivalState = { birth: this.clock.value, cylinder: new THREE.Vector4(lx, foot, lz, cue.radius), height: top - foot }
+    entry.root.userData[ARRIVAL_KEY] = state
+    this.arriving.push(entry.root)
+  }
+
+  private syncArrivalParams(): void {
+    this.arrivalLook.value = Math.round(buildArrival.value)
+    this.arrivalSeconds.value = buildArrivalSeconds.value
+    this.arrivalGain.value = buildArrivalGlow.value
+  }
+
+  /** A finished arrival leaves no trace: the base is then exactly as one loaded from a save. */
+  private settleArrivals(): void {
+    for (let i = this.arriving.length - 1; i >= 0; i--) {
+      const state = this.arriving[i].userData[ARRIVAL_KEY] as ArrivalState | undefined
+      if (state && this.clock.value - state.birth < this.arrivalSeconds.value) continue
+      delete this.arriving[i].userData[ARRIVAL_KEY]
+      this.arriving.splice(i, 1)
+    }
   }
 
   /**
@@ -572,6 +650,15 @@ export class SpaceBaseSystem implements System {
       registerAcrossWater(butterflyMesh, acrossMode)
       freezeMatrix(butterflyMesh)
       root.add(butterflyMesh)
+    }
+
+    // The beacon stands on the base's tallest point, read from its lightest mesh.
+    const outline = solidList[3]!.geometry.getAttribute('position')
+    let peak = 0
+    for (let v = 1; v < outline.count; v++) if (outline.getY(v) > outline.getY(peak)) peak = v
+    if (outline.count > 0 && outline.getY(peak) >= BEACON_MIN_HEIGHT) {
+      const reach = Math.max(40, (p.plan?.footprintRadius ?? p.footprintRadius) * 1.2)
+      root.userData[BEACON_KEY] = new THREE.Vector4(outline.getX(peak), outline.getY(peak), outline.getZ(peak), reach)
     }
 
     root.updateMatrix()
@@ -884,6 +971,9 @@ export class SpaceBaseSystem implements System {
   update(dt: number): void {
     if (this.entries.length === 0) return
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
+    this.syncArrivalParams()
+    this.night.value = this.nightSky * basesNightLights.value
+    if (this.arriving.length) this.settleArrivals()
     this.place()
   }
 

@@ -24,8 +24,16 @@ import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
+import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, sculptKey, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
+import { scatterFor, saveScatter } from './scatterStore'
+import { scatterBrushesFor, scatterStamp, strokeSeed, type ScatterBrush } from './scatterBrush'
+import { MAX_SCATTER, SCATTER, scatterKey, type ScatterKind, type ScatterStamp } from '../world/terrain/scatter'
+import { PATH_BRUSHES, PathEditor, courseKey, coursePreview, pathHint, worldPoursNothing, type PathBrushKind } from './pathBrushes'
+import { NO_PATHS, pathsKey, type PlayerPaths } from '../world/terrain/playerPaths'
+import { CourseRun, courseTime, gatesOf, type Gate } from './course'
+import { pathsFor } from './pathStore'
 import type { RoomBuild } from './roomBuild'
 import { cleanBuildPieces } from '../../shared/buildState'
 import './build-mode.css'
@@ -48,11 +56,12 @@ export interface BuildHost {
   /** True while the player is in a world and no menu is open. */
   playing(): boolean
   touch(): boolean
-  setPlayerBases(placements: readonly SpaceBasePlacement[]): void
+  /** `arrive` marks the piece the player has just placed, so only it builds itself in. */
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
-  /** Desktop only: free the cursor and fly the camera while building; restore on leaving. */
+  /** Free the cursor and fly the camera while building (on touch the drive stick flies it); restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
   /** False while anyone else is in the room. Decides building only where the room carries no builds. */
@@ -65,12 +74,15 @@ export interface BuildHost {
   room?: RoomBuild
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
+  /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
+  scatterKinds?(): readonly ScatterKind[]
   /** Where the player's vehicle is, so nothing is built on top of it. */
   vehicle?(): { x: number; y: number; z: number } | null
 }
 
 const STORE = 'mira.build.v1:'
 const NO_LAND: readonly SculptStamp[] = []
+const NO_SCATTER: readonly ScatterStamp[] = []
 const REACH = 700
 const TURN = Math.PI / 12
 const HISTORY = 60
@@ -79,18 +91,20 @@ const FINISHES: readonly { id: FinishId | undefined; name: string; swatch: strin
   ...(Object.keys(ARCH_PALETTES) as FinishId[]).map(id => ({ id, name: ARCH_PALETTES[id].label, swatch: ARCH_PALETTES[id].glass })),
 ]
 
-interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string }
+interface Brush { readonly kind: SculptKind; readonly name: string; readonly blurb: string; readonly icon: string; readonly path?: PathBrushKind }
 const BRUSHES: readonly Brush[] = [
   { kind: SCULPT.raise, name: 'Raise hills', blurb: 'Lift the ground under the brush. Drag to build a ridge.', icon: 'M2 19l6-9 4 5 3-4 7 8z' },
   { kind: SCULPT.carve, name: 'Carve valleys', blurb: 'Dig the ground away. Below sea level the water comes in.', icon: 'M2 6h4l4 10 3-5 3 5 2-10h4M2 20h20' },
   { kind: SCULPT.level, name: 'Level ground', blurb: 'Flatten to the height where the stroke began. Good under a base.', icon: 'M3 14h18M3 14l3-5M21 14l-3-5M6 9h12M7 18h10' },
   { kind: SCULPT.smooth, name: 'Smooth', blurb: 'Soften sharp edges and steps.', icon: 'M2 16c4 0 4-7 8-7s4 7 8 7 4-3 4-3' },
   { kind: SCULPT.pond, name: 'Pour a pond', blurb: 'Fill the hollow under the brush. The surface finds its own level and never climbs a bank.', icon: 'M12 3c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9zM3 20c2 0 2-1.5 4.5-1.5S10 20 12 20s2-1.5 4.5-1.5S19 20 21 20' },
+  // Roads and rivers (pathBrushes.ts): `kind` is unused for them.
+  ...PATH_BRUSHES.map(b => ({ ...b, kind: SCULPT.smooth })),
 ]
 const LAND = 'Land'
 type DockGroup = PieceGroup | typeof LAND
 
-interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[] }
+interface State { readonly save: BuildSave; readonly land: readonly SculptStamp[]; readonly paths: PlayerPaths; readonly scatter?: readonly ScatterStamp[] }
 
 interface Hit {
   x: number; y: number; z: number
@@ -113,9 +127,13 @@ const icon = (path: string): string =>
 export class BuildMode {
   private save: BuildSave = EMPTY_SAVE
   private land: readonly SculptStamp[] = []
+  private readonly paths = new PathEditor()
   private undone: State[] = []
   private history: State[] = []
-  private brush: Brush = BRUSHES[0]
+  private brush: Brush | ScatterBrush = BRUSHES[0]
+  /** Plants painted by hand in this world (#542, scatter.ts). */
+  private scatter: readonly ScatterStamp[] = []
+  private scatterSeed = 0
   private brushRadius = 30
   private brushStrength = 4
   private stroke: { x: number; z: number; level: number } | null = null
@@ -140,6 +158,7 @@ export class BuildMode {
   private candidate: BuildPiece | null = null
   private target: BuildPiece | null = null
   private shownShape = ''
+  private courseAt: { x: number; y: number; z: number } | null = null
   private shownAt = ''
   private settle = 0
   private frame = 0
@@ -158,6 +177,10 @@ export class BuildMode {
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
 
+  private readonly course = new CourseRun()
+  private gates: Gate[] = []
+  private courseShown = 0
+  private readonly courseChip = el('div', 'mira-course')
   private readonly chip = el('button', 'mira-build-chip')
   private readonly dock = el('div', 'mira-build-dock')
   private readonly tabs = el('div', 'mb-tabs')
@@ -171,6 +194,7 @@ export class BuildMode {
 
   constructor(private readonly host: BuildHost) {
     this.buildDom()
+    this.paths.onChange = paths => { if (this.live && this.canEdit) this.send(room => room.push('r', this.key, paths)) }
     const { signal } = this.abort
     const capture = { capture: true, signal }
     window.addEventListener('keydown', e => this.onKey(e), capture)
@@ -179,7 +203,7 @@ export class BuildMode {
     window.addEventListener('pointerup', e => this.onPointerUp(e), capture)
     window.addEventListener('pointercancel', () => { this.looking = false; this.tap = null }, capture)
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
-    const off = host.onWorldRebuilt(() => this.loadWorld(true))
+    const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.loadWorld(true) })
     signal.addEventListener('abort', off, { once: true })
     this.loadWorld(true)
     this.tick()
@@ -195,6 +219,7 @@ export class BuildMode {
     cancelAnimationFrame(this.frame)
     this.chip.remove()
     this.dock.remove()
+    this.courseChip.remove()
   }
 
   // -------------------------------------------------------------------------------------------
@@ -215,6 +240,8 @@ export class BuildMode {
     try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
     this.save = parseSave(raw)
     this.land = landFor(this.key)
+    this.scatter = scatterFor(this.key)
+    this.paths.load(this.key)
     this.storeOk = true
   }
 
@@ -224,8 +251,11 @@ export class BuildMode {
     try { raw = JSON.parse(localStorage.getItem(STORE + this.key) ?? 'null') } catch { raw = null }
     const own = parseSave(raw), land = landFor(this.key)
     const text = (pieces: readonly BuildPiece[]) => JSON.stringify(cleanBuildPieces(pieces))
+    const scatter = scatterFor(this.key), paths = pathsFor(this.key)
     return (!own.pieces.length || text(own.pieces) === text(this.save.pieces))
       && (!land.length || sculptKey(land) === sculptKey(this.land))
+      && (!scatter.length || scatterKey(scatter) === scatterKey(this.scatter))
+      && (!(paths.r.length || paths.s.length) || pathsKey(paths) === pathsKey(this.paths.paths))
   }
 
   /**
@@ -259,7 +289,9 @@ export class BuildMode {
         // Not our own send coming back: someone else's build, or ours from before a reconnect.
         this.save = parseSave({ v: 1, pieces: room!.pieces(key) ?? [] })
         this.land = room!.land(key) ?? NO_LAND
-        this.storeOk = this.sameAsOwn()
+        this.scatter = room!.scatter(key) ?? NO_SCATTER
+        this.paths.show(key, room!.paths(key) ?? NO_PATHS, false)
+        this.storeOk = this.paths.store = this.sameAsOwn()
         if (!mayEdit) { this.history = []; this.undone = [] }
       }
       this.shown = true
@@ -267,8 +299,10 @@ export class BuildMode {
       this.canEdit = mayEdit && room!.ready(key)
     } else if (live && mayEdit) {
       if (!this.storeOk) this.loadOwn()
-      if (this.save.pieces.length || this.land.length) {
+      if (this.save.pieces.length || this.land.length || this.scatter.length || this.paths.any) {
         room!.push('s', key, this.land)
+        room!.push('r', key, this.paths.paths)
+        room!.push('c', key, this.scatter)
         room!.push('p', key, this.save.pieces)
         this.sentVersion = room!.version
       }
@@ -276,6 +310,8 @@ export class BuildMode {
     } else if (live) {
       this.save = EMPTY_SAVE
       this.land = NO_LAND
+      this.scatter = NO_SCATTER
+      this.paths.show(key, NO_PATHS, false)
       this.storeOk = false
       this.shown = true
       this.canEdit = false
@@ -290,8 +326,11 @@ export class BuildMode {
     this.host.reshape?.()
   }
 
-  private apply(store = true): void {
-    this.host.setPlayerBases(this.shown ? this.cache.placements(this.save, this.world()) : [])
+  private apply(store = true, arrive?: BaseArrivalCue): void {
+    this.host.setPlayerBases(this.shown ? this.cache.placements(this.save, this.world()) : [], arrive)
+    this.gates = this.shown ? gatesOf(this.save.pieces) : []
+    this.course.reset()
+    this.course.best = this.bestTime()
     if (store && this.live && this.canEdit) this.send(room => room.push('p', this.key, this.save.pieces))
     if (store && this.storeOk) {
       try {
@@ -310,35 +349,47 @@ export class BuildMode {
     this.sentVersion = room.version
   }
 
-  private commit(next: BuildSave): void {
+  private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
     this.remember()
     this.save = next
-    this.apply()
+    this.apply(true, arrive)
+    // Painted trees keep off built pieces (scatter.ts KeepOut): regenerate so they step aside.
+    this.keepPaintedTreesOff()
+  }
+
+  /** Painted trees keep off built pieces (scatter.ts KeepOut): once pieces change, regenerate so they step aside. */
+  private keepPaintedTreesOff(): void {
+    if (this.scatter.some(stamp => stamp.k === SCATTER.trees)) this.setScatter(this.scatter)
   }
 
   private remember(): void {
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     if (this.history.length > HISTORY) this.history.shift()
     this.undone = []
   }
 
   private restore(state: State): void {
+    const pieces = state.save !== this.save
     this.save = state.save
     if (state.land !== this.land) this.setLand(state.land, 0)
+    this.paths.close()
+    if (this.paths.set(state.paths)) this.reshapeSoon(0)
+    if (state.scatter && state.scatter !== this.scatter) this.setScatter(state.scatter, 0)
     this.apply()
+    if (pieces) this.keepPaintedTreesOff()
   }
 
   undo(): void {
     const previous = this.canEdit ? this.history.pop() : undefined
     if (!previous) return
-    this.undone.push({ save: this.save, land: this.land })
+    this.undone.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     this.restore(previous)
   }
 
   redo(): void {
     const next = this.canEdit ? this.undone.pop() : undefined
     if (!next) return
-    this.history.push({ save: this.save, land: this.land })
+    this.history.push({ save: this.save, land: this.land, paths: this.paths.paths, scatter: this.scatter })
     this.restore(next)
   }
 
@@ -347,15 +398,36 @@ export class BuildMode {
     this.land = stamps
     if (this.storeOk) saveLand(this.key, stamps)
     if (this.live && this.canEdit) this.send(room => room.push('s', this.key, stamps))
+    this.reshapeSoon(delay)
+  }
+
+  private reshapeSoon(delay = 350): void {
     clearTimeout(this.reshapeTimer)
     this.reshapeTimer = setTimeout(() => this.host.reshape?.(), delay)
   }
 
+  /** Keep the painted plants and regenerate the world to them, as setLand does for the ground. */
+  private setScatter(stamps: readonly ScatterStamp[], delay = 350): void {
+    this.scatter = stamps
+    if (this.storeOk) saveScatter(this.key, stamps)
+    if (this.live && this.canEdit) this.send(room => room.push('c', this.key, stamps))
+    this.reshapeSoon(delay)
+  }
+
+  /** A press that changed nothing (the first point of a road) leaves no step to undo. */
+  private dropEmptyStep(): void {
+    const top = this.history[this.history.length - 1]
+    if (top && top.save === this.save && top.land === this.land && top.paths === this.paths.paths && top.scatter === this.scatter) this.history.pop()
+  }
+
   clearAll(): void {
-    if (!this.canEdit || (!this.save.pieces.length && !this.land.length)) return
+    if (!this.canEdit || (!this.save.pieces.length && !this.land.length && !this.paths.any && !this.scatter.length)) return
     this.remember()
     this.save = { v: 1, n: this.save.n, pieces: [] }
     if (this.land.length) this.setLand([], 0)
+    if (this.scatter.length) this.setScatter([], 0)
+    this.paths.close()
+    if (this.paths.set({ v: 1, r: [], s: [] })) this.reshapeSoon(0)
     this.apply()
   }
 
@@ -367,7 +439,9 @@ export class BuildMode {
     this.loadWorld()
     this.active = true
     this.pointer = null
-    if (!this.host.touch()) this.host.enterFreeCamera()
+    // The overview camera on touch too: from the driving view the vehicle fills the middle of the
+    // screen and the vehicle guard refuses almost every tap.
+    this.host.enterFreeCamera()
     document.documentElement.classList.add('mira-building')
     this.dock.hidden = false
     this.chip.classList.add('is-on')
@@ -383,7 +457,7 @@ export class BuildMode {
     this.candidate = null
     this.shownShape = ''
     this.host.setPreview(null)
-    if (!this.host.touch()) this.host.leaveFreeCamera()
+    this.host.leaveFreeCamera()
     document.documentElement.classList.remove('mira-building')
     this.dock.hidden = true
     this.chip.classList.remove('is-on')
@@ -551,6 +625,7 @@ export class BuildMode {
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
     this.takeUp()
+    this.runCourse(playing)
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (!this.canEdit) {
@@ -576,6 +651,38 @@ export class BuildMode {
       this.showPreview(this.candidate)
     }
     this.renderHint(hit)
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // The course: gates timed in the order they were placed
+
+  private bestKey(): string { return `mira.course.v1:${this.key}:${this.gates.map(g => `${Math.round(g.x)},${Math.round(g.z)}`).join(';')}` }
+
+  private bestTime(): number {
+    if (this.gates.length < 2) return Infinity
+    try { const v = Number(localStorage.getItem(this.bestKey())); return v > 0 ? v : Infinity } catch { return Infinity }
+  }
+
+  private say(text: string, hold = 0): void {
+    this.courseChip.textContent = text
+    this.courseChip.hidden = !text
+    this.courseShown = hold ? performance.now() + hold : 0
+  }
+
+  private runCourse(playing: boolean): void {
+    const v = playing && !this.active && this.gates.length >= 2 ? this.host.vehicle?.() : null
+    if (!v) {
+      if (this.course.running || !this.courseChip.hidden) { this.course.reset(); this.say('') }
+      return
+    }
+    const now = performance.now()
+    const event = this.course.step(this.gates, v.x, v.y, v.z, now)
+    if (event?.kind === 'finish') {
+      if (event.record) { try { localStorage.setItem(this.bestKey(), String(event.seconds)) } catch { /* The time is still shown. */ } }
+      this.say(event.record ? `Course ${courseTime(event.seconds)}. A new best.` : `Course ${courseTime(event.seconds)}. Best ${courseTime(event.best)}.`, 7000)
+    } else if (this.course.running) {
+      this.say(`Gate ${this.course.taken} of ${this.gates.length}  ${courseTime(this.course.seconds(now))}`)
+    } else if (this.courseShown && now > this.courseShown) this.say('')
   }
 
   private showPreview(piece: BuildPiece | null): void {
@@ -619,7 +726,7 @@ export class BuildMode {
     if (!this.active || !this.canEdit) return
     if (this.tool === 'land') {
       const ground = this.pick(true)
-      if (ground) { this.beginStroke(ground); this.stroke = null }
+      if (ground) { this.beginStroke(ground); this.stroke = null; this.dropEmptyStep() }
       return
     }
     const hit = this.pick()
@@ -637,7 +744,9 @@ export class BuildMode {
     this.spanStart = null
     this.shownShape = ''
     this.host.setPreview(null)
-    this.commit({ v: 1, n: this.save.n + 1, pieces: [...this.save.pieces, piece] })
+    // Only this path names an arrival: a load, undo, redo, erase or rebuild shows pieces as built.
+    const arrive = { ...pieceCenter(piece), y: Math.min(piece.y, piece.y2 ?? piece.y), radius: pieceRadius(piece) }
+    this.commit({ v: 1, n: this.save.n + 1, pieces: [...this.save.pieces, piece] }, arrive)
     // The next whole base is a different one, so a row of them is not a row of copies.
     if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
@@ -647,35 +756,61 @@ export class BuildMode {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
-    // The brush is drawn as a thin lit ring, built from the same parts as a deck.
-    const r = this.brushRadius
-    const shape = `brush|${r}`
+    // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
+    // also shows the course the water would take from here (pathBrushes.ts coursePreview).
+    const r = this.brush.path ? 6 : this.brushRadius
+    const course = this.brush.path === 'river' && !worldPoursNothing()
+    const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
       const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
       if (!plan?.plan) return
+      const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
       this.host.setPreview({
         ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [{ kind: 'deck', x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }] },
+        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z)) : [])] },
       })
+      this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
-    this.host.movePreview(hit.x, hit.y + 0.6, hit.z, 0)
+    // A course is drawn where it was traced; a plain ring follows the cursor.
+    const at = course && this.courseAt ? this.courseAt : hit
+    this.host.movePreview(at.x, at.y + 0.6, at.z, 0)
   }
 
   private beginStroke(hit: Hit): void {
     this.remember()
+    if (this.brush.path) {
+      if (this.paths.press(this.brush.path, hit.x, hit.z)) this.reshapeSoon()
+      this.stroke = { x: hit.x, z: hit.z, level: 0 }
+      this.renderState()
+      return
+    }
     this.stroke = { x: Infinity, z: Infinity, level: this.host.heightAt(hit.x, hit.z) }
+    this.scatterSeed = strokeSeed()
     this.paint(hit)
   }
 
   /** Lay a stamp where the brush is, once it has moved far enough from the last one. */
   private paint(hit: Hit): void {
     const stroke = this.stroke
-    if (!stroke || this.land.length >= MAX_STAMPS) return
+    if (stroke && this.brush.path) {
+      if (this.paths.drag(this.brush.path, hit.x, hit.z)) { this.reshapeSoon(); this.renderState() }
+      return
+    }
+    if (!stroke) return
     if (Math.hypot(hit.x - stroke.x, hit.z - stroke.z) < this.brushRadius * 0.45) return
+    const brush = this.brush
+    if ('scatter' in brush) {
+      if (this.scatter.length >= MAX_SCATTER) return
+      stroke.x = hit.x; stroke.z = hit.z
+      this.setScatter([...this.scatter, scatterStamp(brush.scatter, hit.x, hit.z, this.brushRadius, this.scatterSeed)])
+      this.renderState()
+      return
+    }
+    if (this.land.length >= MAX_STAMPS) return
     stroke.x = hit.x
     stroke.z = hit.z
-    const t = this.brush.kind
+    const t = brush.kind
     const a = t === SCULPT.level ? stroke.level : t === SCULPT.smooth ? 0.8 : t === SCULPT.pond ? 0 : this.brushStrength
     this.setLand([...this.land, { t, x: hit.x, z: hit.z, r: this.brushRadius, a }])
     // A pond is poured once per press, not smeared along a drag.
@@ -683,8 +818,12 @@ export class BuildMode {
     this.renderState()
   }
 
-  private chooseBrush(brush: Brush): void {
+  /** The sculpt kind of the brush in hand, or -1 for a scatter brush. */
+  private get sculptKind(): SculptKind | -1 { return 'kind' in this.brush ? this.brush.kind : -1 }
+
+  private chooseBrush(brush: Brush | ScatterBrush): void {
     this.brush = brush
+    this.paths.close()
     this.tool = 'land'
     this.spanStart = null
     this.shownShape = ''
@@ -780,6 +919,7 @@ export class BuildMode {
       }
       return
     }
+    if (this.stroke && this.brush.path) this.dropEmptyStep()
     this.stroke = null
     if (this.looking) { this.looking = false; e.stopImmediatePropagation() }
   }
@@ -873,7 +1013,9 @@ export class BuildMode {
       this.dock.addEventListener(name, e => e.stopPropagation())
       this.chip.addEventListener(name, e => e.stopPropagation())
     }
-    document.body.append(this.chip, this.dock)
+    this.courseChip.hidden = true
+    this.courseChip.setAttribute('role', 'status')
+    document.body.append(this.chip, this.dock, this.courseChip)
     this.renderShelf()
     this.renderState()
   }
@@ -881,7 +1023,7 @@ export class BuildMode {
   private renderShelf(): void {
     for (const tab of this.tabs.children) tab.classList.toggle('is-on', (tab as HTMLElement).dataset.group === this.group)
     if (this.group === LAND) {
-      this.shelf.replaceChildren(...BRUSHES.map(brush => {
+      this.shelf.replaceChildren(...[...BRUSHES, ...scatterBrushesFor(this.host.scatterKinds?.())].map(brush => {
         const card = el('button', 'mb-card')
         card.type = 'button'
         card.classList.toggle('is-on', brush === this.brush && this.tool === 'land')
@@ -908,8 +1050,8 @@ export class BuildMode {
     if (!t.erase) return
     const placing = this.tool === 'place'
     const shaping = this.tool === 'land'
-    const sized = shaping || (placing && !this.kind.fixedSize && !this.kind.form)
-    const lifted = shaping ? this.brush.kind === SCULPT.raise || this.brush.kind === SCULPT.carve : placing && this.kind.form !== 'span'
+    const sized = (shaping && !this.brush.path) || (placing && !this.kind.fixedSize && !this.kind.form)
+    const lifted = shaping ? this.sculptKind === SCULPT.raise || this.sculptKind === SCULPT.carve : placing && this.kind.form !== 'span'
     t.erase.classList.toggle('is-on', this.tool === 'erase')
     t.grid.classList.toggle('is-on', this.grid)
     t.size.textContent = shaping ? `${this.brushRadius} m` : `${Math.round(this.scale * 100)}%`
@@ -922,7 +1064,7 @@ export class BuildMode {
     t.shuffle.hidden = !placing || this.kind.form !== 'base'
     t.undo.disabled = !this.history.length
     t.redo.disabled = !this.undone.length
-    t.clear.disabled = !this.save.pieces.length && !this.land.length
+    t.clear.disabled = !this.save.pieces.length && !this.land.length && !this.paths.any
     for (const b of this.finishRow.children) b.classList.toggle('is-on', ((b as HTMLElement).dataset.finish || undefined) === this.finish)
     for (const card of this.shelf.children) {
       const name = card.querySelector('.mb-name')?.textContent
@@ -942,11 +1084,16 @@ export class BuildMode {
       text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
         : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
           : 'Only the host of this world builds here. What they build and shape, you see and drive on.'
+    } else if (this.tool === 'land' && this.brush.path) {
+      action = 'Shape'
+      const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
+      text = hint.text
+      can = !!hit && hint.can
     } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
-        : this.brush.kind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'

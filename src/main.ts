@@ -38,8 +38,14 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
+import { pathsInPlay } from './build/pathStore'
 import { setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
+import { scatterKindsFor, setScatterKeepOutSource, setScatterSource } from './world/terrain/scatter'
+import { hasGroundFlora } from './world/terrain/flora'
+import { currentTerrainSettings } from './world/terrain/settings'
+import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { setPathsSource } from './world/terrain/playerPaths'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -333,7 +339,11 @@ async function main(): Promise<void> {
       : null
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
-    setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans(), roomBuild))
+    const buildKey = (): string => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`
+    setSculptSource(() => landInPlay(buildKey(), roomHumans(), roomBuild))
+    setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterKeepOutSource(() => keepOutFor(buildKey(), roomBuild))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -1140,16 +1150,20 @@ async function main(): Promise<void> {
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
-    setPlayerBases: placements => terrain.setPlayerBases?.(placements),
+    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive),
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
+    scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     room: roomBuild,
     vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
+      // On a phone the drive stick flies this camera over the ground and the vehicle stays
+      // parked: it takes no drive input until build mode closes (TouchControls.steerElsewhere).
+      if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
       game.input.mouseFire = false
       params.set(camMode.def.id, CAMERA_MODE.roam)
@@ -1168,6 +1182,8 @@ async function main(): Promise<void> {
       }))
     },
     leaveFreeCamera: () => {
+      shell.touch.steerElsewhere(null)
+      camera.roamMove(0, 0)
       if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) params.set(camMode.def.id, cameraBeforeBuild)
       cameraBeforeBuild = null
     },

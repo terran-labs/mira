@@ -8,8 +8,8 @@
  * already knows before it changes shared state.
  */
 import {
-  BUILD_SENDS_PER_10S, BuildAssembler, buildParts, cleanBuildKey, cleanBuildPieces, cleanBuildStamps,
-  type BuildHalf, type WirePiece, type WireStamp,
+  BUILD_HALVES, BUILD_SENDS_PER_10S, BuildAssembler, buildParts, cleanBuildHalf, cleanBuildKey, isBuildHalf,
+  type BuildHalf,
 } from '../shared/buildState'
 import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
@@ -2028,8 +2028,8 @@ export class Room {
   // -------------------------------------------------------------------------------------------
   // Player-built bases and hand-shaped ground (#542, shared/buildState.ts)
 
-  /** The one build this room holds: for world `w`, pieces and stamps with a revision each. */
-  private build: { w: string; p: WirePiece[]; s: WireStamp[]; pr: number; sr: number; from: number } | null = null
+  /** The one build this room holds: for world `w`, each half already checked, with a revision each. */
+  private build: { w: string; d: Record<BuildHalf, unknown[]>; rev: Record<BuildHalf, number>; from: number } | null = null
   /** Which players' clients said they read `build` messages. Older clients are never sent one. */
   private buildCapable = new WeakMap<Player, boolean>()
   private buildInbox = new WeakMap<Player, { parts: BuildAssembler; sends: number[] }>()
@@ -2041,7 +2041,7 @@ export class Room {
    * own state so the sender's view snaps back.
    */
   private onBuild(peer: Peer, player: Player, msg: Extract<ClientMessage, { type: 'build' }>): void {
-    const half = msg.h === 'p' || msg.h === 's' ? msg.h : null
+    const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.q !== 'number') return
     if (player.info.id !== this.host) {
@@ -2056,26 +2056,26 @@ export class Room {
     inbox.sends = inbox.sends.filter(t => now - t < 10_000)
     if (inbox.sends.length >= BUILD_SENDS_PER_10S) return
     inbox.sends.push(now)
-    if (!this.build || this.build.w !== w) this.build = { w, p: [], s: [], pr: 0, sr: 0, from: player.info.id }
+    if (!this.build || this.build.w !== w) this.build = { w, d: { p: [], s: [], c: [], r: [] }, rev: { p: 0, s: 0, c: 0, r: 0 }, from: player.info.id }
     const build = this.build
     build.from = player.info.id
-    if (half === 'p') { build.p = cleanBuildPieces(raw); build.pr++ }
-    else { build.s = cleanBuildStamps(raw); build.sr++ }
+    build.d[half] = cleanBuildHalf(half, raw)
+    build.rev[half]++
     for (const [other, p] of this.players) if (other !== peer) this.sendBuildHalf(other, p, half)
   }
 
   private sendBuildHalf(peer: Peer, player: Player, half: BuildHalf): void {
     const build = this.build
     if (!build || !this.buildCapable.get(player)) return
-    const parts = buildParts<unknown>(half, half === 'p' ? build.p : build.s)
-    const rev = half === 'p' ? build.pr : build.sr
+    const parts = buildParts<unknown>(half, build.d[half])
+    const rev = build.rev[half]
     parts.forEach((d, i) => this.sendTo(peer, { type: 'build', h: half, w: build.w, rev, from: build.from, i, n: parts.length, d }))
   }
 
   /** Everything the room holds, to one player: on joining, and to correct a refused edit. */
   private sendBuild(peer: Peer, player: Player): void {
-    this.sendBuildHalf(peer, player, 's')
-    this.sendBuildHalf(peer, player, 'p')
+    // What the ground is made with first, the pieces that stand on it last.
+    for (const half of BUILD_HALVES) this.sendBuildHalf(peer, player, half)
   }
 
   /** New mode or new round: everyone back to zero. */

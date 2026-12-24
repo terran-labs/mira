@@ -63,8 +63,8 @@ export interface BuildSave {
 
 export const EMPTY_SAVE: BuildSave = { v: 1, n: 1, pieces: [] }
 
-export type PieceGroup = 'Foundations' | 'Structures' | 'Landmarks' | 'Details' | 'Ramps' | 'Whole bases'
-export const PIECE_GROUPS: readonly PieceGroup[] = ['Foundations', 'Structures', 'Landmarks', 'Details', 'Ramps', 'Whole bases']
+export type PieceGroup = 'Foundations' | 'Structures' | 'Landmarks' | 'Details' | 'Ramps' | 'Course' | 'Whole bases'
+export const PIECE_GROUPS: readonly PieceGroup[] = ['Foundations', 'Structures', 'Landmarks', 'Details', 'Ramps', 'Course', 'Whole bases']
 
 /** A level surface on a piece that another piece can stand on. */
 export interface PieceTop { readonly y: number; readonly r: number; readonly inner?: number }
@@ -276,12 +276,29 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     }],
   },
   {
-    id: 'kicker', name: 'Jump kicker', group: 'Ramps', radius: 15, fixedSize: true,
+    id: 'gate', name: 'Race gate', group: 'Course', radius: 9, fixedSize: true,
+    blurb: 'Two or more make a course. Drive through them in the order you placed them and the clock runs.',
+    icon: 'M5 20V7a7 7 0 0 1 14 0v13M9 20V8a3 3 0 0 1 6 0v12M3 20h18',
+    // The opening matches GATE_HALF_SPAN in course.ts, which times the drive through it.
+    make: () => [{ kind: 'arch', x: 0, y: 0, z: 0, yaw: 0, halfSpan: 7.0, height: 11, thickness: 1.3, sweep: 0.6, glowSpine: true, terrainFooting: true }],
+  },
+  {
+    id: 'kicker', name: 'Jump kicker', group: 'Course', radius: 15, fixedSize: true,
     blurb: 'A short ramp with an open lip. Take it at speed.',
     icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
     make: c => [{
       kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
+    }],
+  },
+  {
+    id: 'landing', name: 'Landing ramp', group: 'Course', radius: 21, fixedSize: true,
+    blurb: 'A wide, gentle slope with no rails to clip. Face it toward a kicker and come down on it.',
+    icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
+    make: c => [{
+      kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
+      openTip: true, groundEntry: c.grounded,
+      points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 19, x1: 0, y1: 5.6, z1: -19, steps: 12 }),
     }],
   },
   // Whole bases: the game's own generators, with a seed the player can reroll.
@@ -339,6 +356,18 @@ export function pieceRadius(p: BuildPiece): number {
   if (!kind) return 0
   if (kind.form === 'span') return Math.hypot((p.x2 ?? p.x) - p.x, (p.z2 ?? p.z) - p.z) * 0.5 + RAMP.halfWidth
   return kind.radius * (kind.form === 'base' ? 1 : pieceScale(p))
+}
+
+/**
+ * Ground a piece covers, for keeping painted plants off it (#542, scatter.ts): a capsule along a
+ * ramp or bridge (its ends and half width), a disc of the piece's radius at anything else.
+ */
+export function pieceFootprint(p: BuildPiece): { x: number; z: number; x2: number; z2: number; r: number } | null {
+  const kind = pieceKind(p.k)
+  if (!kind) return null
+  if (kind.form === 'span') return { x: p.x, z: p.z, x2: p.x2 ?? p.x, z2: p.z2 ?? p.z, r: RAMP.halfWidth }
+  const c = pieceCenter(p)
+  return { x: c.x, z: c.z, x2: c.x, z2: c.z, r: pieceRadius(p) }
 }
 
 export function pieceCenter(p: BuildPiece): { x: number; z: number } {

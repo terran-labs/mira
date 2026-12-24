@@ -29,13 +29,13 @@ export function saveLand(key: string, stamps: readonly SculptStamp[]): void {
   } catch { /* A full or forbidden store loses the save, never the session. */ }
 }
 
-/** The room's side of the question, as landStore needs it (roomBuild.ts). */
-export interface RoomLand {
+/** The room's side of the question, as the stores need it (roomBuild.ts). */
+export interface RoomSide {
   readonly live: boolean
   readonly mayEdit: boolean
   readonly heldWorld: string | null
-  land(key: string): readonly SculptStamp[] | null
 }
+export interface RoomLand extends RoomSide { land(key: string): readonly SculptStamp[] | null }
 
 /**
  * Outside a room that carries builds (an older room server), building is for a world the player
@@ -47,16 +47,22 @@ export function buildAllowed(othersInRoom: number): boolean {
 }
 
 /**
- * The stamps the terrain should generate with.
+ * Whose build the world is made with, for any part of it (ground, plants, paths, pieces).
  *  - In a room that carries builds: the room's, for everyone. A host whose room holds nothing for
  *    this world yet brings their own, which build mode then sends (BuildMode.takeUp).
  *  - Otherwise the player's own when alone, none in company.
+ * `held` is the room's part for this world, null when the room holds none or it has not arrived.
  */
-export function landInPlay(key: string, othersInRoom: number, room?: RoomLand): readonly SculptStamp[] {
+export function inPlay<T>(key: string, othersInRoom: number, room: RoomSide | undefined, held: T | null | undefined, own: () => T, none: T): T {
   if (room?.live) {
-    if (room.heldWorld === key) return room.land(key) ?? NO_LAND
-    return room.mayEdit ? landFor(key) : NO_LAND
+    if (room.heldWorld === key) return held ?? none
+    return room.mayEdit ? own() : none
   }
-  return buildAllowed(othersInRoom) ? landFor(key) : NO_LAND
+  return buildAllowed(othersInRoom) ? own() : none
+}
+
+/** The stamps the terrain should generate with (inPlay). */
+export function landInPlay(key: string, othersInRoom: number, room?: RoomLand): readonly SculptStamp[] {
+  return inPlay(key, othersInRoom, room, room?.land(key), () => landFor(key), NO_LAND)
 }
 const NO_LAND: readonly SculptStamp[] = []

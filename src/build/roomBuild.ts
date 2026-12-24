@@ -1,19 +1,22 @@
 /**
- * The room's copy of a world's build (#542): the pieces and shaped ground everyone in the room
- * sees. The room server holds one build per world and replays it to whoever joins
- * (server/room.ts, shared/buildState.ts); this is the client's end of that.
+ * The room's copy of a world's build (#542): the pieces, shaped ground, painted plants, roads and
+ * rivers everyone in the room sees. The room server holds one build per world and replays it to
+ * whoever joins (server/room.ts, shared/buildState.ts); this is the client's end of that.
  *
- * Each half (pieces, stamps) is sent whole and replaces the room's half outright, so when two
- * sends cross the last one the room finishes reading wins. Only the room's host may send, so in
- * practice that happens only across a change of host.
+ * Each half (pieces, stamps, plants, paths) is sent whole and replaces the room's half outright,
+ * so when two sends cross the last one the room finishes reading wins. Only the room's host may
+ * send, so in practice that happens only across a change of host.
  *
  * Nothing here touches local storage: what a guest receives is shown, never saved over their own
  * builds.
  */
 import {
-  BuildAssembler, buildParts, cleanBuildKey, cleanBuildPieces, cleanBuildStamps,
-  type BuildHalf, type WirePiece, type WireStamp,
+  BUILD_HALVES, BuildAssembler, buildParts, cleanBuildHalf, cleanBuildKey, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter,
+  cleanBuildStamps, isBuildHalf,
+  type BuildHalf, type WirePath, type WirePiece, type WireScatter, type WireStamp,
 } from '../../shared/buildState'
+import type { PlayerPaths } from '../world/terrain/playerPaths'
+import type { ScatterStamp } from '../world/terrain/scatter'
 import type { SculptStamp } from '../world/terrain/sculpt'
 
 export interface BuildLink {
@@ -23,20 +26,36 @@ export interface BuildLink {
 
 /**
  * The least time between two sends of the same half; the newest waits and goes out after it.
- * Both halves at this pace stay under the room's limit (BUILD_SENDS_PER_10S).
+ * Every half at this pace stays under the room's limit (BUILD_SENDS_PER_10S).
  */
 const SEND_GAP_MS = 2500
+
+/** What the room holds, in the shapes the game uses. Null: that half has not arrived. */
+interface Held {
+  p: readonly WirePiece[] | null
+  s: readonly SculptStamp[] | null
+  c: readonly ScatterStamp[] | null
+  r: PlayerPaths | null
+}
+const NOTHING = (): Held => ({ p: null, s: null, c: null, r: null })
+const EMPTY = (): Held => ({ p: [], s: [], c: [], r: { v: 1, r: [], s: [] } })
+const perHalf = <T>(make: () => T): Record<BuildHalf, T> => ({ p: make(), s: make(), c: make(), r: make() })
+
+const landOf = (wire: readonly WireStamp[]): SculptStamp[] => wire.map(([t, x, z, r, a]) => ({ t, x, z, r, a }) as SculptStamp)
+const scatterOf = (wire: readonly WireScatter[]): ScatterStamp[] => wire.map(([k, x, z, r, d, s]) => ({ k, x, z, r, d, s }) as ScatterStamp)
+const pathsOf = (wire: readonly WirePath[]): PlayerPaths => ({
+  v: 1, r: wire.filter(line => line.length > 2), s: wire.filter(line => line.length === 2) as [number, number][],
+})
 
 export class RoomBuild {
   private link: BuildLink | null = null
   private world: string | null = null
-  private heldPieces: readonly WirePiece[] | null = null
-  private heldLand: readonly SculptStamp[] | null = null
-  private inbox = { p: new BuildAssembler(), s: new BuildAssembler() }
+  private held: Held = NOTHING()
+  private inbox = perHalf(() => new BuildAssembler())
   private seq = 0
-  private sentAt = { p: -Infinity, s: -Infinity }
-  private waiting: { p?: { key: string; d: unknown[] }; s?: { key: string; d: unknown[] } } = {}
-  private timers: { p?: ReturnType<typeof setTimeout>; s?: ReturnType<typeof setTimeout> } = {}
+  private sentAt = perHalf(() => -Infinity)
+  private waiting: Partial<Record<BuildHalf, { key: string; d: unknown[] }>> = {}
+  private timers: Partial<Record<BuildHalf, ReturnType<typeof setTimeout>>> = {}
   /** Changes whenever what the room holds, or whether it is live, changes. */
   version = 0
   /** Counts welcomes, so a caller can tell a fresh connection from the one it already greeted. */
@@ -67,53 +86,63 @@ export class RoomBuild {
   private clear(): void {
     this.link = null
     this.world = null
-    this.heldPieces = null
-    this.heldLand = null
-    this.inbox = { p: new BuildAssembler(), s: new BuildAssembler() }
+    this.held = NOTHING()
+    this.inbox = perHalf(() => new BuildAssembler())
     this.waiting = {}
-    clearTimeout(this.timers.p)
-    clearTimeout(this.timers.s)
+    for (const half of BUILD_HALVES) clearTimeout(this.timers[half])
     this.timers = {}
-    this.sentAt = { p: -Infinity, s: -Infinity }
+    this.sentAt = perHalf(() => -Infinity)
+  }
+
+  private take(half: BuildHalf, clean: unknown[]): void {
+    if (half === 'p') this.held.p = clean as WirePiece[]
+    else if (half === 's') this.held.s = landOf(clean as WireStamp[])
+    else if (half === 'c') this.held.c = scatterOf(clean as WireScatter[])
+    else this.held.r = pathsOf(clean as WirePath[])
   }
 
   /** One part of a half from the room. */
   onPart(msg: { h?: unknown; w?: unknown; rev?: unknown; i?: unknown; n?: unknown; d?: unknown }): void {
     if (!this.link) return
-    const half = msg.h === 'p' || msg.h === 's' ? msg.h : null
+    const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.rev !== 'number') return
     const raw = this.inbox[half].add(half, w, msg.rev, msg.i as number, msg.n as number, msg.d)
     if (!raw) return
-    // A half for another world: the room began that world's build with both halves empty.
-    if (w !== this.world) { this.world = w; this.heldPieces = []; this.heldLand = [] }
-    if (half === 'p') this.heldPieces = cleanBuildPieces(raw)
-    else this.heldLand = cleanBuildStamps(raw).map(([t, x, z, r, a]) => ({ t, x, z, r, a }) as SculptStamp)
+    // A half for another world: the room began that world's build with every half empty.
+    if (w !== this.world) { this.world = w; this.held = EMPTY() }
+    this.take(half, cleanBuildHalf(half, raw))
     this.version++
   }
 
-  /** True when the room holds this world's build and both halves of it have arrived. */
-  ready(key: string): boolean { return this.world === key && this.heldPieces !== null && this.heldLand !== null }
+  /** True when the room holds this world's build and every half of it has arrived. */
+  ready(key: string): boolean {
+    return this.world === key && this.held.p !== null && this.held.s !== null && this.held.c !== null && this.held.r !== null
+  }
   /** The room's pieces for this world, or null when it holds none for it. */
-  pieces(key: string): readonly WirePiece[] | null { return this.world === key ? this.heldPieces : null }
+  pieces(key: string): readonly WirePiece[] | null { return this.world === key ? this.held.p : null }
   /** The room's shaped ground for this world, or null when it holds none for it. */
-  land(key: string): readonly SculptStamp[] | null { return this.world === key ? this.heldLand : null }
+  land(key: string): readonly SculptStamp[] | null { return this.world === key ? this.held.s : null }
+  /** The room's painted plants for this world, or null when it holds none for it. */
+  scatter(key: string): readonly ScatterStamp[] | null { return this.world === key ? this.held.c : null }
+  /** The room's roads and rivers for this world, or null when it holds none for it. */
+  paths(key: string): PlayerPaths | null { return this.world === key ? this.held.r : null }
 
   /** Set one half of the room's build for a world. Ignored unless this player may edit. */
   push(half: 'p', key: string, pieces: readonly WirePiece[]): void
   push(half: 's', key: string, stamps: readonly SculptStamp[]): void
-  push(half: BuildHalf, key: string, items: readonly WirePiece[] | readonly SculptStamp[]): void {
+  push(half: 'c', key: string, stamps: readonly ScatterStamp[]): void
+  push(half: 'r', key: string, paths: PlayerPaths): void
+  push(half: BuildHalf, key: string, items: readonly WirePiece[] | readonly SculptStamp[] | readonly ScatterStamp[] | PlayerPaths): void {
     if (!this.mayEdit || !cleanBuildKey(key)) return
-    if (key !== this.world) { this.world = key; this.heldPieces = []; this.heldLand = [] }
+    if (key !== this.world) { this.world = key; this.held = EMPTY() }
     let d: unknown[]
-    if (half === 'p') {
-      d = cleanBuildPieces(items)
-      this.heldPieces = d as WirePiece[]
-    } else {
-      const wire: WireStamp[] = cleanBuildStamps((items as readonly SculptStamp[]).map(s => [s.t, s.x, s.z, s.r, s.a]))
-      this.heldLand = wire.map(([t, x, z, r, a]) => ({ t, x, z, r, a }) as SculptStamp)
-      d = wire
-    }
+    if (half === 'p') d = cleanBuildPieces(items)
+    else if (half === 's') d = cleanBuildStamps((items as readonly SculptStamp[]).map(s => [s.t, s.x, s.z, s.r, s.a]))
+    else if (half === 'c') d = cleanBuildScatter((items as readonly ScatterStamp[]).map(s => [s.k, s.x, s.z, s.r, s.d, s.s]))
+    else { const paths = items as PlayerPaths; d = cleanBuildPaths([...paths.r, ...paths.s]) }
+    // Held as the room will hold it, so host and guests generate the same world.
+    this.take(half, d)
     this.version++
     this.waiting[half] = { key, d }
     const wait = this.sentAt[half] + SEND_GAP_MS - Date.now()

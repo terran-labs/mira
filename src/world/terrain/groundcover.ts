@@ -93,6 +93,7 @@ import {
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { onCaptureClock } from '../../core/clock'
+import { floraAt, type FloraHere } from './scatter'
 export const groundCover = terrainGroundCover
 
 export const groundCoverShade = defineParam({
@@ -1101,6 +1102,8 @@ class Layer {
   private readonly cellX: Int32Array
   private readonly cellZ: Int32Array
   private readonly plant: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
+  /** The painted flora or clear stamp over the cell being grown (scatter.ts floraAt). */
+  private readonly floraHere: FloraHere = { clear: false, extra: 0 }
   private readonly ground: Ground = {
     x: 0, z: 0, y: 0, patch: 0, region: 0, rock: 0, flow: 0, clumpD: 0, clump: 0, outX: 0, outZ: 0, treeLine: 0, pocket: 0,
   }
@@ -2163,6 +2166,18 @@ class Layer {
     let rootCover = 0
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
+    // Painted by hand (#542, scatter.ts): a clear stamp grows nothing here; a flora stamp gives the
+    // cell a few more tries at this planet's own rules, so its own plants come up, only more of them.
+    if (data.scatter?.length && this.kind !== 'motes') {
+      const painted = floraAt(data.scatter, data.size, wx, wz, this.floraHere)
+      if (painted.clear) { p.scale = 0; rootCover = 0 }
+      else if (painted.extra > 0 && !(p.scale > 0) && !this.rootCover && !this.spec.forestFloor) {
+        for (let t = 1; t <= painted.extra && !(p.scale > 0); t++) {
+          p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
+          this.spec.grow(g, hash2(h | 0, t, 0x5ca7), p)
+        }
+      }
+    }
     if (!(p.scale > 0)) return Math.round(rootCover)
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale

@@ -78,7 +78,10 @@ describe('zorb skimming after entering a planet of another size', () => {
     // The worker's answer, as terrainWorker.ts makes it, copied as a transfer would.
     const made = generateTerrain(7, settings), seam = sealSeam(made)
     staged.seed = 7
-    staged.prepared.set(`7:${JSON.stringify(settings)}`, { data: structuredClone(made), seam, ms: 1 })
+    // Under the terrain's own key: a world is also the ground, paths and plants a player added
+    // in build mode (ProceduralTerrain.key), so a key written out here would go stale.
+    const key = (ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }).key(7, settings)
+    staged.prepared.set(key, { data: structuredClone(made), seam, ms: 1 })
     staged.building = 1
     staged.rebuildSteps(1).next()
     expect(before.size).toBe(2048)

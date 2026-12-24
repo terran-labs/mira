@@ -1,6 +1,6 @@
 /**
- * A room carries what its host built and shaped (#542). What must stay true:
- *  - a guest, and someone who joins later, holds the same pieces and stamps as the host;
+ * A room carries what its host built, shaped, painted and laid (#542). What must stay true:
+ *  - a guest, and someone who joins later, holds the same pieces, stamps, plants and paths as the host;
  *  - a client that never said it reads builds is sent none, and is not told the room carries them;
  *  - only the host changes the room's build; anyone else's send changes nothing and is answered
  *    with the room's own;
@@ -12,11 +12,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import {
-  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_STAMPS, buildParts, cleanBuildPieces, cleanBuildStamps,
+  BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
+  MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
 } from '../../shared/buildState'
 import { MAX_PIECES, PIECE_KINDS } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
+import { MAX_RIVERS, MAX_ROADS, MAX_ROAD_POINTS, parsePaths, type PlayerPaths } from '../../src/world/terrain/playerPaths'
+import { MAX_SCATTER, SCATTER, parseScatter, type ScatterStamp } from '../../src/world/terrain/scatter'
 import { MAX_BRUSH, MAX_PONDS, MAX_STAMPS, MIN_BRUSH, SCULPT, parseSculpt, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 class FakePeer implements Peer {
@@ -56,6 +59,8 @@ function join(name: string, reads = true) {
 }
 
 const pieces = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, k: i % 2 ? 'dome' : 'pad', x: i * 3.25, y: 40, z: -i, r: 0.5, s: 1, g: 1 as const }))
+const plants = (count: number): ScatterStamp[] => parseScatter(Array.from({ length: count }, (_, i) => ({ k: i % 3, x: i * 2.5, z: -i - 1, r: 30, d: 0.5, s: 1000 + i })))
+const roads = (): PlayerPaths => parsePaths({ v: 1, r: [[0, 0, 40, 0, 80, 30], Array.from({ length: 128 }, (_, i) => i * 9.5)], s: [[-120, 300.4], [55, -70]] })
 const stamps = (count: number): SculptStamp[] => Array.from({ length: count }, (_, i) => ({ t: SCULPT.raise, x: i, z: -i, r: 30, a: 4 }))
 
 beforeEach(() => {
@@ -72,9 +77,18 @@ describe('a room carries its host\'s build', () => {
     expect(guest.copy.mayEdit).toBe(false)
 
     host.copy.push('s', KEY, stamps(400))
+    host.copy.push('r', KEY, roads())
+    host.copy.push('c', KEY, plants(300))
+    expect(guest.copy.ready(KEY)).toBe(false)
     host.copy.push('p', KEY, pieces(100))
     guest.pump()
     expect(guest.copy.ready(KEY)).toBe(true)
+    expect(guest.copy.scatter(KEY)).toEqual(plants(300))
+    expect(guest.copy.scatter(KEY)).toEqual(host.copy.scatter(KEY))
+    expect(guest.copy.paths(KEY)).toEqual(roads())
+    expect(guest.copy.paths(KEY)).toEqual(host.copy.paths(KEY))
+    expect(guest.copy.paths(KEY)!.r.length).toBe(2)
+    expect(guest.copy.paths(KEY)!.s.length).toBe(2)
     expect(guest.copy.pieces(KEY)).toEqual(host.copy.pieces(KEY))
     expect(guest.copy.land(KEY)).toEqual(host.copy.land(KEY))
     expect(guest.copy.pieces(KEY)!.length).toBe(100)
@@ -84,6 +98,8 @@ describe('a room carries its host\'s build', () => {
     expect(late.welcome.buildWorld).toBe(KEY)
     expect(late.copy.pieces(KEY)).toEqual(host.copy.pieces(KEY))
     expect(late.copy.land(KEY)).toEqual(host.copy.land(KEY))
+    expect(late.copy.scatter(KEY)).toEqual(host.copy.scatter(KEY))
+    expect(late.copy.paths(KEY)).toEqual(host.copy.paths(KEY))
     // Another world's build is not this one's.
     expect(late.copy.pieces('mira:8:3')).toBeNull()
   })
@@ -148,6 +164,16 @@ describe('a room carries its host\'s build', () => {
     expect(seen.land(KEY)).toEqual([{ t: 0, x: 1, z: 2, r: 160, a: 3 }])
 
     expect(cleanBuildPieces(pieces(MAX_BUILD_PIECES + 50)).length).toBe(MAX_BUILD_PIECES)
+    // Plants: an unknown kind, a broken number and a wrong shape go; radius and density are clamped.
+    expect(cleanBuildScatter([[0, 1, 2, 9999, 7, 5], [9, 0, 0, 30, 0.5, 1], [1, 0, null, 30, 0.5, 1], [1, 0, 0, 30, 0.5], { k: 0 }, 'x']))
+      .toEqual([[0, 1, 2, 160, 1, 5]])
+    expect(cleanBuildScatter(Array.from({ length: MAX_BUILD_SCATTER + 50 }, (_, i) => [0, i, 0, 30, 0.5, i])).length).toBe(MAX_BUILD_SCATTER)
+    // Paths: an odd count, a broken number, a point out of the world and a road too long go.
+    expect(cleanBuildPaths([[0, 0, 10, 10], [5, 5], [1, 2, 3], [0, 0, 1e9, 0], [0, Number.NaN], Array.from({ length: 130 }, () => 1), 'x', null]))
+      .toEqual([[0, 0, 10, 10], [5, 5]])
+    const many = [...Array.from({ length: MAX_BUILD_ROADS + 5 }, (_, i) => [0, 0, 50, i]), ...Array.from({ length: MAX_BUILD_RIVERS + 5 }, (_, i) => [i, i])]
+    expect(cleanBuildPaths(many).filter(l => l.length > 2).length).toBe(MAX_BUILD_ROADS)
+    expect(cleanBuildPaths(many).filter(l => l.length === 2).length).toBe(MAX_BUILD_RIVERS)
     expect(cleanBuildStamps(stamps(MAX_BUILD_STAMPS + 50).map(s => [s.t, s.x, s.z, s.r, s.a])).length).toBe(MAX_BUILD_STAMPS)
   })
 
@@ -158,6 +184,12 @@ describe('a room carries its host\'s build', () => {
     expect(MAX_BUILD_STAMPS).toBe(MAX_STAMPS)
     expect(MAX_BUILD_PONDS).toBe(MAX_PONDS)
     expect(MAX_BUILD_PIECES).toBe(MAX_PIECES)
+    expect(MAX_BUILD_SCATTER).toBe(MAX_SCATTER)
+    expect([MAX_BUILD_ROADS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_RIVERS]).toEqual([MAX_ROADS, MAX_ROAD_POINTS, MAX_RIVERS])
+    // What the game stores passes the room unchanged, so host and guests make the same world.
+    for (const k of Object.values(SCATTER)) expect(cleanBuildScatter([[k, 12.3, -4.5, 30, 0.5, 77]])).toEqual([[k, 12.3, -4.5, 30, 0.5, 77]])
+    const stored = roads()
+    expect(cleanBuildPaths([...stored.r, ...stored.s])).toEqual([...stored.r, ...stored.s])
     for (const t of Object.values(SCULPT)) {
       const kept = cleanBuildStamps([[t, 10, -10, 9999, 2], [t, 10, -10, 0, 2]])
       expect(kept.map(s => s[3])).toEqual([MAX_BRUSH, MIN_BRUSH])
@@ -173,7 +205,9 @@ describe('a room carries its host\'s build', () => {
       x2: -8191.99, y2: -5999.99, z2: -8191.99, g2: 0, seed: 0xffffffff, c: 'volcanic',
     }))
     const wide = Array.from({ length: MAX_BUILD_STAMPS }, () => [3, -8191.9, -8191.9, 159.9, -1999.9])
-    for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)]] as const) {
+    const thick = Array.from({ length: MAX_BUILD_SCATTER }, () => [2, -8191.9, -8191.9, 159.9, 0.5, 2147483646])
+    const long = [...Array.from({ length: MAX_BUILD_ROADS }, () => Array.from({ length: MAX_BUILD_ROAD_POINTS * 2 }, () => -8191.9)), ...Array.from({ length: MAX_BUILD_RIVERS }, () => [-8191.9, -8191.9])]
+    for (const [half, list] of [['p', cleanBuildPieces(full)], ['s', cleanBuildStamps(wide)], ['c', cleanBuildScatter(thick)], ['r', cleanBuildPaths(long)]] as const) {
       expect(list.length).toBeGreaterThan(0)
       for (const d of buildParts<unknown>(half, list)) {
         expect(JSON.stringify({ type: 'build', h: half, w: 'w'.repeat(96), rev: 1e9, from: 1e9, i: 99, n: 99, d }).length).toBeLessThan(8192)

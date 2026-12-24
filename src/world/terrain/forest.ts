@@ -220,7 +220,7 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
+export function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
@@ -231,7 +231,7 @@ function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 
 }
 
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
-function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
+export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
   const rivers = data.lava.rivers
   for (let i = 0; i < rivers.length; i++) {

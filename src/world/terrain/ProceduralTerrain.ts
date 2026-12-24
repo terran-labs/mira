@@ -34,7 +34,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
-import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
+import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
@@ -80,6 +80,8 @@ import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, sculptKey } from './sculpt'
+import { currentKeepOut, currentScatter, keepOutKey, scatterKey } from './scatter'
+import { currentPaths, hasPaths, pathsKey, pathTuning } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** A landlocked world's sea, metres: under any ground or carve. */
@@ -714,9 +716,8 @@ export class ProceduralTerrain implements Terrain {
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
-      const sculpt = currentSculpt()
-      this.sculptBuilt = sculptKey(sculpt)
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt })
+      this.builtKey = ProceduralTerrain.key(this.seed, currentTerrainSettings())
+      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut() })
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // The far row and column are the image of the first: make them identical so the
@@ -1088,8 +1089,11 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.worker
   }
-  /** A world is its seed, its settings and any ground the player shaped by hand (sculpt.ts). */
-  private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}` }
+  /** A world is its seed, its settings, any ground the player shaped by hand (sculpt.ts), any roads and rivers they laid (playerPaths.ts) and any plants they painted (scatter.ts). */
+  private static key(seed: number, settings: TerrainSettings): string {
+    const paths = pathsKey(currentPaths())
+    return `${seed | 0}:${JSON.stringify(settings)}:${sculptKey(currentSculpt())}${paths ? `:${paths}` : ''}${scatterKey(currentScatter())}${keepOutKey(currentScatter(), currentKeepOut())}`
+  }
 
   /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
@@ -1114,7 +1118,7 @@ export class ProceduralTerrain implements Terrain {
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
       // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
       // that could not run or went silent is not used again.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt()).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, currentSculpt(), currentPaths(), currentScatter(), currentKeepOut()).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
           // Two worlds at most: the one being entered and perhaps the room's own.
@@ -1222,7 +1226,7 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
-    this.sculptBuilt = sculptKey(currentSculpt())
+    this.builtKey = key
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -2436,15 +2440,15 @@ export class ProceduralTerrain implements Terrain {
   }
 
   baseLook(): number { return this.data.settings.look }
-  /** The hand-shaped ground (sculpt.ts) the ground now standing, or being built, was made with. */
-  private sculptBuilt = ''
+  /** The key (seed, settings and everything the player shaped, laid and painted) of the ground now standing, or being built. */
+  private builtKey = ''
   /**
-   * Regenerate to the shaped ground now in play. Does nothing when the ground already has it, so
-   * a caller may ask whenever the stamps might have changed (a stroke, a room's build arriving).
+   * Regenerate to what the player shaped, laid and painted. Does nothing when the ground already
+   * has it, so a caller may ask whenever any of it might have changed (a stroke, a room's build arriving).
    */
-  reshape(): void { if (sculptKey(currentSculpt()) !== this.sculptBuilt) void this.regenerateStaged() }
+  reshape(): void { if (ProceduralTerrain.key(this.seed, currentTerrainSettings()) !== this.builtKey) void this.regenerateStaged() }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
-  setPlayerBases(placements: readonly SpaceBasePlacement[]): void { this.spaceBases.setPlayerBases(placements) }
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
   /** The piece a player is about to place: see SpaceBaseSystem.setPreview. */
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }
