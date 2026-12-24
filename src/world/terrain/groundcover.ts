@@ -45,7 +45,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { markRange } from '../../fx/updateRanges'
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
 import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, setTint, unit } from './flora'
@@ -2131,10 +2131,13 @@ class Layer {
       for (let i = 0; i < rivers.length; i++) {
         const { width, bounds } = data.lava.rivers[i]
         const near = width * 0.5 + RIVER_MARGIN, half = near + RIVER_WIDEN
-        if (wx < bounds.minX - half || wx > bounds.maxX + half || wz < bounds.minZ - half || wz > bounds.maxZ + half) continue
-        if (riverStripAt(rivers[i], near, wx, wz) >= y - BANK_RISE) return false
+        // The image of this spot nearest the river: its bank may lie across the world's seam.
+        const rx = nearestImage(wx, (bounds.minX + bounds.maxX) * 0.5, worldSize)
+        const rz = nearestImage(wz, (bounds.minZ + bounds.maxZ) * 0.5, worldSize)
+        if (rx < bounds.minX - half || rx > bounds.maxX + half || rz < bounds.minZ - half || rz > bounds.maxZ + half) continue
+        if (riverStripAt(rivers[i], near, rx, rz) >= y - BANK_RISE) return false
         // The water may run on to the bank of a wider channel: nothing grows on ground under it.
-        if (riverStripAt(rivers[i], half, wx, wz) >= y + 0.1) return false
+        if (riverStripAt(rivers[i], half, rx, rz) >= y + 0.1) return false
       }
     }
     // The hot margin beside lava grows nothing (issue 401, lavaBanks.ts): its edge is ragged over

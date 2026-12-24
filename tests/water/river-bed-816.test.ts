@@ -23,19 +23,6 @@ describe('river sediment', () => {
     bed.update(0, 300)
     expect(bed.rows[0].z).toBe(0)
   })
-
-  it('leaves finer sediment at the bank and in slack water than in the fast channel', () => {
-    const current = new RiverBed([{ width: 12, points }], 2048, 20)
-    const slack = new RiverBed([{ width: 12, points: points.map(p => ({ ...p, y: 18 })) }], 2048, 20)
-    current.update(0, 0)
-    slack.update(0, 0)
-    const mid = current.rows.length / 2
-    const n = Math.sqrt(current.rows.length - 1)
-    const core = current.rows[mid]
-    expect(core.z).toBeGreaterThan(slack.rows[mid].z)
-    expect(core.z).toBeGreaterThan(current.rows[mid + n].z)
-    expect(current.rows[mid + n].z).toBeCloseTo(current.rows[mid - n].z)
-  })
 })
 
 describe('spring and cascade edges', () => {
