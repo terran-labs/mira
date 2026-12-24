@@ -1,6 +1,6 @@
 import type * as THREE from 'three/webgpu'
 
-export type Category = 'Structures' | 'Vegetation' | 'Vehicles' | 'Creatures' | 'FX'
+export type Category = 'Structures' | 'Vegetation' | 'Vehicles' | 'NPCs' | 'FX'
 export interface Model {
   object: THREE.Object3D
   update?(dt: number): void
@@ -26,7 +26,7 @@ export interface Choice {
 export interface Exhibit {
   id: string
   label: string
-  category: Category | 'NPCs'
+  category: Category
   build(look: number, ctx: {renderer: THREE.WebGPURenderer; camera: THREE.PerspectiveCamera}): Model | Promise<Model>
   parameters?: string[]
   /** The same in every biome, so there is no lineup of it. */

@@ -1,15 +1,23 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
+import { exhibits } from '../../src/dev/theLab/catalog'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
-import { npcStudyFromQuery, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+import { sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
 
-it('keeps the Omega pilot selection inside NPCs and falls back for unknown studies', () => {
-  const npc = { section: 'npcs', item: 'omega-pilot' }
-  expect(route('forge=npcs&item=omega-pilot')).toEqual(npc)
-  expect(route('forge=npcs&item=rey&vehicle=rey&lineup=1')).toEqual(npc)
-  expect(npcStudyFromQuery(new URLSearchParams('section=npcs&item=rey')).id).toBe(npc.item)
+it('opens every link to the former NPCs and Creatures pages on the one NPCs page', () => {
+  for (const query of ['forge=npcs', 'forge=npcs&item=omega-pilot', 'forge=npcs&item=rey&vehicle=rey&lineup=1', 'forge=creatures']) {
+    expect(sectionFromQuery(forgeRoute(new URLSearchParams(query))), query).toBe('NPCs')
+  }
+  for (const query of ['section=creatures', 'section=Creatures&item=yeti', 'tab=creatures', 'section=npcs&item=omega-pilot']) {
+    expect(sectionFromQuery(new URLSearchParams(query)), query).toBe('NPCs')
+  }
+  // The links the owner has open.
+  for (const item of ['goat-billy', 'deer-buck', 'yeti', 'spinner-dolphin', 'green-turtle']) {
+    expect(route('forge=creatures&item=' + item)).toEqual({ section: 'npcs', item })
+    expect(exhibits.find(exhibit => exhibit.id === item)?.category, item).toBe('NPCs')
+  }
   expect(route('forge=space-bases&mode=drive&vehicle=rey')).toEqual({
     section: 'space bases', mode: 'drive', vehicle: 'rey',
   })
@@ -111,8 +119,8 @@ it('forwards the UFO studies\' own selectors and nothing else', () => {
 })
 
 it('opens one animal at the pose, detail, shapes and light asked for', () => {
-  expect(route('forge=creatures&item=goat-billy&pose=looking-about&detail=far&shapes=phone&light=night&room=secret')).toEqual({
-    section: 'creatures', item: 'goat-billy', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night',
+  for (const forge of ['npcs', 'creatures']) expect(route('forge=' + forge + '&item=goat-billy&pose=looking-about&detail=far&shapes=phone&light=night&room=secret')).toEqual({
+    section: 'npcs', item: 'goat-billy', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night',
   })
-  expect(route('forge=creatures&item=goat-billy&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'creatures', item: 'goat-billy' })
+  expect(route('forge=npcs&item=goat-billy&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'npcs', item: 'goat-billy' })
 })

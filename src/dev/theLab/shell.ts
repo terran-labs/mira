@@ -105,14 +105,6 @@ async function mount() {
     const { mountAudio } = await import('./audioWorkbench')
     if (signal.aborted) return
     await mountAudio(panel, query, signal, portal)
-  } else if (section === 'NPCs') {
-    const panel = document.createElement('section')
-    panel.id = 'npc-panel'
-    panel.setAttribute('aria-labelledby', 'npc-title')
-    main.prepend(panel)
-    const { mountNpcs } = await import('./npcs')
-    if (signal.aborted) return
-    await mountNpcs(panel, query, signal)
   } else if (section === 'Vehicles') {
     const panel = document.querySelector<HTMLElement>('#showroom')!
     panel.hidden = false

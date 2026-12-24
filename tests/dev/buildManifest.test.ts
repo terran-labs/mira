@@ -90,7 +90,7 @@ describe('In This Build', () => {
     for (const section of sections) expect(sectionFromQuery(new URLSearchParams(sectionLink(section, new URLSearchParams())))).toBe(section)
     expect(sectionFromQuery(forgeRoute(new URLSearchParams('forge=in+this+build')))).toBe('In This Build')
     expect(sectionFromQuery(new URLSearchParams('tab=in%20this%20build'))).toBe('In This Build')
-    for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
+    for (const category of ['Vegetation', 'NPCs', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
     for (const id of ['hover-sub-morph', 'jet-headlights', 'buggy-headlights']) expect(vehicleExhibits.some(e => e.id === id), id).toBe(true)
   })
 

@@ -1,16 +1,13 @@
-export const sections = ['In This Build', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'NPCs', 'Space Bases', 'Audio', 'Vegetation', 'Creatures', 'Structures', 'Effects', 'UFO Studies'] as const
+export const sections = ['In This Build', 'Planets', 'Alpine', 'Atmosphere', 'Vehicles', 'Space Bases', 'Audio', 'Vegetation', 'NPCs', 'Structures', 'Effects', 'UFO Studies'] as const
 export type Section = (typeof sections)[number]
 
-export const NPC_STUDIES = [{ id: 'omega-pilot', label: 'Rey, Omega pilot' }] as const
-
-export function npcStudyFromQuery(query: URLSearchParams) {
-  const item = query.get('item')
-  return NPC_STUDIES.find(study => study.id === item) ?? NPC_STUDIES[0]
-}
+/** What a page was called in links that people still have. */
+export const FORMER_NAMES: Readonly<Record<string, Lowercase<Section>>> = { creatures: 'npcs' }
 
 export function sectionFromQuery(query: URLSearchParams): Section | undefined {
-  const requested = query.get('section') ?? query.get('tab')
-  return sections.find((section) => section.toLowerCase() === requested?.toLowerCase())
+  const requested = (query.get('section') ?? query.get('tab') ?? '').toLowerCase()
+  const name = FORMER_NAMES[requested] ?? requested
+  return sections.find((section) => section.toLowerCase() === name)
 }
 export function sectionLink(section: Section, query: URLSearchParams, settings?: Record<string, string>): string {
   const next = new URLSearchParams({ section: section.toLowerCase(), ...settings })
