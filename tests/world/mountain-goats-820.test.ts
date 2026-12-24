@@ -191,7 +191,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       creaturePose(plan, g, m, meet, ground, pose)
       const x = pose.x, z = pose.z, vx = Math.cos(a) * speed, vz = Math.sin(a) * speed
       const vehicle = (t: number): Passing => ({ x: x + vx * (t - meet), z: z + vz * (t - meet), vx, vz })
-      const label = `band ${g} member ${m} drive ${k} at ${speed} m/s`, pace = goatPace.def.default * Math.sqrt(member.spec.scale) * 1.001
+      const label = `band ${g} member ${m} drive ${k} at ${speed} m/s`, pace = 2 * Math.sqrt(member.spec.scale) * 1.001
       const from = meet - 55 / speed - 1, leg = creatureStep(band, m, undefined, meet - 2, spot)?.leg
       doing[!leg ? 'standing' : leg.gait.bound ? 'bounding' : 'walking']++
       let stood = false
@@ -249,7 +249,8 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
             if (afoot && !ride.lift && t > began) fastest = Math.max(fastest, Math.hypot(out.x - seen.x, out.z - seen.z) / FRAME)
             afoot = !ride.lift
             seen.x = out.x; seen.z = out.z
-            out.speed += 1.42 * Math.sqrt(scale)
+            // On foot it goes at up to its briskest walk, as `fastest` holds it to below.
+            out.speed = 2
             lifted ||= ride.lift > 0
             for (let i = 0; off && i < UNDER.length; i++) {
               creatureHip(out, belly, i, hip)
@@ -274,7 +275,8 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         expect.soft(fastest, `${label}, m/s on foot`).toBeLessThan(2.05)
         expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(-.02)
         expect.soft(home, `${label}, back in its place`).toBeLessThan(.02)
-        if (speed < 2) expect.soft(lifted, `${label}, carried by one at walking pace`).toBe(false)
+        // Unless a driver steers after it until they touch: then it is carried rather than driven over.
+        if (speed < 2 && !chasing) expect.soft(lifted, `${label}, carried by one at walking pace`).toBe(false)
         if (!chasing && speed <= 5) passes++
         if (lifted) continue
         if (!chasing && speed <= 5) stepped++
