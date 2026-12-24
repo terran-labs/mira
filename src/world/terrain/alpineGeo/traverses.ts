@@ -850,45 +850,60 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
    * steps, since a vertex sits within reach of points whose floors differ along the grade.) Ground below
    * the floor is filled only inside the floor and only up to maxFill: the outer rock is left to break away.
    */
+  /**
+   * Cut the tread as a swept profile: each point's cross-section covers a strip square to the line, out to a
+   * little past halfway to its neighbours, and every cell takes the lowest cut any strip asks of it (the union
+   * of what is dug out), or, where none cuts, the lowest floor any strip would fill it to. Each cell used to take
+   * the shape of its nearest point on the trace, the tread's outer edge: through a bend and wherever the line
+   * passed near itself, cells in the middle of the tread fell to a point whose cross-section put them on the
+   * wall or past the lip, and the flood found steps of 3 to 6 m in a level tread (#820, look B 349433).
+   */
   function carve(pts: number[], shape: number[]): Done | null {
     const count = pts.length / 4
     let r = 0
     for (let k = 0; k < count; k++) r = Math.max(r, shape[5 * k + 2] + shape[5 * k + 3])
     r += T.maxCut / T.wall + cell
-    const nearest = new Map<number, { d: number; p: number }>()
+    const cut = new Map<number, number>(), cutFloor = new Set<number>(), fillTo = new Map<number, number>()
     for (let p = 0; p < count; p++) {
-      const x = pts[4 * p], z = pts[4 * p + 1]
+      const x = pts[4 * p], z = pts[4 * p + 1], floor = pts[4 * p + 2]
+      const ux = shape[5 * p], uz = shape[5 * p + 1], hin = shape[5 * p + 2], hout = shape[5 * p + 3], cross = shape[5 * p + 4]
+      const a = Math.max(0, p - 1), b = Math.min(count - 1, p + 1)
+      let tx = wrapD(pts[4 * b] - pts[4 * a]), tz = wrapD(pts[4 * b + 1] - pts[4 * a + 1])
+      const tl = Math.hypot(tx, tz) || 1
+      tx /= tl; tz /= tl
+      // Half the spacing to the neighbours, with room for the spread on the outside of a bend.
+      const reachAlong = 0.75 * Math.max(T.step, tl / Math.max(1, b - a)) + cell * 0.5
+      const shift = Math.max(0, pts[4 * p + 3] - T.lip)
       const i0 = Math.floor((x - r + half) / cell), i1 = Math.ceil((x + r + half) / cell)
       const j0 = Math.floor((z - r + half) / cell), j1 = Math.ceil((z + r + half) / cell)
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        const d = Math.hypot(i * cell - half - x, j * cell - half - z)
-        if (d > r) continue
-        const k = idx(i, j), prev = nearest.get(k)
-        if (!prev || d < prev.d) nearest.set(k, { d, p })
+        const dx = wrapD(i * cell - half - x), dz = wrapD(j * cell - half - z)
+        const along = dx * tx + dz * tz
+        if (Math.abs(along) > reachAlong) continue
+        // Offset across the line, positive into the hill, from the tread's centre.
+        const lat = dx * ux + dz * uz - shift
+        if (lat > r || -lat > r) continue
+        const k = idx(i, j)
+        let y: number, onFloor = false
+        if (lat >= 0 ? lat <= hin : -lat <= hout) { y = floor + lat * cross; onFloor = true }
+        else if (lat > 0) y = floor + hin * cross + (lat - hin) * T.wall // the inner step
+        else y = floor - hout * cross // beyond the broken outer edge: only trimmed to the floor's level
+        const c = cut.get(k)
+        if (c === undefined || y < c || (y === c && onFloor)) {
+          cut.set(k, y)
+          if (onFloor) cutFloor.add(k); else cutFloor.delete(k)
+        }
+        if (onFloor) { const f = fillTo.get(k); if (f === undefined || y < f) fillTo.set(k, y) }
       }
     }
     const done: Done = { cells: [], before: [] }
-    for (const [k, { p }] of nearest) {
-      const i = k % n, j = (k - i) / n
-      const px = pts[4 * p], pz = pts[4 * p + 1], floor = pts[4 * p + 2]
-      const ux = shape[5 * p], uz = shape[5 * p + 1], hin = shape[5 * p + 2], hout = shape[5 * p + 3], cross = shape[5 * p + 4]
-      // Offset across the line, positive into the hill, from the tread's centre: the contour plus the shift
-      // that leaves only the lip outside it.
-      const lat = wrapD(i * cell - half - px) * ux + wrapD(j * cell - half - pz) * uz - Math.max(0, pts[4 * p + 3] - T.lip)
-      const inFloor = lat >= 0 ? lat <= hin : -lat <= hout
+    for (const [k, c] of cut) {
       const h = heights[k]
-      let next = h
-      if (inFloor) {
-        const y = floor + lat * cross
-        if (h > y) next = y
-        else if (y - h <= T.maxFill) next = y
-      } else if (lat > 0) {
-        // The inner step, from the tilted floor's inner edge.
-        const y = floor + hin * cross + (lat - hin) * T.wall
-        if (h > y) next = y
-      } else if (h > floor - hout * cross) {
-        // Beyond the broken outer edge the rock is left as it falls, only trimmed to the floor's level.
-        next = floor - hout * cross
+      let next = h, inFloor = false
+      if (c < h) { next = c; inFloor = cutFloor.has(k) }
+      else {
+        const f = fillTo.get(k)
+        if (f !== undefined && f > h && f - h <= T.maxFill) { next = f; inFloor = true }
       }
       // Never lower ground a vehicle already reaches (it is gentle already: leave it as it is), nor cut
       // reserved ground. The floor's cross tilt used to undo whole traverses for a few centimetres on the alp.
