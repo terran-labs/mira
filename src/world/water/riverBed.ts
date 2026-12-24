@@ -235,6 +235,8 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
         // Water that draws no refracted bed cannot light it (surface.ts bedLight): every phone, and
         // Safari on a computer. There the bed carries the moving dapple itself, under the water only.
         if (view.dapple) {
+          // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
+          colour.mulAssign(mix(vec3(1), vec3(0.5, 0.68, 0.72), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
           colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.25).add(1))
         }

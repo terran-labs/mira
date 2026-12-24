@@ -64,14 +64,16 @@ const fallbackEnvCube = new THREE.CubeTexture()
 function createMobileSeaSunF16(fineGlint: boolean) {
   // Specialize only the Sierra graph so the shared ocean/river shader keeps its compact signature.
   // Keep alpha^2 in f32 so glossy water (r = 0.05 -> a2 = 6.25e-6) never flushes to zero in f16 FTZ.
+  // f16 has no steps between 0.9995 and 1, so N.H taken there switches a glint on and off along a
+  // hard edge. `st` is the share of running stream: there the highlight is measured in f32 instead.
   const sN = fineGlint ? 'G' : 'N', sV = fineGlint ? 'Gv' : 'Nv', sH = fineGlint ? 'Gh' : 'Nh'
-  return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,px:f32,pz:f32,t:f32,r:f32,fm:f32,cn:f32,sp:f32,gl:f32,pp:vec4<f32>,sl:f32,op:f32,da:f32${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
+  return wgslFn(`fn ${fineGlint ? 'mobileSierraSunF16' : 'mobileSeaSunF16'}(u:vec3<f32>,v:vec3<f32>,l:vec3<f32>,sc:vec3<f32>,sh:vec3<f32>,px:f32,pz:f32,t:f32,r:f32,fm:f32,cn:f32,sp:f32,gl:f32,pp:vec4<f32>,sl:f32,op:f32,da:f32,st:f32${fineGlint ? ',gn:vec3<f32>' : ''})->vec3<f32>{
 if(l.y<=0.001){return vec3<f32>(0.0);}
 let N=vec3<f16>(u);let V=vec3<f16>(v);let L=vec3<f16>(l);let C=vec3<f16>(sc);
 ${fineGlint ? 'let G=vec3<f16>(gn);' : ''}let Nl=max(dot(${sN},L),0.0h);let Nv=max(dot(N,V),0.002h);let fmM=max(1.0h-f16(fm)*0.85h,0.0h);
 let hr=l+v+vec3<f32>(0.0,1e-4,0.0);let ih=inverseSqrt(max(dot(hr,hr),1e-12));let H=vec3<f16>(hr*ih);let Nh=max(dot(N,H),0.0h);
 ${fineGlint ? 'let Gv=max(dot(G,V),0.002h);let Gh=max(dot(G,H),0.0h);' : ''}var o=vec3<f16>(0.0h);
-if(Nl>0.001h&&${sH}>0.001h){let rf=clamp(r,0.05,1.0);let af=rf*rf;let a2=af*af;let nh=f32(${sH});let d=nh*nh*(a2-1.0)+1.0;let D=a2/max(3.14159265*d*d,1e-7);let nl=f32(Nl);let nv=f32(${sV});let v1=nl*sqrt(nv*nv*(1.0-a2)+a2);let v2=nv*sqrt(nl*nl*(1.0-a2)+a2);let fv=1.0h-max(dot(V,H),0.0h);let fv2=fv*fv;let F=0.04h+0.96h*fv2*fv2*fv;o+=C*(f16(min(D*(0.5/max(v1+v2,1e-6))*f32(F)*nl,8.0))*fmM);}
+if(Nl>0.001h&&${sH}>0.001h){let rf=clamp(r,0.05,1.0);let af=rf*rf;let a2=af*af;let nh=f32(${sH});let off=cross(${fineGlint ? 'gn' : 'u'},hr*ih);let d=select(nh*nh*(a2-1.0)+1.0,dot(off,off)+nh*nh*a2,st>0.5);let D=a2/max(3.14159265*d*d,1e-7);let nl=f32(Nl);let nv=f32(${sV});let v1=nl*sqrt(nv*nv*(1.0-a2)+a2);let v2=nv*sqrt(nl*nl*(1.0-a2)+a2);let fv=1.0h-max(dot(V,H),0.0h);let fv2=fv*fv;let F=0.04h+0.96h*fv2*fv2*fv;o+=C*(f16(min(D*(0.5/max(v1+v2,1e-6))*f32(F)*nl,8.0))*fmM);}
 if(sp>0.001&&gl>0.001&&Nh>0.001h){let vx=v.x+1e-4;let vz=v.z+1e-5;let cf=abs(hr.z*vx-hr.x*vz)*ih*inverseSqrt(max(vx*vx+vz*vz,1e-12))/(0.05+fm*0.03);if(cf<1.0){let cl=1.0h-smoothstep(0.0h,1.0h,f16(cf));let al=f16(pow(max(f32(Nh),0.0),pp.y));let sw=f16(sin(px*0.85+t*1.1)*cos(pz*0.95-t*0.9)*0.5+0.5);let s2=sw*sw;let fr=1.0h-Nv;let fr2=fr*fr;let sc2=cl*al*(s2*s2*1.6h+0.45h)*(fr2*fr2*fr*0.98h+0.02h)*fmM*f16(gl)*f16(sp)*f16(pp.x);o+=C*(min(sc2*f16(pp.z),3.2h)*f16(pp.w)*f16(da));}}
 if(op>0.5&&sl>0.001&&cn>${SSS_CREST[0].toFixed(4)}){let ag=max(dot(V,-normalize(L+N*${SSS_NORMAL_BEND.toFixed(4)}h)),0.0h);if(ag>0.2h){let a2=ag*ag;o+=vec3<f16>(sh)*C*(a2*a2*smoothstep(${SSS_CREST[0].toFixed(4)}h,${SSS_CREST[1].toFixed(4)}h,f16(cn))*f16(sl)*${SSS_GAIN.toFixed(4)}h*f16(da)*fmM);}}
 return vec3<f32>(o);}`)
@@ -561,10 +563,16 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = float(0).toVar(), rzR = float(0).toVar()
       If(float(1).sub(settle).mul(nearR).greaterThan(0.001), () => {
-        // One size of ripple stands in for the swell and the chop surface.ts adds together.
         const q = vec3(riverUv.x.mul(1.6), riverUv.y.sub(time.mul(3)), time.mul(0.9)).toConst()
-        rxR.assign(waterNoise3DFn(q))
-        rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
+        rxR.assign(waterNoise3DFn(q).mul(0.55))
+        rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))).mul(0.55))
+        // Short chop, as on desktop (surface.ts): without it the bank and the sky mirror as blots.
+        const chopKeep = resolved(0.4).toConst()
+        If(chopKeep.greaterThan(0.01), () => {
+          const chop = vec3(riverUv.x.mul(3.6), riverUv.y.sub(time.mul(2.4)).mul(2.6), time.mul(1.5).add(4)).toConst()
+          rxR.addAssign(waterNoise3DFn(chop).mul(chopKeep).mul(0.75))
+          rzR.addAssign(waterNoise3DFn(chop.add(vec3(31.7, 11.9, 0))).mul(chopKeep).mul(0.75))
+        })
       })
       riverRipple.assign(rxR)
       const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).toConst()
@@ -710,7 +718,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const glintNormal: THREE.Node<'vec3'> = resolvedGlint
         ? select(resolvedGlint, upNormal.sub(vec3(lakeSlope.x, 0, lakeSlope.y).mul(upNormal.y)).normalize(), upNormal)
         : upNormal
-      const glintRoughness: THREE.Node<'float'> = resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough
+      // A stream's glints soften with chop too fine to draw here.
+      const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+      const glintRoughness: THREE.Node<'float'> = (resolvedGlint ? select(resolvedGlint, reflectionRough, rough) : rough).max(stream.mul(0.17))
       let sunSpec: N
       if (f16) {
         const sunInputs = {
@@ -718,7 +728,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           px: p.x, pz: p.z, t: time,
           r: glintRoughness, fm: foam, cn: crestN,
           sp: sunPathStrength, gl: glitter, pp: sunPathParams,
-          sl: sunLowShare, op: opticalOn, da: dayAt,
+          sl: sunLowShare, op: opticalOn, da: dayAt, st: stream,
         }
         sunSpec = resolvedGlint ? mobileSierraSunF16({ ...sunInputs, gn: glintNormal }) : mobileSeaSunF16(sunInputs)
       } else {
