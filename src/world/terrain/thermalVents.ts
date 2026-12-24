@@ -53,6 +53,13 @@ export interface VentMouth {
   primary: boolean
 }
 
+/** The bed's height at (x, z) where it is deep and level enough for a vent this tall, or null. */
+export function ventBed(sampler: HeightSampler, sea: number, x: number, z: number, height: number, normal: { x: number; y: number; z: number }): number | null {
+  const y = sampler.heightAt(x, z)
+  if (!(sea - y > MIN_VENT_DEPTH) || !(y + height < sea - 1.5)) return null
+  return sampler.normalAt(x, z, normal).y < MIN_NORMAL_Y ? null : y
+}
+
 /** True when (x, z) is a valid open-ocean seabed point for a thermal vent (#689 + #694). */
 function canPlaceVentAt(
   data: TerrainData,
@@ -64,10 +71,8 @@ function canPlaceVentAt(
   height: number,
   normal: { x: number; y: number; z: number },
 ): number | null {
-  const y = sampler.heightAt(x, z)
-  const depth = sea - y
-  if (!(depth > MIN_VENT_DEPTH) || !(y + height < sea - 1.5)) return null
-  if (sampler.normalAt(x, z, normal).y < MIN_NORMAL_Y) return null
+  const y = ventBed(sampler, sea, x, z, height, normal)
+  if (y === null) return null
   if (occupancy.overlaps(x, z, 3, 4)) return null
   if (nearCavern(data, x, z, 14)) return null
   if ((data.lava && lavaSurfaceAt(data.lava, x, z, sea) > sea) || (data.caves?.length && springCavePoolSurfaceAt(data.caves, x, z, sea) > sea)) return null

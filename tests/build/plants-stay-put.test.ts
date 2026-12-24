@@ -29,6 +29,8 @@ import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { wrapDelta } from '../../shared/wrap'
 
 type Spot = { x: number; z: number }
@@ -45,9 +47,10 @@ function planted(data: TerrainData): Named {
   const grottos = standingGrottos(s, level, laid)
   const { instances } = buildBenthicLayout(data, sea), reef: Spot[] = []
   for (let i = 0; i < instances.length; i += BENTHIC_STRIDE) reef.push({ x: instances[i], y: instances[i + 1], z: instances[i + 2], scale: instances[i + 3], yaw: instances[i + 4], kind: instances[i + 5] } as Spot)
-  const bed = buildSeabedLifeLayout(data, sea, 1, false)
+  const bed = buildSeabedLifeLayout(data, sea, 1, false, true)
   const tropic = buildTropicFloraLayout(data, sea)
-  const erratics = plantGlacialErratics(data, s)
+  const erratics = plantGlacialErratics(data, s), outcrops = plantAlpineOutcroppings(data, s)
+  const cliffs = outcrops.length ? composeBands(s, outcrops) : []
   return {
     'mushroom grottos': grottos.flatMap(g => g.plants),
     'mire giants': mireSites(s, level, laid),
@@ -56,13 +59,13 @@ function planted(data: TerrainData): Named {
     'ice plants': planGlacialFlora(s),
     'cascade ferns': fernSites(s).flat(),
     wrecks: buildSunkenLayout(data, sea),
-    reef, 'sea cobbles': bed.cobbles, 'sea grass': bed.grass, fish: bed.fish, kelp: bed.kelp, seaweed: bed.seaweed, lanterns: bed.lanterns, vents: bed.vents,
+    reef, 'sea cobbles': bed.cobbles, 'sea grass': bed.grass, fish: bed.fish.map(f => ({ x: f.cx, y: f.cy, z: f.cz, yaw: f.phase, scale: f.scale })), kelp: bed.kelp, seaweed: bed.seaweed, lanterns: bed.lanterns, vents: bed.vents,
     'tropic canopy': tropic.canopy, 'tropic lagoon': tropic.lagoon,
     'desert plants': buildDesertFloraLayout(data, s, level, wet).sites,
     'space crabs': buildSpaceCrabLayout(data, sea, 1).map(c => ({ ...c, x: c.homeX, z: c.homeZ })),
     'mars rocks': plantMarsRocks(data, s),
     'glacial boulders': erratics,
-    outcrops: plantAlpineOutcroppings(data, s),
+    outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, cliffs) : [],
     'shore stones': plantShoreBoulders(data, s, erratics),
   }
 }
@@ -83,6 +86,16 @@ function spots(d: TerrainData): Spot[] {
   return out
 }
 
+/** How far the highest thing of a kind stands over its own ground, m. Fish swim, and are left out. */
+function gaps(data: TerrainData, all: Named, near: (o: Spot) => boolean): Record<string, number> {
+  const s = new HeightSampler(data), out: Record<string, number> = {}
+  for (const [name, list] of Object.entries(all)) {
+    if (name === 'fish') continue
+    for (const o of list as readonly (Spot & { y?: number })[]) if (o.y !== undefined && near(o)) out[name] = Math.max(out[name] ?? -Infinity, o.y - s.heightAt(o.x, o.z))
+  }
+  return out
+}
+
 const REACH = 160
 /** Where a thing stands and which of its kind it is: what a player would see change. */
 const key = (o: Spot) => {
@@ -91,15 +104,18 @@ const key = (o: Spot) => {
 }
 
 describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
-  it('moves nothing planted beyond its reach', () => {
+  it('moves nothing planted beyond its reach, and leaves nothing hanging over the hole', () => {
     const settings = settingsForRecipe(PLANETS.find(p => p.id === id)!)
     const world = (sculpt?: SculptStamp[]) => { const d = generateTerrain(11, settings, sculpt ? { sculpt, made: true } : {}); sealSeam(d); if (d.made) sealSeam(d.made); return d }
     const plain = world(), before = planted(plain), at = spots(plain)
     expect(at.length, 'free ground to shape').toBeGreaterThan(0)
-    const moved: string[] = []
+    const moved: string[] = [], hanging: string[] = [], sits = gaps(plain, before, () => true)
     for (const spot of at) {
-      const after = planted(world([{ t: SCULPT.carve, ...spot, r: 40, a: 12 }, { t: SCULPT.raise, x: spot.x + 60, z: spot.z, r: 24, a: 9 }]))
+      const shaped = world([{ t: SCULPT.carve, ...spot, r: 40, a: 12 }, { t: SCULPT.raise, x: spot.x + 60, z: spot.z, r: 24, a: 9 }]), after = planted(shaped)
       const far = (o: Spot) => Math.hypot(wrapDelta(o.x, spot.x, plain.size), wrapDelta(o.z, spot.z, plain.size)) > REACH
+      for (const [name, gap] of Object.entries(gaps(shaped, after, o => !far(o)))) {
+        if (gap > sits[name] + 0.1) hanging.push(`${name} at ${spot.x.toFixed(0)},${spot.z.toFixed(0)}: ${(gap - sits[name]).toFixed(1)} m`)
+      }
       for (const name of Object.keys(before)) {
         const was = new Set(before[name].filter(far).map(key)), now = new Set((after[name] ?? []).filter(far).map(key))
         const gone = [...was].filter(k => !now.has(k)).length, come = [...now].filter(k => !was.has(k)).length
@@ -108,5 +124,6 @@ describe.each(PLANETS.map(p => p.id))('a stroke on %s', id => {
     }
     console.info(`${id}: ${Object.entries(before).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join(', ')}`)
     expect(moved).toEqual([])
-  }, 60_000)
+    expect(hanging).toEqual([])
+  }, 90_000)
 })
