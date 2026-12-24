@@ -32,7 +32,7 @@ import {
   type Colours, type Frame, type GroundFn, type MonumentCollider, type Paint, type Profile, type RGB, type V3,
   ShapeBuilder, anchorY, bar, clamp, cross, level, mixc, monumentColours, sub,
 } from '../terrain/monumentShapes'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchLook, type ArchStepPlate } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop, type ArchLook, type ArchStepPlate } from './contract'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
@@ -139,8 +139,7 @@ const RAMP_SLOPE = 0.2
  * the far view's `farOpeningTop` (farMesh.ts), kept equal to it. The join should leave one.
  */
 export function archOpeningTop(x: number): number {
-  const u = Math.min(1, Math.abs(x) / HW)
-  return H / 2 - HW + HW * Math.sqrt(1 - u * u)
+  return archOpeningOutlineTop(x)
 }
 
 type Detail = 0 | 1 | 2

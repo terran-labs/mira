@@ -21,6 +21,18 @@ export type { PortalPose, Vec3Tuple }
 export const ARCH_OPENING_WIDTH = 14
 export const ARCH_OPENING_HEIGHT = 13
 
+/**
+ * Height of the opening's top edge above its centre at `x` metres from the centre line. The one
+ * outline: the stone (archShapes.ts), the far view's sheet (farMesh.ts) and the crossing test
+ * (archCrossing.ts) all read this, so the hole you see, the picture in it and the hole you fit
+ * through cannot drift apart.
+ */
+export function archOpeningOutlineTop(x: number): number {
+  const half = ARCH_OPENING_WIDTH / 2
+  const u = Math.min(1, Math.abs(x) / half)
+  return ARCH_OPENING_HEIGHT / 2 - half + half * Math.sqrt(1 - u * u)
+}
+
 /** Which of the three planned looks to build (owner card pending, docs/ART-STYLE.md). */
 export type ArchLook = 0 | 1 | 2
 

@@ -29,6 +29,7 @@ import { RECIPE_IDS } from '../../../shared/recipes'
 import {
   ARCH_OPENING_HEIGHT,
   ARCH_OPENING_WIDTH,
+  archOpeningOutlineTop,
   type ArchCarry,
   type ArchStepPlate,
   type PortalPose,
@@ -42,9 +43,7 @@ import {
  * here because both of those modules import far more than this file may.
  */
 export function archCrossingTop(x: number): number {
-  const half = ARCH_OPENING_WIDTH / 2
-  const u = Math.min(1, Math.abs(x) / half)
-  return ARCH_OPENING_HEIGHT / 2 - half + half * Math.sqrt(1 - u * u)
+  return archOpeningOutlineTop(x)
 }
 
 /**

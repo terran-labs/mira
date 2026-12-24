@@ -5,7 +5,7 @@
  * The ground is two tiles a side, centred on the far arch and read through the world's wrap, as a
  * driver standing there sees it: the same island again in the distance.
  */
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop } from './contract'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, type FarWorld } from './farWorld'
 
 /** Vertices a side of the far ground: two tiles of the coarse copy. Fixed, so its buffers never change layout. */
@@ -116,8 +116,7 @@ export const FAR_OPENING_RISE = ARCH_OPENING_WIDTH / 2
 
 /** Height of the opening's top edge above its centre at `x` metres from the centre line. */
 export function farOpeningTop(x: number): number {
-  const u = Math.min(1, Math.abs(x) / (ARCH_OPENING_WIDTH / 2))
-  return ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_RISE + FAR_OPENING_RISE * Math.sqrt(1 - u * u)
+  return archOpeningOutlineTop(x)
 }
 
 /**
