@@ -62,6 +62,28 @@ describe('runSliced hidden-tab handoff and budget guards', () => {
     await runSliced(job2(), Number.NaN)
     expect(slicedRan).toBe(2)
   })
+
+  it('asks a budget given as a function again for every frame, and takes 6 ms for nonsense', async () => {
+    // Every piece takes 2 ms of a clock that only the job moves.
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      /** The pieces done in each frame of a job of 12, by the budgets each frame is given. */
+      const frames = async (budgets: number | number[]): Promise<number[]> => {
+        const done: number[] = []
+        globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => { done.push(0); queueMicrotask(() => cb(now)); return done.length }
+        let asked = 0
+        function* job() { for (let i = 0; i < 12; i++) { now += 2; done[done.length - 1]++; yield } }
+        await runSliced(job(), typeof budgets === 'number' ? budgets : () => budgets[Math.min(asked++, budgets.length - 1)])
+        return done
+      }
+      // The first is asked before the first frame.
+      expect(await frames([8, 4, 2, 100])).toEqual([4, 2, 1, 5])
+      expect(await frames([Number.NaN, 0, -3, Number.POSITIVE_INFINITY])).toEqual([3, 3, 3, 3, 0])
+      // A plain number is the same in every frame.
+      expect(await frames(4)).toEqual([2, 2, 2, 2, 2, 2, 0])
+    } finally { clock.mockRestore() }
+  })
 })
 
 describe('arrivalPath non-finite t guard', () => {

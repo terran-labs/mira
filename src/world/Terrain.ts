@@ -220,8 +220,8 @@ export interface Terrain {
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
-  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. */
-  stagedBudgetMs?: number | undefined
+  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
+  stagedBudgetMs?: number | (() => number) | undefined
   /** False while a staged rebuild is still in progress. */
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */

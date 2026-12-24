@@ -28,6 +28,7 @@ import type { Game, System } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
+import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
@@ -116,6 +117,10 @@ export class WorldArch implements System {
   private filling = false
   /** The far view is dissolving into the real world after a crossing: its opening stays locked to the camera. */
   private handingBack = false
+  /** The vehicle was let go behind the far view: its opening stands where this world's arch does, and the picture follows the camera. */
+  private following = false
+  /** Whether a driver may be let go behind the far view at all. Off until what is in the picture is also what is solid (#993). */
+  letDriveOn = false
   /** The plane a vehicle has come out of with its camera still behind it: until that is out too, the opening is empty. */
   private emerging: PortalPose | null = null
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
@@ -213,12 +218,14 @@ export class WorldArch implements System {
    * and stays there while the far world is built), `false` when the far ground is drawn and the
    * vehicle is out of the far arch (the real world is shown again). No flash and no effect.
    * `front` is the side the driver went in by: a camera carried ahead of the vehicle has already
-   * passed the plane, and the picture must still be the way the driver is going.
+   * passed the plane, and the picture must still be the way the driver is going. `atOnce`: the far
+   * view is of a world that is gone, so it is taken away without a dissolve.
    */
-  fill(on: boolean, destination?: ArchDestination, front = this.front): void {
+  fill(on: boolean, destination?: ArchDestination, front = this.front, atOnce = false): void {
     if (on) {
       this.setSide(front)
       this.filling = true
+      this.following = false
       this.awaitingGround = true
       // By now the crossing has already named the far world as current: use what was built.
       this.cameFrom = this.here
@@ -244,9 +251,13 @@ export class WorldArch implements System {
     this.stage = null
     this.filling = false
     this.awaitingGround = false
-    this.emerging = this.site ? archExitPose(this.site.pose, front) : null
+    this.emerging = this.site && !atOnce ? archExitPose(this.site.pose, front) : null
     // The full-screen picture dissolves into the real far world; `update` ends the hand-back.
-    if (this.view) {
+    if (this.view && atOnce) {
+      this.view.fill = 0
+      this.view.driveOn = this.following = false
+      this.settleOrder()
+    } else if (this.view) {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
     } else this.settleOrder()
@@ -260,6 +271,12 @@ export class WorldArch implements System {
 
   /** True while a vehicle is held and the far view truly covers the screen: the picture is whole from one side to the other. */
   get covers(): boolean { return this.filling && this.view?.apertureMesh.visible === true }
+
+  /** True while the far view covers the screen and could follow a camera that moves on, over the ground its arch now stands on. */
+  get canDriveOn(): boolean { return this.letDriveOn && this.covers && !this.awaitingGround && this.face !== null && this.view!.canDriveOn }
+
+  /** The vehicle has been let go behind the far view: from here the picture is what the camera sees of that world, wherever it goes. */
+  driveOn(): void { this.following = this.filling }
 
   /** False while the held vehicle's new world still has graphics pipelines to build. */
   get farDrawn(): boolean { return this.hold?.built ?? true }
@@ -325,7 +342,7 @@ export class WorldArch implements System {
     const view = this.view
     if (!view) return
     if (this.handingBack && !view.isReleasing) {
-      this.handingBack = false
+      this.handingBack = this.following = false
       this.settleOrder()
       // The new world's arch, built when its ground came in, shows its own destination from here.
       if (this.arch) this.showDestination()
@@ -337,7 +354,8 @@ export class WorldArch implements System {
       view.sheetDistance = this.behindVehicle(camera)
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.
-      view.update(camera, this.lockedPose(), step)
+      view.driveOn = this.filling && this.following
+      view.update(camera, this.heldPose(), step)
       // The dissolve ended in that update, which leaves the opening whole and still riding with
       // the camera: it would be drawn in front of the vehicle for one frame.
       if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
@@ -418,7 +436,7 @@ export class WorldArch implements System {
     if (view) {
       const held = this.filling || this.handingBack
       if (!held) this.lookFrom(this.game.camera)
-      const pose = held ? this.lockedPose() : this.face
+      const pose = held ? this.heldPose() : this.face
       try {
         if (pose) view.update(this.game.camera, pose, 0)
         view.warm()
@@ -447,6 +465,20 @@ export class WorldArch implements System {
 
   private tellSide(): void {
     this.view?.setSide(this.front)
+  }
+
+  /**
+   * The opening the held view is given. Once the driver drives on it is this world's own, seen from
+   * the side they went in by: from there the picture's eye is the camera itself (FarView.ts). In the
+   * wrap image nearest the camera, so a drive over the world's seam moves nothing.
+   */
+  private heldPose(): PortalPose {
+    const face = this.following ? this.face : null
+    if (!face) return this.lockedPose()
+    const size = this.terrain.wrapSize ?? 0
+    if (!(size > 0)) return face
+    const eye = this.game.camera.getWorldPosition(this.v)
+    return { p: [nearestImage(face.p[0], eye.x, size), face.p[1], nearestImage(face.p[2], eye.z, size)], n: face.n, up: face.up }
   }
 
   /** The opening as it was locked to the camera at the crossing, where the camera is now. */

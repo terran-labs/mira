@@ -1088,7 +1088,7 @@ export class ProceduralTerrain implements Terrain {
    */
   staged = false
   /** Milliseconds of a staged rebuild's work a frame; unset, 5. A crossing holding a vehicle gives it more. */
-  stagedBudgetMs: number | undefined
+  stagedBudgetMs: number | (() => number) | undefined
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
@@ -2084,6 +2084,13 @@ export class ProceduralTerrain implements Terrain {
    */
   offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
     this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
+  }
+  /** True while the ground that stands, and all that has been set since it was made, is the world last offered: the one in the far view. */
+  get worldArchAsOffered(): boolean {
+    const found = this.worldArchFound, sea = this.worldArchSeaNow()
+    const is = (seed: number, settings: TerrainSettings): boolean =>
+      found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
+    return !this.pending && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**

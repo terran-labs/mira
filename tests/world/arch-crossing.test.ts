@@ -5,7 +5,8 @@
  * and is not taken, one taken for hitting the ring, one that comes out going back the way it came, an
  * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
- * into a page still frozen on the new world's shaders, daylight in the opening and night behind it,
+ * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
+ * a picture left over the screen of a world that is gone, daylight in the opening and night behind it,
  * a vehicle left inside the stone when the ground under it is rebuilt, one drawn in the wrong order
  * ever after, and a group of friends sent to different rooms. Nothing here pins a tuned number.
  */
@@ -509,6 +510,131 @@ describe('the sequence', () => {
       expect(state.padSeats).toBe(swapped ? 0 : 1)
       if (swapped) expect(state.lin.length()).toBeCloseTo(24, 6)
     }
+  })
+
+  describe('with a picture that can follow the driver', () => {
+    /**
+     * A crossing with the far ground just swapped in and nothing else done. `asked`: the arch leads to a
+     * private room. `pictured`: the ground that stands is the one in the picture.
+     */
+    function crossed(asked: boolean) {
+      const seen = { pictured: true, drawn: false, picture: [] as string[], arch: NEAR }
+      const r = rig({
+        nearArch: () => seen.arch,
+        canDriveOn: () => true, asPictured: () => seen.pictured, asksRoom: () => asked, drawn: () => seen.drawn,
+        driveOn: () => { seen.picture.push('follows') },
+        fillView: (on, _d, _front, atOnce) => { seen.picture.push(on ? 'over the screen' : atOnce ? 'dropped' : 'dissolves') },
+      })
+      r.step(); r.step()
+      seen.arch = FAR
+      r.transit.onGround()
+      const run = (ms: number, until = () => false) => { for (let t = 0; t < ms && !until(); t += 1000 / 60) r.step() }
+      const free = () => r.state.type === DYNAMIC && !r.state.cameraHeld && Math.abs(r.state.lin.length() - 24) < 1e-6
+      return { ...r, seen, run, free }
+    }
+
+    it('lets the driver go on the far ground, and shows the world once it can be drawn', () => {
+      const { state, transit, step, seen, run, free } = crossed(false)
+      step()
+      expect(free() && !transit.arriving && transit.drivingOn).toBe(true)
+      expect(transit.claimArrival()).toBe(true)
+      const from = state.pos.clone(), moves = state.teleports
+      run(3000)
+      // It drives on, and nothing but its own speed moves it.
+      expect(state.pos.distanceTo(from)).toBeGreaterThan(60)
+      expect(state.teleports).toBe(moves)
+      expect(seen.picture).toEqual(['over the screen', 'follows'])
+      state.groundReady = seen.drawn = true
+      step()
+      expect(transit.drivingOn).toBe(false)
+      expect(seen.picture).toEqual(['over the screen', 'follows', 'dissolves'])
+      expect(transit.lastHold!.released).toBeLessThan(100)
+      expect(transit.lastHold!.drove!.shown).toBeGreaterThan(3000)
+    })
+
+    it('does not carry a driver again who turns back into the ring before its world is shown', () => {
+      const { state, transit, step, run } = crossed(false)
+      step()
+      run(200)
+      state.lin.negate()
+      run(1500)
+      expect(transit.drivingOn).toBe(true)
+      expect(state.begun).toBe(1)
+      expect(state.lin.length()).toBeCloseTo(24, 6)
+    })
+
+    it('shows whatever there is of a world that is never finished, at the limit', () => {
+      const { transit, step, seen, run } = crossed(false)
+      step()
+      run(ARCH_HOLD_LIMIT_MS + 500, () => !transit.drivingOn)
+      expect(transit.drivingOn).toBe(false)
+      expect(seen.picture.at(-1)).toBe('dissolves')
+    })
+
+    it('waits for a private room to say its world is the one in the picture', () => {
+      const { state, transit, seen, step, run, free } = crossed(true)
+      run(500)
+      expect(transit.arriving).toBe(true)
+      state.roomReady = true
+      step()
+      expect(free() && transit.drivingOn).toBe(true)
+      expect(seen.picture.at(-1)).toBe('follows')
+    })
+
+    /**
+     * A friend there has moved the sea or changed the ground, and the ring with it. Let go on the ground
+     * in the picture, the driver would have it change under them a moment later.
+     */
+    it('holds the driver while a private room\'s own world is built, and lets them out of that world\'s ring', () => {
+      const { state, transit, seen, step, run, free } = crossed(true)
+      const theirs: PortalPose = { p: [-300, 40 + ARCH_OPENING_HEIGHT / 2, 120], n: [0, 0, -1], up: [0, 1, 0] }
+      run(300)
+      // The room answers, and its world is not the one in the picture: that ground is asked for.
+      state.roomReady = true
+      seen.pictured = false
+      run(600)
+      expect(transit.arriving && state.type === HELD).toBe(true)
+      state.farArch = theirs
+      transit.onGround()
+      run(600)
+      expect(transit.arriving && state.type === HELD).toBe(true)
+      state.groundReady = seen.drawn = true
+      step()
+      expect(free() && !transit.arriving && !transit.drivingOn).toBe(true)
+      expect(transit.lastHold!.swaps).toBe(2)
+      // Out of the back of that ring, never shown the picture of another ground while driving.
+      expect(Math.hypot(state.pos.x - theirs.p[0], state.pos.z - theirs.p[2])).toBeLessThan(ARCH_RING_RADIUS)
+      expect(state.lin.z).toBeCloseTo(24, 6)
+      expect(seen.picture).toEqual(['over the screen', 'dissolves'])
+    })
+
+    /**
+     * The room is silent for 2.5 s, so the driver goes on alone, and then it answers with another ground.
+     * The picture is of a world that is gone, and the driver sits where the shell seats them.
+     */
+    it('drops the picture at once when the answer comes late and changes the ground under a driver', () => {
+      const { state, transit, seen, step, run, free } = crossed(true)
+      run(ARCH_ROOM_WAIT_MS - 200)
+      expect(transit.arriving).toBe(true)
+      run(400)
+      expect(free() && transit.drivingOn).toBe(true)
+      run(500)
+      const at = state.pos.clone(), moves = state.teleports
+      state.roomReady = true
+      seen.pictured = false
+      transit.onReplaced()
+      expect(seen.picture.at(-1)).toBe('dropped')
+      expect(transit.drivingOn || transit.arriving).toBe(false)
+      // The crossing moves nobody then, neither now nor when the net client asks where they came in.
+      step()
+      expect(state.teleports).toBe(moves)
+      expect(state.pos.distanceTo(at)).toBeLessThan(1)
+      expect(transit.claimArrival()).toBe(true)
+      expect(transit.lastHold!.drove!.replaced).toBe(true)
+      // Said once: later changes of that ground are no longer the crossing's.
+      transit.onReplaced()
+      expect(seen.picture.filter(p => p === 'dropped')).toHaveLength(1)
+    })
   })
 
   it('gives the camera and the view back when the held vehicle is swapped for another', () => {

@@ -11,6 +11,13 @@
  * vehicle passes the frame, and the time the vehicle is held is the whole cost, recorded in
  * `lastHold` with its parts.
  *
+ * Where the far view can follow a moving camera (`canDriveOn`), the vehicle is let go sooner: as soon
+ * as the far ground is under it and that ground is the one in the picture. It drives on over real
+ * ground with the picture still over the screen, and the real world is shown when it is finished. In
+ * a private room it also waits for the room's answer, for a friend there may have changed that world:
+ * another ground or sea keeps the vehicle held until that is built. If the answer comes only after the
+ * vehicle has left and changes the ground under it, the picture is dropped at once (`onReplaced`).
+ *
  * Every wait has a limit and a safe end, so a player is never left held:
  * - The arch is shut while the destination room cannot be reached: a vehicle that drives
  *   through a shut arch is not held and not moved. It drives through the frame on its own world.
@@ -43,6 +50,10 @@ export const ARCH_ROOM_WAIT_MS = 2500
 export const ARCH_HOLD_LIMIT_MS = 12000
 /** How long a slice of the ground's rebuild may take in each frame of a hold, ms (`ProceduralTerrain.stagedBudgetMs`). */
 export const ARCH_HOLD_SLICE_MS = 32
+/** The same once the driver drives on behind the picture: the frames are the driver's again. */
+export const ARCH_DRIVE_SLICE_MS = 4
+/** The least the picture follows a vehicle let go before the world is shown, ms: by then its eye stands exactly where the camera does (FarView.ts). */
+export const ARCH_FOLLOW_MS = 2000
 /** No second crossing for this long after one ends, ms: an arrival sits on the far arch's plane. */
 export const ARCH_COOLDOWN_MS = 900
 
@@ -100,15 +111,24 @@ export interface ArchTransitHooks {
   drawn?(): boolean
   /** True once the far room has welcomed the player. */
   roomReady(): boolean
+  /** True while the picture over the screen can follow a camera that moves on. Absent: the vehicle is held until the far world is drawn. */
+  canDriveOn?(): boolean
+  /** True while the far ground that stands, and all that has been asked for since, is the world in the picture. */
+  asPictured?(): boolean
+  /** True where the room is asked before the vehicle is let go: a private one, whose world a friend may have changed. */
+  asksRoom?(destination: ArchDestination): boolean
+  /** The vehicle has been let go behind the picture, which follows its camera from here until `fillView(false)`. */
+  driveOn?(): void
   /** The far world's arch and ground. Called only after the far ground has been swapped in. */
   arrivalSite(): ArchArrivalSite
   /** The arch arrival could not be made: put the vehicle at this world's pad, keeping its modes. */
   seatAtPad(vehicle: TransitVehicle): void
   /**
    * The far view fills the screen (true, at the crossing) or hands back to the real world (false).
-   * `front` is the side the driver went in by: true for this world's arch's front.
+   * `front` is the side the driver went in by: true for this world's arch's front. `atOnce`: the
+   * picture no longer shows the world under the driver, so it goes without a dissolve.
    */
-  fillView?(on: boolean, destination: ArchDestination, front: boolean): void
+  fillView?(on: boolean, destination: ArchDestination, front: boolean, atOnce?: boolean): void
   /**
    * The far pose the far view's picture is drawn from, read at the crossing (null when unknown).
    * It is only compared with the true arrival for the report: the true site always wins.
@@ -147,6 +167,12 @@ export interface ArchHoldReport {
   /** The longest the page went without a frame or a physics step while the vehicle was held, ms, and when it began. */
   stall: { ms: number; at: number }
   how: 'arch' | 'pad' | 'limit'
+  /**
+   * The vehicle was let go behind the picture: when the real world was shown, and the longest the page
+   * went without a frame or a physics step until then, ms from the crossing. Unset while it still
+   * drives, and when it was held until the world could be drawn. `replaced`: another ground came first.
+   */
+  drove?: { shown: number; stall: { ms: number; at: number }; replaced: boolean }
   /** True when the destination had been prepared before the crossing. */
   prepared: boolean
   /**
@@ -173,6 +199,8 @@ interface Crossing {
   roomAt: number
   lookedAt: number
   stall: { ms: number; at: number }
+  /** When the vehicle was let go behind the picture, 0 while it is held. */
+  letGoAt: number
   /** Set when the net client has asked whether this entry came by the arch. */
   claimed: boolean
   /** Where the far view's picture was drawn from at the crossing. */
@@ -193,6 +221,8 @@ const alive = (v: TransitVehicle | undefined): v is TransitVehicle =>
 
 export class ArchTransit {
   private crossing: Crossing | null = null
+  /** The crossing whose vehicle has been let go and drives on behind the picture. Never both this and `crossing`. */
+  private onward: Crossing | null = null
   private readonly prev = { x: 0, y: 0, z: 0 }
   private hasPrev = false
   private prevBody: TransitBody | null = null
@@ -211,12 +241,15 @@ export class ArchTransit {
   /** True while a vehicle is held between worlds. */
   get arriving(): boolean { return this.crossing !== null }
 
+  /** True while a vehicle let go drives on behind the picture. The far arch takes nobody until its own world is shown. */
+  get drivingOn(): boolean { return this.onward !== null }
+
   /**
    * Warm the destination: the arch calls this when a player is near and looking. Safe to call
    * every frame; it acts once per destination.
    */
   prepare(destination: ArchDestination): void {
-    if (this.crossing) return
+    if (this.crossing || this.onward) return
     const known = this.preparedFor
     if (known && known.recipe === destination.recipe && known.seed === destination.seed) return
     this.preparedFor = destination
@@ -229,6 +262,7 @@ export class ArchTransit {
    */
   postPhysics(): void {
     if (this.crossing) { this.advance(); return }
+    if (this.onward) { this.follow(this.onward); return }
     const vehicle = this.hooks.vehicle()
     const arch = this.hooks.nearArch()
     if (!alive(vehicle) || !arch) { this.hasPrev = false; this.stepper?.reset(); return }
@@ -259,6 +293,7 @@ export class ArchTransit {
   /** Each frame: the limits run on the wall clock, so a stalled physics step cannot outlast them. */
   update(): void {
     if (this.crossing) this.advance()
+    else if (this.onward) this.follow(this.onward)
   }
 
   /**
@@ -275,6 +310,15 @@ export class ArchTransit {
   }
 
   /**
+   * The ground has changed under a vehicle already let go: the room answered late with a world of its
+   * own, or its host changed it. The shell seats the vehicle as for any such change. The picture is of
+   * a world that is gone, so it is dropped at once.
+   */
+  onReplaced(): void {
+    if (this.onward) this.show(this.onward, true)
+  }
+
+  /**
    * Asked by the net client when it would place an arrival on the pad: true, once, when this
    * entry came by the arch, so the pad seat, the fresh vehicle and the arrival sound are skipped.
    */
@@ -287,10 +331,10 @@ export class ArchTransit {
 
   /** The world is being left another way (the lobby, a reload): let go without placing anything. */
   cancel(): void {
-    const c = this.crossing
+    const c = this.crossing ?? this.onward
     if (!c) return
-    this.crossing = null
-    this.unhold(c)
+    if (this.crossing) this.unhold(c)
+    this.crossing = this.onward = null
     try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
   }
 
@@ -329,7 +373,7 @@ export class ArchTransit {
     this.holdCamera(true)
     let picture: PortalPose | null = null
     try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
-    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, claimed: false, picture }
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, letGoAt: 0, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
     this.stepper?.reset()
@@ -347,20 +391,14 @@ export class ArchTransit {
     // The vehicle is gone, swapped for another: that one is nobody's to place, and the view is given back.
     if (!alive(c.vehicle)) { this.cancel(); return }
     const elapsed = now - c.startedAt
-    if (now - c.lookedAt > c.stall.ms) c.stall = { ms: now - c.lookedAt, at: c.lookedAt - c.startedAt }
-    c.lookedAt = now
+    this.look(c, now)
     if (c.swappedAt) {
-      const ground = this.hooks.groundReady()
-      const drawn = ground && (this.hooks.drawn?.() ?? true)
-      if (!c.groundAt && ground) c.groundAt = now
-      // A second rebuild has its own to build: the time kept is the last.
-      if (!drawn) c.drawnAt = 0
-      else if (!c.drawnAt) c.drawnAt = now
-      if (!c.roomAt && this.hooks.roomReady()) c.roomAt = now
+      const drawn = this.built(c, now)
       // The room may answer with a world of its own, which rebuilds the ground again: wait for
       // both, but for the room only so long.
       const roomDone = c.roomAt > 0 || (c.groundAt > 0 && now - c.groundAt >= ARCH_ROOM_WAIT_MS)
       if (drawn && roomDone) { this.finish(c, this.place(c, true) ? 'arch' : 'pad'); return }
+      if (this.mayDriveOn(c, elapsed)) { this.letGo(c); return }
     }
     if (elapsed >= ARCH_HOLD_LIMIT_MS) {
       // Out of time. With ground under it the arch arrival still holds; otherwise the pad.
@@ -372,6 +410,67 @@ export class ArchTransit {
       }
       this.finish(c, 'limit')
     }
+  }
+
+  /** Each look at a crossing: the longest the page has gone without one. */
+  private look(c: Crossing, now: number): void {
+    if (now - c.lookedAt > c.stall.ms) c.stall = { ms: now - c.lookedAt, at: c.lookedAt - c.startedAt }
+    c.lookedAt = now
+  }
+
+  /** Note how far the far world and its room have come. True when all of that world can be drawn. */
+  private built(c: Crossing, now: number): boolean {
+    const ground = this.hooks.groundReady()
+    const drawn = ground && (this.hooks.drawn?.() ?? true)
+    if (!c.groundAt && ground) c.groundAt = now
+    // A second rebuild has its own to build: the time kept is the last.
+    if (!drawn) c.drawnAt = 0
+    else if (!c.drawnAt) c.drawnAt = now
+    if (!c.roomAt && this.hooks.roomReady()) c.roomAt = now
+    return drawn
+  }
+
+  /**
+   * Whether a vehicle that stands on the far ground can be let go before its world is drawn: the
+   * picture can follow it, the ground is the picture's, and a private room has said so, or has not
+   * answered in time.
+   */
+  private mayDriveOn(c: Crossing, elapsed: number): boolean {
+    if (!this.hooks.canDriveOn?.() || !this.hooks.asPictured?.()) return false
+    return c.roomAt > 0 || elapsed >= ARCH_ROOM_WAIT_MS || !(this.hooks.asksRoom?.(c.destination) ?? true)
+  }
+
+  /** The hold is over and the picture stays: the vehicle drives on. */
+  private letGo(c: Crossing): void {
+    if (!this.place(c, true)) { this.finish(c, 'pad'); return }
+    this.crossing = null
+    this.onward = c
+    c.letGoAt = this.hooks.now()
+    this.unclaimedArrival = !c.claimed
+    this.report(c, 'arch')
+    // From here the stall is the driver's own.
+    c.stall = { ms: 0, at: 0 }
+    try { this.hooks.driveOn?.() } catch (error) { console.warn('World arch: the picture does not follow', error) }
+  }
+
+  /** While a vehicle let go drives on: show the real world once it is finished, or at the limit whatever there is of it. */
+  private follow(c: Crossing): void {
+    const now = this.hooks.now()
+    this.look(c, now)
+    const drawn = this.built(c, now)
+    if ((drawn && now - c.letGoAt >= ARCH_FOLLOW_MS) || now - c.startedAt >= ARCH_HOLD_LIMIT_MS) this.show(c, false)
+  }
+
+  /** The real world takes the picture's place. */
+  private show(c: Crossing, replaced: boolean): void {
+    const now = this.hooks.now()
+    this.onward = null
+    this.coolUntil = now + ARCH_COOLDOWN_MS
+    this.hasPrev = false
+    const drove = { shown: now - c.startedAt, stall: c.stall, replaced }
+    this.report(c, 'arch', drove)
+    try { this.hooks.fillView?.(false, c.destination, c.front, replaced) } catch { /* cosmetic */ }
+    console.info(`world arch: the world shown ${Math.round(drove.shown)} ms after the crossing${replaced ? ', another ground having come' : ''}`, this.lastHold)
   }
 
   /**
@@ -433,22 +532,29 @@ export class ArchTransit {
     this.unclaimedArrival = !c.claimed
     this.coolUntil = now + ARCH_COOLDOWN_MS
     this.hasPrev = false
+    this.report(c, how)
+    try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
+  }
+
+  /** Write the crossing down as `lastHold`: when the vehicle is let go, and once more when the world is shown to one that drove on. */
+  private report(c: Crossing, how: ArchHoldReport['how'], drove?: ArchHoldReport['drove']): void {
     const since = (at: number): number | undefined => (at ? at - c.startedAt : undefined)
+    const released = (c.letGoAt || this.hooks.now()) - c.startedAt
     this.lastHold = {
       destination: c.destination,
       groundSwapped: since(c.swappedAt),
       groundReady: since(c.groundAt),
       drawn: since(c.drawnAt),
       roomReady: since(c.roomAt),
-      released: now - c.startedAt,
+      released,
       startedAt: c.startedAt,
       swaps: c.swaps,
-      stall: c.stall,
+      stall: drove && this.lastHold ? this.lastHold.stall : c.stall,
       how,
       prepared: c.prepared,
+      ...(drove ? { drove } : {}),
       ...(c.pictureOffset ? { pictureOffset: c.pictureOffset } : {}),
     }
-    try { this.hooks.fillView?.(false, c.destination, c.front) } catch { /* cosmetic */ }
-    console.info(`world arch: held ${Math.round(this.lastHold.released)} ms (${how})`, this.lastHold)
+    if (!drove) console.info(`world arch: held ${Math.round(released)} ms (${how})`, this.lastHold)
   }
 }
