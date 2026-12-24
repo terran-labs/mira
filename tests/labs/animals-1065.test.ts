@@ -6,11 +6,13 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { ANIMALS } from '../../src/dev/theLab/animals'
 import { standAnimal } from '../../src/dev/theLab/animalStand'
+import { exhibits } from '../../src/dev/theLab/catalog'
 import type { Model } from '../../src/dev/theLab/types'
 import { CAST } from '../../src/world/creatures/cast'
 
 it('has an entry for every family the game can mount', () => {
-  const shown = new Set(ANIMALS.map(animal => animal.family))
+  // Some have a stand of their own instead, under the name the cast knows them by: the Waft.
+  const shown = new Set([...ANIMALS.map(animal => animal.family), ...exhibits.filter(each => each.category === 'NPCs').map(each => each.id)])
   expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
   expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
 })

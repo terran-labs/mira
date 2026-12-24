@@ -27,10 +27,44 @@ export const POSES: readonly Pose[] = [
 const LEVELS = ['near', 'middle', 'far'] as const
 /** Time to settle into a pose before it is shown, and how long one chosen pose runs before it starts over, seconds. */
 const LEAD = 2, KEPT = 120
+/** What the room's clock says when Rey steps on the stand, seconds. */
+const NOON = 1_800_000_000
 /** The colours a new player has. */
 const BODY = '#1768b4', ACCENT = '#49e6ff'
 
 const flat: ReyTerrainProbe = (x, z, _, out) => { out.point.set(x, 0, z); out.normal.set(0, 1, 0); return true }
+
+/** What the rig is told on level ground, at a pace in metres a second. */
+const onFoot = (dt: number, reset: boolean, pace: number) => ({
+  dt, reset, speed: pace, forwardSpeed: pace, lateralSpeed: 0, verticalSpeed: 0, steer: 0, grounded: true, boardBlend: 0,
+  bankRad: 0, glideBlend: 0, towed: false, crouch: 0, terrain: flat,
+})
+
+/** The box round everything drawn of an object as it is posed now, or round every so many points of it. */
+export function boundsOf(object: THREE.Object3D, every = 1): THREE.Box3 {
+  const box = new THREE.Box3(), corner = new THREE.Vector3()
+  object.updateMatrixWorld(true)
+  object.traverseVisible(node => {
+    const mesh = node as THREE.Mesh
+    if (!mesh.isMesh) return
+    for (let i = 0; i < mesh.geometry.attributes.position.count; i += every) box.expandByPoint(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld))
+  })
+  return box
+}
+
+/** Rey standing still, boots on the ground at the origin and facing +Z, for something else to be measured by. */
+export function stillRey(): { object: THREE.Object3D; dispose(): void } {
+  const object = new THREE.Group(), rig = new ReyRig()
+  let clock = NOON
+  setDayClock(() => clock)
+  rig.setColors(BODY, ACCENT)
+  rig.object.position.y = REY_REST_HEIGHT
+  // The boots find their places before Rey is moved anywhere.
+  for (let t = 0; t < LEAD; t += 1 / 30) { clock += 1 / 30; rig.update(onFoot(1 / 30, !t, 0)) }
+  object.rotation.y = Math.PI
+  object.add(rig.object)
+  return { object, dispose: () => rig.dispose() }
+}
 
 export function standRey(camera: THREE.Object3D): Model {
   const object = new THREE.Group(), shift = new THREE.Group(), world = new THREE.Group(), rig = new ReyRig()
@@ -41,7 +75,7 @@ export function standRey(camera: THREE.Object3D): Model {
   object.add(shift)
   world.add(rig.object)
   rig.setColors(BODY, ACCENT)
-  let clock = 1_800_000_000, showing = 0, chosen = '', left = 0, night = false
+  let clock = NOON, showing = 0, chosen = '', left = 0, night = false
 
   const step = (dt: number, reset = false) => {
     const { speed = () => 0, sees, waving } = POSES[showing], pace = speed()
@@ -51,10 +85,7 @@ export function standRey(camera: THREE.Object3D): Model {
     if (sees) { shift.updateWorldMatrix(true, false); shift.worldToLocal(eyes.copy(camera.position)) }
     // Where a boot is planted is a place in Rey's own world, and the stand moves that world.
     world.removeFromParent()
-    rig.update({
-      dt, reset, speed: pace, forwardSpeed: pace, lateralSpeed: 0, verticalSpeed: 0, steer: 0, grounded: true, boardBlend: 0,
-      bankRad: 0, glideBlend: 0, towed: false, crouch: 0, terrain: flat, waving, attention: sees ? eyes : undefined,
-    })
+    rig.update({ ...onFoot(dt, reset, pace), waving, attention: sees ? eyes : undefined })
     shift.position.z = -rig.object.position.z
     shift.add(world)
   }
@@ -67,13 +98,8 @@ export function standRey(camera: THREE.Object3D): Model {
   }
   go(0)
 
-  const box = new THREE.Box3()
   object.updateMatrixWorld(true)
-  rig.object.traverseVisible(node => {
-    const mesh = node as THREE.Mesh
-    if (!mesh.isMesh) return
-    for (let i = 0; i < mesh.geometry.attributes.position.count; i++) box.expandByPoint(mesh.getVertexPosition(i, corner).applyMatrix4(mesh.matrixWorld))
-  })
+  const box = boundsOf(rig.object)
   const radius = box.getSize(corner).length() * .5
   object.position.copy(box.getCenter(corner)).negate()
   const patch = new Patch(1.5 * radius, () => 0)
