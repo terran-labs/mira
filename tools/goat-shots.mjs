@@ -377,7 +377,8 @@ try {
         entry.take = await page.evaluate(([n, lead, phone]) => window.goatTake(n, lead, phone), [name, 3, phone])
         // The camera settles and the goats are about their business before anything is recorded.
         await ticks(page, 30); await run(page); await veil(page)
-        if (name === 'bound') await page.evaluate(() => window.goatRecue(2.5))
+        // Time runs on while the veil lifts, by many seconds on a busy machine: the goats would have walked off.
+        await page.evaluate(() => window.goatRecue(2.5))
         await ticks(page, clip ? 60 : 150)
         if (name === 'detail') {
           entry.frames = []
@@ -393,8 +394,11 @@ try {
           // It drives up in some thirteen seconds. The goat may stay in its bubble for ten more.
           for (let f = 0; f < 9; f++) { await ticks(page, 210); entry.frames.push(await shot(page, `${out}/${size}-park-${f}.png`)) }
           await page.evaluate(() => window.goatStop())
-        } else if (!clip) entry.frames = [await shot(page, `${out}/${size}-${name}.png`)]
-        else {
+        } else if (!clip) {
+          entry.frames = [await shot(page, `${out}/${size}-${name}.png`)]
+          const [x, , z] = entry.take.at, off = Math.min(...entry.frames[0].goats.map(({ at }) => Math.hypot(at[0] - x, at[2] - z)))
+          if (off > 3) throw Error(`the nearest goat is ${off.toFixed(1)} m from where the camera looks`)
+        } else {
           const dir = `${out}/${size}-${name}`
           await mkdir(dir, { recursive: true })
           // The buggy is set down out of frame and is at speed before the first recorded frame.
