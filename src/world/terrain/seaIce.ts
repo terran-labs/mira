@@ -76,13 +76,13 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
  * (#813, tests/water/frozen-shore-813.test.ts). The edge distance is evaluated exactly per
  * fragment over at most LEAD_SLOTS capsules, so the rim is smooth at any distance.
  *
- * LEAD_SLOTS holds every capsule a world plans at the default shape (39 on seed 373048), so at the
- * defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
+ * LEAD_SLOTS holds every capsule a world plans at the default shape (leads, pools, great leads and
+ * floe basins, about 80), so at the defaults nothing is ever left out and nothing pops. Turned up past that, the farthest leads
  * drop out whole: each kept lead carries a weight that falls from 1 to 0 over the last FADE_BAND metres before
  * the range of the farthest one kept, so a lead fades away into plain ice at range instead of
  * vanishing when the set changes.
  */
-export const LEAD_SLOTS = 48
+export const LEAD_SLOTS = 96
 /** Metres over which a lead at the edge of the kept set fades into plain ice. */
 const FADE_BAND = 150
 /** Beyond this signed distance a lead adds nothing to the look (the rim's widest band). */
@@ -278,10 +278,15 @@ fn seaIceBlendF16(floeMixIn: f32, scourIn: f32, ridgeIn: f32, cracksIn: f32, gra
 }
 `)
 
-export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE.MeshStandardNodeMaterial {
+/**
+ * `leads: false` makes ice that is never cut by the open leads: a floe floating in one (#1019) is
+ * the same ice, drawn whole. It is its own pipeline; prepare it under the loading cover.
+ */
+export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boolean } = {}): THREE.MeshStandardNodeMaterial {
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.4, metalness: 0 })
   material.name = 'sea-ice'
-  material.customProgramCacheKey = () => 'sea-ice'
+  const cut = options.leads !== false
+  material.customProgramCacheKey = () => cut ? 'sea-ice' : 'sea-ice-whole'
   // Uniform-branch clipmap vs plain mesh geometry so the sea-ice horizon apron and clipmap rings
   // share one vertex/fragment program and WebGPU pipeline instead of compiling two ~39 KB copies.
   const isClipmap = uniform(options.clipmap ? 1 : 0)
@@ -444,6 +449,13 @@ export function createSeaIceMaterial(options: { clipmap?: boolean } = {}): THREE
   // there, with the shelf beneath it as its own mesh of this material below the sea level (the
   // collider's ramp, seaLeads.ts shelfGeometry). On the ice: a thin dark wet line at the edge and a
   // few metres of brash and snow along the lip, broken up by the ice's own grain.
+  if (!cut) {
+    // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
+    material.colorNode = iceColour
+    material.roughnessNode = iceRough
+    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    return material
+  }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
   const shelf = positionWorld.y.lessThan(leadSea.sub(0.05))
   material.maskNode = sdRaw.greaterThanEqual(0).or(shelf)
