@@ -76,7 +76,7 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       meshes.forEach(checkBends)
       expect(meshes[0].skeleton.bones.length).toBeLessThanOrEqual(32)
       const at = newCreaturePose(4), point = new THREE.Vector3()
-      const sample = (feed: number, stride: number, front?: number) => {
+      const sample = (feed: number, stride: number, front?: number, drink = feed) => {
         const ahead = front === undefined ? undefined : { foot: front, by: spec.species.shore! }
         standPose(member,{...member,ahead},ground,at)
         if (stride) {
@@ -87,7 +87,7 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
         }
         settlePose(member,ground,at)
         applyCreaturePose(rig,member,at)
-        animate(2.7,{feed, drink: feed, waterY, alert: 0, turn: 0, pace: +!!stride, stride, rest: 0})
+        animate(2.7,{feed, drink, waterY, alert: 0, turn: 0, pace: +!!stride, stride, rest: 0})
         applyCreatureLegs(rig,member,at)
         top.updateMatrixWorld(true)
         for (const [i,{ foot }] of rig.legs.entries()) {
@@ -116,6 +116,15 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       for (const grade of [.2,.34]) {
         downhill = grade
         for (const front of [0,1]) for (const feed of [0,.5,1]) sample(feed,0,front)
+      }
+      // On a steep descent the lip used to finish below the grass even
+      // with every hoof on its mark. Sample the actual mouth after the solve.
+      for (const degrees of [20,-25]) {
+        downhill = Math.tan(degrees * Math.PI / 180)
+        const lip = sample(1,0,undefined,0)
+        const gap = lip.y - ground(lip.x,lip.z)
+        expect(gap, degrees + ' degrees downhill').toBeGreaterThanOrEqual(0)
+        expect(gap, degrees + ' degrees downhill').toBeLessThan(.03*spec.scale)
       }
       downhill = 0
       slope = .23
@@ -186,6 +195,19 @@ it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
       const upper = margin('Right upper lid'), lower = margin('Right lower lid')
       const opening = () => Math.max(0, upper() - lower()) / .058
       expect(opening()).toBeGreaterThan(.8)
+      // The first stop can be rest. They still watch on arrival, and
+      // spend most of the stand's nine seconds with their eyes open.
+      let watching = 0, dozed = false
+      for (let frame = 0; frame < 9 * 30; frame++) {
+        const since = 2 + frame / 30
+        animate(frame / 30,{...awake,rest:1,since})
+        const share = opening()
+        if (!frame) expect(share).toBeGreaterThan(.8)
+        if (share > .8) watching++
+        if (share > .45 && share < .55) dozed = true
+      }
+      expect(watching).toBeGreaterThan(9 * 30 / 2)
+      expect(dozed).toBe(true)
       animate(0,{...awake,rest:1})
       expect(opening()).toBeGreaterThan(.45)
       expect(opening()).toBeLessThan(.55)
