@@ -35,8 +35,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp,
-  float, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sin,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot,
+  float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mx_noise_float, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -47,6 +47,8 @@ import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle } from '../terrain/cliffGeology'
+import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { galacticSkyNode } from '../sky/galacticSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
@@ -58,6 +60,7 @@ import {
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
+import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, farAir, fillFarAir, hazeFarSky } from './farAir'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
@@ -70,12 +73,6 @@ import {
 
 type N = any // TSL node
 
-/**
- * The far world's air is the game's own uniform fog: `weather.fogDensity` per metre, squared
- * exponential (`weather/fog.ts`), so a hill a kilometre off is as clear here as from inside that
- * world. 1: no strength of its own. The game's low height haze (`weather.hazeDensity`) is not drawn.
- */
-const AIR_GAIN = 1
 /** How many times its own size the window grows as the far view fills the screen, where the screen's own reach cannot be found. */
 const FILL_WINDOW = 6
 /** The window drawn past the screen's edge as the far view fills it, as a share of the screen. */
@@ -332,7 +329,11 @@ export class FarView {
   private readonly uClouds: N = uniform(0)
   /** How bright a base's own lights are: the game's gain, up as its daylight goes. */
   private readonly uLamps: N = uniform(1)
-  private readonly uAir: N = uniform(0.0006)
+  /** The far world's air by turn from the sun, distance and height (farAir.ts): what it lets through, its light before a face in shade, and what a sunlit face has besides. */
+  private readonly air = emptyFarAir()
+  private readonly airTex: { through: THREE.Data3DTexture; shade: THREE.Data3DTexture; glow: THREE.Data3DTexture }
+  /** That world's sea level, and how far its sun is up, as the haze's glow counts it. */
+  private readonly uAirAt: N = uniform(new THREE.Vector2(0, 1))
   private readonly uHaze: N = uniform(1)
   private readonly uDetail: N = uniform(1)
   private readonly uEdge: N = uniform(2000)
@@ -340,7 +341,13 @@ export class FarView {
   private readonly uTime: N = uniform(0)
   private readonly uRockDark: N = uniform(new THREE.Color())
   private readonly uRockLight: N = uniform(new THREE.Color())
-  private readonly uBanded: N = uniform(0)
+  /** Basalt's two colours, and the mineral in the cliffs (w: 0 none, 1 in seams along the beds as on Fire, 2 in streaks down them). */
+  private readonly uBasaltDark: N = uniform(new THREE.Color())
+  private readonly uBasaltLight: N = uniform(new THREE.Color())
+  private readonly uMineral: N = uniform(new THREE.Vector4(0, 0, 0, 0))
+  /** The rock's beds (cliffGeology.ts): thickness, tone, parting, cast; and the dust on their ledges. */
+  private readonly uBeds: N = uniform(new THREE.Vector4(2, 0, 0, 0))
+  private readonly uSilt: N = uniform(0)
   private readonly uInlandLava: N = uniform(0)
   private readonly uDeep: N = uniform(new THREE.Color())
   private readonly uShallow: N = uniform(new THREE.Color())
@@ -439,11 +446,23 @@ export class FarView {
     // One worked out here for nothing, under the cover the arch is raised in: the first in play is then a few milliseconds.
     gradeCube(frameTone(), this.gradeHere, worldGrade(1, 1))
 
+    const volume = (data: Uint16Array): THREE.Data3DTexture => {
+      const tex = new THREE.Data3DTexture(data, FAR_AIR_TURN, FAR_AIR_DIST, FAR_AIR_HEIGHT)
+      tex.format = THREE.RGBAFormat
+      tex.type = THREE.HalfFloatType
+      tex.minFilter = tex.magFilter = THREE.LinearFilter
+      tex.generateMipmaps = false
+      tex.needsUpdate = true
+      return tex
+    }
+    this.airTex = { through: volume(this.air.through), shade: volume(this.air.shade), glow: volume(this.air.glow) }
+
     const empty = emptyFarMesh()
     const groundGeo = new THREE.BufferGeometry()
     groundGeo.setAttribute('position', new THREE.BufferAttribute(empty.positions, 3))
     groundGeo.setAttribute('normal', new THREE.BufferAttribute(empty.normals, 3))
     groundGeo.setAttribute('farColor', new THREE.BufferAttribute(empty.colors, 4, true))
+    groundGeo.setAttribute('farRock', new THREE.BufferAttribute(empty.rocks, 4, true))
     groundGeo.setIndex(new THREE.BufferAttribute(farMeshIndices(), 1))
     this.ground = new THREE.Mesh(groundGeo, this.groundMaterial(true))
     this.ground.frustumCulled = false
@@ -463,6 +482,7 @@ export class FarView {
     fineGeo.setAttribute('position', new THREE.BufferAttribute(emptyFine.positions, 3))
     fineGeo.setAttribute('normal', new THREE.BufferAttribute(emptyFine.normals, 3))
     fineGeo.setAttribute('farColor', new THREE.BufferAttribute(emptyFine.colors, 4, true))
+    fineGeo.setAttribute('farRock', new THREE.BufferAttribute(emptyFine.rocks, 4, true))
     fineGeo.setIndex(new THREE.BufferAttribute(farMeshIndices(FAR_FINE_SIDE), 1))
     this.fine = new THREE.Mesh(fineGeo, this.groundMaterial(false))
     this.fine.frustumCulled = false
@@ -894,6 +914,7 @@ export class FarView {
     this.apertureMesh.geometry.dispose()
     for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.skyTex.dispose(); this.depthTex.dispose(); this.gradeTex.dispose()
+    this.airTex.through.dispose(); this.airTex.shade.dispose(); this.airTex.glow.dispose()
   }
 
   // -------------------------------------------------------------------------------------
@@ -1029,7 +1050,15 @@ export class FarView {
   }
 
   private applySky(s: ReturnType<typeof farSky>): void {
-    const { sky, air } = s
+    const { sky } = s
+    if (this.dest) {
+      const recipe = farRecipe(this.dest), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
+      const air = farAir(recipe, sky, this.site.pose.p[1] - H / 2 + FAR_PICTURE_EYE, sea, archFarAir.value)
+      hazeFarSky(air, sky.dome, sky.stars.clear)
+      fillFarAir(air, this.air)
+      this.airTex.through.needsUpdate = this.airTex.shade.needsUpdate = this.airTex.glow.needsUpdate = true
+      this.uAirAt.value.set(sea, THREE.MathUtils.smoothstep(sky.sun[1], -0.05, 0.02))
+    }
     const out = this.skyTex.image.data as Uint16Array
     for (let i = 0, n = FAR_SKY_AZ * FAR_SKY_EL; i < n; i++) {
       out[i * 4] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3]); out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 1])
@@ -1061,7 +1090,6 @@ export class FarView {
     this.uStarLook.value.set(stars.size, stars.milkyWay, stars.boost)
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     this.uLamps.value = 1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sky.sun[1] * 5)))
-    this.uAir.value = air.density * AIR_GAIN * archFarAir.value
   }
 
   /** Put the arrived world's ground and sea into the far scene. */
@@ -1075,7 +1103,7 @@ export class FarView {
         const attr = geo.getAttribute(name) as THREE.BufferAttribute
         if (attr.array.length === array.length) { attr.array = array; attr.needsUpdate = true }
       }
-      set('position', from.positions); set('normal', from.normals); set('farColor', from.colors)
+      set('position', from.positions); set('normal', from.normals); set('farColor', from.colors); set('farRock', from.rocks)
     }
     fill(this.ground.geometry, mesh)
     this.extent = { cell: world.cell, lowest: world.lowest, highest: world.highest, liquid: world.liquid }
@@ -1102,7 +1130,12 @@ export class FarView {
     this.uDeep.value.setHex(world.liquid.deep); this.uShallow.value.setHex(world.liquid.shallow)
     this.uRockDark.value.setHex(world.rock.dark); this.uRockLight.value.setHex(world.rock.light)
     this.uFloor.value.setHex(world.rock.dark).lerp(new THREE.Color(world.rock.light), 0.5)
-    this.uBanded.value = world.rock.banded ? 1 : 0
+    this.uBasaltDark.value.setHex(world.rock.basaltDark); this.uBasaltLight.value.setHex(world.rock.basaltLight)
+    const mineral = new THREE.Color(world.rock.accent)
+    this.uMineral.value.set(mineral.r, mineral.g, mineral.b, world.rock.accent === 0 ? 0 : world.look === LOOK_KALRAITH ? 1 : 2)
+    const beds = geologyStyle(world.look)
+    this.uBeds.value.set(beds.bed, beds.tone, beds.parting, beds.cast)
+    this.uSilt.value = beds.silt
     this.uInlandLava.value = world.inlandLava ? 1 : 0
     this.uTile.value.z = 1 / world.size
     this.uEdge.value = (FAR_MESH_SIDE - 1) / 2 * world.cell
@@ -1237,18 +1270,25 @@ export class FarView {
     return texture(this.skyTex, vec2(az, row.add(0.5).div(FAR_SKY_EL)))
   }
 
-  /** `rgb` at `world` seen through the far world's own air, which thickens to all haze while the ground is not ready. */
-  private aired(rgb: N, world: N, edge: N): N {
+  /**
+   * `rgb` at `world` seen through the far world's own air (farAir.ts), which thickens to all haze
+   * while the ground is not ready. `n`: which way the face there looks. The haze before a face
+   * turned from the sun lies in that face's own shadow and holds none of its glow, as in the game.
+   */
+  private aired(rgb: N, world: N, edge: N, n: N): N {
     const sight = world.sub(cameraPosition)
     const dist = length(sight)
     const flat = normalize(vec3(sight.x, 0, sight.z).add(vec3(1e-4, 0, 0)))
-    const thick = dist.mul(this.uAir)
-    const f = max(max(float(1).sub(exp(thick.mul(thick).negate())), edge), this.uHaze)
-    // The fog's colour as the game gives it: the horizon to the sun's side, leaning to the horizon
-    // away from the sun or, in a lobe round its bearing, toward it. Each capped as the game caps it.
-    const bearing = dot(flat, this.uSunFlat)
+    const bearing = dot(flat, this.uSunFlat).toVar()
+    const steps = vec3(FAR_AIR_TURN, FAR_AIR_DIST, FAR_AIR_HEIGHT)
+    const at = sqrt(clamp(vec3(acos(clamp(bearing, -1, 1)).div(Math.PI), dist.div(FAR_AIR_REACH), world.y.sub(this.uAirAt.x).div(FAR_AIR_TOP)), 0, 1)).mul(steps.sub(1)).add(0.5).div(steps).toVar()
+    const read = (tex: THREE.Data3DTexture): N => texture3D(tex, at, float(0)).rgb
+    const lit = mix(mix(float(1), smoothstep(-0.1, 0.25, dot(n, this.uSun)), this.uAirAt.y), float(1), smoothstep(400, 1800, dist))
+    const seen = rgb.mul(read(this.airTex.through)).add(read(this.airTex.shade)).add(read(this.airTex.glow).mul(lit))
+    // What all haze looks like: the horizon to the sun's side, leaning to the horizon away from the
+    // sun or, in a lobe round its bearing, toward it. Each capped as the game caps it.
     const fog = mix(mix(this.uFogSide, this.uFogAway, max(bearing.negate(), 0)), this.uFogToward, pow(max(bearing, 0), 4))
-    return mix(rgb, fog, f)
+    return mix(seen, fog, max(edge, this.uHaze))
   }
 
   /**
@@ -1340,7 +1380,7 @@ export class FarView {
       const sheen = under(facing, 0.05, 0.5).mul(0.13).add(0.02).mul(float(1).sub(settled)).mul(float(1).sub(soil))
       lit.addAssign(this.skyAt(reflect(sight, n)).mul(sheen))
       lit.addAssign(this.uAccent.mul(inlay.mul(0.5)))
-      return this.stored(this.aired(lit, world, float(0)))
+      return this.stored(this.aired(lit, world, float(0), n))
     })()
     return m
   }
@@ -1372,7 +1412,7 @@ export class FarView {
       const edgeOn = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4)
       lit.assign(mix(lit, lit.mul(0.5).add(this.skyAt(reflect(sight, n)).mul(edgeOn.mul(0.65).add(0.12))), glass))
       lit.addAssign(albedo.mul(glow).mul(this.uLamps))
-      return this.stored(this.aired(lit, world, float(0)))
+      return this.stored(this.aired(lit, world, float(0), n))
     })()
     return m
   }
@@ -1422,29 +1462,42 @@ export class FarView {
       if (coarse) If(max(abs(world.x), abs(world.z)).lessThan(FAR_FINE_REACH - FAR_FINE_CUT), () => { Discard() })
       const tint = attribute('farColor', 'vec4')
       const base = normalize(attribute('normal', 'vec3'))
-      // Between the coarse samples: grain at two scales, strata on banded cliffs, and a bent normal for the light to catch.
-      const g1 = fastNoise3(world.mul(0.045)), g2 = fastNoise3(world.mul(0.31).add(7.3)), g3 = fastNoise3(world.mul(0.31).add(31.7))
+      const rocks = attribute('farRock', 'vec4')
+      // The game's own two slow fields, at the same places on that world, so its bands of rock lie here where they lie there.
+      const at = world.add(vec3(this.uTile.x, 0, this.uTile.y)).toVar()
+      const big = mx_noise_float(at.mul(0.012)).toVar(), mid = mx_noise_float(at.mul(0.09)).toVar()
+      // Between the coarse samples: grain, and a bent normal for the light to catch.
+      const g2 = fastNoise3(world.mul(0.31).add(7.3)), g3 = fastNoise3(world.mul(0.31).add(31.7))
       // And at the scale of a boulder field or a dune's ripple, which a 16 m sample cannot hold.
       const g4 = fastNoise3(world.mul(0.11).add(13.1)), g5 = fastNoise3(world.mul(0.11).add(57.9))
       // Close to the doorway the ground needs grain at the scale of a hand and a boot, or it reads as a smear.
-      const close = smoothstep(140, 16, length(world.sub(cameraPosition)))
+      const dist = length(world.sub(cameraPosition)).toVar()
+      const close = smoothstep(140, 16, dist)
       const grain = fastNoise3(world.mul(1.9)).mul(0.13).add(fastNoise3(world.mul(6.7).add(3.1)).mul(0.09)).mul(close)
-      const albedo = pow(tint.rgb, vec3(2.2)).mul(float(1).add(g1.mul(0.12).add(g2.mul(0.14)).add(grain).mul(this.uDetail))).toVar()
+      const varied = float(1).add(big.mul(0.12).add(g2.mul(0.14)).add(grain).mul(this.uDetail))
       const slope = float(1).sub(base.y)
-      // Cliffs are the game's own rock (terrain/material.ts): the palette's two rock colours, mixed
-      // by strata that follow height and by the rock's grain. The coarse shape's slopes are gentler
-      // than the real ground's, so rock begins at a gentler slope here.
-      const strata = sin(world.y.mul(0.3).add(g1.mul(7)).add(g4.mul(2.5))).mul(0.5).add(0.5)
-      const rock = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(g4.mul(0.45)).add(0.35), 0, 1))
-      albedo.assign(mix(albedo, rock, smoothstep(0.1, 0.34, slope)))
-      const n = normalize(base.add(vec3(g2, 0, g3).mul(float(0.45).mul(this.uDetail))).add(vec3(g4, 0, g5).mul(float(0.55).mul(this.uDetail))))
+      // Where soil gives way to cliff, its edge wandering as the game's does. The coarse shape's
+      // slopes are gentler than the real ground's, so rock begins at a gentler slope here.
+      const cliff = smoothstep(0.1, 0.34, slope.add(mid.mul(0.09).add(big.mul(0.04)).mul(smoothstep(0.02, 0.12, slope)))).toVar()
+      const { colour: rock, rise } = this.cliffRock(at, big, mid, slope, cliff, rocks, dist)
+      // Snow, a road, a shore and trees lie over the rock.
+      const shown = cliff.mul(float(1).sub(rocks.b)).toVar()
+      const albedo = mix(pow(tint.rgb, vec3(2.2)), rock, shown).mul(varied).toVar()
+      const n = normalize(base.add(vec3(g2, 0, g3).mul(float(0.45).mul(this.uDetail))).add(vec3(g4, 0, g5).mul(float(0.55).mul(this.uDetail))).sub(vec3(0, rise.mul(shown), 0))).toVar()
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, and the
       // sky's hemisphere fill, both over pi for a matt surface. No strength of its own to tune.
       const sun = max(dot(n, this.uKey), 0)
       const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
       const shaded = coarse ? sun : sun.mul(this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))))
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()
-      const sight: N = normalize(world.sub(cameraPosition))
+      const sight: N = normalize(world.sub(cameraPosition)).toVar()
+      // Fire's volcanic glass is polished: it holds the sun as a soft streak and, at a low angle, its sky.
+      const glass = rocks.g.mul(shown).toVar()
+      const toEye = sight.negate(), half = normalize(toEye.add(this.uKey)), a2 = 0.42 ** 4, nh = max(dot(n, half), 0), lh = max(dot(toEye, half), 0.05)
+      const peak = nh.mul(nh).mul(a2 - 1).add(1)
+      const streak = float(a2 * 0.04 / (Math.PI * 4 * (0.42 + 0.5))).div(peak.mul(peak).mul(lh.mul(lh)))
+      const facing = clamp(dot(toEye, n), 0, 1), grazing = float(1).sub(facing)
+      lit.addAssign(this.uSunlight.mul(shaded).mul(streak).add(this.skyAt(reflect(sight, n)).mul(grazing.mul(grazing).mul(grazing).mul(grazing).mul(grazing).mul(0.35).add(0.03))).mul(glass))
       // The least open ground shows at night, less what its light already gives it (alpineCliffs/surface.ts `outdoorMinimum`).
       const weights = vec3(0.2126, 0.7152, 0.0722), least = this.uLeast.xyz.mul(clamp(dot(n, sight.negate()), 0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE))
       lit.addAssign(least.mul(clamp(float(1).sub(dot(albedo, weights).mul(this.uLeast.w).div(max(dot(least, weights), 1e-6))), 0, 1)))
@@ -1454,10 +1507,55 @@ export class FarView {
       lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))
-      return this.stored(this.aired(lit, world, edge))
+      return this.stored(this.aired(lit, world, edge, n))
     })()
     return m
   }
+
+  /**
+   * A cliff's own colour as the game paints it (`terrain/material.ts`), and how its ledges tilt the
+   * light: the palette's two rocks in strata that follow height, basalt where the world has it, the
+   * mineral in its seams, Fire's banded volcanic glass, and the beds of `cliffGeology.ts` where a
+   * pixel can hold them. `at`: the place on that world. Call inside an `Fn`.
+   */
+  private cliffRock(at: N, big: N, mid: N, slope: N, cliff: N, rocks: N, dist: N): { colour: N; rise: N } {
+    const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
+    const colour = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(mid.mul(0.45)).add(0.35), 0, 1)).toVar()
+    const basalt = rocks.r, wander = big.mul(0.4).add(mid.mul(0.3)).mul(0.6).mul(basalt.mul(float(1).sub(basalt)).mul(4))
+    colour.assign(mix(colour, mix(this.uBasaltDark, this.uBasaltLight, smoothstep(-0.8, 0.8, big.mul(0.7).add(mid.mul(0.3)))), clamp(basalt.add(wander).mul(smoothstep(0.03, 0.2, slope).mul(0.4).add(0.5)), 0, 1)))
+    // Where this place lies in the rock's beds, counted in beds, and how many beds a pixel spans.
+    const wave = sin(at.x.mul(BED_WAVE.kx)).mul(BED_WAVE.ax).add(sin(at.z.mul(BED_WAVE.kz)).mul(BED_WAVE.az))
+    const level = at.y.add(wave).add(big.mul(BED_WAVE.big)).add(mid.mul(BED_WAVE.mid)).div(this.uBeds.x)
+    const bed = level.add(sin(level.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar(), span = fwidth(bed).toVar()
+    const through = fract(bed).toVar(), edge = min(through, float(1).sub(through)).toVar(), number = floor(bed).toVar()
+    const resolved = float(1).sub(smoothstep(0.25, 0.6, span)).toVar()
+    // The violet mineral along some of the partings on Fire; on other worlds broad streaks down the face.
+    const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
+    const seam = float(1).sub(smoothstep(0.035, mix(float(0.105), float(0.2), exposed), edge)).mul(smoothstep(0.25, 0.9, sin(floor(bed.add(0.5)).mul(3.7).add(1.1)))).mul(exposed).mul(float(1).sub(smoothstep(110, 320, dist))).mul(resolved)
+    const run = smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(smoothstep(0, 0.45, mx_noise_float(at.mul(0.006).add(3))))
+    colour.assign(mix(colour, this.uMineral.xyz, select(this.uMineral.w.greaterThan(1.5), run, seam).mul(clamp(this.uMineral.w, 0, 1)).mul(0.6)))
+    // Each bed its own tone and cast, running into its neighbour's at their boundary, a dark parting
+    // between them, shade at the foot, and pale dust on the ledge.
+    const hardOf = (k: N): N => sin(k.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5), castOf = (k: N): N => sin(k.mul(BED_CAST.k).add(BED_CAST.p))
+    const beside = number.add(sign(through.sub(0.5))), into = float(0.5).sub(smoothstep(0, max(float(0.035), span.mul(1.5)), edge).mul(0.5))
+    const hard = hardOf(number).toVar(), tone = mix(hard, hardOf(beside), into), cast = mix(castOf(number), castOf(beside), into).mul(this.uBeds.w)
+    const parting = float(1).sub(smoothstep(0.012, max(float(0.06), span.mul(2.5)), edge)).mul(sin(floor(bed.add(0.5)).mul(3.7).add(1.1)).mul(0.4).add(0.6)).toVar()
+    const dust = smoothstep(0.74, 0.94, through).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(this.uSilt).mul(0.5)
+    const lit = colour.mul(tone.sub(0.5).mul(this.uBeds.y).add(1)).mul(float(1).sub(parting.mul(this.uBeds.z))).mul(smoothstep(0, 0.3, edge).mul(0.24).add(0.76)).mul(vec3(cast.add(1), 1, float(1).sub(cast.mul(1.2))))
+    const pale = mix(colour, vec3(dot(colour, vec3(0.3, 0.55, 0.15))), 0.6).mul(vec3(1.5, 1.46, 1.3))
+    const share = resolved.mul(float(1).sub(smoothstep(GEOLOGY_FADE, GEOLOGY_REACH, dist))).toVar()
+    colour.assign(mix(colour, mix(lit, pale, dust), share))
+    // Fire's glass, over everything: near black, with paler bands where it has sheared (#690).
+    const glassy = smoothstep(0.08, 0.86, rocks.g.add(mid.mul(0.15).mul(rocks.g.mul(float(1).sub(rocks.g)).mul(4)))).mul(0.95)
+    const body = mix(mix(this.glass.rockDark, this.glass.rockLight, smoothstep(-0.85, 0.85, big.mul(0.6).add(mid.mul(0.4)))), this.glass.facetDeep, 0.38)
+    const band = smoothstep(0.58, 0.9, sin(at.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff)
+    colour.assign(mix(colour, mix(body, this.glass.facetEdge, band.mul(0.5)), glassy))
+    // A bed's nose stands proud, 1 - x^4 across it, taller on a hard one: how steeply it rises with height.
+    const x = through.mul(2).sub(1)
+    return { colour, rise: x.mul(x).mul(x).mul(-8 * NOSE_HEIGHT).mul(hard.mul(0.55).add(0.45)).mul(share) }
+  }
+  /** The glass's colours, fixed. */
+  private readonly glass = Object.fromEntries((['rockDark', 'rockLight', 'facetDeep', 'facetEdge'] as const).map(k => { const c = new THREE.Color(KALRAITH_OBSIDIAN_COLORS[k]); return [k, vec3(c.r, c.g, c.b)] })) as Record<'rockDark' | 'rockLight' | 'facetDeep' | 'facetEdge', N>
 
   private sheetMaterial(): THREE.NodeMaterial {
     const m = this.bare()
@@ -1493,7 +1591,7 @@ export class FarView {
       const plain = this.uFloor.mul(light)
       const k = this.uKind
       const rgb = water.mul(k.x).add(lava.mul(k.y)).add(ice.mul(k.z)).add(plain.mul(k.w))
-      return this.stored(this.aired(rgb, world, float(0)))
+      return this.stored(this.aired(rgb, world, float(0), vec3(0, 1, 0)))
     })()
     return m
   }

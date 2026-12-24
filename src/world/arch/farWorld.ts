@@ -16,7 +16,7 @@
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { starFrame } from '../sky/terminator'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -64,6 +64,8 @@ export interface FarFine {
   heights: Float32Array
   /** As `FarWorld.colors`, at each of the ring's own samples: a road is a road's width here, not a sample's. */
   colors: Uint8Array
+  /** As `FarWorld.rocks`, at the ring's own samples. */
+  rocks: Uint8Array
 }
 
 /** The game's stars as they stand over that world (`Environment.ts`, `galacticSky.ts`). */
@@ -101,6 +103,12 @@ export interface FarWorld {
    * pool (drawn glossy, or glowing where the world's inland liquid is lava).
    */
   colors: Uint8Array
+  /**
+   * What the ground's shader needs to draw bare rock as the game does, bytes per sample: how much of
+   * it is basalt, how much is Fire's volcanic glass (regionalGeology.ts), and how much of the rock
+   * is covered, by snow, a road, a shore or trees. The fourth is spare.
+   */
+  rocks: Uint8Array
   /** Depth of the sea over each sample, 0 at or above the shore to 255 at FAR_DEPTH_SPAN metres. */
   depth: Uint8Array
   lowest: number
@@ -109,8 +117,8 @@ export interface FarWorld {
   liquid: { kind: FarLiquidKind; level: number; deep: number; shallow: number }
   /** Lakes and rivers are lava on a volcanic world. */
   inlandLava: boolean
-  /** Cliff strata (desert, badlands, Mars): the two rock colours, sRGB hex, and whether to band them. */
-  rock: { dark: number; light: number; banded: boolean }
+  /** The cliffs' two colours, the two of basalt, and the mineral in their seams or streaks (0: none), sRGB hex. */
+  rock: { dark: number; light: number; basaltDark: number; basaltLight: number; accent: number }
   snow: { colour: number; line: number }
   sky: {
     /** Unit vector toward the sun, world axes (y up, -z north). */
@@ -129,7 +137,11 @@ export interface FarWorld {
     away: RGB
     side: RGB
     /** The colour distant ground fades to, toward the sun, away from it and to its side: the game's fog colours, capped as it caps them. */
-    fog: { toward: RGB; away: RGB; side: RGB }
+    fog: {
+      toward: RGB; away: RGB; side: RGB
+      /** What it is for a sight line that rises well over level: the sky's own colour a third of the way up, beside the sun. */
+      mid: RGB
+    }
     /**
      * The exposure the game itself settles on in this world at this hour (`sky.exposure` times its
      * eye adaptation to this sky): what its renderer's tone mapping exposure would be there.
@@ -148,8 +160,6 @@ export interface FarWorld {
   fine: FarFine
   /** What stands on this world, about the far arch: its space bases and its trees. */
   standing: FarStanding
-  /** Haze per metre from the recipe's weather and air density. */
-  air: { density: number }
   /** Milliseconds each stage took, for the report. */
   timings: Record<string, number>
 }
@@ -286,12 +296,22 @@ export function farSkyElevation(row: number): number {
   return t * t * Math.PI / 2
 }
 
+/** The sine of the height `fog.mid` is read at (`Environment.ts` HORIZONTAL_MID). */
+const MID_RISE = 0.35
+
+/** A world's shell of air, for its sky and for the haze over its land (farAir.ts), or null where it has none. One table, brought up to date at each call. */
+export function farAtmo(recipe: PlanetRecipe, p: SkyParams = farSkyParams(recipe)): AtmoState | null {
+  if (!(p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0)) return null
+  const round = farPlanetRadius(recipe), radius = Number.isFinite(round) ? round : 50_000 // planetaryAtmo.ts FLAT_WORLD_RADIUS
+  return updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
+}
+
 /**
- * The sky, sun and air of a recipe at an hour of its day (`hour` absent: the hour the recipe opens
+ * The sky and sun of a recipe at an hour of its day (`hour` absent: the hour the recipe opens
  * at, or the sun direction handed in). A few hundred marched sight lines: call it again when the
  * destination's sun has moved far enough to see, not every frame.
  */
-export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: FarWorld['sky']; air: FarWorld['air'] } {
+export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: FarWorld['sky'] } {
   const when: FarSkyAt = typeof at === 'number' ? { hour: at } : at ?? {}
   const p = farSkyParams(recipe)
   const given = when.sun, givenLength = given ? Math.hypot(given[0], given[1], given[2]) : 0
@@ -302,10 +322,8 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   // same scattering marched through the round planet's shell of air.
   let seen: typeof skyRadiance = skyRadiance
   const clear = new Float32Array(FAR_SKY_EL).fill(1)
-  if (p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0) {
-    const round = farPlanetRadius(recipe)
-    const radius = Number.isFinite(round) ? round : 50_000 // planetaryAtmo.ts FLAT_WORLD_RADIUS
-    const atmo = updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
+  const atmo = farAtmo(recipe, p)
+  if (atmo) {
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
       const el = Math.max(farSkyElevation(j), 0.02)
@@ -327,6 +345,9 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
       for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
   }
+  const flat = Math.hypot(sun[0], sun[2]), across = Math.sqrt(1 - MID_RISE * MID_RISE), bx = flat > 1e-5 ? sun[0] / flat : 1, bz = flat > 1e-5 ? sun[2] / flat : 0
+  const mid: RGB = [0, 0, 0]
+  seen([-bz * across, MID_RISE, bx * across], sun, p, mid)
   const raw = (v: RGB): RGB => (airless ? [0, 0, 0] : [cap(v[0], 50), cap(v[1], 50), cap(v[2], 50)])
   const zenith = raw(h.zenith), mean = raw(h.mean), toward = raw(h.toward), side = raw(h.side)
   // The game's eye adaptation, from the same sky: zenith and side horizon, with a share of the low sun's glow.
@@ -344,12 +365,11 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   return {
     sky: {
       sun: [sun[0], sun[1], sun[2]], light, dome, zenith, toward, away: raw(h.away), side,
-      fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)) },
+      fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)), mid: fogCap(raw(mid)) },
       exposure,
       clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
       stars: starsAt(recipe, sun, known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0)) : from.hour, from.latitude, clear),
     },
-    air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
   }
 }
 /** The game caps a fog colour's brightest channel (Environment.ts FOG_MAX), so the glow round a low sun does not flood the ground. */
@@ -433,7 +453,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
 
   // The finer ring: the same ground on a 4 m lattice about the arch. At its edge it eases onto the
   // copy, so the two meet without a step.
-  const fine: FarFine = { cx: site.pose.p[0], cz: site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE), colors: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4) }
+  const fine: FarFine = { cx: site.pose.p[0], cz: site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE), colors: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4), rocks: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4) }
   const fineHalf = (FAR_FINE_SIDE - 1) / 2, reach = fineHalf * FAR_FINE_CELL
   /** How much of the ring's own ground shows at a sample: all of it, down to none at the edge. */
   const own = (ix: number, iz: number): number => smooth(reach, reach - FAR_FINE_EASE, Math.max(Math.abs(ix - fineHalf), Math.abs(iz - fineHalf)) * FAR_FINE_CELL)
@@ -471,7 +491,6 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const isAlpine = look === 2
   const alpineBroaden = isAlpine && settings.snowLine < 1
   const effSnow = alpineBroaden ? snowLine * 0.62 : snowLine
-  const banded = look === 1 || look === 6 || look === 9
   const C = {
     gd: rgb(groundPal.groundDark), gl: rgb(groundPal.groundLight), rd: rgb(groundPal.rockDark), rl: rgb(groundPal.rockLight),
     ba: rgb(groundPal.darkRockA), bb: rgb(groundPal.darkRockB), shore: rgb(lavaSea ? 0x241715 : pal.shore), snow: rgb(pal.snow),
@@ -498,11 +517,14 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   yield 'masks'
 
   t = now()
-  const colors = new Uint8Array(n * n * 4), depth = new Uint8Array(n * n)
+  const colors = new Uint8Array(n * n * 4), rocks = new Uint8Array(n * n * 4), depth = new Uint8Array(n * n)
   const col: Rgb3 = [0, 0, 0], rock: Rgb3 = [0, 0, 0]
   const prov: BadlandsProvinces = { painted: 1, alkali: 0, basalt: 0, hoodoo: 0 }
+  /** The sample's basalt, its volcanic glass and how much of its rock is covered, as `FarWorld.rocks`. */
+  const laid = [0, 0, 0]
+  const cover = (colour: Rgb3, amount: number): void => { mixInto(col, colour, amount); laid[2] = 1 - (1 - laid[2]) * (1 - clamp01(amount)) }
   /**
-   * One sample's colour into `col`, and its dryness back: the ground at world (wx, wz), `h` high,
+   * One sample's colour into `col`, what its rock is into `laid`, and its dryness back: the ground at world (wx, wz), `h` high,
    * on a slope of (gx, gz), with `vol` of volcanic rock, `wetHere` of open liquid and `leaf` of tree
    * cover on it, and a road whose middle is `road` metres off. A road shows out to `wide` metres
    * from its middle, `share` of its colour.
@@ -514,6 +536,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       col[0] = C.gd[0]; col[1] = C.gd[1]; col[2] = C.gd[2]
       mixInto(col, C.gl, smooth(0.15, 0.85, v))
       const cliff = smooth(0.1, 0.34, slope)
+      laid[0] = clamp01(vol); laid[1] = laid[2] = 0
       rock[0] = C.rd[0] + (C.rl[0] - C.rd[0]) * v; rock[1] = C.rd[1] + (C.rl[1] - C.rd[1]) * v; rock[2] = C.rd[2] + (C.rl[2] - C.rd[2]) * v
       mixInto(col, rock, cliff * 0.75)
       if (vol > 0) {
@@ -521,7 +544,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         mixInto(col, rock, clamp01(vol * (0.45 + smooth(0.03, 0.2, slope) * 0.35)))
       }
       if (look === LOOK_KALRAITH) {
-        const obs = kalraithObsidianZone(wx, wz, size)
+        const obs = laid[1] = clamp01(kalraithObsidianZone(wx, wz, size))
         if (obs > 0.01) {
           rock[0] = C.obsDark[0] + (C.obsLight[0] - C.obsDark[0]) * v; rock[1] = C.obsDark[1] + (C.obsLight[1] - C.obsDark[1]) * v; rock[2] = C.obsDark[2] + (C.obsLight[2] - C.obsDark[2]) * v
           mixInto(col, rock, obs * 0.92)
@@ -532,17 +555,17 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         if (prov.basalt > 0.02) mixInto(col, C.basalt, clamp01(prov.basalt * (0.3 + 0.65 * Math.max(cliff, vol))))
         if (prov.hoodoo > 0.02) mixInto(col, C.hoodoo, clamp01(prov.hoodoo * (0.35 + 0.55 * cliff)))
       }
-      if (glacial) mixInto(col, GLACIER, sampleGlacialField(wx, wz, size, glacial) * 0.9)
-      if (!dry) mixInto(col, C.shore, smooth(8, 2, h - seaLevel) * 0.9)
-      if (leaf > 0) mixInto(col, TREE, clamp01(leaf * 1.4) * 0.75)
+      if (glacial) cover(GLACIER, sampleGlacialField(wx, wz, size, glacial) * 0.9)
+      if (!dry) cover(C.shore, smooth(8, 2, h - seaLevel) * 0.9)
+      if (leaf > 0) cover(TREE, clamp01(leaf * 1.4) * 0.75)
       if (!glacial && h + v * 40 > effSnow) {
         const amt = smooth(effSnow, effSnow + (alpineBroaden ? 36 : 50), h + v * 40) * smooth(alpineBroaden ? 0.62 : 0.5, 0.2, slope)
-        mixInto(col, C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
+        cover(C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
       }
-      if (road < wide) mixInto(col, C.road, smooth(wide, wide * 0.25, road) * share)
+      if (road < wide) cover(C.road, smooth(wide, wide * 0.25, road) * share)
       if (wetHere <= 0.3) return 1
       const tWet = smooth(0.3, 0.6, wetHere)
-      mixInto(col, inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
+      cover(inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
       return 1 - tWet
   }
   let lowest = Infinity, highest = -Infinity
@@ -555,6 +578,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       if (h > highest) highest = h
       const dryness = colourAt(-half + ix * cell, -half + iz * cell, h, (H[zr + xp] - H[zr + xm]) * inv2Cell, (H[zp + x0] - H[zm + x0]) * inv2Cell, data.volcanic[i], wet[i], trees[i], data.roadDist[i], cell, 0.5)
       colors[o] = col[0] + 0.5; colors[o + 1] = col[1] + 0.5; colors[o + 2] = col[2] + 0.5; colors[o + 3] = dryness * 255 + 0.5
+      for (let k = 0; k < 3; k++) rocks[o + k] = laid[k] * 255 + 0.5
       depth[i] = dry ? 0 : clamp01((seaLevel - h) / FAR_DEPTH_SPAN) * 255 + 0.5
     }
     if (iz % 32 === 31) yield 'colour'
@@ -572,16 +596,18 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       farColourAt(colors, n, size, x, z, under)
       for (let k = 0; k < 3; k++) fine.colors[o + k] = under[k] + (col[k] - under[k]) * share + 0.5
       fine.colors[o + 3] = under[3] + (dryness * 255 - under[3]) * share + 0.5
+      farColourAt(rocks, n, size, x, z, under)
+      for (let k = 0; k < 3; k++) fine.rocks[o + k] = under[k] + (laid[k] * 255 - under[k]) * share + 0.5
     }
   }
   timings.colour = now() - t
 
   t = now()
-  const { sky, air } = farSky(recipe, hour)
+  const { sky } = farSky(recipe, hour)
   timings.sky = now() - t
   const kind: FarLiquidKind = dry ? 'none' : lavaSea ? 'lava' : frozen ? 'ice' : 'water'
   return {
-    recipe: recipe.id, seed: dest.seed | 0, look, size, resolution: n, cell, heights: H, colors, depth,
+    recipe: recipe.id, seed: dest.seed | 0, look, size, resolution: n, cell, heights: H, colors, rocks, depth,
     lowest: Number.isFinite(lowest) ? lowest : 0, highest: Number.isFinite(highest) ? highest : 0,
     liquid: {
       kind, level: seaLevel,
@@ -589,9 +615,10 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       shallow: lavaSea ? 0xff7a1a : frozen ? SEA_ICE.floe : pal.seaShallow,
     },
     inlandLava,
-    rock: { dark: groundPal.rockDark, light: groundPal.rockLight, banded },
+    // A mineral that lies along the shore instead (accentShore) is not on the cliffs.
+    rock: { dark: groundPal.rockDark, light: groundPal.rockLight, basaltDark: groundPal.darkRockA, basaltLight: groundPal.darkRockB, accent: groundPal.accentShore > 0 ? 0 : groundPal.accent },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    site, fine, standing, sky, air, timings,
+    site, fine, standing, sky, timings,
   }
 }
 
@@ -607,12 +634,12 @@ export function buildFarWorld(dest: ArchDestination, hour?: number, resolution =
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
   const { positions, normals, colors, indices } = w.standing
-  return [w.heights, w.colors, w.depth, w.sky.dome, w.fine.heights, w.fine.colors, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
+  return [w.heights, w.colors, w.rocks, w.depth, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
 }
 
 const wrapTo = (i: number, side: number): number => ((i % side) + side) % side
 
-/** The copy's colour and dryness at world (x, z) into `out`, between its four samples, through the wrap. */
+/** The copy's four bytes (its colour and dryness, or its rock) at world (x, z) into `out`, between its four samples, through the wrap. */
 function farColourAt(colors: Uint8Array, n: number, size: number, x: number, z: number, out: number[]): void {
   const last = n - 1, cell = size / last
   let fx = ((x + size / 2) / cell) % last, fz = ((z + size / 2) / cell) % last

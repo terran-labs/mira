@@ -20,12 +20,12 @@ export const archFarRange = defineParam({
   id: 'arch.farRange', label: 'World arch: far view range (m)', group: 'Graphics', scope: 'client',
   default: 420, min: 60, max: 1200, step: 10,
 })
-/** Strength of the destination's own haze in the far view (1 as its weather says). */
+/** Strength of the destination's own haze in the far view (1 as the game draws it there, 0 none). */
 export const archFarAir = defineParam({
   id: 'arch.farAir', label: 'World arch: far world haze', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 3, step: 0.05,
 })
-/** Strength of the grain and strata the far ground's shader adds between its coarse samples. */
+/** Strength of the grain the far ground's shader adds between its coarse samples. Its rock's own layers are not part of it. */
 export const archFarDetail = defineParam({
   id: 'arch.farDetail', label: 'World arch: far ground detail', group: 'Graphics', scope: 'client',
   default: 1, min: 0, max: 2, step: 0.05,

@@ -89,7 +89,7 @@ describe('world arch far world', () => {
       expect(w.colors.length).toBe(w.resolution * w.resolution * 4)
       expect(w.sky.dome.length).toBe(FAR_SKY_AZ * FAR_SKY_EL * 3)
       expect(allFinite(w.sky.dome)).toBe(true)
-      expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, w.sky.light.given, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, w.air.density, w.liquid.level, w.lowest, w.highest])).toBe(true)
+      expect(allFinite([...w.sky.sun, ...w.sky.light.key, ...w.sky.light.keyLight, ...w.sky.light.least, w.sky.light.given, ...w.sky.zenith, ...w.sky.toward, ...w.sky.away, ...w.sky.light.fillSky, ...w.sky.light.fillGround, w.sky.exposure, ...w.sky.fog.mid, w.liquid.level, w.lowest, w.highest])).toBe(true)
       expect(Math.hypot(...w.sky.sun)).toBeCloseTo(1, 3)
       // The ground is not one flat colour: a world drawn as a grey slab is not a place.
       const seen = new Set<number>()

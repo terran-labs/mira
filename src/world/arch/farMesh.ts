@@ -20,12 +20,14 @@ export interface FarMesh {
   normals: Float32Array
   /** As FarWorld.colors: sRGB bytes, alpha dryness. */
   colors: Uint8Array
+  /** As FarWorld.rocks. */
+  rocks: Uint8Array
 }
 
 /** Empty arrays of the right size: what the ground's buffers hold before a world arrives. */
 export function emptyFarMesh(side = FAR_MESH_SIDE): FarMesh {
   const count = side * side
-  return { positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), colors: new Uint8Array(count * 4) }
+  return { positions: new Float32Array(count * 3), normals: new Float32Array(count * 3), colors: new Uint8Array(count * 4), rocks: new Uint8Array(count * 4) }
 }
 
 /**
@@ -75,7 +77,7 @@ export function farGroundRings(w: Pick<FarWorld, 'cell' | 'lowest' | 'highest' |
  */
 export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh = emptyFarMesh()): FarMesh {
   const s = FAR_MESH_SIDE, n = w.resolution, last = n - 1, cell = w.cell, H = w.heights
-  const { positions, normals, colors } = out
+  const { positions, normals, colors, rocks } = out
   const ok = n === FAR_WORLD_CELLS
   // The nearest sample to the centre: the mesh is on the copy's own lattice, so no height is resampled.
   const ox = Math.round((cx + w.size / 2) / cell), oz = Math.round((cz + w.size / 2) / cell)
@@ -92,6 +94,7 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
       if (!ok) {
         positions[p + 1] = w.lowest; normals[p] = 0; normals[p + 1] = 1; normals[p + 2] = 0
         colors[c] = colors[c + 1] = colors[c + 2] = 128; colors[c + 3] = 255
+        rocks[c] = rocks[c + 1] = rocks[c + 2] = 0
         continue
       }
       const g = zr + ix
@@ -101,6 +104,7 @@ export function buildFarMesh(w: FarWorld, cx: number, cz: number, out: FarMesh =
       normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
       const k = g * 4
       colors[c] = w.colors[k]; colors[c + 1] = w.colors[k + 1]; colors[c + 2] = w.colors[k + 2]; colors[c + 3] = w.colors[k + 3]
+      rocks[c] = w.rocks[k]; rocks[c + 1] = w.rocks[k + 1]; rocks[c + 2] = w.rocks[k + 2]
     }
   }
   return out
@@ -163,6 +167,7 @@ export function buildFarFineMesh(w: FarWorld, cx: number, cz: number, site: Arch
     normals[p] = -gx * inv; normals[p + 1] = inv; normals[p + 2] = -gz * inv
   }
   colors.set(w.fine.colors)
+  out.rocks.set(w.fine.rocks)
   return out
 }
 

@@ -224,7 +224,7 @@ async function run() {
     const { HeldScene } = await import('/src/world/arch/heldScene.ts')
     const parts = [view.dome, view.sheet, view.ground, view.fine, view.deck, view.standing], domeSize = view.dome.scale.x
     // Nothing of this world is drawn behind the picture but its sky, and not even that where the far scene itself is in the frame.
-    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || o.constructor.name === 'AlienSkyMesh')
+    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || o.material?.name === 'sky-dome')
     const instead = new HeldScene(game.scene, o => parts.includes(o))
     // The far scene lies round the middle of its own world. A set camera pose is moved to the tile the
     // player is on, so for that case the camera is put there by hand, for the length of the draw.
