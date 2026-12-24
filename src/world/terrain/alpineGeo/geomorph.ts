@@ -374,8 +374,11 @@ export const GLACIATED = {
   shelfGrade: 0.19,
   rampGrade: 0.15,
   troughFoot: 10,
-  troughLedge: 8,
-  troughSpur: 26,
+  // The wall's beds and spurs are off while the range is rebuilt as separate mountains: on the new
+  // walls they cut flats 100 m wide at the bed's height with a one-cell needle left standing in
+  // them (seed 349433, the row west of the pad through z 100). Back on when that is mended.
+  troughLedge: 0,
+  troughSpur: 0,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,
@@ -1466,6 +1469,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
       levels.sort((a, b) => a - b)
       valeLevel = levels.length ? levels[Math.floor(levels.length * 0.2)] : 0
+      // A pad stands on the meadow by construction, and it is where a player measures from: with
+      // pads, the valleys leave at the lowest pad's own ground. (The rim's low end still stood 11 m
+      // over the pad of seed 349433, where crags abut the ring: a bank across every valley mouth.)
+      let padLevel = Infinity
+      for (const pad of options.pads) {
+        const k = wrapIndex(Math.round((pad.z + size / 2) / fineCell), fineN) * fineN + wrapIndex(Math.round((pad.x + size / 2) / fineCell), fineN)
+        if (source[k] < padLevel) padLevel = source[k]
+      }
+      if (padLevel < valeLevel) valeLevel = padLevel
     }
     const carry = valeBase
     const relax = (k: number, q: number, step: number) => {
