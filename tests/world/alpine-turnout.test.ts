@@ -21,7 +21,9 @@ it('adds turnout ground with matching collider heights without shifting the clim
   expect(turnout.lava).toEqual(original.lava)
   expect(turnout.caverns).toEqual(original.caverns)
 
-  const cave = turnout.caverns?.find(placement => placement.outletPilot)!
+  // The nearest spring's cave: the one the lookout was raised to see.
+  const cave = turnout.caverns!.filter(placement => placement.solved)
+    .sort((a, b) => Math.hypot(a.centreX - alpineTurnout.x, a.centreZ - alpineTurnout.z) - Math.hypot(b.centreX - alpineTurnout.x, b.centreZ - alpineTurnout.z))[0]
   expect(cave).toBeDefined()
   const { cell, resolution, size } = turnout
   for (let i = 0; i < turnout.heights.length; i++) {

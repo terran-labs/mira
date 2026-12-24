@@ -34,7 +34,9 @@ export const alpineTurnoutPass: TerrainPass = {
   name: 'alpineTurnout',
   run(data) {
     if (!alpineValleyActive(data) || data.size !== 2048) return
-    const cave = data.caverns?.find(candidate => candidate.outletPilot)
+    // The spring it looks out over: the surveyed outlet, or the cave its stream worked for itself (#819).
+    const cave = data.caverns?.find(candidate => candidate.outletPilot
+      || (candidate.solved && Math.hypot(candidate.centreX - alpineTurnout.x, candidate.centreZ - alpineTurnout.z) < 160))
     if (!cave || data.roads.length === 0) return
     const { x, z, rise, outletGuard } = alpineTurnout
     const { cell, heights, resolution, roadDist, size } = data
