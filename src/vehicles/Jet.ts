@@ -311,6 +311,11 @@ export class Jet extends Vehicle {
     })
     return touching
   }
+  /** What the jet comes down on: the ground, or an ice slab adrift over it (#1019) that it is above. */
+  private readonly footing = { heightAt: (x: number, z: number): number => {
+    const ground = this.terrain.heightAt(x, z), slab = this.terrain.floeTopAt?.(x, z) ?? -Infinity
+    return slab > ground && slab < this.stepPos.y ? slab : ground
+  } }
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
   private readonly rays = new RayCaster(GEAR_STRUTS.length)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
@@ -616,7 +621,7 @@ export class Jet extends Vehicle {
     const wasImmersed=this.immersed
     this.immersed=floatRule&&!this.zorbed&&liquidTop>posNow.y+jetLiquidDepth.value
     let cachedGroundY = NaN
-    const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.terrain.heightAt(posNow.x, posNow.z)) : cachedGroundY)
+    const getGroundY = () => (Number.isNaN(cachedGroundY) ? (cachedGroundY = this.footing.heightAt(posNow.x, posNow.z)) : cachedGroundY)
     if(!submerged&&!this.immersed)this.neutralThrottle(posNow, kinematic, getGroundY)
     this.catchRemaining = nextJetCatch(this.catchRemaining, this.wasFlying, this.hoverMode && !this.zorbed && !this.object.userData.materializing, dt)
     this.wingsOpen=!this.hoverMode&&!this.zorbed
@@ -630,7 +635,7 @@ export class Jet extends Vehicle {
     const velNow=this.stepPreReady ? this.liquidState.preV : this.body.linvel(),prevGearContact=this.gearAmount>0&&this.gearHasContact()
     const gq=this.gearQuery
     gq.hoverMode=this.hoverMode;gq.zorbed=this.zorbed;gq.gearContact=prevGearContact;gq.deployed=this.gearAmount>=0.5
-    gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.terrain
+    gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.footing
     gq.groundY=!this.zorbed&&!prevGearContact?getGroundY():undefined
     const wantGear=shouldDeployJetGear(gq)
     this.gearAmount=clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
@@ -1031,7 +1036,7 @@ export class Jet extends Vehicle {
     const hoverOpen=this.hoverMode&&!this.zorbed
     const renderVisual=this.object.visible||this.isLocal
     const posNow=hoverOpen || (renderVisual && this.model.foldable) ? this.body.translation() : null
-    const groundY=hoverOpen && posNow ? this.terrain.heightAt(posNow.x,posNow.z) : 0
+    const groundY=hoverOpen && posNow ? this.footing.heightAt(posNow.x,posNow.z) : 0
     const grounded=this.wheelsGrounded>0||(hoverOpen&&!!posNow&&this.gearAmount>.5&&this.smoothed.z<=.01&&posNow.y-groundY<=1.65*this.size)
     const wash=this.washScratch
     if(still){wash.pitch=0;wash.rollYaw=0;wash.lift=0}

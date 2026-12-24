@@ -56,6 +56,7 @@ export function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, pla
   // As ProceduralTerrain does: a wheel on the floe is on ice, with the floe's grip.
   h.terrain.groundAt = (x: number, y: number, z: number) => floes.under(x, y, z) ? 'ice' : 'rock'
   h.terrain.gripScaleAt = (x: number, y: number, z: number) => floes.gripOn(x, y, z) || 1
+  h.terrain.floeTopAt = (x: number, z: number) => floes.topAt(x, z)
   const step = (n = 1): void => {
     for (let i = 0; i < n; i++) {
       v.fixedUpdate(FIXED_DT)
