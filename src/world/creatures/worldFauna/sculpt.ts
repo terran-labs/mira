@@ -4,6 +4,7 @@ import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
 import type { FaunaBatch } from './batch'
+import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
 export type Ground = (x: number, z: number) => number
@@ -156,13 +157,16 @@ function section(a: number[], b: number[], c: number[], d: number[], t: number) 
 
 const sTangent = new V(), sUp = new V(), sSide = new V(), sPt = new V()
 const sAcross = new V(), sTip = new V(), sV0 = new V(), sV1 = new V(), sNormA = new V(), sNormB = new V()
-const sShade = new THREE.Color()
+const sShade = new THREE.Color(), sRest = new V()
 
-// A batch is one rigid part. Each loft uses a moving elliptical section with
-// parallel transport, so a shoulder can flow into a foreleg without twisting.
 /** Locks to a square metre at which they are drawn at their modelled width. More are drawn finer, fewer a little broader. */
 const SHAG_FULL = 180
 
+/**
+ * One part of an animal. Each loft uses a moving elliptical section with parallel transport, so a shoulder can
+ * flow into a foreleg without twisting. The part is rigid and follows its own node, unless it is given a hold:
+ * then it is a skin over the hold's bones, sculpted in `parent`'s frame as before (skin.ts).
+ */
 export class Sculpt {
   /** Locks of long hair laid so far, for the triangle report (`tools/glacial-residents-triangles.ts`). Three triangles each. */
   static locks = 0
@@ -179,8 +183,12 @@ export class Sculpt {
   private readonly glossy: boolean
   /** Another animal of this shape is already sculpted, and its meshes will be worn (`FaunaBatch.alike`). */
   private readonly worn: boolean
+  /** From this part's frame to its animal's, at rest, and every bone its lofts have been given to. */
+  private readonly rest?: THREE.Matrix4
+  private readonly bones: THREE.Object3D[] = []
+  private readonly shares: Shares = new Map()
 
-  constructor(ctx: Coat, private readonly parent: THREE.Group, private readonly name: string, glossy = false) {
+  constructor(ctx: Coat, private readonly parent: THREE.Group, private readonly name: string, glossy = false, private hold?: Hold) {
     this.random = ctx.random
     this.mobile = ctx.mobile
     this.material = glossy ? ctx.palette.polished : ctx.palette.fur
@@ -188,10 +196,28 @@ export class Sculpt {
     this.batch = ctx.batch
     this.glossy = glossy
     this.worn = ctx.batch?.worn ?? false
+    if (!hold) return
+    if (!ctx.batch) throw new Error(`${name} bends, and only a batch draws a part that bends`)
+    this.rest = restOf(parent, hold.root)
+    this.over(hold)
   }
 
-  private vertex(p: THREE.Vector3, shade: THREE.Color, u: number, v: number) {
+  /** Give the lofts that follow to other bones: the horns on a skull whose nape belongs to the neck. */
+  over(hold: Hold): this {
+    if (!this.hold) throw new Error(`${this.name} is a rigid part: give it a hold from the start`)
+    this.hold = hold
+    for (const bone of hold.bones) if (!this.bones.includes(bone)) this.bones.push(bone)
+    return this
+  }
+
+  /** `from` is the point of the skin this vertex belongs to, when it stands off it: a hair's root. */
+  private vertex(p: THREE.Vector3, shade: THREE.Color, u: number, v: number, from = p) {
     this.b.positions.push(p.x, p.y, p.z)
+    if (this.hold) {
+      this.shares.clear()
+      this.hold.weigh(sRest.copy(from).applyMatrix4(this.rest!), 1, this.shares)
+      grip(this.shares, this.bones, this.b.slots, this.b.weights)
+    }
     this.b.colors.push(shade.r * this.gain, shade.g * this.gain, shade.b * this.gain)
     this.b.uv.push(u, v)
   }
@@ -285,9 +311,9 @@ export class Sculpt {
           sPt.addScaledVector(n, -.14 * length)
           sV0.copy(sPt).addScaledVector(sAcross, -w)
           sV1.copy(sPt).addScaledVector(sAcross, w)
-          this.vertex(sV0, sShade, .2, .3)
-          this.vertex(sV1, sShade, .2, .3)
-          this.vertex(sTip, sShade, .28, .3)
+          this.vertex(sV0, sShade, .2, .3, sPt)
+          this.vertex(sV1, sShade, .2, .3, sPt)
+          this.vertex(sTip, sShade, .28, .3, sPt)
           // Back-facing tufts are naturally culled by the solid coat material.
           if (direction > 0) this.b.indices.push(idx, idx + 2, idx + 1)
           else this.b.indices.push(idx, idx + 1, idx + 2)
@@ -364,7 +390,7 @@ export class Sculpt {
         const station = (f: number, lift: number, half: number, light: number, side: number) => {
           p.copy(root).addScaledVector(flow, f * l).addScaledVector(n, lift * l * stand).addScaledVector(across, side * half + curl * f * f)
           sShade.copy(shade).multiplyScalar(light * tone)
-          this.vertex(p, sShade, u0 + f * l * grain * 3, v0 + side * half * grain * 4)
+          this.vertex(p, sShade, u0 + f * l * grain * 3, v0 + side * half * grain * 4, root)
         }
         station(-.06, -.1, w, .78, -1); station(-.06, -.1, w, .78, 1)
         station(.5, .2, w * .8, .96, -1); station(.5, .2, w * .8, .96, 1)
@@ -382,6 +408,10 @@ export class Sculpt {
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(build.positions, 3))
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(build.colors, 3))
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(build.uv, 2))
+    if (this.hold) {
+      geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(build.slots, 4))
+      geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(build.weights, 4))
+    }
     geometry.setIndex(build.indices)
     geometry.computeVertexNormals()
     const normals = geometry.attributes.normal
@@ -399,6 +429,7 @@ export class Sculpt {
   /**
    * Close the part. With a batch it becomes one entry in the shared draw and what comes back
    * is the node that carries it: move, turn, scale or hide that node as you would the mesh.
+   * A part that bends has no node of its own. Its frame comes back, and only its bones move it.
    */
   finish(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): THREE.Object3D {
     const finishLevel = (build: Build, level: number) => {
@@ -406,6 +437,12 @@ export class Sculpt {
       // A comb follows the finished normals, including the welded seam of each loft.
       groom?.(surface, level)
       return surface
+    }
+    if (this.batch && this.hold) {
+      const { root } = this.hold
+      this.batch.add(this.parent, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined),
+        { root, frame: this.rest!, bones: this.bones, rests: this.bones.map(bone => restOf(bone, root)) })
+      return this.parent
     }
     if (this.batch) {
       const anchor = new THREE.Object3D()
@@ -430,6 +467,9 @@ class Build {
   readonly indices: number[] = []
   readonly seams: [number, number][] = []
   readonly fringe: [number, THREE.Vector3][] = []
+  /** Four bones a vertex and their weights, for a part with a hold. */
+  readonly slots: number[] = []
+  readonly weights: number[] = []
 }
 
 function solid(value: THREE.ColorRepresentation): Paint {

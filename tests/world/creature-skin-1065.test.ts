@@ -1,0 +1,327 @@
+/**
+ * The shared rig layer (#1065) on a made up animal: a long body on four legs with a neck, a head and a horn,
+ * and nothing about it copied from a real one. What must stay true for every animal built over it.
+ */
+import * as THREE from 'three/webgpu'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../../src/world/creatures/chain'
+import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creatures/plan'
+import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
+import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, standLeg, type CreatureRig, type LegJoints } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { Sculpt, joint, materials, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
+import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
+
+const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
+const leg = (x: number, z: number, fore: boolean): LegSpec =>
+  ({ hipX: x, hipY: .7, hipZ: z, footX: x, footZ: z, upper: .27, lower: .26, cannon: .2, ankle: .06, fore })
+const LEGS = [leg(.3, .1, true), leg(.3, -.1, true), leg(-.3, .1, false), leg(-.3, -.1, false)]
+const gait = { phases: [0, .25, .5, .75], duty: .7, stride: .6, speed: 1, lift: .1, bob: 0, bobRate: 1, rock: 0, ramp: .5 }
+const SPECIES: SpeciesSpec = { legs: LEGS, radius: .6, walk: gait, fast: gait, turnRadius: 1, hurryOver: 4 }
+const member = { spec: { species: SPECIES, scale: 1, lag: 0, side: 0 }, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: 1 } as unknown as CreatureMember
+
+/** Neck joints up a slanting line from the chest, and how far through the skin each hands over. */
+const NECK = [V(.4, .8), V(.5, .9), V(.6, 1), V(.7, 1.1)]
+
+function animal(ctx: Coat, scene: THREE.Object3D, name = 'Made up animal', chained = true) {
+  const root = joint(scene, name), trunk = joint(root, 'Trunk', 0, .7)
+  const pelvis = joint(trunk, 'Pelvis', -.3), chest = joint(pelvis, 'Chest', .5)
+  const neck = [joint(chest, 'Neck 1', .2, .1), ...[2, 3].map(n => new THREE.Group())] as THREE.Group[]
+  for (const n of [1, 2]) { neck[n].name = `Neck ${n + 1}`; neck[n].position.set(.1, .1, 0); neck[n - 1].add(neck[n]) }
+  const head = joint(neck[2], 'Head', .1, .1)
+  const link = (bone: THREE.Object3D, at: THREE.Vector3, way: THREE.Vector3, soft = .08): Link => ({ bone, at, way, soft })
+  const back = strand(root, pelvis, [link(chest, V(0, .7), V(1, 0), .2), ...neck.map((bone, i) => link(bone, NECK[i], V(1, 1))), link(head, NECK[3], V(1, 1), .05)])
+  const body = new Sculpt(ctx, root, 'Body', false, back)
+  body.loft([[-.5, .7, 0, .02], [-.4, .7, 0, .2], [-.1, .7, 0, .22], [.2, .72, 0, .22], [.4, .8, 0, .18], [.55, .95, 0, .12],
+    [.7, 1.1, 0, .1], [.8, 1.15, 0, .08], [.9, 1.12, 0, .02]], 0x998877, { rings: 14, steps: 4, coat: .03, shag: .05, shagDensity: 120 })
+  body.over(fixed(root, head)).loft([[.7, 1.15, 0, .02], [.68, 1.4, 0, .004]], 0x332211, { rings: 6, steps: 1 })
+  body.finish()
+  const legs = LEGS.map((spec): LegJoints => {
+    const [upper, lower, cannon, foot] = ['Upper', 'Lower', 'Cannon', 'Foot'].map(each => joint(root, each))
+    const girdle = spec.fore ? chest : pelvis
+    const bones = { upper, lower, cannon, foot }
+    standLeg(bones, spec)
+    const down = V(0, -1), hold = strand(root, back, [link(upper, V(0, .66), down, .1), link(lower, lower.position.clone(), down, .05),
+      link(cannon, cannon.position.clone(), down, .04), link(foot, V(0, spec.ankle), down, .02)])
+    const limb = new Sculpt(ctx, root, 'Leg', false, hold)
+    limb.loft([[spec.hipX, .75, spec.hipZ, .06], [spec.hipX, .5, spec.hipZ, .06], [spec.hipX, .25, spec.hipZ, .04], [spec.hipX, 0, spec.hipZ, .04]],
+      0x887766, { rings: 8, steps: 6 })
+    limb.finish()
+    if (chained) { root.updateWorldMatrix(false, true); girdle.attach(upper); upper.attach(lower); lower.attach(cannon); cannon.attach(foot) }
+    return bones
+  })
+  // A rigid part of the old kind in the same skeleton.
+  const bell = new Sculpt(ctx, chest, 'Bell')
+  bell.oval([.1, -.25, 0], [.04, .04, .04], 0xffcc66)
+  const plain = bell.finish()
+  const rig: CreatureRig = { root, trunk, legs, fold: [1, .5] }
+  return { root, trunk, pelvis, chest, neck, head, legs, rig, plain, run: new Chain(neck, head, [.7, .7, .7], [.3, .35, .35]) }
+}
+
+const palette = materials(false), scene = new THREE.Group(), batch = new FaunaBatch()
+const coat: Coat = { mobile: false, batch, palette, random: randomStream(7) }
+let one: ReturnType<typeof animal>, first: Float32Array[]
+const meshesOf = (name: string) => (scene.children as THREE.SkinnedMesh[]).filter(m => m.isSkinnedMesh && m.name.startsWith(`${name},`))
+function skinOf(name: string): Float32Array[] {
+  scene.updateMatrixWorld(true)
+  return meshesOf(name).map(mesh => {
+    const placed = skinPlacer(mesh, new THREE.Matrix4()), v = new THREE.Vector3(), out = new Float32Array(mesh.geometry.attributes.position.count * 3)
+    for (let i = 0; i < out.length / 3; i++) placed(i, v).toArray(out, i * 3)
+    return out
+  })
+}
+const rest = () => { one.run.spread(0, 0); one.head.quaternion.identity(); one.pelvis.rotation.set(0, 0, 0); one.chest.rotation.set(0, 0, 0) }
+
+beforeAll(() => {
+  one = animal(coat, scene)
+  const twin = () => batch.alike(animal, () => animal({ ...coat, random: randomStream(9) }, scene, 'Twin'))
+  twin()
+  twin().root.position.set(0, 0, 3)
+  batch.build(scene, palette.fur, palette.polished, false, undefined, 24)
+  first = skinOf('Made up animal')
+})
+afterAll(() => { batch.dispose(); palette.dispose() })
+
+describe('one skin over several bones', () => {
+  it('gives every vertex real bones and weights that add up to one, on every level', () => {
+    for (const mesh of meshesOf('Made up animal')) {
+      const { skinIndex, skinWeight, position } = mesh.geometry.attributes
+      let shared = 0
+      for (let i = 0; i < position.count; i++) {
+        let sum = 0, used = 0
+        for (let k = 0; k < 4; k++) {
+          const weight = skinWeight.getComponent(i, k)
+          expect(weight).toBeGreaterThanOrEqual(0)
+          if (weight) { used++; expect(mesh.skeleton.bones[skinIndex.getComponent(i, k)]).toBeDefined() }
+          sum += weight
+        }
+        expect(sum).toBeCloseTo(1, 5)
+        if (used > 1) shared++
+      }
+      expect(shared / position.count).toBeGreaterThan(.2)
+    }
+  })
+
+  it('leaves the skin where it was sculpted while the joints rest', () => {
+    for (const mesh of meshesOf('Made up animal')) {
+      const placed = skinPlacer(mesh, new THREE.Matrix4()), v = new THREE.Vector3(), { position, skinIndex } = mesh.geometry.attributes
+      for (let i = 0; i < position.count; i++) {
+        // The bell is sculpted in its own frame; everything else stands in the animal's.
+        if (mesh.skeleton.bones[skinIndex.getX(i)] === one.plain) continue
+        expect(placed(i, v).distanceTo(new THREE.Vector3().fromBufferAttribute(position as THREE.BufferAttribute, i))).toBeLessThan(1e-5)
+      }
+    }
+  })
+
+  it('keeps its thickness and has no tear when the neck folds right down', () => {
+    one.run.spread(0, -1.7)
+    const bent = skinOf('Made up animal')[0], mesh = meshesOf('Made up animal')[0], still = first[0], index = mesh.geometry.index!
+    const edge = (at: Float32Array, a: number, b: number) => Math.hypot(at[3 * a] - at[3 * b], at[3 * a + 1] - at[3 * b + 1], at[3 * a + 2] - at[3 * b + 2])
+    let most = 0
+    for (let i = 0; i < index.count; i += 3) for (let k = 0; k < 3; k++) {
+      const a = index.getX(i + k), b = index.getX(i + (k + 1) % 3), was = edge(still, a, b)
+      if (was > .004) most = Math.max(most, edge(bent, a, b) / was)
+    }
+    // Skin on the outside of a bend stretches. A tear is an edge many times its length.
+    expect(most).toBeLessThan(4)
+    // Across the bend, which no joint turns about, the neck is as wide as it was.
+    const wide = (at: Float32Array) => {
+      let z = 0
+      for (let i = 0; i < still.length; i += 3) if (still[i] > .5 && still[i] < .7 && still[i + 1] > .9) z = Math.max(z, Math.abs(at[i + 2]))
+      return z
+    }
+    expect(wide(bent)).toBeGreaterThan(.95 * wide(still))
+    rest()
+  })
+
+  it('moves a hair with the skin it grows from', () => {
+    one.run.spread(.5, -1.2)
+    const bent = skinOf('Made up animal')[0], still = first[0]
+    // The body's hairs stand within a hair's length of its skin at rest, and must when it bends.
+    const mesh = meshesOf('Made up animal')[0], skinIndex = mesh.geometry.attributes.skinIndex
+    const skin = 15 * 33, apart = (at: Float32Array, i: number, j: number) => Math.hypot(at[i] - at[j], at[i + 1] - at[j + 1], at[i + 2] - at[j + 2])
+    let hairs = 0
+    for (let i = skin * 3; i < still.length; i += 3 * 7) {
+      let root = 0
+      for (let j = 0; j < skin * 3; j += 3) if (apart(still, i, j) < apart(still, i, root)) root = j
+      if (still[i + 1] < .9 || apart(still, i, root) > .04) continue
+      hairs++
+      expect(apart(bent, i, root)).toBeLessThan(.08)
+    }
+    expect(hairs).toBeGreaterThan(50)
+    expect(skinIndex.count).toBeGreaterThan(skin)
+    rest()
+  })
+
+  it('draws an animal of the same shape over its own joints with the same meshes', () => {
+    const twins = meshesOf('Twin')
+    expect(new Set(twins.map(m => m.geometry)).size).toBe(twins.length / 2)
+    const a = twins[0], b = twins.find(m => m !== a && m.geometry === a.geometry)!
+    scene.updateMatrixWorld(true)
+    const p = skinPlacer(a, new THREE.Matrix4())(0, new THREE.Vector3()), q = skinPlacer(b, new THREE.Matrix4())(0, new THREE.Vector3())
+    expect(q.z - p.z).toBeCloseTo(3, 5)
+    // One bone count for the whole batch, so one pipeline.
+    expect(new Set((scene.children as THREE.SkinnedMesh[]).filter(m => m.isSkinnedMesh).map(m => m.skeleton.bones.length)).size).toBe(1)
+  })
+
+  it('keeps the whole bent skin inside its Zorb shell', () => {
+    const poses = [() => rest(), () => { one.run.spread(0, -1.7) }, () => { one.run.spread(1.4, 0) }]
+    const shell = batch.fitEllipsoid(one.root, poses)!
+    for (const pose of poses) {
+      pose()
+      for (const at of skinOf('Made up animal').slice(0, 1)) for (let i = 0; i < at.length; i += 3) {
+        expect(((at[i] - shell.offsetX) / shell.rx) ** 2 + ((at[i + 1] - shell.offsetY) / shell.ry) ** 2 + (at[i + 2] / shell.rz) ** 2).toBeLessThanOrEqual(1)
+      }
+    }
+    rest()
+  })
+})
+
+describe('a run of joints', () => {
+  it('spreads a turn, so no joint is left stiff and none takes it all', () => {
+    one.run.spread(0, -1.5)
+    for (const each of one.neck) expect(Math.abs(each.rotation.z)).toBeGreaterThan(.2)
+    expect(new THREE.Euler().setFromQuaternion(one.run.turn, 'YZX').z).toBeCloseTo(-1.5, 5)
+    rest()
+  })
+
+  it('puts the mouth where it is asked while the head faces its own way, and no joint passes its limit', () => {
+    const mouth = V(.2, -.05), at = new THREE.Vector3(), turn = new THREE.Quaternion(), unturned = new THREE.Quaternion()
+    for (const [goal, yaw, pitch] of [[V(.65, .2), 0, -.7], [V(.6, .35, .25), .8, 0], [V(.6, .35, -.25), -.8, .2]] as [THREE.Vector3, number, number][]) {
+      const wanted = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, pitch, 'YZX'))
+      one.run.spread(yaw * .6, pitch)
+      expect(carryHead(one.run, one.head, mouth, wanted, 2, goal)).toBeLessThan(.002)
+      placeOf(one.head, one.chest, at, turn)
+      expect(turn.angleTo(wanted)).toBeLessThan(1e-3)
+      expect(at.add(mouth.clone().applyQuaternion(turn)).distanceTo(goal)).toBeLessThan(.003)
+      for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(.7 + 1e-6)
+    }
+    // Out of reach it stretches that way, stays finite and says how far off it is.
+    one.run.spread(0, 0)
+    expect(carryHead(one.run, one.head, mouth, unturned, 2, V(5, 5))).toBeGreaterThan(1)
+    for (const each of one.neck) expect(each.quaternion.angleTo(unturned)).toBeLessThan(.7 + 1e-6)
+    rest()
+  })
+
+  it('gives the same pose for the same question, whatever was asked before', () => {
+    const ask = () => { one.run.spread(.3, -1.1); mouthToGround(one.run, one.head, V(.2, -.05), new THREE.Quaternion(), 1, () => .3, 1); return one.neck.map(each => each.quaternion.toArray()) }
+    const once = ask()
+    one.run.spread(-1, .8)
+    expect(ask()).toEqual(once)
+    rest()
+  })
+
+  it('lets a tail follow late, by the clock alone', () => {
+    const wag = (t: number, out: THREE.Euler) => { out.y = Math.sin(3 * t) }
+    const turns = (t: number) => { one.run.trail(t, .1, wag); return one.neck.map(each => each.rotation.y) }
+    const now = turns(4), later = turns(4.1)
+    expect(turns(4)).toEqual(now)
+    // Where the first joint was a moment ago, the second is now.
+    expect(later[1] / .35).toBeCloseTo(now[0] / .3, 5)
+    rest()
+  })
+
+  it('stops a turn at its limit and leaves its direction', () => {
+    const turn = new THREE.Quaternion().setFromAxisAngle(V(0, 1), 2)
+    limitTurn(turn, .5)
+    expect(turn.angleTo(new THREE.Quaternion())).toBeCloseTo(.5, 6)
+    expect(turn.y).toBeGreaterThan(0)
+  })
+})
+
+describe('feet on a slope', () => {
+  it('puts a chain of leg bones exactly where the old side by side ones go', () => {
+    const old = animal({ ...coat, batch: new FaunaBatch() }, new THREE.Group(), 'Side by side', false), ground = (x: number, z: number) => .2 * x + .1 * z
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), p = new THREE.Quaternion(), q = new THREE.Quaternion()
+    for (const swing of [0, .2, .5, .9]) {
+      const at = pose(ground)
+      at.pitch = .1; at.roll = -.05; at.feet[1].swing = at.feet[2].swing = swing
+      for (const { rig } of [one, old]) { rig.tread = ground; applyCreaturePose(rig, member, at); applyCreatureLegs(rig, member, at) }
+      one.legs.forEach((bones, i) => {
+        for (const part of ['upper', 'lower', 'cannon', 'foot'] as const) {
+          placeOf(bones[part], one.root, a, p); placeOf(old.legs[i][part], old.root, b, q)
+          expect(a.distanceTo(b)).toBeLessThan(1e-6)
+          expect(p.angleTo(q)).toBeLessThan(1e-5)
+        }
+      })
+    }
+  })
+
+  const pose = (ground: (x: number, z: number) => number, hx = 1, hz = 0): CreaturePose => {
+    const at = newCreaturePose(4)
+    at.hx = hx; at.hz = hz; at.yaw = Math.atan2(-hz, hx)
+    LEGS.forEach((spec, i) => {
+      const foot = at.feet[i]
+      foot.x = spec.footX * hx - spec.footZ * hz; foot.z = spec.footX * hz + spec.footZ * hx
+      foot.y = ground(foot.x, foot.z); foot.hx = hx; foot.hz = hz
+    })
+    return at
+  }
+  const sole = (foot: THREE.Object3D, x = 0, z = 0) => foot.localToWorld(V(x, 0, z))
+
+  it('lays a planted foot on the ground under it, whichever way the animal faces, and never moves it', () => {
+    const hill = (x: number, z: number) => .3 * x - .2 * z
+    for (const [hx, hz] of [[1, 0], [0, 1], [-.6, .8]]) {
+      const at = pose(hill, hx, hz)
+      one.rig.tread = hill
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      one.root.updateMatrixWorld(true)
+      one.legs.forEach(({ foot }, i) => {
+        const middle = sole(foot)
+        expect(middle.distanceTo(V(at.feet[i].x, at.feet[i].y, at.feet[i].z))).toBeLessThan(1e-6)
+        for (const [x, z] of [[.05, 0], [-.05, 0], [0, .05], [0, -.05]]) {
+          const edge = sole(foot, x, z)
+          expect(Math.abs(edge.y - hill(edge.x, edge.z))).toBeLessThan(.002)
+        }
+      })
+    }
+  })
+
+  it('turns no further than its limit on a cliff, and lies on the ledge at the lip of one', () => {
+    const up = new THREE.Vector3()
+    const lean = (ground: (x: number, z: number) => number, i = 0) => {
+      const at = pose(ground)
+      one.rig.tread = ground
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      return up.set(0, 1, 0).applyQuaternion(one.legs[i].foot.getWorldQuaternion(new THREE.Quaternion())).angleTo(V(0, 1))
+    }
+    expect(lean(x => 3 * x)).toBeCloseTo(TREAD_LIMIT, 5)
+    expect(lean(x => x > LEGS[0].footX + .02 ? -8 : 0)).toBeCloseTo(0, 6)
+  })
+
+  it('eases the foot off its slope and onto the next without a jump', () => {
+    const hill = (x: number) => .35 * x
+    one.rig.tread = hill
+    let last: THREE.Quaternion | undefined
+    for (let n = 0; n <= 200; n++) {
+      const at = pose(hill), foot = at.feet[0]
+      foot.swing = n / 200; foot.stance = n % 200 ? 0 : 1
+      foot.x += .3 * foot.swing; foot.y = hill(foot.x) + .1 * Math.sin(Math.PI * foot.swing)
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      if (last) expect(last.angleTo(one.legs[0].foot.quaternion)).toBeLessThan(.06)
+      last = one.legs[0].foot.quaternion.clone()
+    }
+  })
+
+  it('solves a leg from the shoulder it hangs from, wherever the back has taken it', () => {
+    one.rig.tread = undefined
+    const at = pose(() => 0)
+    applyCreaturePose(one.rig, member, at)
+    const hip = new THREE.Vector3()
+    const girdles = one.legs.map(({ upper }) => { placeOf(upper, one.root, hip); return hip.clone() })
+    one.pelvis.rotation.set(0, .06, .05); one.chest.rotation.set(0, .08, -.12)
+    applyCreatureLegs(one.rig, member, at)
+    one.root.updateMatrixWorld(true)
+    for (const bones of one.legs) {
+      placeOf(bones.upper, one.root, hip)
+      expect(hip.distanceTo(girdles[one.legs.indexOf(bones)])).toBeGreaterThan(.005)
+      const at = (node: THREE.Object3D, y: number) => one.root.worldToLocal(node.localToWorld(V(0, y)))
+      expect(at(bones.upper, 0).distanceTo(hip)).toBeLessThan(1e-6)
+      // The bones still meet at the knee, the hock and the hoof.
+      for (const [bone, length, next] of [[bones.upper, .27, bones.lower], [bones.lower, .26, bones.cannon], [bones.cannon, .2, undefined]] as [THREE.Object3D, number, THREE.Object3D?][]) {
+        expect(at(bone, -length).distanceTo(next ? at(next, 0) : at(bones.foot, .06))).toBeLessThan(2e-3)
+      }
+    }
+    rest()
+  })
+})

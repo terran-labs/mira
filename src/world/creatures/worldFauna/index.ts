@@ -14,7 +14,7 @@ import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, typ
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   SHIELD_DEFAULT_VEHICLE_RADIUS, absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -1170,6 +1170,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
+      applyCreatureLegs(deer.rig,member,pose)
     } }
     if (goatsNear) {
       const were = headings
@@ -1273,6 +1274,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       animal.animate(shown%3600+phase,look)
+      applyCreatureLegs(animal.rig,member,pose)
     }
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
@@ -1538,11 +1540,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     else creaturePose(plan, 0, herd.indexOf(deer), 0, flatGround, deer.pose)
     applyCreaturePose(deer.rig, deer.member, deer.pose)
     applyFittedShield(deer, deer.root, [
-      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-    ], goat ? goatBatch : batch)
+      { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
+    ].map(look => () => { deer.animate(0, look); applyCreatureLegs(deer.rig, deer.member, deer.pose) }), goat ? goatBatch : batch)
     deer.root.position.copy(savedPos)
   }
   for (const animal of small) {
@@ -1552,6 +1554,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       animal.posture(animal.pose, animal.member, look)
       applyCreaturePose(animal.rig, animal.member, animal.pose)
       animal.animate(0, look)
+      applyCreatureLegs(animal.rig, animal.member, animal.pose)
     }
     applyFittedShield(animal, animal.root, [
       () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
