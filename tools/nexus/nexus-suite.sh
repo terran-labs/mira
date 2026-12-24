@@ -28,6 +28,9 @@ grep -E '^ *(Test Files|Tests|Duration) ' "$LOG-vitest.log"
 step tools 900 npm run test:tools; O=$?
 grep -E '^(ℹ (tests|pass|fail|skipped)|# (tests|pass|fail)|Ran |OK|FAILED)' "$LOG-tools.log"
 [ $O = 0 ] || grep -E '^(✖|not ok|FAIL:|ERROR:)' "$LOG-tools.log" | sort -u | head -40
+# tools/heavy.test.py left an endless loop behind on every run until ad3543780; branches cut before it still do.
+# Only loops of our user whose working folder is this job's own worktree are stopped (nexus-strays.py).
+echo "strays from this suite: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
 VERDICT=PASS; [ "$T$V$O" = 000 ] || VERDICT=FAIL
 echo "NEXUS SUITE $VERDICT $SHA typecheck=$T vitest=$V tools=$O wall=$((SECONDS - START))s load=$(sysctl -n vm.loadavg) logs=$LOG-*.log"
 [ $VERDICT = PASS ]
