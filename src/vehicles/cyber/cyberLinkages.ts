@@ -14,7 +14,6 @@ import { retire } from '../../core/retire'
 import type { WheelSpec } from '../MiraBuggy'
 import { coilover, damperGeometry } from '../skins/coilover'
 import { mergedMaterial } from '../skins/mergeStatic'
-import { roadStudy } from './standardStudy'
 
 /** Per build: the well's inner wall (half width, m), the hub's drawn rest height over the drawing's ground, and the drawing's ground. */
 export interface LinkageFrame {
@@ -54,7 +53,7 @@ export class CyberLinkages {
   private readonly lowerJoint = new T.Vector3()
   private readonly seat = new T.Vector3()
 
-  constructor(private readonly layout: readonly WheelSpec[], private readonly frame: LinkageFrame, mats: { arm: T.Material; shock: T.MeshStandardMaterial; spring: T.MeshStandardMaterial; shaft: T.Material }) {
+  constructor(private readonly layout: readonly WheelSpec[], private readonly frame: LinkageFrame, mats: { arm: T.Material; shock: T.MeshStandardMaterial; spring: T.MeshStandardMaterial; shaft: T.Material }, coiled = false) {
     this.object.name = 'cyber-linkages'
     const n = layout.length
     const make = (geo: T.BufferGeometry, mat: T.Material, count: number, name: string) => {
@@ -68,7 +67,7 @@ export class CyberLinkages {
       return mesh
     }
     this.arms = make(unitAlongY(new T.BoxGeometry(1, 1, 1)), mats.arm, n * LEGS, 'cyber-arms')
-    const damper = roadStudy ? coilover(.028, .052, .35, 5) : damperGeometry(
+    const damper = coiled ? coilover(.028, .052, .35, 5) : damperGeometry(
       unitAlongY(new T.CylinderGeometry(.028, .028, 1, 10)),
       unitAlongY(new T.CylinderGeometry(.052, .052, 1, 12, 1, true)).scale(1, .65, 1).translate(0, .35, 0),
     )
