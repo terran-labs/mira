@@ -441,7 +441,10 @@ ways (script count of what is handed to each shadow map, 24 December 2026), mean
 | Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
 | Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
 | Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
-| Tropic | desktop High | 84,953 (172,882) | 73,540 (189,676) |
+| Tropic | desktop Medium | 69,777 (124,542) | 53,837 (144,868) |
+| Tropic | desktop High | 84,953 (172,882) | 72,583 (186,700) |
+| Tropic | desktop Cinematic | 95,498 (183,336) | 82,537 (198,660) |
+| Tropic | desktop Ultra | 95,498 (183,336) | 106,529 (248,690) |
 | Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
 | Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
 | Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |

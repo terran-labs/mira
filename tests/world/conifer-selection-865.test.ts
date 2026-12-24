@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { CONIFER_VARIANTS, ConiferForest, type ConiferView, type PlantedConifer } from '../../src/world/terrain/conifers/coniferForest'
+import { CONIFER_VARIANTS, ConiferForest, coniferVariants, flatCards, type ConiferView, type PlantedConifer } from '../../src/world/terrain/conifers/coniferForest'
 
 const SIZE = 2048
 
@@ -129,5 +129,28 @@ describe('conifer selection without the per-frame sort (#865)', () => {
     expect(total.wrapped).toBeGreaterThan(10)
     expect(total.next.written).toBeLessThan(total.old.written)
     expect(total.next.uploads).toBeLessThanOrEqual(total.old.uploads)
+  })
+})
+
+describe('the crown that casts (#1007)', () => {
+  // The bug: cards that share vertices would be joined into one great sheet, and the tree would throw a slab of shadow.
+  it.each(coniferVariants(false).map((v, i) => [CONIFER_VARIANTS[i].form, v.base] as const))('%s keeps its outline with fewer triangles', (_form, crown) => {
+    const flat = flatCards(crown), at = crown.getAttribute('position'), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    /** Ground covered from straight above, every triangle counted, and the bounds of what is drawn. */
+    const measure = (index: ArrayLike<number>) => {
+      const box = new THREE.Box3()
+      let area = 0
+      for (let i = 0; i < index.length; i += 3) {
+        for (const [k, v] of [a, b, c].entries()) box.expandByPoint(v.fromBufferAttribute(at, index[i + k]))
+        area += Math.abs(b.sub(a).cross(c.sub(a)).y) / 2
+      }
+      return { box, area }
+    }
+    const index = flat.index!.array, was = measure(crown.index!.array), now = measure(index)
+    expect(index.length).toBeLessThan(crown.index!.array.length)
+    expect(Math.max(...index)).toBeLessThan(at.count)
+    expect(was.box.containsBox(now.box)).toBe(true)
+    expect(now.area / was.area).toBeGreaterThan(0.75)
+    expect(now.area / was.area).toBeLessThan(1.1)
   })
 })

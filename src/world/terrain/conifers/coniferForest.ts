@@ -70,11 +70,16 @@ export interface PlantedConifer { x: number; y: number; z: number; yaw: number; 
  * included; `detail`, where there is one, is drawn on top of it for near trees and fades in
  * by distance, so a tree gains sprays as you approach and never rearranges them.
  */
-interface Built { base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number; flat?: THREE.BufferGeometry }
+interface Built {
+  base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
+  /** The shape that casts. It draws from the base's own vertex buffers, so the two live and are disposed together. */
+  flat?: THREE.BufferGeometry
+}
 
 /**
  * The same crown with each bent foliage card laid flat between its four corners: about two fifths fewer
- * triangles for much the same shadow. It shares the crown's vertices and has only its own index.
+ * triangles for about the same outline, without the fold. It shares the crown's vertices and has only its own
+ * index. Each card must have vertices of its own, in one run, as the builders write them.
  */
 export function flatCards(crown: THREE.BufferGeometry): THREE.BufferGeometry {
   const from = crown.index!.array, leaf = crown.getAttribute('leaf'), uv = crown.getAttribute('uv'), at = crown.getAttribute('position')
