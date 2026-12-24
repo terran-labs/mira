@@ -115,16 +115,25 @@ function groundAxes(site: ArchSite): { rx: number; rz: number; nx: number; nz: n
   return { rx: nz * inv, rz: -nx * inv, nx: nx * inv, nz: nz * inv }
 }
 
-/** How far under the sill the drawn ground is held beneath the deck, metres, and how fast it may rise from its edge. */
-const UNDER_DECK = 0.35, DECK_BANK = 0.6
+/**
+ * How far under the sill the drawn ground is held beneath the deck, metres; how far past the deck's
+ * edge it is held, one cell corner to corner, so no triangle of it reaches in over the slab; and
+ * the metres after that over which it comes back to its true height.
+ */
+const UNDER_DECK = 0.35, DECK_CLEAR = FAR_FINE_CELL * Math.SQRT2, DECK_EASE = 8
 /**
  * The site search takes the highest true ground under the deck as the sill, so none stands through
  * the real deck. This copy's ground is smoother and may stand higher there, and did: a dune lay
- * across the slab. It is held down under the deck and a cell beyond it. `right` and `along` are metres in the arch's frame.
+ * across the slab. It is held down under the deck and a cell beyond it, and past that only what
+ * stands over the sill is eased back: the hold must end close by. As a slope that rose from the deck
+ * without end it took the top off every steep hill in sight. `right` and `along` are metres in the arch's frame.
  */
 function heldUnderDeck(height: number, right: number, along: number, sill: number): number {
+  const over = height - (sill - UNDER_DECK)
+  if (over <= 0) return height
   const ox = Math.max(0, Math.abs(right) - ARCH_DECK_HALF_WIDTH), oz = Math.max(0, along - ARCH_DECK_FRONT, -ARCH_DECK_BACK - along)
-  return Math.min(height, sill - UNDER_DECK + Math.max(0, Math.hypot(ox, oz) - FAR_FINE_CELL) * DECK_BANK)
+  const t = Math.min(1, Math.max(0, (Math.hypot(ox, oz) - DECK_CLEAR) / DECK_EASE))
+  return height - over * (1 - t * t * (3 - 2 * t))
 }
 
 /**
