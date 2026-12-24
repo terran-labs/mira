@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Chain, carryHead, limitTurn, mouthToGround, placeOf } from '../../src/world/creatures/chain'
 import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creatures/plan'
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
-import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, standLeg, type CreatureRig, type LegJoints } from '../../src/world/creatures/rig'
+import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
@@ -305,6 +305,25 @@ describe('a run of joints', () => {
     rest()
   })
 
+  it('sinks the chest for a mouth the neck cannot bring all the way down, over feet that stay', () => {
+    const chestRest = one.chest.position.clone(), lips = V(.1, -.05), level = new THREE.Quaternion(), at = new THREE.Vector3(), turn = new THREE.Quaternion()
+    const mouthHeight = () => { placeOf(one.head, one.root, at, turn); return at.add(lips.clone().applyQuaternion(turn)).y }
+    const drink = (ground: number, most?: number) => {
+      one.run.spread(0, -1.6)
+      return mouthToGround(one.run, one.head, lips, level, 2, () => ground, 1, 0, most === undefined ? undefined : { joint: one.chest, rest: chestRest, most })
+    }
+    const short = drink(.25)
+    expect(short).toBeGreaterThan(.02)
+    expect(drink(.25, .3)).toBeLessThan(.002)
+    expect(mouthHeight()).toBeCloseTo(.25, 2)
+    expect(chestRest.y - one.chest.position.y).toBeCloseTo(short, 2)
+    // No deeper than it may, and back up by itself when there is no need.
+    expect(drink(.25, .01)).toBeCloseTo(short - .01, 2)
+    expect(drink(.6, .3)).toBeLessThan(.002)
+    expect(one.chest.position.y).toBe(chestRest.y)
+    rest()
+  })
+
   it('lets a tail follow late, by the clock alone', () => {
     const wag = (t: number, out: THREE.Euler) => { out.y = Math.sin(3 * t) }
     const turns = (t: number) => { one.run.trail(t, .1, wag); return one.neck.map(each => each.rotation.y) }
@@ -320,6 +339,114 @@ describe('a run of joints', () => {
     limitTurn(turn, .5)
     expect(turn.angleTo(new THREE.Quaternion())).toBeCloseTo(.5, 6)
     expect(turn.y).toBeGreaterThan(0)
+  })
+})
+
+describe('a limb that is not walking', () => {
+  /** An arm of two bones and a hand, straight down at rest, on a body that can lean. */
+  const arm = () => {
+    const root = new THREE.Group(), ribs = joint(root, 'Ribs', 0, 1.2), upper = joint(ribs, 'Upper', 0, .5, .4), lower = joint(upper, 'Fore', 0, -.6), foot = joint(lower, 'Hand', 0, -.5)
+    return { root, ribs, limb: { upper, lower, foot }, spec: { upper: .6, lower: .5, fore: true } satisfies LimbSpec }
+  }
+  const pad = V(.03, -.1, 0), place = new THREE.Vector3(), turn = new THREE.Quaternion()
+  const palm = (a: ReturnType<typeof arm>) => { placeOf(a.limb.foot, a.root, place, turn); return place.clone().add(pad.clone().applyQuaternion(turn)) }
+
+  it('lays its palm where it is wanted, turned as it is wanted, with every bone its own length', () => {
+    const a = arm(), wanted = new THREE.Quaternion(), hip = new THREE.Vector3(), knee = new THREE.Vector3(), wrist = new THREE.Vector3()
+    for (const lean of [0, .3]) for (const at of [V(.3, .9, .5), V(-.4, 1.1, .3), V(.1, 1.9, .9), V(.6, 1.5, .2)]) {
+      a.ribs.rotation.z = lean
+      wanted.setFromEuler(new THREE.Euler(.3, .4, .5))
+      expect(solveLimb(a.limb, a.root, a.spec, { at, turn: wanted, pad, pole: V(-1, -.3, .2) })).toBeLessThan(1e-6)
+      expect(palm(a).distanceTo(at)).toBeLessThan(1e-6)
+      expect(turn.angleTo(wanted)).toBeLessThan(1e-5)
+      placeOf(a.limb.upper, a.root, hip); placeOf(a.limb.lower, a.root, knee); placeOf(a.limb.foot, a.root, wrist)
+      expect(hip.distanceTo(knee)).toBeCloseTo(.6, 6)
+      expect(knee.distanceTo(wrist)).toBeCloseTo(.5, 6)
+      // The elbow is on the side it was told to be.
+      expect(knee.clone().sub(hip.clone().lerp(wrist, .5)).dot(V(-1, -.3, .2))).toBeGreaterThan(0)
+    }
+  })
+
+  it('stops short of what it cannot reach, whole, and says by how much', () => {
+    const a = arm(), at = V(3, 1.7, .4)
+    const off = solveLimb(a.limb, a.root, a.spec, { at, turn: new THREE.Quaternion(), pad, pole: V(-1, 0, 0) })
+    expect(off).toBeGreaterThan(1)
+    expect(palm(a).distanceTo(at)).toBeCloseTo(off, 6)
+    expect(place.distanceTo(V(0, 1.7, .4))).toBeCloseTo(1.1, 3)
+  })
+
+  it('turns its wrist no further than it may', () => {
+    const a = arm(), hand = new THREE.Quaternion(), fore = new THREE.Quaternion(), wanted = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), 2.6), at = V(.3, 1, .4)
+    const off = solveLimb(a.limb, a.root, a.spec, { at, turn: wanted, pad, pole: V(-1, 0, 0), limit: .8 })
+    placeOf(a.limb.foot, a.root, place, hand); placeOf(a.limb.lower, a.root, place, fore)
+    expect(fore.angleTo(hand)).toBeLessThan(.8 + 1e-5)
+    expect(palm(a).distanceTo(at)).toBeCloseTo(off, 6)
+    expect(off).toBeLessThan(.02)
+  })
+
+  it('takes over a leg from its stance without moving it, and lifts it from there', () => {
+    const at = newCreaturePose(4), foot = one.legs[0].foot, spec = LEGS[0]
+    LEGS.forEach((each, i) => { at.feet[i].x = each.footX; at.feet[i].z = each.footZ })
+    one.rig.tread = undefined
+    applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+    placeOf(foot, one.root, place, turn)
+    const stood = one.legs[0].lower.getWorldPosition(new THREE.Vector3()), start = place.clone()
+    expect(solveLimb(one.legs[0], one.root, spec, { at: start, turn: turn.clone(), pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
+    expect(one.legs[0].lower.getWorldPosition(new THREE.Vector3()).distanceTo(stood)).toBeLessThan(1e-6)
+    // On its toe, then in the air: the toe stays where it is asked and the heel is free.
+    const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
+    expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
+    placeOf(foot, one.root, place, turn)
+    expect(place.add(toe.clone().applyQuaternion(turn)).distanceTo(up)).toBeLessThan(1e-6)
+    applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+  })
+})
+
+describe('nothing twitches', () => {
+  /** The most any of these turns between two moments of a slow, even change, some ten of them to a frame of play. */
+  const jump = (nodes: THREE.Object3D[], steps: number, at: (f: number) => void) => {
+    let most = 0
+    const before = nodes.map(() => new THREE.Quaternion())
+    for (let i = 0; i <= steps; i++) {
+      at(i / steps)
+      nodes.forEach((node, k) => {
+        expect(Number.isFinite(node.quaternion.x + node.quaternion.w)).toBe(true)
+        expect(node.quaternion.length()).toBeCloseTo(1, 6)
+        if (i) most = Math.max(most, before[k].angleTo(node.quaternion))
+        before[k].copy(node.quaternion)
+      })
+    }
+    return most
+  }
+
+  it('in a neck that goes down, comes up and swings round, through every limit on the way', () => {
+    const level = new THREE.Quaternion(), lips = V(.1, -.05), nodes = [...one.neck, one.head]
+    const chest = { joint: one.chest, rest: one.chest.position.clone(), most: .2 }
+    for (const yaw of [0, .5, 1.4]) for (const land of [.02, .25, .5]) {
+      expect(jump(nodes, 1500, f => { one.run.spread(yaw * f, -1.6 * f); mouthToGround(one.run, one.head, lips, level, 1, () => land, f, 0, chest) })).toBeLessThan(.06)
+    }
+    one.chest.position.copy(chest.rest)
+    rest()
+  })
+
+  it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {
+    const legs = one.legs[0], bones = [legs.upper, legs.lower, legs.cannon, legs.foot], spec = LEGS[0], turn = new THREE.Quaternion()
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), lengths = [spec.upper, spec.lower, spec.cannon]
+    expect(jump(bones, 3000, f => {
+      padTurn(V(.6 * f, 1, .5 * f), V(1, 0, .8 * f), turn)
+      solveLimb(legs, one.root, spec, { at: V(spec.footX + 1.1 * f, .5 * f, spec.footZ + .3 * f), turn, pad: V(.05 * f), pole: V(-1, 0, .3), limit: .9 })
+      lengths.forEach((length, i) => {
+        placeOf(bones[i], one.root, a, q)
+        a.add(new THREE.Vector3(0, -length, 0).applyQuaternion(q))
+        placeOf(bones[i + 1], one.root, b, q)
+        if (i === 2) b.add(new THREE.Vector3(0, spec.ankle, 0).applyQuaternion(q))
+        expect(a.distanceTo(b)).toBeLessThan(1e-6)
+      })
+    })).toBeLessThan(.06)
+    // A pole along the limb and toes along the surface's own normal say nothing, and break nothing.
+    placeOf(legs.upper, one.root, a)
+    expect(solveLimb(legs, one.root, spec, { at: V(a.x + .5, a.y), turn: padTurn(V(0, 0, 1), V(0, 0, 1), turn), pole: V(1) })).toBeLessThan(1e-6)
+    for (const bone of bones) expect(bone.quaternion.length()).toBeCloseTo(1, 6)
   })
 })
 

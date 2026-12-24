@@ -16,8 +16,14 @@ function skyWorld(seed: number, revision: number) {
   return { ...w, flight: world, home: w.frame.lake.centre }
 }
 
+/**
+ * One more valley for the flight check (#863): on seed 7 revision 1 an eagle's seat stood at the foot of a 390 m wall,
+ * and its spiral home, lifted over the wall, left it 250 m over the seat a second before it sat.
+ */
+const FLIGHT_WORLDS: [number, number][] = [...SIERRA_WORLDS, [7, 1]]
+
 describe('creatures-sky', () => {
-  it.each(SIERRA_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
+  it.each(FLIGHT_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
     const { flight, home, ground } = skyWorld(seed, revision)
     const plan = planAlpineSky(flight, home)
     expect(plan.paths).toHaveLength(ALPINE_SKY_CAST.length)

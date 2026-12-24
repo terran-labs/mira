@@ -150,48 +150,71 @@ export const SEAT = 2.4
 /** Spacing of the points a top is looked for on, metres. */
 const TOPS = 12
 
-/** Whether the top `c` can be sat on: dry, not a needle, and with no trunk, boulder or crag over it. */
+/** Whether the top `c` can be sat on: dry, not a needle, under no wall, and with no trunk, boulder or crag over it. */
 function sittable(world: FlightWorld, c: Scored): boolean {
   if (world.water && world.water(c.x, c.z) >= c.y - 1.5) return false
   for (const [ax, az] of RING) {
     const h = world.ground(c.x + ax * SEAT, c.z + az * SEAT)
     if (h > c.y + .05 || h < c.y - SEAT) return false
   }
+  // No wall over it either. A knoll at the foot of a cliff is a top, but the spiral home round it was lifted over the
+  // cliff and left an eagle 250 m over its seat a second before it sat (#863). Nothing within the spiral stands above
+  // the line a landing glides down on.
+  for (let r = 12; r <= 60; r += 12) for (let k = 0; k < 16; k += 2) {
+    if (world.ground(c.x + RING[k][0] * r, c.z + RING[k][1] * r) > c.y + 4 + r * .42) return false
+  }
   const bare = world.bare ?? world.clear
   return !bare || bare.call(world, c.x, c.z, SEAT + 1)
+}
+
+/** Walk (x, z) uphill to the top it stands below, to a third of a metre. */
+function climb(world: FlightWorld, x: number, z: number, y: number, stride: number): [number, number, number] {
+  for (; stride > .3; stride *= .5) for (let k = 0; k < 4; k++) {
+    let bx = x, bz = z, by = y
+    for (const [ax, az] of RING) {
+      const h = world.ground(x + ax * stride, z + az * stride)
+      if (h > by) { bx = x + ax * stride; bz = z + az * stride; by = h }
+    }
+    if (by === y) break
+    x = bx; z = bz; y = by
+  }
+  return [x, z, y]
 }
 
 /**
  * The tops a bird could sit on: every point of a fine grid with nothing higher beside it, walked up to the top itself.
  * A bird put down on the survey's own points, tens of metres apart, sat wherever they fell: against a hillside with the
  * rock through its tail, or in the long grass (#863).
+ *
+ * The survey's points are walked up too. On a valley of long ridges few points of the fine grid stand above all eight
+ * neighbours, and with the crags ruled out there were none left: the birds went back to the survey's points (#863).
  */
-function tops(world: FlightWorld, home: FlightHome): Top[] {
+function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
   const n = Math.floor(home.range / TOPS), w = n * 2 + 1, high = new Float64Array(w * w), out: Top[] = []
   for (let i = 0; i < w; i++) for (let j = 0; j < w; j++) high[i * w + j] = world.ground(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS)
+  const add = (x: number, z: number, y: number, key: number, stride: number): void => {
+    ;[x, z, y] = climb(world, x, z, y, stride)
+    let round = 0
+    for (let k = 0; k < 16; k += 2) round += world.ground(x + RING[k][0] * 40, z + RING[k][1] * 40)
+    const over = y - round / 8
+    if (over < .8) return
+    // Any top that stands thirty metres clear is a fine lookout. Beyond that they are taken as they come, not highest
+    // first: a bird on every needle of the skyline is a bird nobody meets.
+    const jitter = hash(world.seed ^ 0x3b7d, key) / 4294967296
+    out.push({ x, z, y, score: Math.min(30, over) + jitter * 10, over })
+  }
   for (let i = 1; i < w - 1; i++) for (let j = 1; j < w - 1; j++) {
     const g = high[i * w + j]
     if ((i - n) ** 2 + (j - n) ** 2 > n * n) continue
     if (high[(i - 1) * w + j] > g || high[(i + 1) * w + j] > g || high[i * w + j - 1] > g || high[i * w + j + 1] > g) continue
     if (high[(i - 1) * w + j - 1] > g || high[(i + 1) * w + j - 1] > g || high[(i - 1) * w + j + 1] > g || high[(i + 1) * w + j + 1] > g) continue
-    let x = home.x + (i - n) * TOPS, z = home.z + (j - n) * TOPS, y = g
-    for (let stride = TOPS / 2; stride > .3; stride *= .5) for (let k = 0; k < 4; k++) {
-      let bx = x, bz = z, by = y
-      for (const [ax, az] of RING) {
-        const h = world.ground(x + ax * stride, z + az * stride)
-        if (h > by) { bx = x + ax * stride; bz = z + az * stride; by = h }
-      }
-      if (by === y) break
-      x = bx; z = bz; y = by
-    }
-    let round = 0
-    for (let k = 0; k < 16; k += 2) round += world.ground(x + RING[k][0] * 40, z + RING[k][1] * 40)
-    const over = y - round / 8
-    if (over < .8) continue
-    // Any top that stands thirty metres clear is a fine lookout. Beyond that they are taken as they come, not highest
-    // first: a bird on every needle of the skyline is a bird nobody meets.
-    const jitter = hash(world.seed ^ 0x3b7d, (i + 512) * 1024 + j + 512) / 4294967296
-    out.push({ x, z, y, score: Math.min(30, over) + jitter * 10, over })
+    add(home.x + (i - n) * TOPS, home.z + (j - n) * TOPS, g, (i + 512) * 1024 + j + 512, TOPS / 2)
+  }
+  const m = Math.floor(home.range / step)
+  for (let i = -m; i <= m; i++) for (let j = -m; j <= m; j++) {
+    if (i * i + j * j > m * m) continue
+    const x = home.x + i * step, z = home.z + j * step
+    add(x, z, world.ground(x, z), 0x100000 + (i + 512) * 1024 + j + 512, step / 2)
   }
   return out
 }
@@ -226,7 +249,7 @@ export function surveyAir(world: FlightWorld, home: FlightHome): { thermals: The
     return { x: c.x, z: c.z, radius: 1, floor, ceiling: floor + 110 + (hash(world.seed ^ 0x7e41, i) % 90) }
   })
   const apart = Math.max(60, home.range * .22)
-  const all = tops(world, home).filter(c => sittable(world, c))
+  const all = tops(world, home, step).filter(c => sittable(world, c))
   // A swell in a meadow is a poor lookout, so tops that stand clear come first.
   const bold = all.filter(c => c.over >= 3), open = world.grassy ? bold.filter(c => !world.grassy!(c.x, c.z)) : bold
   // Bare rock and snow first, spread over the valley, then closer together, then the rest: enough for every bird to
