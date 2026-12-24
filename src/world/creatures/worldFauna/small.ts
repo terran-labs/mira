@@ -149,7 +149,8 @@ function skeleton(root: THREE.Group, specs: readonly LegSpec[], height: number, 
       along: spec.upper * (spec.fore ? .39 : .76),
       across: spec.upper * (spec.fore ? .32 : .5),
     }
-    ;(spec.fore ? chest : pelvis).attach(upper)
+    const girdle = spec.fore ? chest : pelvis
+    girdle.attach(upper)
     upper.attach(lower)
     lower.attach(cannon)
     cannon.attach(foot)
@@ -196,16 +197,16 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
   const heel = spec.ankle
   const sign = Math.sign(hipZ)
   const hip = V(hipX, hipY, hipZ)
-  const out = sign * thigh * (fore ? .26 : .48)
-  const middle = hip.clone().lerp(knee, .49)
+  const out = sign * thigh * (fore ? .21 : .34)
+  const middle = hip.clone().lerp(knee, fore ? .64 : .49)
   const calf = knee.clone().lerp(ankle, .5)
   const row = (p: THREE.Vector3, offset: number, h: number, w: number) => [p.x, p.y, p.z + offset, h, w]
   const sections = [
-    row(hip.clone().lerp(knee, .22), out * .72, thigh, thigh * .78),
+    row(hip.clone().lerp(knee, fore ? .43 : .17), out * .78, thigh, thigh * .74),
     row(middle, out, thigh * .96, thigh * .73),
-    row(middle.clone().lerp(knee, .66), out, thigh * .73, thigh * .62),
-    row(knee, out * .95, shin * 1.19, shin * 1.23),
-    row(knee.clone().lerp(calf, .67), out * .89, shin * 1.07, shin * 1.12),
+    row(middle.clone().lerp(knee, .61), out, thigh * .72, thigh * .63),
+    row(knee.clone().lerp(calf,.10), out * 1.19, shin * .93, shin * 1.26),
+    row(knee.clone().lerp(calf, .59), out * 1.1, shin * 1.04, shin * 1.12),
     row(calf, out * .74, shin, shin),
     row(ankle.clone().lerp(calf, .34), out * .39, shin * .73, shin * .82),
     row(ankle, 0, shin * .64, shin * .74),
@@ -258,7 +259,7 @@ function muzzle(ctx: Coat, skin: Sculpt, b: Bones, orbits: Socket[], brow: THREE
     const ring = (d: number, h: number, w: number) => [x + d*r*.32, y, s*(z + d*r), h*r, w*r]
     const lid = strand(root, head, [{ bone: eyes, at: V(x, y, z*s), way: edge.way, soft: r*.37 }])
     skin.over(lid).limb(edge, [ring(-.33,1.51,1.67), ring(.08,1.17,1.37), ring(.16,.9,1.1), ring(.08,.73,.88)],
-      (_p,h,_f,t) => mix(mix(brow,ivory,.28+.16*h),dark,smooth(t,.36,.72)),
+      (_p,h,_f,t) => mix(mix(brow,ivory,.11+.11*h),dark,smooth(t,.32,.79)),
       { fixedUp: [0,1,0], rings: 12, steps: 1, near: true })
     wet.oval([x,y,s*(z-.09*r)], [r,.89*r,.53*r], 0x1d100b, .06, 12, true)
     wet.oval([x+.12*r,y+.08*r,s*(z+.16*r)], [.69*r,.62*r,.32*r], 0x09080a, .06, 9, 'only')
@@ -340,8 +341,8 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     { rings: 18, nearRings: 30, steps: 3, fixedUp: [0,1,0], sockets: holes.all, grain: 3 })
   for (const leg of b.legs) {
     const fur: Paint = (p,h,f,t) => mix(coat(p,h,f,t), ivory, .62*smooth(t,.22,1))
-    if (leg.spec.fore) paw(skin,b,leg,fur,.024,.013,.033,.013,10)
-    else paw(skin,b,leg,fur,.051,.02,.09,.018,12)
+    if (leg.spec.fore) paw(skin,b,leg,fur,.026,.014,.034,.013,10)
+    else paw(skin,b,leg,fur,.047,.019,.09,.018,12)
   }
   skin.over(tailSkin(b)).limb(holes.tail, [[-.161,.11,0,.026,.026],[-.176,.115,0,.034,.033],
     [-.193,.129,0,.035,.031],[-.205,.146,0,.021,.02],[-.209,.156,0,.004,.005]],
@@ -362,9 +363,9 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
       }, {rings: 12, nearRings: 16, steps: 3, grain: 4})
     return new Chain([ear,tip], joint(tip,'Ear tip',-.01,length-.062),[1.16,.66],[.74,.26])
   })
-  muzzle(ctx,skin,b,holes.eyes,straw,.011,ivory,.07)
+  muzzle(ctx,skin,b,holes.eyes,ash,.011,ivory,.07)
   skin.finish(true, groom(ctx, {
-    hairs: [3220,1610,420,0], length: .009, root: .82, tip: 1.14,
+    hairs: [2750,1610,420,0], length: .009, root: .82, tip: 1.14,
     thick: p => p.x > .093 || p.y > .251 || p.y < .022 ? 0 : p.x < -.15 ? 2.6 : 1,
     lie(p,n,random,along) {
       const tail = p.x < -.154
@@ -489,8 +490,18 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
     fold: [.7,.35],
   })
   const holes = sockets(b)
-  const skin = new Sculpt(ctx,root,'Chipmunk',false,hide(b))
-  const russet = color(0xb16532), cream = color(0xe2bd87)
+  const cheeks = sides.map(s => joint(b.head, 'Cheek pouch', .024,-.011,.012*s))
+  const trunk = hide(b)
+  const skin = new Sculpt(ctx,root,'Chipmunk',false,{
+    root, bones: [...trunk.bones,...cheeks],
+    weigh(p,amount,shares) {
+      const d = Math.hypot((p.x-.083)/.025,(p.y-.061)/.018)
+      const full = (1-smooth(d,.29,1.28))*smooth(Math.abs(p.z),.008,.021)
+      trunk.weigh(p,amount*(1-full),shares)
+      if (full) shares.set(cheeks[p.z > 0 ? 1 : 0],amount*full)
+    },
+  })
+  const russet = color(0x9b5731), cream = color(0xe2bd87)
   const coat: Paint = (p,h) => {
     const flank = mix(ivory,russet,smooth(h,-.84,-.18))
     if (p.x < .046) {
@@ -509,24 +520,19 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
   // every light centre lands on a vertex at each of those resolutions.
   skin.loft([[-.075,.048,0,.014,.012],[-.062,.05,0,.031,.028],[-.039,.055,0,.037,.034],
     [-.004,.052,0,.033,.03],[.024,.054,0,.029,.026],[.042,.062,0,.026,.023],
-    [.057,.072,0,.032,.028],[.076,.076,0,.034,.031],[.092,.075,0,.027,.028],
+    [.057,.072,0,.032,.028],[.076,.073,0,.037,.033],[.092,.072,0,.03,.03],
     [.109,.067,0,.016,.017],[.119,.066,0,.006,.008]],coat,
     { rings: 33, nearRings: ctx.mobile ? 29 : 40, steps: 3, sockets: holes.all, fixedUp: [0,1,0], grain: 5 })
   for (const leg of b.legs) {
     const fur: Paint = (_p,_h,_f,t) => mix(russet,cream,smooth(t,.28,.86))
-    if (leg.spec.fore) paw(skin,b,leg,fur,.0115,.0056,.015,.006,8,true)
+    if (leg.spec.fore) paw(skin,b,leg,fur,.0115,.006,.017,.0073,8,true)
     else paw(skin,b,leg,fur,.021,.009,.034,.008,9,true)
   }
-  const cheeks = sides.map((s,i) => {
+  sides.forEach((s,i) => {
     const ear = b.ears[i]
     skin.over(fixed(root,ear)).limb(holes.ears[i], [[.056,.1,.019*s,.007,.009],[.054,.109,.023*s,.006,.0115],
       [.052,.118,.024*s,.004,.008],[.052,.121,.025*s,.001,.002]],
       (_p,h,f,t) => mix(chestnut,cream,.85*smooth(Math.abs(f)+.55*t,.72,1.24)+.13*h),{rings:9,steps:2})
-    const cheek = joint(b.head, 'Cheek pouch', .024,-.011,.022*s)
-    skin.over(fixed(root,cheek)).loft([[.066,.066,s*.017,.008,.008],[.079,.062,s*.022,.014,.011],
-      [.094,.062,s*.02,.012,.009],[.104,.063,s*.012,.005,.004]],
-      (_p,h) => mix(ivory,russet,.82*smooth(h,-.68,.55)),{rings:10,steps:2,near:true})
-    return cheek
   })
   skin.over(tailSkin(b)).limb(holes.tail,[[-.077,.048,0,.01],[-.1,.056,0,.013],[-.126,.078,0,.017],
     [-.147,.111,0,.02],[-.153,.14,0,.016],[-.15,.16,0,.008],[-.144,.168,0,.001]],
@@ -535,7 +541,7 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
   muzzle(ctx,skin,b,holes.eyes,cream,.005,ivory,.034)
   const average = mix(cream,dark,.5)
   skin.finish(true,groom(ctx,{
-    hairs:[1330,760,120,0], root:.76, tip:1.22, length:.005,
+    hairs:[1410,880,120,0], root:.76, tip:1.22, length:.005,
     thick: p => p.x < -.075 ? 8 : p.x < .04 && p.y > .025 ? 1 : 0,
     lie(p,n,random,along) {
       const tail = p.x < -.075
@@ -556,7 +562,7 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
     rig:b.rig,
     posture(pose,member,look) {
       const sit = Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)*(1-look.pace)
-      sitUp(pose,member,1.08*sit,sit,[.077,.055])
+      sitUp(pose,member,.98*sit,sit,[.083,.022])
     },
     animate(t,look) {
       const {feed,alert,pace,turn,gaze,stride} = look
@@ -565,17 +571,17 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
       const bite = eat*(.5+.5*Math.sin(t*24)) * smooth(Math.sin(t*1.8),-.68,.28)
       const glance = .4+.6*alert
       const gather = spring(b,t,look)
-      b.neck.spread(.38*(gaze?.neck ?? turn)*glance,-.35*sit-.21*eat+.13*gather)
-      b.head.rotation.set(.09*alert*Math.sin(3.3*t),.5*turn*glance,-.5*sit-.3*eat-.06*bite,'YZX')
+      b.neck.spread(.38*(gaze?.neck ?? turn)*glance,-.28*sit-.12*eat+.13*gather)
+      b.head.rotation.set(.09*alert*Math.sin(3.3*t),.5*turn*glance,-.49*sit-.27*eat-.06*bite,'YZX')
       cheeks.forEach((cheek,i) => {
         const full = eat*(.52+.47*Math.sin(t*2.7+sides[i]*Math.PI*.5))
-        cheek.scale.set(1,1+.27*full,1+.43*full)
+        cheek.scale.set(1,1+.13*full,1+.46*full)
         b.ears[i].rotation.z = .51*pace+.18*Math.max(0,Math.sin(2.7*t+i))**14
       })
       senses(b,t,.65*Math.sin(t*26),bite,gaze?.eyes ?? turn)
       b.brush.trail(t,.052,(at,out) => {
         const flick = Math.max(0,Math.sin(at*2.1))**15*(1-pace)
-        out.z = .86*pace-.31*sit+.14*pace*Math.sin(tau*stride-35*(t-at))
+        out.z = .84*pace-1.12*sit+.14*pace*Math.sin(tau*stride-35*(t-at))
         out.y = .42*Math.sin(at*4.6)*sit+.61*flick
         out.x = .23*flick-.22*alert
       })
