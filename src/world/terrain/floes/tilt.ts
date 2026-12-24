@@ -15,7 +15,7 @@
  * State is six numbers per floe, in a flat array a simulator can send and a follower can adopt:
  * heave (m, up), slope x, slope z (rise per metre toward +x and +z), and their three rates.
  */
-import { FLOE_FREEBOARD, floeSwellAt, type FloePlan, type FloePose } from './plan'
+import { FLOE_FREEBOARD, type FloePlan, type FloePose } from './plan'
 import { floeArea, floeInside } from './shape'
 
 export const FLOE_STATE = 6
@@ -121,19 +121,17 @@ export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): n
   return Math.sqrt(dip * dip + FLOE_FREEBOARD * FLOE_FREEBOARD) - FLOE_FREEBOARD
 }
 
-const _swell = { x: 0, z: 0 }
 /**
- * How floe `i` lies at room time `t`, written into `out` (the same layout as `state`): its lean
- * under load plus the swell's. Everything that shows a floe or stands on one reads this; the
+ * How floe `i` lies, written into `out` (the same layout as `state`): its lean under load plus
+ * the slope the swell gives it now (plan.ts floeSwellAt). Everything that shows a floe or stands on one reads this; the
  * springs and the network keep to `state`, so the swell is never integrated or sent. The swell
  * fades as the load leans a slab toward its limit, so the two together never pass MAX_SLOPE.
  */
-export function floeRide(plan: FloePlan, state: ArrayLike<number>, i: number, t: number, swell: number, out: Float64Array): Float64Array {
+export function floeRide(state: ArrayLike<number>, i: number, swell: { x: number; z: number }, out: Float64Array): Float64Array {
   const k = i * FLOE_STATE
   for (let n = 0; n < FLOE_STATE; n++) out[k + n] = state[k + n]
   const room = 1 - Math.min(1, Math.hypot(state[k + 1], state[k + 2]) / MAX_SLOPE)
-  floeSwellAt(plan, i, t, swell, _swell)
-  out[k + 1] += _swell.x * room; out[k + 2] += _swell.z * room
+  out[k + 1] += swell.x * room; out[k + 2] += swell.z * room
   return out
 }
 

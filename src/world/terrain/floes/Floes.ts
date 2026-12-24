@@ -15,6 +15,12 @@
  *    and never by a fixed wheel count.
  *  - Swell. Every floe also rocks a little by the room clock, loaded or not (tilt.ts floeRide). What
  *    is drawn, stood on and asked about is the ride; `state` holds the lean under load alone.
+ *  - Clock. The drift and the swell follow the room's clock, which runs on while this game is paused,
+ *    its tab is hidden or a frame is late, and leaps when a room is joined. Moving a body to match in
+ *    one step would sweep the slab out from under whoever stands on it. So the floes keep a clock of
+ *    their own that counts physics steps and leans gently toward the room's; and after a real gap a
+ *    floe with a body glides from where it was to where it should be, slowly enough that ice friction
+ *    carries a vehicle along (`carry`). A floe with nobody near it is simply put in its place.
  *  - Drawing. Three discrete builds per outline (geometry.ts), instanced, chosen per floe by
  *    distance and the graphics level's two distances. Opaque, so the real water surface covers the
  *    low rim of a leaning floe by depth alone and the water's draw order is untouched.
@@ -33,7 +39,7 @@ import { applyCurve, overHorizon } from '../../curve'
 import { SEA_ICE } from '../palettes'
 import { SEA_ICE_FRICTION } from '../seaIce'
 import { FLOE_LODS, buildFloeGeometry, floeHullPoints } from './geometry'
-import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, type FloePlan, type FloePose } from './plan'
+import { FLOE_FREEBOARD, MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
   FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, newFloeLoad, overFloe, stepFloe,
@@ -50,6 +56,15 @@ const ON_TOP = 1.2
 const CONTACT_REACH = 0.4
 /** A cushion presses from its skirt height; a downwash from further, fading with height. */
 const CUSHION_REACH = 1.6, DOWNWASH_REACH = 6
+
+/** A room clock this far from the floes' own, seconds, is a gap (a pause, a room joined); less is leaned into. */
+const CLOCK_GAP = 0.75
+/** The share of the difference between the two clocks taken up each step. */
+const CLOCK_LEAN = 0.1
+/** The hardest a floe is pushed while it glides after a gap, m/s²: half of what sea ice's friction holds. */
+const GLIDE_ACCEL = 0.3
+/** Numbers kept per floe for a glide: x, z, heading and the swell's two slopes still to go, when it began and how long it takes. */
+const GLIDE = 7
 
 /** One vehicle as the floes see it. `simulated`: this client runs its physics (the player's own, a hosted bot). */
 export interface FloeRider { vehicle: Vehicle; simulated: boolean }
@@ -100,7 +115,8 @@ interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: num
 /** Shortest wrapped offset on a tile of side `size`. */
 const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
 
-const _pose: FloePose = { x: 0, z: 0, yaw: 0 }
+const _pose: FloePose = { x: 0, z: 0, yaw: 0 }, _was: FloePose = { x: 0, z: 0, yaw: 0 }
+const _swell = { x: 0, z: 0 }, _swellWas = { x: 0, z: 0 }
 const _q = { x: 0, y: 0, z: 0, w: 1 }
 const _v = new THREE.Vector3()
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _quat = new THREE.Quaternion()
@@ -112,6 +128,12 @@ export class Floes {
   state = new Float64Array(0)
   /** The same six with the swell added, worked out for a floe when it is asked about (rideAt). */
   private ride = new Float64Array(0)
+  /** The floes' own clock, seconds: the room time their bodies stand at. NaN before the first step. */
+  private clock = Number.NaN
+  /** The room's clock when the last step ran, and that step's length: what a frame between steps is drawn from. */
+  private heard = 0
+  private stride = 0
+  private glide = new Float64Array(0)
   authority: FloeAuthority = ALL_MINE
   private plan: FloePlan = emptyFloePlan()
   private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
@@ -163,6 +185,7 @@ export class Floes {
     this.springs = floeSprings(this.plan, this.tuning)
     this.state = new Float64Array(this.plan.count * FLOE_STATE)
     this.ride = new Float64Array(this.plan.count * FLOE_STATE)
+    this.glide = new Float64Array(this.plan.count * GLIDE)
     this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
     this.own = new Uint8Array(this.plan.count)
     this.moving = new Uint8Array(this.plan.count)
@@ -174,15 +197,57 @@ export class Floes {
     for (let i = 0; i < v.count; i++) { v.radius[i] = this.plan.radius[i]; v.shape[i] = this.plan.shape[i] }
   }
 
-  /** How floe `i` lies at room time `t`, swell and all. */
-  private rideAt(i: number, t: number): Float64Array { return floeRide(this.plan, this.state, i, t, seaFloeSwell.value, this.ride) }
+  /** The time the floes stand at: their own clock, or the room's before the first step. */
+  private now(): number { return Number.isNaN(this.clock) ? this.hooks.roomTime() : this.clock }
+
+  /** The share of floe `i`'s glide still to go at time `t`: 1 when it begins, 0 once it is in place. */
+  private gliding(i: number, t: number): number {
+    const g = i * GLIDE, took = this.glide[g + 6]
+    if (!(took > 0)) return 0
+    const u = Math.min(1, Math.max(0, (t - this.glide[g + 5]) / took))
+    return 1 - u * u * (3 - 2 * u)
+  }
+
+  /** Where floe `i` is at time `t`: its place on the clock, plus what is left of a glide. */
+  private poseAt(i: number, t: number, out: FloePose): FloePose {
+    floePoseAt(this.plan, i, t, out)
+    const left = this.gliding(i, t), g = i * GLIDE
+    if (left > 0) { out.x += this.glide[g] * left; out.z += this.glide[g + 1] * left; out.yaw += this.glide[g + 2] * left }
+    return out
+  }
+
+  private swellAt(i: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
+    floeSwellAt(this.plan, i, t, seaFloeSwell.value, out)
+    const left = this.gliding(i, t), g = i * GLIDE
+    if (left > 0) { out.x += this.glide[g + 3] * left; out.z += this.glide[g + 4] * left }
+    return out
+  }
+
+  /** How floe `i` lies at time `t`, swell and all. */
+  private rideAt(i: number, t: number): Float64Array { return floeRide(this.state, i, this.swellAt(i, t, _swell), this.ride) }
+
+  /** The clock went from `from` to `to` without the steps between: every floe with a body glides, the rest are in place. */
+  private carry(from: number, to: number): void {
+    const plan = this.plan
+    for (let i = 0; i < plan.count; i++) {
+      const g = i * GLIDE
+      if (!this.slotOf(i)) { this.glide.fill(0, g, g + GLIDE); continue }
+      this.poseAt(i, from, _was); this.swellAt(i, from, _swellWas)
+      floePoseAt(plan, i, to, _pose); floeSwellAt(plan, i, to, seaFloeSwell.value, _swell)
+      const x = _was.x - _pose.x, z = _was.z - _pose.z, yaw = _was.yaw - _pose.yaw, sx = _swellWas.x - _swell.x, sz = _swellWas.z - _swell.z
+      // The farthest any part of the slab has to travel; an eased move of `far` metres in T seconds peaks at 6 far / T².
+      const far = Math.hypot(x, z) + (Math.abs(yaw) + Math.hypot(sx, sz)) * plan.radius[i]
+      this.glide[g] = x; this.glide[g + 1] = z; this.glide[g + 2] = yaw; this.glide[g + 3] = sx; this.glide[g + 4] = sz
+      this.glide[g + 5] = to; this.glide[g + 6] = Math.sqrt(6 * far / GLIDE_ACCEL)
+    }
+  }
 
   /** The minimap's view: positions and headings as this client shows them now. The same object every call. */
   view(): FloeView {
     this.sync()
-    const v = this.viewData, t = this.hooks.roomTime()
+    const v = this.viewData, t = this.now()
     for (let i = 0; i < v.count; i++) {
-      floePoseAt(this.plan, i, t, _pose)
+      this.poseAt(i, t, _pose)
       v.x[i] = _pose.x; v.z[i] = _pose.z; v.heading[i] = _pose.yaw
     }
     return v
@@ -192,8 +257,11 @@ export class Floes {
   fixedUpdate(dt: number): void {
     this.sync()
     const plan = this.plan, n = plan.count
+    const room = this.hooks.roomTime()
+    let t = this.now()
+    if (Math.abs(room - t) > CLOCK_GAP) { this.carry(t, room); t = room } else t += (room - t) * CLOCK_LEAN
+    this.clock = t + dt; this.heard = room; this.stride = dt
     if (n === 0) return
-    const t = this.hooks.roomTime()
     for (let i = 0; i < n; i++) clearFloeLoad(this.loads[i])
     this.own.fill(0)
     this.touchingNow.clear()
@@ -213,7 +281,7 @@ export class Floes {
       this.moving[i] = 1
       this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
     }
-    if (this.world) this.moveBodies(t + dt)
+    if (this.world) this.moveBodies(this.clock)
   }
 
   /** Turn one vehicle into point loads on whichever floes it is over. */
@@ -230,7 +298,7 @@ export class Floes {
       const reach = plan.radius[i] + plan.amp[i] + 8
       const hx = wrapDelta(p.x - plan.homeX[i], size), hz = wrapDelta(p.z - plan.homeZ[i], size)
       if (hx * hx + hz * hz > reach * reach) continue
-      floePoseAt(plan, i, t, _pose)
+      this.poseAt(i, t, _pose)
       const ride = this.rideAt(i, t)
       // What it presses with: heavier leans a floe further, though not in proportion (tilt.ts floeLoadMass).
       const mass = floeLoadMass(vehicle.mass, this.tuning)
@@ -319,9 +387,9 @@ export class Floes {
     }
   }
 
-  /** Floe `i` at room time `t`: the middle of its top, and its rotation. */
+  /** Floe `i` at time `t`: the middle of its top, and its rotation. */
   private poseOf(i: number, t: number, at: { x: number; y: number; z: number }, q: { x: number; y: number; z: number; w: number }): void {
-    floePoseAt(this.plan, i, t, _pose)
+    this.poseAt(i, t, _pose)
     at.x = _pose.x; at.z = _pose.z
     const ride = this.rideAt(i, t)
     at.y = floeMiddleY(this.plan, ride, i)
@@ -341,12 +409,12 @@ export class Floes {
   /** The top of the floe over (x, z), metres, as it lies now, or -Infinity where there is none: a place to set a vehicle down. */
   topAt(x: number, z: number): number {
     this.sync()
-    const plan = this.plan, t = this.hooks.roomTime()
+    const plan = this.plan, t = this.now()
     for (let i = 0; i < plan.count; i++) {
       const reach = plan.radius[i] + plan.amp[i]
       const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
       if (hx * hx + hz * hz > reach * reach) continue
-      floePoseAt(plan, i, t, _pose)
+      this.poseAt(i, t, _pose)
       if (overFloe(plan, i, _pose, x, z)) return floeTopAt(plan, this.rideAt(i, t), i, _pose, x, z)
     }
     return -Infinity
@@ -363,8 +431,8 @@ export class Floes {
     if (plan.count === 0) return null
     let i = 0
     for (let j = 1; j < plan.count; j++) if (plan.radius[j] > plan.radius[i]) i = j
-    const t = this.hooks.roomTime()
-    floePoseAt(plan, i, t, _pose)
+    const t = this.now()
+    this.poseAt(i, t, _pose)
     const { x, z } = _pose
     let least = Infinity, heading = 0
     for (let k = 0; k < 48; k++) {
@@ -394,8 +462,8 @@ export class Floes {
       const reach = plan.radius[i] + plan.amp[i]
       const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
       if (hx * hx + hz * hz > reach * reach) continue
-      if (t !== t) t = this.hooks.roomTime()
-      floePoseAt(plan, i, t, _pose)
+      if (t !== t) t = this.now()
+      this.poseAt(i, t, _pose)
       if (!overFloe(plan, i, _pose, x, z)) continue
       const ride = this.rideAt(i, t)
       if (Math.abs(y - floeTopAt(plan, ride, i, _pose, x, z)) > ON_TOP) continue
@@ -411,7 +479,7 @@ export class Floes {
   /** Metres from floe `i`'s rim to the nearest vehicle this client simulates (Infinity with none). */
   private nearestRider(i: number, t: number): number {
     const plan = this.plan
-    floePoseAt(plan, i, t, _pose)
+    this.poseAt(i, t, _pose)
     let best = Infinity
     for (const rider of this.hooks.riders()) {
       if (!rider.simulated) continue
@@ -425,12 +493,14 @@ export class Floes {
   /** Draw: every floe, at the build its distance and the graphics level give it. */
   update(): void {
     this.sync()
-    const plan = this.plan, t = this.hooks.roomTime()
+    const plan = this.plan
+    // Between two steps the drawing runs on from the last one, by a step at most: a paused game draws a still slab.
+    const t = this.now() + (Number.isNaN(this.clock) ? 0 : Math.min(this.stride, Math.max(0, this.hooks.roomTime() - this.heard)) - this.stride)
     const cam = this.hooks.view(_v)
     const near = seaFloeNear.value, mid = Math.max(near, seaFloeMid.value)
     for (const mesh of this.meshes) mesh.count = 0
     for (let i = 0; i < plan.count; i++) {
-      floePoseAt(plan, i, t, _pose)
+      this.poseAt(i, t, _pose)
       const r = plan.radius[i]
       // The image of the tile nearest the camera.
       const x = cam.x + wrapDelta(_pose.x - cam.x, plan.size), z = cam.z + wrapDelta(_pose.z - cam.z, plan.size)

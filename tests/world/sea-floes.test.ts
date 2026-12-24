@@ -8,7 +8,7 @@
  * finite; a slab drawn at one lean and collided at another.
  */
 import { describe, expect, it } from 'vitest'
-import { FLOE_CLEAR, FLOE_FREEBOARD, FLOE_MAX_SPEED, MAX_FLOES, floePoseAt, planFloes, type FloePlan, type FloePose, type FloeSite } from '../../src/world/terrain/floes/plan'
+import { FLOE_CLEAR, FLOE_FREEBOARD, FLOE_MAX_SPEED, MAX_FLOES, floePoseAt, floeSwellAt, planFloes, type FloePlan, type FloePose, type FloeSite } from '../../src/world/terrain/floes/plan'
 import { FLOE_SHAPES, floeArea, floeInside, floeOutline } from '../../src/world/terrain/floes/shape'
 import {
   FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeMiddleY, floeRide, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
@@ -207,7 +207,7 @@ describe('the tilt', () => {
     for (let i = 0; i < p.count; i++) {
       let most = 0, low = Infinity
       for (let t = 0; t < 120; t += 0.25) {
-        floeRide(p, level, i, t, seaFloeSwell.value, ride)
+        floeRide(level, i, floeSwellAt(p, i, t, seaFloeSwell.value, { x: 0, z: 0 }), ride)
         most = Math.max(most, lean(ride, i))
         low = Math.min(low, floeMiddleY(p, ride, i) - Math.tan(lean(ride, i) * Math.PI / 180) * p.radius[i])
       }
@@ -221,7 +221,7 @@ describe('the tilt', () => {
     const p = plan(), state = new Float64Array(p.count * FLOE_STATE), ride = new Float64Array(p.count * FLOE_STATE)
     for (const share of [0.5, 0.9, 1]) for (let a = 0; a < 6.3; a += 0.4) for (let t = 0; t < 20; t += 0.5) {
       state[1] = Math.cos(a) * MAX_SLOPE * share; state[2] = Math.sin(a) * MAX_SLOPE * share
-      floeRide(p, state, 0, t, seaFloeSwell.def.max!, ride)
+      floeRide(state, 0, floeSwellAt(p, 0, t, seaFloeSwell.def.max!, { x: 0, z: 0 }), ride)
       expect(Math.hypot(ride[1], ride[2])).toBeLessThanOrEqual(MAX_SLOPE + 1e-9)
     }
   })

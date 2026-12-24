@@ -7,7 +7,9 @@
  * Bugs these catch: a floe that some vehicle does not tip (load taken from a kind name or a fixed
  * wheel count instead of the wheel contract); a slab a parked buggy does not slide off; a floe, or
  * anything about it, writing a vehicle's position; a vehicle that slid into the water and cannot
- * leave from beside the slab, or from under it, under its own power.
+ * leave from beside the slab, or from under it, under its own power; a vehicle left parked that
+ * creeps off a slab rocking in the swell; a slab swept out from under a player who comes back from
+ * a pause, because the room's clock ran on without them.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -18,7 +20,7 @@ import { seaFloeDamping, seaFloeGiant, seaFloeMassShare, seaFloePeriod, seaFloeR
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { FLOE_BODIES, Floes } from '../../src/world/terrain/floes/Floes'
-import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { FLOE_FREEBOARD, floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE, overFloe } from '../../src/world/terrain/floes/tilt'
 import { harness } from './harness'
 import { reseatPosition } from '../../src/core/worldEntry'
@@ -78,8 +80,16 @@ function scene(kind: VehicleKind, at: THREE.Vector3, radius = RADIUS, plan: Floe
       t += FIXED_DT
     }
   }
+  /** The room's clock runs on with no step taken here: a paused game, a hidden tab, a room joined. */
+  const wait = (seconds: number): void => { t += seconds }
+  /** Where the vehicle is on the slab, metres in the slab's own frame, whichever way that has drifted and turned. */
+  const place = (): { x: number; z: number } => {
+    const f = floes.view(), i = plan.count - 1, p = v.body.translation(), c = Math.cos(f.heading[i]), n = Math.sin(f.heading[i])
+    const dx = p.x - f.x[i], dz = p.z - f.z[i]
+    return { x: dx * c + dz * n, z: -dx * n + dz * c }
+  }
   const onFloe = (): boolean => { const p = v.body.translation(); return overFloe(plan, plan.count - 1, { x: 0, z: 0, yaw: 0 }, p.x, p.z) && p.y > TOP - 1.5 }
-  return { h, v, input, floes, plan, step, onFloe }
+  return { h, v, input, floes, plan, step, wait, place, time: () => t, onFloe }
 }
 /** How far the floe's outline reaches along +x, metres. */
 function reach(plan: FloePlan): number { let x = 0; while (overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, x + 0.25, 0)) x += 0.25; return x }
@@ -213,6 +223,61 @@ describe('players can slide off', () => {
     expect(Math.hypot(p.x, p.z)).toBeLessThan(3)
     expect(s.onFloe()).toBe(true)
   }, 60_000)
+})
+
+/** A floe that wanders and turns as the planner's do, at the planner's own limits. */
+function driftingFloe(radius: number): FloePlan {
+  const f = (v: number) => Float32Array.of(v)
+  return { ...oneFloe(radius), amp: f(12), rate: f(2 * Math.PI / 600), phaseA: f(1), phaseB: f(2), swing: f(0.5), swingRate: f(2 * Math.PI / 800), swingPhase: f(3) }
+}
+
+describe('a parked vehicle keeps its place on the ice', () => {
+  // The smallest floe the planner makes of its own accord rocks the hardest.
+  it.each(['buggy', 'hovercraft'] as const)('%s left alone for ten minutes on the smallest slab, drifting and rocking', kind => {
+    const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value * 0.09, driftingFloe(seaFloeGiant.value * 0.09))
+    const a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)
+    s.step(Math.round(10 / FIXED_DT))
+    const from = s.place(), writes = watchWrites(s.v)
+    s.step(Math.round(600 / FIXED_DT))
+    const to = s.place()
+    expect(Math.hypot(to.x - from.x, to.z - from.z)).toBeLessThan(0.1)
+    expect(writes).toEqual([])
+  }, 120_000)
+
+  it.each(['buggy', 'hovercraft'] as const)('%s on a slab stays on it when the room\'s clock has run on for five minutes without this game', kind => {
+    const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value / 2, driftingFloe(seaFloeGiant.value / 2))
+    const a = s.floes.arrival()!
+    s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)
+    s.step(Math.round(5 / FIXED_DT))
+    const from = s.place(), writes = watchWrites(s.v)
+    s.wait(300)
+    let fastest = 0, most = 0
+    for (let i = 0; i < 60 / FIXED_DT; i++) {
+      s.step()
+      const l = s.v.body.linvel(), at = s.place()
+      fastest = Math.max(fastest, Math.hypot(l.x, l.y, l.z)); most = Math.max(most, Math.hypot(at.x - from.x, at.z - from.z))
+    }
+    // Carried by the ice at a walk, not thrown, and still where it stood.
+    expect(fastest).toBeLessThan(3)
+    expect(most).toBeLessThan(1)
+    expect(writes).toEqual([])
+    // And by then the slab is where every other player has it.
+    const now = floePoseAt(s.plan, 0, s.time(), { x: 0, z: 0, yaw: 0 }), f = s.floes.view()
+    expect(Math.hypot(f.x[0] - now.x, f.z[0] - now.z)).toBeLessThan(0.1)
+    expect(Math.abs(f.heading[0] - now.yaw)).toBeLessThan(0.01)
+  }, 60_000)
+
+  it('a paused game draws a still slab while the room\'s clock runs on', () => {
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), RADIUS, driftingFloe(RADIUS))
+    s.step(60)
+    const drawn = (): number[] => { s.floes.update(); return s.floes.meshes.filter(m => m.count > 0).flatMap(m => Array.from(m.instanceMatrix.array.slice(0, 16))) }
+    s.wait(1)
+    const still = drawn()
+    expect(still).toHaveLength(16)
+    s.wait(60)
+    expect(drawn()).toEqual(still)
+  })
 })
 
 describe('a vehicle in the water by a floe is moved by nothing but physics and leaves under its own power', () => {
