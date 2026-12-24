@@ -5,37 +5,18 @@ import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
-import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt, type ReySculptJoints } from '../../src/vehicles/rey/sculpt'
+import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import { roleOf } from '../../src/vehicles/skins/showroom'
 import { wetDarkening } from '../../src/vehicles/skins/wetSurface'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
+import { ReySkeleton } from '../../src/vehicles/rey/skeleton'
+
 function rig() {
-  const root = new T.Group()
-  const joint = (parent: T.Group, x: number, y: number, z = 0) => {
-    const group = new T.Group()
-    group.position.set(x, y, z)
-    parent.add(group)
-    return group
-  }
-  const pelvis = joint(root, 0, -.02)
-  const torso = joint(pelvis, 0, .08)
-  const head = joint(torso, 0, .52, .005)
-  const leg = (side: number) => {
-    const hip = joint(pelvis, side * .115, -.05)
-    const knee = joint(hip, 0, -.38)
-    return { hip, knee, ankle: joint(knee, 0, -.36) }
-  }
-  const arm = (side: number) => {
-    const shoulder = joint(torso, side * .23, .38, .005)
-    return { shoulder, elbow: joint(shoulder, 0, -.26) }
-  }
-  const boardAnchor = joint(root, 0, -.94)
-  const joints: ReySculptJoints = { pelvis, torso, head, boardAnchor, leftLeg: leg(-1), rightLeg: leg(1),
-    leftArm: arm(-1), rightArm: arm(1) }
-  return { root, joints }
+  const joints = new ReySkeleton()
+  return { root: joints.object, joints }
 }
 
 describe('Rey sculpt', () => {
@@ -207,6 +188,8 @@ describe('Rey sculpt', () => {
         if (u * u + v * v >= 1 - 1e-5) edge.push(i)
       }
       for (const side of [-1, 1]) expect(edge.some(i => side * p.getX(i) > 0)).toBe(true)
+      joints.object.updateMatrixWorld(true)
+      const origin = joints.head.getWorldPosition(new T.Vector3())
       const probe = new T.Raycaster(new T.Vector3(), new T.Vector3(0, 0, 1))
       for (const scale of [reyFaceDepth.def.min!, depth, reyFaceDepth.def.max!]) {
         params.set(reyFaceDepth.def.id, scale)
@@ -224,14 +207,14 @@ describe('Rey sculpt', () => {
             furthest = Math.max(furthest, ((Math.abs(x) - center.x) / radius.x) ** 2 + ((y - center.y) / radius.y) ** 2)
           }
           if (g === 0) for (const i of edge) {
-            probe.ray.origin.set(p.getX(i), p.getY(i), -1)
+            probe.ray.origin.set(p.getX(i), p.getY(i), -1).add(origin)
             const hit = probe.intersectObject(head, false)[0]
-            if (!hit || surfaceId.getX(hit.face!.a) !== skin || hit.point.z >= p.getZ(i) - 1e-6) {
+            if (!hit || surfaceId.getX(hit.face!.a) !== skin || hit.point.z - origin.z >= p.getZ(i) - 1e-6) {
               throw new Error(`Uncovered sclera at vertex ${i}, blink ${b / 10}, face depth ${scale}`)
             }
           }
           if ((b === 0 || b === 10) && g % 10 === 0) for (const side of [-1, 1]) {
-            const ray = new T.Raycaster(new T.Vector3(side * center.x + radius.x * .05, center.y, -1), new T.Vector3(0, 0, 1))
+            const ray = new T.Raycaster(new T.Vector3(side * center.x + radius.x * .05, center.y, -1).add(origin), new T.Vector3(0, 0, 1))
             const hit = ray.intersectObject(head, false)[0]
             expect(surfaceId.getX(hit.face!.a) === skin).toBe(b === 10)
           }
@@ -271,7 +254,7 @@ describe('Rey sculpt', () => {
       const bones = body.skeleton.bones
       // The torso branches to both arms. Sample the back of its breastplate,
       // where near-only front inlays cannot cover the base shell.
-      const torso = bones.findIndex(bone => bone.parent === bones[0] && bone.children.length > 1)
+      const torso = bones.findIndex(bone => bone.name === 'rey-chest')
       const { position, skinIndex, surfaceId } = body.geometry.attributes
       let chest = -1
       for (let i = 0; i < position.count; i++) {
@@ -453,6 +436,6 @@ describe('Rey sculpt', () => {
         sculpt.dispose()
       }
       expect(sculpt.object.parent).toBeNull()
-      expect(joints.head.children).toHaveLength(0)
+      expect(joints.head.getObjectByName('rey-sculpt-head')).toBeUndefined()
     })
 })

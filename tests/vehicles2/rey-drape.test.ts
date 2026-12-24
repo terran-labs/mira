@@ -47,7 +47,7 @@ it.each([[0, 1200], [1, 300]] as const)(
 
 it('holds the collar seam and moves the free cloth through walking, towing, and gliding', () => {
   const { rig, drape, geometry, positions } = fixture(0)
-  const relative = (i: number) => rig.torso.worldToLocal(drape.object.localToWorld(
+  const relative = (i: number) => rig.chest.worldToLocal(drape.object.localToWorld(
     new T.Vector3().fromBufferAttribute(positions, i),
   ))
   const pin = relative(0)
@@ -88,7 +88,7 @@ it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest ligh
     const sides = new Set<number>()
     for (let i = 0; i < positions.count; i++) {
       position.fromBufferAttribute(positions, i)
-      rig.torso.worldToLocal(drape.object.localToWorld(position))
+      rig.chest.worldToLocal(drape.object.localToWorld(position)).y += .30
       if (position.z >= -.075 || position.y < .30 || position.y > .455) continue
       expect(Math.abs(position.x)).toBeGreaterThan(.06)
       if (position.y > .39 && Math.abs(position.x) > .13) sides.add(Math.sign(position.x))

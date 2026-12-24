@@ -123,7 +123,7 @@ class ContactIK {
   private readonly lower = new T.Vector3()
   private readonly inverse = new T.Quaternion()
 
-  solve(first: T.Group, second: T.Group, target: T.Vector3, pole: T.Vector3, lowerLength: number): void {
+  solve(first: T.Object3D, second: T.Object3D, target: T.Vector3, pole: T.Vector3, lowerLength: number): void {
     first.parent!.worldToLocal(this.direction.copy(target)).sub(first.position)
     const upperLength = second.position.length()
     const reach = T.MathUtils.clamp(this.direction.length(), .02, upperLength + lowerLength - .001)
@@ -198,9 +198,8 @@ export class OmegaTransfer {
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
   ) {
-    const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
-    this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
-      rightLeg.ankle, leftArm.shoulder, leftArm.elbow, rightArm.shoulder, rightArm.elbow]
+    const { pelvis } = this.rig
+    this.joints = this.rig.skeleton.bones
       .map(joint => ({ joint, rotation: joint.quaternion.clone() }))
     this.pelvisPosition = pelvis.position.clone()
     this.rootPosition = this.rig.object.position.clone()
@@ -382,7 +381,8 @@ export class OmegaTransfer {
     truck.getWorldQuaternion(this.heading)
     rig.object.quaternion.setFromAxisAngle(UP, T.MathUtils.lerp(from.yaw, to.yaw, t)).premultiply(this.heading)
     rig.pelvis.position.copy(this.pelvisPosition)
-    rig.pelvis.quaternion.identity()
+    // The authored climb solves from the standing bind pose, even after a wave.
+    for (const { joint } of this.joints) joint.quaternion.identity()
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
     rig.torso.rotation.set(-duck, 0, 0)
     rig.head.rotation.set(.18 * duck, 0, 0)

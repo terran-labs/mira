@@ -1127,11 +1127,8 @@ export class Rey extends Vehicle {
     this.rig.update(pose)
     // Follow the eye midpoint through a crouch or glide. The camera retains chassis
     // aim so the neck can turn toward the tow without steering the player's view.
-    const { head, torso, pelvis } = this.rig
-    this.ridePosition.position.set(0, 0.255, -0.14)
-      .applyQuaternion(head.quaternion).add(head.position)
-      .applyQuaternion(torso.quaternion).add(torso.position)
-      .applyQuaternion(pelvis.quaternion).add(pelvis.position)
+    const eye = this.ridePosition.position.set(0, .255, -.14)
+    this.object.worldToLocal(this.rig.head.localToWorld(eye))
     this.resetMotion = false
   }
 

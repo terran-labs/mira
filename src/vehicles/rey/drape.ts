@@ -78,7 +78,7 @@ export class ReyDrape {
   private tow = 0
   private tailTurn = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back'>, level: 0 | 1) {
     this.detail = DETAIL[level]
     this.capeFolds = CAPE_FOLDS[level]
     const { width, shoulder, drop, rings, sides } = this.detail
@@ -196,9 +196,17 @@ export class ReyDrape {
     // Solve in torso/pelvis space, then write both surfaces into the same rig-local buffer.
     this.rig.pelvis.updateMatrix()
     this.rig.torso.updateMatrix()
+    this.rig.back.updateMatrix()
+    this.rig.chest.updateMatrix()
     this.pelvisMatrix.copy(this.rig.pelvis.matrix)
     this.torsoMatrix.multiplyMatrices(this.pelvisMatrix, this.rig.torso.matrix)
-    this.rig.torso.getWorldQuaternion(this.orientation).invert()
+      .multiply(this.rig.back.matrix).multiply(this.rig.chest.matrix)
+    // The cloth is authored relative to the waist, pinned to the shoulder frame.
+    const e = this.torsoMatrix.elements
+    e[12] -= e[4] * .30
+    e[13] -= e[5] * .30
+    e[14] -= e[6] * .30
+    this.rig.chest.getWorldQuaternion(this.orientation).invert()
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
