@@ -203,15 +203,20 @@ describe('voice earshot', () => {
     f.send(b, { type: 'voice-range', m: RANGE })
     f.place(a, 0); f.place(b, INSIDE)
     await f.settle([a, b])
-    f.place(b, BETWEEN)
+    // Each step waits out the dwell first, so the distance threshold is what decides, not the wait.
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.place(b, BETWEEN)
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id]) // already heard: kept
 
-    f.place(b, BEYOND)
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.place(b, BEYOND)
     await f.settle([a, b])
-    f.place(b, BETWEEN)
+    expect(b.hears).toEqual([])
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.place(b, BETWEEN)
     await f.settle([a, b])
     expect(b.hears).toEqual([]) // not heard: not added until properly inside
+    f.pass(VOICE_EARSHOT_DWELL_MS); f.place(b, INSIDE)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
   })
 
   it('a speaker on Everyone reaches a distant listener at once, and falls away again on Nearby', async () => {
