@@ -3,8 +3,10 @@
  * already walks each frame (vehicles/effects/cones.ts), kept as plain numbers so the volume
  * needs nothing from the vehicles. The nearest FROXEL_LAMPS to the camera are kept.
  *
- * `froxelLampsActive` is 1 while the volume is drawing the beams: the simulated cones go dark
- * then, by a uniform, so a beam is never drawn twice and nothing is rebuilt when it changes.
+ * `froxelLampsActive` is 1 while the volume is drawing the beams whole: the simulated cones go dark
+ * then, by a uniform, so a beam is never drawn twice and nothing is rebuilt when it changes. While the
+ * volume fades in or out, `froxelBeamShare` is its part of each dry beam and the cones carry the rest
+ * (#954).
  */
 import { renderGroup, uniform } from 'three/tsl'
 import { FROXEL_LAMPS, FROXEL_NO_WATER_CEIL, type FroxelLamp } from './froxelGrid'
@@ -56,7 +58,9 @@ export function froxelLampsNow(): { lamps: readonly FroxelLamp[]; count: number 
   return { lamps, count: fresh ? count : 0 }
 }
 
-const state = { active: 0, volumeEnabled: false }
+/** A share this near 1 is whole, so a rounding error in a fade never keeps the cones drawn. */
+const WHOLE = 0.999
+const state = { active: 0, volumeEnabled: false, share: 1 }
 /** Set by the volume each frame it draws the beams, and to 0 when it stops. */
 export function setFroxelLampsActive(on: boolean): void { state.active = on ? 1 : 0 }
 /** Whether the active post graph has a live froxel volume consuming headlight lamps. */
@@ -65,5 +69,18 @@ export function setFroxelVolumeEnabled(on: boolean): void { state.volumeEnabled 
 export function isFroxelVolumeEnabled(): boolean { return state.volumeEnabled }
 /** Whether the froxel volume is actively drawing the lamps' beams (simulated cones are redundant). */
 export function isFroxelLampsActive(): boolean { return state.active > 0 }
-/** 1 while the froxel volume is drawing the lamps' beams. */
-export const froxelLampsActive: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => state.active)
+/**
+ * How much of its light the volume shows this frame, 0 to 1 (#954). PostChain sets it from the same
+ * numbers that weigh the volume in the picture. It stays 1 unless a fade is under way, and a value that
+ * is not a number reads as 1.
+ */
+export function setFroxelBeamShare(share: number): void {
+  state.share = !(share < WHOLE) ? 1 : Math.max(0, share)
+}
+/** The volume's part of every dry beam: 0 with no volume, 1 when it draws them whole. The cones draw the rest. */
+export function froxelBeamShare(): number { return state.volumeEnabled ? state.share : 0 }
+/**
+ * 1 while the froxel volume draws the lamps' beams whole. It stays 0 through a fade: the cone shader skips
+ * clear air at 1, and until the volume has all of a beam its cone still has some to draw.
+ */
+export const froxelLampsActive: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (state.share < 1 ? 0 : state.active))
