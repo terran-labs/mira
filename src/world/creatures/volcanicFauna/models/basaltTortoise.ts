@@ -24,33 +24,42 @@ export const tortoiseLegs: readonly LegSpec[] = [true,false].flatMap(fore => [1,
   footX:fore ? .476 : -.441, footZ:side*.351,
 })))
 
-// Angles from the spine, in radians. Close samples on both sides of a
-// fissure keep the orange filament narrow and roll the basalt lip into it.
+// The shell is one pattern at every distance: five plates along the spine, six down each side and ten round the
+// rim, parted by glowing fissures. A level only chooses where to sample it, so a tortoise never changes its
+// markings as it walks off. A fissure is as wide as the gap to the next sample, so each one has samples close on
+// both sides: they keep the orange filament narrow and roll the basalt lip into it. The far level starts while a
+// shell is still 50 pixels long, and fewer samples would smear the fissures into blobs of light, so it keeps the
+// middle one's.
+const PLATES = { spine: 5, side: 6, rim: 10 }, FISSURES = [.403,1.13,1.51]
+// Angles from the spine, in radians.
 const arcs = [
   [0,.2,.362,.403,.444,.57,.79,.99,1.09,1.13,1.17,1.33,1.47,1.51,1.55,1.72,2.12,2.6,Math.PI],
-  [0,.36,.45,.77,1.12,1.26,1.53,2.15,Math.PI],
-  [0,.79,1.53,2.2,Math.PI],
+  [0,.34,.403,.466,.78,1.08,1.13,1.18,1.46,1.51,1.55,2.12,Math.PI],
+]
+// Places from nose to tail, in thirtieths of the shell: side joints fall on fives, spine joints on sixes, rim on threes.
+const courses = [
+  Array.from({length:31}, (_,i) => i),
+  [0,2,3,4,5,6,7,9,10,11,12,14,15,16,18,19,20,21,23,24,25,26,27,28,30],
 ]
 
 function carapace(s: Sculpt, variant: number, d: number) {
-  const arc = arcs[d], rings = 2*(arc.length-1), steps = [30,12,6][d]
+  const level = Math.min(d,1), arc = arcs[level], rings = 2*(arc.length-1), course = courses[level], steps = course.length-1
   const rows = Array.from({length:steps+1}, (_,i) => [1.68*i/steps-.84,0,0,.5,.6])
-  s.loft(rows, (p,h,f,t) => {
+  s.loft(rows, (p,h,f,at) => {
     const k = Math.round(Math.acos(THREE.MathUtils.clamp(h,-1,1))*rings/(2*Math.PI))
-    const latitude = arc[k], row = Math.round(t*steps)
+    const latitude = arc[k], row = Math.round(at*steps), t = course[row]/30
     const spine = latitude < .405, rim = latitude > 1.13
     // Five vertebral pillows meet six side plates and smaller marginal
     // scutes. Stagger the joints and bow each course a little by hand.
-    const period = d === 0 ? (spine ? 6 : rim ? 3 : 5) : d === 1 ? (spine ? 3 : 2) : 2
-    const local = row%period/period
+    const plates = spine ? PLATES.spine : rim ? PLATES.rim : PLATES.side
+    const place = t*plates, meets = Math.abs(place-Math.round(place)) < 1e-6
+    const local = meets ? 0 : place%1
     const eased = .5-.5*Math.cos(Math.PI*local)
-    const along = t + (eased-local)*period/steps
+    const along = t + (eased-local)/plates
     const round = Math.sin(Math.PI*along)
     const a = latitude + .045*Math.sin(17*along+variant*.66)*Math.sin(2*latitude)
     const u = along+.018*Math.cos(5*a+variant*.17)*round
-    const seam = d === 0 ? k === 3 || k === 9 || k === 13 : d === 1 ? k === 4 || k === 6 : k === 2
-    const cross = d === 2 ? k === 1 && row%period === 0 : local === 0
-    const hot = (seam || cross) && latitude < 1.54 && row > 0 && row < steps
+    const hot = (FISSURES.includes(latitude) || meets) && latitude < 1.54 && row > 0 && row < steps
     const width = spine ? latitude/.403 : rim ? (latitude-1.13)/.38 : (latitude-.403)/.727
     const crown = Math.sin(Math.PI*local)*Math.max(0,Math.sin(width*Math.PI))
     const lift = latitude > 1.54 ? 1 : hot ? .96 : 1+.061*crown

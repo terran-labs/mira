@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { VOLCANIC_CAST } from '../../src/world/creatures/volcanicFauna'
+import { basaltTortoise } from '../../src/world/creatures/volcanicFauna/models'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -129,4 +130,29 @@ it('warms on mount, freezes for paused and repeated frames, and releases the sce
   expect(systems.size).toBe(0)
   expect(scene.children).toHaveLength(0)
   expect(wildlifeSourceCount()).toBe(count)
+})
+
+// It once walked off as dark plates with thin glowing joints and turned, six metres away, into a lump of lava.
+it('keeps a shell its markings at every distance', () => {
+  const shells: THREE.BufferGeometry[] = []
+  const batch = { add: (anchor: THREE.Object3D, _: boolean, levels: THREE.BufferGeometry[]) => { if (anchor.name === 'Pillow basalt') shells.push(...levels) } }
+  basaltTortoise({ random: () => .5, mobile: false, palette: {}, batch } as unknown as Parameters<typeof basaltTortoise>[0], new THREE.Group())
+  expect(shells).toHaveLength(3)
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+  const glowing = shells.map(shell => {
+    const at = shell.getAttribute('position'), tint = shell.getAttribute('color'), index = shell.index!.array
+    let lit = 0, whole = 0
+    for (let i = 0; i < index.length; i += 3) {
+      a.fromBufferAttribute(at, index[i]); b.fromBufferAttribute(at, index[i + 1]).sub(a); c.fromBufferAttribute(at, index[i + 2]).sub(a)
+      const area = b.cross(c).length()
+      whole += area
+      // The fissures' orange is the only colour with far more red than blue.
+      for (let k = 0; k < 3; k++) if (tint.getX(index[i + k]) - tint.getZ(index[i + k]) > .65) lit += area / 3
+    }
+    return lit / whole
+  })
+  for (const share of glowing.slice(1)) {
+    expect(share).toBeGreaterThan(glowing[0] / 1.5)
+    expect(share).toBeLessThan(glowing[0] * 1.5)
+  }
 })
