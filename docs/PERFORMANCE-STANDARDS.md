@@ -154,7 +154,7 @@ Resonant orbits (`lobby.resonantOrbits`, issue #421, 8 December 2026; Trojan sph
 
 Orbital stars (issue #437, 8 December 2026) use the sky dome's existing draw. The shader generates the star colours, the Milky Way and its dust rift without reading a texture. Bright daytime ground skips the starfield. On dark sky pixels, only directions near the galactic plane need the detailed band noise, and only clear views in the band need the finest stars. Bright stars have a narrow halo drawn on the dome; the post bloom pass excludes open sky by depth. Set `sky.orbitalStars` to zero to select the shipped starfield.
 
-The organic Milky Way (`sky.milkyWayLook`, beta preview, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
+The organic Milky Way (`sky.milkyWayLook`, on by default, issue #510, 9 December 2026; `organicBand` in `src/world/sky/galacticSky.ts`) adds no draw, pass, texture or render target, and its settings are uniforms: switching it or dragging a slider builds nothing, because both bands are in the one sky shader behind a uniform branch. Where the band is drawn (within 30 degrees of the galactic plane, on sky pixels that already run the band) it takes 10 lattice noise lookups in place of the shipped band's 3, plus a few exponentials and smoothsteps. Its frame cost has not been measured. The airless shadow floor (`light.airlessFloor`, same issue) is a few multiplies on the CPU each frame into the hemisphere light's existing colours: no shader change.
 
 The sky material opts out of screen-space ambient occlusion. Otherwise Three r187 binds the occlusion map as a fifth texture in the colour-and-velocity pass, even though sky radiance never uses it. Both the AO and global illumination paths must compile the dome with its four sky maps. Surface materials still use occlusion (`tests/sky/sky-lighting-context.test.ts`).
 
@@ -461,7 +461,7 @@ pass (issues #398 and #399, 6 December 2026).
 
 ## 6. Shaders, materials and assets
 
-The `vehicle.wetBounce` preview uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
+The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on shared materials. Water contact supplies the wet line, and the local terrain palette supplies the reflected ground colour. Neither needs a texture lookup in the vehicle shader. Dry vehicles skip the wetness calculations. Ground bounce can still colour a dry underbody close to the ground. The frame-time delta has not been measured (issue #443, 8 December 2026).
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
@@ -531,8 +531,11 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   | `assets/terrain/cliffs/alpine-cliff-face-lod1.glb` | 16.3 KiB | #762 |
   | `assets/terrain/cliffs/alpine-cliff-wing-lod1.glb` | 12.4 KiB | #762 |
 
-  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms,
-  and selecting Rey requires authenticated creator access.
+  The owner approved Omega's five files on 19 December 2026 (#783). The four cliff files ship without
+  a recorded approval of their own, and #957 removes them.
+
+  With `vehicles.newTrucks` enabled, guests can select Cyber and Omega and see them in shared rooms.
+  Rey is not open to every player yet.
 - **Everything adjustable is on the parameter registry** (`shared/params.ts`). Owner's
   decision (`AGENTS.md`, how the owner wants things built).
 - **PowerVR Tensor G5 mobile shader and culling rules (13 December 2026, `#445`, `#151`):**
