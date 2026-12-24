@@ -47,6 +47,7 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
   it('bends through the neck and limb roots and keeps the planted soles fixed', () => {
     const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
     const plane = (x: number, z: number) => .12 * x - .16 * z
+    // Match PERCH_SLOPE in goatHabitat.ts while the route limit is private.
     const descent = (x: number) => -.55 * x
     let ground = plane
     try {

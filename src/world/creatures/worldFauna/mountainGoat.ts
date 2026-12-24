@@ -46,7 +46,8 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
   const glass = new Sculpt(ctx, eyes, 'Corneas', true, fixed(root, eyes))
   // Shorten only the part in front of the orbit. The kid retains a round forehead.
   const { muzzle, beard } = build
-  const eye = build === BUILDS.kid ? 1.24 : 1
+  const kid = build === BUILDS.kid
+  const eye = kid ? 1.24 : 1
   const snout = (points: number[][]) => points.map(([x, y, z, h, w = h]) => {
     const t = smooth(x, .055, .19)
     return [x + (muzzle - 1) * Math.max(0, x - .055), y - (muzzle - 1) * .154 * t, z, h, w]
@@ -66,7 +67,7 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
     ])).loft(snout([[.123, -.128, 0, .042, .039], [.111, -.172, 0, .061, .048],
       [.094, -.18 - fall * .41, 0, .046, .037], [.083, -.18 - fall * .77, 0, .021, .018],
       [.077, -.18 - fall, 0, .002, .003]]),
-    (p, h, f, t) => mix(oat, ctx.mobile ? wool : ivory, smooth(t, .05, .83)), { rings: 10, steps: 2 })
+    (p, h, f, t) => mix(oat, wool, smooth(t, .05, .83)), { rings: 10, steps: 2 })
     if (ctx.mobile) {
       // A few uneven locks break up the solid wedge even at phone resolution.
       for (const [x, z, reach] of [[.067, -.011, .97], [.079, .004, 1.05], [.094, .012, .91]]) {
@@ -81,18 +82,27 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
       [.243, -.171, s * .029, .006], [.244, -.183, s * .015, .002]]), 0x050404, 6, 1)
     face.tube(snout([[.149, -.16, s * .042, .001], [.179, -.186, s * .043, .003],
       [.215, -.198, s * .035, .0028], [.236, -.193, s * .006, .0015]]), soot, 5, 1)
-    // An overhanging upper lid, a dark iris and a horizontal pupil. The blink only closes the eye.
-    const lid = [[.022, .006, .086, .001], [.037, .021, .088, .0038],
-      [.057, .019, .082, .0037], [.072, -.003, .078, .001]]
-    face.tube(lid.map(([x, y, z, r]) => [.047 + eye * (x - .047), eye * y, s * z, r * eye]),
-      (p, h) => mix(soot, oat, smooth(h, .12, 1)), 6, 2)
-    glass.oval([0, 0, s * .084], [.022 * eye, .0175 * eye, .014], 0x362318, -.12, 10)
-    glass.oval([.003, 0, s * .094], [.015 * eye, .0064 * eye, .0058], 0x080708, 0, 8)
-    glass.oval([.007, .006, s * .097], [.0032 * eye, .0026 * eye, .002], 0xe5f4ff, 0, 5)
+    // Bury the back of each lid in the cheek. The upper rim overhangs
+    // the cornea even when the far eye is seen against the sky.
+    const lid = (rows: number[][], top: number) => face.loft(
+      rows.map(([x, y, z, h, w]) => [.047 + eye * (x - .047), .002 + eye * y, s * z, eye * h, w]),
+      (p, h) => mix(soot, top > 0 ? wool : oat, smooth(h * top, -.84, .65)),
+      { rings: 6, steps: 2, fixedUp: [0, 1, 0], near: true })
+    lid([[.014, .004, .073, .006, .009], [.026, .003, .074, .012, .024],
+      [.041, .018, .073, .011, .021], [.06, .014, .071, .008, .019],
+      [.07, -.003, .068, .007, .016]], 1)
+    lid([[.021, .001, .074, .007, .019], [.04, -.015, .074, .008, .017],
+      [.056, -.015, .071, .007, .017], [.069, -.004, .066, .006, .016]], -1)
+    glass.oval([0, 0, s * .072], [.022 * eye, .0175 * eye, .014], 0x362318, -.12, 10)
+    glass.oval([.003, 0, s * .081], [.015 * eye, .0064 * eye, .0058], 0x080708, 0, 8)
+    glass.oval([.007, .005, s * .084], [.0032 * eye, .0026 * eye, .002], 0xe5f4ff, 0, 5)
 
     // A thick, ringed root holds nearly vertical. The last third turns back and out.
     const l = build.horn, w = build.hornWidth
-    const horn = [[0, 0, 0, .028], [-.002, .032, .005, .026], [-.008, .076, .012, .0215],
+    // A kid has two rounded buds just through the wool.
+    const horn = kid ? [[0, 0, 0, .026], [0, .14, .01, .03], [-.008, .22, .022, .024],
+      [-.017, .26, .029, .012], [-.021, .27, .03, .002]] : [
+      [0, 0, 0, .028], [-.002, .032, .005, .026], [-.008, .076, .012, .0215],
       [-.021, .122, .021, .016], [-.042, .165, .03, .011], [-.071, .2, .04, .006],
       [-.105, .228, .05, .0008]]
     face.tube(horn.map(([x,y,z,r]) => [x * l - .014, .081 + y * l, s * (.047 + z * l), r * w]),
@@ -102,7 +112,11 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
     const ear = new Sculpt(ctx, pivot, 'Pinna', false, strand(root, head, [
       { bone: pivot, at: V(.57, withers + .218, s * .085), way: V(-.3, .7, s), soft: .045 },
     ]))
-    ear.loft([[0, 0, 0, .012, .014], [-.014, .025, s * .026, .021, .032],
+    // The kid's ears spread out and back so the tips clear the buds in profile.
+    ear.loft(kid ? [[0, 0, 0, .012, .014], [-.014, .018, s * .027, .022, .031],
+      [-.048, .034, s * .074, .024, .041], [-.081, .051, s * .12, .017, .03],
+      [-.112, .069, s * .148, .002, .004]] : [
+      [0, 0, 0, .012, .014], [-.014, .025, s * .026, .021, .032],
       [-.029, .055, s * .065, .019, .036], [-.038, .096, s * .113, .012, .021],
       [-.043, .135, s * .14, .001, .003]],
     (p, h, f, t) => {
@@ -364,7 +378,8 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
     const lead = lookAt ? lookAt.eyes - lookAt.head : watch(t) - watch(t - .2)
     eyes.rotation.y = .039 * Math.tanh(lead * 3) * (1 - dip)
     const blink = smooth(Math.cos(t * 1.17 + .28 * Math.sin(t * .63)), .991, .9999)
-    eyes.scale.y = (1 - .97 * blink) * (1 - .14 * easy)
+    // At full closure the highlight and pupil disappear under the lids.
+    eyes.scale.set(1, (1 - .9 * blink) * (1 - .14 * easy), 1 - .28 * blink)
     for (let i = 0; i < 2; i++) {
       const flick = Math.max(0, Math.cos(t * 1.71 + 2.6 * i + .7 * Math.sin(t * .6))) ** 42
       ears[i].rotation.x = sides[i] * (.095 * Math.sin(t * .7 + i) + .45 * flick + (i ? 0 : .28 * dip * Math.max(0, Math.cos(bite * .43)) ** 22) - .19 * alert + .24 * easy)
