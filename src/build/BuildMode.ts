@@ -552,7 +552,7 @@ export class BuildMode {
    * They come back to a room that holds the world's build. The room's is the one, but anything of
    * their own that only this browser has (the last edits before a reload, or work done meanwhile
    * alone) goes to it too. Nothing is ever taken away by this. A piece the room has at another
-   * height is there: the ground has moved under one of the two (settle).
+   * height is there: the ground has moved under one of the two (followGround).
    */
   private bringMissing(): void {
     const room = this.host.room!, own = this.saved()
@@ -625,7 +625,7 @@ export class BuildMode {
     } else {
       this.shown = this.canEdit = solo
     }
-    const lifted = (!live || room!.ready(key)) && this.settle(force || switched || first || wasShown !== this.shown)
+    const lifted = (!live || room!.ready(key)) && this.followGround(force || switched || first || wasShown !== this.shown)
     // Brought up as the player comes back to the world: they are found a clear place in it, as on joining a room.
     if (lifted && !this.placed) arrived = true
     this.settled = stamp()
@@ -666,7 +666,7 @@ export class BuildMode {
    * player's own brush moved is left as they shaped it, and so is what stands on it. In a room the
    * game of whoever started the world does this for everybody. True when anything moved.
    */
-  private settle(ground: boolean): boolean {
+  private followGround(ground: boolean): boolean {
     const placed = this.fresh
     if ((!ground && !placed.length && this.seats) || !this.grounded) return false
     this.fresh = []
@@ -1636,6 +1636,8 @@ export class BuildMode {
     const foot = el('div', 'mb-foot')
     foot.append(say, tools, measures)
     this.body.append(camera, scroll, foot)
+    // A switch clicked with a mouse lets the focus go too, or the keys that drive would be typed at it (Input.ts isEditableTarget).
+    this.body.addEventListener('change', e => { const box = e.target as HTMLElement; if (!box.matches(':focus-visible')) box.blur() }, { signal })
     this.resting = [scroll, tools, measures]
 
     this.courseChip.hidden = true
