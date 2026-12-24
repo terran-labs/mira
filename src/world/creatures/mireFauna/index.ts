@@ -89,7 +89,8 @@ function create(ctx: WorldFaunaContext): MireFamily {
     }
   }
   const warmUp = {precompileMeshes:warm, precompileQualityMeshes:warm, dispose() {}}
-  if (game.add) game.add(warmUp,'Mire wildlife warm-up')
+  const registered = typeof game.add === 'function'
+  if (registered) game.add(warmUp,'Mire wildlife warm-up')
 
   const bounce = createShieldBounce()
   const cooldowns = new Map<number,number>()
@@ -195,7 +196,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
     unregister()
     unmark()
     unhear()
-    if (game.add) game.remove(warmUp)
+    if (registered) game.remove(warmUp)
     for (const a of residents) a.visual?.dispose()
     for (const field of pool) field.dispose()
     cooldowns.clear()
