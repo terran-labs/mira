@@ -58,7 +58,7 @@ import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../..
 import { lobbyLook, type LobbyLook } from '../../world/lobbyLook'
 import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../quality/ladder'
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
-import { makingNow, watchWorldMade } from '../../world/terrain/worldMaking'
+import { makingNow, watchWorldMade, watchWorldMadeFrom, watchWorldMadeRate, watchWorldMadeSpan } from '../../world/terrain/worldMaking'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
 import type { PlanetRelief } from '../../world/planetMap'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
@@ -3443,15 +3443,19 @@ export class Galaxy {
     enterCelestialSystem(this.surfaceBodies(), id)
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
-  descend(id: string, quick = false): Promise<boolean> {
+  /**
+   * `makingKey` names the build the shell has just asked the terrain worker for, when this
+   * world needs building (Shell.prepareDescentTerrain): the planet is drawn as that build goes.
+   */
+  descend(id: string, quick = false, makingKey?: string): Promise<boolean> {
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
     this.diveLook = this.lookOf(targetWorld)
-    // The shell asked the worker for this world a moment ago (Shell.prepareDescentTerrain), if it
-    // needs building at all: then the planet starts as bare rock and fills in as it is made.
-    const making = watchWorldMade.value > 0.5 ? makingNow() : null
-    this.watching = making && !making.finished && performance.now() - making.begun < 500 ? making.key : null
+    // If this world is being built right now, the planet starts as bare rock and fills in as it
+    // is made. Only this world's own build counts: the room's world, or one asked for earlier,
+    // may be building too. A world already built, or not being built, is shown whole.
+    this.watching = watchWorldMade.value > 0.5 && makingKey !== undefined && makingNow(makingKey) ? makingKey : null
     this.madeShown = this.watching === null ? 1 : 0
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
     // One timed path from wherever the view is now, so a slow frame never makes it lurch:
@@ -3507,6 +3511,9 @@ export class Galaxy {
     const yaw = this.yaw
     this.diveLook = look ?? this.lookOf(this.options.worlds[index])
     this.choose(id); this.arrived = true; this.diving = true; this.wake = 2; this.away = true
+    // The climb out shows the world whole. A dive that ended before its build did leaves the
+    // planet part made, and nothing advances it on the way up (#873).
+    this.watching = null; this.madeShown = 1
     const place = this.places()[index]
     // Start where the descent ends: on the world, in its air.
     this.target = [...place.position]; this.reach = place.radius * 1.03; this.dive = 1
@@ -4060,14 +4067,14 @@ export class Galaxy {
       if (this.watching !== null && !f.reverse) {
         // As much as is really made, and no more than the approach has had time to show: on a
         // fast machine the stages play out over the flight, on a slow one they wait for the work.
-        const making = makingNow()
-        const real = making && making.key === this.watching ? making.made : 1
-        // The stages wait for the view to come round to the world's lit side and close on it
-        // (from 0.45 of the flight), and finish at 0.74 with the world filling the view and the
-        // dive's light only a tenth up. On film an earlier ramp spent itself on a small disc
-        // seen from its night side, and a shorter one was over in three frames.
-        const want = Math.min(real, smootherstep((t - 0.45) / 0.29))
-        this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-14 * Math.max(0, this.step))))
+        // This world's build alone. It is gone from the record once the world has arrived or
+        // its worker has failed, and then there is nothing left to wait for.
+        const real = makingNow(this.watching)?.made ?? 1
+        // The stages wait for the view to come round to the world's lit side and close on it,
+        // and finish with the world filling the view and the dive's light only a tenth up
+        // (0.45 to 0.74 of the flight by default; the reasons are with the parameters).
+        const want = Math.min(real, smootherstep((t - watchWorldMadeFrom.value) / Math.max(0.01, watchWorldMadeSpan.value)))
+        this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-watchWorldMadeRate.value * Math.max(0, this.step))))
         if (want >= 1 && this.madeShown > 0.999) this.madeShown = 1
       }
       // Smear in proportion to how fast the view is closing: the change in log distance per second.

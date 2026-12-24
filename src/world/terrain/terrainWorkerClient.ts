@@ -45,6 +45,13 @@ type Reply = {
  */
 export const WORKER_TIMEOUT_MS = 6000
 
+/**
+ * The one stage the worker reports that is not a generation pass: its cave openings are cut and
+ * the far chunks are next. The worker sends it and the count of a world's stages ends with it
+ * (worldMaking.ts workerStages), so the two cannot drift apart.
+ */
+export const WORKER_LAST_STAGE = 'openings'
+
 /** Told each stage the worker reports, by world: the dive draws its planet from them (worldMaking.ts, #873). */
 export const terrainProgress: { heard: ((key: string, stage: string) => void) | null } = { heard: null }
 

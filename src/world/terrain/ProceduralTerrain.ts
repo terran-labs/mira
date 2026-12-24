@@ -72,7 +72,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import { beginMaking, finishMaking } from './worldMaking'
+import { beginMaking, finishMaking, workerStages } from './worldMaking'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -1088,6 +1088,12 @@ export class ProceduralTerrain implements Terrain {
   private static key(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
 
   /**
+   * The name `prepare` builds a world under, for the dive to ask how much of that one world is
+   * made (worldMaking.ts makingNow, #873).
+   */
+  preparingKey(seed: number, settings: TerrainSettings = currentTerrainSettings()): string { return ProceduralTerrain.key(seed, settings) }
+
+  /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
@@ -1106,7 +1112,7 @@ export class ProceduralTerrain implements Terrain {
       const worker = this.terrainWorker()
       if (!worker) return Promise.resolve()
       // For the dive to draw the world as it is made (#873): the stages this build will report.
-      beginMaking(key, [...passesForWorld({ settings }).map(pass => pass.name), 'openings'])
+      beginMaking(key, workerStages(passesForWorld({ settings }).map(pass => pass.name)))
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
