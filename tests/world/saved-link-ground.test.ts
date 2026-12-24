@@ -11,7 +11,7 @@
 import { createHash } from 'node:crypto'
 import { afterAll, beforeEach, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { currentLinkVersion } from '../../shared/worldLinkVersion'
+import { ALPINE_RIVER_BANKS_VERSION, currentLinkVersion } from '../../shared/worldLinkVersion'
 import { applyPlanet, applyWorldLink, encodeWorld } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
@@ -53,4 +53,19 @@ it('gives the new river banks to a fresh Alpine world and its link, and never to
   expect(ground(old[0])).toBe(old[1])
   expect(currentTerrainSettings().alpineRiverBanks).toBe(0)
   expect(encodeWorld()).toBe(old[0])
+})
+
+it('gives calm cliff crests to a fresh Alpine world and its link, and to no link written before them (#830)', () => {
+  applyPlanet('alpine', 894493, { fresh: true, nameSeed: 0, source: 'preset' })
+  expect(currentTerrainSettings().alpineCrests).toBe(1)
+  const fresh = encodeWorld(), marker = `v=${currentLinkVersion()}`
+  expect(applyWorldLink(fresh)).not.toBeNull()
+  expect(currentTerrainSettings().alpineCrests).toBe(1)
+  // A link from the river banks release keeps its banks and its old walls, and so does an unmarked one.
+  const banks = fresh.replace(marker, `v=${ALPINE_RIVER_BANKS_VERSION}`)
+  expect(banks).not.toBe(fresh)
+  expect(applyWorldLink(banks)).not.toBeNull()
+  expect(currentTerrainSettings()).toMatchObject({ alpineCrests: 0, alpineRiverBanks: 1 })
+  expect(applyWorldLink(SAVED[0][0])).not.toBeNull()
+  expect(currentTerrainSettings().alpineCrests).toBe(0)
 })

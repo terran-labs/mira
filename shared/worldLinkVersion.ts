@@ -44,9 +44,13 @@ export const LINK_VERSION_KEY = 'v'
 /** The version the new Alpine river banks (#816) ship in. Assigned at acceptance, in shipping order. */
 export const ALPINE_RIVER_BANKS_VERSION = 1
 
+/** The version the calm cliff crests (#830) ship in. 2 is the granite shelves (#820), which must ship first. */
+export const ALPINE_CRESTS_VERSION = 3
+
 /** Every versioned world setting, oldest first. */
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
   { version: ALPINE_RIVER_BANKS_VERSION, id: 'terrain.alpineRiverBanks', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
+  { version: ALPINE_CRESTS_VERSION, id: 'terrain.alpineCrests', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
 ]
 
 /** The newest link version (0 while no row exists). */
