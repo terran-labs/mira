@@ -523,7 +523,7 @@ describe('nothing twitches', () => {
   /** Three degrees for a millimetre: a breath moves a goal that far in a frame, and nobody sees a neck turn by so little. */
   const TWITCH = .053
 
-  it('in a mouth taken anywhere, whether the neck can bring it there or not', () => {
+  it('in a mouth taken anywhere ahead and out along the flank, whether the neck can bring it there or not', () => {
     const lips = V(.2, -.08), level = new THREE.Quaternion(), goal = V(0, 0), wanted = new THREE.Quaternion(), way = V(0, 0)
     let seed = 7
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647
@@ -580,6 +580,33 @@ describe('nothing twitches', () => {
       expect(jump(nodes, 700, f => { low = Math.min(low, graze(slope, x => slope * x + change * Math.max(0, x - .3 - .7 * f))) })).toBeLessThan(TWITCH)
     }
     expect(low).toBeGreaterThan(0)
+  })
+
+  it('in a bite of grass up a steep slope, which takes the neck through its stop on the way down', () => {
+    const { root, trunk, chest, head, run, nodes } = grazer([1.06, .84, .78]), lips = V(.232, -.202), turn = new THREE.Quaternion(), at = V(0, 0)
+    const { smoothstep } = THREE.MathUtils, give = { joint: chest, rest: chest.position.clone(), most: .115 }
+    for (const degrees of [25, 29, 35, 40, 45]) {
+      const lean = trunk.rotation.z = degrees * Math.PI / 180, ground = (x: number) => Math.tan(lean) * x
+      standsOn(root, { x: 0, z: 0, hx: 1, hz: 0, feet: [[.3, .1], [.3, -.1], [-.38, .1], [-.38, -.1]].map(([x, z]) => ({ x, y: ground(x), z })) })
+      const bite = (f: number) => {
+        const dip = smoothstep(f, 0, 1)
+        chest.position.copy(give.rest)
+        run.spread(0, -(1.69 + lean) * dip)
+        root.updateMatrixWorld(true)
+        chest.getWorldQuaternion(turn).invert().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, (lean - .72) * dip)))
+        mouthToGround(run, head, lips, turn, 1.31, ground, smoothstep(dip, .62, 1), .012, give)
+      }
+      // Down in 1.2 seconds. A joint that turns by a degree more in one frame than in the one before is seen to hitch.
+      let last = 0, hitch = 0
+      for (let frame = 0; frame < 72; frame++) {
+        const by = jump(nodes, 1, f => bite((frame + f) / 72))
+        hitch = Math.max(hitch, Math.abs(by - last)); last = by
+      }
+      expect(hitch * 180 / Math.PI).toBeLessThan(.8)
+      root.updateMatrixWorld(true)
+      head.localToWorld(at.copy(lips))
+      expect(at.y - ground(at.x)).toBeCloseTo(.012, 3)
+    }
   })
 
   it('in a limb that reaches past its length and folds right up, with every bone ending where the next begins', () => {

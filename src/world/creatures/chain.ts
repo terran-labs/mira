@@ -3,8 +3,9 @@
  *
  * Each joint hangs from the one before it and is unturned at rest, so its rotation is how far it is bent. A
  * wanted turn is spread over all of them, which is what makes a curve; then `reach` turns every joint a little
- * further until the tip is where it has to be. No joint bends past its limit. A spread starts from nothing every
- * time, so a pose depends on what was asked this frame and never on the frame before.
+ * further until the tip is where it has to be. No joint bends past its limit, and it eases into it: asked for more
+ * than three quarters of that, it gives a little less than asked. A spread starts from nothing every time, so a pose
+ * depends on what was asked this frame and never on the frame before. Only `spread`, `trail` and `reach` turn the joints.
  */
 import * as THREE from 'three/webgpu'
 
@@ -97,7 +98,8 @@ export class Chain {
   spread(yaw: number, pitch: number, roll = 0): this {
     this.joints.forEach((joint, i) => {
       const share = this.shares[i]
-      limitTurn(joint.quaternion.setFromEuler(angles.set(roll * share, yaw * share, pitch * share, 'YZX')), this.limits[i])
+      this.raws[i].setFromEuler(angles.set(roll * share, yaw * share, pitch * share, 'YZX'))
+      this.bend(i)
     })
     return this.settle()
   }
@@ -112,7 +114,8 @@ export class Chain {
       at(t - i * lag, angles.set(0, 0, 0, 'YZX'))
       const share = this.shares[i]
       angles.set(angles.x * share, angles.y * share, angles.z * share, 'YZX')
-      limitTurn(joint.quaternion.setFromEuler(angles), this.limits[i])
+      this.raws[i].setFromEuler(angles)
+      this.bend(i)
     })
     return this.settle()
   }
@@ -125,16 +128,13 @@ export class Chain {
    * and below 0 on the near side of the goal.
    *
    * The goal is led from where the tip is to where it has to be, and a joint eases into its stop, so that goals
-   * next to each other give poses next to each other, in reach or not (tests/world/creature-skin-1065.test.ts).
+   * next to each other give poses next to each other, in reach or not: for a millimetre no joint turns by three
+   * degrees (tests/world/creature-skin-1065.test.ts). That holds for goals ahead of the animal, on the ground and
+   * out along its flank. Behind the shoulder, high overhead or within 20 cm of the root of the run, on a neck .5 m
+   * long, a joint has been seen to turn by 18 to 54: look there again before an animal grooms itself.
    */
   reach(goal: THREE.Vector3, along?: THREE.Vector3, held?: Held): number {
     const n = this.joints.length, rows = along ? [along] : AXES, base = this.places[0]
-    this.joints.forEach((joint, i) => {
-      const raw = this.raws[i].copy(joint.quaternion), limit = this.limits[i], soft = SOFT * limit
-      if (raw.w < 0) raw.set(-raw.x, -raw.y, -raw.z, -raw.w)
-      const bend = 2 * Math.acos(Math.min(1, raw.w))
-      if (bend > soft && limit < Math.PI) bendTo(raw, bend, soft + 2 * (limit - soft) * (1 - Math.sqrt(Math.max(0, 1 - (bend - soft) / (limit - soft)))))
-    })
     this.hold(rows, held)
     for (const moved of this.moved) moved.set(0, 0, 0)
     begun.copy(this.at)
@@ -163,12 +163,13 @@ export class Chain {
         const ahead = lever.subVectors(this.at, this.places[i]).dot(error), pull = ahead > 0 ? ahead : -FOLD * ahead
         bow += pull
         const hold = this.stiff[i] = DAMP * all + bow + i * pull
-        // What turning this joint does along each row, as far as its own stop lets it turn.
+        // What turning this joint does along each row, as far as its own stop lets it turn. A head at its stop swings
+        // with it, which counts in as the goal is led: on a neck folded right down it would at first point the wrong way.
         const raw = this.raws[i], stopped = nearStop(2 * Math.acos(Math.min(1, raw.w)), this.limits[i], SOFT)
         if (stopped) { axis.set(raw.x, raw.y, raw.z).normalize(); if (i) axis.applyQuaternion(this.turns[i - 1]) }
         lever.subVectors(this.end, this.places[i])
         for (let r = 0; r < rows.length; r++) {
-          const g = this.gains[i][r].crossVectors(lever, rows[r]).add(this.swing[r])
+          const g = this.gains[i][r].crossVectors(lever, rows[r]).addScaledVector(this.swing[r], 1 - lag)
           if (stopped) { const most = g.dot(axis); g.multiplyScalar(left.side).addScaledVector(axis, most * (Math.max(LEAST, left.out) - left.side)) }
           for (let q = 0; q <= r; q++) GAIN[3 * r + q] += g.dot(this.gains[i][q]) / hold
         }
@@ -192,14 +193,21 @@ export class Chain {
         const plan = this.plans[i].multiplyScalar(share), angle = plan.length(), raw = this.raws[i], moved = this.moved[i].set(0, 0, 0)
         if (angle < 1e-9) continue
         above.copy(raw).invert()
-        limitTurn(raw.premultiply(bent.setFromAxisAngle(plan.multiplyScalar(1 / angle), angle)), Math.min(Math.PI, (2 - SOFT) * this.limits[i]))
+        raw.premultiply(bent.setFromAxisAngle(plan.multiplyScalar(1 / angle), angle))
+        this.bend(i)
         // What came of it: a joint against its stop only slides along it.
         above.premultiply(raw)
         moved.set(above.x, above.y, above.z).multiplyScalar(above.w < 0 ? -2 : 2)
       }
-      for (let i = 0; i < n; i++) easeTurn(this.joints[i].quaternion.copy(this.raws[i]), this.limits[i], SOFT)
       this.settle().hold(rows, held)
     }
+  }
+
+  /** Turn a joint as `raws` asks. What is asked counts to as far past the limit as the easing reaches back from it. */
+  private bend(i: number): void {
+    const raw = this.raws[i], limit = this.limits[i]
+    limitTurn(raw, Math.min(Math.PI, (2 - SOFT) * limit))
+    easeTurn(this.joints[i].quaternion.copy(raw), limit, SOFT)
   }
 
   /** Let the tip hold something without going anywhere. */
@@ -331,8 +339,9 @@ export function mouthToGround(neck: Chain, head: THREE.Object3D, mouth: THREE.Ve
     const along = (at.x - from.x) * hx + (at.z - from.z) * hz
     // Beside a wall two places are both right, so what lies further from the slope of the feet than a ledge does not count.
     const look = (d: number) => { const level = feet.high + feet.climb * (along + d); return level + Math.max(-reach, Math.min(reach, ground(at.x + d * hx, at.z + d * hz) - level)) }
-    const here = look(0)
-    climb = footing ? feet.climb + Math.max(-STEEP, Math.min(STEEP, (look(feel) - look(-feel)) / (2 * feel) - feet.climb)) : 0
+    // Water ends at its shore: where there is none to one side, it is taken to be as high as under the mouth.
+    const here = look(0), beside = (d: number) => { const high = look(d); return Number.isFinite(high) ? high : here }
+    climb = footing ? feet.climb + Math.max(-STEEP, Math.min(STEEP, (beside(feel) - beside(-feel)) / (2 * feel) - feet.climb)) : 0
     high = here - climb * along
   }
   if (!give || short < 1e-3) return Math.abs(short)

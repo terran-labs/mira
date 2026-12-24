@@ -35,6 +35,30 @@ function build(info: BearMember, mobile = false, variant = 0) {
   return { bear, meshes, run, pose, batch, dispose: () => { batch.dispose(); palette.dispose() } }
 }
 
+// Select the face once in the bind pose, then follow the skin as the chin
+// swings under the nose. Checking just the nose misses a buried lower lip.
+function muzzleClearance({ bear, meshes }: ReturnType<typeof build>) {
+  const root = bear.rig.root, poll = root.getObjectByName('Poll')!
+  const point = new THREE.Vector3(), world = new THREE.Matrix4()
+  const face = root.worldToLocal(poll.getWorldPosition(point)).x
+  const close = meshes.filter(m => m.name.includes(', near ')).map(mesh => {
+    const { position } = mesh.geometry.attributes, vertices: number[] = []
+    for (let i = 0; i < position.count; i++) if (position.getX(i) > face) vertices.push(i)
+    return { mesh, vertices }
+  })
+  return (ground: CreatureGround) => {
+    let low = Infinity
+    for (const { mesh, vertices } of close) {
+      const place = skinPlacer(mesh, world)
+      for (const i of vertices) {
+        place(i, point)
+        low = Math.min(low, point.y - ground(point.x, point.z))
+      }
+    }
+    return low
+  }
+}
+
 describe('Glacial polar bears', () => {
   it.each(Array.from({ length: BEAR_LOOK_COUNT }, (_, i) => i))(
     'keeps skin bound through the spine, neck and limb roots at every distance for look %i', variant => {
@@ -142,31 +166,46 @@ describe('Glacial polar bears', () => {
 
   it('keeps the whole muzzle above the snow when sniffing across a dip', () => {
     for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
-      const { run, bear, meshes, dispose } = build(info)
-      const root = bear.rig.root, poll = root.getObjectByName('Poll')!
-      const point = new THREE.Vector3(), world = new THREE.Matrix4()
-      const face = root.worldToLocal(poll.getWorldPosition(point)).x
-      const close = meshes.filter(m => m.name.includes(', near '))
+      const model = build(info), clearance = muzzleClearance(model)
       for (const grade of [-.27, 0, .27]) {
         let low = Infinity
         for (const dip of [.024, .025]) {
           const ground = (x: number, z: number) => grade * x + .08 * z
             - dip * THREE.MathUtils.smoothstep(x / info.spec.scale, .6, .86)
-          run({ feed: 1 }, 2.7, ground)
-          // On a descent the chin can be under the ice even with the nose clear.
-          for (const mesh of close) {
-            const { position } = mesh.geometry.attributes, place = skinPlacer(mesh, world)
-            for (let i = 0; i < position.count; i++) {
-              if (position.getX(i) <= face) continue
-              place(i, point)
-              low = Math.min(low, point.y - ground(point.x, point.z))
-            }
-          }
+          model.run({ feed: 1 }, 2.7, ground)
+          low = Math.min(low, clearance(ground))
         }
         expect(Number.isFinite(low) && low >= 0, info.name).toBe(true)
       }
-      dispose()
+      model.dispose()
     }
+  })
+
+  it('lowers the muzzle uphill without burying it or jerking the neck at full reach', () => {
+    const model = build(BEAR_FAMILIES[0][0]), clearance = muzzleClearance(model)
+    const neck = ['Neck base', 'Middle neck', 'Upper neck', 'Poll'].map(name => {
+      const joint = model.bear.rig.root.getObjectByName(name)!
+      return { joint, before: new THREE.Quaternion() }
+    })
+    for (const degrees of [0, 10, 20]) {
+      const grade = Math.tan(THREE.MathUtils.degToRad(degrees)), ground = (x: number) => grade * x
+      let last = 0, hitch = 0, low = Infinity
+      // The same 1.2 second dip and visible hitch limit as the shared neck test.
+      for (let frame = 0; frame <= 72; frame++) {
+        model.run({ feed: frame / 72 }, 2.7, ground)
+        low = Math.min(low, clearance(ground))
+        let turn = 0
+        for (const { joint, before } of neck) {
+          if (frame) turn = Math.max(turn, before.angleTo(joint.quaternion))
+          before.copy(joint.quaternion)
+        }
+        hitch = Math.max(hitch, Math.abs(turn - last))
+        last = turn
+      }
+      expect(Number.isFinite(low) && low >= 0, degrees + ' degree slope').toBe(true)
+      expect(THREE.MathUtils.radToDeg(hitch)).toBeLessThan(.8)
+    }
+    model.dispose()
   })
 
   it('hands a sloping stance to a reach without a jump at the wrist or hock', () => {
