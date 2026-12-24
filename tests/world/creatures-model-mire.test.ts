@@ -1,0 +1,153 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import {
+  greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
+} from '../../src/world/creatures/mireFauna/models'
+
+class MarshBatch extends FaunaBatch {
+  pieces = new Map<THREE.Object3D,THREE.BufferGeometry>()
+
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[]) {
+    this.pieces.set(anchor,levels[0]!)
+    for (const g of levels) {
+      if (!g) continue
+      const { position,normal,color,uv } = g.attributes
+      for (const attr of [position,normal,color,uv]) {
+        expect(attr.count).toBe(position.count)
+        expect(attr.array.every(Number.isFinite)).toBe(true)
+      }
+      const index = g.getIndex()!.array
+      const used = new Uint16Array(position.count)
+      for (const n of index) used[n]++
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+      for (let i=0;i<index.length;i+=3) {
+        a.fromBufferAttribute(normal,index[i])
+        b.fromBufferAttribute(normal,index[i+1])
+        c.fromBufferAttribute(normal,index[i+2])
+        if (!(Math.min(a.lengthSq(),b.lengthSq(),c.lengthSq()) > .99)) throw Error('Missing normal')
+        // The coat generator gives loose guard hairs a single normal.
+        if (used[index[i]] > 1 && a.equals(b) && b.equals(c)) throw Error('Flat body triangle')
+      }
+    }
+    super.add(anchor,glossy,levels)
+  }
+}
+
+function sample(mobile: boolean) {
+  return {mobile,palette:materials(mobile),batch:new MarshBatch(),random:randomStream(4)}
+}
+
+function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[], bones: number) {
+  const top = new THREE.Group()
+  top.add(root)
+  const {batch,palette} = ctx
+  batch.build(top,palette.fur,palette.polished,false)
+  console.info('Mire triangles',batch.triangles)
+  expect(batch.pieces.size).toBeLessThanOrEqual(bones)
+  for (const level of [0,1,2]) {
+    expect(batch.triangles[level]).toBeLessThanOrEqual(budget[level])
+    root.userData.level = level
+    batch.sync()
+    const draws = top.children.filter((m): m is THREE.SkinnedMesh => m.visible && m instanceof THREE.SkinnedMesh)
+    expect(draws.length).toBeGreaterThan(0)
+    expect(draws.length).toBeLessThanOrEqual(level ? 1 : 2)
+    if (level === 0) {
+      const bound = new Set<THREE.Object3D>()
+      for (const m of draws) {
+        const { skinIndex,skinWeight } = m.geometry.attributes
+        for (let i=0;i<skinIndex.count;i++) {
+          if (skinWeight.getX(i) !== 1) throw Error('Unbound vertex')
+          bound.add(m.skeleton.bones[skinIndex.getX(i)])
+        }
+      }
+      for (const anchor of batch.pieces.keys()) {
+        expect(root.getObjectById(anchor.id)).toBe(anchor)
+        expect(bound.has(anchor)).toBe(true)
+      }
+    }
+  }
+  return {
+    bounds() {
+      root.updateMatrixWorld(true)
+      const box = new THREE.Box3(), v = new THREE.Vector3()
+      for (const [anchor,g] of batch.pieces) {
+        const pos = g.attributes.position
+        for (let i=0;i<pos.count;i++) box.expandByPoint(v.fromBufferAttribute(pos,i).applyMatrix4(anchor.matrixWorld))
+      }
+      expect([...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)).toBe(true)
+      return box
+    },
+    dispose() { batch.dispose(); palette.dispose() },
+  }
+}
+
+const still: HeronPose = { spread:0,flex:0,tuck:0,flap:0,dihedral:0,tail:0,tailTwist:0,tailPitch:0,
+  headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0 }
+
+it.each([false,true])('folds the heron neck and trails its legs in flight (mobile %s)',mobile => {
+  const ctx = sample(mobile), root = new THREE.Group()
+  const bird = greatBlueHeron(ctx,root)
+  const check = rig(ctx,root,[6000,1600,260],16)
+  bird.pose(still,0)
+  const standing = check.bounds()
+  expect(standing.min.y).toBeCloseTo(bird.perch.y,2)
+  const flight = {...still,spread:1,level:1,legs:0}
+  bird.pose(flight,0)
+  const flying = check.bounds()
+  expect(flying.max.z-flying.min.z).toBeGreaterThan(.95*bird.span)
+  expect(flying.max.z-flying.min.z).toBeLessThan(1.05*bird.span)
+  expect(flying.min.x).toBeLessThan(standing.min.x)
+  expect(flying.max.y).toBeLessThan(standing.max.y)
+  bird.pose({...still,stretch:1},0)
+  expect(check.bounds().max.y).toBeGreaterThan(standing.max.y)
+  for (const sign of [-1,1]) {
+    bird.pose({...still,restLeg:sign,shake:1,ruffle:1,beak:1},.47)
+    check.bounds()
+    bird.pose({...flight,flex:1,flap:sign,tailTwist:sign,headYaw:sign},.21)
+    check.bounds()
+  }
+  check.dispose()
+})
+
+it.each([false,true])('moves the capybara perch with its back and keeps the nose above water (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const {model,root} = buildCapybara(ctx)
+  const check = rig(ctx,root,[9000,3500,1200],11)
+  const rest = {headYaw:0,headPitch:0,blink:0,stride:0,gait:0,loaf:0,float:0,side:0}
+  const point = new THREE.Vector3()
+  model.pose(rest,0)
+  check.bounds()
+  const height = model.perch.getWorldPosition(point).y
+  model.pose({...rest,loaf:1,blink:1},1)
+  check.bounds()
+  expect(model.perch.getWorldPosition(point).y).toBeLessThan(height)
+  model.pose({...rest,float:1},1)
+  check.bounds()
+  expect(model.nose.getWorldPosition(point).y).toBeGreaterThan(model.waterline)
+  expect(model.perch.getWorldPosition(point).y).toBeLessThan(model.waterline)
+  for (const side of [-1,1]) {
+    model.pose({...rest,side,headYaw:side},1)
+    check.bounds()
+  }
+  check.dispose()
+})
+
+it.each([false,true])('keeps the frog attached through a leap and expands the calling sac (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const {model,root} = buildTreeFrog(ctx)
+  const check = rig(ctx,root,[6000,1600,400],16)
+  const rest = {headYaw:0,headPitch:0,blink:0,crouch:0,leap:0,cling:0,call:0}
+  model.pose(rest,0)
+  const crouched = check.bounds()
+  const throat = root.getObjectByName('throat')!
+  const width = throat.scale.x
+  model.pose({...rest,call:1,blink:1},1)
+  expect(throat.scale.x).toBeGreaterThan(width)
+  model.pose({...rest,leap:.5},1)
+  expect(check.bounds().min.x).toBeLessThan(crouched.min.x)
+  model.pose({...rest,cling:1,crouch:1,headPitch:1},1)
+  check.bounds()
+  check.dispose()
+})
