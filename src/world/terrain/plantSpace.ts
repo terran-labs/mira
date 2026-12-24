@@ -264,6 +264,48 @@ export function seat<P extends { x: number; z: number }>(
 }
 
 /**
+ * Seat the plants of one family that stand close by design (a grotto's mushrooms) against the
+ * plants of higher rank in `space`. They take no room in `space`: the family never clashes with
+ * itself there. Returns the survivors in planted order.
+ *
+ * A plant that slides must not be pushed into its own neighbours. `onGround` is the layout's
+ * ground rule and `tooClose` its own planting distance between two of the family. On top of
+ * those, a slide may not make a plant's room cut a neighbour's room that it did not already cut
+ * where it was planted (caps that overlap as planted, like a table stand's, are left alone).
+ * Only if no such spot exists is the planting distance alone accepted, before the plant is
+ * dropped: keeping it standing matters more than a cap touching a cap (the lead, 24 December 2026).
+ */
+export function seatFamily<P extends { x: number; z: number }>(
+  planted: readonly P[], space: PlantSpace, stackOf: (plant: P) => PlantStack,
+  onGround: (plant: P, x: number, z: number) => P | null,
+  tooClose: (plant: P, x: number, z: number, other: P) => boolean,
+  limit = SLIDE_MAX,
+): P[] {
+  const size = space.worldSize
+  const standing: P[] = []
+  for (let i = 0; i < planted.length; i++) {
+    const plant = planted[i]
+    // Its neighbours: those already seated where they now stand, the rest where they were planted.
+    const others = [...standing, ...planted.slice(i + 1)]
+    let rooms: { stack: PlantStack; cutAsPlanted: boolean }[] | undefined
+    const moved = (strict: boolean) => (p: P, x: number, z: number): P | null => {
+      for (const other of others) if (tooClose(p, x, z, other)) return null
+      const next = onGround(p, x, z)
+      if (!next || !strict) return next
+      const own = stackOf(p)
+      rooms ??= others.map(other => { const stack = stackOf(other); return { stack, cutAsPlanted: roomsCut(own, stack, size) } })
+      const room = stackOf(next)
+      for (const r of rooms) if (!r.cutAsPlanted && roomsCut(room, r.stack, size)) return null
+      return next
+    }
+    const seated = seat(space, plant, stackOf, { limit, moved: moved(true) }, false)
+      ?? seat(space, plant, stackOf, { limit, moved: moved(false) }, false)
+    if (seated) standing.push(seated)
+  }
+  return standing
+}
+
+/**
  * Seat one layout's plants in a written order of kinds (`seat` for each). Returns the survivors
  * in their planted order, a plant that slid in its old place in the list. A kind not named in
  * `order` is kept and takes no room here (floating plants, until their own rule is written).
@@ -350,7 +392,11 @@ export function clashSort(a: PlantStack, b: PlantStack, worldSize: number): Clas
 
 /** True if two plants of different families cut through each other beyond the tolerances. */
 export function stacksClash(a: PlantStack, b: PlantStack, worldSize: number): boolean {
-  if (a.family === b.family) return false
+  return a.family !== b.family && roomsCut(a, b, worldSize)
+}
+
+/** True if two plants' rooms cut each other beyond the tolerances, whatever their families. */
+export function roomsCut(a: PlantStack, b: PlantStack, worldSize: number): boolean {
   const dx = wrapDelta(a.x, b.x, worldSize), dz = wrapDelta(a.z, b.z, worldSize), far = a.reach + b.reach
   if (dx * dx + dz * dz >= far * far) return false
   for (let i = 0; i < a.discs.length; i += DISC) {

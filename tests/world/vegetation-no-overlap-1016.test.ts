@@ -17,7 +17,7 @@ import { GROTTO_SPECIES } from '../../src/world/terrain/grottoSpecies'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { canopySpace } from '../../src/world/terrain/plantOrder'
 import {
-  CROWN_ENTRY, CROWN_SHARE, PlantSpace, SLIDE_MAX, mushroomStack, plantStack, profileFrom, seat, stacksClash, type PlantStack,
+  CROWN_ENTRY, CROWN_SHARE, PlantSpace, SLIDE_MAX, mushroomStack, plantStack, profileFrom, roomsCut, seat, seatFamily, stacksClash, type PlantStack,
 } from '../../src/world/terrain/plantSpace'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -86,6 +86,41 @@ describe('a plant\'s room (plantSpace.ts)', () => {
     // Ground that refuses every spot: dropped. And with no slide at all: dropped.
     expect(seat(space, { x: -0.6, z: 0 }, stackOf, { moved: () => null })).toBeNull()
     expect(seat(space, { x: -0.6, z: 0 }, stackOf)).toBeNull()
+  })
+
+  it('never slides a mushroom into a neighbour\'s cap it was clear of, unless that is the only way to stand', () => {
+    // A made-up stand: caps 2 m in radius above thin stems, beside a tree trunk 1 m in radius at the origin.
+    const cap = profileFrom('test:cap', [...column(0.3, 0, 2), ...column(2, 2, 3)], { height: 3, struts: [
+      { role: 'trunk', points: Float32Array.from([0, 0, 0, 0.3, 0, 2, 0, 0.3]) },
+      { role: 'stem', points: Float32Array.from([0, 2.01, 0, 2, 0, 3, 0, 2]) },
+    ] })
+    const trunk = profileFrom('test:trunk', column(1, 0, 6), { height: 6, struts: [{ role: 'trunk', points: Float32Array.from([0, 0, 0, 1, 0, 6, 0, 1]) }] })
+    type M = { x: number; z: number }
+    const stackOf = (p: M) => plantStack(cap, 'mushroom', at(p.x, p.z))
+    const space = new PlantSpace(WORLD)
+    space.stand(plantStack(trunk, 'tree', at(0, 0)))
+    const anywhere = (_: M, x: number, z: number): M => ({ x, z })
+    const stems = (_: M, x: number, z: number, other: M) => Math.hypot(other.x - x, other.z - z) < 1
+    const first: M = { x: 1.5, z: 0 }
+
+    // A neighbour off to one side: straight away from the trunk would put cap into cap, a turn does not.
+    const aside: M = { x: 5, z: -2.6 }
+    expect(roomsCut(stackOf(first), stackOf(aside), WORLD)).toBe(false)
+    const turned = seatFamily([first, aside], space, stackOf, anywhere, stems)
+    expect(turned.length).toBe(2)
+    expect(turned[1]).toBe(aside)
+    expect(space.mayStand(stackOf(turned[0]))).toBe(true)
+    expect(roomsCut(stackOf(turned[0]), stackOf(aside), WORLD)).toBe(false)
+
+    // A neighbour dead ahead: no spot clears both, so it stands by the stems' distance and is not dropped.
+    const ahead: M = { x: 6.5, z: 0 }
+    const kept = seatFamily([first, ahead], space, stackOf, anywhere, stems)
+    expect(kept.length).toBe(2)
+    expect(space.mayStand(stackOf(kept[0]))).toBe(true)
+
+    // Caps that overlap as planted stay as they are: nothing here touches the tree.
+    const pair: M[] = [{ x: 20, z: 0 }, { x: 22, z: 0 }]
+    expect(seatFamily(pair, space, stackOf, anywhere, stems)).toEqual(pair)
   })
 })
 

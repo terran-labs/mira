@@ -6,7 +6,7 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
-import { mushroomStack, seat, standingMushrooms, type PlantSpace, type Slide } from './plantSpace'
+import { mushroomStack, seatFamily, standingMushrooms, type PlantSpace } from './plantSpace'
 import { canopySpace } from './plantOrder'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
@@ -244,40 +244,31 @@ export function buildGrottoLayout(
   // so a find never vanishes for losing a cap. Only now does a mushroom that cuts through a plant of
   // higher rank slide clear of it, and it is dropped only if it cannot. It slides anywhere within
   // the reach its stand already has from its middle, onto ground `put` would have taken (dry, clear of
-  // trees and structures) and no closer to its neighbours than `put` allows.
+  // trees and structures), no closer to its neighbours than `put` allows, and not into a
+  // neighbour's cap it was clear of as planted (plantSpace.ts `seatFamily`).
   if (higher?.count) {
     for (const site of sites) {
       const build = GROTTO_SPECIES[site.species], planted = site.plants
       const stackOf = (p: GrottoPlant) => mushroomStack(site.style, p, data.seed, build.girth, build.tall)
       let extent = 0
       for (const p of planted) extent = Math.max(extent, Math.hypot(wrap(p.x - site.x), wrap(p.z - site.z)))
-      const tooClose = (a: GrottoPlant, px: number, pz: number, scale: number): boolean => {
-        const dx = wrap(a.x - px), dz = wrap(a.z - pz), minR = 0.5 * (a.scale + scale) * build.girth + 0.4
-        return dx * dx + dz * dz < minR * minR
-      }
-      const standing: GrottoPlant[] = []
-      for (let i = 0; i < planted.length; i++) {
-        const slide: Slide<GrottoPlant> = {
-          // Anywhere in its own stand: a fig's root cage is wider than the 3 m other plants slide
-          // (the census, 24 December 2026: one Tropic lost 8 of 66 mushrooms at 3 m). The test
-          // below keeps it inside the stand's planted reach.
-          limit: 2 * extent,
-          moved(plant, px, pz) {
-            const py = heightAt(px, pz)
-            if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
-            const radius = SceneryCatalog.mushroom.radius * plant.scale * build.girth
-            if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return null
-            // Its neighbours: those already seated where they now stand, the rest where they were planted.
-            for (const other of standing) if (tooClose(other, px, pz, plant.scale)) return null
-            for (let j = i + 1; j < planted.length; j++) if (tooClose(planted[j], px, pz, plant.scale)) return null
-            return { ...plant, x: px, y: py, z: pz }
-          },
-        }
-        // Mushrooms never clash with each other here, so they take no room in the shared space.
-        const seated = seat(higher, planted[i], stackOf, slide, false)
-        if (seated) standing.push(seated)
-      }
-      site.plants = standing
+      // Anywhere in its own stand: a fig's root cage is wider than the 3 m other plants slide
+      // (the census, 24 December 2026: one Tropic lost 8 of 66 mushrooms at 3 m). `onGround`
+      // keeps it inside the stand's planted reach.
+      site.plants = seatFamily(planted, higher, stackOf,
+        (plant, px, pz) => {
+          const py = heightAt(px, pz)
+          if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
+          const radius = SceneryCatalog.mushroom.radius * plant.scale * build.girth
+          if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return null
+          return { ...plant, x: px, y: py, z: pz }
+        },
+        // `put`'s own distance between two stems.
+        (plant, px, pz, other) => {
+          const dx = wrap(other.x - px), dz = wrap(other.z - pz), minR = 0.5 * (other.scale + plant.scale) * build.girth + 0.4
+          return dx * dx + dz * dz < minR * minR
+        },
+        2 * extent)
     }
   }
   return sites
