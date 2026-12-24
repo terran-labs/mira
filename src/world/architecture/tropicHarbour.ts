@@ -112,9 +112,11 @@ export function buildTropicHarbour(seed: number, scale = 1): SpaceBasePlan {
     { kind: 'dome', x: pod[0], y: DECK_Y + 0.1, z: pod[2], radius: podDome, subdivisions: 2, haloRing: true, biosphere: garden(0x6b2f, podDome) },
   )
 
-  // Three sails on the arm away from the small dome, tallest at the head. They share one wind.
+  // Three sails on the arm away from the small dome, tallest at the head. They share one
+  // wind, and shrink with the crescent so a small ring is not crowded.
   const wind = -podSide * range(next, 1.86, 1.98)
-  for (const [turn, height, reach] of [[0.45, 72, 27], [0.86, 54, 21], [1.23, 40, 16]]) {
+  for (const [turn, fullHeight, fullReach] of [[0.45, 72, 27], [0.86, 54, 21], [1.23, 40, 16]]) {
+    const height = fullHeight * scale, reach = fullReach * scale
     const foot = at(-podSide * turn, r + HALF_WIDTH + 6, 0)
     primitives.push({
       kind: 'sail', x: foot[0], y: 0, z: foot[2], heading: wind, height, reach,

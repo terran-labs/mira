@@ -1,6 +1,6 @@
 import { MAX_DRIVABLE_RAMP_TAN, type SpaceBasePlan } from './grammar'
 import { districtFootprintClear, planDistrictSite } from './siteFootprint'
-import { sampleSiteGrade } from './siteGrading'
+import { gradeRefusals, sampleSiteGrade } from './siteGrading'
 import { buildTropicHarbour, HARBOUR_PAD_RADIUS } from './tropicHarbour'
 import type { HeightSampler } from '../terrain/sampler'
 
@@ -21,14 +21,29 @@ const FALL = 8
 /** Depth (m) at which a floating hull carries a vehicle over whatever the bed does. */
 const FLOAT = 1
 
+/** A spot beside the crescent that a vehicle could not leave. */
+export interface HarbourTrap {
+  readonly x: number
+  readonly z: number
+  readonly why: 'too deep' | 'no way back'
+  /** Metres of water over the bed; negative on land. */
+  readonly depth: number
+  /** Steepest rise over run to the next spot, once a floating hull is allowed for. */
+  readonly slope: number
+  /** Metres outside the nearest raised edge; 0 beneath it. */
+  readonly fromEdge: number
+}
+
 /**
- * True when a vehicle that comes off the crescent anywhere, inside or out, can drive or float back
- * to the court. Walks outward from the court over the graded ground, asking of each step whether
- * it can be climbed the other way. `blocked` marks spots a column or wall stands on.
+ * The spots from which a vehicle that comes off the crescent, inside or out, could not drive or
+ * float back to the court. Walks outward from the court over the graded ground, asking of each step
+ * whether it can be climbed the other way. `blocked` marks spots a column or wall stands on.
+ * Stops at the first trap unless `all` is set.
  */
-export function harbourReachesCourt(
-  plan: SpaceBasePlan, ground: Ground, seaY: number, blocked: (x: number, z: number) => boolean = () => false,
-): boolean {
+export function harbourTraps(
+  plan: SpaceBasePlan, ground: Ground, seaY: number,
+  blocked: (x: number, z: number) => boolean = () => false, all = false,
+): HarbourTrap[] {
   const reach = plan.footprintRadius + 20
   const n = Math.ceil(reach / STEP), width = 2 * n + 1
   const key = (i: number, j: number) => (j + n) * width + i + n
@@ -39,11 +54,12 @@ export function harbourReachesCourt(
     if (Number.isNaN(heights[k])) heights[k] = Math.max(ground(i * STEP, j * STEP), seaY - FLOAT)
     return heights[k]
   }
+  const around = [[1, 0], [-1, 0], [0, 1], [0, -1]]
   const queue: [number, number][] = [[0, 0]]
   reached[key(0, 0)] = 1
   for (let q = 0; q < queue.length; q++) {
     const [i, j] = queue[q]
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    for (const [di, dj] of around) {
       const u = i + di, v = j + dj
       if (Math.abs(u) > n || Math.abs(v) > n || reached[key(u, v)]) continue
       if (height(i, j) - height(u, v) > STEP * MAX_DRIVABLE_RAMP_TAN || blocked(u * STEP, v * STEP)) continue
@@ -52,27 +68,55 @@ export function harbourReachesCourt(
     }
   }
   // Every spot beneath or beside a raised piece has to be on the way back, and shallow enough to leave.
-  const landsWell = (x: number, z: number, radius: number) => {
+  const traps = new Map<number, HarbourTrap>()
+  const discs = plan.primitives.flatMap((p): [number, number, number][] => {
+    if (p.kind === 'ramp') return p.points.filter(q => q[1] >= OVER_WATER_Y).map(q => [q[0], q[2], p.halfWidth])
+    if (p.kind === 'deck') return p.y < OVER_WATER_Y ? [] : [[p.x, p.z, p.radius]]
+    if (p.kind !== 'skybridge') return []
+    return [0, 0.25, 0.5, 0.75, 1].map(t => [
+      p.from[0] + (p.to[0] - p.from[0]) * t, p.from[2] + (p.to[2] - p.from[2]) * t, p.halfWidth])
+  })
+  for (const [x, z, radius] of discs) {
     const r = Math.ceil((radius + FALL) / STEP)
     const ci = Math.round(x / STEP), cj = Math.round(z / STEP)
     for (let i = ci - r; i <= ci + r; i++) {
       for (let j = cj - r; j <= cj + r; j++) {
-        if (Math.hypot(i * STEP - x, j * STEP - z) > radius + FALL) continue
-        if (Math.abs(i) > n || Math.abs(j) > n) return false
-        if (ground(i * STEP, j * STEP) < seaY - HARBOUR_MAX_DEPTH) return false
-        if (!reached[key(i, j)] && !blocked(i * STEP, j * STEP)) return false
+        const away = Math.hypot(i * STEP - x, j * STEP - z)
+        if (away > radius + FALL) continue
+        const depth = seaY - ground(i * STEP, j * STEP)
+        const deep = depth > HARBOUR_MAX_DEPTH
+        if (!deep && (reached[key(i, j)] || blocked(i * STEP, j * STEP))) continue
+        const fromEdge = Math.max(0, away - radius)
+        const known = traps.get(key(i, j))
+        if (known && known.fromEdge <= fromEdge) continue
+        const slope = Math.max(...around.map(([di, dj]) =>
+          Math.abs(i + di) > n || Math.abs(j + dj) > n ? 0 : Math.abs(height(i + di, j + dj) - height(i, j)) / STEP))
+        traps.set(key(i, j), { x: i * STEP, z: j * STEP, why: deep ? 'too deep' : 'no way back', depth, slope, fromEdge })
+        if (!all) return [...traps.values()]
       }
     }
-    return true
   }
-  return plan.primitives.every(p => {
-    if (p.kind === 'ramp') return p.points.every(q => q[1] < OVER_WATER_Y || landsWell(q[0], q[2], p.halfWidth))
-    if (p.kind === 'deck') return p.y < OVER_WATER_Y || landsWell(p.x, p.z, p.radius)
-    if (p.kind !== 'skybridge') return true
-    return [0, 0.25, 0.5, 0.75, 1].every(t => landsWell(
-      p.from[0] + (p.to[0] - p.from[0]) * t, p.from[2] + (p.to[2] - p.from[2]) * t, p.halfWidth))
-  })
+  return [...traps.values()]
 }
+
+/** True when nothing beside the crescent can trap a vehicle. */
+export function harbourReachesCourt(
+  plan: SpaceBasePlan, ground: Ground, seaY: number, blocked?: (x: number, z: number) => boolean,
+): boolean {
+  return harbourTraps(plan, ground, seaY, blocked).length === 0
+}
+
+/** Diagnosis only: set `harbourAudit.current` and the next lagoon search checks every candidate. */
+export interface HarbourAudit {
+  /** Poses refused, by size and then by reason; `fits` counts the ones that pass everything. */
+  readonly counts: Record<string, Record<string, number>>
+  /** For each size, the pose with the fewest traps that passed every other check. */
+  readonly closest: Record<string, { x: number; z: number; yaw: number; traps: HarbourTrap[] }>
+}
+export const harbourAudit: { current: HarbourAudit | null } = { current: null }
+
+/** Full checks spent on each size, counting only poses that already stand clear. */
+const FULL_CHECKS = 240
 
 /**
  * Find a beach: dry sand for the court, both ramp toes and their lanes, with shallow water under
@@ -87,11 +131,25 @@ export function fitHarbourSite(
   const dry = (x: number, z: number) => free(x, z) && sampler.heightAt(x, z) > sea + 1
   // Every size over water comes before any on dry ground.
   const passes = [0.6, 0].flatMap(minWet => HARBOUR_SCALES.map(scale => ({ minWet, scale })))
+  const audit = harbourAudit.current
+  let chosen: { core: SpaceBasePlan; placed: NonNullable<ReturnType<typeof planDistrictSite>>; yaw: number } | null = null
   for (const { minWet, scale } of passes) {
+    if (chosen && !minWet) break
+    const refuse = (why: string) => {
+      if (!audit || !minWet) return
+      const counts = audit.counts[scale] ??= {}
+      counts[why] = (counts[why] ?? 0) + 1
+    }
     const core = buildTropicHarbour(seed, scale)
     const roads = core.primitives.filter(p => p.kind === 'ramp')
     const toes = roads.map(p => p.points[0])
     const raised = roads.flatMap(p => p.points.filter(q => q[1] > 7))
+    // Points just past both edges of the crescent, where a vehicle that comes off it lands.
+    const ring = core.primitives.find(p => p.kind === 'dome')!.x
+    const beside = raised.flatMap(([u, , v]) => {
+      const l = Math.hypot(u - ring, v), off = roads[0].halfWidth + FALL - STEP
+      return [-1, 1].map(side => [u + (u - ring) / l * off * side, v + v / l * off * side])
+    })
     // Domes stand inside their decks, and the court is held dry below.
     const over: SpaceBasePlan = { ...core, primitives: core.primitives.filter(p =>
       p.kind !== 'dome' && p.kind !== 'plinth') }
@@ -111,7 +169,7 @@ export function fitHarbourSite(
               score += toe < 1 ? 100 : Math.abs(toe - h)
             }
           }
-          if (score > 100) continue
+          if (score > 100) { refuse('ramp toes wet or on uneven sand'); continue }
           let wet = 0
           for (const [u, , v] of raised) {
             const bed = height(u, v)
@@ -119,13 +177,23 @@ export function fitHarbourSite(
             if (bed < -HARBOUR_MAX_DEPTH || bed > h + 4) score += 100
           }
           // On a real beach most of the crescent stands in water.
-          if (score > 100 || wet < raised.length * minWet) continue
-          sites.push({ x, z, yaw, score: score - 20 * wet / raised.length })
+          if (score > 100) { refuse('bed under the road too deep or too high'); continue }
+          if (wet < raised.length * minWet) { refuse('too little water under the road'); continue }
+          // Try first the poses whose lagoon is shallow and gently shelving past the road's edges.
+          let trapped = 0
+          for (let i = 0; i < beside.length; i++) {
+            const [u, , v] = raised[i >> 1]
+            const bed = height(beside[i][0], beside[i][1])
+            const climb = Math.abs(Math.max(bed, -FLOAT) - Math.max(height(u, v), -FLOAT))
+            if (bed < -HARBOUR_MAX_DEPTH || climb > (roads[0].halfWidth + FALL - STEP) * MAX_DRIVABLE_RAMP_TAN) trapped++
+          }
+          sites.push({ x, z, yaw, score: score - 20 * wet / raised.length + 10 * trapped })
         }
       }
     }
     sites.sort((a, b) => a.score - b.score)
-    for (const { x, z, yaw } of sites.slice(0, 240)) {
+    let checks = 0
+    for (const { x, z, yaw } of sites) {
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.
@@ -136,13 +204,29 @@ export function fitHarbourSite(
         const bed = sampler.heightAt(px, pz) - sea
         return bed > 1 || deckY > OVER_WATER_Y && bed > -HARBOUR_MAX_DEPTH
       })
-      if (!standing) continue
+      if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
+      if (++checks > FULL_CHECKS && !audit) break
+      const before = audit && { ...gradeRefusals }
       const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, true)
-      if (!placed?.grade.lanes.length) continue
+      if (!placed?.grade.lanes.length) {
+        const why = before && Object.keys(gradeRefusals).find(k => gradeRefusals[k] !== before[k])
+        refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
+        continue
+      }
       const graded = sampleSiteGrade(sampler, placed.grade)
-      if (!harbourReachesCourt(core, (u, v) => graded(...world(u, v)), sea)) continue
-      return { core, placed, yaw }
+      const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
+      if (audit && minWet) {
+        const best = audit.closest[scale]
+        if (!best || traps.length < best.traps.length) audit.closest[scale] = { x, z, yaw, traps }
+      }
+      if (traps.length) {
+        refuse(traps.some(t => t.why === 'too deep') ? 'way back: too deep beside the road' : 'way back: a slope too steep to climb')
+        continue
+      }
+      refuse('fits')
+      chosen ??= { core, placed, yaw }
+      if (!audit) return chosen
     }
   }
-  return null
+  return chosen
 }

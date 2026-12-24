@@ -10,7 +10,7 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { auditStructureClearance, isClearOfDrivables, LEVIATHAN_ENVELOPE, LEVIATHAN_MIN_CEILING } from '../../src/world/architecture/grammar'
-import { HARBOUR_MAX_DEPTH, HARBOUR_SCALES, harbourReachesCourt } from '../../src/world/architecture/harbourSite'
+import { HARBOUR_MAX_DEPTH, HARBOUR_SCALES, harbourAudit, harbourReachesCourt, type HarbourAudit } from '../../src/world/architecture/harbourSite'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
 import { buildTropicHarbour, HARBOUR_COURT_RADIUS } from '../../src/world/architecture/tropicHarbour'
@@ -135,8 +135,10 @@ describe('Trade Wind Harbour', () => {
           s.heightAt(base.x + x * c + z * sn, base.z - x * sn + z * c) < SEA).length / raised.length
       }
       if (wet > 0.5) fits++
+      // The sails shrink with the crescent, so the tallest one gives the size that was chosen.
+      const tallest = Math.max(0, ...base?.plan?.primitives.flatMap(p => p.kind === 'sail' ? [p.height] : []) ?? [])
       const seconds = ((performance.now() - start) / 1000).toFixed(1)
-      console.log(`harbour seed ${seed}: ${base ? `${wet > 0.5 ? 'lagoon' : 'dry ground'}, ${Math.round(wet * 100)}% over water, footprint ${base.footprintRadius} m` : 'no site'}, ${seconds} s`)
+      console.log(`harbour seed ${seed}: ${base ? `${wet > 0.5 ? 'lagoon' : 'dry ground'}, ${Math.round(wet * 100)}% over water, footprint ${base.footprintRadius} m, size ${Math.round(tallest / 0.72)}%` : 'no site'}, ${seconds} s`)
     }
     console.log(`harbour over a lagoon on ${fits} of ${seeds.length}`)
     for (const design of ['tropic-harbour', 'geodesic-overpass'] as const) {
@@ -145,6 +147,34 @@ describe('Trade Wind Harbour', () => {
       const { detail } = gardenDesign('archipelago', plan)
       console.log(design, 'triangles', [0, 1, 2, 3].map(lod =>
         buildSpaceBaseGeometry(plan, lod as 0 | 1 | 2 | 3, false, undefined, detail).triangleCount).join(' '))
+    }
+  }, 900_000)
+
+  // Report only: HARBOUR_AUDIT=1 checks every pose on the lobby world and says why each was refused.
+  it.skipIf(!process.env.HARBOUR_AUDIT)('reports why the lobby world refuses each size', () => {
+    const recipe = lobbyOrbitPlanets().find(p => p.id === 'archipelago')!
+    const audit: HarbourAudit = { counts: {}, closest: {} }
+    harbourAudit.current = audit
+    try {
+      generateTerrain(canonicalSeed('archipelago'), { ...settingsForRecipe(recipe), spaceBases: 2 })
+    } finally {
+      harbourAudit.current = null
+    }
+    for (const scale of HARBOUR_SCALES) {
+      const size = `audit ${Math.round(scale * 100)}%`
+      console.log(`${size} fits ${audit.counts[scale]?.fits ?? 0}`)
+      for (const [why, count] of Object.entries(audit.counts[scale] ?? {}).sort((a, b) => b[1] - a[1])) {
+        if (why !== 'fits') console.log(`${size} refused ${count}: ${why}`)
+      }
+      const best = audit.closest[scale]
+      if (!best) { console.log(`${size} no pose reached the way-back check`); continue }
+      const at = `closest pose at ${best.x}, ${best.z}, yaw ${best.yaw.toFixed(2)}`
+      if (!best.traps.length) { console.log(`${size} ${at}: no traps`); continue }
+      const say = (label: string, w: (typeof best.traps)[number]) => console.log(
+        `${size} ${at}: ${best.traps.length} trapped spots, ${label} is ${w.why}, depth ${w.depth.toFixed(1)} m, `
+        + `slope ${(Math.atan(w.slope) * 180 / Math.PI).toFixed(0)} degrees, ${w.fromEdge.toFixed(1)} m past the edge`)
+      say('deepest', best.traps.reduce((a, b) => b.depth > a.depth ? b : a))
+      say('steepest', best.traps.reduce((a, b) => b.slope > a.slope ? b : a))
     }
   }, 900_000)
 })
