@@ -1849,9 +1849,13 @@ export class ProceduralTerrain implements Terrain {
     return this.liquidBodyFor(code, wx, wz)
   }
 
-  /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
+  /**
+   * The liquid surface at rest: liquidHeightAt without the sea's waves. A frozen sea has none but in its open
+   * leads: bots took its solid ice for deep water and never planned a way across it (#1019).
+   */
   liquidLevelAt(x: number, z: number): number {
-    return this.restLevelAt(x, z)
+    const level = this.restLevelAt(x, z)
+    return this.iceTop > -Infinity && Math.abs(level - this.iceTop) < 0.05 && this.iceTopHere(x, z) === this.iceTop ? -Infinity : level
   }
 
   private restLevelAt(x: number, z: number, cellGround?: number): number {
