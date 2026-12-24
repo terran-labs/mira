@@ -71,8 +71,8 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     middle.loft([[-.05,0,-.044*s,.027,.15],[-.034,0,.284*s,.017,.112]],mantle,options)
     const secondaries = middle.finish(true)
     const outer = new Sculpt(ctx,hand,'Slotted primaries')
-    outer.loft([[-.04,0,-.032*s,.018,.14],[-.036,0,.18*s,.014,.125],
-      [-.049,.013,.286*s,.005,.074]],mantle,options)
+    outer.loft([[-.04,0,-.032*s,.018,.112],[-.036,0,.18*s,.014,.125],
+      [-.049,.013,.286*s,.005,.042]],mantle,options)
     for (let i=0;i<6;i++) {
       const x = .071-.039*i
       const reach = .341-.006*(i-2)**2
@@ -118,18 +118,21 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         const flex = unit(p.flex)*spread
         const beat = MathUtils.clamp(p.flap,-1,1)*spread
         const rise = spread*p.dihedral
-        // Fold the bones in the horizontal plane. Roll only the feathers
-        // onto the flank so the wrist cannot swing up behind the neck.
-        arm.position.set(.074-.036*fold,.042-.021*fold,s*(.096+.019*fold))
-        arm.rotation.set(-s*(rise+.81*beat),-s*(1.47*fold+.38*flex),.14*fluff*spread,'YXZ')
-        wrist.rotation.set(-s*.22*beat,s*(3.01*fold+.76*flex),0,'YXZ')
-        hand.rotation.set(s*.37*beat,-s*(3.20*fold+.61*flex),0,'YXZ')
+        // The elbow folds inward under the mantle. The wrist comes back
+        // out to the flank, pointing the longest feathers over the tail.
+        arm.position.set(.074-.019*fold,.042-.005*fold,s*(.096+.004*fold))
+        arm.rotation.set(-s*(rise+.81*beat),-s*(1.74*fold+.38*flex),.14*fluff*spread,'YXZ')
+        wrist.rotation.set(-s*.22*beat,s*(3.08*fold+.76*flex),0,'YXZ')
+        hand.rotation.set(s*.37*beat,-s*(2.98*fold+.61*flex),0,'YXZ')
         coverts.rotation.z = 1.49*fold
         secondaries.rotation.z = 1.57*fold
         primaries.rotation.z = 1.53*fold
-        coverts.scale.x = 1-.47*fold
-        secondaries.scale.x = 1-.53*fold
-        primaries.scale.x = 1-.49*fold
+        // Overlap the broad feather bases inside the folded wing. Only
+        // the tapered primaries should project past the rump.
+        coverts.scale.set(1-.61*fold,1,1-.19*fold)
+        secondaries.position.z = s*.06*fold
+        secondaries.scale.set(1-.64*fold,1,1-.22*fold)
+        primaries.scale.set(1-.40*fold,1,1+.19*fold)
         const lift = Math.max(0,s*rest)
         const step = unit(p.step)*legs*(1-Math.abs(rest))
         const phase = s*Math.sin(p.stride)
