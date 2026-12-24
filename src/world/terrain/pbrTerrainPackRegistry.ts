@@ -125,9 +125,10 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     ground: {
       kind: 'layered',
       look: {
-        // Lichened rock, a drying crust, dark glossy mud at the water and mossy turf.
+        // Lichened rock, a drying crust, dark glossy mud at the water and mossy turf. The Mire's shaded
+        // light is about twice as green as it is red, so both muds are browner here than they look.
         mean: [[0.166, 0.159, 0.101], [0.245, 0.204, 0.149], [0.092, 0.071, 0.045], [0.299, 0.254, 0.121]],
-        colour: [[0.17, 0.15, 0.07], [0.2, 0.17, 0.105], [0.05, 0.04, 0.024], [0.11, 0.13, 0.035]],
+        colour: [[0.17, 0.15, 0.07], [0.45, 0.257, 0.155], [0.142, 0.092, 0.058], [0.1, 0.095, 0.03]],
         share: [0.55, 0.7, 0.7, 0.5],
         relief: [1.4, 1.5, 1.4, 1.2],
         tile: [[9, 3], [12, 4], [4.5, 1.5], [7, 2]],
@@ -166,17 +167,17 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
   },
   volcanic: {
     id: 'volcanic',
-    layers: ['fractured-basalt', 'scoria', 'crusted-rock', 'ash-crust'],
+    layers: ['pitted-basalt', 'scoria', 'crusted-rock', 'ash-crust'],
     world: { look: 0 },
     ground: {
       kind: 'layered',
       look: {
         // Basalt, scoria, a scorched shore and rust ash. The generated ash fields keep the larger share.
-        mean: [[0.04, 0.03, 0.021], [0.081, 0.051, 0.032], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
+        mean: [[0.178, 0.094, 0.055], [0.081, 0.051, 0.032], [0.282, 0.212, 0.134], [0.389, 0.312, 0.164]],
         colour: [[0.07, 0.035, 0.024], [0.075, 0.035, 0.022], [0.045, 0.03, 0.025], [0.26, 0.06, 0.02]],
         share: [0.45, 0.5, 0.5, 0.35],
         relief: [1.4, 1.4, 1.3, 1.2],
-        tile: [[9, 3], [6, 2], [5.5, 1.6], [5.5, 1.6]],
+        tile: [[9, 2.6], [6, 2], [5.5, 1.6], [5.5, 1.6]],
         shoreTop: [1.5, 4],
         wallSlope: [0.16, 0.3],
         looseSlope: [0.07, 0.17],
