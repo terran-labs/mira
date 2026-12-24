@@ -153,11 +153,13 @@ export const SHAFT_CLOUD_MOST = 0.45
 /**
  * The sky light scattered more than once that stays inside a shaft's shadow, a share of the step's sun
  * (#556, ported from pico/sky-fog-556 d6344b780): without it the day's blue sky behind bright cloud was
- * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556), and a mountain over
- * a low sun put the whole dusk sky in the dark (Alpine 894493 at 17.5 h; frames on #823). The default of
- * sky.shaftSkyFloor, which the owner can move live.
+ * crushed to grey and near black (Alpine 373048, sun 10 degrees up; frames on #556). The beta value of
+ * sky.shaftSkyFloor, which the owner can raise live: at this value the grey is about 40 percent lifted.
+ * Production keeps 0 (no floor, the shafts as shipped) until the owner signs off.
  */
-export const SHAFT_SKY_FLOOR = 0.75
+export const SHAFT_SKY_FLOOR = 0.38
+/** Sun heights, degrees, between which that floor goes from its low-sun value to the day's (#823). */
+export const SHAFT_LOW_SUN = 8, SHAFT_DAY_SUN = 16
 /** A cloud's shade is looked for no further than this toward a low sun, metres along the ground. */
 export const SHAFT_CLOUD_REACH = 2600
 
@@ -198,6 +200,16 @@ export function shaftCloud(cover: number, amount: number, most = SHAFT_CLOUD_MOS
   if (!Number.isFinite(cover + amount)) return 1
   const m = Math.min(1, Math.max(0, Number.isFinite(most) ? most : SHAFT_CLOUD_MOST))
   return 1 - m * Math.min(1, Math.max(0, amount)) * ramp(SHAFT_CLOUD_FROM, SHAFT_CLOUD_TO, cover)
+}
+/**
+ * The sky floor for a sun of height `sunY` (the sine). A mountain over a low sun shades the whole dusk sky,
+ * so there more of its light stays (`low`, #823); by day a cloud's or a ridge's shadow is one shaft among
+ * lit air and keeps its contrast (`day`, #494 and #556).
+ */
+export function shaftSkyFloorAt(sunY: number, day: number, low: number): number {
+  const height = Math.asin(Math.min(1, Math.max(-1, Number.isFinite(sunY) ? sunY : 1))) * 180 / Math.PI
+  const floor = low + (day - low) * ramp(SHAFT_LOW_SUN, SHAFT_DAY_SUN, height)
+  return Math.min(1, Math.max(0, Number.isFinite(floor) ? floor : SHAFT_SKY_FLOOR))
 }
 /** A step's sun after the shade, at `strength` (sky.limbShafts): between the step's own sun and none of it. */
 export function shaftSun(stepSun: number, land: number, cloud: number, strength: number, skyFloor = SHAFT_SKY_FLOOR): number {

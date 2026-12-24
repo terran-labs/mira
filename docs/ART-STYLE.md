@@ -222,8 +222,9 @@ same covered sun, so the stronger one counts and they never multiply. The ridge'
 sun shows in a gap, which keeps its rays bold (`#494`), and eases as land covers the disc
 (`post.shaftShadeCovered`). Both follow the disc over time (`post.coveredSunEase`), so a cliff or a vehicle
 crossing the sun never steps the light of the whole sky. The mountain's own shadow through
-the air keeps most of the sky's light inside it (`sky.shaftSkyFloor`), so it reads as a soft graded wedge
-and the rest of the dusk sky stays lit.
+the air keeps most of the sky's light inside it while the sun is low (`sky.shaftSkyFloorLow`), so it reads as
+a soft graded wedge and the rest of the dusk sky stays lit. By day cloud and ridge shafts keep their full
+contrast (`sky.shaftSkyFloor`).
 
 Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
 never shadows itself, and no shadow or speckle stays fixed on the screen while the world
