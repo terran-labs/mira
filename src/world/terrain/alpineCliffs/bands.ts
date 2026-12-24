@@ -82,8 +82,15 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
 
   // Keep the original basin anchors up to the budget. For landlocked Alpine retain the large
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
+  // The basin world (revision 1) has no surveyed chains: its cliff anchors stay walls and its
+  // hillside anchors are meadow outcrops, each a bedrock knob as below (#1033). Seated as walls
+  // they were the same sunk buttress the owner asked about: on four seeds 25 of the 56 of the
+  // lowest kind (archetype 2) stood lower than a third of their width.
   if (!isMultiLakeWorld(data)) {
-    for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
+    for (const it of anchors.slice(0, MAX_PIECES)) {
+      if (it.archetype < 2) seat(it)
+      else out.push(seatKnob(sampler, it))
+    }
     return out
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 }, true)
@@ -175,9 +182,9 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (out.length === start + 1) out.pop()
   }
   // Meadow outcrops (#1033): the hillside anchors no wall took, each seated as a bedrock knob. Every
-  // world composed here (Alpine with lakes throughout, revision 2 and later) gets the knob, old
-  // links and saves too (the owner, 24 December 2026, #1054: better terrain reaches every world),
-  // so there is no setting and no old seat to keep. The revision 1 basin world returned above.
+  // Alpine world with outcrops gets the knob, old links and saves too (the owner, 24 December 2026,
+  // #1054: better terrain reaches every world), so there is no setting and no old seat to keep.
+  // The revision 1 basin world seated its own above.
   for (const it of anchors) {
     if (out.length >= MAX_PIECES) break
     if (it.archetype < 2 || out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) continue
