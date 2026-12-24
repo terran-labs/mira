@@ -407,6 +407,38 @@ it('all make way for a Buggy creeping through the band, and never move it', () =
   } finally { fauna.dispose() }
 }, 60_000)
 
+it('are carried clear in their bubble when a Buggy is driven right at them, and set down where they were', () => {
+  let pushes = 0
+  setVehicleDeflector(() => { pushes++; return true })
+  const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats()
+  try {
+    for (const speed of [3, 9, 20]) for (const [m, name] of names.entries()) {
+      settle(m)
+      const body = goat(name)
+      drive(seat.x + 9, seat.z + 9, 0, 0)
+      // Steered at the goat from eight metres off, wherever it goes, then straight on.
+      let x = body.position.x - 8, z = body.position.z, hx = 1, hz = 0, through = Infinity, passed = 0
+      let was = body.position.clone(), fastest = 0
+      while (passed < 5) {
+        const dx = body.position.x - x, dz = body.position.z - z, off = Math.hypot(dx, dz)
+        if (off > 4 && !passed) { hx = dx / off; hz = dz / off } else passed += speed * .05
+        x += hx * speed * .05; z += hz * speed * .05
+        drive(x, z, hx * speed, hz * speed)
+        const gx = body.position.x - x, gz = body.position.z - z, along = gx * hx + gz * hz, side = Math.abs(hx * gz - hz * gx)
+        // The Buggy's own body is some two metres either way along, and a metre and more across.
+        if (Math.abs(along) < 1.8) through = Math.min(through, side)
+        fastest = Math.max(fastest, body.position.distanceTo(was) / .05); was = body.position.clone()
+      }
+      expect(through, `${name} at ${speed} m/s, off the line of the Buggy`).toBeGreaterThan(1.2)
+      expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(12)
+      // Gone, and the goat comes back down on the ground.
+      for (let i = 0; i < 120; i++) drive(buggy.x + .5, buggy.z, 10, 0)
+      expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)
+    }
+    expect(pushes, 'never pushes').toBe(0)
+  } finally { fauna.dispose() }
+}, 60_000)
+
 it('flash once at a vehicle that comes to rest against them, and not again while it stays', () => {
   const { fauna, seat, names, goat, drive, settle } = buggyAmongGoats()
   let flashes = 0

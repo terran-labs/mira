@@ -10,6 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
+import { bubbleHeight, newBubbleRide, stepBubbleRide, type BubbleRide, type Rammer } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planMakeWay, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -155,6 +156,9 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   settled?: number
   /** The time before which it will not consider stepping aside again. */
   aside?: number
+  /** Where its field has carried it out of the way of a vehicle, for one that never pushes, and when it was last set down. */
+  ride?: BubbleRide
+  landed?: number
   /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
   feed?: number
 }
@@ -705,6 +709,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       })
     },
   }
+  /** The vehicles as a goat's bubble needs them, gathered once a frame while goats are near. */
+  let rammers: Rammer[] = []
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounceOut = createShieldBounce()
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
@@ -1035,6 +1041,15 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         deer.visitor = undefined
         break
       }
+      // One that could not get clear in time is carried clear in its bubble, and shakes its head once it is down.
+      let carried = false, asideX = 0, asideZ = 0, up = 0
+      if (of.sidesteps && faunaShield.value > 0) {
+        const ride = deer.ride ??= newBubbleRide(), was = ride.lift > .01
+        carried = stepBubbleRide(ride,{ x: pose.x, y: pose.y, z: pose.z, radius: member.spec.species.radius*member.spec.scale },
+          rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
+        if (carried) { asideX = ride.x; asideZ = ride.z; up = bubbleHeight(ride,land(pose.x+asideX,pose.z+asideZ)-land(pose.x,pose.z)) }
+        else if (was) deer.landed = simTime
+      }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < Math.min(of.most,of.range*reach)**2 && !(of === goatHerd && index >= goatsDrawn.value)
       // Far enough off, the plain version of the animal is indistinguishable and far cheaper.
@@ -1046,13 +1061,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         continue
       }
       shieldOffX = of === goatHerd ? of.offsetX : tileOffsetX; shieldOffZ = of === goatHerd ? of.offsetZ : tileOffsetZ
-      if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
+      deer.shieldState.carrying = carried && deer.ride!.lift > .05
+      if (!paused) syncShield(deer,pose.x+asideX,pose.y+up,pose.z+asideZ,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
-      root.position.x += of.offsetX; root.position.z += of.offsetZ
+      root.position.x += of.offsetX+asideX; root.position.z += of.offsetZ+asideZ; root.position.y += up
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
         const patch = deer.hooves[i], foot = pose.feet[i]
-        patch.visible = close && foot.stance === 1 && distance < 45*45
+        patch.visible = close && foot.stance === 1 && distance < 45*45 && !carried
         if (patch.visible) patch.position.set(foot.x+of.offsetX,foot.y+.014,foot.z+of.offsetZ)
       }
       // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
@@ -1097,13 +1113,20 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       const cruise = member.spec.species.walk.speed*member.spec.scale
       let feed = Math.max(pose.graze,pose.drink)
       if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
+      const down = simTime-(deer.landed ?? -Infinity), shaking = down < 1.4 ? Math.sin(Math.PI*down/1.4) : 0
       deer.animate(shown%3600+phase,{
-        feed, alert: Math.max(.75*pose.look,curiosity),
-        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
+        feed: feed*(1-shaking), alert: Math.max(.75*pose.look,curiosity,shaking),
+        turn: (curiosity > .02 ? toward : scan)*(1-shaking)+.6*Math.sin(down*26)*shaking, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
     } }
-    if (goatsNear) { stepHerd(goatHerd); goatBatch.sync() }
+    if (goatsNear) {
+      rammers = vehicles.map(v => {
+        const going = calm.get(v.id)
+        return { id: v.id, x: v.x, y: v.y, z: v.z, vx: v.vx ?? going?.vx ?? 0, vz: v.vz ?? going?.vz ?? 0, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
+      })
+      stepHerd(goatHerd); goatBatch.sync()
+    }
     if (!group.visible) return
     stepHerd(deerHerd)
     shieldOffX = tileOffsetX; shieldOffZ = tileOffsetZ

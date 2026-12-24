@@ -81,6 +81,8 @@ export interface CreatureShieldState {
   impactStrength: number
   /** Incremented on every new physical contact or laser hit so visuals fire one crisp pulse. */
   pulseSeq: number
+  /** True while the field carries its animal out of a vehicle's way (bubbleRide.ts), and so can be seen. */
+  carrying?: boolean
   /** True when the most recent pulse should emit the elastic Zorb pulse sound. */
   pulseSound: boolean
   /** Last bounce timestamp per vehicle id, enforcing SHIELD_BOUNCE_COOLDOWN. */

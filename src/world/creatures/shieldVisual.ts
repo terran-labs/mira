@@ -24,6 +24,8 @@ const PLANETARY_TINT = 0x4ef2da
 const ALPHA_DECAY = 9.0
 const RING_SWEEP_S = 0.42
 const SWELL_DECAY = 9.0
+/** How bright a field stays while it carries its animal. */
+const CARRYING_ALPHA = 0.55
 
 export class CreatureShieldVisual implements ShieldData {
   readonly mesh: THREE.Mesh
@@ -107,6 +109,7 @@ export class CreatureShieldVisual implements ShieldData {
       // Brief peak hold while `now < state.activeUntil`, then rapid fade to completely invisible.
       const rate = now < state.activeUntil ? 2.4 : ALPHA_DECAY
       this.alpha *= Math.exp(-stepDt * rate)
+      if (state.carrying) this.alpha = Math.max(this.alpha, CARRYING_ALPHA)
       if (this.alpha < 0.004) this.alpha = 0
     }
 
