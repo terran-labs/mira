@@ -160,3 +160,23 @@ it.each([
     }
   } finally { fog.dispose(); map.dispose() }
 })
+
+// WebGPU gathers the light in a compute pass, not in the material the test above builds. Bug this catches: that
+// pass failing to build, which leaves Cinematic and Ultra with no fog volume on every WebGPU device (#954).
+it.each([0, 1, 2] as const)('builds the WebGPU gather pass with post.mistMatch %s', (mistMatch) => {
+  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  Object.assign(renderer, { _bindings: undefined })
+  Object.assign(renderer.backend, { renderer })
+  renderer.hasFeature = () => false
+  renderer.hasCompatibility = () => false
+  const camera = new PerspectiveCamera()
+  const fog = new FroxelFogNode(froxelGrid(32)!, camera, undefined, { ...sunlight(), mistMatch })
+  try {
+    // Three builds a compute node with no object and hands it over as `compute` (NodeManager getForCompute).
+    const builder = new WGSLNodeBuilder(null as never, renderer) as unknown as { scene: Scene; camera: PerspectiveCamera; compute: unknown; build(): void; computeShader: string }
+    builder.scene = new Scene(); builder.camera = camera
+    builder.compute = fog['gatherCompute']
+    expect(() => builder.build()).not.toThrow()
+    expect(builder.computeShader).toContain('textureStore')
+  } finally { fog.dispose() }
+})
