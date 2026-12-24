@@ -60,6 +60,12 @@ describe('trunks rooted in the ground (#1067)', () => {
     for (let h = 0; h <= 1.2; h += 0.05) { const own = footShare(h, 1.2); expect(own).toBeGreaterThanOrEqual(last); last = own }
   })
 
+  // Bug: the first pictures. A Glacial trunk three metres wide had its own blue back 20 cm up, a hard line on grey ground.
+  it('leaves the ground gently: a hand up a trunk is still nearly all ground', () => {
+    expect(footShare(0.05 * 1.2, 1.2) / 0.05).toBeLessThan(0.5)
+    expect(1 - footShare(0.95 * 1.2, 1.2)).toBeLessThan(0.05)
+  })
+
   // Bug: a brown sock on every tree, on ice, red sand and glass alike.
   it('paints no soil of its own on a trunk', () => {
     const geometry = treeShape(SPECIES.conifer)
@@ -104,6 +110,9 @@ describe('trunks rooted in the ground (#1067)', () => {
         // Bug: the plant does not draw at all. These calls are not allowed in a vertex shader.
         expect(vertex).not.toMatch(/\b(?:dpdx|dpdy|fwidth|dFdx|dFdy|textureSample|textureSampleBias|textureSampleGrad|textureGrad)\s*\(/)
         expect(vertex).toMatch(/vFootGround\s*=/)
+        // Bug: a foot in the ground's own colour but lit like a wall, so the join shows as a step of light.
+        expect(vertex).toMatch(/vFootFaces\s*=/)
+        expect(fragment).toMatch(/vFootFaces/)
         // Bug: the ground at the foot is multiplied by the plant's own tint, and reads as ground squared (#728).
         const writes = [...fragment.matchAll(/\bDiffuseColor\s*=\s*[^;]+;/g)].map((m) => m[0])
         const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /footOwn/.test(w))

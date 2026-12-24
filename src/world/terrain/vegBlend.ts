@@ -17,7 +17,8 @@
  *    a small map of the ground round the camera that the terrain's own material darkens itself
  *    with. No shadow map is involved, and nothing is drawn over the ground.
  *  - A trunk is rooted the same way (`rootInGround`, #1067): bark, root flares and the bases of large
- *    plants are the ground at the foot and climb into their own colour by the same `rootMix`.
+ *    plants are the ground at the foot and climb into their own colour by the ramp the seabed's roots
+ *    use (`bedShare`). A blade's `rootMix` is a thin band on purpose; on a trunk that band is a line.
  *  - Tips let light through (`PlantLighting`): a blade is lit with the ground's normal so it
  *    is as dark as its slope, which left grass black under a low sun or a headlight that a
  *    standing blade would catch. Tips take a wrapped share of each light, and glow warm when
@@ -27,7 +28,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, renderGroup, roughness, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, renderGroup, roughness, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -43,7 +44,7 @@ const hermite = (x: N, e0: number, invSpan: number): THREE.Node<'float'> => {
   const t = scaled.clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
 }
-const invHermite = (x: N, e1: number, invSpan: number): THREE.Node<'float'> => {
+const invHermite = (x: N, e1: N | number, invSpan: N | number): THREE.Node<'float'> => {
   const t = float(e1).sub(x).mul(invSpan).clamp(0, 1).toVar()
   return t.mul(t).mul(float(3).sub(t.mul(2)))
 }
@@ -892,12 +893,17 @@ export interface FootOptions {
 
 /**
  * How much of its own colour a trunk shows `height` metres over the ground under it, with the blend
- * reaching `reach` metres: `rootMix` on the height. For tests.
+ * reaching `reach` metres: what the seabed's ramp leaves. Level at both ends, so a wide trunk has no
+ * line where it leaves the ground nor where its bark is whole. For tests.
  */
-export function footShare(height: number, reach: number, power = 1): number { return rootMix(height / Math.max(1e-3, reach), power) }
+export function footShare(height: number, reach: number): number { return 1 - bedShare(height, Math.max(1e-3, reach)) }
 
 /**
  * Root a plant's bark in the ground it stands in. Call last, once the material's nodes are set.
+ *
+ * The foot takes the ground's colour, its roughness and the way it faces. The last matters as much as the
+ * first: a wall and a floor of one colour are lit differently by the same sky, and the join shows. Turning
+ * the foot's normal to the ground's is what a mound of earth against the trunk would do.
  *
  * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
  * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
@@ -920,6 +926,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const seen: N = varyingProperty('vec4', 'vFootGround')
   /** x: the ground's height and y: its roughness, both weighted by the same; z: the vertex's own height. */
   const stand: N = varyingProperty('vec3', 'vFootStand')
+  /** The way the ground faces, seen from the camera, weighted by the same. */
+  const faces: N = varyingProperty('vec3', 'vFootFaces')
 
   m.setupPosition = function rootedPosition(this: N, builder: unknown) {
     const local = Object.getPrototypeOf(this).setupPosition.call(this, builder)
@@ -928,6 +936,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.toVar()
     seen.assign(vec4(0))
     stand.assign(vec3(0, 0, at.y))
+    faces.assign(vec3(0))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
     const low = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(height.mul(2).add(1.5)))
     If(wood ? low.and(float(wood).greaterThan(0.01)) : low, () => {
@@ -938,6 +947,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
         const here = from.look.footGround(vec3(at.x, floor, at.z), ground, layers)
         seen.assign(vec4(here.col, 1))
         stand.assign(vec3(floor, here.roughness, at.y))
+        faces.assign(cameraViewMatrix.mul(vec4(ground.normal, 0)).xyz)
       })
     })
     return local
@@ -947,7 +957,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const own: N = Fn(() => {
     const out = float(1).toVar()
     If(seen.w.greaterThan(1e-4), () => {
-      out.assign(rootMixNode(stand.z.sub(stand.x.div(found)).div(height).clamp(0, 1)))
+      out.assign(float(1).sub(invHermite(stand.z.sub(stand.x.div(found)), height, float(1).div(height))))
     })
     return wood ? mix(float(1), out, float(wood).clamp(0, 1)) : out
   })().toVar('footOwn')
@@ -955,6 +965,11 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   m.setupDiffuseColor = function rootedDiffuse(this: N, builder: unknown) {
     Object.getPrototypeOf(this).setupDiffuseColor.call(this, builder)
     diffuseColor.assign(vec4(mix(seen.xyz.div(found), diffuseColor.rgb, own), diffuseColor.a))
+  }
+  m.setupNormal = function rootedNormal(this: N, builder: unknown) {
+    const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
+    // The sliver keeps bark that faces straight away from the ground's own facing from cancelling it half way.
+    return mix(faces.div(found), bark, own).add(vec3(0, 0, 1e-5)).normalize()
   }
   m.roughnessNode = mix(stand.y.div(found), float(m.roughnessNode ?? materialRoughness), own)
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(own)
