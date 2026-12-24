@@ -103,7 +103,7 @@ export interface Yeti {
   animate(t: number, look: YetiLook): void
   /** Lowers the hips and brings the feet forward for a sit. Run it on a pose before the rig is applied. */
   posture(pose: CreaturePose, member: CreatureMember, look: YetiLook, ground?: (x: number, z: number) => number): void
-  /** On its shoulders, where a carried child sits. */
+  /** The point inside the loaded sling that supports the child’s hips. */
   seat: THREE.Object3D
 }
 

@@ -110,7 +110,11 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
     if (down < .24) {
       goal.z += .83 * arc
       goal.y += .12 * arc
-      pole.x -= .93 * arc
+      // Keep the elbow low as the hand goes out and back. A pole pointing
+      // out here can line up with the wrist on the uphill side of a bank.
+      pole.x -= .38 * arc
+      pole.y -= 1.18 * arc
+      pole.z -= .81 * arc
     } else {
       goal.x += .34 * arc
       goal.z += .085 * arc

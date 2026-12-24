@@ -102,7 +102,7 @@ export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: bo
     // The two cutaways below its wings are left open for the legs.
     const x0 = -.46 * width
     const rows = [
-      [.02, .01, .094, 1.966], [-.23, .018, .109, 2.005],
+      [-.051, .007, .094, 1.966], [-.23, .018, .109, 2.005],
       [-.395, .065, .166, 2.018], [-.502, .13, .216, 2.085],
       [-.52, .23, .249, 2.153], [-.504, .46, .268, 2.242],
       [-.48, .53, .271, 2.304],
@@ -132,9 +132,13 @@ export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: bo
         return p
       }, border, .29, .097, true)
       // Bind the underside of each opening back into the shoulder strap.
-      strip(simple ? 2 : 6, simple ? 1 : 3, (t, u) => new V(
-        x0 - .413 + .55 * t, 2.056 - .24 * t + .058 * (u - .5), s * (.164 + .19 * t + .116 * sin(PI * t))),
-      () => reed, .64, .058, true)
+      strip(simple ? 2 : 6, simple ? 1 : 3, (t, u) => {
+        const a = PI + .13 - .15 * (u - .5)
+        const end = onSkin(a, s * width * angleZ(a), simple ? .063 : .047)
+        const p = new V(x0 - .397, 2.056 + .058 * (u - .5), s * .16).lerp(end, t)
+        p.z += s * .11 * sin(PI * t)
+        return p
+      }, () => reed, .64, .058, true)
     }
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))

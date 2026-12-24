@@ -14,13 +14,13 @@ import { followGaze } from '../../src/world/creatures/gaze'
 const baby = { ...YETI_RIDER, age: 'baby' as const, spec: { ...YETI_RIDER, side: 0, lag: 0 } }
 const family = [...YETI_FAMILY, baby]
 
-function model(mobile = false, detail = 1, index = 1, variant = 0) {
+function model(mobile = false, detail = 1, index = 1, variant = 0, shorn = false) {
   const top = new THREE.Group(), root = joint(top,'Yeti')
   const info = family[index]
   const member = { spec: info.spec, legs: [], x: 0, z: 0, hx: 1, hz: 0, seed: info.salt }
   root.scale.setScalar(member.spec.scale)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const y = yeti({ batch, palette, mobile, detail, carries: 'carries' in info && info.carries, random: randomStream(info.salt) }, root, info.age, variant,
+  const y = yeti({ batch, palette, mobile, detail, shorn, carries: 'carries' in info && info.carries, random: randomStream(info.salt) }, root, info.age, variant,
     member.spec.species.legs, trunkHeight(member))
   batch.build(top, palette.fur, palette.polished, false)
   const meshes = top.children.filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh && m.skeleton.bones.some(bone => bone.uuid === y.bones.pelvis.uuid))
@@ -138,6 +138,43 @@ describe('Yeti skin', () => {
     child.dispose()
   })
 
+  it('keeps the cloth outside the chest and back as the shoulders move', () => {
+    // Cast out from inside the ribcage. The ray must leave the shorn skin
+    // before it reaches the belt, the shoulder bands or the seat.
+    const { y, meshes, top, dispose } = model(false, 1, YETI_FAMILY.findIndex(f => f.carries), 0, true)
+    const p = new THREE.Vector3(), hit = new THREE.Vector3(), ray = new THREE.Ray()
+    for (const set of [{}, { wave: 1 }, { pace: 1, stride: .25 }, { sit: 1, lower: 1, down: .65 }, { down: 1 }]) {
+      y.animate(1, { ...yetiLookAtRest(), ...set })
+      top.updateMatrixWorld(true)
+      const chest = y.bones.chest.matrixWorld.clone().invert()
+      for (const [level, cloth] of y.pack!.meshes.entries()) {
+        const body = meshes.find(m => m.name.endsWith(level ? 'middle coat' : 'near coat'))!
+        const skin = skinPlacer(body, chest), fabric = skinPlacer(cloth, chest)
+        const index = body.geometry.index!.array
+        const points = Array.from({ length: body.geometry.attributes.position.count }, (_, k) => skin(k, new THREE.Vector3()))
+        let front = 0, back = 0
+        for (let i = 0; i < cloth.geometry.attributes.position.count; i++) {
+          fabric(i, p)
+          // Keep the rays inside the ribcage and below the neck opening.
+          if (Math.abs(p.z) > .35 || Math.abs(p.x) < .25 || p.y > .17 || p.y < -.29) continue
+          ray.origin.set(0, p.y, p.z)
+          ray.direction.set(Math.sign(p.x), 0, 0)
+          let skinX = Infinity
+          for (let j = 0; j < index.length; j += 3) {
+            const a = points[index[j]], b = points[index[j+1]], c = points[index[j+2]]
+            if (p.y < Math.min(a.y,b.y,c.y) || p.y > Math.max(a.y,b.y,c.y)) continue
+            if (ray.intersectTriangle(a, b, c, false, hit)) skinX = Math.min(skinX, Math.abs(hit.x))
+          }
+          if (!(skinX < Math.abs(p.x))) throw Error(`Cloth inside torso at ${p.toArray()} on level ${level}, skin at ${skinX}`)
+          if (p.x > 0) front++
+          else back++
+        }
+        expect(Math.min(front, back)).toBeGreaterThan(0)
+      }
+    }
+    dispose()
+  })
+
   it('encloses the folded and loaded cloth inside the carrier shield through a wave and stride', () => {
     const { y, batch, top, dispose } = model(false, 1, YETI_FAMILY.findIndex(f => f.carries))
     const pack = y.pack!, p = new THREE.Vector3()
@@ -213,7 +250,10 @@ describe('Yeti skin', () => {
     for (let i = 1; i <= 720; i++) {
       const next = sample(i)
       // A pole reversal swung an elbow across most of a metre in a single frame.
-      if (next.some((p, k) => p.distanceTo(last[k]) > .16)) throw Error(`Arm jumped at frame ${i}`)
+      next.forEach((p, k) => {
+        const step = p.distanceTo(last[k])
+        if (step > .16) throw Error(`${k < 2 ? 'Left' : 'Right'} ${k % 2 ? 'elbow' : 'hand'} jumped ${step} m at frame ${i}`)
+      })
       if (i === 184 || i === 623) {
         const held = sample(i)
         next.forEach((p, j) => expect(p.distanceTo(held[j])).toBeLessThan(1e-5))
