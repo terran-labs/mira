@@ -118,7 +118,7 @@ describe('Yeti skin', () => {
       expect(hip.distanceTo(y.seat.getWorldPosition(new THREE.Vector3()))).toBeLessThan(.001)
       const level = y.rig.root.userData.level
       pack.meshes.forEach((mesh, j) => expect(mesh.visible).toBe(j === level))
-      if (level === 2) continue
+      expect(pack.meshes[level]?.visible).toBe(true)
       // Measure the posed seat in the pack's own frame. Its back must come
       // up behind the child's hips, with head and both feet outside.
       adult.top.updateMatrixWorld(true)
@@ -149,7 +149,7 @@ describe('Yeti skin', () => {
       top.updateMatrixWorld(true)
       const chest = y.bones.chest.matrixWorld.clone().invert()
       for (const [level, cloth] of y.pack!.meshes.entries()) {
-        const body = meshes.find(m => m.name.endsWith(level ? 'middle coat' : 'near coat'))!
+        const body = meshes.find(m => m.name.endsWith(['near', 'middle', 'far'][level] + ' coat'))!
         const skin = skinPlacer(body, chest), fabric = skinPlacer(cloth, chest)
         const rest = cloth.geometry.attributes.position
         const edge = (i: number) => fabric(i, new THREE.Vector3())
