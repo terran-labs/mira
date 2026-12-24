@@ -25,7 +25,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
   const trunk = patch === 'back'
   const chin = patch === 'chin'
   const lie = new THREE.Vector3()
-  const straw = new THREE.Vector3().fromArray(new THREE.Color(0xf1c7ac).toArray())
+  const straw = new THREE.Vector3().fromArray(new THREE.Color(0xe0cea2).toArray())
   return groom(ctx, {
     hairs: hairs[patch], length, root: 1, tip: 1.28,
     // Disturb the rows of the undercoat at two scales so the fibres follow little locks.

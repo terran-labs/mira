@@ -29,9 +29,9 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
   kid:      { horn: .15, hornWidth: .54, beard: 0,   head: 1.34, muzzle: .49,  hump: .006, shag: .032 },
 }
 
-// The shared hair map already adds cool highlights. Keep enough red in the
-// fibres that the blue light from a snowfield leaves a grey shadow.
-const wool = color(0xffd9c3), ivory = color(0xfff1e9), oat = color(0xc59378), umber = color(0x704538)
+// The hair map adds cool highlights. The fibres shade from ivory to dry
+// straw, with the darkest wool inside the legs and under the belly.
+const wool = color(0xf3deb7), ivory = color(0xfaf3e1), oat = color(0xb19c6d), umber = color(0x604d2d)
 const shell = color(0xe1bda1)
 const soot = color(0x292420), ash = color(0x817872), black = color(0x110f0f)
 
