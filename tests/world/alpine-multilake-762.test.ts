@@ -12,6 +12,7 @@
  *  - No road, tree or arrival pad is under an inland lake. (Drowned roads, trees or players.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { applyPlanet } from '../../src/world/planets'
 import { alpineAscent, alpineRevisionParam } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
@@ -135,7 +136,7 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     }, 60_000)
   }
 
-  it.runIf(LONG_SWEEPS)('gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads', () => {
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads'), () => {
     const passes = defaultPasses()
     const lakePasses = passes.slice(0, passes.findIndex(p => p.name === inlandLakesPass.name) + 1)
     const outliers: string[] = []

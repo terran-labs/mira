@@ -1,4 +1,4 @@
-import { LONG_SWEEPS } from '../longSweeps'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
@@ -53,7 +53,7 @@ function insideAny(p: THREE.Vector3, walls: readonly THREE.Matrix4[], shell: THR
 }
 
 // Two seeds block a beta; three more run with the long sweeps (#1103).
-for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345]]] as [boolean, number[]][]) it.runIf(run).each(seeds)('plants no talus inside a cliff and moves none on seed %i', seed => {
+for (const [run, seeds] of [[true, [894493, 373048]], [LONG_SWEEPS, [4, 7, 12345]]] as [boolean, number[]][]) it.runIf(run).each(seeds)(sweepName(seeds.length === 3, 'plants no talus inside a cliff and moves none on seed %i'), seed => {
   const previous = qualityProfile.value
   params.set(qualityProfile.def.id, 2)
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })

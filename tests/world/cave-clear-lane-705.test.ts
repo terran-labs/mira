@@ -14,7 +14,7 @@
  * carved rock is checked with the real collider and a Leviathan-sized box at every metre; placed
  * objects are checked as discs against the lane's plan footprint where they reach into its height.
  */
-import { LONG_SWEEPS } from '../longSweeps'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
@@ -439,7 +439,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   })
   const kinds = new Set<string>()
   for (const [i, [planet, seed]] of WORLDS.entries()) {
-    it.runIf(LONG_SWEEPS || i < BLOCKING_WORLDS)(`${planet} ${seed}`, () => {
+    it.runIf(LONG_SWEEPS || i < BLOCKING_WORLDS)(sweepName(i >= BLOCKING_WORLDS, `${planet} ${seed}`), () => {
       applyPlanet(planet, seed, { nameSeed: 1 })
       snapSeaLevel()
       params.set(terrainCaves.def.id, 1)
@@ -457,7 +457,7 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       expect(faults, faults.join('\n')).toEqual([])
     }, 120_000)
   }
-  it.runIf(LONG_SWEEPS)('the worlds above hold every cave kind', () => {
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above hold every cave kind'), () => {
     for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'burrow', 'branch']) {
       expect([...kinds], k).toContain(k)
     }
