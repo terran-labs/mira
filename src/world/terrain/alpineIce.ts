@@ -176,3 +176,37 @@ export class AlpineIceGround {
     return top
   }
 }
+
+/** Metres a stream's ice passes below a frozen lake's, so the two never share a depth. */
+export const STREAM_TUCK = 0.05
+
+/**
+ * End a frozen stream at the lakes it runs out of and into (#829). Its ribbon is carried on over
+ * their still water, often at exactly their level. Flowing water thins away there (`confluence`),
+ * but ice is solid: drawn on the lake's ice it flickers through as bare blue strips in the snow.
+ * Triangles wholly on a lake go. A row that crosses the lake's edge passes just under its ice.
+ * `within` is how far above a lake a stream still counts as lying in it.
+ * Returns false when nothing of the stream is left.
+ */
+export function tuckStreamIce(stream: BufferGeometry, lakes: AlpineIceGround, within: number): boolean {
+  if (lakes.empty) return true
+  const p = stream.getAttribute('position')
+  const covered = new Uint8Array(p.count)
+  let any = false
+  for (let i = 0; i < p.count; i++) {
+    const top = lakes.heightAt(p.getX(i), p.getZ(i))
+    if (p.getY(i) > top + within) continue
+    covered[i] = 1
+    any = true
+    p.setY(i, Math.min(p.getY(i), top - STREAM_TUCK))
+  }
+  if (!any) return true
+  const index = stream.getIndex()
+  const kept: number[] = []
+  for (let i = 0; i < (index?.count ?? p.count); i += 3) {
+    const a = index?.getX(i) ?? i, b = index?.getX(i + 1) ?? i + 1, c = index?.getX(i + 2) ?? i + 2
+    if (!(covered[a] && covered[b] && covered[c])) kept.push(a, b, c)
+  }
+  stream.setIndex(kept)
+  return kept.length > 0
+}
