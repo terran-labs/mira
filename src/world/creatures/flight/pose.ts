@@ -99,31 +99,46 @@ function eased(knots: readonly Knot[], i: number, t: number): number {
 
 /** Seconds of the lead's curve each way the companion takes its sideways direction from. */
 const CHORD = 2
-/** Seconds each way it looks for a tight turn, one-second chords. */
-const LOOK = 3
-const leadX = new Float64Array(LOOK * 2 + 2), leadZ = new Float64Array(LOOK * 2 + 2)
+/** A turn of the lead's within this many seconds keeps the companion in close, fading out over as many again. */
+const NEAR = 3, FADE = 3
 const leadSample = {} as FlightSample, leadNow = {} as FlightSample
 const at = { x: 0, y: 0, z: 0 }
+
+/** The radius of the lead's turn at knot `k`, from the chords in and out of it (wrapping at the loop's join). */
+function turnAt(knots: readonly Knot[], k: number): number {
+  const n = knots.length - 1, i = k === 0 || k === n ? 0 : k
+  const a = knots[i === 0 ? n - 1 : i - 1], m = knots[i], b = knots[i + 1]
+  const ax = m.x - a.x, az = m.z - a.z, bx = b.x - m.x, bz = b.z - m.z
+  const la = Math.sqrt(ax * ax + az * az), lb = Math.sqrt(bx * bx + bz * bz)
+  if (la < .5 || lb < .5) return Infinity
+  const cx = ax + bx, cz = az + bz, cl = Math.sqrt(cx * cx + cz * cz), cross = Math.abs(ax * bz - az * bx)
+  // Past a right angle a doubling back is the tightest turn there is: half the chord across, nothing as it reverses.
+  if (ax * bx + az * bz <= 0) return cl / 2
+  return cross < 1e-9 ? Infinity : la * lb * cl / (2 * cross)
+}
 
 /**
  * Where a companion is at circuit time `t`. Its sideways offset is taken square to the lead's line over four seconds,
  * not to one instant, and falls to nothing before any turn the lead makes tighter than twice the offset: there it
  * flies the lead's own line, a moment later, so its turn is never sharper than the lead's. On a seat it sits on its
  * own, beside the lead's.
+ *
+ * How tight the lead turns is read at the lead's own knots, each faded in and out by time. Read from points of the
+ * curve a second apart, the radius changed as the points slid past the knots, and the companion weaved once a second
+ * on a straight glide (#863).
  */
 function companionAt(path: FlightPath, t: number): typeof at {
-  const f = path.follow!, lead = f.lead, knots = lead.knots
+  const f = path.follow!, lead = f.lead, knots = lead.knots, period = lead.period
   t = within(lead, t)
   const i = segmentAt(knots, t)
   const p = sampleSegment(knots, i, t, leadNow)
-  for (let k = -LOOK; k <= LOOK + 1; k++) {
-    const q = sampleSegment(knots, segmentAt(knots, within(lead, t + k)), within(lead, t + k), leadSample)
-    leadX[k + LOOK] = q.x; leadZ[k + LOOK] = q.z
-  }
+  const back = within(lead, t - CHORD), on = within(lead, t + CHORD)
+  const q = sampleSegment(knots, segmentAt(knots, back), back, leadSample), bx0 = q.x, bz0 = q.z
+  const r = sampleSegment(knots, segmentAt(knots, on), on, leadSample)
   // Square to the line from two seconds back to two on. Sitting still there is no line: the heading the plan gives.
   const a = knots[i], b = knots[i + 1], e = eased(knots, i, t)
   const ya = Math.atan2(-a.fz, a.fx), planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
-  let ux = leadX[LOOK + CHORD] - leadX[LOOK - CHORD] + Math.cos(planned), uz = leadZ[LOOK + CHORD] - leadZ[LOOK - CHORD] - Math.sin(planned)
+  let ux = r.x - bx0 + Math.cos(planned), uz = r.z - bz0 - Math.sin(planned)
   const ul = Math.sqrt(ux * ux + uz * uz) || 1
   ux /= ul; uz /= ul
   // Closer in near a seat, as the plan sets the companion's knots.
@@ -132,23 +147,21 @@ function companionAt(path: FlightPath, t: number): typeof at {
   const o = Math.min(1, Math.sqrt(near) / 120), open = o * o * (3 - 2 * o)
   const close = Math.min(1.1, Math.abs(f.side))
   let side = close + (Math.abs(f.side) - close) * open
-  // The tightest turn within three seconds either way, from the circle through three points a second apart.
-  let tight = Infinity
-  for (let k = 1; k <= LOOK * 2; k++) {
-    const ax = leadX[k] - leadX[k - 1], az = leadZ[k] - leadZ[k - 1], bx = leadX[k + 1] - leadX[k], bz = leadZ[k + 1] - leadZ[k]
-    const la = Math.sqrt(ax * ax + az * az), lb = Math.sqrt(bx * bx + bz * bz)
-    if (la < .5 || lb < .5) continue
-    const cx = ax + bx, cz = az + bz, cross = Math.abs(ax * bz - az * bx)
-    if (cross < 1e-9) continue
-    const r = la * lb * Math.sqrt(cx * cx + cz * cz) / (2 * cross)
-    if (r < tight) tight = r
+  // Out to one side only where no knot of the lead's within reach turns tighter than twice the offset.
+  const full = Math.abs(f.side)
+  let gate = 1
+  for (let k = 0; k < knots.length - 1; k++) {
+    let d = Math.abs(knots[k].t - t)
+    if (d > period / 2) d = period - d
+    if (d >= NEAR + FADE) continue
+    const g0 = Math.min(1, Math.max(0, (turnAt(knots, k) - 2 * full) / (4 * full))), g = g0 * g0 * (3 - 2 * g0)
+    const wd = Math.min(1, Math.max(0, (NEAR + FADE - d) / FADE)), w = wd * wd * (3 - 2 * wd)
+    const kept = 1 - w * (1 - g)
+    if (kept < gate) gate = kept
   }
-  const g = Math.min(1, Math.max(0, (tight - 2 * side) / (2 * side)))
-  side *= g * g * (3 - 2 * g) * (f.side < 0 ? -1 : 1)
+  side *= gate * (f.side < 0 ? -1 : 1)
   let x = p.x - uz * side, z = p.z + ux * side
-  const under = f.surface(p.x, p.z), here = f.surface(x, z)
-  let y = p.y - f.below * open + Math.max(0, here - under)
-  y = Math.max(y, here + requiredClearance(f.canopy, path.perches, x, z))
+  let y = p.y - f.below * open
   // On and over a seat, its own seat beside the lead's: the companion's knot there.
   const perched = (a.mode === MODE_PERCH ? 1 - e : 0) + (b.mode === MODE_PERCH ? e : 0)
   if (perched > 0) {
@@ -157,6 +170,8 @@ function companionAt(path: FlightPath, t: number): typeof at {
     z += (p.z + own.z - theirs.z - z) * perched
     y += (p.y + own.y - theirs.y - y) * perched
   }
+  // Never into the clear air the ground under the companion itself asks for.
+  y = Math.max(y, f.surface(x, z) + requiredClearance(f.canopy, path.perches, x, z))
   at.x = x; at.y = y; at.z = z
   return at
 }
