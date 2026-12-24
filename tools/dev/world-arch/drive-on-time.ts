@@ -14,10 +14,10 @@
  *
  * Nothing here is part of the game. It generates whole worlds: run it where heavy work belongs.
  */
+import { registerHooks } from 'node:module'
 import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics } from '../../../src/core/physics'
 import { archWorldSettings, asPlayed } from '../../../src/world/arch/archGround'
-import { buildArchShape } from '../../../src/world/arch/archShapes'
 import type { ArchLook } from '../../../src/world/arch/contract'
 import { archDestinations } from '../../../src/world/arch/params'
 import { overDeck } from '../../../src/world/arch/ringOver'
@@ -25,6 +25,10 @@ import { UnseenSolids } from '../../../src/world/arch/unseenSolids'
 import { realHoleState } from '../../../src/world/terrain/caves/realHoles'
 import { createTerrainColliders } from '../../../src/world/terrain/collider'
 import { generateTerrain } from '../../../src/world/terrain/generate'
+
+// The arch's glyphs are read out of the lobby's marks (archGlyphs.ts), which bring a stylesheet along.
+registerHooks({ load: (url, context, next) => (/\.css(\?|$)/.test(url) ? { format: 'module', source: 'export {}', shortCircuit: true } : next(url, context)) })
+const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
 const ROUNDS = 5
 const timed = (make: () => void): number => {
