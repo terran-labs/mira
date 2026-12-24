@@ -61,6 +61,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson
 import { setActiveShots } from './world/disturbance'
 import { setCreatureRoom } from './world/creatures/events'
 import type { TerrainData } from './world/terrain/generate'
+import type { ProceduralTerrain } from './world/terrain/ProceduralTerrain'
 import { BOT_ID_BASE, DEFAULT_TRIM, isBotId } from '../shared/protocol'
 import { ChatCard } from './ui/chat/ChatCard'
 import { voiceSwitches } from './voice/switches'
@@ -83,7 +84,7 @@ import { createTerrain } from './world'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
-import { archWorldSettings } from './world/arch/archGround'
+import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
@@ -1042,7 +1043,9 @@ async function main(): Promise<void> {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = canonicalNameSeed(destination.recipe)
-      const { spaceBases } = archWorldSettings(destination)
+      const settings = archWorldSettings(destination), found = worldArchSystem.farSite()
+      // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
+      if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
       const timeOfDay = archHourNow(destination)
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
@@ -1058,7 +1061,7 @@ async function main(): Promise<void> {
       terrain.stagedBudgetMs = ARCH_HOLD_SLICE_MS
       sessionNetwork.switchRoom(room, () => {
         applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
-        params.set(worldSpaceBases.def.id, spaceBases, 'preset')
+        params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')
       })

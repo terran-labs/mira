@@ -1300,6 +1300,7 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     stage(ready ? 'adopt worker heights' : 'generate')
+    const forest = this.trees.rebuildSteps()
     const colliderStart = longFrames.start()
     try {
       if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
@@ -1307,6 +1308,8 @@ export class ProceduralTerrain implements Terrain {
       this.colliderZ = 0
       this.colliders = createTerrainColliders(this.game.world, this.data)
       this.iceDirty = true; this.syncIce()
+      // The trunks change with the ground they stand on; the forest is planted further down.
+      forest.next()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
     }
@@ -1383,40 +1386,41 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       mark = performance.now()
     }
-    const treesStart = longFrames.start()
-    try {
-      this.trees.rebuild()
-      this.monument.rebuild()
-      this.spaceBases.rebuild()
-      this.spawnPad.rebuild()
-      this.benthic.rebuild()
-      this.seabed.rebuild()
-      this.sunken.rebuild()
-      this.caves.rebuild()
-      this.arches.rebuild()
-      this.caverns.rebuild()
-      this.rtin.rebuild()
-      this.buildSkyAccess()
-      this.cascadeFerns.rebuild()
-      this.tropicFlora.rebuild()
-      this.grottos.rebuild()
-      this.mireFlora.rebuild()
-      this.starBlooms = undefined
-      this.biomeFlora.rebuild()
-      this.marsRocks.rebuild()
-      this.outcroppings.rebuild()
-      this.lakeFloor.rebuild()
-      this.glacialFlora.rebuild()
-      this.fireFlora = undefined
-      this.refreshFauna()
-      this.marsPebbles.rebuild()
-    } finally {
-      longFrames.end('terrain.rebuild.trees', treesStart)
+    // A system a step, in an order that matters: some read what those before them built. In one piece
+    // they held the page for 105 ms on a fast desktop (#993).
+    const scenery: [name: string, build: () => void][] = [
+      ['trees', () => { forest.next() }],
+      ['monument', () => this.monument.rebuild()],
+      ['spaceBases', () => this.spaceBases.rebuild()],
+      ['spawnPad', () => this.spawnPad.rebuild()],
+      ['benthic', () => this.benthic.rebuild()],
+      ['seabed', () => this.seabed.rebuild()],
+      ['sunken', () => this.sunken.rebuild()],
+      ['caves', () => this.caves.rebuild()],
+      ['arches', () => this.arches.rebuild()],
+      ['caverns', () => this.caverns.rebuild()],
+      ['rtin', () => this.rtin.rebuild()],
+      ['skyAccess', () => this.buildSkyAccess()],
+      ['cascadeFerns', () => this.cascadeFerns.rebuild()],
+      ['tropicFlora', () => this.tropicFlora.rebuild()],
+      ['grottos', () => this.grottos.rebuild()],
+      ['mireFlora', () => { this.mireFlora.rebuild(); this.starBlooms = undefined }],
+      ['biomeFlora', () => this.biomeFlora.rebuild()],
+      ['marsRocks', () => this.marsRocks.rebuild()],
+      ['outcroppings', () => this.outcroppings.rebuild()],
+      ['lakeFloor', () => this.lakeFloor.rebuild()],
+      ['glacialFlora', () => { this.glacialFlora.rebuild(); this.fireFlora = undefined }],
+      ['fauna', () => this.refreshFauna()],
+      ['marsPebbles', () => this.marsPebbles.rebuild()],
+    ]
+    for (const [name, build] of scenery) {
+      const start = longFrames.start()
+      try { build() } finally { longFrames.end(`terrain.rebuild.${name}`, start) }
+      stage(name)
+      yield
+      if (superseded()) return
+      mark = performance.now()
     }
-    stage('trees')
-    yield
-    if (superseded()) return
-    mark = performance.now()
     const coverStart = longFrames.start()
     try {
       this.cover.rebuild()
@@ -2067,12 +2071,29 @@ export class ProceduralTerrain implements Terrain {
     return { level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 }
   }
 
+  /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
+  private worldArchFound?: { key: string; site: ArchSite }
+  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
+    return `${recipe}:${sea.level}:${sea.frozen}:${ProceduralTerrain.key(seed, settings)}`
+  }
+  /**
+   * Hand over the place the far view's worker found for the arch of a world about to be entered, so
+   * the rebuild need not search again in the step that swaps the ground (up to 0.2 s, on Ice). It is
+   * used only for that very world: with any other setting or sea the rebuild searches for itself.
+   */
+  offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
+    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
+  }
+
   /**
    * Where the arch belongs on this ground. A pure function of the generated ground, the recipe, the
    * seed and the room's sea setting, so every client finds the same site.
    */
   private findWorldArch(sea: ArchSea): ArchSite {
     const recipe = recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic'
+    const found = this.worldArchFound
+    // A trial of other cave openings changes the ground under the same settings.
+    if (found && !realHoleTrial() && found.key === ProceduralTerrain.worldArchKey(recipe, this.data.seed, this.data.settings, sea)) return found.site
     // Always from the forest as generated: a client that cleared its trees for the arch and one
     // that has not must score the same ground, or they could disagree after the sea moves.
     const data = this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data

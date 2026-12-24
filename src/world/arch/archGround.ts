@@ -20,6 +20,7 @@ import { applyRealHoleOpenings } from '../terrain/caves/realHoles'
 import type { TerrainData } from '../terrain/generate'
 import { sealSeam } from '../terrain/sampler'
 import { defaultTerrainSettings, TERRAIN_PARAMS, type TerrainSettings } from '../terrain/settings'
+import type { ArchSea } from './archLayout'
 import type { ArchDestination } from './contract'
 
 /** `world.spaceBases` as a public world is played (main.ts sets it on entry; the registry default is off). */
@@ -55,6 +56,12 @@ export function archWorldSettings(world: ArchDestination): TerrainSettings {
   }
   if (!settings.arrivalCourt && !settings.spaceBases) settings.spaceBases = world.spaceBases ?? ARCH_WORLD_SPACE_BASES
   return settings
+}
+
+/** The sea that world opens with, as the search for its arch's place takes it: a room may have set another since. */
+export function archWorldSea(world: ArchDestination): ArchSea {
+  const values = archWorldRecipe(world).values, level = values['world.lavaAltitude']
+  return { level: typeof level === 'number' && Number.isFinite(level) ? level : 0, frozen: values['world.seaKind'] !== 0 && values['world.seaFrozen'] === true }
 }
 
 /**
