@@ -1526,3 +1526,14 @@ export const fxLuminousEnergy = defineParam<number>({
   id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
   group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
+
+/**
+ * Issue 1056. Glacial plants gather into groves with open ice between them, their hearts chosen
+ * from the ground (src/world/terrain/groves.ts), instead of one plant to a jittered grid cell.
+ * World scoped: every player plans the same plants and the trunks' colliders follow the plan.
+ * On, the same on beta and production; 0 brings back the scatter it replaces for a comparison.
+ */
+export const glacialGroves = defineParam<number>({
+  id: 'flora.glacialGroves', label: 'Glacial plant layout: 0 scattered, 1 groves',
+  group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1, step: 1,
+})
