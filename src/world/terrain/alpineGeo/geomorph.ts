@@ -30,7 +30,7 @@
  * Deterministic across engines: arithmetic, square roots and fixed iteration orders only, no
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
-import { pperlin, smoothstep, subSeed } from '../noise'
+import { hash2, pperlin, smoothstep, subSeed } from '../noise'
 import { troughLedges } from './wallRelief'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
@@ -263,6 +263,19 @@ export const GEOMORPH = {
    * cover passes massLevel. */
   massClose: 32,
   massLevel: 0.5,
+  /**
+   * A mountain on either hand of every arrival pad: its radius, metres (0 none). The crag field
+   * knows nothing of where a player starts, and on the planet the game draws (770 m in radius) a
+   * mountain is seen over the trees only from close under it, so the range a player sees is the one
+   * within 300 m of the pad or none. Two bodies are added to the range homeSpread radians either
+   * side of the way out from the meadow, their walls a pad's clearing away, with the valley between
+   * them kept open; within homeWall metres of a pad the range's edge is wall whatever the gap noise
+   * says, so the faces a player starts under are not ramps.
+   */
+  homePeak: 0,
+  homeSpread: 1.1,
+  homeWall: 0,
+  homeValley: 45,
 } as const
 
 /**
@@ -277,14 +290,20 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
-  // 220, not 160: at 160 seed 894493's range near the pad was split into humps too narrow to carry
-  // a face (rock in sight on 10 of 72 bearings from its pad, 8.8 percent reached; at 220, 31 and 22).
-  massClose: 220,
+  // Separate mountains. At 220 every valley of the crag field was closed and the world outside the
+  // ring meadow was ONE massif: its crest 600 to 700 m from the meadow, a grass tableland 300 m wide
+  // for an alp, and the rock peaks in the far corners of the tile, over the horizon from anywhere a
+  // player starts (seed 349433, pictured in relief). At 80 the field's own valleys stay and the range
+  // is a dozen mountains a few hundred metres across, each with its peak a short way in. (The 220
+  // was chosen on sight lines measured over a flat tile, which the round planet voids.)
+  massClose: 80,
   // The peaks keep the crag world's towers from a third of the way up: lower, measured, it took
   // four points off the ground a Buggy stands on; from the pad the far range reads as peaks, not domes.
   crag: 1,
   cragFrom: 0.3,
-  massLevel: 0.3,
+  massLevel: 0.5,
+  homePeak: 180,
+  homeWall: 360,
   peakSteep: 0.7,
   faceTalus: 1.3,
   lowWear: 0.25,
@@ -323,15 +342,16 @@ export const GLACIATED = {
   troughRamp: 0.03,
   troughGapCells: 2,
   troughGapFine: 0.1,
-  // And one side valley beside every pad, whatever the noise did (see padGate).
-  padGate: 250,
-  keepGates: 6,
+  // No gates cut through the wall: with the range in separate mountains the valleys between them
+  // are the ways in, and the pad has its own between its two mountains (homePeak).
+  padGate: 0,
+  keepGates: 0,
   arete: 0.3,
   trough: 70,
   // A hanging alp: the wall at its own height at the valley's edge, the side valleys climbing to
   // bowls the shelf rises away from. From the pad of seed 349433, along sight lines over the round
   // planet, rock over the trees on 0 of 72 bearings became 17 with the walls alone.
-  troughShare: 0.45,
+  troughShare: 0.6,
   shelfGrade: 0.19,
   rampGrade: 0.15,
   troughFoot: 10,
@@ -1281,6 +1301,49 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
     // broad ones.
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
+    if (T.homePeak > 0) {
+      const hSeed = subSeed(options.seed, 1019)
+      for (let p = 0; p < options.pads.length; p++) {
+        const pad = options.pads[p]
+        // The way out: away from the kept disc the pad stands beside, so the mountains stand behind
+        // the pad and the meadow in front of it stays open.
+        let ox = 1, oz = 0, near = Infinity
+        for (const o of options.keep ?? []) {
+          let dx = pad.x - o.x, dz = pad.z - o.z
+          dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+          const d = Math.hypot(dx, dz)
+          if (d < near && d > 1) { near = d; ox = dx / d; oz = dz / d }
+        }
+        const out = Math.atan2(oz, ox)
+        const clear = options.padClear + 24 + 12
+        const stamp = (cx: number, cz: number, r: number, value: number, warped: number) => {
+          const ci = Math.round((cx + size / 2) / fineCell), cj = Math.round((cz + size / 2) / fineCell)
+          const reach = Math.ceil(r * (1 + warped) / fineCell)
+          for (let dj = -reach; dj <= reach; dj++) {
+            const j = wrapIndex(cj + dj, fineN)
+            for (let di = -reach; di <= reach; di++) {
+              const i = wrapIndex(ci + di, fineN)
+              // A warped outline: a mountain's foot is bays and buttresses, not a circle.
+              const edge = r * (1 + warped * pperlin((i * fineCell / size) * 9, (j * fineCell / size) * 9, hSeed + 3, 9, 9))
+              if (Math.hypot(di, dj) * fineCell <= edge) mass[j * fineN + i] = value
+            }
+          }
+        }
+        let longest = 0
+        for (let side = -1; side <= 1; side += 2) {
+          const u1 = hash2(p * 2 + side, 1, hSeed) / 4294967296, u2 = hash2(p * 2 + side, 2, hSeed) / 4294967296
+          const a = out + side * (T.homeSpread + 0.2 * (u1 - 0.5))
+          const r = T.homePeak * (0.9 + 0.25 * u2)
+          if (r > longest) longest = r
+          stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3)
+        }
+        // The valley between them, from the pad to their far side.
+        if (T.homeValley > 0) {
+          const run = clear + 2 * longest
+          for (let s = 0; s <= run; s += fineCell) stamp(pad.x + ox * s, pad.z + oz * s, T.homeValley, 0, 0.25)
+        }
+      }
+    }
     for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
     const dist = new Float64Array(fineCount)
     const FAR = 1e9
@@ -1455,6 +1518,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             const off = Math.hypot(dx - run * g.ux, dz - run * g.uz)
             const shut = smoothstep(T.padGateWidth, T.padGateWidth + 40, off)
             if (shut < walled) walled = shut
+          }
+          if (T.homeWall > 0) for (const pad of options.pads) {
+            let dx = i * fineCell - size / 2 - pad.x, dz = j * fineCell - size / 2 - pad.z
+            dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const home = 1 - smoothstep(T.homeWall, T.homeWall + 80, Math.hypot(dx, dz))
+            if (home > walled) walled = home
           }
         }
         let t3 = T.alpShare * (1 + 0.3 * wide) + T.gapReach * (1 - walled) * (T.trough > 0 ? 1 : 0)
