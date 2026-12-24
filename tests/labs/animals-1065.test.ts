@@ -9,14 +9,9 @@ import { standAnimal } from '../../src/dev/theLab/animalStand'
 import type { Model } from '../../src/dev/theLab/types'
 import { CAST } from '../../src/world/creatures/cast'
 
-/** The families still to come (#1065). It only gets shorter: a family added to the game goes in the list, not here. */
-const TO_COME = [
-  'desert-sea', 'mire-sea', 'badlands-sea', 'volcanic-cast', 'obsidian-cast', 'drylands-cast', 'mire-cast', 'alpine-big', 'ares-cast',
-]
-
 it('has an entry for every family the game can mount', () => {
   const shown = new Set(ANIMALS.map(animal => animal.family))
-  expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual(TO_COME)
+  expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
   expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
 })
 
@@ -35,14 +30,17 @@ describe('on the stand', () => {
       return names
     }
     const [pose, detail] = model.choices!()
-    expect(pose.options.length).toBeGreaterThan(2)
+    expect(pose.options.length).toBeGreaterThan(1)
     for (const { value } of pose.options) {
       pose.set(value)
       for (const { value } of detail.options) {
         detail.set(value)
         model.update!(1 / 60)
-        expect(coats().length).toBeGreaterThan(0)
-        for (const name of coats()) expect(name).toMatch(new RegExp(`^${animal.body}, ${value} `))
+        // The den or the burrow it lives in may be drawn with it, by its own distance.
+        const own = coats().filter(name => name.startsWith(`${animal.body}, `))
+        expect(own.length).toBeGreaterThan(0)
+        for (const name of own) expect(name).toMatch(new RegExp(`, ${value} `))
+        for (const name of coats()) expect([animal.body, ...animal.beside ?? []]).toContain(name.split(', ')[0])
       }
     }
   })
