@@ -22,8 +22,8 @@ function join(name: string, params: Record<string, number | boolean> = {}): { pe
   return { peer, id: welcome.id }
 }
 
-function state(p: [number, number, number]): Uint8Array {
-  const s: WireState = { id: 0, t: clock / 1000, p, q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false } }
+function state(p: [number, number, number], extra: Partial<WireState> = {}): Uint8Array {
+  const s: WireState = { id: 0, t: clock / 1000, p, q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }, ...extra }
   return encodeState(s)
 }
 
@@ -102,5 +102,58 @@ describe('Bungee cords in the room', () => {
     expect(got[3]).toEqual({ s: 'on', to: b.id, r: 19 })
     expect(got[4]).toEqual({ s: 'on', to: b.id, r: 19 })
     expect(got[5]).toEqual({ s: 'on', at: [0, 0, -10], n: [0, 1, 0], r: 9 })
+  })
+})
+
+// A cord's own limits run on its owner's screen, and a paused or hidden page draws no frames.
+// Bug this catches: the player it holds stays tied to a parked vehicle until its owner returns (#986).
+describe('a cord whose owner has gone away', () => {
+  type Owner = 'plays' | 'paused' | 'silent'
+  /** A holds B with the Grapple; then time passes with B driving and A as described. */
+  function held(owner: Owner, ms: number, mode = 0) {
+    const a = join('A', { 'bungee.allowed': true, 'game.mode': mode })
+    const b = join('B')
+    room.receive(a.peer, state([0, 0, 0]))
+    room.receive(b.peer, state([0, 0, -30]))
+    send(a.peer, { type: 'cord', cord: { s: 'on', to: b.id, r: 29.5 } })
+    pass(a, b, owner, ms)
+    return { a, b }
+  }
+  function pass(a: { peer: FakePeer }, b: { peer: FakePeer }, owner: Owner, ms: number) {
+    for (let t = 0; t < ms; t += 100) {
+      clock += 100
+      if (owner === 'plays') room.receive(a.peer, state([0, 0, 0]))
+      else if (owner === 'paused' && clock % 1000 === 0) room.receive(a.peer, state([0, 0, 0], { paused: true }))
+      room.receive(b.peer, state([0, 0, -30]))
+    }
+  }
+  const offs = (p: { peer: FakePeer }) => p.peer.all('cord').filter((m) => m.cord.s === 'off').length
+
+  it.each([0, 1, 2])('is let go within a few seconds of its owner pausing or going quiet, mode %i', (mode) => {
+    for (const owner of ['paused', 'silent'] as const) {
+      room = new Room('test', { now: () => clock })
+      const { a, b } = held(owner, 6000, mode)
+      // Everyone hears it once, the owner included, so nobody comes back to a cord the others lost.
+      expect([owner, offs(b), offs(a)]).toEqual([owner, 1, 1])
+    }
+  })
+
+  it('holds while its owner plays, and through a pause shorter than that', () => {
+    const { a, b } = held('plays', 8000)
+    pass(a, b, 'paused', 1500)
+    pass(a, b, 'plays', 1000)
+    pass(a, b, 'paused', 1500)
+    pass(a, b, 'plays', 1000)
+    expect(offs(b)).toBe(0)
+  })
+
+  it('keeps a paused player\'s cord to the ground: it holds nobody but them', () => {
+    const a = join('A', { 'bungee.allowed': true })
+    const b = join('B')
+    room.receive(a.peer, state([0, 0, 0]))
+    room.receive(b.peer, state([0, 0, -30]))
+    send(a.peer, { type: 'cord', cord: { s: 'on', at: [0, 0, -20], r: 20 } })
+    pass(a, b, 'paused', 8000)
+    expect(offs(b)).toBe(0)
   })
 })
