@@ -16,8 +16,9 @@
 // when its unpushed commits add pictures, video, sound, meshes, archives or any other binary, a file or
 // a message that looks like it holds a secret, a file over 50 MB, more than 20 MB in all or anything
 // under .runtime/, or when its name carries no issue number. It asks origin itself what is there now. A
-// branch that somebody deleted there is held too: that was a decision. What could not be checked or
-// asked is held as well, and a held branch has a `pushCommand` only when nothing but its age holds it.
+// branch that somebody deleted there is held too: that was a decision. So is any other branch with a
+// commit that only the deleted one had there. What could not be checked or asked is held as well, and a
+// held branch has a `pushCommand` only when nothing but its age holds it.
 // That command is this tool again: a plain `git push`, pasted an hour later, would skip every check.
 //
 // BACKUP goes to ~/mira-rescue/<date>/<worktree>/ on Nexus and never to GitHub: one tar of the files
@@ -171,14 +172,17 @@ function unfit({ adds, sizes, published, checked }) {
 }
 
 /**
- * May this branch be pushed? Returns the reason it is held, or null. `origin` is what askOrigin() says, and
- * `follows` whether the local branch only adds commits to the one there. The rest is for unfit().
+ * May this branch be pushed? Returns the reason it is held, or null. `origin` is what askOrigin() says,
+ * `unpushed` the commits it would add there, `follows` whether the local branch only adds commits to the
+ * one there. The rest is for unfit().
  */
-export function heldBecause({ branch, lastCommit, origin, follows, ...commits }, { now, all }) {
+export function heldBecause({ branch, lastCommit, origin, follows, unpushed, ...commits }, { now, all }) {
   if (/^(main|master|HEAD)$|^release\//.test(branch)) return 'main and release branches are never pushed by this tool'
   if (!origin) return 'origin could not be asked which branches it has and which were deleted there'
   if (origin.tips.has(branch) && !follows) return `origin has a different ${branch}: compare the two by hand, this tool never forces`
   if (!origin.tips.has(branch) && origin.deleted.has(branch)) return `${branch} was deleted on origin on ${origin.deleted.get(branch).slice(0, 10)}: ask before bringing it back`
+  const old = origin.takenDown.get([...unpushed].find((c) => origin.takenDown.has(c))) // the same work under another name
+  if (old) return `it holds ${old}, which was deleted on origin on ${origin.deleted.get(old).slice(0, 10)}: ask before bringing it back`
   const issue = issueOf(branch)
   if (!issue || !new RegExp(`(^|\\D)${issue}(\\D|$)`).test(branch)) {
     const [kind, ...rest] = branch.includes('/') ? branch.split('/') : ['fix', branch]
@@ -253,16 +257,19 @@ function busyWith(file) {
 
 /**
  * What origin has now, asked afresh, because git here only remembers the last fetch: the tip of every
- * branch, and when a branch was deleted there in the last year. Null when a question had no answer.
+ * branch, when a branch was deleted there in the last year, and which commit each deletion took down.
+ * Null when a question had no answer.
  */
 async function askOrigin(main) {
   const lines = (r) => r.out.split('\n').filter(Boolean).map((l) => l.split('\t')), name = (ref) => ref.replace(/^refs\/heads\//, '')
   const [there, gone] = await Promise.all([
     run('git', ['-C', main, 'ls-remote', 'origin', 'refs/heads/*'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }),
-    run('gh', ['api', '--paginate', 'repos/{owner}/{repo}/activity?activity_type=branch_deletion&time_period=year&per_page=100', '--jq', '.[] | [.ref, .timestamp] | @tsv'], { cwd: main }),
+    run('gh', ['api', '--paginate', 'repos/{owner}/{repo}/activity?activity_type=branch_deletion&time_period=year&per_page=100', '--jq', '.[] | [.ref, .timestamp, .before] | @tsv'], { cwd: main }),
   ])
   if (there.code || !there.out || gone.code) return null
-  return { tips: new Map(lines(there).map(([tip, ref]) => [name(ref), tip])), deleted: new Map(lines(gone).reverse().map(([ref, at]) => [name(ref), at])) } // newest first, so the last deletion stays
+  return { tips: new Map(lines(there).map(([tip, ref]) => [name(ref), tip])),
+    deleted: new Map(lines(gone).reverse().map(([ref, at]) => [name(ref), at])), // newest first, so the last deletion stays
+    takenDown: new Map(lines(gone).map(([ref, , tip]) => [tip, name(ref)])) }
 }
 
 /** Those of these commits that this repository holds. */
@@ -324,8 +331,15 @@ async function survey(main, only, index, save) {
   // What is on origin is what origin says. This Mac's memory of it keeps branches that were deleted there, so
   // commits that are gone would count as public. It serves only when origin does not answer, and then all is held.
   const origin = await askOrigin(main), remote = origin?.tips ?? await refs('refs/remotes/origin', 3), onOrigin = await known(main, [...remote.values()])
+  const notThere = [...onOrigin].map((t) => `^${t}`)
+  // From the tips that were taken down to every commit that went with them. A tip this Mac never had cannot be followed.
+  const gone = origin ? await known(main, [...origin.takenDown.keys()]) : new Set()
+  if (gone.size) for (const l of (await git(main, ['log', '--format=%H %S', '--stdin'], { input: [...gone, ...notThere].join('\n') + '\n' })).split('\n').filter(Boolean)) {
+    const [commit, tip] = l.split(' ')
+    if (!origin.takenDown.has(commit)) origin.takenDown.set(commit, origin.takenDown.get(tip))
+  }
   // The tips by name, not --branches: a builder may commit between two of these commands.
-  const log = (...how) => git(main, ['-c', 'core.quotePath=false', 'log', ...how, '--stdin'], { input: [...heads.values(), ...loose, ...[...onOrigin].map((t) => `^${t}`)].join('\n') + '\n' })
+  const log = (...how) => git(main, ['-c', 'core.quotePath=false', 'log', ...how, '--stdin'], { input: [...heads.values(), ...loose, ...notThere].join('\n') + '\n' })
   const [raw, messages] = await Promise.all([log('--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames'), log('--format=%x01%H%n%B')])
   const commits = parseCommits(raw), telling = new Set(messages.split('\x01').filter(holdsSecret).map((m) => m.split('\n')[0]))
   const blobs = [...new Set([...commits.values()].flatMap((c) => c.adds.filter((a) => !a.repository).map((a) => a.blob)))]
@@ -350,8 +364,12 @@ async function survey(main, only, index, save) {
   })
   for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) delete index.readAt[p]
   keep()
-  // A broken worktree is named, and the rest of the list is good. When most are broken, something else is wrong.
-  if (unreadable.length > read.size) problems.push(`${unreadable.length} worktrees could not be read, the first: ${unreadable[0].why}`)
+  // Without origin's word this list rests on what this Mac remembers, so it is not a good one.
+  if (!origin) problems.push('origin could not be asked which branches it has and which were deleted there, so every branch is held')
+  // A broken worktree is named, and the rest of the list is good. When most are broken, something else is
+  // wrong. And a backup that had to leave one out is no good one.
+  if (process.argv.includes('--backup')) problems.push(...unreadable.map((u) => `${u.path} was not copied, because it could not be read: ${u.why}`))
+  else if (unreadable.length > read.size) problems.push(`${unreadable.length} worktrees could not be read, the first: ${unreadable[0].why}`)
 
   // Only the names of blobs that match come back, never their text.
   let secret = null, text = null
@@ -378,7 +396,7 @@ async function survey(main, only, index, save) {
     if (unpushed.size && branch) {
       const tip = origin?.tips.get(branch)
       const follows = tip ? (await run('git', ['-C', main, 'merge-base', '--is-ancestor', tip, head])).code === 0 : true
-      const why = (all) => heldBecause({ branch, lastCommit: commits.get(head).date, origin, follows, ...given }, { ...options, all })
+      const why = (all) => heldBecause({ branch, lastCommit: commits.get(head).date, origin, follows, unpushed, ...given }, { ...options, all })
       held = why(options.all)
       if (!why(true) && /^[\w./+=@-]+$/.test(branch)) command = `node ${fileURLToPath(import.meta.url)} --push --only ${branch}${why(false) ? ' --all' : ''}`
     } else if (unpushed.size) {
@@ -406,7 +424,7 @@ async function push(rows, main, { origin, looked }) {
     const now = await askOrigin(main)
     if (!now) { problems.push(`${row.branch} was not pushed, nor any after it: origin could not be asked again`); break }
     const sends = (await git(main, ['rev-list', '--stdin'], { input: [row.head, ...[...await known(main, [...now.tips.values()])].map((t) => `^${t}`)].join('\n') + '\n' })).split('\n').filter(Boolean)
-    if (now.tips.get(row.branch) !== origin.tips.get(row.branch) || now.deleted.get(row.branch) !== origin.deleted.get(row.branch) || !sends.every((c) => looked.get(row.branch).has(c))) {
+    if (now.tips.get(row.branch) !== origin.tips.get(row.branch) || now.deleted.get(row.branch) !== origin.deleted.get(row.branch) || !sends.every((c) => looked.get(row.branch).has(c) && !now.takenDown.has(c))) {
       problems.push(`${row.branch} was not pushed: origin has changed since its commits were looked at. Run this again`)
       continue
     }
@@ -495,10 +513,7 @@ async function main() {
     return
   }
   const { rows, problems, notWorktrees, unreadable, total, read } = found
-  if (flag('--push')) {
-    if (!found.origin) problems.push('origin could not be asked which branches it has and which were deleted there, so nothing was pushed')
-    else try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
-  }
+  if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (flag('--backup')) problems.push(...await backup(rows, main, index, save))
   save()
 
