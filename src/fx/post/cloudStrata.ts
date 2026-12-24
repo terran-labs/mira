@@ -1219,7 +1219,7 @@ export function cloudVolumeStrata(
             // of the two widths wins so grazing rays aren't softened twice.
             const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
             const blurHere: N = relief ? max(stepBlur, across).toVar() : max(stepBlur, across)
-            const sample = sampleDensityFull(point, blurHere).toVar()
+            const sample: N = sampleDensityFull(point, blurHere).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
