@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { serveStable } from '../serve-stable.mjs'
 import { lookDrift, pageHoldLook, pageLookState, placeAtStart, portTaken, servedMismatch, startGuard } from './cinema-look.mjs'
 
 // The 22j look (issue 619): the beta defaults it overrides are space bases on, the sun on the wall clock.
@@ -86,6 +90,27 @@ test('servedMismatch refuses a page from another server', () => {
   assert.match(servedMismatch(null, { root: '/a/dist' }), /does not say who it is/)
   assert.match(servedMismatch({ root: '/b/dist', pid: 7 }, { root: '/a/dist', pid: 7 }), /served from \/b\/dist/)
   assert.match(servedMismatch({ root: '/a/dist', pid: 8 }, { root: '/a/dist', pid: 7 }), /process 8, not 7/)
+})
+
+// Issue 832: the film tool was ported to the release train without the server's half of this check, and
+// refused to film any build. The made up answers above could not show it, so ask the real server.
+test('the server a film starts answers the check the film makes', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'mira-cinema-served-')))
+  let app
+  try {
+    for (const [file, text] of Object.entries({
+      'package.json': '{"type":"module"}', 'tsconfig.json': '{}', 'dist/index.html': 'a build',
+      'server/room.ts': 'export class Room {}', 'server/util.ts': 'export const roomName = (name: string) => name',
+      'shared/protocol.ts': 'export const maxClientFrameBytes = () => 16384',
+    })) { await mkdir(dirname(join(dir, file)), { recursive: true }); await writeFile(join(dir, file), text) }
+    app = await serveStable({ dir, port: 0 })
+    // As tools/cinema.mjs asks: any failure reads as no answer.
+    const answer = await fetch(`http://127.0.0.1:${app.server.address().port}/__served`).then((r) => r.ok ? r.json() : null).catch(() => null)
+    assert.equal(servedMismatch(answer, { root: join(dir, 'dist'), pid: process.pid }), null)
+  } finally {
+    await app?.close()
+    await rm(dir, { recursive: true, force: true })
+  }
 })
 
 test('portTaken sees a server on ::1 that a 127.0.0.1 bind would not collide with', async (t) => {
