@@ -104,64 +104,128 @@ export const REST_EASE = 14
 export const REST_SINK = 0.4
 /** How far above the bed a resting body's centre lies. */
 export const REST_CLEAR = 0.3
+/** How far a member drifts from its place in the pod, metres each way. */
+export const MEMBER_DRIFT = 0.25
+/** How far a leaping member drops back under water, then runs ahead through the air, metres. */
+export const LEAP_RUN = 1.2
+/** Steepest a leaping body points, radians: a spinner's leap is a low arc. */
+export const LEAP_PITCH = 0.8
 /** Seconds over which a member's heading passes to the plan's before a rest, and back after it. */
 export const REST_TURN = 5
 /** How far under the surface line a body sleeping afloat hangs. */
 export const FLOAT_UNDER = 0.1
-const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }, held = { x: 0, z: 0 }
+const centre = { x: 0, z: 0 }, ahead = { x: 0, z: 0 }
 
 /** Where the pod's middle is at `t`, corners rounded. */
 export function podCentreAt(plan: PodPlan, t: number, out: { x: number; z: number }): void {
   softPathAt(plan.path, t, 1.6, out)
 }
 
+// Distance along a path at each vertex, then its whole length: worked out once per path.
+const pathLengths = new WeakMap<SwimPath, Float64Array>()
+function lengthsOf(path: SwimPath): Float64Array {
+  let d = pathLengths.get(path)
+  if (!d) {
+    const n = path.xz.length / 2
+    d = new Float64Array(n + 1)
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, wrap = i + 1 === n ? 1 : 0
+      const dx = path.xz[j * 2] + wrap * path.shiftX - path.xz[i * 2], dz = path.xz[j * 2 + 1] + wrap * path.shiftZ - path.xz[i * 2 + 1]
+      d[i + 1] = d[i] + Math.sqrt(dx * dx + dz * dz)
+    }
+    pathLengths.set(path, d)
+  }
+  return d
+}
+
+/** How far along its path a pod's middle has swum at `t`, metres (any t; it grows by the path's length each circuit). */
+function distanceAt(path: SwimPath, d: Float64Array, t: number): number {
+  const n = path.xz.length / 2
+  const laps = Math.floor(t / path.period)
+  const u = t - laps * path.period
+  let lo = 0, hi = n
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (path.at[mid] <= u) lo = mid
+    else hi = mid
+  }
+  const span = path.at[lo + 1] - path.at[lo]
+  return laps * d[n] + d[lo] + (d[lo + 1] - d[lo]) * (span > 0 ? (u - path.at[lo]) / span : 0)
+}
+
+/** The point `q` metres along a path (any q). Straight between vertices. */
+function pointAlong(path: SwimPath, d: Float64Array, q: number, out: { x: number; z: number }): void {
+  const n = path.xz.length / 2, total = d[n]
+  const laps = Math.floor(q / total)
+  const r = q - laps * total
+  let lo = 0, hi = n
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1
+    if (d[mid] <= r) lo = mid
+    else hi = mid
+  }
+  const j = (lo + 1) % n, wrap = lo + 1 === n ? 1 : 0
+  const span = d[lo + 1] - d[lo]
+  const f = span > 0 ? (r - d[lo]) / span : 0
+  const ax = path.xz[lo * 2], az = path.xz[lo * 2 + 1]
+  out.x = ax + (path.xz[j * 2] + wrap * path.shiftX - ax) * f + laps * path.shiftX
+  out.z = az + (path.xz[j * 2 + 1] + wrap * path.shiftZ - az) * f + laps * path.shiftZ
+}
+
+/** Half the stretch of path, metres, a member's heading is read across. */
+const HEADING_REACH = 6
+/** Half the stretch of path, metres, a member's own corner is rounded across. */
+const CORNER_REACH = 1.5
+const p0 = { x: 0, z: 0 }, p1 = { x: 0, z: 0 }, p2 = { x: 0, z: 0 }
+
 function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): void {
   const member = plan.members[m], o = plan.options
-  const period = plan.path.period
+  const path = plan.path, period = path.period
   const tc = t - Math.floor(t / period) * period
   podCentreAt(plan, t, centre)
-  podCentreAt(plan, t + 0.5, ahead)
-  let hx = ahead.x - centre.x, hz = ahead.z - centre.z
-  const hl = Math.hypot(hx, hz)
-  if (hl > 1e-6) { hx /= hl; hz /= hl } else { hx = 1; hz = 0 }
-  const vertex = pathVertexAt(plan.path, t)
+  const vertex = pathVertexAt(path, t)
   // How far the plan's heading has taken over from the member's own motion: wholly through a
   // rest, easing in over the last seconds of the swim up to it and out over the first after.
-  const stretch = Math.min(REST_TURN, (plan.path.at[vertex + 1] - plan.path.at[vertex]) * 0.5)
+  const stretch = Math.min(REST_TURN, (path.at[vertex + 1] - path.at[vertex]) * 0.5)
   out.hold = plan.resting[vertex] > 0 ? 1
-    : plan.resting[vertex + 1] > 0 ? smooth(1 - (plan.path.at[vertex + 1] - tc) / stretch)
-      : vertex > 0 && plan.resting[vertex - 1] > 0 ? 1 - smooth((tc - plan.path.at[vertex]) / stretch) : 0
+    : plan.resting[vertex + 1] > 0 ? smooth(1 - (path.at[vertex + 1] - tc) / stretch)
+      : vertex > 0 && plan.resting[vertex - 1] > 0 ? 1 - smooth((tc - path.at[vertex]) / stretch) : 0
   // A rest: how settled it is, by how long it has been on the bed and how long it has left.
   let rest = 0
   const kind = plan.resting[vertex]
   if (kind > 0) {
-    const from = plan.path.at[vertex], to = plan.path.at[vertex + 1]
+    const from = path.at[vertex], to = path.at[vertex + 1]
     // The further down the bed is, the longer the settle takes, so it sinks at a glide's pace
     // and never dives. The settle takes at most three tenths of the rest, so it always lies still
     // for a good share of it.
     const drop = kind === 2 ? 0 : Math.max(0, sea.oceanDepthAt(centre.x, centre.z) - o.cruiseDepth)
     const ease = Math.min((to - from) * 0.3, Math.max(REST_EASE, drop * 1.5 / REST_SINK))
     rest = smooth((tc - from) / ease) * smooth((to - tc) / ease)
-    // The path stands still here, so the heading comes from the plan: the way it arrived,
-    // turning over the rest to the way it will leave. Both meet the moving heading at the ends.
-    const xz = plan.path.xz, i = vertex * 2
-    let ax = xz[i] - xz[i - 2], az = xz[i + 1] - xz[i - 1]
-    let bx = xz[i + 4] - xz[i + 2], bz = xz[i + 5] - xz[i + 3]
-    const al = Math.hypot(ax, az), bl = Math.hypot(bx, bz)
-    if (al > 1e-6 && bl > 1e-6) {
-      ax /= al; az /= al; bx /= bl; bz /= bl
-      const w = smooth((tc - from) / (to - from))
-      const mx = ax + (bx - ax) * w, mz = az + (bz - az) * w, ml = Math.hypot(mx, mz)
-      if (ml > 1e-6) { hx = mx / ml; hz = mz / ml }
-    }
   }
-  out.hx = hx; out.hz = hz
   // A settled animal lies still: the drift within the pod dies away with the rest.
   const sway = Math.sin(TAU * (member.sway + member.swayRate * t)) * (1 - rest)
-  const right = member.right + 0.5 * sway, back = member.back + 0.4 * Math.cos(TAU * (member.sway + member.swayRate * 0.7 * t)) * (1 - rest)
+  const right = member.right + MEMBER_DRIFT * sway, back = member.back + MEMBER_DRIFT * 0.8 * Math.cos(TAU * (member.sway + member.swayRate * 0.7 * t)) * (1 - rest)
+  // Each member swims the pod's own path, its place behind the leader measured along the path
+  // and not straight back: round a corner the pod bends like a line of swimmers and nobody is
+  // swung through the water on the end of a rigid arm. The middle's speed changes are eased
+  // (the same 1.6 s the middle's corners are rounded by) and the spacing holds at any speed.
+  const lengths = lengthsOf(path)
+  const swum = (distanceAt(path, lengths, t - 1.6) + 2 * distanceAt(path, lengths, t) + distanceAt(path, lengths, t + 1.6)) / 4
+  const q = swum - back
+  pointAlong(path, lengths, q - CORNER_REACH, p0); pointAlong(path, lengths, q, p1); pointAlong(path, lengths, q + CORNER_REACH, p2)
+  const cx = (p0.x + 2 * p1.x + p2.x) / 4, cz = (p0.z + 2 * p1.z + p2.z) / 4
+  // Its heading is the path's across a few metres either side. Where the path doubles back
+  // that stretch is short end to end: the pod closes into single file through the turn and
+  // opens out again after it, which is also what keeps the heading from snapping round.
+  pointAlong(path, lengths, q - HEADING_REACH, p0); pointAlong(path, lengths, q + HEADING_REACH, p2)
+  let hx = p2.x - p0.x, hz = p2.z - p0.z
+  const hl = Math.hypot(hx, hz)
+  if (hl > 1e-6) { hx /= hl; hz /= hl } else { hx = 1; hz = 0 }
+  const open = Math.min(1, hl / (HEADING_REACH * 1.7))
+  out.hx = hx; out.hz = hz
   // Right of a heading (hx, hz) is (-hz, hx) with +X forward and +Z to the right at zero yaw.
-  let x = centre.x - hx * back - hz * right
-  let z = centre.z - hz * back + hx * right
+  let x = cx - hz * right * open
+  let z = cz + hx * right * open
   const milling = plan.milling[vertex] === 1
   let mood: SwimMood = milling ? 'milling' : 'travelling'
 
@@ -188,6 +252,10 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
     if (leap) {
       const height = e.kind === 'leap' ? e.height : 1.2
       const arc = Math.sin(Math.PI * u)
+      // A low arc, not a jump on the spot: it drops back a little as it gathers itself, then
+      // drives forward, fastest at the top, and is back in its place as it goes under.
+      const run = -LEAP_RUN * Math.sin(TAU * u) * arc
+      x += hx * run; z += hz * run
       y += (sea.sea + height - y) * arc
       air = smooth((y - sea.sea) / 0.4)
       spin = e.kind === 'leap' ? TAU * e.turns * smooth((u - 0.2) / 0.6) : 0
@@ -195,11 +263,8 @@ function podSpot(plan: PodPlan, sea: SwimSea, m: number, t: number, out: Spot): 
       mood = 'leaping'
     } else {
       const r = smooth(u / 0.25) * smooth((1 - u) / 0.25)
-      // Stand where it began, and catch the pod up as it lies down again.
-      const t0 = t - (tc - e.start)
-      podCentreAt(plan, t0, held)
-      x += (held.x - centre.x) * r
-      z += (held.z - centre.z) * r
+      // It keeps its place in the pod as it stands: the pod only idles along while it mills, and
+      // one that stopped dead would have the swimmers behind it in its own lane swim through it.
       y += (sea.sea - 0.25 - y) * r
       upright = r
       breath = 0
@@ -234,6 +299,7 @@ function attitude(pose: SwimPose, before: Spot, now: Spot, after: Spot, step: nu
   if (flat > 0.02) { pose.hx = vx / flat; pose.hz = vz / flat }
   pose.yaw = Math.atan2(-pose.hz, pose.hx)
   pose.pitch = flat > 0.02 || Math.abs(vy) > 0.02 ? Math.atan2(vy, Math.max(flat, 0.25)) : 0
+  if (now.mood === 'leaping') pose.pitch = Math.max(-LEAP_PITCH, Math.min(LEAP_PITCH, pose.pitch))
   // Bank into the turn: how far the heading swings between the two halves of the step.
   const ax = now.x - before.x, az = now.z - before.z, bx = after.x - now.x, bz = after.z - now.z
   const cross = ax * bz - az * bx, dot = ax * bx + az * bz

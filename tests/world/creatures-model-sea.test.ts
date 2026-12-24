@@ -137,6 +137,16 @@ it.each([false, true])('binds all eight arms and changes only octopus colour (mo
     first(id).forEach((a, level) => {
       const b = second(id)[level]!
       if (id.startsWith('arm')) {
+        // The cap poles follow the centreline. Opposite poles should
+        // meet head on in the open pose, even with variation per arm.
+        if (!id.endsWith('a')) {
+          const joint = joints[id as keyof typeof joints]
+          const prev = first(joint.parent!.name)[level]!.attributes.normal
+          const end = new THREE.Vector3().fromBufferAttribute(prev,prev.count-1)
+          const start = new THREE.Vector3().fromBufferAttribute(b.attributes.normal,0)
+          start.applyQuaternion(joint.quaternion)
+          expect(end.dot(start)).toBeLessThan(-.995)
+        }
         // A flipped face disappears from a bent arm under back-face culling.
         const { position,normal } = b.attributes
         const idx = b.getIndex()!.array
