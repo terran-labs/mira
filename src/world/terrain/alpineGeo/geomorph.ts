@@ -274,23 +274,22 @@ export const GLACIATED = {
   cirque: 0.6,
   bench: 1,
   alpShare: 0.5,
-  // A shelf a Buggy climbs to at 14 degrees, up to 70 m over the valley, with faces above it that
-  // may stand steeper than 50 degrees in the mean; and a wall on most of the range's edge. Measured
-  // from the arrival pad of seed 349433 against rock in sight over the trees and ground reached.
-  alpGrade: 0.25,
+  // A shelf a Buggy climbs to, up to 70 m over the valley, with faces above it that may stand
+  // steeper than 50 degrees in the mean; and a wall on most of the range's edge. The shelf rises at
+  // 9.6 degrees, not the 14 a Buggy just stands on: drawn at 14.04, every way onto it was over the
+  // limit by construction, and with no road followed a Buggy reached none of the high ground on
+  // seed 349433. At 9.6 with the gates below, nine seeds of nine reach 24 to 39 percent of it.
+  alpGrade: 0.17,
   alpMax: 70,
   wallGrade: 1.8,
   // Walled most of the way round, with a few broad side valleys through the wall. The first draw
-  // had a narrow ramp every couple of hundred metres, at the alp's own 14 degrees: measured with
-  // every road above the valley shut, a Buggy reached none of the high ground on seed 349433 and
-  // 0.4 percent on 894493, because a ramp 40 m wide between two rising walls is over the limit
-  // everywhere but its centre line. Half as many gap lines, each wide enough to carry a floor, at
-  // 9.6 degrees: 32.2 and 26.8 percent reached without a road, and from the pad of 349433 the
-  // south is an open valley rising to peaks where it was a wall with no sky over it.
+  // had a narrow ramp every couple of hundred metres: a ramp 40 m wide between two rising walls
+  // is over the limit everywhere but its centre line. Half as many gap lines, each wide enough to
+  // carry a floor; from the pad of seed 349433 the south is then an open valley rising to peaks
+  // where it was a wall with no sky over it.
   troughRamp: 0.1,
   troughGapCells: 2,
   troughGapFine: 0.1,
-  rampGrade: 0.17,
   // And one side valley beside every pad, whatever the noise did (see padGate).
   padGate: 250,
   keepGates: 6,
