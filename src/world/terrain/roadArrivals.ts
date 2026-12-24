@@ -84,8 +84,21 @@ export interface RoadPlanStats {
   searches: number
   searchMs: number
   settled: number
-  /** Time by round, searches included. */
+  /** Time by stage of the roads pass and round of the planner, searches included. */
   ms: Record<string, number>
+  /** When the last stage ended. */
+  at: number
+}
+
+/**
+ * Close a stage of the roads pass: the time since the last call goes under `name`. Without a name
+ * it only starts the clock. The census prints the result; nothing in the game reads it.
+ */
+export function planLap(data: TerrainData, name?: string): void {
+  const now = performance.now()
+  const stats = (data.roadPlanStats ??= { searches: 0, searchMs: 0, settled: 0, ms: {}, at: now })
+  if (name) stats.ms[name] = (stats.ms[name] ?? 0) + now - stats.at
+  stats.at = now
 }
 
 declare module './generate' {
@@ -273,11 +286,10 @@ export function arrivingApproaches(
     return (gentleSum[d * (n + 1) + c] - gentleSum[b * (n + 1) + c] - gentleSum[d * (n + 1) + a] + gentleSum[b * (n + 1) + a]) / (side * side)
   }
   let why = ''
-  // Where the time goes, for the census (--arrive prints it). Not read by the game.
-  const stats: RoadPlanStats = { searches: 0, searchMs: 0, settled: 0, ms: {} }
-  data.roadPlanStats = stats
-  let lapFrom = performance.now()
-  const lap = (name: string) => { const now = performance.now(); stats.ms[name] = (stats.ms[name] ?? 0) + now - lapFrom; lapFrom = now }
+  // Where the time goes, for the census. Not read by the game.
+  const lap = (name: string) => planLap(data, name)
+  lap('lattice')
+  const stats = data.roadPlanStats!
   /** Why a direction's circuit was refused, where one was planned and then thrown out. */
   const circuitWhy: string[] = []
   const heapKey = new Float64Array(N * 4), heapNode = new Int32Array(N * 4)
@@ -620,7 +632,8 @@ export function arrivingApproaches(
   const noteSaddle = (index: number) => {
     const sides = [index === count - 1 ? 1 : index + 1, index === 1 ? count - 1 : index - 1].filter(o => starts[o])
     if (!sides.length) return
-    search(index, SADDLE_GRADE, SADDLE_CROSS, DOT_SADDLE)
+    // The neighbouring direction is a few hundred metres round: nothing further matters to a note.
+    search(index, SADDLE_GRADE, SADDLE_CROSS, DOT_SADDLE, 1500)
     for (const other of sides) {
       let end = -1, cost = Infinity
       for (let k = 0; k < N; k++) {

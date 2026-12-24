@@ -233,11 +233,11 @@ if (!flag('--json')) {
   console.log(`\nSeeds: ${seeds.join(', ')}`)
   console.table(table)
   console.table(origins)
+  console.log('The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
+  console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' ? +(v / (t.worlds as number)).toFixed(1) : v]))))
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
     console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
-    console.log('The outer road planner, mean a world: searches run, their time (ms), lattice points settled (thousands), then time by round (ms, searches included).')
-    console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' ? +(v / (t.worlds as number)).toFixed(1) : v]))))
     console.log('Directions left without a road, by reason, with the mean ground the search reached (ha) and how far out it got (m):')
     console.table([...refusals].sort().map(([reason, t]) => ({ reason, directions: t.n, reachableHa: +(t.reachable / t.n).toFixed(1), furthestM: Math.round(t.furthest / t.n) })))
   }

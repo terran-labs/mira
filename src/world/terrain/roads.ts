@@ -30,7 +30,7 @@ import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { arrivingApproaches, gradeTurnouts, roadArrivalsOn } from './roadArrivals'
+import { arrivingApproaches, gradeTurnouts, planLap, roadArrivalsOn } from './roadArrivals'
 // Preserve existing callers while keeping eager dimension reads outside the pass cycle.
 export { FORD_DEPTH, ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
 
@@ -1392,10 +1392,12 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   const foot = arc ? { ...arc, kind: 'plain' as const } : ring
   alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
+  planLap(data, 'trunk roads')
   const laid = roadArrivalsOn(data)
     ? arrivingApproaches(data, s, foot, main, (x, z) => rayDist2D(x - v.x, z - v.z, sx, sz) < clearance)
     : undefined
   const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot).filter(outsideOutlet)
+  if (!laid) planLap(data, 'classic approaches')
   if (laid && arc) {
     // The foot ring stops either side of the outflow canyon. Each end is an overlook of it, with
     // room to turn round, not a road that gives out (#1009).
@@ -1404,6 +1406,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
     }
   }
   const hills = hillRoads(data, s, foot, approaches, main, laid).filter(outsideOutlet)
+  planLap(data, 'hill roads')
   return [main, rim, foot, ...approaches, ...hills]
 }
 
@@ -1492,11 +1495,15 @@ export const roadsPass: TerrainPass = {
   run(data) {
     const s = new HeightSampler(data)
     const style = data.layout.massif
+    planLap(data)
     if (style) {
       data.roads = massifRoads(data, s, style)
       gradeMassifBanks(data)
+      planLap(data, 'banks')
       flattenRoads(data, data.roads)
+      planLap(data, 'flatten')
       gradeTurnouts(data)
+      planLap(data, 'turnouts')
       return
     }
     const rimFull = rimRoad(data, s)
@@ -1519,13 +1526,18 @@ export const roadsPass: TerrainPass = {
     alignCrossing(main, foot)
     const spill = data.layout.spillway
     const v = data.layout.volcano
+    planLap(data, 'trunk roads')
     const laid = roadArrivalsOn(data)
       ? arrivingApproaches(data, s, foot, main, (x, z) => !!spill && rayWithin2D(x - v.x, z - v.z, spill.dirX, spill.dirZ, 48))
       : undefined
     const approaches = laid ? laid.filter((road): road is Road => !!road) : approachRoads(data, s, foot)
+    if (!laid) planLap(data, 'classic approaches')
     const hills = hillRoads(data, s, foot, approaches, main, laid)
+    planLap(data, 'hill roads')
     data.roads = [main, rim, foot, ...approaches, ...hills]
     flattenRoads(data, data.roads)
+    planLap(data, 'flatten')
     gradeTurnouts(data)
+    planLap(data, 'turnouts')
   },
 }
