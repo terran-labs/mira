@@ -47,6 +47,7 @@ import {
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { sierraBankThicketSites } from './glacialShore'
+import { spaceBaseDiscs } from '../architecture/baseFootprint'
 
 /** #762: the bank willow was hidden in new Alpine worlds until its generated replacement existed (now in trees.ts). */
 export const SIERRA_BANK_WILLOW_HIDDEN = false
@@ -224,7 +225,7 @@ const D = 0.7071067811865476
 const DIRS = [[1, 0], [D, D], [0, 1], [-D, D], [-1, 0], [-D, -D], [0, -1], [D, -D]] as const
 
 /** True if open liquid (ground below the sea surface) is within `r` metres. */
-function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
+export function nearSea(s: HeightSampler, x: number, z: number, r: number, threshold = 0.5): boolean {
   const halfR = r * 0.5
   for (let i = 0; i < DIRS.length; i++) {
     const dir = DIRS[i], dx = dir[0], dz = dir[1]
@@ -262,7 +263,7 @@ export function onCliffFace(heightAt: (x: number, z: number) => number, x: numbe
 }
 
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
-function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
+export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
   const rivers = data.lava.rivers
   for (let i = 0; i < rivers.length; i++) {
@@ -334,9 +335,14 @@ export const forestPass: TerrainPass = {
     // only; from revision 2 (#762, Option B) lakes and shores are driven by every freshwater WaterBody.
     const glacial = isFreshwaterWorld(data) && designed
     const multiLake = isFreshwaterWorld(data) && !designed && isMultiLakeWorld(data)
-    const freshwaterLakes = multiLake ? freshwaterLakesOf(data) : []
+    // The world's own water lays out its lakeside groves, bank willows and cove trees. Water the
+    // player poured (#542) does not: a pond by the arrival pad once filled the meadow, the player's
+    // plaza and their gates with a 95 m grove. Player pools still keep roots dry (playerPools below).
+    const playerPools = data.lava.pools.filter(p => p.player)
+    const natural = playerPools.length ? { ...data, lava: { ...data.lava, pools: data.lava.pools.filter(p => !p.player) } } : data
+    const freshwaterLakes = multiLake ? freshwaterLakesOf(natural) : []
     const sierraStand = multiLake
-      ? sierraMultiLakeStandField(data, maskSeed)
+      ? sierraMultiLakeStandField(natural, maskSeed)
       : sierra ? sierraStandField(data.size, maskSeed, glacial, frame) : undefined
     const shoreSites = glacial ? sierraShorePlantSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame) : undefined
     // The islet grove's stems add colliders: only worlds made at Alpine revision 1 or later (#762).
@@ -346,7 +352,7 @@ export const forestPass: TerrainPass = {
         ...sierraIsletGroveSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
         ...sierraBankThicketSites((x, z) => s.heightAt(x, z), maskSeed, cover, frame),
       ] : []),
-    ] : multiLake ? sierraMultiLakeShoreSites(data, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
+    ] : multiLake ? sierraMultiLakeShoreSites(natural, (x, z) => s.heightAt(x, z), maskSeed, cover) : undefined
     // Alternatives for each slot are contiguous.
     let plantedShoreSlot = -1
     const worldSize = data.size
@@ -397,9 +403,10 @@ export const forestPass: TerrainPass = {
     const rawSpaceBases = data.spaceBases ?? []
     for (let bi = 0; bi < rawSpaceBases.length; bi++) {
       const sb = rawSpaceBases[bi]
-      // Clear of the base and its graded approach lanes (#542).
-      const sr = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 6
-      caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+      // Clear of the ground the base stands on and of each ramp's run-out (#542). Trees return
+      // to the graded land between its roads.
+      if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+      for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
     }
     const arches = data.arches ?? []
     const archPiers: { x: number; z: number; pr2: number }[] = []
@@ -481,7 +488,7 @@ export const forestPass: TerrainPass = {
         if (sierraStand) {
           if (y > treeLine) continue
           stand = sierraStand(x, y, z)
-          bank = multiLake ? freshwaterBankCover(data, x, y, z) : sierraBankCover(x, y, z, frame)
+          bank = multiLake ? freshwaterBankCover(natural, x, y, z) : sierraBankCover(x, y, z, frame)
           // Above the valley floor, the band (by height, aspect and shelter) sets density.
           if (zoned && !site && y > zoneFloor) {
             // Startup (#762): where the ground is too low to reach the subalpine band even on a shaded slope at the
@@ -676,6 +683,15 @@ export const forestPass: TerrainPass = {
                 wetLake = true
                 break
               }
+            }
+            if (wetLake) continue
+            // A player's pond lays out no grove (natural, above) but no trunk stands in its water.
+            for (let pi = 0; pi < playerPools.length && !wetLake; pi++) {
+              const p = playerPools[pi]
+              let pdx = x - p.x; if (pdx > half) pdx -= worldSize; else if (pdx < -half) pdx += worldSize
+              let pdz = z - p.z; if (pdz > half) pdz -= worldSize; else if (pdz < -half) pdz += worldSize
+              const reach = p.radius + dryFoot + 1
+              if (pdx * pdx + pdz * pdz < reach * reach && y < p.surface + SIERRA_PLANT_HEIGHT + 0.5) wetLake = true
             }
             if (wetLake) continue
           } else {

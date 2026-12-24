@@ -1484,6 +1484,14 @@ export const worldSpaceBases = defineParam<number>({
 })
 
 /**
+ * Issue 542. Build mode: a player places pieces from a curated library and they become part of
+ * the world, saved in the browser per world (src/build/). Off hides the Build chip and the O key.
+ */
+export const buildModeEnabled = defineParam<boolean>({
+  id: 'build.enabled', label: 'Build mode', group: 'World', scope: 'client', default: true,
+})
+
+/**
  * Issue 559 (Balanced A, owner-selected 10 December 2026). Smooth distant horizon blending and
  * strictly distance-monotonic aerial depth across biomes (src/world/weather/horizonBlend.ts):
  * keeps near water vivid while melting curved oceans into the directional sky horizon color,

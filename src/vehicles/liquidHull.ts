@@ -325,7 +325,7 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     const kind = terrain.liquidKindAt ? terrain.liquidKindAt(bx, bz) : 'lava'
     let sub = 0, lo = bottom, hi = bottom
     if (kind === liquid) {
-      const surface = terrain.liquidHeightAt?.(bx, bz) ?? -Infinity
+      const surface = terrain.liquidHeightAt?.(bx, bz, bottom) ?? -Infinity
       if (Number.isFinite(surface)) {
         const top = bottom + upColHeight
         if (bottom < top) { lo = bottom; hi = top } else { lo = top; hi = bottom }
@@ -595,7 +595,7 @@ export function applyWings(body: RAPIER.RigidBody, world: RAPIER.World, terrain:
     // Check liquidKindAt before liquidHeightAt so dry or mismatched wings skip wave evaluation.
     const kind = terrain.liquidKindAt ? terrain.liquidKindAt(wx, wz) : 'lava'
     if (kind !== liquid) continue
-    const surface = terrain.liquidHeightAt?.(wx, wz) ?? -Infinity
+    const surface = terrain.liquidHeightAt?.(wx, wz, wy) ?? -Infinity
     if (!Number.isFinite(surface)) continue
     // The plate is thin: it goes from dry to wholly wet over a hand's breadth of depth.
     const x = THREE.MathUtils.clamp((surface - wy + 0.15) * (1 / 0.3), 0, 1)

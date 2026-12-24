@@ -273,6 +273,8 @@ describe('touch stick maths', () => {
       const classes = new Set<string>(['held'])
       return {
         hidden: false,
+        textContent: '',
+        setAttribute() {},
         classList: {
           remove(name: string) { classes.delete(name) },
           contains(name: string) { return classes.has(name) },
@@ -290,7 +292,7 @@ describe('touch stick maths', () => {
     ])
     const touch = Object.assign(Object.create(TouchControls.prototype), {
       available: true,
-      flipReady: false,
+      flipReady: null,
       brakesButton,
       flipButton,
       buttonReleasers,
@@ -298,15 +300,21 @@ describe('touch stick maths', () => {
 
     // Holding BRAKE while capsizing must release external.brakes and visual highlight once FLIP replaces BRAKE.
     input.external.brakes = true
-    touch.setFlipReady(true)
+    touch.setFlipReady('flip')
+    expect(flipButton.textContent).toBe('FLIP')
     expect(brakesButton.hidden).toBe(true)
     expect(flipButton.hidden).toBe(false)
     expect(brakeReleases).toBe(1)
     expect(input.external.brakes).toBe(false)
     expect(brakesButton.classList.contains('held')).toBe(false)
 
+    // Righted in a pocket with no way out, the same button offers the lift (#542).
+    touch.setFlipReady('lift')
+    expect(flipButton.textContent).toBe('LIFT')
+    expect(brakesButton.hidden).toBe(true)
+
     // Returning upright hides FLIP, restores BRAKE, and clears any held state on FLIP.
-    touch.setFlipReady(false)
+    touch.setFlipReady(null)
     expect(flipButton.hidden).toBe(true)
     expect(brakesButton.hidden).toBe(false)
     expect(flipReleases).toBe(1)

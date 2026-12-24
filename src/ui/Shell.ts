@@ -82,7 +82,7 @@ import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
-import { Inspector } from './inspector/Inspector'
+import { Inspector, type ExtraCardOptions } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
@@ -113,7 +113,7 @@ import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
-import { canEditWorld, canManageBots, hostControls, resetWorld } from './worldPermissions'
+import { canEditWorld, canManageBots, hostControls, resetRefusal, resetWorld } from './worldPermissions'
 import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
@@ -470,6 +470,8 @@ export class Shell implements System {
   private readonly toastStack: ToastStack
   private toastParamUnsub?: () => void
   private lastCamModeToast = normalizeCameraMode(camMode.value)
+  /** The game is about to change the camera itself (build mode, #542), so no toast says the player did. */
+  cameraFollows(mode: number): void { this.lastCamModeToast = normalizeCameraMode(mode) }
   private lastHeadlightsToast = Boolean(headlightsEnabled.value)
   private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
@@ -1058,7 +1060,7 @@ export class Shell implements System {
     let outside: { id: number; x: number; y: number; at: number } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
-    const panelsUp = () => this.touch.available && this.playing && this.inspector.open
+    const panelsUp = () => this.touch.available && this.playing && this.inspector.open && !this.worldInUse()
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -1321,7 +1323,7 @@ export class Shell implements System {
         reset.textContent = hostControls() ? 'Press again to reset for everyone' : 'Press again to reset this world'
         reset.classList.add('is-confirming'); resetArmed = setTimeout(disarm, 4000); return
       }
-      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : 'Sliders locked by host.', { key: 'world-reset' })
+      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : resetRefusal(), { key: 'world-reset' })
     }, { signal })
     signal.addEventListener('abort', () => clearTimeout(resetArmed))
     this.switches.set('host-lock', this.bindField(this.hostControls.querySelector('.host-lock')!, signal))
@@ -1788,6 +1790,9 @@ export class Shell implements System {
       ? resolveVehicleConfig(canonical, requestedConfig)
       : carryOverVehicleConfig(this.activeVehicleKind, this.activeVehicleConfig, canonical, savedTarget)
     if (sameKind && config === this.activeVehicleConfig) return
+    // Inside a seabed dome a vehicle that could not get back out is not offered (#542).
+    const refused = this.swapRefusal?.(kind)
+    if (refused) { this.toast(refused, { key: 'vehicle', durationMs: 4200 }); return }
     // A vehicle whose body is still on its way is built parked first, and the switch follows once
     // the body has mounted out of sight: the player never drives a stand-in that then changes
     // (#1025). The latest choice wins; an earlier one still waiting is dropped.
@@ -1851,6 +1856,9 @@ export class Shell implements System {
   private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
   setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
+  private swapRefusal?: (kind: VehicleKind) => string | null
+  /** main.ts says why a vehicle cannot be switched to where the player is, or null when it can. */
+  setSwapRefusal(refuse: (kind: VehicleKind) => string | null): void { this.swapRefusal = refuse }
   private vehiclePrepare?: (kind: VehicleKind, config?: number) => Promise<void> | null
   private vehiclePrepareTurn = 0
   /** How the game readies a vehicle before a switch: null when it can be shown now (VehicleSwapper.prepare). */
@@ -2810,7 +2818,7 @@ export class Shell implements System {
     return locked
   }
   /** Add a card to the end of the sidebar's stack (Players, Chat). */
-  addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
+  addCard(id: string, title: string, body: HTMLElement, summary: () => string, options?: ExtraCardOptions): HTMLElement { return this.inspector.addCard(id, title, body, summary, options) }
   /** Take an added card out of the stack. */
   removeCard(id: string): void { this.inspector.removeCard(id) }
   /** Refit an open card after an internal view or tab switch. */
@@ -2826,6 +2834,13 @@ export class Shell implements System {
     if (Math.round(interfaceMode.value) !== 0) setInterfaceMode(0)
     this.showPanels(); this.inspector.revealCard(id)
   }
+  /** Whether a card is open and the panels are showing it. */
+  cardShown(id: string): boolean { return this.inspector.open && this.inspector.isCardOpen(id) }
+  /**
+   * True while the open world takes presses for something other than driving (build mode, #542): a drive key then
+   * leaves the cursor free, and a tap beside the panels is the world's and does not close them.
+   */
+  worldInUse: () => boolean = () => false
   private modeBeforeCard: number | null = null
   /** True while the sidebar is showing. */
   get panelsOpen(): boolean { return this.inspector.open }
@@ -3466,7 +3481,7 @@ export class Shell implements System {
     const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
     // The vehicle picker owns the arrow keys while it has focus (a radiogroup), as a list does.
     const typing = chatTyping || field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
-    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
+    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && !this.worldInUse() && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
       // The eject dialog, player panel, and chat mute menu close before Escape frees the cursor or pauses.
@@ -5568,11 +5583,11 @@ export class Shell implements System {
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
-    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
-    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
+    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, canLift: false, sunk: null, liftOff: false, toFly: false, jetIntro: false,
     subMode: null,
   }
   private learnedCount = 0
@@ -5596,6 +5611,7 @@ export class Shell implements System {
     const grappleAttached = Boolean(net?.gear.current === 'bungee' && net.bungee.attached)
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
+    const canLift = Boolean(vehicle?.canLift)
     const subMode = this.hoverSubMode
     const materializing = vehicle?.object.userData.materializing === true
     if (materializing && !this.wasMaterializing) this.pilotingHints.reset()
@@ -5612,11 +5628,11 @@ export class Shell implements System {
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
-      c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
+      c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
       c.sunk !== sunk || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
-      c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
+      c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
       c.sunk = sunk; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode
       this.learnedCount = performed.size
@@ -5985,7 +6001,7 @@ export class Shell implements System {
     this.gearSelector.update(focus)
     this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
-    this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
+    this.touch.setFlipReady(this.drivenVehicle?.canFlip ? 'flip' : this.drivenVehicle?.canLift ? 'lift' : null)
     const airLift = this.drivenVehicle?.kind === 'cyber'
       && 'thrusterAirborne' in this.drivenVehicle
       && Boolean((this.drivenVehicle as { thrusterAirborne?: boolean }).thrusterAirborne)

@@ -61,6 +61,7 @@ export function moderationWords(reason: ModerationReason, control: 'mute' | 'eje
   switch (reason) {
     case 'public-world': return "Only Mira's creator can, in a public world."
     case 'target-creator': return control === 'traits' || control === 'vehicle' ? 'Not available.' : "Mira's creator cannot be muted or ejected."
+    case 'target-builder': return 'This player started this world, so they stay in it.'
     case 'not-host': return control === 'mute' ? 'Only the host can mute for everyone.' : control === 'eject' ? 'Only the host can eject.' : control === 'vehicle' ? "Only the host can change a bot's vehicle." : 'Only the host can change these.'
     case 'self': return ''
     default: return 'Not available right now.'

@@ -16,6 +16,7 @@ import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { LOOK_NAMES } from '../palettes'
+import type { GroundTiles } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
 import { ribbon, warmMesh } from './GoatTrails'
 import { SLOT_CHUNK, slotsInChunk, type SlotWorld } from './slotLayout'
@@ -101,6 +102,14 @@ export class JointSlots {
 
   private slotWorld(): SlotWorld {
     return slotWorldOf(this.sampler.data, (x, z) => this.sampler.heightAt(x, z))
+  }
+
+  /** The same world after a brush stroke moved the ground in `changed`: slots everywhere else stay (#542). */
+  reshaped(changed: GroundTiles): void {
+    if (!this.world) return
+    this.worldData = this.sampler.data
+    this.world = this.slotWorld()
+    for (const c of [...this.chunks.values()]) if (changed.touches(c.cx, c.cz, SLOT_CHUNK)) this.drop(c)
   }
 
   update(camera: T.Camera): void {

@@ -292,6 +292,24 @@ describe('merged ground cover draw', () => {
     } finally { cover.dispose() }
   })
 
+  it('keeps its mesh and material through a brush stroke, and draws the new plants (#542)', () => {
+    const shaped = coverAt(true), fresh = coverAt(true)
+    try {
+      const m = shaped.cover.mergedDraw!, material = m.mesh.material
+      shaped.cover.rebuild(true)
+      shaped.cover.update()
+      expect(shaped.cover.mergedDraw, 'no program is built in play').toBe(m)
+      expect(m.mesh.material).toBe(material)
+      expect(m.mesh.parent).not.toBeNull()
+      const f = fresh.cover.mergedDraw!
+      fresh.batches.forEach((_, i) => expect(m.plantsOf(i)).toEqual(f.plantsOf(i)))
+      expect((m as unknown as { shapes: THREE.StorageBufferAttribute }).shapes.array).toEqual((f as unknown as { shapes: THREE.StorageBufferAttribute }).shapes.array)
+      // Another world starts again.
+      shaped.cover.rebuild()
+      expect(shaped.cover.mergedDraw).not.toBe(m)
+    } finally { shaped.cover.dispose(); fresh.cover.dispose() }
+  })
+
   it('leaves a hidden layer out of the draw, and draws it again when shown', () => {
     const { cover, layers, batches } = coverAt(true)
     try {

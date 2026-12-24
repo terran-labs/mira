@@ -532,7 +532,7 @@ export class ZorbBall {
     }
     let liquidSupport = false
     // A sinking hull still below this level rises by buoyancy, not by morph carry.
-    const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
+    const liquid = terrain?.liquidHeightAt?.(c.x, c.z, c.y) ?? -Infinity
     if (Number.isFinite(liquid)) {
       const float = c.y - (liquid - ZORB_FLOAT_DEPTH)
       if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0; liquidSupport = true }
@@ -1105,7 +1105,7 @@ export class ZorbBall {
     this.skimming = 0
     if (!this.collider) { this.onLiquid = false; return }
     const p = this.centre(tmpC, knownPos, knownRot)
-    const surface = terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
+    const surface = terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity
     const r = Math.max(MIN_RADIUS, this.radius)
     this.onLiquid = surface - (p.y - r) > -HOP_LIQUID_REACH
     if (kinematic ?? this.body.isKinematic()) return

@@ -18,7 +18,7 @@ import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, type PublicWorldPreset } from './core/startWorld'
-import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
@@ -35,6 +35,20 @@ import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
+import { buildModeEnabled } from '../shared/previewParams'
+import { BuildMode } from './build/BuildMode'
+import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
+import { landInPlay } from './build/landStore'
+import { pathsInPlay } from './build/pathStore'
+import { groundIsHeld } from './world/terrain/heldGround'
+import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
+import { roomBuild } from './build/roomBuild'
+import { Vector3 } from 'three/webgpu'
+import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { hasGroundFlora } from './world/terrain/flora'
+import { currentTerrainSettings } from './world/terrain/settings'
+import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { setPathsSource } from './world/terrain/playerPaths'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
@@ -76,7 +90,10 @@ import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
-import { type VehicleKind, createVehicle } from './vehicles'
+import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
+import { canLeaveAirPocket } from './vehicles/buoyancy'
+import { DRY_POCKETS, pocketSurface } from './world/water/dryPocket'
+import { setSeabedVisitors } from './build/playerBase'
 import { PlayerSlot } from './vehicles/PlayerSlot'
 import { capturePlayerSwap, createVehicleSwapper } from './vehicles/swap'
 import { Materialize, worldEntryMaterializeOptions } from './vehicles/effects/Materialize'
@@ -102,6 +119,9 @@ import { phoneHome } from './world/ufo/phoneHome'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
+
+/** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
+let roomHumans: () => number = () => 0
 
 async function main(): Promise<void> {
   initializeFrozenResources(location.href)
@@ -139,6 +159,8 @@ async function main(): Promise<void> {
   let ufoSession: ReturnType<typeof phoneHome.mount> | undefined
   /** The visit's craft is here: automatic idle cruising waits, so a hands-off visitor still watches it. */
   let ufoVisitHold = false
+  /** True while the player is in build mode (#542). Their vehicle is parked: idle cruising must not drive it off. */
+  let isBuilding = () => false
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
@@ -351,6 +373,12 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
+    // Ground the player shaped by hand in this world is part of its generation (#542).
+    const buildKey = (): string => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`
+    setSculptSource(() => landInPlay(buildKey(), roomHumans(), roomBuild))
+    setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
+    setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -403,7 +431,11 @@ async function main(): Promise<void> {
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
-      // Any new heightfield invalidates a flight planned against the previous terrain.
+      // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
+      // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
+      // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
+      if (!entered && terrain.regeneratedByReshape?.()) { settleAfterReshape(slot.current, terrain); return }
+      // Any other new heightfield invalidates a flight planned against the previous terrain.
       if (ufoSession && shell.playing) ufoSession.cancel()
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
@@ -461,7 +493,7 @@ async function main(): Promise<void> {
     name: shell.playerName, room: shell.room || roomFromQuery(query),
   }))
   if (glass) shell.driveGlassFrame = glass.driveFrame
-  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold)
+  bots.daydream.setBlocker(() => shell.daydreamBlocked || ufoVisitHold || isBuilding())
   // Starting Daydream on purpose always works: it ends the visit's hold on automatic cruising.
   shell.onStartDaydream = () => { ufoSession?.waiveHold(); return bots.daydream.engageNow() }
   // The HUD bridge, hints and the engine voice follow the slot.
@@ -672,6 +704,8 @@ async function main(): Promise<void> {
   let perfFrom: { at: number; level: number } | null = null
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
+  /** The player's camera while build mode flies its own; null otherwise. */
+  let cameraBeforeBuild: number | null = null
   let sessionResume: ResumeSession | undefined
   const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
@@ -923,6 +957,7 @@ async function main(): Promise<void> {
       game, terrain, get player() { return slot.current }, get room() { return joinedRoom ?? target.room },
       saved: sessionSnapshot, network: connection,
       canSave: () => shell.playing && !shell.transitioning,
+      cameraMode: () => cameraBeforeBuild,
       entrySearch: lobbyAddress.playURL().search,
     }), 'Session resume')
   }
@@ -990,6 +1025,17 @@ async function main(): Promise<void> {
   game.add({ dispose: offShareLocation }, 'Share location preference')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
+  // In a seabed dome's air pocket the way out is down through the moonpool: a vehicle that floats
+  // and cannot dive would be there for good, so the picker does not switch to one (#542).
+  // The seabed dome's card names who can visit by the same rule (playerBase.ts seabedBlurb).
+  setSeabedVisitors(() => VEHICLE_KINDS.filter(v => canLeaveAirPocket(canonicalVehicleKind(v.kind))).map(v => v.name))
+  ;(shell as unknown as { setSwapRefusal?: (refuse: (kind: VehicleKind) => string | null) => void }).setSwapRefusal?.(kind => {
+    if (!DRY_POCKETS.count) return null
+    const p = slot.current.body.translation()
+    if (Number.isNaN(pocketSurface(p.x, p.y, p.z)) || canLeaveAirPocket(canonicalVehicleKind(kind))) return null
+    const name = VEHICLE_KINDS.find(v => v.kind === canonicalVehicleKind(kind))?.name ?? 'That vehicle'
+    return `${name} floats, so it could not get back out of this dome. Pick one that sinks or dives.`
+  })
   ;(shell as unknown as { setVehiclePrepare?: (prepare: (kind: VehicleKind, config?: number) => Promise<void> | null) => void }).setVehiclePrepare?.((kind, config) => swapper.prepare(kind, config))
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
@@ -1152,6 +1198,7 @@ async function main(): Promise<void> {
     for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
     return others
   }
+  roomHumans = othersInRoom
   let takeModule: typeof import('./core/captureTake') | null = null
   game.onCaptureEnded = () => { bots.choreo.release(); takeModule?.releaseTake() }
   const takeSource = {
@@ -1186,7 +1233,119 @@ async function main(): Promise<void> {
     takeSample: () => takeModule?.sampleTake(),
     takeEnd: () => takeModule?.endTake() ?? null,
   }
-  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, airVolume: airVolumeStats } })
+  // Build mode (#542): pieces a player sets down in this world, saved in this browser per world.
+  const firstSeen = new WeakMap<object, number>()
+  const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
+  const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
+  // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
+  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55) }
+  const build = new BuildMode({
+    canvas: game.canvas,
+    camera: game.camera,
+    heightAt: (x, z) => terrain.heightAt(x, z),
+    liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
+    groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
+    liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
+    liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
+    liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
+    look: () => terrain.baseLook?.() ?? 0,
+    worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
+    playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
+    // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
+    touch: () => matchMedia('(pointer: coarse)').matches,
+    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive),
+    setPreview: placement => terrain.setBasePreview?.(placement),
+    movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
+    onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
+    reshape: () => terrain.reshape?.(),
+    groundMadeWith: (stamps, paths) => terrain.madeWith?.(stamps, paths) ?? true,
+    scatterKinds: () => scatterKindsFor((terrain as { data?: { trees: Float32Array } }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
+    solo: () => roomHumans() === 0,
+    // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
+    treeIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && treeInsideKeepOut(data, footprint) },
+    pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
+    room: roomBuild,
+    vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
+    worldSize: () => terrain.wrapSize ?? 0,
+    // A player who joined in the last few seconds and has sent no pose yet (RemotePlayer.lastPushedAt).
+    arriving: () => {
+      const now = performance.now()
+      for (const r of sessionNetwork?.remotes.values() ?? []) {
+        if (r.info.bot || isBotId(r.info.id)) continue
+        if (r.lastPushedAt === -Infinity && now - (firstSeen.get(r) ?? (firstSeen.set(r, now), now)) < 5000) return true
+      }
+      return false
+    },
+    vehicleRest: () => slot.current.restHeight(),
+    solidAt: (x, y, z) => terrain.builtSolidAt?.(x, y, z, slot.current.restHeight()) ?? false,
+    arriveAt: (x, y, z) => {
+      const vehicle = slot.current
+      vehicle.teleport(new Vector3(x, y + vehicle.restHeight(), z), headingOf(vehicle.body.rotation()))
+    },
+    others: otherVehicles,
+    // This browser's own, or the copies of the host's.
+    bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
+    players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
+    card: (body, summary) => { if (body) shell.addCard('build', 'Build', body, summary, { remember: false }); else shell.removeCard('build') },
+    cardOpen: () => shell.cardShown('build'),
+    buildCamera: (reach, middle) => {
+      game.input.brakesLocked = reach !== null
+      if (reach) {
+        cameraBeforeBuild = camMode.value
+        // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).
+        if (matchMedia('(pointer: coarse)').matches) shell.touch.steerElsewhere((x, y) => camera.roamMove(x, y))
+        game.input.mouseFire = false
+        shell.cameraFollows(CAMERA_MODE.roam)
+        params.set(camMode.def.id, CAMERA_MODE.roam)
+        camera.buildCamera(reach, middle)
+        overVehicle()
+        return
+      }
+      shell.touch.steerElsewhere(null)
+      camera.roamMove(0, 0)
+      camera.buildCamera(null)
+      if (cameraBeforeBuild !== null && normalizeCameraMode(camMode.value) === CAMERA_MODE.roam) {
+        shell.cameraFollows(cameraBeforeBuild)
+        params.set(camMode.def.id, cameraBeforeBuild)
+      }
+      cameraBeforeBuild = null
+    },
+    buildCameraHolds: () => normalizeCameraMode(camMode.value) === CAMERA_MODE.roam,
+    moveCamera: (turn, zoom) => camera.buildCameraMove(turn, zoom),
+    aimCamera: at => { if (at === 'above') camera.buildCameraAbove(); else overVehicle() },
+  })
+  shell.worldInUse = () => build.isActive
+  isBuilding = () => build.isActive
+  // Lift me out (#542): offered while the ground a player shaped leaves no way to drive out (build/wayOut.ts).
+  let groundChanges = 0
+  let passage: ReturnType<NonNullable<typeof terrain.builtPassage>> = null
+  const offGround = terrain.onRegenerate?.(() => { groundChanges++ })
+  const surfaceAt = (x: number, z: number) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity)
+  const solidNear = (x: number, z: number): boolean => {
+    let hit = false
+    terrain.forEachSolidObstacleNear?.(x, z, STAND, () => { hit = true })
+    return hit
+  }
+  const wayOut = new WayOut({
+    vehicle: () => {
+      const v = slot.current
+      if (build.isActive || v.zorbed || v.lifting || v.object.userData.autopilot || v.object.userData.materializing === true) return null
+      const p = v.object.position, s = v.body.linvel()
+      return { x: p.x, y: p.y - v.restHeight(), z: p.z, speed: Math.hypot(s.x, s.y, s.z), climb: climbOf(v.kind) }
+    },
+    version: () => groundChanges + build.changes,
+    touched: (x, z) => build.touches(x, z, WAY_REACH),
+    ground: () => {
+      passage = terrain.builtPassage?.() ?? null
+      return { origin: (terrain.wrapSize ?? 0) / -2 % WAY_CELL, ground: surfaceAt, shaped: (x, z) => build.shapedAt(x, z), ...passage }
+    },
+    // Dry ground with nothing built over it, no trunk or boulder on it, and nobody there.
+    clear: (x, z) => surfaceAt(x, z) === terrain.heightAt(x, z)
+      && !((passage?.floor(x, z, terrain.heightAt(x, z) + 40) ?? -Infinity) > -Infinity)
+      && !otherVehicles().some(o => Math.hypot(o.x - x, o.z - z) < 8) && !solidNear(x, z),
+  })
+  game.add({ update: (dt: number) => { wayOut.update(dt); slot.current.liftTo = wayOut.pocket }, dispose: () => offGround?.() }, 'Way out')
+  Object.assign(window, { mira: { planets, game, terrain, get player() { return slot.current }, slot, swapVehicle, materialize, params, panel, shell, audio, bots, camera, lifecycle, pause, physics, capture, build, captureLimits, whaleSharks: whaleSharks.sharks, iceFloes: iceFloes.floes, airVolume: airVolumeStats } })
   // Shell has captured invite/room state; quality, weather, resume and all other
   // startup URL readers have finished. Clean only the visible lobby, not a room
   // whose name happens to be "lobby". Autoplay is already in its intentional URL.

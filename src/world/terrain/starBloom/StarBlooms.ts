@@ -10,6 +10,7 @@ import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { bloomGeometry } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
@@ -25,7 +26,7 @@ export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: r
   }
   reserve(materializationPointOf(sampler), 42)
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.gradeRadius ?? 0, base.footprintRadius) + 10)
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 10)
     if (base.featured) reserve(base.featured, 36)
   }
   for (const g of grottos) reserve(g, 32)
@@ -59,14 +60,27 @@ export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: r
 
 const levels = ['hero', 'mid', 'far'] as const
 
+/**
+ * The atlas and material, kept by whoever makes the blooms so a world made again draws them with
+ * the material already compiled. Shaping the ground makes the world again in play (#542), and a new
+ * material each time would build its shaders in view.
+ */
+export interface BloomSkin { atlas: ReturnType<typeof paintVeins>; surface: ReturnType<typeof bloomSurface> }
+export function freeBloomSkin(skin: BloomSkin | undefined): void {
+  if (!skin) return
+  skin.surface.material.dispose()
+  deferTextureDispose(skin.atlas)
+}
+
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
-  grottos: readonly Site[], paint = paintVeins) {
+  grottos: readonly Site[], paint = paintVeins, kept?: { skin?: BloomSkin }) {
   const sites = bloomSites(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
-  const atlas = paint(802)
-  const surface = bloomSurface(atlas)
+  const fresh = (): BloomSkin => { const atlas = paint(802); return { atlas, surface: bloomSurface(atlas) } }
+  const skin = kept ? kept.skin ??= fresh() : fresh()
+  const surface = skin.surface
   const tiers = levels.map(level => {
     const geometry = bloomGeometry(level)
     const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
@@ -155,8 +169,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         mesh.dispose()
         mesh.geometry.dispose()
       }
-      surface.material.dispose()
-      deferTextureDispose(atlas)
+      if (!kept) freeBloomSkin(skin)
     },
   }
 }

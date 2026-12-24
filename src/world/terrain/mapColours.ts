@@ -5,6 +5,7 @@
  * and the lake, pools and rivers. No renderer imports, so tests read it directly.
  */
 import { Vector3 } from 'three/webgpu'
+import { drain } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
@@ -49,6 +50,12 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
   rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
+  return drain(mapColourSteps(data, sampler, sea, rivers, layers))
+}
+
+/** The same, a quarter of the grid a step: after a brush stroke it is baked while somebody plays (#542). */
+export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<undefined, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
@@ -78,6 +85,7 @@ export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, '
   const hasCaverns = Boolean(caverns && caverns.length > 0)
   const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
+    if (iz > 0 && iz % (n / 4) === 0) yield
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {

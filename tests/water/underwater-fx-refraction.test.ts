@@ -38,6 +38,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from '../world/sharedTerrain'
 import { ChargeField } from '../../src/gear/chargeField'
+import { PlacementCache, seabedDepthNeeded, seabedDome, type BuildPiece } from '../../src/build/playerBase'
+import { glassAcrossMode } from '../../src/world/architecture/SpaceBaseSystem'
+import { buildGlassBuffer, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 
 describe('an open lead in sea ice is a real water surface in the draw order (#892)', () => {
   // Bug caught: lead water painted on the opaque ice, so nothing under it showed and nothing
@@ -444,5 +447,55 @@ describe('underwater grapple drape and transparent effect water splits', () => {
     glow.dispose()
 
     expect(scene.children).toHaveLength(0)
+  })
+})
+
+describe('player base glass under the sea (#542)', () => {
+  afterEach(() => { params.set(seabedDome.def.id, seabedDome.def.default) })
+
+  const FLOOR = -40
+  const world = { look: 0, ground: () => FLOOR }
+  const piece = (k: string): BuildPiece => ({ id: 1, k, x: 0, y: FLOOR, z: 0, r: 0, s: 1, g: 1 })
+
+  /** The base's glass as SpaceBaseSystem draws it: its own mesh, order 3, at the placement. */
+  function glassOf(k: string) {
+    const [placement] = new PlacementCache().placements({ v: 1, n: 2, pieces: [piece(k)] }, world)
+    const geometry = buildGlassBuffer(buildSpaceBaseGeometry(placement.plan!, 1, true, () => 0))!
+    const glass = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ transparent: true }))
+    glass.renderOrder = 3
+    const root = new THREE.Group()
+    root.position.set(placement.x, placement.y, placement.z)
+    root.add(glass)
+    root.updateMatrixWorld(true)
+    return { placement, root, glass }
+  }
+
+  it('sorts a seabed dome\'s glass against the sea from both sides of the surface', () => {
+    params.set(seabedDome.def.id, true)
+    const { placement, root, glass } = glassOf('seabed')
+    expect(glassAcrossMode(placement, false)).toBe('auto')
+    // The shallowest sea the piece may be placed in: the glass is wholly under it.
+    const sea = FLOOR + seabedDepthNeeded(0)
+    glass.geometry.computeBoundingBox()
+    expect(FLOOR + glass.geometry.boundingBox!.max.y).toBeLessThan(sea)
+    const across = new AcrossSurface()
+    // From the air above the sea: the glass is beyond the water and draws before it.
+    across.begin(false, () => sea, sea)
+    across.tree(root)
+    expect(glass.renderOrder).toBeLessThan(WATER_RENDER_ORDER)
+    // From inside the dome, under the sea: the glass is on the camera's side and draws after the
+    // sea's underside, so the underside never paints over it.
+    across.begin(true, () => sea, sea)
+    across.tree(root)
+    expect(glass.renderOrder).toBe(3)
+    expect(glass.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    glass.geometry.dispose()
+    ;(glass.material as THREE.Material).dispose()
+  })
+
+  it('keeps a base on land sorted as above the water', () => {
+    const [placement] = new PlacementCache().placements({ v: 1, n: 2, pieces: [piece('terrace')] }, world)
+    expect(placement.underSea).toBeUndefined()
+    expect(glassAcrossMode(placement, false)).toBe('above')
   })
 })

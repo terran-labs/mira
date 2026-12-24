@@ -15,6 +15,7 @@ import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { realHoleState } from './caves/realHoles'
 import type { TerrainData } from './generate'
+import { sameValue } from './groundTiles'
 
 /** Cells of wrapped ground past each edge of the tile: 32 cells, 128 m at 4 m cells. */
 export const COLLIDER_MARGIN = 32
@@ -400,6 +401,42 @@ export function createTerrainColliders(world: RAPIER.World, data: TerrainData, c
   } finally {
     longFrames.end('terrain.collider.create', spanStart)
   }
+}
+
+/** True when a chunk of two makings of one world stands the same: its samples, or its triangles over a cave. */
+function sameChunk(a: ChunkSpec, b: ChunkSpec, old: TerrainData, next: TerrainData): boolean {
+  if (!a.trimesh !== !b.trimesh || a.bx !== b.bx || a.bz !== b.bz || a.cx !== b.cx || a.cz !== b.cz) return false
+  if (a.trimesh && b.trimesh) return sameValue(a.trimesh, b.trimesh)
+  for (let j = b.bz; j <= b.bz + b.cz; j++) {
+    for (let k = j * next.resolution + b.bx, end = k + b.cx; k <= end; k++) if (old.heights[k] !== next.heights[k]) return false
+  }
+  return true
+}
+
+/**
+ * The ground's colliders after a brush moved some of it, around the same centre (#542). Where the world
+ * is held in chunks, those whose ground did not move keep the body they have, with whatever rests on it;
+ * a world held as one heightfield has it made again.
+ */
+export function reshapeTerrainColliders(
+  world: RAPIER.World, colliders: RAPIER.Collider[], data: TerrainData, centreX: number, centreZ: number,
+): RAPIER.Collider[] {
+  const meta = chunkMetaCache.get(colliders), state = realHoleState(data)
+  const specs = state && getChunkSpecs(data, state)
+  if (!meta || !specs || meta.specs.length !== specs.length || meta.data.resolution !== data.resolution || meta.data.size !== data.size) {
+    for (const c of colliders) world.removeCollider(c, true)
+    return createTerrainColliders(world, data, centreX, centreZ)
+  }
+  const active = specs.map((spec, s) => {
+    if (sameChunk(meta.specs[s], spec, meta.data, data)) return meta.active[s]
+    for (const c of meta.active[s].values()) if (c.isValid()) world.removeCollider(c, true)
+    return new Map<number, RAPIER.Collider>()
+  })
+  const next: ChunkGridMeta = { data, specs, active }
+  syncChunkWindow(world, colliders, next, centreX, centreZ)
+  const out = active.flatMap(map => [...map.values()])
+  chunkMetaCache.set(out, next)
+  return out
 }
 
 /**

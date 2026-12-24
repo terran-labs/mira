@@ -168,6 +168,26 @@ describe('resume validation', () => {
     } finally { session.dispose() }
   })
 
+  it('saves the player\'s own camera while build mode has borrowed it (#542)', async () => {
+    vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
+    const { camMode } = await import('../../src/core/ChaseCamera')
+    let borrowed: number | null = 1
+    const setItem = vi.fn(), s = saved()
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } }, terrain: {}, room: 'lobby', saved: null, storage: { setItem },
+      player: { kind: 'buggy', spawnSlot: 0, colors: s.colors, wingsOpen: false, getState: () => s }, cameraMode: () => borrowed,
+    } as any)
+    try {
+      session.restoreOnEntry(true) // Nothing is saved until the entry has settled.
+      params.set(camMode.def.id, 4)
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(1)
+      borrowed = null
+      session.save()
+      expect(JSON.parse(setItem.mock.calls.at(-1)![1]).cameraMode).toBe(4)
+    } finally { session.dispose(); params.set(camMode.def.id, 0) }
+  })
+
   it('normalizes legacy saved cameraMode 2 into unified Orbit (0) while preserving Ride (1), Stationary (3), and Roam (4) (#777)', async () => {
     const { camMode } = await import('../../src/core/ChaseCamera')
     const cases: readonly [number, number][] = [[0, 0], [1, 1], [2, 0], [3, 3], [4, 4]]

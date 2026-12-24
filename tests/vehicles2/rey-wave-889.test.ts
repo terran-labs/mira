@@ -98,7 +98,9 @@ describe('asking for a wave', () => {
   })
 
   it('no two of Rey\'s rows share a key', () => {
-    const codes = accessoriesOf('rey').map(a => a.code)
+    // Except Flip upright and Lift me out, which share U on purpose: one press does whichever the
+    // vehicle can do, flipping first (Vehicle.takeFlip, held by lift-me-out-542.test.ts).
+    const codes = accessoriesOf('rey').filter(a => a.id !== 'lift').map(a => a.code)
     expect(new Set(codes).size).toBe(codes.length)
   })
 })

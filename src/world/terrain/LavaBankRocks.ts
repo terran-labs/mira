@@ -389,7 +389,6 @@ export class LavaBankRocks {
     for (const b of this.blocks) {
       this.group.remove(b.group)
       b.fine.geometry.dispose(); b.coarse.geometry.dispose()
-      b.fine.dispose(); b.coarse.dispose()
       retire(b.fine); retire(b.coarse)
     }
     this.blocks = []

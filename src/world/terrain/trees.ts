@@ -1347,7 +1347,7 @@ export class Trees implements System {
     this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
-      p.dispose()
+      // Freed only once its replacement has drawn: disposed here, the shared program would go with it and be built again in play.
       retire(p)
     }
     for (const entry of this.capsules.values()) this.world.removeCollider(entry.collider, true)
@@ -1360,14 +1360,12 @@ export class Trees implements System {
     this.canopyView = undefined
     if (this.shrubWarmMesh) {
       this.shrubWarmMesh.removeFromParent()
-      this.shrubWarmMesh.dispose()
       retire(this.shrubWarmMesh)
       this.shrubWarmMesh = undefined
     }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
-        mesh.dispose()
         retire(mesh)
       }
       this.canopyWarmMeshes = undefined

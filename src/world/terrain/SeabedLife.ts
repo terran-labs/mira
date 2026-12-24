@@ -3229,7 +3229,6 @@ export class SeabedLife implements System {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
         if (!p.isCobble) mesh.geometry.dispose()
-        mesh.dispose()
         retire(mesh)
       }
     }

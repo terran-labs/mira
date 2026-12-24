@@ -423,7 +423,8 @@ export class Game {
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
       // A world rebuilt mid-climb: stop the covered climb before it draws a disposed scene.
-      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); this.endCapture('the world was rebuilt') })
+      // A player's own edit of the ground (#542, a reshape) is the same world: a film goes on.
+      terrain.onRegenerate?.(() => { this.abortCoveredClimb(); if (!terrain.regeneratedByReshape?.()) this.endCapture('the world was rebuilt') })
     }
   }
 

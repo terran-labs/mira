@@ -18,6 +18,9 @@ describe('Scoreboard event toast filtering', () => {
     expect(isToastEventLine('Bob left')).toBe(true)
     expect(isToastEventLine('Sliders locked by host')).toBe(true)
     expect(isToastEventLine('Sliders unlocked')).toBe(true)
+    // A friend has to be told that they may build now, and that they may not any more (#542).
+    expect(isToastEventLine('Alice opened building to everyone')).toBe(true)
+    expect(isToastEventLine('Alice closed building to others')).toBe(true)
   })
 })
 

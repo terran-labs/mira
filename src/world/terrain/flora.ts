@@ -1842,6 +1842,12 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
  * What grows on each planet, by its look (terrain.look: see the list in settings.ts). A
  * look missing here grows nothing.
  */
+/** True where this look grows ground flora a scatter brush can thicken (#542): not ice, the moon or Mars. */
+export function hasGroundFlora(look: number): boolean {
+  const flora = FLORA[Math.round(look)]
+  return !!flora && flora !== BARE
+}
+
 export const FLORA: Record<number, Flora> = {
   0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
   1: { layers: () => desertLayers(true), shade: 0xa08a68 },

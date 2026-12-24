@@ -35,10 +35,11 @@ import {
   MIST_LEVEL, MURK_LEVEL, UNDERSIDE_LEVEL, VENT_HEIGHT, VENT_LEVEL, VENT_RADIUS, VENT_SPREAD, mireGlowStrength, mireGlowUniforms, mireSkyGlow, setMireVents,
 } from './mireGlow'
 import { seaLevel } from '../seaLevel'
+import { DRY_POCKETS, dryPockets, pocketSurface } from './dryPocket'
 import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
-import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
+import { cameraInLava, cameraInPocket, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
 import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
@@ -485,6 +486,14 @@ export class Underwater {
   private tintHue = uniform(new T.Vector3(1, 1, 1))
   private extinction = uniform(0.06)
   private blend = uniform(0)
+  /**
+   * The seabed dome's air the camera is in (#542): centre on its floor and radius (xyz, w), and 1 in
+   * `inPocket` while the camera is inside one under the sea. A sight line's water then starts where
+   * it leaves the glass, so the dome's air is clear and the sea beyond it is deep. 0 otherwise: the
+   * fog node takes one compare and does what it always did.
+   */
+  private pocket = uniform(new T.Vector4(0, 0, 0, 0))
+  private inPocket = uniform(0)
   /** 0 water, 1 lava: which medium the blend shows. */
   private lava = uniform(0)
   /** Height of the water surface for caustics: the camera's own when under, the sea's otherwise. */
@@ -524,12 +533,12 @@ export class Underwater {
     const surfaceLook = underwaterLook(0)
     this.tint.value.setRGB(surfaceLook.red, surfaceLook.green, surfaceLook.blue)
     this.syncTintHue()
-    for (const u of [this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.causticSunShift, this.causticSunDisp, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
+    for (const u of [this.pocket, this.inPocket, this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.causticGain, this.sunDirection, this.causticSunShift, this.causticSunDisp, this.seaHue, this.columnLoss, this.columnAbsorbRate, this.pixelTransmission]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
     }
     this.savedFog = game.scene.fogNode
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
-    const { tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
+    const { pocket, inPocket, tint, tintHue, extinction, blend, lava, causticLevel, causticGain, sunDirection, causticSunShift, causticSunDisp, columnAbsorbRate, pixelTransmission } = this
     // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
     const mire: N = mireGlowUniforms.strength
     const mireVentCol = mireBlendV(0.55)
@@ -711,6 +720,14 @@ export class Underwater {
           airPath.assign(distance.sub(toSurface).max(0))
           If(emerges, () => { needAir.assign(true) })
         })
+        // Inside a seabed dome the first stretch of every sight line is the dome's air: the water
+        // starts where the line leaves the glass's sphere (the camera is inside it, so it leaves once).
+        if (includeWater) If(inPocket.greaterThan(0.5), () => {
+          const oc = cameraPosition.sub(pocket.xyz).toVar()
+          const b = oc.dot(view).toVar()
+          const exitT = b.negate().add(b.mul(b).sub(oc.dot(oc).sub(pocket.w.mul(pocket.w))).max(0).sqrt())
+          waterDist.assign(waterDist.sub(exitT).max(0))
+        })
       })
       const airRes = vec4(seen, output.a).toVar()
       If(needAir, () => {
@@ -819,6 +836,14 @@ export class Underwater {
           emergesFlag.assign(select(emerges, float(1), float(0)))
           airPath.assign(distance.sub(toSurface).max(0))
           If(emerges, () => { needAir.assign(true) })
+        })
+        // Inside a seabed dome the first stretch of every sight line is the dome's air: the water
+        // starts where the line leaves the glass's sphere (the camera is inside it, so it leaves once).
+        if (includeWater) If(inPocket.greaterThan(0.5), () => {
+          const oc = cameraPosition.sub(pocket.xyz).toVar()
+          const b = oc.dot(view).toVar()
+          const exitT = b.negate().add(b.mul(b).sub(oc.dot(oc).sub(pocket.w.mul(pocket.w))).max(0).sqrt())
+          waterDist.assign(waterDist.sub(exitT).max(0))
         })
       })
       const aboveRgb = vec3(seen).toVar()
@@ -1016,6 +1041,32 @@ export class Underwater {
   private lastCamY = 0
   private lastCamZ = 0
   /**
+   * How deep under the sea the camera is while it stands in a seabed dome's air pocket, or in the
+   * lens's waterline band just under its moonpool's water, else 0, and the fog node's pocket
+   * uniforms to match (#542). Deeper in the moonpool the camera is simply under water.
+   */
+  private pocketCamera(p: { x: number; y: number; z: number }, kind: 'water' | 'lava' | null): number {
+    let found = -1
+    if (DRY_POCKETS.count && kind === 'water' && waterUnderwater.value && Number.isFinite(pocketSurface(p.x, p.y, p.z))) {
+      const pockets = dryPockets()
+      for (let i = 0; i < pockets.length; i++) {
+        const q = pockets[i]
+        if ((p.x - q.x) ** 2 + (p.z - q.z) ** 2 < q.radius * q.radius && p.y > q.waterY - LENS_BAND) { found = i; break }
+      }
+    }
+    const sea = found >= 0 ? (this.terrain.liquidLevelAt?.(p.x, p.z) ?? seaLevel()) : -Infinity
+    if (found < 0 || !(sea > p.y)) {
+      if (this.inPocket.value !== 0) this.inPocket.value = 0
+      return 0
+    }
+    const q = dryPockets()[found]
+    // The pocket's sphere is centred on its floor: the glass above, the moonpool's water below.
+    this.pocket.value.set(q.x, q.baseY, q.z, q.radius)
+    this.inPocket.value = 1
+    return sea - p.y
+  }
+
+  /**
    * `wash` (0..1) is the lens rule's waterline moment. It only readies the water's colours for
    * the pixels below the line while the lens centre is still above it. It no longer thickens
    * the fog: on 15 November 2026 it added up to 0.3 per metre to the extinction mid crossing,
@@ -1049,18 +1100,23 @@ export class Underwater {
     const inCockpit = isInsideActiveCockpit(p.x, p.y, p.z)
     setLensCockpitDry(inCockpit)
     const kind = knownKind !== undefined ? knownKind : (this.terrain.liquidKindAt?.(p.x, p.z) ?? null)
-    const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
+    const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity : -Infinity)
     // Inside a dry cockpit cutout (#424), suppress premature underwater lens tint while the roof
     // still breaks the surface; once the roof submerges, ramp smoothly from the roof depth.
     const depth = inCockpit ? surface - activeCockpitTopY() : surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
-    const split = inCockpit ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
+    // In a seabed dome's air under the sea (#542): dry for the lens, the droplets and the sound,
+    // but everything beyond the glass is seen through the sea above the dome.
+    const pocketDepth = this.pocketCamera(p, kind)
+    // No waterline split in a dome: its per-pixel medium would show every pixel above the moonpool
+    // as open air (sky beyond the glass). The pocket path clears the dome's air and fogs the sea.
+    const split = inCockpit || pocketDepth > 0 ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
     const nearSea = lensNearSeaNow()
     const effectiveWash = inCockpit ? 0 : wash
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
     // rate, so it arrives with the camera during the one-second crossing. Only the lens's depth
     // drives it: no murk is added for the crossing itself (issue 501).
-    const target = wet ? underwaterRamp(depth) : 0
+    const target = pocketDepth > 0 ? 1 : wet ? underwaterRamp(depth) : 0
     if (jumped && !wet && !split && (kind === null || !nearSea)) {
       this.blend.value = 0
     } else {
@@ -1069,7 +1125,7 @@ export class Underwater {
       this.blend.value += Math.max(-step, Math.min(step, target - this.blend.value))
     }
     cameraAmounts.set(this.game.camera, this.blend.value)
-    lensBlend.value = this.blend.value
+    lensBlend.value = pocketDepth > 0 && !wet ? 0 : this.blend.value
     const mKind = wet ? kind : null, mDepth = wet ? depth : 0
     medium.kind = mKind
     medium.depth = mDepth
@@ -1081,7 +1137,8 @@ export class Underwater {
     const inSurfaceBand = split || nearSea
     const cover = inSurfaceBand ? lensCoverNow(this.game.camera) : null
     const lavaCross = cover === 'split' || cover === 'under'
-    cameraInWater.value = wet && kind === 'water' ? 1 : 0
+    cameraInWater.value = (wet && kind === 'water') || pocketDepth > 0 ? 1 : 0
+    cameraInPocket.value = pocketDepth > 0 ? 1 : 0
     cameraInLava.value = (wet || lavaCross) && kind === 'lava' ? 1 : 0
 
     const sky = this.findSky()
@@ -1102,14 +1159,14 @@ export class Underwater {
     liquidDaylight.value = this.settings.daylight
     const lavaActive = kind === 'lava' && (wet || inSurfaceBand)
     const needsWaterLook = !lavaActive && (wet || effectiveWash > 0 || nearSea || this.blend.value > 0)
-    const look = needsWaterLook ? underwaterLook(mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
+    const look = needsWaterLook ? underwaterLook(pocketDepth > 0 ? pocketDepth : mDepth, this.settings, this.lookOut, waterDepthZones.value) : this.lookOut
     // At a lava surface the pixels below the line see lava even while the lens centre is above it.
     if (lavaActive) {
       this.lava.value = 1
       this.tint.value.setRGB(LAVA_GLOW.x, LAVA_GLOW.y, LAVA_GLOW.z)
       this.syncTintHue()
       this.extinction.value = 2.3 / LAVA_VISIBILITY
-    } else if (wet || effectiveWash > 0 || nearSea) {
+    } else if (wet || effectiveWash > 0 || nearSea || pocketDepth > 0) {
       // At the sea's surface the look is decided per pixel: the water's colours must be ready
       // for the pixels below the line even while the lens centre is above it.
       this.lava.value = 0
@@ -1282,6 +1339,7 @@ export class Underwater {
     mireGlowUniforms.strength.value = 0
     this.restore()
     cameraInWater.value = 0
+    cameraInPocket.value = 0
     cameraInLava.value = 0
     this.blend.value = 0
     this.lava.value = 0
