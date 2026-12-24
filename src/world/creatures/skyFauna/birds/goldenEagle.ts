@@ -11,7 +11,8 @@ const back: Paint = (p, top, side) => mix(umber, mantle, .5 + .31 * top + .16 * 
 
 export const goldenEagle = bird({
   name: 'Golden eagle', length: .85, span: 2.1,
-  bill: .071, tip: .122, eye: [.035,.014,.048], hook: .029, iris: 0x96622f, cere: 0xefb635, leg: 0xeab43c, boots: true, throat: .022,
+  bill: .071, tip: .122, eye: [.035,.014,.048], hook: .029, iris: 0x96622f, cere: 0xefb635, leg: 0xeab43c,
+  boots: true, hackles: true, gape: 0xe3ac41, throat: .022,
   breast: back,
   // The gold comes up out of the brown of the back: laid on whole, it was a collar with an edge.
   nape: (p, top, side, t) => mix(back(p, top, side, t), hackles(p, top, side, t), smooth(t, .05, .6)),

@@ -29,9 +29,9 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
     if (tier) return
     for (const side of sides) {
       s.oval([base+.022,.012,side*.027],[.006,.0025,.003],0x2d2022,.12,4)
-      if (plum.boots) {
+      if (plum.gape !== undefined) {
         s.tube([[eyeX-.009,-.009,side*.052,.001],[eyeX+.005,-.012,side*.048,.0026],
-          [base+.011,-.012,side*.034,.004]],plum.cere,5,1)
+          [base+.011,-.012,side*.034,.004]],plum.gape,5,1)
       }
     }
   }, true)
@@ -77,6 +77,9 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     root, bones,
     weigh(p, amount, shares) {
       const i = p.z < 0 ? 0 : 1
+      // The body ends at .1 across. The first flight section starts
+      // outside that, and the hocks start below the back of the keel.
+      // All copies of a sewn rim must get the same weights.
       if (Math.abs(p.z) > .104) wings[i].hold.weigh(p, amount, shares)
       else if (p.y < -.115 && (p.x < 0 || p.y < -.14)) legs[i].hold.weigh(p, amount, shares)
       else back.weigh(p, amount, shares)
@@ -104,7 +107,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)
       return mix(mix(breast,nape,throat),cheek,crown)
     }, { rings: [20,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets: [...wings,...legs].map(l => l.socket) })
-    if (plum.boots && !tier) {
+    if (plum.hackles && !tier) {
       // The pointed gold hackles end at staggered heights over the mantle.
       for (let i = -4; i <= 4; i++) {
         const a = i*.33, h = Math.cos(a), f = Math.sin(a)

@@ -18,7 +18,11 @@ export interface Plumage {
   iris: number
   cere: number
   leg: number
+  /** Plumage reaches to the base of the toes. */
   boots?: boolean
+  /** Narrow feathers at the nape, and the bare corner of the bill. */
+  hackles?: boolean
+  gape?: number
   throat: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
