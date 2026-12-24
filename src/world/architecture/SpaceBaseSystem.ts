@@ -113,6 +113,12 @@ interface BaseEntry {
   readonly butterflyMesh: THREE.Mesh | null
   collider: RAPIER.Collider | null
   colliderData: ColliderMeshData | null
+  /**
+   * The guard rails of this base's collider, in the base's own frame (#880). Kept apart from
+   * `colliderData`, which the arrival base never holds: its collider is attached straight from
+   * its first build.
+   */
+  rails: ColliderMeshData['rails'] | null
   readonly height: number
   currentLod: SpaceBaseLod
   colTileX: number
@@ -239,6 +245,7 @@ export class SpaceBaseSystem implements System {
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
+      entry.rails = null
       for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
       for (const gm of entry.glassMeshes) {
         if (!gm) continue
@@ -284,7 +291,7 @@ export class SpaceBaseSystem implements System {
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
     const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
-    if (needCollider) entry.colliderData = built.collider
+    if (needCollider) { entry.colliderData = built.collider; entry.rails = built.collider?.rails ?? null }
 
     const solidGeom = buildMergedSolidBuffer(built)
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
@@ -325,6 +332,7 @@ export class SpaceBaseSystem implements System {
     const ctx = entry.buildCtx!
     const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY, ctx.detail)
     entry.colliderData = built.collider
+    entry.rails = built.collider?.rails ?? null
     this.maybeReleaseBuildCtx(entry)
     return entry.colliderData
   }
@@ -389,6 +397,7 @@ export class SpaceBaseSystem implements System {
       let initLod: SpaceBaseLod
       let refBuilt: BuiltSpaceBase
       let collider: RAPIER.Collider | null = null
+      let rails: ColliderMeshData['rails'] | null = null
 
       if (deferDistant) {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
@@ -462,6 +471,7 @@ export class SpaceBaseSystem implements System {
           glassList[lod] = glassMesh
         }
         collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
+        rails = built1.collider?.rails ?? null
       }
 
       // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
@@ -513,6 +523,7 @@ export class SpaceBaseSystem implements System {
         butterflyMesh,
         collider,
         colliderData: null,
+        rails,
         height: maxH,
         currentLod: initLod,
         colTileX: collider ? p.x : NaN,
@@ -801,7 +812,7 @@ export class SpaceBaseSystem implements System {
     if (butterflies) yield butterflies
   }
 
-  private readonly worldRails = new WeakMap<ColliderMeshData, { x: number; y: number; z: number; lines: WorldRail[] }>()
+  private readonly worldRails = new WeakMap<object, { x: number; y: number; z: number; lines: WorldRail[] }>()
   private readonly railsOut: WorldRail[] = []
 
   /**
@@ -812,16 +823,16 @@ export class SpaceBaseSystem implements System {
     const found = this.railsOut
     found.length = 0
     for (const entry of this.entries) {
-      const data = entry.colliderData
-      if (!data?.rails) continue
+      const rails = entry.rails
+      if (!rails?.length) continue
       const at = entry.root.position
       const reach = entry.placement.footprintRadius + radius
       if ((at.x - x) ** 2 + (at.z - z) ** 2 > reach * reach) continue
-      let world = this.worldRails.get(data)
+      let world = this.worldRails.get(rails)
       // A base drawn at another image of a wrapping world gets new lines there.
       if (!world || world.x !== at.x || world.y !== at.y || world.z !== at.z) {
         const c = Math.cos(entry.placement.yaw), s = Math.sin(entry.placement.yaw)
-        const lines = data.rails.map((rail): WorldRail => {
+        const lines = rails.map((rail): WorldRail => {
           const points = new Float32Array(rail.points.length)
           let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
           for (let i = 0; i < points.length; i += 3) {
@@ -833,7 +844,7 @@ export class SpaceBaseSystem implements System {
           return { points, closed: rail.closed, minX, maxX, minZ, maxZ }
         })
         world = { x: at.x, y: at.y, z: at.z, lines }
-        this.worldRails.set(data, world)
+        this.worldRails.set(rails, world)
       }
       for (const line of world.lines) {
         if (x < line.minX - radius || x > line.maxX + radius || z < line.minZ - radius || z > line.maxZ + radius) continue
