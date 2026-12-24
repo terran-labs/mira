@@ -321,18 +321,26 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   // carves the world's rivers). Taking the lowest cut of every segment in reach would give a
   // sample the floor of the segment below it, a step deeper than the water standing over it:
   // a 0.35 m ford became 0.67 m on a 0.04 slope.
+  // The water over a sample is the highest of the segments whose ribbon covers it, which is what
+  // lavaSurfaceAt reports and a vehicle floats on. Near a vertex that is the segment upstream, up
+  // to half a river width of fall above the closest one (0.16 m on that slope), so the floor is
+  // measured down from it: a ford is FORD_DEPTH under the water a wheel meets, not under a line.
   const reach = half + 40
-  const best = new Map<number, { d: number; s: number }>()
+  const wet = half * 0.9
+  const best = new Map<number, { d: number; s: number; top: number }>()
   visitNearWrapped(g, points, reach, (i, d, seg, t) => {
-    const known = best.get(i)
-    if (known && known.d <= d) return
     const a = points[seg], b = points[seg + 1]
-    best.set(i, { d, s: a.y + (b.y - a.y) * t })
+    const s = a.y + (b.y - a.y) * t
+    const known = best.get(i)
+    if (!known) { best.set(i, { d, s, top: d < wet ? s : -Infinity }); return }
+    if (d < wet && s > known.top) known.top = s
+    if (d < known.d) { known.d = d; known.s = s }
   })
-  for (const [i, { d, s }] of best) {
+  for (const [i, { d, s, top }] of best) {
     const onRoad = smooth(ROAD_FLAT_HALF + 6, ROAD_FLAT_HALF, data.roadDist[i])
     const bed = depth + (FORD_DEPTH - depth) * onRoad
-    const want = Math.max(s - bed, s + (d - half) * bank)
+    const water = Math.max(s, top)
+    const want = Math.max(water - bed, water + (d - half) * bank)
     if (want < g.h[i]) g.h[i] = want
   }
   sealEdges(g)
