@@ -181,6 +181,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
 
   const line = ice ? -1e6 : terrainSnowHeight(data)
   const material = graniteMaterial(true, () => line)
+  material.vertexColors = true
   const rim = springBrow(data, c, volume.rock, near, far, material)
   addBlocks(volume.collider, distant, blocks, rim?.collision)
   near.geometry.addEventListener('dispose', () => material.dispose())

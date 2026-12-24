@@ -44,6 +44,15 @@ for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 85
         const rim = level.geometry.getAttribute('position')
         if (rim) for (let k = 0; k < rim.count; k++) check(point.fromBufferAttribute(rim, k))
         for (const mesh of level.children as InstancedMesh[]) {
+          if (!mesh.isInstancedMesh) {
+            const band = (mesh as Mesh).geometry
+            tris += band.index!.count / 3
+            draws++
+            const vertices = band.getAttribute('position')
+            for (let k = 0; k < vertices.count; k++) check(point.fromBufferAttribute(vertices, k))
+            band.dispose()
+            continue
+          }
           const pos = mesh.geometry.getAttribute('position')
           tris += mesh.geometry.index!.count / 3 * mesh.count
           if (mesh.count) draws++
