@@ -2727,6 +2727,8 @@ export class NetClient implements System {
       ;(v as VehicleExtras).setColors?.(body, accent, info.trim ?? DEFAULT_TRIM)
       // Still waiting its turn to be shown: the new vehicle waits in its place, unseen.
       if (this.arrivals?.replace(info.id, v)) return
+      // Its body is still on its way: it waits parked and is revealed once mounted (#1025).
+      if (this.arrivals?.admitForBody(info.id, v, !isBotId(info.id))) return
       try {
         this.ctx.onRemoteVehicleChanged?.(v)
       } catch (err) {
