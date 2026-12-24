@@ -57,8 +57,8 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
   const coat = mix(straw,umber,.22*ctx.random())
   const hair = new Sculpt(ctx,root,'Russet guard coat',false,pelt)
   hair.loft([
-    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,.002,0,.205,.201],
-    [-.384,.038,0,.254,.228],[-.288,.027,0,.265,.243],[-.202,.008,0,.251,.245],
+    [-.549,-.071,0,.036,.049],[-.53,-.04,0,.106,.131],[-.472,.004,0,.224,.201],
+    [-.384,.031,0,.257,.228],[-.288,.023,0,.266,.243],[-.202,.013,0,.253,.245],
     [-.105,.004,0,.245,.243],[.005,.003,0,.238,.238],[.113,.009,0,.226,.219],
     [.217,.024,0,.215,.204],[.297,.056,0,.194,.181],[.359,.085,0,.178,.162],
     [.421,.111,0,.17,.161],[.493,.12,0,.164,.158],[.553,.112,0,.152,.15],
@@ -82,16 +82,17 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       {bone:foot,at:point(pad.x,-.367),way:down,soft:.032},
     ]))
     hair.limb(socket,[
-      [x,-.12,z,.105*k,.073],[e*.5+x*.5,-.166,z,.098*k,.072],
-      [e,-.212,z,.08*k,.066],[e,-.253,z,.066,.058],
+      [x,-.101,z,.099*k,.064],[e*.5+x*.5,-.163,z,.093*k,.069],
+      [e,-.213,z,.079*k,.066],[e,-.253,z,.063,.058],
       [e*.65+pad.x*.35,-.295,z,.049,.048],[pad.x,-.349,z,.034,.035],
       [pad.x,-.375,z,.037,.038],[pad.x+.02,-.395,z,.052,.041],
       [pad.x+.029,-.409,z,.045,.035],
     ],(p,h,f,t)=>{
       // The inside starts beneath the belly and descends all the way to the paw.
       const inside = .5-.5*s*f
-      p.y += inside*Math.min(0,-.257-.148*t-p.y)
-      return mix(coat,coffee,.16+.69*smooth(t,.33,.93))
+      p.y += inside*Math.min(0,-.244-.148*t-p.y)
+      const down = smooth(t,.44,.96)
+      return mix(mix(coat,flax,.12*(1-down)),coffee,.073+.77*down)
     },{rings:9,nearRings:12,steps:2,fixedUp:[1,0,0],grain:2})
     hair.over(fixed(root,foot))
     // Spread a continuous tawny web behind the darker ends of the toes.
@@ -116,7 +117,7 @@ export const buildCapybara: MireBuilder<CapybaraModel> = (ctx, scale = 1) => {
       along.set(-.74+.68*cuff,-.72+.53*crest,.56*side*crest+.15*(random()-.5))
       along.addScaledVector(n,-along.dot(n)).normalize()
       hair.shade.x *= 1.065
-      hair.spread = .75
+      hair.spread = .56
       hair.lift = .73
       const ruff = smooth(Math.abs(p.x),.124,.284)*(1-smooth(p.x,.341,.55))
       return (.021+.012*random())*(.85+.49*ruff+.25*cuff)

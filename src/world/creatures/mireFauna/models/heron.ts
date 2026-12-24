@@ -199,7 +199,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
         // Turn the broad vanes onto the flank around the long axis of each
         // section, leaving the elbow's actual pivot where the arm took it.
         coverts.rotation.z = 1.41*fold
-        coverts.scale.x = 1-.27*fold
+        coverts.scale.x = 1-.47*fold
         hand.rotateZ(1.48*fold)
         hand.scale.set(1-.68*fold,1,1+.122*fold)
       }

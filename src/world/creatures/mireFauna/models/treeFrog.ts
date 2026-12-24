@@ -6,7 +6,7 @@ import { limb, point, unit } from './limb'
 import type { MireBuilder, MireModel, TreeFrogPose } from './types'
 
 const fern = color(0x388646), lime = color(0x95ce48), cream = color(0xffefb0)
-const honey = color(0xf6ad42), moss = color(0x224937), black = color(0x101d21)
+const honey = color(0xf4b737), moss = color(0x224937), black = color(0x101d21)
 const stand = .019
 
 export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale = 1) => {
@@ -87,7 +87,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       skin.loft([[x+.13,-1.68,z+dz*.14,.104],[x+dx*.59,-1.59,z+dz*.61,.088],
         [x+dx,-1.80,z+dz,.071]],(_p,h,f,t)=>mix(lime,honey,.92*t),{rings:5,steps:1,near:'only'})
       skin.loft([[x+dx-.203,-1.78,z+dz,.044],[x+dx,-1.793,z+dz,.103,.193],
-        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:6,steps:1,near:'only'})
+        [x+dx+.206,-1.796,z+dz,.03]],honey,{rings:fore ? 6 : 5,steps:1,near:'only'})
     }
   }
   skin.over(trunk)
@@ -104,7 +104,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,12)
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
     const lip = [[.011,-.002,.0187*s,.00031],[.018,-.001,.0133*s,.00032],
-      [.02153,.00019,.0072*s,.00033],[.02246,.00041,.0039*s,.00031],[.02249,.00046,0,.00031]]
+      [.02153,.00019,.0072*s,.00033],[.02246,.00041,.0039*s,.00031],[.02254,.00046,0,.00031]]
     mask.tube(lip,moss,5)
     mask.tube(lip.map(([x,y,z,r])=>[x-.00011,y-.00051,z,r*1.32]),cream,5,1)
     // Concentric rings turn from a round cornea into a horizontal pupil.
@@ -118,9 +118,9 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     (_p,h,f,t)=>{
       if (t>.79) return black
       const a = Math.atan2(f,h)
-      const net = Math.abs(Math.sin(9*a+17*t)*Math.cos(6*a-13*t))
+      const net = Math.max(Math.cos(8*a+29*t),Math.sin(9*a-24*t))
       const gleam = mix(honey,cream,.23+.24*h+.14*Math.cos(13*a))
-      return mix(gleam,black,t<.24 ? .82 : .56*smooth(net,.43,.85))
+      return mix(gleam,black,t<.24 ? .82 : .66*smooth(net,.74,.995))
     },{axis:[-s,0,0],rings:9,nearRings:24,steps:1,near:true})
     gaze.oval([.012,.011,.02277*s],[.0008,.0008,.00054],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
