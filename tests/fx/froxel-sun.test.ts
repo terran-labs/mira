@@ -6,6 +6,8 @@ import { froxelGrid } from '../../src/fx/post/froxelGrid'
 import { FroxelSun, froxelTurnCut, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
+import { SHAFT_LOOKS } from '../../src/world/weather/shaftLooks'
+import { postVolumetricFogLook } from '../../src/fx/post/params'
 import type { SkyShade } from '../../src/world/weather/skyShade'
 import type { TerrainShade } from '../../src/world/weather/terrainShade'
 
@@ -81,6 +83,17 @@ it('matches fogSunShaftShare across night, twilight and daylight while preservin
   } finally { model.dispose() }
 })
 
+it('veils open sunlit air no more than the look in force allows, as the march does (#890)', () => {
+  const model = new FroxelSun(sunlight()), before = postVolumetricFogLook.value
+  try {
+    SHAFT_LOOKS.forEach((look, i) => {
+      postVolumetricFogLook.value = i
+      model.update(1)
+      expect(model['open'].value).toBe(look.open)
+    })
+  } finally { postVolumetricFogLook.value = before; model.dispose() }
+})
+
 it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {
   const model = new FroxelSun(sunlight())
   try {
@@ -138,6 +151,9 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
       expect(shaders[0]).toMatch(clouds)
       expect(shaders[1]).not.toMatch(shadow)
       expect(shaders[1]).not.toMatch(clouds)
+      // The sun's glow leaves injection beside the lamps' light, never mixed into it: only the glow is
+      // thinned in open air, so headlight beams keep their strength.
+      expect(shaders[0]).toMatch(lang === 'WGSL' ? /@location\( ?1 ?\)\s*m1\s*:\s*vec[24]/ : /layout\( ?location ?= ?1 ?\)\s*out/)
     } finally { fog.dispose() }
   },
 )

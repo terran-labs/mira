@@ -1,6 +1,5 @@
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Texture } from 'three/webgpu'
-import { Fn, If, dot, float, inverseSqrt, max, smoothstep, texture, uniform, wgslFn } from 'three/tsl'
-import { enableF16, useShaderF16 } from '../../core/shaderF16'
+import { Fn, If, dot, float, inverseSqrt, max, smoothstep, texture, uniform, vec2 } from 'three/tsl'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { fogDensity } from '../../world/sky/skyParams'
 import { aerialHeightNow, fogLighting } from '../../world/weather/fog'
@@ -11,23 +10,9 @@ import type { SunSource } from './PostChain'
 import { postVolumetricFogAmbient, postVolumetricFogAnisotropy, postVolumetricFogDensity, postVolumetricFogDistance, postVolumetricFogHeight, postVolumetricFogShafts, postVolumetricFogShade } from './params'
 import { cascadeAxis, cascadeLight, overLand } from './cascadeLight'
 import { FROXEL_FAR } from './froxelGrid'
-import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, fogSunShaftShare, usableCascades } from './volumetricFog'
+import { FOG_CASCADE_SLOTS, FOG_HAZE_GLOW, TERRAIN_SHADE_SOFT, beamShareNode, fogSunShaftShare, usableCascades } from './volumetricFog'
 
 type N = any // TSL node
-
-const froxelSunDirectF16 = wgslFn(`
-fn froxelSunDirectF16(
-  hgIn: vec4<f32>, cosIn: f32, phaseCapIn: f32, visIn: f32, shadeDepthIn: f32,
-  sunlightIn: vec3<f32>, extraIn: f32, shaftsIn: f32, carrierIn: f32
-) -> vec3<f32> {
-  let base = max(f16(hgIn.x) - f16(hgIn.y) * f16(clamp(cosIn, -1.0, 1.0)), 0.0001h);
-  let inv = inverseSqrt(base);
-  let phase = min(f16(hgIn.z) * inv * inv * inv, f16(phaseCapIn));
-  let direct = clamp(1.0h - (1.0h - f16(visIn)) * f16(shadeDepthIn), 0.0h, 1.0h);
-  let scatter = f16(extraIn * shaftsIn + carrierIn * ${FOG_HAZE_GLOW});
-  return vec3<f32>(vec3<f16>(min(sunlightIn, vec3<f32>(60000.0))) * (phase * direct * scatter));
-}
-`)
 
 export interface FroxelSunInputs {
   source: SunSource
@@ -65,6 +50,8 @@ export class FroxelSun {
   private readonly phaseCap = uniform(1)
   private readonly shafts = uniform(1)
   private readonly shadeDepth = uniform(1)
+  /** Share of its glow a sight line through open sunlit air keeps (weather/shaftLooks.ts). */
+  private readonly open = uniform(1)
   private readonly count = uniform(0)
   private readonly cascades: ReturnType<typeof usableCascades> = []
   private readonly slots
@@ -96,6 +83,7 @@ export class FroxelSun {
     this.anisotropy.value = g
     this.hgParams.value.set(1 + g * g, 2 * g, (1 - g * g) / (4 * Math.PI), 0)
     this.phaseCap.value = look.phaseCap
+    this.open.value = Math.min(1, Math.max(0, look.open))
     this.shafts.value = postVolumetricFogShafts.value * look.glow
     this.shadeDepth.value = postVolumetricFogShade.value
     this.reach.value = Math.min(FROXEL_FAR, Math.max(20, postVolumetricFogDistance.value))
@@ -128,14 +116,22 @@ export class FroxelSun {
     })
   }
 
-  scattering(world: N, ray: N, carrier: N, extra: N, slabDepth: N): N {
+  /** The sky's light scattered by a cell's air: everything but the sun's and the lamps'. */
+  fill(carrier: N, extra: N): N {
+    // Haze and banks already colour the scene. Only illumination is added to them.
+    return this.sky.mul(extra).add(this.carrierSky.mul(carrier))
+  }
+
+  /**
+   * A cell's glow in the sun, before the sun's colour and the angle to it, which are the same all along
+   * a sight line: x what the sun reaches, y as if it reached all of it. Kept apart from the cell's other
+   * light because how much of it is drawn depends on the whole sight line (`kept`).
+   */
+  glow(world: N, carrier: N, extra: N, slabDepth: N): N {
     return Fn((_: unknown[], builder: N) => {
-      const useF16 = useShaderF16(builder)
-      if (useF16) enableF16(builder)
       const isWebGPU = Boolean(builder?.renderer?.backend?.isWebGPUBackend && typeof builder?.enableDirective === 'function')
       const hasCompare = builder?.renderer?.hasCompatibility?.('depthTextureCompare') !== false
-      // Haze and banks already colour the scene. Only directional illumination is added to them.
-      const radiance = this.sky.mul(extra).add(this.carrierSky.mul(carrier)).toVar()
+      const glow = vec2(0).toVar()
       If(dot(this.sunlight, this.sunlight).greaterThan(0).and(extra.add(carrier).greaterThan(1e-7)), () => {
         const visibility = float(1).toVar()
         const shade = this.inputs.source.terrainShade, air = this.inputs.source.skyShade
@@ -160,23 +156,27 @@ export class FroxelSun {
           }))
           if (this.inputs.cloudVisibility) visibility.mulAssign(this.inputs.cloudVisibility(world))
         })
-        const cosVal = dot(ray, this.direction)
-        if (useF16) {
-          radiance.addAssign(froxelSunDirectF16({
-            hgIn: this.hgParams, cosIn: cosVal, phaseCapIn: this.phaseCap, visIn: visibility, shadeDepthIn: this.shadeDepth,
-            sunlightIn: this.sunlight, extraIn: extra, shaftsIn: this.shafts, carrierIn: carrier,
-          }) as N)
-        } else {
-          const base = this.hgParams.x.sub(this.hgParams.y.mul(cosVal.clamp(-1, 1))).max(1e-4)
-          const inv = inverseSqrt(base).toVar()
-          const phase = this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap)
-          const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
-          radiance.addAssign(this.sunlight.mul(phase).mul(direct).mul(extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW))))
-        }
+        const direct = visibility.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
+        const all = extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)).toVar()
+        glow.assign(vec2(all.mul(direct), all))
       })
-      return radiance
+      return glow
     })()
   }
+
+  /** The sun's light scattered toward the eye along `ray`, for a unit of glow. */
+  toward(ray: N): N {
+    const base = this.hgParams.x.sub(this.hgParams.y.mul(dot(ray, this.direction).clamp(-1, 1))).max(1e-4)
+    const inv = inverseSqrt(base).toVar()
+    return this.sunlight.mul(this.hgParams.z.mul(inv).mul(inv).mul(inv).min(this.phaseCap))
+  }
+
+  /**
+   * The glow drawn, of what was gathered along a sight line. One that also crosses shadow keeps all of
+   * it, so a beam stands out; one through open sunlit air keeps the look's open share, so neither the sky
+   * nor a peak under the sun is veiled (#890). The march has the same rule.
+   */
+  kept(glow: N): N { return glow.x.mul(beamShareNode(glow.x, glow.y, this.open)) }
 
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
 }

@@ -24,17 +24,20 @@
  *
  * With directional lighting enabled, the same cells also scatter the sky and the shadowed
  * sun or moon. Only additional mist attenuates the composite; material fog keeps its extinction.
+ * The sun's glow is kept in a second, two channel output of the injection draw: how much of it a
+ * sight line keeps depends on how much of the line is in shadow, which only the gathering knows.
  *
- * Costs: two small draws a frame and two half-float atlases (three targets with the history).
+ * Costs: two small draws a frame and two half-float atlases (three targets with the history), and
+ * with directional lighting a two channel atlas and its history.
  * Off (post.froxelFog 0, or a level whose post.froxelSlices is 0) nothing is built or drawn.
  * With no lamp lit the two draws are skipped and the lookup is one uniform test a pixel.
  */
 import {
-  ClampToEdgeWrapping, HalfFloatType, LinearFilter, Matrix4, Node, NodeMaterial, NodeUpdateType, QuadMesh, RGBAFormat, RenderTarget, RendererUtils,
+  ClampToEdgeWrapping, HalfFloatType, LinearFilter, Matrix4, Node, NodeMaterial, NodeUpdateType, QuadMesh, RGBAFormat, RGFormat, RenderTarget, RendererUtils,
   StorageTexture, Vector3, Vector4, type Camera, type Texture, type WebGPURenderer,
 } from 'three/webgpu'
 import {
-  Break, Fn, If, Loop, acos, clamp, dot, exp, float, floor, fract, getViewPosition, globalId, int, inverseSqrt, ivec2, log, max, min, mix, texture,
+  Break, Fn, If, Loop, acos, clamp, dot, exp, float, floor, fract, getViewPosition, globalId, int, inverseSqrt, ivec2, log, max, min, mix, outputStruct, property, texture,
   textureStore, smoothstep, uniform, uniformArray, uvec2, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -99,6 +102,9 @@ export class FroxelFogNode extends Node {
   private readonly gatherMaterial = new NodeMaterial()
   private readonly historyNode: N
   private readonly injectedNode: N
+  /** The sun's glow (FroxelSun.glow): last frame's and this one's. Only with directional lighting. */
+  private readonly glowHistoryNode?: N
+  private readonly glowNode?: N
   private readonly outNode: N
 
   private readonly u = {
@@ -136,10 +142,17 @@ export class FroxelFogNode extends Node {
     super('float')
     if (sunlight) this.sun = new FroxelSun(sunlight)
     const opts = { depthBuffer: false, generateMipmaps: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping }
-    const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
+    const cells = { ...opts, count: this.sun ? 2 : 1 }
+    const a = new RenderTarget(grid.atlasWidth, grid.atlasHeight, cells), b = new RenderTarget(grid.atlasWidth, grid.atlasHeight, cells)
     this.gathered = new RenderTarget(grid.atlasWidth, grid.atlasHeight, opts)
     a.texture.name = 'Froxel light and mist A'; b.texture.name = 'Froxel light and mist B'
     this.gathered.texture.name = 'Froxel light gathered along the view'
+    if (this.sun) {
+      a.textures[1].format = b.textures[1].format = RGFormat
+      a.textures[1].name = 'Froxel sun glow A'; b.textures[1].name = 'Froxel sun glow B'
+      this.glowHistoryNode = texture(a.textures[1])
+      this.glowNode = texture(b.textures[1])
+    }
     this.targets = [a, b]
     this.gatheredStorage = new StorageTexture(grid.atlasWidth, grid.atlasHeight)
     this.gatheredStorage.type = HalfFloatType
@@ -184,8 +197,10 @@ export class FroxelFogNode extends Node {
 
   private injectGraph(): N {
     const g = this.grid, u = this.u, banks = this.banks
-    return Fn(() => {
+    const sunOut = this.sun ? (property as N)('vec2', 'froxelSunGlow') : undefined
+    const cellLight = Fn(() => {
       const out = vec4(0).toVar()
+      sunOut?.assign(vec2(0))
       const { view, slice } = this.cell()
       If(slice.lessThan(g.slices - 0.5), () => {
         // The cell's sight line, and the point in it sampled this frame.
@@ -305,7 +320,9 @@ export class FroxelFogNode extends Node {
           emission.assign(rawLamp.div(float(1).add(lampLum.mul(1 / FROXEL_LAMP_EMISSION_CAP))))
         })
         if (this.sun) {
-          emission.addAssign(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
+          const carrier = sigma.mul(this.reachWeight(centre)).toVar()
+          emission.addAssign(this.sun.fill(carrier, extra))
+          sunOut.assign(this.sun.glow(world, carrier, extra, centre.mul(LOG_SPAN / g.slices)))
         }
         const fresh: N = vec4(emission, sigma).toVar()
         out.assign(fresh)
@@ -325,14 +342,20 @@ export class FroxelFogNode extends Node {
               const prevView = vec2(ndcX.mul(0.5).add(0.5), ndcY.mul(-0.5).add(0.5)).toVar()
               If(prevView.x.greaterThan(0).and(prevView.x.lessThan(1)).and(prevView.y.greaterThan(0)).and(prevView.y.lessThan(1)), () => {
                 const k = floor(max(s, 0)).toVar(), f = clamp(s.sub(k), 0, 1)
-                const old: N = mix(
-                  this.historyNode.sample(this.atlasAt(prevView, k)).level(float(0)),
-                  this.historyNode.sample(this.atlasAt(prevView, min(k.add(1), g.slices - 1))).level(float(0)), f,
-                ).toVar()
+                const atNear = this.atlasAt(prevView, k).toVar(), atFar = this.atlasAt(prevView, min(k.add(1), g.slices - 1)).toVar()
+                const last = (map: N): N => mix(map.sample(atNear).level(float(0)), map.sample(atFar).level(float(0)), f)
+                const old: N = last(this.historyNode).toVar()
                 // Let the history go where the light changed: a beam that swung away leaves no trail.
                 const now = dot(fresh.rgb, vec3(1 / 3)), then = dot(old.rgb, vec3(1 / 3))
-                const change = clamp(now.sub(then).abs().div(max(max(now, then), 1e-6)), 0, 1).toVar()
-                out.assign(mix(old, fresh, float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))))
+                const keep = (a: N, b: N): N => {
+                  const change = clamp(a.sub(b).abs().div(max(max(a, b), 1e-6)), 0, 1).toVar()
+                  return float(FROXEL_BLEND).add(change.mul(change).mul(1 - FROXEL_BLEND))
+                }
+                out.assign(mix(old, fresh, keep(now, then)))
+                if (sunOut) {
+                  const oldGlow: N = last(this.glowHistoryNode).xy.toVar()
+                  sunOut.assign(mix(oldGlow, sunOut, keep(sunOut.x, oldGlow.x)))
+                }
               })
             })
           })
@@ -340,6 +363,7 @@ export class FroxelFogNode extends Node {
       })
       return out
     })()
+    return sunOut ? outputStruct(cellLight, sunOut) : cellLight
   }
 
   private reachWeight(distance: N): N {
@@ -374,7 +398,9 @@ export class FroxelFogNode extends Node {
       If(slice.lessThan(g.slices - 0.5), () => {
         const gatheredLight = vec3(0).toVar(), through = float(1).toVar()
         const extraDepth = this.sun ? float(0).toVar() : undefined
-        const vertical = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
+        const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
+        const vertical = ray?.y, glow = this.sun ? vec2(0).toVar() : undefined
+        const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const last = int(slice)
         const stepRatio = Math.exp(LOG_SPAN / g.slices)
@@ -384,7 +410,8 @@ export class FroxelFogNode extends Node {
         Loop(g.slices, ({ i }: { i: N }) => {
           If(i.greaterThan(last), () => { Break() })
           const k = float(i)
-          const cell = this.injectedNode.sample(this.atlasAt(view, k)).level(float(0)).toVar()
+          const at = this.atlasAt(view, k).toVar()
+          const cell = this.injectedNode.sample(at).level(float(0)).toVar()
           // The slab's depth: the far end less the near, by the same exponential spacing.
           const depth = near.mul(depthScale).toVar()
           if (extraDepth) {
@@ -395,7 +422,9 @@ export class FroxelFogNode extends Node {
             // Integrate constant emission through the slab. For tiny optical depths,
             // use the limiting slab length to avoid cancellation in 1-exp(-tau).
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
-            gatheredLight.addAssign(cell.rgb.mul(through).mul(length))
+            const seen = through.mul(length).toVar()
+            gatheredLight.addAssign(cell.rgb.mul(seen))
+            glow!.addAssign(this.glowNode.sample(at).level(float(0)).xy.mul(seen))
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
@@ -403,6 +432,7 @@ export class FroxelFogNode extends Node {
           }
           near.mulAssign(stepRatio)
         })
+        if (this.sun) gatheredLight.addAssign(sunColor.mul(this.sun.kept(glow)))
         out.assign(vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
@@ -425,7 +455,9 @@ export class FroxelFogNode extends Node {
         const extraDepth = this.sun ? float(0).toVar() : undefined
         const extraAlpha = this.sun ? float(0).toVar() : undefined
         const view = vec2(float(x).add(0.5).mul(1 / g.width), float(y).add(0.5).mul(1 / g.height))
-        const vertical = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).y.toVar() : undefined
+        const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
+        const vertical = ray?.y, glow = this.sun ? vec2(0).toVar() : undefined
+        const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const near = float(FROXEL_NEAR).toVar()
         Loop(g.slices, ({ i }: { i: N }) => {
@@ -442,13 +474,16 @@ export class FroxelFogNode extends Node {
             const extinction = cell.a.add(extra).toVar()
             const transmit = exp(extinction.mul(depth).negate()).toVar()
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
-            gatheredLight.addAssign(cell.rgb.mul(through).mul(length))
+            const seen = through.mul(length).toVar()
+            gatheredLight.addAssign(cell.rgb.mul(seen))
+            glow!.addAssign(this.glowNode.load(ivec2(px, py)).level(0).xy.mul(seen))
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
             through.mulAssign(exp(cell.a.mul(depth).negate()))
           }
-          textureStore(this.gatheredStorage, uvec2(px, py), vec4(gatheredLight, extraAlpha ?? through)).toWriteOnly()
+          const total = this.sun ? gatheredLight.add(sunColor.mul(this.sun.kept(glow))) : gatheredLight
+          textureStore(this.gatheredStorage, uvec2(px, py), vec4(total, extraAlpha ?? through)).toWriteOnly()
           near.mulAssign(stepRatio)
         })
       })
@@ -523,11 +558,13 @@ export class FroxelFogNode extends Node {
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     const readTarget = this.targets[this.read], writeTarget = this.targets[1 - this.read]
     this.historyNode.value = readTarget.texture
+    if (this.glowHistoryNode) this.glowHistoryNode.value = readTarget.textures[1]
     try {
       renderer.setRenderTarget(writeTarget)
       _quad.material = this.injectMaterial; _quad.name = 'Froxel inject'
       _quad.render(renderer)
       this.injectedNode.value = writeTarget.texture as Texture
+      if (this.glowNode) this.glowNode.value = writeTarget.textures[1]
       const backend = (renderer as unknown as { backend?: { isWebGPUBackend?: boolean; device?: unknown } }).backend
       const useCompute = Boolean(
         backend?.isWebGPUBackend && backend.device &&

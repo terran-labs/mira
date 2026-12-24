@@ -44,7 +44,7 @@
  */
 import { DepthTexture, GreaterEqualCompare, LessEqualCompare, Matrix4, Vector2, Vector3, Vector4, type DirectionalLight, type Node, type Texture } from 'three/webgpu'
 import {
-  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, renderGroup, rtt, screenCoordinate,
+  Fn, If, Loop, acos, dot, exp, float, floor, getViewPosition, inverseSqrt, max, min, mix, renderGroup, rtt, screenCoordinate,
   select, smoothstep, texture, uniform, uniformArray, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -110,6 +110,9 @@ export function beamShare(shadowed: number, open: number): number {
   const t = Math.min(1, Math.max(0, (Number.isFinite(shadowed) ? shadowed : 0) / FOG_BEAM_KNEE))
   return o + (1 - o) * t * t * (3 - 2 * t)
 }
+/** The same for a shader, from the glow of a sight line's air that is in sunlight and of all of it. The march and the froxel volume share it. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export const beamShareNode = (lit: any, all: any, open: any): any => mix(open, float(1), smoothstep(0, FOG_BEAM_KNEE, float(1).sub(lit.div(all.max(1e-6)))))
 /** The glow one sight line may add, in scene radiance: a slider at its top must not white the frame out. */
 export const FOG_GLOW_MOST = 24
 /** Metres over which the air goes from the land's shadow to sunlight at the shadow's top: a soft shaft edge. */
@@ -658,16 +661,7 @@ export function volumetricFog(
       })
       // The sunlit air's glow: all of it where the sight line also crosses shadow, a look's open share where it does not.
       If(hasShadow.and(glowLit.greaterThan(1e-6)), () => {
-        const share = open.toVar()
-        If(glowLit.lessThan(glowAll), () => {
-          const crossed = float(1).sub(glowLit.div(glowAll.max(1e-6))).toVar()
-          If(crossed.greaterThanEqual(FOG_BEAM_KNEE), () => {
-            share.assign(1)
-          }).Else(() => {
-            share.assign(open.add(open.oneMinus().mul(hermite(crossed, 0, 1 / FOG_BEAM_KNEE))))
-          })
-        })
-        radiance.addAssign(sunTerm.mul(glowLit).mul(share))
+        radiance.addAssign(sunTerm.mul(glowLit).mul(beamShareNode(glowLit, glowAll, open)))
       })
       // Shadowed air takes back sunlight the sky and the scene's haze were drawn with: most toward
       // the sun, where that light is strongest, and never all of it.
