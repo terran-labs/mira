@@ -100,6 +100,8 @@ export interface FissureOptions {
   timings?: Record<string, number>
 }
 
+/** How far behind its mouth a cleft's cut begins (m). */
+const MOUTH_BACK = 8
 const wrap = (d: number, size: number) => d - size * Math.round(d / size)
 const unit = (h: number) => h / 4294967296
 const smooth = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
@@ -260,7 +262,8 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       const shape = (x: number, z: number): [number, number] => {
         const dx = wrap(x - cx, size), dz = wrap(z - cz, size)
         const a = dx * ux + dz * uz
-        if (a < 0) return [NaN, NaN]
+        // From 8 m behind the mouth, so the corner of the shelf's back wall does not pinch the way in.
+        if (a < -MOUTH_BACK) return [NaN, NaN]
         if (a <= bowlAt) return [a, Math.max(0, Math.abs(-dx * uz + dz * ux) - halfAt(a))]
         const bx = wrap(x - ex, size), bz = wrap(z - ez, size)
         return [a, Math.max(0, Math.sqrt(bx * bx + bz * bz) - bowl)]
@@ -271,12 +274,13 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       }
       // The mouth meets its own shelf at the floor's level, so the shelf's keep-out does not stop
       // it there; it may never lower any shelf below this floor, nor touch another shelf.
-      const mouth = (x: number, z: number) => target(x, z) >= floor - 0.01 && ownShelf(x, z)
+      const mouth = (x: number, z: number) => target(x, z) >= floor - 0.01 && (ownShelf(x, z) ||
+        wrap(x - cx, size) * ux + wrap(z - cz, size) * uz < 4)
       // Reach wide enough that a wall always meets the hill inside the box: a cell the wall would
       // still need cut deeper than the lateral cap means the hill beside is too high, and it is refused.
       const lateralCap = SHELVES.maxCut
       const reach = bowl + lateralCap / F.cleftWall + 2 * cell
-      const c = carve(cx, cz, cx + ux * length, cz + uz * length, reach, F.roadClear, lateralCap, target, mouth)
+      const c = carve(cx - ux * MOUTH_BACK, cz - uz * MOUTH_BACK, cx + ux * length, cz + uz * length, reach, F.roadClear, lateralCap, target, mouth)
       if (!c) { tally(`cleft.blocked.${blockedBy}`); continue }
       if (!accept(c)) { tally('cleft.step'); continue }
       // The line, every 2 m, and its floor kept clear of trees and rocks.

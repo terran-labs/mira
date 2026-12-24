@@ -13,7 +13,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
-import type { GraniteFissure } from '../../src/world/terrain/alpineGeo/fissures'
+import { FISSURES, type GraniteFissure } from '../../src/world/terrain/alpineGeo/fissures'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 
 const SEEDS = [894493, 2024, 4242, 123, 555]
@@ -47,6 +47,9 @@ function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'cle
     const nx = -tz / tl, nz = tx / tl, cx = p[4 * s], cz = p[4 * s + 1]
     const at = (o: number) => sn.heightAt(cx + nx * o, cz + nz * o)
     if (kind === 'clefts') {
+      // The turning bowl at the end is round: a chord across it near the end wall is not a slot.
+      // The bowl itself is FISSURES.cleftBowl * 2 across.
+      if ((p.length / 4 - 1 - s) * 2 < FISSURES.cleftBowl) continue
       const floor = p[4 * s + 2]
       if (Math.abs(at(0) - floor) > 1) continue
       let a = 0, b = 0
