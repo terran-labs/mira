@@ -72,6 +72,30 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
         // below the opening still leaves a hard cuff at the shoulder or hip.
         const uses = new Uint8Array(position.count)
         for (const i of skin.geometry.index!.array) uses[i]++
+        // A belly vertex pulled towards whichever leg was nearest made a
+        // tooth in the outline on every stride, even with normalized weights.
+        const limbBones = new Map<THREE.Object3D, number>()
+        for (const [j, leg] of rig.legs.entries()) {
+          for (const bone of [leg.upper, leg.lower, leg.cannon, leg.foot]) limbBones.set(bone, j)
+        }
+        const legShare = rig.legs.map(() => new Float32Array(position.count))
+        for (let i = 0; i < position.count; i++) {
+          if (uses[i] < 2) continue
+          for (let k = 0; k < 4; k++) {
+            const bone = skin.skeleton.bones[skinIndex.getComponent(i, k)]
+            const j = limbBones.get(bone)
+            if (j !== undefined) legShare[j][i] += skinWeight.getComponent(i, k)
+          }
+        }
+        const index = skin.geometry.index!.array
+        for (let i = 0; i < index.length; i++) {
+          const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
+          if (position.getZ(a) * position.getZ(b) > 0 && position.getX(a) * position.getX(b) > 0) continue
+          // Opposing legs must relinquish the belly before reaching a midline.
+          if (legShare.some(w => Math.abs(w[a] - w[b]) > .5)) {
+            throw Error(`Abrupt pull across ${skin.name} between ${a} and ${b}`)
+          }
+        }
         const soles = rig.legs.map((leg, j) => {
           const spec = species.legs[j], vertices = []
           let low = Infinity, flank = false
@@ -114,7 +138,9 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
           raised.y = ground(raised.x, raised.z) + species.walk.lift * scale * Math.sin(t * Math.PI)
           applyCreaturePose(rig, member, pose)
           animate(t, { feed: Math.max(0, 1 - t * 2), alert: Math.max(0, 2*t - 1), turn: 2.3,
-            pace: Math.sin(t * Math.PI), stride: t, rest: 0 })
+            pace: Math.sin(t * Math.PI), stride: 2 * t, rest: 0,
+            gait: t < .5 ? species.walk : species.fast,
+            gaze: t < .5 ? undefined : { eyes: 2.4, head: 2.3, neck: 2.1, chest: 1.9 } })
           applyCreatureLegs(rig, member, pose)
           top.updateMatrixWorld(true)
           const draw = skinPlacer(skin, new THREE.Matrix4())

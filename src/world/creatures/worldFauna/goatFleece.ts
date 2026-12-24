@@ -16,11 +16,12 @@ const hairs: Record<Patch, readonly [number, number, number, number]> = {
 // The long side locks start on the flank, sweep back and fall over the
 // front of the thigh. The fold stays visible when the hind leg comes up.
 function skirt(p: THREE.Vector3) {
-  return smooth(Math.abs(p.z), .109, .164) * (1 - smooth(Math.abs(p.x + .111), .034, .122))
+  const fold = p.x + .111 - .31 * (p.y - .657) + .013 * Math.sin(36 * p.y)
+  return smooth(Math.abs(p.z), .109, .164) * (1 - smooth(Math.abs(fold), .034, .122))
     * (1 - smooth(Math.abs(p.y - .657), .075, .18))
 }
 
-export function comb(ctx: Coat, patch: Patch, length: number) {
+export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
   const trunk = patch === 'back'
   const chin = patch === 'chin', random = ctx.random
   return (surface: THREE.BufferGeometry, level: number) => {
@@ -41,7 +42,10 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       const relief = .64 * wave + .36 * tuft
       if (trunk) {
         const across = x - y * (.47 - .28 * smooth(x, .3, .56)) + .016 * curl + .004 * tuft
-        uv.setXY(i, 1.03 * (-y - .38 * x + Math.abs(z)) - .47 * Math.max(0, y - .52) * smooth(x, .24, .5) + .019 * wave, 3.21 * across + 1.55 * Math.max(0, x - .245) * smooth(y, .46, .73))
+        const along = 1.03 * (-y - .38 * x + Math.abs(z)) - .47 * Math.max(0, y - .52) * smooth(x, .24, .5) + .019 * wave
+        const row = 3.21 * across + 1.55 * Math.max(0, x - .245) * smooth(y, .46, .73)
+        // Short crimped wool on the kid. Break the long grooves in the undercoat too.
+        uv.setXY(i, kid ? 2.1 * along : along, kid ? row + .049 * tuft : row)
       } else {
         uv.setXY(i, uv.getX(i) * .4, uv.getY(i) + .04 * curl + .013 * tuft)
       }
@@ -49,7 +53,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       const crest = trunk ? smooth(y, .89, 1.07) : 0
       const ripple = length * relief * (1 - .76 * crest) * (level === 0 ? .092 : level === 1 ? .052 : 0) * (trunk ? 1 - smooth(x, .49, .6) : 1)
       position.setXYZ(i, x + n.x * ripple, y + n.y * ripple, z + n.z * ripple)
-      const tint = 1 + (level === 0 ? .19 : .098) * relief
+      const tint = 1 + (level === 0 ? .19 : .098) * relief * (kid ? .71 : 1)
       color.setXYZ(i, color.getX(i) * tint, color.getY(i) * tint, color.getZ(i) * tint)
     }
     if (!count) return
@@ -95,7 +99,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
     triangles.set(index.array)
     const along = new THREE.Vector3(), width = new THREE.Vector3(), shade = new THREE.Vector3()
     const lie = new THREE.Vector3()
-    const straw = new THREE.Vector3().fromArray(new THREE.Color(0xe7cca5).toArray())
+    const straw = new THREE.Vector3().fromArray(new THREE.Color(0xf1c7ac).toArray())
     const blend = (dest: THREE.Vector3, attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
       ia: number, ib: number, ic: number, r: number, s: number) =>
       dest.fromBufferAttribute(attr, ia).multiplyScalar(1 - r)
@@ -112,7 +116,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       const crown = trunk ? smooth(n.y, .36, .92) : 0
       const curl = Math.sin(41 * p.x + 23 * p.y + 34 * Math.abs(p.z))
       const mane = trunk ? smooth(p.x, .28, .56) * smooth(p.y, .46, .71) : 0
-      const fold = trunk ? skirt(p) : 0
+      const fold = trunk ? skirt(p) * (kid ? .33 : 1) : 0
       const flyaway = chin ? smooth(p.x, .087, .167) : phone && trunk ? smooth(p.y, .75, .96) : 0
       const sweep = trunk ? -.43 - .45 * crown + .21 * mane - .48 * fold : chin ? -.12 : -.14
       along.set(sweep + .15 * curl + .24 * (random() - .5), -1, .19 * (random() - .5) + .3 * crown * n.z)
@@ -130,7 +134,7 @@ export function comb(ctx: Coat, patch: Patch, length: number) {
       p.addScaledVector(n, -.046 * len)
       pos.setXYZ(start, p.x - width.x, p.y - width.y, p.z - width.z)
       pos.setXYZ(start + 1, p.x + width.x, p.y + width.y, p.z + width.z)
-      p.addScaledVector(along, len).addScaledVector(n, len * (.21 + .21 * random() + .39 * crown) * (1 - .52 * flyaway + (phone ? .34 * crown : 0)))
+      p.addScaledVector(along, len).addScaledVector(n, len * (.21 + .21 * random() + .39 * crown + (kid ? .24 : 0)) * (1 - .52 * flyaway + (phone ? .34 * crown : 0)))
       pos.setXYZ(start + 2, p.x, p.y, p.z)
       shade.multiplyScalar(.62 + .53 * random())
       const u = random(), v = random()
