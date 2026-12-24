@@ -46,8 +46,11 @@ function sail(s: Sculpt, panel: number, side: number, d: number, variant: number
     p.y = (h >= 0 ? 1 : -1)*(.004+.003*Math.sin(u*Math.PI)) +
       (back-front)*-.115*Math.sin(u*Math.PI)*arc
     if (index === 0 || index === rings/2) p.y = 0
-    if (!index || vein) return mix(wine,pink,.23+.21*Math.cos(variant+4*t+u))
-    return mix(dusk,pearl,.14+.78*u+.08*Math.sin(7*t+variant))
+    const film = mix(dusk,pearl,.14+.78*u+.08*Math.sin(7*t+variant))
+    if (index && !vein) return film
+    // Far off a vein is as wide as the triangles beside it, so it carries only the share of colour the fine
+    // veins have up close. At full strength the whole wing turned pink with distance.
+    return mix(film,mix(wine,pink,.23+.21*Math.cos(variant+4*t+u)),[1,.86,index ? .6 : .86][d])
   }, {rings,steps:1,axis:[-side,0,0]})
   if (d === 2) return
   const bone = rows.map((r,i) => {
@@ -171,7 +174,7 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
         [8,5,4][d],d ? 1 : 2)
     })
     sculptPart(ctx,foot,'Gripping toes',(s,d) => {
-      if (d) s.tube([[.015,0,0,.019],[-.087,.01,0,.011]],pearl,4,1)
+      if (d) s.tube([[.015,0,0,.019],[-.087,.01,0,.011]],mix(ink,down,.6),4,1)
       else for (let i = -1; i <= 1; i++) {
         s.loft([[.017,0,i*.006,.012],[-.03,-.007,i*.014,.011],[-.069,.004,i*.021,.008],
           [-.093+.01*Math.abs(i),.019,i*.023,.004]],(p,h,f,t) => mix(ink,down,t),{rings:6,steps:1})
