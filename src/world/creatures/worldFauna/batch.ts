@@ -159,6 +159,9 @@ export class FaunaBatch {
     this.parts.push({ anchor, glossy, levels, root: anchor, scale: new THREE.Vector3(1, 1, 1), hidden: false, mould })
   }
 
+  /** Bones in every skeleton of this batch, once built. */
+  bones = 0
+
   /**
    * Build one of several animals of a single shape. The first is sculpted; the others get their own joints
    * and wear its meshes, so a colony costs one animal's sculpting and one animal's memory. `shape` names it:
@@ -185,8 +188,9 @@ export class FaunaBatch {
   /**
    * Call once every animal is built. `top` holds the animals and sits unmoved at the world origin.
    * Given the `ground` they walk on, every animal standing on it gets a soft shade there (groundShade.ts).
+   * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
    */
-  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground): void {
+  build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): void {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
@@ -200,8 +204,9 @@ export class FaunaBatch {
     // Pad every animal's skeleton (and the warm-up copy) to the same bone count so Three.js
     // WebGPU's SkinningNode (`array<mat4x4<f32>, skeleton.bones.length>`) compiles ONE shared
     // pipeline per material instead of one per species bone count (#762).
-    let maxBones = 0
+    let maxBones = atLeast
     for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
+    this.bones = maxBones
     for (const [root, parts] of byRoot) {
       root.updateMatrixWorld = shownMatrixWorld
       // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a

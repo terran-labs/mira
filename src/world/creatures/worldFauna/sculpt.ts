@@ -400,15 +400,21 @@ export class Sculpt {
    * Close the part. With a batch it becomes one entry in the shared draw and what comes back
    * is the node that carries it: move, turn, scale or hide that node as you would the mesh.
    */
-  finish(animated = false): THREE.Object3D {
+  finish(animated = false, groom?: (geometry: THREE.BufferGeometry, level: number) => void): THREE.Object3D {
+    const finishLevel = (build: Build, level: number) => {
+      const surface = this.geometry(build)
+      // A comb follows the finished normals, including the welded seam of each loft.
+      groom?.(surface, level)
+      return surface
+    }
     if (this.batch) {
       const anchor = new THREE.Object3D()
       anchor.name = this.name
       this.parent.add(anchor)
-      this.batch.add(anchor, this.glossy, this.builds.map(build => build.indices.length ? this.geometry(build) : undefined))
+      this.batch.add(anchor, this.glossy, this.builds.map((build, level) => build.indices.length ? finishLevel(build, level) : undefined))
       return anchor
     }
-    const mesh = new THREE.Mesh(this.geometry(this.builds[0]), this.material)
+    const mesh = new THREE.Mesh(finishLevel(this.builds[0], 0), this.material)
     mesh.name = this.name
     mesh.castShadow = mesh.receiveShadow = !this.mobile
     if (!animated) freezeMatrix(mesh)

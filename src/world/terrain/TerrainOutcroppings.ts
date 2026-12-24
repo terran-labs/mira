@@ -29,7 +29,17 @@ import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
 import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
+import { plantFissureDebris } from './alpineGeo/fissureDressing'
+import { forestOccupancy } from './forest'
+import { waterBodyAt } from '../water/waterBody'
+import { defineParam } from '../../../shared/params'
 import { CliffView } from './alpineCliffs/lod'
+
+/** Share of the clefts' loose scree planted (#820): 0 none, 1 all. Blocks with colliders are always planted. Read when a world's scenery is built. */
+export const fissureDebrisShare = defineParam<number>({
+  group: 'Terrain', scope: 'client', id: 'terrain.fissureScree',
+  label: 'Scree at cleft walls and rims', default: 1, min: 0, max: 1, step: 0.05,
+})
 
 export type OutcropArchetype = 0 | 1 | 2 | 3
 export const OUTCROP_ARCHETYPES = 4
@@ -147,8 +157,10 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
-  /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
+  /** The cliffs' talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
+  /** The clefts' fallen blocks and scree (#820), drawn, collided and listed with the talus. */
+  fissureStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
   private solidSpecs: SolidOutcropSpec[] = []
   private solidObstaclesList: TerrainStaticObstacle[] = []
@@ -293,8 +305,15 @@ export class TerrainOutcroppings implements System {
 
     if (procedural) {
       // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
-      this.talusStones = debris
+      // The clefts' fallen blocks and scree (#820) join the same batch: no draw of their own. They are
+      // planted after the cliffs' talus, so that keeps its poses, and cleared of cliffs the same way.
+      const trees = forestOccupancy(data), sampler = this.sampler
+      const fallen = plantFissureDebris(data, sampler, (x, z, r) =>
+        trees.overlaps(x, z, r, 0.3) || !!waterBodyAt(data, x, z, sampler.heightAt(x, z) - 2, 0, 1), fissureDebrisShare.value)
+      const fromClefts = new Set<GraniteInstance>(fallen)
+      const debris = outsideCliffs([...plantTalus(data, sampler, items), ...fallen], items, geometries[0], data.size)
+      this.talusStones = fallen.length ? debris.filter(s => !fromClefts.has(s)) : debris
+      this.fissureStones = debris.filter(s => fromClefts.has(s))
       if (debris.length) {
         this.talus ??= new ShoreBoulders(this.scene, true)
         this.talus.group.name = 'granite-talus'
@@ -711,6 +730,7 @@ export class TerrainOutcroppings implements System {
   private clear(): void {
     this.talus?.clear()
     this.talusStones = []
+    this.fissureStones = []
     this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider

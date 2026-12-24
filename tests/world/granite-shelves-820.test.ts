@@ -1,0 +1,285 @@
+/**
+ * Granite shelves (#820). What must stay true:
+ *  - Off (the default on every channel, and every saved world without the stamp), the ground is
+ *    exactly what it was. (Saved worlds shifting under parked vehicles.)
+ *  - A fresh Alpine world stamps it on. An Alpine link shared before shelves existed (the compact
+ *    `terrain.alpineRevision=2` form, which expands to the Sierra preset) opens without them and on
+ *    the same ground; a link shared from a world with shelves carries link version 1 (#827) and opens
+ *    with them.
+ *  - On, the ground is finite, seamless and the same twice. (Seam steps, NaN collisions, two
+ *    players on different ground.)
+ *  - On the finished world, after every later pass has had its say: each shelf floor is level
+ *    enough to park on, no tree stands on a shelf or its approach, and every shelf is joined to
+ *    the arrival pad by ground a vehicle can climb (the drive test holds an Omega's width). (A ledge you cannot reach, or one
+ *    you drive onto and cannot leave.)
+ *
+ * The climbing limit is the Buggy's own tested ramp (tests/vehicles2/buggy-shared-chassis-570:
+ * a 14 degree climb), not a number of this test's choosing.
+ */
+import { afterAll, describe, expect, it } from 'vitest'
+import { applyPlanet, applyWorldLink, encodeWorld } from '../../src/world/planets'
+import { alpineShelves } from '../../shared/previewParams'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain, shapePass, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
+import { alpineGeomorphPass, graniteShelvesPass } from '../../src/world/terrain/alpineGeo/pass'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
+import { defaultPasses } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
+import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
+import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
+import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
+import { ROAD_ENVELOPE, SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
+
+afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
+
+/** The Buggy's tested climb (buggy-shared-chassis-570.test.ts), as rise over run. */
+const TESTED_CLIMB = Math.tan(14 * Math.PI / 180)
+/** The owner's world in #820, and two more. */
+/** The owner's world in #820, two more, and the review's repro worlds (42: a later approach cut an
+ * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf). */
+const SEEDS = [894493, 4, 7, 42, 4242]
+
+/** Shelves, then goat ledges (prototype): the same shape and the same rules. */
+const benches = (d: TerrainData) => [...(d.graniteShelves ?? []), ...(d.goatLedges ?? [])]
+
+function alpine(seed: number, shelves: number) {
+  applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+  return { ...currentTerrainSettings(), alpineShelves: shelves }
+}
+
+const worlds = new Map<number, TerrainData>()
+function world(seed: number): TerrainData {
+  let d = worlds.get(seed)
+  if (!d) { d = generateTerrain(seed, alpine(seed, 1)); worlds.set(seed, d) }
+  return d
+}
+
+/**
+ * The ground joined to the arrival pad by steps between neighbouring 4 m cells within the tested
+ * climb, over cells whose own slope across 8 m is within it too (no zig-zagging up a hillside). The Omega's width on the carved approaches is held by the drive test
+ * (tests/vehicles2/granite-shelf-drive-820), which drives one up and down.
+ */
+function joined(d: TerrainData, startX: number, startZ: number): Uint8Array {
+  const n = d.resolution, m = n - 1, h = d.heights, c = d.cell
+  const at = (i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
+  const seen = new Uint8Array(m * m), queue = new Int32Array(m * m)
+  let head = 0, tail = 0
+  const start = cellOf(d, startX, startZ)
+  seen[start] = 1; queue[tail++] = start
+  while (head < tail) {
+    const k = queue[head++], i = k % m, j = (k - i) / m, y = at(i, j)
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+      if (!di && !dj) continue
+      const q = ((j + dj + m) % m) * m + (i + di + m) % m
+      if (seen[q] || Math.abs(at(i + di, j + dj) - y) / (c * Math.hypot(di, dj)) > TESTED_CLIMB) continue
+      // The cell itself must be ground a vehicle can hold (its slope across 8 m within the climb).
+      const ii = i + di, jj = j + dj
+      if (Math.hypot(at(ii + 1, jj) - at(ii - 1, jj), at(ii, jj + 1) - at(ii, jj - 1)) / (2 * c) > TESTED_CLIMB) continue
+      seen[q] = 1; queue[tail++] = q
+    }
+  }
+  return seen
+}
+
+function cellOf(d: TerrainData, x: number, z: number): number {
+  const m = d.resolution - 1, half = d.size / 2
+  const i = ((Math.round((x + half) / d.cell) % m) + m) % m, j = ((Math.round((z + half) / d.cell) % m) + m) % m
+  return j * m + i
+}
+
+describe('granite shelves (#820)', () => {
+  // The owner (#1054): terrain that is better in every way reaches every world, saved ones too. A link
+  // made before the shelves, or after, opens on shelved ground, and no link names the setting.
+  it('opens old and new Alpine links on shelved ground', () => {
+    expect(alpineShelves.def.default).toBe(1)
+    applyWorldLink('alpine.894493~terrain.alpineRevision=2')
+    expect(currentTerrainSettings()).toMatchObject({ alpineRevision: 2, alpineShelves: 1 })
+    applyPlanet('alpine', 894493, { nameSeed: 0, fresh: true })
+    const link = encodeWorld()
+    expect(link).not.toContain('terrain.alpineShelves=')
+    applyWorldLink(link)
+    expect(currentTerrainSettings().alpineShelves).toBe(1)
+  })
+
+  it('leaves the ground unchanged when off', () => {
+    const off = alpine(4, 0)
+    const withPass = generateTerrain(4, off, { passes: [shapePass, alpineGeomorphPass, graniteShelvesPass] })
+    const without = generateTerrain(4, off, { passes: [shapePass, alpineGeomorphPass] })
+    expect(terrainChecksum(withPass)).toBe(terrainChecksum(without))
+    expect(withPass.graniteShelves).toBeUndefined()
+  })
+
+  // Bug caught: a cut wall that ends in mid air under steeper ground (review N1: seed 894493 at
+  // x 748 z -548 dropped 38 m beside untouched ground, 4242 at (152, 516) 40 m). Wherever a carved cell
+  // meets one the pass left alone, the step between them may not exceed what the hill already had
+  // there or the pass's own limit (SHELVES.maxStep, the wall's rise across one and a half cells),
+  // whichever is greater.
+  it('leaves no new step against untouched ground', () => {
+    const limit = SHELVES.maxStep + 0.01
+    for (const seed of SEEDS) {
+      const on = world(seed), off = generateTerrain(seed, alpine(seed, 0))
+      const n = on.resolution, m = n - 1, a = on.heights, b = off.heights
+      expect(on.cell).toBe(4)
+      const at = (h: Float32Array, i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
+      let worst = 0, where = ''
+      for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+        if (Math.abs(at(a, i, j) - at(b, i, j)) < 0.01) continue
+        for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (Math.abs(at(a, i + di, j + dj) - at(b, i + di, j + dj)) >= 0.01) continue
+          const step = Math.abs(at(a, i, j) - at(a, i + di, j + dj))
+          const before = Math.abs(at(b, i, j) - at(b, i + di, j + dj))
+          const over = step - Math.max(before, limit)
+          if (over > worst) { worst = over; where = `cell (${i}, ${j}): ${step.toFixed(1)} m, was ${before.toFixed(1)} m` }
+        }
+      }
+      expect(worst, `seed ${seed} ${where}`).toBe(0)
+    }
+  })
+
+  it('is finite, seamless and repeatable', () => {
+    const on = alpine(4, 1)
+    const a = generateTerrain(4, on, { passes: [shapePass, alpineGeomorphPass, graniteShelvesPass] })
+    const b = generateTerrain(4, on, { passes: [shapePass, alpineGeomorphPass, graniteShelvesPass] })
+    expect(terrainChecksum(a)).toBe(terrainChecksum(b))
+    const { heights, resolution: n } = a
+    for (let k = 0; k < heights.length; k++) if (!Number.isFinite(heights[k])) throw new Error(`non-finite height at ${k}`)
+    for (let i = 0; i < n; i++) {
+      expect(heights[i * n + n - 1]).toBe(heights[i * n])
+      expect(heights[(n - 1) * n + i]).toBe(heights[i])
+    }
+  })
+
+  it.each(SEEDS)('seed %i: shelves are level, clear of trees and reachable from the pad', seed => {
+    const d = world(seed)
+    const shelves = d.graniteShelves ?? []
+    // How many shelves a world has is tuning, and a world may have none; the owner's world, where he
+    // asked for them, must have some.
+    if (seed === 894493) expect(shelves.length, 'shelves on the owner\'s world').toBeGreaterThanOrEqual(1)
+    const faults: string[] = []
+    const ground = (x: number, z: number) => {
+      const half = d.size / 2, m = d.resolution - 1
+      const fx = (x + half) / d.cell, fz = (z + half) / d.cell, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j
+      const at = (a: number, b: number) => d.heights[((b % m) + m) % m * d.resolution + ((a % m) + m) % m]
+      return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
+    }
+    // Reachable from the pad over climbable ground.
+    const pad = d.layout.spawns[0]
+    const seen = joined(d, pad.x, pad.z)
+    // Goat ledges (prototype) are held to every shelf rule.
+    for (const [index, s] of benches(d).entries()) {
+      const label = `${index < shelves.length ? 'shelf' : 'ledge'} ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)})`
+      // Level: inside the floor band (2 m in from its edges and ends) the ground sits on the floor's
+      // height and no step between neighbouring samples exceeds half the tested climb.
+      let worst = 0, dip = 0
+      // Steps of one heightfield cell: the ground has no finer slope than that.
+      const step = 4
+      // Centreline points far enough from both ends that the sampled disc stays on the floor.
+      const margin = Math.ceil(s.width / 4) + 1
+      for (let k = margin; k < s.approachStart - margin; k++) {
+        const x = s.path[4 * k], z = s.path[4 * k + 1], r = s.path[4 * k + 3] - 2
+        for (let ox = -r; ox <= r; ox += step) for (let oz = -r; oz <= r; oz += step) {
+          if (Math.hypot(ox, oz) > r) continue
+          const y = ground(x + ox, z + oz)
+          dip = Math.max(dip, Math.abs(y - s.y))
+          // Only steps whose far end is on the floor too.
+          if (Math.hypot(ox + step, oz) <= r) worst = Math.max(worst, Math.abs(ground(x + ox + step, z + oz) - y) / step)
+          if (Math.hypot(ox, oz + step) <= r) worst = Math.max(worst, Math.abs(ground(x + ox, z + oz + step) - y) / step)
+        }
+      }
+      if (worst > TESTED_CLIMB * 0.5) faults.push(`${label}: floor grade ${worst.toFixed(2)}`)
+      if (dip > 0.6) faults.push(`${label}: floor strays ${dip.toFixed(2)} m from its level`)
+      // No tree on the floor or the approach.
+      for (let t = 0; t < d.trees.length; t += TREE_STRIDE) {
+        const tx = d.trees[t], tz = d.trees[t + 2]
+        for (let k = 0; k < s.path.length; k += 4) {
+          if (Math.hypot(tx - s.path[k], tz - s.path[k + 1]) < s.path[k + 3] - 1) { faults.push(`${label}: tree at (${tx.toFixed(0)}, ${tz.toFixed(0)})`); break }
+        }
+      }
+      // Reachable: some cell of the floor's middle third lies in the pad's drivable region. A goat
+      // ledge has no approach (approachWidth 0); the drive test holds that a vehicle can drive off one.
+      if (s.approachWidth === 0) continue
+      let reached = false
+      for (let k = Math.floor(s.approachStart / 3); k < Math.ceil(2 * s.approachStart / 3) && !reached; k++) {
+        if (seen[cellOf(d, s.path[4 * k], s.path[4 * k + 1])]) reached = true
+      }
+      if (!reached) faults.push(`${label}: not reachable from the pad`)
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: every shelf keeps its floor across its stated width, approach included', seed => {
+    // A later carve may not take a bench away (the review's A2: seed 42 lost 2.2 m of a floor).
+    const d = world(seed)
+    const n = d.resolution, m = n - 1, half = d.size / 2
+    const roadClear = alpineRoadClearance(d, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 1)
+    const at = (x: number, z: number) => (((Math.round((z + half) / d.cell) % m) + m) % m) * n + (((Math.round((x + half) / d.cell) % m) + m) % m)
+    const faults: string[] = []
+    for (const [index, s] of benches(d).entries()) {
+      const count = s.path.length / 4
+      let worst = 0, where = ''
+      // Every grid cell well inside the stated width (1.5 m in from its edge) around each centreline
+      // point sits at that point's floor level; an 8 m goat ledge has only a couple of cells across.
+      for (let k = 0; k < count; k++) {
+        const px = s.path[4 * k], pz = s.path[4 * k + 1], r = s.path[4 * k + 3] - 1.5
+        const i0 = Math.round((px + half) / d.cell), j0 = Math.round((pz + half) / d.cell), reach = Math.ceil(r / d.cell)
+        for (let dj = -reach; dj <= reach; dj++) for (let di = -reach; di <= reach; di++) {
+          const x = (i0 + di) * d.cell - half, z = (j0 + dj) * d.cell - half, off = Math.hypot(x - px, z - pz)
+          if (off > r) continue
+          const c = at(x, z)
+          // The approach may end inside a road's envelope, which the carve leaves as the road graded it.
+          if (roadClear[c] < ROAD_ENVELOPE) continue
+          // A shelf's floor is level; an approach is a ramp, which may tilt across a bend as far as a
+          // vehicle can hold (the tested climb over the offset) and differs along it by its grade.
+          const e = Math.abs(d.heights[c] - s.path[4 * k + 2]) - (k >= s.approachStart ? TESTED_CLIMB * off : 0)
+          if (e > worst) { worst = e; where = `path ${k}/${count}` }
+        }
+      }
+      if (worst > 0.8) faults.push(`shelf ${index} at (${s.x.toFixed(0)}, ${s.z.toFixed(0)}): ${worst.toFixed(1)} m beyond what its floor allows at ${where}`)
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: the shelves leave every road\'s envelope as the road graded it', seed => {
+    // The review's A3: seed 42 had ground beside a road lowered by up to 3.6 m.
+    applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+    const settings = currentTerrainSettings()
+    const all = defaultPasses(), i = all.findIndex(p => p.name === 'graniteShelves')
+    const before = generateTerrain(seed, settings, { passes: all.slice(0, i) })
+    const after = generateTerrain(seed, settings, { passes: all.slice(0, i + 1) })
+    const n = before.resolution
+    const roadClear = alpineRoadClearance(before, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 1)
+    let changed = 0
+    for (let k = 0; k < before.heights.length; k++) if (roadClear[k] < ROAD_ENVELOPE && before.heights[k] !== after.heights[k]) changed++
+    expect(changed, 'cells inside a road envelope the shelves changed').toBe(0)
+  }, 120_000)
+
+  it.each(SEEDS)('seed %i: solid scenery keeps off every shelf and approach', seed => {
+    // The shared keep-out every solid placer consults (SceneryOccupancy and onGraniteShelf) covers
+    // every shelf and approach point...
+    const d = world(seed)
+    const shelves = benches(d)
+    const keepOut = structuralOccupancy(d)
+    let uncovered = 0
+    for (const s of shelves) for (let k = 0; k < s.path.length; k += 4) if (!keepOut.overlaps(s.path[k], s.path[k + 1], 0.5)) uncovered++
+    expect(uncovered, 'shelf points the shared keep-out misses').toBe(0)
+    // ...and the Alpine rock placers, run on the finished world, leave the floors and approaches open
+    // (the review's A1: an erratic on seed 894493, cliffs on seed 4, talus on seed 4242).
+    const sampler = new HeightSampler(d)
+    const outcrops = composeBands(sampler, plantAlpineOutcroppings(d, sampler))
+    const solids = [
+      ...plantGlacialErratics(d, sampler).filter(r => r.solid).map(r => ({ x: r.x, z: r.z, r: r.radius })),
+      ...outcrops.map(o => ({ x: o.x, z: o.z, r: Math.max(o.sx, o.sz) })),
+      ...plantTalus(d, sampler, outcrops).filter(t => t.solid).map(t => ({ x: t.x, z: t.z, r: t.radius })),
+    ]
+    const faults: string[] = []
+    for (const f of solids) for (const [index, s] of shelves.entries()) {
+      for (let k = 0; k < s.path.length; k += 4) {
+        if (Math.hypot(f.x - s.path[k], f.z - s.path[k + 1]) < f.r + s.path[k + 3] - 1) { faults.push(`rock r ${f.r.toFixed(1)} at (${f.x.toFixed(0)}, ${f.z.toFixed(0)}) on shelf ${index}`); break }
+      }
+    }
+    expect(faults, faults.join('\n')).toEqual([])
+  }, 120_000)
+})

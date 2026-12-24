@@ -126,7 +126,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'hud.mapRim': 'Show indicators for off-map players and bots at the edge.',
   'hud.mapZorb': 'Replace the vehicle marker with a circle in Zorb mode.',
   'hud.mapWhaleSharks': 'Show one shark per nearby pod or lone adult.',
-  'hud.mapWildlife': 'Show custom icons for large land wildlife such as Alpine deer.',
+  'hud.mapWildlife': 'Show custom icons for large land wildlife such as Alpine deer and mountain goats.',
   'hud.mapSurfBreaks': 'Mark breaking waves with a pair of curves.',
   'hud.mapOpenWater': 'Mark cracks and pools of open water in a frozen sea, so you can see them coming.',
   'hud.mapOpenWaterWidth': 'The narrowest a crack is drawn on the map. Raise it if cracks are hard to see on a small screen.',

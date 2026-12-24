@@ -467,6 +467,11 @@ export class Minimap {
   private readonly deerAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.5 -.4 Q2.9 -2.8 4.8 -4.4 M4.8 -4.4 Q4.4 -6.8 2.9 -8.6 M4.8 -4.4 Q6.8 -5.6 8.0 -7.9 ' +
     'M-1.5 -.4 Q-2.9 -2.8 -4.8 -4.4 M-4.8 -4.4 Q-4.4 -6.8 -2.9 -8.6 M-4.8 -4.4 Q-6.8 -5.6 -8.0 -7.9')
+  // Mountain goat (#820): a long narrow face with a beard, ears held level and two backswept horns.
+  private readonly goatHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -1.6 Q1.7 -1.6 2.3 -.4 Q4.6 -1.0 6.2 .3 Q4.4 1.5 2.5 1.3 L1.7 5.0 Q1.3 6.5 .6 6.9 L0 9.4 L-.6 6.9 Q-1.3 6.5 -1.7 5.0 L-2.5 1.3 Q-4.4 1.5 -6.2 .3 Q-4.6 -1.0 -2.3 -.4 Q-1.7 -1.6 0 -1.6Z')
+  private readonly goatHorns = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M1.1 -1.5 Q1.6 -5.2 4.4 -7.6 M-1.1 -1.5 Q-1.6 -5.2 -4.4 -7.6')
   // Extensible silhouettes for future large biome fauna (elk, bear).
   private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
@@ -1424,6 +1429,26 @@ export class Minimap {
         ctx.fill(this.yetiHead)
         ctx.fillStyle = '#56657a'
         ctx.fill(this.yetiFace)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'goat') {
+      if (this.goatHead && this.goatHorns) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        // White wool under black horns, each with an outline that holds against snow and granite.
+        ctx.strokeStyle = 'rgba(255, 250, 238, .9)'
+        ctx.lineWidth = 3.4
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = '#1d1815'
+        ctx.lineWidth = 2
+        ctx.stroke(this.goatHorns)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.1
+        ctx.stroke(this.goatHead)
+        ctx.fillStyle = '#fbf6ea'
+        ctx.fill(this.goatHead)
       }
       ctx.restore()
       return

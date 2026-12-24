@@ -15,6 +15,8 @@ export interface WorldPerson {
   vz?: number
   /** Approximate horizontal envelope radius of the vehicle (m), including an active Zorb. */
   radius?: number
+  /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
+  hull?: number
 }
 
 /**

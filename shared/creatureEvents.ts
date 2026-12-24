@@ -15,6 +15,8 @@
  *
  * On the wire it is a JSON tuple, like every rare message (shared/protocol.ts):
  *   [plan, group, member, kind, start, end, x, z, who]
+ * and for a goat's step aside three more, [..., fromX, fromZ, after]: where it sets off from in quarter
+ * metres, and the start of the trip it breaks off, or 0.
  * plan, group and member name an animal in CREATURE_PLAN_SHAPES; kind is CREATURE_VISIT or
  * CREATURE_ASIDE, and a room refuses any kind it has no CREATURE_TRIP_LIMITS for, so a newer
  * kind needs a newer room; start and end are room seconds; x and z are the trip's target in
@@ -25,12 +27,13 @@
 
 /** A patient person earned a visit: the animal walks over, looks and comes back. */
 export const CREATURE_VISIT = 1
-/** A vehicle passed close and fast: the animal walks a few paces aside and back. Never fear. */
+/** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-// 2 is the Alpine mountain goats' on their own branch (#820): left free here so the two merge cleanly.
-export const CREATURE_PLANS = { sierraDeer: 1, glacialYeti: 3, glacialBears: 4 } as const
+export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4 } as const
+/** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
+export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
 export const BEAR_GROUPS: readonly number[] = [3, 1]
@@ -43,6 +46,9 @@ export const BEAR_GROUPS: readonly number[] = [3, 1]
 export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> = {
   // The Sierra's mule deer: one family, a doe, her fawn and a buck.
   [CREATURE_PLANS.sierraDeer]: [3],
+  // Mountain goats (#820): as many bands as a world may ask for. One with fewer ignores a record
+  // for a band it does not have, as it does any trip it cannot build.
+  [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
   // Glacial's Yeti family (#1012): ten walk in file; the smallest rides and has no round of its own.
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
@@ -59,11 +65,22 @@ export const CREATURE_EVENT_WINDOW = 2
  */
 export const CREATURE_TRIP_MAX = 60
 /**
+ * And a goat. It walks both ways, never bounds, and its band has often moved on to the next ledge by the
+ * time the vehicle has gone, forty metres off and more.
+ */
+export const GOAT_TRIP_MAX = 90
+/**
+ * A goat stands aside until the vehicle has gone, however long that takes, and may be asked again by
+ * another: this many trips may follow one another, for this many seconds in all.
+ */
+export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
+/**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
- * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012); a
- * visitor is standing still, so cannot also be the fast vehicle. Any beyond this still step aside
- * on the passing player's own screen (world/creatures/events.ts).
+ * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012; the
+ * four goats of a band on a shelf fit within that); a visitor is standing still, so cannot also
+ * be the fast vehicle. Any beyond this still step aside on the passing player's own screen
+ * (world/creatures/events.ts).
  */
 export const CREATURE_LIVE_PER_PERSON = 6
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
@@ -75,6 +92,13 @@ export const VISIT_NEAR = 4.5, VISIT_FAR = 14
 export const VISIT_STILL_SPEED = 3
 /** A vehicle within ASIDE_NEAR metres of a standing animal, at ASIDE_SPEED m/s or more, is made room for. */
 export const ASIDE_NEAR = 7, ASIDE_SPEED = 5
+/**
+ * A goat stands still for a vehicle that will be near it within a few seconds, so its trip may begin with
+ * the vehicle further off the faster it comes: up to GOAT_ASIDE_MAX metres plus GOAT_AHEAD_MAX seconds of
+ * its travel, and never beyond GOAT_ASIDE_FAR. The spot it stands on is within GOAT_ASIDE_WALK of where it
+ * pulled up. The planner, the room and every client that builds the trip all hold to it.
+ */
+export const GOAT_ASIDE_MAX = 10, GOAT_AHEAD_MAX = 9, GOAT_ASIDE_FAR = 60, GOAT_ASIDE_WALK = 11
 /** A step aside walks ASIDE_WALK + ASIDE_WALK_PER_SCALE x the animal's scale metres. */
 export const ASIDE_WALK = 1.4, ASIDE_WALK_PER_SCALE = 1.8
 /** No animal with trips is larger than this (the Sierra buck is 1.01; tests hold it). */
@@ -112,18 +136,34 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
     reachSeconds: CREATURE_EVENT_LEAD + CREATURE_EVENT_WINDOW,
   },
 }
+
+/**
+ * How far a trip's target may be from the person or vehicle it concerns when that is doing `speed`
+ * m/s: the kind's reach, or for a goat stepping aside the distance it may notice a vehicle from.
+ */
+export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
+  const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
+  if (e.plan !== CREATURE_PLANS.alpineGoats || e.kind !== CREATURE_ASIDE) return reach + speed * reachSeconds
+  return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
+}
+/**
+ * Seconds after an animal's last trip before the same person may claim it afresh. Short for a goat that
+ * made way: a driver who turns round on a shelf is back sooner than a deer's cool-down is over.
+ */
+export const creatureCooldown = (e: Pick<CreatureEvent, 'plan' | 'kind'>) => saysFrom(e.plan, e.kind) ? 5 : CREATURE_TRIP_LIMITS[e.kind].cooldown
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown
 
 /**
  * A trip of a kind this build knows, of a length that kind can be and, given the room time `now`,
  * with at least that much of it still to come: a trip already over, or nearly, is refused.
  */
-export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'>, now = e.start): boolean {
+export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'> & Partial<Pick<CreatureEvent, 'plan'>>, now = e.start): boolean {
   if (!Object.prototype.hasOwnProperty.call(CREATURE_TRIP_LIMITS, e.kind)) return false
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  return length >= limits.least && length <= limits.most && e.end - now >= limits.least
+  const most = e.plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : limits.most
+  return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
 
@@ -143,9 +183,15 @@ export interface CreatureEvent {
   z: number
   /** The person, or bot, the trip concerns: whose client sent it. */
   who: number
+  /** A goat's step aside: where it sets off from in whole quarter metres, and the start of the trip it breaks off, or 0. */
+  from?: readonly [number, number]
+  after?: number
 }
 
-export type CreatureEventWire = [number, number, number, number, number, number, number, number, number]
+export type CreatureEventWire = [number, number, number, number, number, number, number, number, number, number?, number?, number?]
+
+/** Whether a record is one that says where its animal sets off from. */
+const saysFrom = (plan: number, kind: number) => plan === CREATURE_PLANS.alpineGoats && kind === CREATURE_ASIDE
 
 /** One animal, across plans: what the room holds at most one live record for. */
 export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
@@ -154,22 +200,30 @@ export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>)
 export const toQuarters = (metres: number) => Math.round(metres * 4)
 
 export function encodeCreatureEvent(e: CreatureEvent): CreatureEventWire {
-  return [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
+  const wire: CreatureEventWire = [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
+  if (e.from) wire.push(e.from[0], e.from[1], e.after ?? 0)
+  return wire
 }
 
 const byte = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255
 
 /** A record off the wire, checked for shape and range only, or null. */
 export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
-  if (!Array.isArray(raw) || raw.length !== 9) return null
-  const [plan, group, member, kind, start, end, x, z, who] = raw as unknown[]
+  if (!Array.isArray(raw) || raw.length < 9) return null
+  const [plan, group, member, kind, start, end, x, z, who, fromX, fromZ, after] = raw as unknown[]
   if (!byte(plan) || !byte(group) || !byte(member) || !byte(kind) || kind === 0) return null
   // Only an animal that exists.
   const shape = CREATURE_PLAN_SHAPES[plan]
   if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (!(end > start) || end - start > CREATURE_TRIP_MAX) return null
+  if (!(end > start) || end - start > (plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
-  return { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
+  const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
+  if (!saysFrom(plan, kind)) return raw.length === 9 ? e : null
+  // It walks no further than a goat in somebody's way ever needs to, and breaks off only what came before it.
+  if (raw.length !== 12 || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null
+  if (Math.hypot(e.x - (fromX as number), e.z - (fromZ as number)) > 4 * GOAT_ASIDE_WALK) return null
+  if (typeof after !== 'number' || !(after >= 0) || !(after < start)) return null
+  return { ...e, from: [fromX as number, fromZ as number], after }
 }
