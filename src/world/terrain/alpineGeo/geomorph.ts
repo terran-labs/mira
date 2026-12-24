@@ -323,7 +323,7 @@ export const GLACIATED = {
   massLevel: 0.5,
   // Their radius. At 200 a horn's crest stood 300 to 350 m from the pad and 11 degrees up, under
   // the trees; at 150 it is nearer and its top stands 18 to 20 degrees up (seed 349433).
-  homePeak: 150,
+  homePeak: 160,
   // Four home mountains, not two: a pair a radian either side of the way out and a pair behind the
   // pad at 2.1. Two alone filled two compass quarters, and rock stood in three of four directions
   // from the pad on 3 of the 12 census seeds; with four it does on 6 of 12, which is what today's
@@ -1342,8 +1342,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
     /** How far each cell is one of the pads' home mountains (hornCurve): those are drawn as horns. */
     let hornW: Float32Array | null = null
+    /** Inside a home mountain's own outline, how far in from its foot toward its middle, 0 to 1. */
+    let hornU: Float32Array | null = null
     if (T.homePeak > 0) {
-      if (T.hornCurve > 0) hornW = new Float32Array(fineCount)
+      if (T.hornCurve > 0) { hornW = new Float32Array(fineCount); hornU = new Float32Array(fineCount) }
       const hSeed = subSeed(options.seed, 1019)
       for (let p = 0; p < options.pads.length; p++) {
         const pad = options.pads[p]
@@ -1367,7 +1369,16 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
               const i = wrapIndex(ci + di, fineN)
               // A warped outline: a mountain's foot is bays and buttresses, not a circle.
               const edge = r * (1 + warped * pperlin((i * fineCell / size) * 9, (j * fineCell / size) * 9, hSeed + 3, 9, 9))
-              if (Math.hypot(di, dj) * fineCell <= edge) { mass[j * fineN + i] = value; if (hornW) hornW[j * fineN + i] = value }
+              const rho = Math.hypot(di, dj) * fineCell
+              if (rho <= edge) {
+                const q = j * fineN + i
+                mass[q] = value
+                if (hornW && hornU) {
+                  hornW[q] = value
+                  const inward = value > 0 ? 1 - rho / edge : 0
+                  hornU[q] = value > 0 && hornU[q] > inward ? hornU[q] : inward
+                }
+              }
             }
           }
         }
@@ -1850,10 +1861,26 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             const off = fold < 0 ? -fold : fold
             u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
           }
-          let peak = T.summit * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          const stature = T.summit * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          let peak = stature
           const most = T.wallGrade * wHere
           if (peak > most) peak = most
-          const face = peak * Math.pow(u, T.hornCurve)
+          let face = peak * Math.pow(u, T.hornCurve)
+          // Its own crest, over its own middle. Where a home mountain runs into the massif behind it
+          // the distance in from the foot goes on growing into that massif, and the crest stood
+          // there: 300 to 350 m from the pad behind a long bench, 11 to 17 degrees up and mostly
+          // under the trees. Measured in from its own outline the crest is 250 m from the pad; the
+          // massif's crest behind it is a second summit on the same ridge.
+          let own = hornU ? hornU[k] : 0
+          if (own > 0) {
+            if (T.arete > 0) {
+              const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
+              const off = fold < 0 ? -fold : fold
+              own *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * own)
+            }
+            const front = stature * Math.pow(own, T.hornCurve)
+            if (front > face) face = front
+          }
           y += (face - y) * horn
           q += (face / T.summit - q) * horn
           wallRock *= 1 - horn
