@@ -11,6 +11,8 @@ import type { PodMember } from '../swim/plan'
 import type { SwimPose } from '../swim/pose'
 import type { DolphinJoints, TurtleJoints } from './models'
 
+import { strokePhase, swimWave } from './swimBody'
+
 const TAU = Math.PI * 2
 const clamp01 = (v: number): number => v < 0 ? 0 : v > 1 ? 1 : v
 
@@ -44,28 +46,18 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
   // Standing up to look: the track's own climb gives way to nose-to-the-sky.
   const pitch = pose.pitch + (SPYHOP_PITCH - pose.pitch) * pose.upright
   placeRoot(root, pose, x, z, pitch, pose.roll * (1 - pose.upright) + pose.spin + (look.face ?? 0) * pose.upright)
-  const effort = clamp01(0.22 + pose.speed / 5) * (1 - 0.85 * pose.air)
-  // Treading water on the tail takes a quick, small stroke.
-  const beat = member.beat * (0.7 + 0.5 * effort) + 1.3 * pose.upright
-  const w = TAU * (member.sway + beat * t)
-  const a = effort * (1 - 0.45 * pose.upright) + 0.35 * pose.upright
-  j.chest.rotation.z = a * 0.09 * Math.sin(w)
-  j.tail1.rotation.z = a * 0.24 * Math.sin(w - 0.9)
-  // The stock is rigid rings: a sharp turn at one joint shows as a step right round the body.
-  // The two stock joints share the bend evenly and the flukes, which hide theirs, take the rest.
-  j.tail2.rotation.z = a * 0.25 * Math.sin(w - 1.8)
-  j.fluke.rotation.z = a * 0.6 * Math.sin(w - 2.7)
-  // The head holds still against the stroke, lifts for a breath, and arches a little in the air.
-  j.head.rotation.z = -a * 0.07 * Math.sin(w) + 0.12 * pose.breath + 0.1 * pose.air
-  j.head.rotation.y = look.glance
-  // Flippers: spread to steer into a bank, tucked in the air, one folded round the seaweed.
-  const steer = pose.roll * 0.5
-  const tuck = 0.5 * pose.air
-  j.flipperL.rotation.x = -0.18 - steer - tuck - 0.7 * look.carry
-  j.flipperR.rotation.x = 0.18 - steer + tuck
-  // Swept back: positive on the left, whose blade runs to -Z, negative on the right.
-  j.flipperL.rotation.y = 0.2 + 0.3 * pose.air + 0.25 * look.carry
-  j.flipperR.rotation.y = -0.2 - 0.3 * pose.air
+  const speed = clamp01(pose.speed / 5)
+  const drive = .24 + .76 * speed * speed * (3 - 2 * speed)
+  const effort = (drive + (.64 - drive)*pose.upright) * (1 - .94*pose.air)
+  const w = strokePhase(t, member.beat, member.sway)
+  swimWave(j, w, effort, pose.roll, look.glance, .12*pose.breath + .08*pose.air, .35*pose.air)
+  // Fold round the strand on the left. The outer blades follow the chest late.
+  const tuck = .46*pose.air, steer = pose.roll*.52
+  const sweep = .33*pose.air, trail = .12*effort*Math.sin(w - 1.1)
+  j.left.arm.rotation.set(-.13 - steer - tuck - .68*look.carry, sweep + .25*look.carry, 0)
+  j.right.arm.rotation.set(.13 - steer + tuck, -sweep, 0)
+  j.left.tip.rotation.x = -trail - .25*look.carry
+  j.right.tip.rotation.x = trail
 }
 
 /** Where a dolphin holds the strand, in its root frame at unit scale: under the left flipper. */
