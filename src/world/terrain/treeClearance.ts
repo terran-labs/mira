@@ -7,8 +7,8 @@
  * `clearOfTrees` finds the same spot moved the shortest way out of the tree, on the ground just
  * beside it. It reads the trees the world already has, at the sizes their colliders have
  * (`treeSolidsOf` in trees.ts, which the colliders themselves are made from), and measures the
- * vehicle's own colliders against them, so a vehicle merely leaning on a trunk is left exactly as
- * it was saved.
+ * vehicle's own colliders against them in the pose that was saved, so a vehicle merely leaning on
+ * a trunk is left exactly as it was.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
@@ -22,14 +22,18 @@ import type { TreeSolid } from './trees'
  * tree was not there when the vehicle was.
  */
 const TOUCHING = 0.2
-/** The gap left between the vehicle and the tree it was moved out of, metres. */
-const GAP = 0.15
-/** A thicket can hand a vehicle from one trunk into the next: how many trunks it is moved out of before the spot stands. */
-const ROUNDS = 6
+/** The clear ground left between the vehicle's hull and anything solid where it is set down, metres. */
+const GAP = 0.1
+/** How finely the way out is searched, metres. With `GAP`, the move past a trunk's side is under its radius, the hull's half width and 15 cm. */
+const STEP = 0.025
+/** The farthest a vehicle is moved, metres: the length of the longest fallen log, and room beside it. */
+const MOVE_MOST = 20
 
 type Point = { x: number; y: number; z: number }
 type Turn = { x: number; y: number; z: number; w: number }
 interface Part { shape: RAPIER.Shape; at: Vector3; turn: Quaternion }
+/** A solid seen from above: everything within `r` of the line from (ax, az) to (bx, bz), a point for an upright one. */
+interface Outline { ax: number; az: number; bx: number; bz: number; r: number }
 
 const UP = new Vector3(0, 1, 0)
 const UPRIGHT: Turn = { x: 0, y: 0, z: 0, w: 1 }
@@ -51,23 +55,53 @@ function partsOf(body: RAPIER.RigidBody): Part[] {
   return parts
 }
 
-/** The nearest point of a solid's outline seen from above (a point, or a lying capsule's line) to (x, z), written into `out`. */
-function nearestInPlan(solid: Readonly<TreeSolid>, x: number, z: number, out: { x: number; z: number }): void {
+function outlineOf(solid: Readonly<TreeSolid>): Outline {
   const ex = solid.shape === 'capsule' ? solid.ax * solid.half : 0, ez = solid.shape === 'capsule' ? solid.az * solid.half : 0
-  const span = ex * ex + ez * ez
-  const t = span > 1e-9 ? Math.min(1, Math.max(-1, ((x - solid.x) * ex + (z - solid.z) * ez) / span)) : 0
-  out.x = solid.x + ex * t
-  out.z = solid.z + ez * t
+  return { ax: solid.x - ex, az: solid.z - ez, bx: solid.x + ex, bz: solid.z + ez, r: solid.radius }
+}
+
+/** Metres from (px, pz) to the line from (ax, az) to (bx, bz). */
+function toLine(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax, dz = bz - az, span = dx * dx + dz * dz
+  const t = span > 1e-9 ? Math.min(1, Math.max(0, ((px - ax) * dx + (pz - az) * dz) / span)) : 0
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t)
+}
+
+/** Metres from a point to a box of half extents (hl, hw) about the origin, 0 inside it. */
+const toBox = (x: number, z: number, hl: number, hw: number): number => Math.hypot(Math.max(0, Math.abs(x) - hl), Math.max(0, Math.abs(z) - hw))
+
+/**
+ * Clear ground, metres, between an upright hull and an outline, seen from above; negative when
+ * they overlap. The hull is the box of half length `hl` along (fx, fz) and half width `hw`,
+ * centred on (x, z).
+ */
+function hullGap(x: number, z: number, fx: number, fz: number, hl: number, hw: number, o: Readonly<Outline>): number {
+  // The outline's line in the hull's own frame: x along its length, z across it.
+  const ax = (o.ax - x) * fx + (o.az - z) * fz, az = (o.az - z) * fx - (o.ax - x) * fz
+  const bx = (o.bx - x) * fx + (o.bz - z) * fz, bz = (o.bz - z) * fx - (o.bx - x) * fz
+  // Whether the line crosses the box: clip it against the two slabs.
+  let t0 = 0, t1 = 1, crosses = true
+  for (let k = 0; k < 2 && crosses; k++) {
+    const from = k ? az : ax, by = k ? bz - az : bx - ax, half = k ? hw : hl
+    if (Math.abs(by) < 1e-9) { if (Math.abs(from) > half) crosses = false; continue }
+    const near = (-half - from) / by, far = (half - from) / by
+    t0 = Math.max(t0, Math.min(near, far)); t1 = Math.min(t1, Math.max(near, far))
+    if (t0 > t1) crosses = false
+  }
+  if (crosses) return -o.r
+  let gap = Math.min(toBox(ax, az, hl, hw), toBox(bx, bz, hl, hw))
+  for (let k = 0; k < 4; k++) gap = Math.min(gap, toLine(k & 1 ? hl : -hl, k & 2 ? hw : -hw, ax, az, bx, bz))
+  return gap - o.r
 }
 
 /** How deep, metres, a vehicle posed at `at` and `turn` sits in one tree's solid; 0 when clear of it. */
-function depthIn(parts: readonly Part[], at: Point, turn: Turn, solid: Readonly<TreeSolid>, near: { x: number; z: number }): number {
+function depthIn(parts: readonly Part[], at: Point, turn: Turn, solid: Readonly<TreeSolid>): number {
   let depth = 0
   // The vehicle's own middle inside the solid: plain arithmetic, whatever the engine makes of the shapes.
   const tall = solid.shape === 'capsule' ? solid.half * Math.abs(solid.ay) + solid.radius : solid.shape === 'cylinder' ? solid.half : solid.radius
   if (Math.abs(at.y - solid.y) < tall) {
-    nearestInPlan(solid, at.x, at.z, near)
-    depth = Math.max(0, solid.radius - Math.hypot(at.x - near.x, at.z - near.z))
+    const o = outlineOf(solid)
+    depth = Math.max(0, solid.radius - toLine(at.x, at.z, o.ax, o.az, o.bx, o.bz))
   }
   // Each of its colliders against the solid, as the engine would meet them.
   const shape = solid.shape === 'capsule' ? new RAPIER.Capsule(Math.max(0, solid.half), solid.radius)
@@ -78,60 +112,80 @@ function depthIn(parts: readonly Part[], at: Point, turn: Turn, solid: Readonly<
     partAt.copy(part.at).applyQuaternion(bodyTurn)
     partAt.x += at.x; partAt.y += at.y; partAt.z += at.z
     partTurn.copy(bodyTurn).multiply(part.turn)
-    try {
-      const contact = part.shape.contactShape(partAt, partTurn, shape, solid, solidRot, 0)
-      if (contact && -contact.distance > depth) depth = -contact.distance
-    } catch { /* A pair of shapes the engine cannot measure: the depth of the vehicle's middle stands. */ }
+    const contact = part.shape.contactShape(partAt, partTurn, shape, solid, solidRot, 0)
+    if (contact && -contact.distance > depth) depth = -contact.distance
   }
   return depth
 }
 
 /**
- * Where a vehicle whose spot lies inside a solid tree, log or stump stands instead: the shortest
- * way out of it, on the ground beside it, upright and facing `heading`. Null when the spot is
- * clear of every tree, which is nearly always: the caller then restores the saved pose untouched.
+ * Where a vehicle whose saved pose lies inside a solid tree, log or stump stands instead: the
+ * shortest way out of it, on the ground beside it, to be set upright and facing `heading`. Null
+ * when the pose is clear of every tree, which is nearly always: the caller then restores the saved
+ * pose untouched.
  *
  * `at` and `turn` are the pose to be restored. `seat(x, z)` is where the vehicle's origin rests at
- * a place on the map (resume.ts passes `reseatPosition`, as after a rebuild in play). The distance
- * out is the tree's own radius and the vehicle's own half length and width along that way, so a
- * jet is set farther off than a buggy.
+ * a place on the map (resume.ts passes `reseatPosition`, as after a rebuild in play).
+ *
+ * The place it is set down is clear, by `GAP`, of every trunk, log and stump about it and of the
+ * terrain's rocks and piers (`staticObstacles`), measured to the vehicle's own hull standing
+ * upright there, so a jet is set farther off than a buggy. The way out is searched along the
+ * hull's own sides and length and straight away from the tree; the shortest that ends clear is
+ * taken. Out past a trunk's side that is never more than the trunk's radius, the hull's half
+ * width and 15 cm.
  */
 export function clearOfTrees(
-  body: RAPIER.RigidBody, terrain: Pick<Terrain, 'forEachTreeSolidNear'>,
+  body: RAPIER.RigidBody, terrain: Pick<Terrain, 'forEachTreeSolidNear' | 'staticObstacles'>,
   at: Point, turn: Turn, heading: number, seat: (x: number, z: number) => Point,
 ): Point | null {
   if (!terrain.forEachTreeSolidNear || !Number.isFinite(at.x + at.y + at.z + heading)) return null
   const parts = partsOf(body)
   if (!parts.length) return null
   const hull = hullOf(body), reach = Math.hypot(hull.halfLength, hull.halfWidth, hull.halfHeight) + 1
-  // Upright, the vehicle's nose points along (fx, fz).
-  const fx = -Math.sin(heading), fz = -Math.cos(heading)
-  const stood = new Quaternion().setFromAxisAngle(UP, heading)
-  const near = { x: 0, z: 0 }
-  const worst: { depth: number; solid: TreeSolid | null } = { depth: 0, solid: null }
-  let spot = at, pose = turn, moved = false
-  for (let round = 0; round < ROUNDS; round++) {
-    worst.depth = TOUCHING
-    worst.solid = null
-    const here = spot, posed = pose
-    terrain.forEachTreeSolidNear(here.x, here.z, reach, solid => {
-      const depth = depthIn(parts, here, posed, solid, near)
-      if (depth > worst.depth) { worst.depth = depth; worst.solid = { ...solid } }
-    })
-    // Read back as its declared type: the compiler does not see the visit above write it.
-    const solid = worst.solid as TreeSolid | null
-    if (!solid) break
-    nearestInPlan(solid, spot.x, spot.z, near)
-    let nx = spot.x - near.x, nz = spot.z - near.z
-    const off = Math.hypot(nx, nz)
-    // Dead on its middle every way out is as short: forward, which leaves the tree behind the vehicle.
-    if (off < 1e-3) { nx = fx; nz = fz } else { nx /= off; nz /= off }
-    // The upright hull's reach back towards the tree along that way.
-    const hullReach = Math.abs(nx * fx + nz * fz) * hull.halfLength + Math.abs(nx * fz - nz * fx) * hull.halfWidth
-    const out = solid.radius + hullReach + GAP
-    spot = seat(near.x + nx * out, near.z + nz * out)
-    pose = stood
-    moved = true
+  // Every solid near enough to stand in the way out, and the one the saved pose is deepest in.
+  const about: Outline[] = []
+  let deepest = TOUCHING, inside: Outline | null = null
+  terrain.forEachTreeSolidNear(at.x, at.z, reach + MOVE_MOST, solid => {
+    const outline = outlineOf(solid)
+    about.push(outline)
+    if (toLine(at.x, at.z, outline.ax, outline.az, outline.bx, outline.bz) > reach + solid.radius) return
+    const depth = depthIn(parts, at, turn, solid)
+    if (depth > deepest) { deepest = depth; inside = outline }
+  })
+  // Read back as its declared type: the compiler does not see the visit above write it.
+  const tree = inside as Outline | null
+  if (!tree) return null
+  for (const rock of terrain.staticObstacles?.() ?? []) {
+    if (rock.airOnly || !(rock.radius > 0) || Math.hypot(rock.x - at.x, rock.z - at.z) > reach + MOVE_MOST + rock.radius) continue
+    about.push({ ax: rock.x, az: rock.z, bx: rock.x, bz: rock.z, r: rock.radius })
   }
-  return moved ? spot : null
+  // Upright, the vehicle's nose points along (fx, fz) and its right side along (-fz, fx).
+  const fx = -Math.sin(heading), fz = -Math.cos(heading)
+  const { halfLength, halfWidth } = hull
+  const clearAt = (x: number, z: number, of: readonly Outline[]): boolean => {
+    for (const outline of of) if (hullGap(x, z, fx, fz, halfLength, halfWidth, outline) < GAP) return false
+    return true
+  }
+  // The ways out: along the hull's sides and length, straight away from the tree, and square off a log.
+  const ways: [number, number][] = [[-fz, fx], [fz, -fx], [fx, fz], [-fx, -fz]]
+  const lx = tree.bx - tree.ax, lz = tree.bz - tree.az, long = Math.hypot(lx, lz)
+  const t = long > 1e-6 ? Math.min(1, Math.max(0, ((at.x - tree.ax) * lx + (at.z - tree.az) * lz) / (long * long))) : 0
+  const ox = at.x - tree.ax - lx * t, oz = at.z - tree.az - lz * t, off = Math.hypot(ox, oz)
+  if (off > 1e-3) ways.push([ox / off, oz / off])
+  if (long > 1e-3) ways.push([-lz / long, lx / long], [lz / long, -lx / long])
+  const search = (of: readonly Outline[]): { x: number; z: number } | null => {
+    let least = Infinity, found: { x: number; z: number } | null = null
+    for (const [ux, uz] of ways) {
+      for (let move = STEP; move < least && move <= MOVE_MOST; move += STEP) {
+        const x = at.x + ux * move, z = at.z + uz * move
+        if (!clearAt(x, z, of)) continue
+        least = move; found = { x, z }
+        break
+      }
+    }
+    return found
+  }
+  // Clear of everything; in a thicket too tight for that, clear of the tree it was inside.
+  const spot = search(about) ?? search([tree])
+  return spot ? seat(spot.x, spot.z) : null
 }
