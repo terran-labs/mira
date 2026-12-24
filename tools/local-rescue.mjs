@@ -334,6 +334,7 @@ async function survey(main, only, index, save) {
   const notThere = [...onOrigin].map((t) => `^${t}`)
   // From the tips that were taken down to every commit that went with them. A tip this Mac never had cannot be followed.
   const gone = origin ? await known(main, [...origin.takenDown.keys()]) : new Set()
+  const unseen = (origin?.takenDown.size ?? 0) - gone.size
   if (gone.size) for (const l of (await git(main, ['log', '--format=%H %S', '--stdin'], { input: [...gone, ...notThere].join('\n') + '\n' })).split('\n').filter(Boolean)) {
     const [commit, tip] = l.split(' ')
     if (!origin.takenDown.has(commit)) origin.takenDown.set(commit, origin.takenDown.get(tip))
@@ -412,7 +413,7 @@ async function survey(main, only, index, save) {
       skipped: own?.skipped ?? null, own,
     })
   }
-  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach }
+  return { rows, problems, notWorktrees, unreadable, total: worktrees.length, read: read.size, origin, looked: reach, unseen }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -512,7 +513,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  const { rows, problems, notWorktrees, unreadable, total, read } = found
+  const { rows, problems, notWorktrees, unreadable, total, read, unseen } = found
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (flag('--backup')) problems.push(...await backup(rows, main, index, save))
   save()
@@ -535,6 +536,7 @@ async function main() {
   console.log(`read the files of ${read} of ${total} worktrees${notWorktrees.length ? `, and ${notWorktrees.length} folders have lost their .git, so nobody can say what changed there: ${notWorktrees.join(', ')}` : ''}`)
   console.log(`commits on no remote: ${rows.filter((r) => r.unpushed).length} branches or worktrees, ${rows.filter((r) => r.push === 'ready').length} ready to push, ${rows.filter((r) => r.push === 'held').length} held`)
   for (const [why, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  held ${String(n).padStart(4)}  ${why}`)
+  if (unseen) console.log(`  not compared: ${unseen} branches deleted on origin whose last commit was never on this Mac. A part of one of them would not be noticed`)
   console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
   console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
   console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
