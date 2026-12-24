@@ -163,6 +163,18 @@ describe('a river finds its own course', () => {
     }
   })
 
+  it('lays a river from a source a step from standing water, and pools one that cannot flow', () => {
+    // A click that saved a source and laid nothing was seen on the lava planet.
+    const d = synthetic((x) => 30 - x * 0.04, { landlocked: 1 })
+    d.lava.pools.push({ x: 30, z: 0, radius: 24, surface: 30 })
+    expect(applyPlayerRivers(d, { v: 1, r: [], s: [[0, 0]] })).toBe(1)
+    expect(d.lava.rivers.length).toBe(1)
+    const pit = synthetic((x, z) => 20 + Math.hypot(x, z) * 0.2, { landlocked: 1 })
+    applyPlayerRivers(pit, { v: 1, r: [], s: [[0, 0]] })
+    expect(pit.lava.pools.length).toBe(1)
+    expect(pit.heights.every(Number.isFinite)).toBe(true)
+  })
+
   it('pours nothing on a dry planet', () => {
     const d = synthetic((x) => 30 - x * 0.04, { dry: 1 })
     const before = d.heights.slice()

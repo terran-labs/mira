@@ -267,10 +267,32 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
  * shallow channel under it with banks no steeper than a vehicle can climb, and the river joins the
  * world's own list. Where it pools it ends in a pond, poured as sculpt.ts pours a pond.
  */
+/** A pond poured at (x, z), its surface no higher than `y` and half a metre under its lowest rim. */
+function pourPond(data: TerrainData, g: Grid, x: number, z: number, y: number, tuning: PathTuning): LavaPool {
+  const radius = tuning.pond
+  let rim = Infinity
+  for (let k = 0; k < 48; k++) {
+    const a = (k / 48) * Math.PI * 2
+    rim = Math.min(rim, groundAt(g, x + Math.cos(a) * radius, z + Math.sin(a) * radius))
+  }
+  const level = Math.min(y, rim - 0.5)
+  carveLake(data, { x, z, radius, surface: level, depth: Math.max(3, Math.min(8, radius * 0.2)), primary: false, keepAbove: 5 }, data.seed)
+  return { x, z, radius, surface: level }
+}
+
 function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning): LavaRiver | null {
   const course = traceCourse(data, sx, sz, tuning)
-  if (course.points.length < 3) return null
   const g = gridOf(data)
+  // A source in a hollow it cannot leave pools where it rises; one already in water adds nothing.
+  // A course of two points (a source a step from water or another river) is still a river: a
+  // click that saves a source and lays nothing reads as broken (seen on the lava planet).
+  if (course.points.length < 2) {
+    if (course.end === 'pond' || course.end === 'length') {
+      const p = course.points[0]
+      data.lava.pools.push(pourPond(data, g, p.x, p.z, p.g - 0.15, tuning))
+    }
+    return null
+  }
   const half = tuning.half, depth = tuning.depth, bank = Math.max(0.05, tuning.bank)
   // The water stands a little under the ground it follows and never climbs.
   const points: LavaRiverPoint[] = []
@@ -283,18 +305,10 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   let pool: LavaPool
   let pushPool = false
   if (course.end === 'pond' || course.end === 'length') {
-    const radius = tuning.pond
-    let rim = Infinity
-    for (let k = 0; k < 48; k++) {
-      const a = (k / 48) * Math.PI * 2
-      rim = Math.min(rim, groundAt(g, last.x + Math.cos(a) * radius, last.z + Math.sin(a) * radius))
-    }
-    const level = Math.min(last.y, rim - 0.5)
-    pool = { x: last.x, z: last.z, radius, surface: level }
-    carveLake(data, { x: last.x, z: last.z, radius, surface: level, depth: Math.max(3, Math.min(8, radius * 0.2)), primary: false, keepAbove: 5 }, data.seed)
+    pool = pourPond(data, g, last.x, last.z, last.y, tuning)
     pushPool = true
     // The river reaches the pond's level where it enters.
-    last.y = level
+    last.y = pool.surface
   } else if (course.end === 'sea') {
     pool = { x: last.x, z: last.z, radius: half * 2, surface: 0 }
     last.y = Math.min(last.y, 0)
