@@ -15,7 +15,7 @@ import {
   BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
   MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
 } from '../../shared/buildState'
-import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, serializeSave } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS, PlacementCache, parseSave, pieceTops, serializeSave } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { clearArrival } from '../../src/build/vehicleGuard'
 import { ARCH_PALETTES } from '../../src/world/architecture/grammar'
@@ -254,8 +254,9 @@ describe('joining a room that has been built in', () => {
 
   it('brings a vehicle saved under a deck up onto it, and leaves one standing on a deck alone', () => {
     // On the ground at 30 where a plaza now stands with its floor at 40.
-    expect(clearArrival({ x: 3, y: 30.9, z: 2 }, plaza, 0, flat)).toEqual({ x: 3, y: 40, z: 2 })
-    expect(clearArrival({ x: 3, y: 40.9, z: 2 }, plaza, 0, flat)).toBeNull()
+    const floor = pieceTops(plaza[0])[0].y
+    expect(clearArrival({ x: 3, y: 30.9, z: 2 }, plaza, 0, flat)).toEqual({ x: 3, y: floor, z: 2 })
+    expect(clearArrival({ x: 3, y: floor + 0.9, z: 2 }, plaza, 0, flat)).toBeNull()
   })
 
   it('keeps the build on show through a reconnect to the same world, and calls only the first welcome a join', () => {
