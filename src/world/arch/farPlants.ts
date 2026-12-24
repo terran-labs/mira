@@ -60,8 +60,12 @@ export function overSkyline(site: ArchSite, radius: number, ground: (x: number, 
   }
 }
 
-/** `ground` is the height the far view draws the ground at, world (x, z): no plant hangs over it. */
-export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'settings' | 'size'>, site: ArchSite, radius: number, ground: (x: number, z: number) => number): void {
+/**
+ * `ground` is the height the far view draws the ground at, world (x, z): no plant hangs over it.
+ * Gives back where the plants stand that are in the mesh, and only those: x and z of each, exactly as
+ * the generator has them. A bush too far off for its shape is not among them.
+ */
+export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'settings' | 'size'>, site: ArchSite, radius: number, ground: (x: number, z: number) => number): Float32Array {
   const { trees, size } = data, [px, , pz] = site.pose.p, [nx, , nz] = site.pose.n
   const desert = Math.round(data.settings.look) === LOOK_DESERT, sierra = sierraForestActive(data), shows = overSkyline(site, radius, ground)
   const picked: { i: number; x: number; z: number; rank: number }[] = []
@@ -74,6 +78,7 @@ export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'tre
     picked.push({ i, x, z, rank: far * 2 - Math.abs(x * nx + z * nz) })
   }
   picked.sort((a, b) => a.rank - b.rank || a.i - b.i)
+  const drawn: number[] = []
   for (let k = 0; k < Math.min(picked.length, MOST); k++) {
     const { i, x, z } = picked[k], at = i * TREE_STRIDE, scale = trees[at + 3], species = trees[at + 4]
     // The game's own turn, girth and shade for this plant (trees.ts).
@@ -82,8 +87,11 @@ export function addFarPlants(m: FarStandingBuilder, data: Pick<TerrainData, 'tre
     m.place(x, y, z, byte(0) * TAU, scale * (0.85 + 0.3 * byte(8)), scale)
     const shade = (0.82 + 0.34 * byte(16)) ** (1 / 2.2)
     const wear: Wear = (hex, surface = FAR_SURFACE.matt) => [(hex >> 16 & 255) * shade, (hex >> 8 & 255) * shade, (hex & 255) * shade, surface].map(v => Math.min(255, Math.round(v))) as unknown as FarTint
+    const before = m.triangles
     plant(m, species, k < NEAR ? 0 : k < NEAR + MIDDLE ? 1 : 2, sierra, h, wear)
+    if (m.triangles > before) drawn.push(trees[at], trees[at + 2])
   }
+  return new Float32Array(drawn)
 }
 
 function plant(m: FarStandingBuilder, species: number, level: Level, sierra: boolean, h: number, wear: Wear): void {

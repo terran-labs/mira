@@ -13,6 +13,7 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
@@ -23,10 +24,12 @@ import { FAR_GRADE_SIDE, gradeCube, graded, packFar, toneMapped, unpackFar, worl
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
 import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farGroundRings, farRingIndices } from '../../src/world/arch/farMesh'
+import { FAR_DAY_SHARE, emptyFarDay, farDaySteps } from '../../src/world/arch/farAir'
+import { FAR_LAYERS, farWorldRows } from '../../src/world/arch/farLayers'
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
-import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps } from '../../src/world/arch/farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
@@ -74,11 +77,17 @@ function outlineGap(a: Float64Array, b: Float64Array, near: number): { gap: numb
   }
   return { gap, at }
 }
+/** A renderer that draws nothing: enough for the far view to run its frames. */
+const stubRenderer = () => ({
+  coordinateSystem: WebGPUCoordinateSystem, toneMappingExposure: 1, autoClear: true,
+  getRenderTarget: () => null, setRenderTarget: () => {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render: () => {},
+  getClearColor: () => {}, getClearAlpha: () => 1, setClearColor: () => {},
+}) as unknown as WebGPURenderer
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
   it('gives every destination a finite ground, sky and sun', () => {
-    const times: string[] = [], standing: string[] = [], grounds: string[] = []
+    const times: string[] = [], standing: string[] = [], grounds: string[] = [], layers: string[] = []
     for (const recipe of DESTINATIONS) {
       const t = performance.now()
       const w = buildFarWorld({ recipe, seed: 7 })
@@ -114,10 +123,15 @@ describe('world arch far world', () => {
         highest = Math.max(highest, Math.atan2(r * Math.cos(t) - R - eye, r * Math.sin(t)))
       }
       expect(highest).toBeLessThanOrEqual(horizon + 1e-6)
+      // The painted layers' rows: one that is not a number, or upside down, leaves the land out of the picture.
+      const { p } = w.site.pose, rows = farWorldRows(w, buildFarMesh(w, p[0], p[2]), buildFarFineMesh(w, p[0], p[2], w.site), buildFarDeck(w, w.site), R)
+      for (const side of rows) for (const [low, high] of side) { expect(Number.isFinite(low) && Number.isFinite(high)).toBe(true); expect(high).toBeGreaterThan(low) }
+      layers.push(`${recipe} ${rows.map(side => side.map(([low, high], k) => `${low.toFixed(2)}..${high.toFixed(2)} (${(FAR_LAYERS[k].rows / (high - low)).toFixed(0)})`).join(' ')).join(' / ')}`)
       grounds.push(`${recipe} ${(farRingIndices(to) - farRingIndices(from)) / 3}`)
     }
     console.log('far world standing triangles: ' + standing.join(', '))
     console.log('far world coarse ground triangles drawn: ' + grounds.join(', '))
+    console.log('far world layers, rise each spans and rows a unit, front / back: ' + layers.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
     console.log('far world generation: ' + times.join(', '))
   })
@@ -131,6 +145,13 @@ describe('world arch far world', () => {
     let worst = 0
     for (let z = 0; z < w.resolution; z++) for (let x = 0; x < w.resolution; x++) worst = Math.max(worst, Math.abs(real.heights[z * every * real.resolution + x * every] - w.heights[z * w.resolution + x]))
     expect(worst).toBe(0)
+    // Every plant in the picture is one of that world's own, to the last bit: a driver would hit one that was not there.
+    const planted = new Set<string>(), shown = new Set<string>()
+    for (let i = 0; i < real.trees.length; i += TREE_STRIDE) planted.add(`${real.trees[i]},${real.trees[i + 2]}`)
+    for (let i = 0; i < w.plants.length; i += 2) shown.add(`${w.plants[i]},${w.plants[i + 1]}`)
+    expect(shown.size).toBeGreaterThan(0)
+    expect(shown.size).toBe(w.plants.length / 2)
+    expect([...shown].filter(at => !planted.has(at))).toEqual([])
     // And the mesh stands on it: the vertex nearest the centre is the copy's own sample there.
     const mesh = buildFarMesh(w, 200, 96)
     const mid = (FAR_MESH_SIDE * FAR_MESH_SIDE - 1) / 2
@@ -316,6 +337,121 @@ describe('world arch far colours', () => {
   })
 })
 
+describe('world arch far day', () => {
+  const at = (sun: [number, number, number]) => ({ sun, place: [120, -80] as const, plain: true, eye: 14, strength: 1 })
+
+  it('comes out the same a step a frame as in one go, whatever else is worked out between, no step doing more than its share', () => {
+    for (const recipe of ['volcanic', 'ice', 'moon']) {
+      const world = farRecipe({ recipe, seed: 7 }), other = farRecipe({ recipe: 'desert', seed: 3 }), sun: [number, number, number] = [0.6, 0.25, -0.5]
+      const whole = inOneGo(farDaySteps(world, at(sun), emptyFarDay()))
+      const into = emptyFarDay(), was = into.dome.fill(NaN).slice(), steps = farDaySteps(world, at(sun), into)
+      let last = steps.next(), written = 0, filled = 0, most = 0
+      for (;;) {
+        // The entries this step wrote: directions of the sky that changed, and places of the haze no longer empty.
+        let sky = 0, haze = 0
+        for (let i = 0; i < was.length; i += 3) if ([0, 1, 2].some(c => !Object.is(into.dome[i + c], was[i + c]))) sky++
+        for (let i = 3; i < into.air.through.length; i += 4) if (into.air.through[i]) haze++
+        most = Math.max(most, sky + haze - filled); written += sky; filled = haze
+        was.set(into.dome)
+        if (last.done) break
+        // Another world's sky, as the far ground's own generation asks for one where there is no worker.
+        farSky(other, { hour: 5 })
+        last = steps.next()
+      }
+      expect(most, recipe).toBeLessThanOrEqual(FAR_DAY_SHARE)
+      expect(written, recipe).toBeGreaterThanOrEqual(FAR_SKY_AZ * FAR_SKY_EL)
+      expect(filled, recipe).toBe(into.air.through.length / 4)
+      expect(last.value, recipe).toEqual(whole)
+    }
+  })
+
+  it('shows each day whole or not at all, and keeps up with a sun that never rests', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    const held = view as unknown as { skyTex: { image: { data: Uint16Array } }; airTex: Record<'through' | 'shade' | 'glow', { image: { data: Uint16Array } }>; uSun: { value: Vector3 } }
+    const onShow = () => ({
+      sky: held.skyTex.image.data.join(), haze: (['through', 'shade', 'glow'] as const).map(k => held.airTex[k].image.data.join()).join('|'), sun: held.uSun.value.toArray().join(),
+    })
+    let shown = onShow()
+    /** Run frames; the days that came on show in them. Sky, haze and sun must all change on one frame, or none of them. */
+    const run = (frames: number): (typeof shown)[] => {
+      const days: (typeof shown)[] = []
+      for (let i = 0; i < frames; i++) {
+        view.update(camera, pose, 0.016)
+        const now = onShow(), changed = [now.sky !== shown.sky, now.haze !== shown.haze, now.sun !== shown.sun]
+        expect(new Set(changed).size, `sky, haze, sun changed: ${changed}`).toBe(1)
+        if (changed[0]) days.push(now)
+        shown = now
+      }
+      return days
+    }
+    const unit = (x: number, y: number, z: number): [number, number, number] => { const l = Math.hypot(x, y, z); return [x / l, y / l, z / l] }
+    const noon = unit(0.2, 0.9, 0.1), low = unit(0.9, 0.2, 0.3), dusk = unit(-0.9, 0.1, 0.2)
+    const isUnder = (day: typeof shown, sun: number[]) => day.sun.split(',').forEach((v, i) => expect(Number(v)).toBeCloseTo(sun[i], 9))
+    // A sun that comes before a world's first day is on show: that day is under it, and there is no other.
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    expect(run(4)).toEqual([])
+    view.setSun(dusk)
+    const first = run(60)
+    expect(first).toHaveLength(1)
+    isUnder(first[0], dusk)
+    // After that a sun that changes halfway waits for the day under way. Both are shown, each what it is by itself.
+    view.setSun(noon)
+    expect(run(4)).toEqual([])
+    view.setSun(low)
+    const both = run(60)
+    expect(both).toHaveLength(2)
+    isUnder(both[0], noon); isUnder(both[1], low)
+    view.setSun(noon)
+    expect(run(60)).toEqual([both[0]])
+    view.setSun(low)
+    expect(run(60)).toEqual([both[1]])
+    // Suns that come faster than a day is worked out: the picture still moves on, and ends under the last.
+    let moved = 0, last = low
+    for (let i = 0; i < 10; i++) { last = unit(0.9 - i * 0.1, 0.3, 0.3); view.setSun(last); moved += run(10).length }
+    expect(moved).toBeGreaterThan(1)
+    run(60)
+    isUnder(shown, last)
+    // Another world halfway: the day under way is dropped.
+    view.setSun(dusk)
+    expect(run(4)).toEqual([])
+    view.setDestination({ recipe: 'ice', seed: 7 })
+    expect(run(60)).toHaveLength(1)
+    // Under the cover it is made whole at once: the first frame that may show it does.
+    view.setDestination({ recipe: 'volcanic', seed: 7 })
+    view.setSun(noon)
+    expect(run(10)).toEqual([])
+    view.warm()
+    expect(run(1)).toHaveLength(1)
+    view.dispose()
+  })
+})
+
+describe('world arch far ground', () => {
+  it('comes in under its own sun, whether its arch\'s place is handed in or found', () => {
+    const dest = { recipe: 'moon', seed: 7 }, sun = [0.6, 0.64, 0.48] as const
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    let found: FarView['farSite'] = null
+    for (const place of ['found', 'handed in']) {
+      const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
+      view.setDestination(dest, found)
+      let told = false
+      for (let i = 0; i < 20_000 && !view.ready; i++) {
+        view.update(camera, pose, 0.016)
+        // As the arch does it: the sun is known only once the far arch's place is.
+        if (!told && view.farSite) { told = true; view.setSun(sun) }
+      }
+      expect(view.ready, place).toBe(true)
+      const lit = (view as unknown as { uSun: { value: Vector3 } }).uSun.value.toArray()
+      lit.forEach((v, i) => expect(v, place).toBeCloseTo(sun[i], 9))
+      found = view.farSite
+      view.dispose()
+    }
+  })
+})
+
 describe('world arch opening and tiers', () => {
   it('covers the whole opening and stays inside the stone round it', () => {
     const o = buildFarOpening(), at = (v: number) => [o.positions[v * 3], o.positions[v * 3 + 1]] as const, count = o.positions.length / 3
@@ -354,12 +490,31 @@ describe('world arch opening and tiers', () => {
 })
 
 describe('world arch held view', () => {
+  it('lets the light of another car\'s leaving run out by itself, and keeps none for later', () => {
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }, car = { x: 4, y: 1, z: -1 }
+    const light = (): number => (view as unknown as { uShimmer: { value: { w: number } } }).uShimmer.value.w
+    const run = (seconds: number) => { for (let t = 0; t < seconds; t += 0.05) view.update(camera, pose, 0.05) }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    view.setDestination({ recipe: 'desert', seed: 7 })
+    view.shimmer(car) // the opening has not been drawn yet
+    run(0.1)
+    expect(light()).toBe(0)
+    view.shimmer(car)
+    run(0.3)
+    expect(light()).toBeGreaterThan(0)
+    run(3)
+    expect(light()).toBe(0)
+    view.fill = 1
+    view.shimmer(car)
+    view.fill = 0
+    run(0.1)
+    expect(light()).toBe(0)
+    view.dispose()
+  })
+
   it('leaves the vehicle in front of it and the old world behind it, water included', () => {
-    const renderer = {
-      coordinateSystem: WebGPUCoordinateSystem, toneMappingExposure: 1, autoClear: true,
-      getRenderTarget: () => null, setRenderTarget: () => {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render: () => {},
-    }
-    const view = new FarView({ renderer: renderer as unknown as WebGPURenderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
     const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     scene.add(view.apertureMesh)
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()

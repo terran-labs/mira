@@ -160,6 +160,8 @@ export interface FarWorld {
   fine: FarFine
   /** What stands on this world, about the far arch: its space bases and its trees. */
   standing: FarStanding
+  /** Where each plant in `standing` stands, x and z in turn, exactly as that world's own generator has it. A plant that is not here is not in the picture. */
+  plants: Float32Array
   /** Milliseconds each stage took, for the report. */
   timings: Record<string, number>
 }
@@ -306,12 +308,23 @@ export function farAtmo(recipe: PlanetRecipe, p: SkyParams = farSkyParams(recipe
   return updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
 }
 
+/** Run steps to their end with nothing in between, for a caller with the time. */
+export function inOneGo<T>(steps: Generator<unknown, T, void>): T {
+  for (;;) { const r = steps.next(); if (r.done) return r.value }
+}
+
 /**
  * The sky and sun of a recipe at an hour of its day (`hour` absent: the hour the recipe opens
- * at, or the sun direction handed in). A few hundred marched sight lines: call it again when the
- * destination's sun has moved far enough to see, not every frame.
+ * at, or the sun direction handed in). A few hundred marched sight lines: in play they are spread
+ * over frames (`farSkySteps`).
  */
-export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: FarWorld['sky'] } {
+export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: FarWorld['sky'] } { return inOneGo(farSkySteps(recipe, at)) }
+
+/** Rows of the sky's table marched in one step. */
+export const FAR_SKY_STEP_ROWS = 8
+
+/** `farSky` in steps, its table written into `dome`: `FAR_SKY_STEP_ROWS` rows at most in each. */
+export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome: Float32Array = new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3)): Generator<void, { sky: FarWorld['sky'] }, void> {
   const when: FarSkyAt = typeof at === 'number' ? { hour: at } : at ?? {}
   const p = farSkyParams(recipe)
   const given = when.sun, givenLength = given ? Math.hypot(given[0], given[1], given[2]) : 0
@@ -323,6 +336,8 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   let seen: typeof skyRadiance = skyRadiance
   const clear = new Float32Array(FAR_SKY_EL).fill(1)
   const atmo = farAtmo(recipe, p)
+  /** Between steps another world's sky may have been worked out: bring the one table of air back to this one's. */
+  function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
   if (atmo) {
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
@@ -332,9 +347,9 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   }
   const hs = horizonColors(sun, p, undefined, seen)
   const airless = !(p.atmosphere! > 0.01)
-  const dome = new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3)
   const dir: Vec3 = [0, 0, 0], c: RGB = [0, 0, 0]
   for (let j = 0; j < FAR_SKY_EL; j++) {
+    if (j % FAR_SKY_STEP_ROWS === 0) yield* rest()
     const el = Math.max(farSkyElevation(j), 0.02), ce = Math.cos(el)
     dir[1] = Math.sin(el)
     for (let i = 0; i < FAR_SKY_AZ; i++) {
@@ -345,6 +360,7 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
       for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
   }
+  yield* rest()
   const flat = Math.hypot(sun[0], sun[2]), across = Math.sqrt(1 - MID_RISE * MID_RISE), bx = flat > 1e-5 ? sun[0] / flat : 1, bz = flat > 1e-5 ? sun[2] / flat : 0
   const mid: RGB = [0, 0, 0]
   seen([-bz * across, MID_RISE, bx * across], sun, p, mid)
@@ -470,7 +486,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   const bases = things.triangles
   // The ground as it is drawn: where the ring gives way to the copy it may lie lower than the real one, and a tree goes down with it.
   const drawn = (x: number, z: number): number => (Math.max(Math.abs(wrapDelta(fine.cx, x, full.size)), Math.abs(wrapDelta(fine.cz, z, full.size))) < reach - FAR_FINE_EASE ? farHeightAt(ground, x, z) : farHeightAt(data, x, z))
-  addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
+  const plants = addFarPlants(things, full, site, farPlanetRadius(recipe), drawn)
   const standing = things.finish(bases)
   timings.standing = now() - t
   yield 'standing'
@@ -617,23 +633,19 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     // A mineral that lies along the shore instead (accentShore) is not on the cliffs.
     rock: { dark: groundPal.rockDark, light: groundPal.rockLight, basaltDark: groundPal.darkRockA, basaltLight: groundPal.darkRockB, accent: groundPal.accentShore > 0 ? 0 : groundPal.accent },
     snow: { colour: pal.snow, line: Number.isFinite(effSnow) ? effSnow : 1e9 },
-    site, fine, standing, sky, timings,
+    site, fine, standing, plants, sky, timings,
   }
 }
 
 /** The far world in one call: a worker's whole job, and a test's. */
 export function buildFarWorld(dest: ArchDestination, hour?: number, resolution = FAR_WORLD_CELLS, known?: ArchSite): FarWorld {
-  const steps = farWorldSteps(dest, hour, resolution, known)
-  for (;;) {
-    const r = steps.next()
-    if (r.done) return r.value
-  }
+  return inOneGo(farWorldSteps(dest, hour, resolution, known))
 }
 
 /** The buffers to hand over with a far world posted from a worker. */
 export function farWorldTransfers(w: FarWorld): ArrayBuffer[] {
   const { positions, normals, colors, indices } = w.standing
-  return [w.heights, w.colors, w.rocks, w.depth, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
+  return [w.heights, w.colors, w.rocks, w.depth, w.plants, w.sky.dome, w.fine.heights, w.fine.colors, w.fine.rocks, positions, normals, colors, indices].map(a => a.buffer as ArrayBuffer)
 }
 
 const wrapTo = (i: number, side: number): number => ((i % side) + side) % side

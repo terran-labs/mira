@@ -10,8 +10,9 @@
  * tested against) into a small table, and the far picture reads the table: three reads a pixel
  * in place of the whole graph. The sky takes the same haze in its lowest rows.
  *
- * Filled again when the far sun is moved, never each frame. For an eye at one height, the
- * painter's; a driver's own is within a few metres of it.
+ * Filled again when the far sun is moved, never each frame, and then a step a frame together with
+ * the sky and the light it goes with (`farDaySteps`). For an eye at one height, the painter's; a
+ * driver's own is within a few metres of it.
  *
  * Left out: fog banks, a gale's thicker haze, and the open sea's last melt into the horizon line.
  * On the main thread only: the game's fog brings three.js with it, which the far world's worker must not.
@@ -26,7 +27,7 @@ import { alpineValleyMistFactorCpu, hazeDepth } from '../weather/fog'
 import { SKY_HAZE_TOP, skyHazeDepthCpu } from '../weather/haze'
 import { HORIZON_BALANCED_A, evalHorizonAerialVeil, horizonBlendWeight, veilGrazing } from '../weather/horizonBlend'
 import { own } from './farLight'
-import { FAR_SKY_AZ, FAR_SKY_EL, farAtmo, farPlanetRadius, farSkyElevation, farSkyParams, type FarWorld } from './farWorld'
+import { FAR_SKY_AZ, FAR_SKY_EL, FAR_SKY_STEP_ROWS, farAtmo, farPlanetRadius, farSkyElevation, farSkyParams, farSkySteps, type FarSkyAt, type FarWorld } from './farWorld'
 
 /** The table: steps away from the sun's bearing, steps of distance, steps of height. */
 export const FAR_AIR_TURN = 24, FAR_AIR_DIST = 16, FAR_AIR_HEIGHT = 8
@@ -72,6 +73,8 @@ export interface FarAir {
   key: Vec3
   sunX: number; sunZ: number
   horizon: number
+  /** The player's own setting for the veil toward the horizon, as it is when this is made. */
+  blend: number
   strength: number
 }
 
@@ -110,7 +113,7 @@ export function farAir(recipe: PlanetRecipe, sky: FarWorld['sky'], eye: number, 
     tint: [tint[0] / lum, tint[1] / lum, tint[2] / lum], tinted: clamp01(num('weather.hazeTintAmount', 0.35)),
     lobe: LOBE_DAY + (LOBE_LOW_SUN - LOBE_DAY) * lowSunGrade(sun[1]),
     key: light.key, sunX: flat > 1e-5 ? sun[0] / flat : 1, sunZ: flat > 1e-5 ? sun[2] / flat : 0,
-    horizon: Math.max(0, num('weather.horizonHaze', 1)),
+    horizon: Math.max(0, num('weather.horizonHaze', 1)), blend: horizonBlendWeight(),
   }
 }
 
@@ -146,7 +149,7 @@ export function farAirAt(a: FarAir, turn: number, dist: number, y: number, out: 
   const clear = Math.exp(-((a.haze.density > 0 ? hazeDepth(a.haze, from, to) : 0) + even * even))
   // The direct light's bearing is the sun's by day; after dark its glow is nothing.
   const cosine = Math.min(1, Math.max(-1, along * Math.hypot(a.key[0], a.key[2]) + rise * a.key[1]))
-  const graze = veilGrazing(-over, L), blend = horizonBlendWeight(), keep = 1 - HORIZON_BALANCED_A.terrainLowHazeDamp * blend * graze
+  const graze = veilGrazing(-over, L), { blend } = a, keep = 1 - HORIZON_BALANCED_A.terrainLowHazeDamp * blend * graze
   // With no air of the planet's own the veil never hides more than the haze does.
   const veil = Math.min(evalHorizonAerialVeil(L, y, a.sea, blend, -over, a.rayleigh).veil, a.aerial ? 1 : 1 - clear)
   const mist = a.mist > 0 ? alpineValleyMistFactorCpu(a.eye, y, L, a.sea, a.mist) : 0
@@ -180,31 +183,36 @@ export function farAirAt(a: FarAir, turn: number, dist: number, y: number, out: 
 const MIST_HUE: RGB = [0.8, 0.93, 1.12]
 
 const place: FarAirAt = { through: [1, 1, 1], shade: [0, 0, 0], glow: [0, 0, 0] }
-/** Fill the table. Rows: distance; layers: height over the sea. */
-export function fillFarAir(a: FarAir, out: FarAirTable): void {
+/** Fill the table, one height over the sea in each step. Rows: distance. */
+export function* fillFarAir(a: FarAir, out: FarAirTable): Generator<void, void, void> {
   const half = DataUtils.toHalfFloat
   let o = 0
-  for (let k = 0; k < FAR_AIR_HEIGHT; k++) for (let j = 0; j < FAR_AIR_DIST; j++) for (let i = 0; i < FAR_AIR_TURN; i++, o += 4) {
-    farAirAt(a, (i / (FAR_AIR_TURN - 1)) ** 2 * Math.PI, (j / (FAR_AIR_DIST - 1)) ** 2 * FAR_AIR_REACH, a.sea + (k / (FAR_AIR_HEIGHT - 1)) ** 2 * FAR_AIR_TOP, place)
-    for (let c = 0; c < 3; c++) {
-      out.through[o + c] = half(place.through[c]); out.shade[o + c] = half(Math.min(place.shade[c], 60000)); out.glow[o + c] = half(Math.min(Math.max(place.glow[c], -60000), 60000))
+  for (let k = 0; k < FAR_AIR_HEIGHT; k++) {
+    if (k) yield
+    for (let j = 0; j < FAR_AIR_DIST; j++) for (let i = 0; i < FAR_AIR_TURN; i++, o += 4) {
+      farAirAt(a, (i / (FAR_AIR_TURN - 1)) ** 2 * Math.PI, (j / (FAR_AIR_DIST - 1)) ** 2 * FAR_AIR_REACH, a.sea + (k / (FAR_AIR_HEIGHT - 1)) ** 2 * FAR_AIR_TOP, place)
+      for (let c = 0; c < 3; c++) {
+        out.through[o + c] = half(place.through[c]); out.shade[o + c] = half(Math.min(place.shade[c], 60000)); out.glow[o + c] = half(Math.min(Math.max(place.glow[c], -60000), 60000))
+      }
+      out.through[o + 3] = out.shade[o + 3] = out.glow[o + 3] = half(1)
     }
-    out.through[o + 3] = out.shade[o + 3] = out.glow[o + 3] = half(1)
   }
 }
 
 /**
  * The haze in the sky's own lowest rows (`AlienSkyMesh.ts`, the horizon's haze band): the same
  * haze and colour the land fades into, so the two meet. Changes `dome` and what `clear` lets
- * through of the stars, both by row from the horizon up (`farSkyElevation`).
+ * through of the stars, both by row from the horizon up (`farSkyElevation`), as many rows in a step
+ * as the sky was marched in.
  */
-export function hazeFarSky(a: FarAir, dome: Float32Array, clear: Float32Array): void {
+export function* hazeFarSky(a: FarAir, dome: Float32Array, clear: Float32Array): Generator<void, void, void> {
   if (!a.on || !(a.horizon > 0)) return
   const invR = Number.isFinite(a.radius) ? 1 / a.radius : 0, camAbove = Math.max(0, a.eye - a.sea)
   const depth = { density: a.haze.density, height: a.haze.height, aerialDensity: 0, aerialHeight: 1, camAbove, invR, uniformDensity: a.even.density * Math.exp(-camAbove / a.even.height) }
   for (let j = 0; j < FAR_SKY_EL; j++) {
     const el = farSkyElevation(j), rise = Math.sin(el), level = Math.cos(el)
     if (rise >= SKY_HAZE_TOP) return
+    if (j && j % FAR_SKY_STEP_ROWS === 0) yield
     const amount = (1 - Math.exp(-skyHazeDepthCpu(rise, depth) * a.horizon * a.strength)) * (1 - smooth(SKY_HAZE_TOP * 0.35, SKY_HAZE_TOP, rise))
     if (!(amount > 0)) continue
     for (let i = 0; i < FAR_SKY_AZ; i++) {
@@ -214,4 +222,27 @@ export function hazeFarSky(a: FarAir, dome: Float32Array, clear: Float32Array): 
     }
     clear[j] *= 1 - amount
   }
+}
+
+/** A far world under one sun: its sky, its light and its haze. They are shown together, or land and sky would part along the horizon. */
+export interface FarDay { sky: FarWorld['sky']; air: FarAirTable; sea: number }
+/** Where a day's tables are written while they are worked out: never what is on show. */
+export interface FarDayTables { dome: Float32Array; air: FarAirTable }
+export function emptyFarDay(): FarDayTables { return { dome: new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3), air: emptyFarAir() } }
+/** The most entries of the two tables one step works out: a height of the haze, or as many directions of the sky. */
+export const FAR_DAY_SHARE = Math.max(FAR_AIR_TURN * FAR_AIR_DIST, FAR_SKY_AZ * FAR_SKY_STEP_ROWS)
+
+/**
+ * A far world's sky, light and haze under one sun, for an eye at height `eye`, in even steps: one
+ * a frame, and the day moves on in about a quarter of a second with no frame doing more than its
+ * share. Nothing in `into` may be shown before the last step hands it over.
+ */
+export function* farDaySteps(recipe: PlanetRecipe, at: FarSkyAt & { eye: number; strength: number }, into: FarDayTables): Generator<void, FarDay, void> {
+  const { sky } = yield* farSkySteps(recipe, at, into.dome), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
+  const air = farAir(recipe, sky, at.eye, sea, at.strength)
+  yield
+  yield* fillFarAir(air, into.air)
+  yield
+  yield* hazeFarSky(air, sky.dome, sky.stars.clear)
+  return { sky, air: into.air, sea }
 }

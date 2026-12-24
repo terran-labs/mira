@@ -6,12 +6,14 @@ Served by the dev server at /tools/dev/world-arch/farview-cost.html. It runs the
 a world in a room of its own, turns the arch on, and measures the frame with the ring in view at 60, 25 and
 8 m: far view off, painted, low rate and live, each twice in the order off, painted, low rate, live and back,
 so a device that slows down as it warms weighs on all alike. Then it times one full repaint of the painted
-stills.
+picture.
 
 Then the drive on past the ring, while the new world is being built (DRIVE lines): the far world over the whole
-screen, with nothing of the old one drawn, as at a crossing. Four ways: the painted still, the live picture as it
-is, a live picture of 960 x 540 pixels in the screen's shape, and the far scene drawn straight into the frame with
-no picture between. The last is drawn in its packed colours, which look wrong and cost the same. The car is left out.
+screen, with nothing of the old one drawn, as at a crossing. Six ways: the painted picture, the live picture as it
+is, a live picture of 960 x 540 pixels in the screen's shape, the far scene drawn straight into the frame with
+no picture between, and the low rate and live pictures following a camera that turns, drawn every frame, as they
+are while the car drives on. The one with no picture is drawn in its packed colours, which look wrong and cost the
+same. The car is left out.
 
 Nothing has to be touched. About three minutes after the world is up the lines are on the page, with a button
 to copy them; a script reads window.farCost ({ done, failed, lines, cases, drive }).
@@ -83,12 +85,15 @@ async function run() {
 
   const { ARCH_OPENING_HEIGHT } = await import('/src/world/arch/contract.ts')
   const { p, n } = s.terrain.worldArchSite().pose, sill = p[1] - ARCH_OPENING_HEIGHT / 2, V = game.camera.position.constructor, fov = game.camera.fov
+  /** What to do as each frame begins, and where the eye was last stood. */
+  let before = null, stood = null
   /** A level eye before the opening, the car parked well behind it. */
   const stand = distance => {
     const x = p[0] + n[0] * distance, z = p[2] + n[2] * distance, y = Math.max(sill, s.terrain.heightAt(x, z)) + EYE_OVER_SILL
     const bx = p[0] + n[0] * (distance + 90), bz = p[2] + n[2] * (distance + 90)
     s.player.teleport({ x: bx, y: s.terrain.heightAt(bx, bz) + 3, z: bz, clone() { return { ...this } } }, 0)
     s.camera.setCinematicPose(new V(x, y, z), new V(x - n[0] * 2, y, z - n[2] * 2), fov)
+    stood = { x, y, z }
   }
   stand(opt.at[0])
   params.set('arch.farView', 2)
@@ -113,7 +118,7 @@ async function run() {
   }
   // The far view's own passes and draws, told from the frame's by the scene they draw.
   renderer.render = function (scene, camera) {
-    if (scene !== view.scene && scene !== view.blit) return draw.call(this, scene, camera)
+    if (scene !== view.scene && scene !== view.copy) return draw.call(this, scene, camera)
     const draws = info.drawCalls, triangles = info.triangles
     inFar = true
     try { return draw.call(this, scene, camera) } finally {
@@ -142,6 +147,7 @@ async function run() {
     } finally { busy = false }
   }
   game.frame = function (...args) {
+    before?.()
     const into = sink, take = into && !busy && (wantAll || ++count % EVERY === 0)
     if (!take) return tick.apply(this, args)
     slots = 0; farPasses = []; timing = true
@@ -161,7 +167,7 @@ async function run() {
   const off = on => { if (on) view.update = () => { view.apertureMesh.visible = false }; else delete view.update }
   const pictureOf = () => (view.plane
     ? { size: `${view.plane.width}x${view.plane.height}`, bytes: view.plane.width * view.plane.height * (4 + (view.plane.samples > 1 ? view.plane.samples * 8 : 4)) }
-    : { size: `${view.wide.width}x${view.wide.height} twice`, bytes: (view.wide.width * view.wide.height + view.long.width * view.long.height) * 4 })
+    : { size: `${view.layers.width}x${view.layers.height} of layers`, bytes: view.targetBytes })
   /** Change to a case with `ready` its test, let it settle, and time a block of frames. */
   const time = async (change, ready, what, still) => {
     change()
@@ -222,10 +228,10 @@ async function run() {
     stand(8)
     await sleep(2500)
     const { HeldScene } = await import('/src/world/arch/heldScene.ts')
-    const parts = [view.dome, view.sheet, view.ground, view.fine, view.deck, view.standing], domeSize = view.dome.scale.x
-    // Nothing of this world is drawn behind the picture but its sky, and not even that where the far scene itself is in the frame.
-    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || o.material?.name === 'sky-dome')
-    const instead = new HeldScene(game.scene, o => parts.includes(o))
+    const parts = [view.sheet, view.ground, view.fine, view.deck, view.standing], sky = o => o.material?.name === 'sky-dome'
+    // Nothing of this world is drawn behind the picture but its sky. That stays where the far scene itself is in the frame, which has none of its own: the new world's costs the same.
+    const behind = new HeldScene(game.scene, o => view.owns(o) || arch.onVehicle(o) || sky(o))
+    const instead = new HeldScene(game.scene, o => parts.includes(o) || sky(o))
     // The far scene lies round the middle of its own world. A set camera pose is moved to the tile the
     // player is on, so for that case the camera is put there by hand, for the length of the draw.
     const eye = game.camera, from = new V(), turned = eye.quaternion.clone()
@@ -249,26 +255,34 @@ async function run() {
     const straight = on => {
       off(on)
       for (const part of parts) (on ? game.scene : view.scene).add(part)
-      view.dome.scale.setScalar(on ? game.camera.far * 0.5 : domeSize)
       if (!on) { farEye = null; return }
       const y = view.site.pose.p[1] - ARCH_OPENING_HEIGHT / 2 + 3, ahead = view.farN
-      view.dome.position.set(0, y, 0)
       view.sheet.position.x = view.sheet.position.z = 0
       farEye = { at: new V(0, y, 0), to: new V(ahead.x * 2, y, ahead.z * 2) }
+    }
+    /** As when a car drives on under the picture: it goes where the camera goes, which swings half a right angle to each side and back every eight seconds. */
+    const follow = on => {
+      view.driveOn = on
+      const { x, y, z } = stood, began = performance.now(), ahead = Math.atan2(-n[0], -n[2])
+      before = on ? () => { const a = ahead + Math.sin((performance.now() - began) / 4000 * Math.PI) * Math.PI / 4; s.camera.setCinematicPose(new V(x, y, z), new V(x + Math.sin(a) * 2, y, z + Math.cos(a) * 2), fov) } : null
+      if (!on) s.camera.setCinematicPose(new V(x, y, z), new V(x - n[0] * 2, y, z - n[2] * 2), fov)
     }
     const area = 960 * 540, wide = Math.round(Math.sqrt(area * size.width / size.height)), sharper = [wide, Math.round(area / wide)]
     const MODES = [
       { name: 'the usual frame, still in this world, painted picture in the ring', tier: 0 },
-      { name: 'painted still over the screen', tier: 0, held: true },
+      { name: 'painted picture over the screen', tier: 0, held: true },
       { name: 'live picture over the screen, as it is now', tier: 2, held: true },
       { name: 'live picture over the screen, sharper', tier: 2, held: true, picture: sharper },
       { name: 'far scene straight into the frame, no picture', straight: true },
+      { name: 'low rate picture following the camera, turning', tier: 1, held: true, follow: true },
+      { name: 'live picture following the camera, turning', tier: 2, held: true, follow: true },
     ]
     let was = null, usual = null
     const into = mode => () => {
       if (was?.straight) straight(false)
       was = mode
       view.fill = mode.held ? 1 : 0
+      follow(mode.follow === true)
       undraw(mode.straight ? instead : mode.held ? behind : null)
       if (mode.straight) straight(true)
       else params.set('arch.farView', mode.tier)
@@ -276,6 +290,7 @@ async function run() {
     const there = mode => () => {
       if (mode.straight) return !view.apertureMesh.visible
       if (view.tier !== mode.tier || view.phase !== 'idle' || !view.apertureMesh.visible || view.heldMesh.visible !== (mode.held === true)) return false
+      if (mode.follow && !view.canDriveOn) return false
       if (!view.plane) return true
       // The live picture's own size, or the sharper one's.
       usual ??= [view.plane.width, view.plane.height]
@@ -290,6 +305,7 @@ async function run() {
     } finally {
       if (was?.straight) straight(false)
       view.fill = 0
+      follow(false)
       undraw(null)
     }
     const today = cost(blocks[0])
@@ -300,7 +316,7 @@ async function run() {
     }
   }
 
-  // One full repaint of both stills, as a moved sun asks for it, a second apart.
+  // One full repaint, as a moved sun asks for it, a second apart.
   off(false)
   stand(opt.at.includes(25) ? 25 : opt.at[0])
   params.set('arch.farView', 0)
@@ -326,14 +342,14 @@ async function run() {
   if (paints.length) {
     const of = key => paints.map(x => x[key]), light = !(params.get('arch.farPaint')?.value >= 0.5)
     const { farViewPaintBytes } = await import('/src/world/arch/farViewParams.ts')
-    say(`PAINT both stills, all in one frame: GPU ${ms(middle(of('gpu')))} ms (worst ${ms(Math.max(...of('gpu')))}), script ${ms(middle(of('script')))} ms (worst ${ms(Math.max(...of('script')))}); that frame ${ms(middle(of('frame')))} ms of GPU against ${ms(middle(of('other')))} without, the longest gap between frames ${ms(middle(of('longest')))} ms (worst ${ms(Math.max(...of('longest')))}); ${mb(farViewPaintBytes(light ? 0 : 1))} more held while painting; ${paints.length} paints`)
+    say(`PAINT the whole picture, all in one frame: GPU ${ms(middle(of('gpu')))} ms (worst ${ms(Math.max(...of('gpu')))}), script ${ms(middle(of('script')))} ms (worst ${ms(Math.max(...of('script')))}); that frame ${ms(middle(of('frame')))} ms of GPU against ${ms(middle(of('other')))} without, the longest gap between frames ${ms(middle(of('longest')))} ms (worst ${ms(Math.max(...of('longest')))}); ${mb(farViewPaintBytes(light ? 0 : 1))} more held while painting; ${paints.length} paints`)
   } else say('PAINT not timed: no repaint was caught in a timed frame')
   report.paints = paints
 
   // Held whichever form is showing.
   let vertices = 0
-  for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet, view.dome]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
-  let tables = 0
+  for (const mesh of [view.ground, view.fine, view.deck, view.standing, view.sheet]) { const geo = mesh.geometry; for (const a of [geo.index, ...Object.values(geo.attributes)]) vertices += a?.array?.byteLength ?? 0 }
+  let tables = view.puffs.width * view.puffs.height
   for (const t of [view.skyTex, view.depthTex, view.gradeTex]) tables += t.image?.data?.byteLength ?? 0
   report.shared = { vertices, tables, generationMs: view.stats.generationMs, sliced: view.stats.sliced }
   say(`SHARED by all three: ${mb(vertices)} of ground and shapes, ${mb(tables)} of tables; the far world took ${view.stats.generationMs.toFixed(0)} ms to make ${view.stats.sliced ? 'in slices on the main thread' : 'in its worker'}`)

@@ -7,15 +7,20 @@
  * along its normal, and the picture is shown in a mesh that fills the near arch's opening.
  *
  * Three ways to make the picture, by the `arch.farView` setting:
- *  - painted: the far scene is drawn once, as a wide and a long still picture from a driver's
- *    place before the far arch, and read along each sight line through the opening: the ground
- *    where that line meets it, all else by direction. Repainted, both stills in one frame, when
- *    the destination or the side changes and each time the far sun has moved two degrees
- *    (WorldArch `followSun`).
+ *  - painted: the far scene is drawn once from a driver's place before the far arch, as three layers
+ *    by distance that keep how far off each pixel is (farLayers.ts). Along each sight line through
+ *    the opening the shader finds the land that line meets, so hills stand where and as large as
+ *    they would through a real door. Repainted, all in one frame, when the destination or the side
+ *    changes and each time the far sun has moved two degrees, or ten in full night (WorldArch
+ *    `followSun`).
  *  - low rate: a 256 px picture drawn about ten times a second by a camera at the driver's own
  *    place carried through the arch, with the opening as its window, so near ground slides against
  *    far ground as it would through a real door.
  *  - live: the same at 512 px every frame.
+ *
+ * The pictures hold the land only. The sky is in none of them: the opening's shader reads it by
+ * direction wherever no land covers it, as sharp as the screen in every form, its sun and its stars
+ * at their hour.
  *
  * The far world is entered by the back of its arch (`archExitPose`), so that is the way the view
  * looks. Both worlds are drawn round, and the near arch stands lower on screen than its flat
@@ -27,16 +32,18 @@
  * clears out of that haze when it arrives. A change of destination dims to the frame's light,
  * swaps and returns. The opening is never blank.
  *
- * Cost out of range or out of view: nothing. No generation, no render pass, no draw.
+ * Cost out of range or out of view: no generation, no render pass, no draw. A new destination's sky,
+ * light and haze are worked out there, a step a frame for about fifteen frames, to be whole before
+ * the opening is looked at; the first of them all under the cover (`warm`).
  * Invariants: no binary assets, no material or pipeline built in view (`warm` and
  * `precompileMeshes` are for the covered preparation), one draw for the opening (two while it is
- * held over the whole screen), six in the
- * far scene (sky, sea, ground, near ground, threshold, and all that stands on the ground).
+ * held over the whole screen), five in the
+ * far scene (sea, ground, near ground, threshold, and all that stands on the ground).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot,
-  float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mx_noise_float, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp,
+  float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -50,25 +57,29 @@ import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle } from '../terrain/cliffGeology'
 import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH } from '../terrain/regionalGeology'
 import { galacticSkyNode } from '../sky/galacticSky'
+import { SUN_DISC_COS, SUN_DISC_EDGE } from '../sky/marsSky'
 import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { ARCH_WEATHER } from './archMaterial'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_DEPTH, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_CENTRE_Y, ARCH_RING_DEPTH, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
-import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, farAir, fillFarAir, hazeFarSky } from './farAir'
+import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
+import {
+  FAR_LAYERS, FAR_LAYERS_ARC, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_ROWS_LEVEL, farWorldRows, type FarLayer, type FarRows,
+} from './farLayers'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
-import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
+import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
-  FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
+  FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_SAMPLES, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, archShimmer, farViewTargetBytes, farViewTier,
 } from './farViewParams'
 
 type N = any // TSL node
@@ -90,7 +101,7 @@ const WINDOW_PAD = 0.01, SCREEN_PAD = 0.1
 const PLATE_X = 5.2, PLATE_Z = 10, PLATE_RADIUS = 2
 /** The far sea, a disc of rings round the eye: this far out, by this many rings and spokes. On a round planet it is hidden long before its edge. */
 const SEA_REACH = 3200, SEA_RINGS = 56, SEA_SPOKES = 72
-/** The near plane of the still pictures, and of the redrawn ones while the view is held over the whole screen, metres: the ground at the driver's feet shows. */
+/** The near plane of the redrawn pictures while the view is held over the whole screen, metres: the ground at the driver's feet shows. */
 const OPEN_NEAR = 0.5
 /**
  * Draw order of the held view's sheet, among opaque things: after all of the world's, whose last is
@@ -108,9 +119,10 @@ export const ARCH_SHEET_WIPE_ORDER = 4.5
 const HOLD_BEHIND = 24
 /** Closer to the opening than this its sheet covers the screen already: the held view starts whole. */
 const HOLD_AT_ONCE = 1.5
-/** The tangent over which a still's sky eases from the horizon it was painted with to the driver's own. */
-const HORIZON_EASE = 0.3
-const PICTURE_SHAPE = FAR_PICTURE_HEIGHT / FAR_PICTURE_WIDTH
+/** How long the light of a vehicle's passing runs over the opening, seconds, and how near the ring it may begin, as a share of its radius. */
+const SHIMMER_SECONDS = 1.8, SHIMMER_WITHIN = 0.9
+/** The far cloud's puffs, pixels round the bearing and up from the horizon, stepped as the sky table is. */
+const PUFFS_WIDTH = 1024, PUFFS_HEIGHT = 128
 
 /** The far sea's disc: fine rings near the eye, where the surface curves away fastest on screen. */
 function seaGeometry(): THREE.BufferGeometry {
@@ -146,18 +158,27 @@ const WW = W + FAR_OPENING_MARGIN * 2, HH = H + FAR_OPENING_MARGIN * 2
 const encodeFar = (c: N): N => sqrt(c.div(c.add(1)))
 const decodeFar = (s: N): N => { const q = s.mul(s); return q.div(max(float(1).sub(q), 1 / 64)) }
 
+/** Two pictures drawn as one: packed light with coverage in alpha, and one over the distance. */
+function layered(width: number, height: number, samples: number, depth: boolean): THREE.RenderTarget {
+  const t = new THREE.RenderTarget(width, height, { count: 2, type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: depth, samples })
+  t.textures[0].name = 'output'
+  t.textures[1].name = 'farPlace'; t.textures[1].format = THREE.RedFormat; t.textures[1].type = THREE.HalfFloatType
+  for (const tex of t.textures) tex.minFilter = tex.magFilter = THREE.LinearFilter
+  return t
+}
+
 /** A camera whose frustum is a window: the opening, seen from wherever the eye is. */
 class WindowCamera extends THREE.PerspectiveCamera {
-  win: [number, number, number, number, number] | undefined
-  setWindow(left: number, right: number, top: number, bottom: number, near: number): void {
-    this.win = [left, right, top, bottom, near]
+  win: [number, number, number, number, number, number] | undefined
+  setWindow(left: number, right: number, top: number, bottom: number, near: number, far = FAR_PLANE): void {
+    this.win = [left, right, top, bottom, near, far]
     this.updateProjectionMatrix()
   }
   override updateProjectionMatrix(): void {
     const w = this.win
     if (!w) { super.updateProjectionMatrix(); return }
     const reversed = (this as unknown as { reversedDepth?: boolean }).reversedDepth === true
-    this.projectionMatrix.makePerspective(w[0], w[1], w[2], w[3], w[4], FAR_PLANE, this.coordinateSystem, reversed)
+    this.projectionMatrix.makePerspective(w[0], w[1], w[2], w[3], w[4], w[5], this.coordinateSystem, reversed)
     this.projectionMatrixInverse.copy(this.projectionMatrix).invert()
   }
 }
@@ -184,6 +205,8 @@ export interface FarViewOptions {
 }
 
 type Phase = 'idle' | 'swap' | 'wait' | 'dip' | 'show'
+/** All that a far world's sky, light and haze follow from. */
+interface DayFor { dest: ArchDestination; site: ArchSite; sun: [number, number, number] | null; hour: number | undefined; plain: boolean; strength: number }
 
 export class FarView {
   /** Fills the opening and shows the far view. Add it to the scene; FarView places it from the pose given to `update`. */
@@ -249,7 +272,6 @@ export class FarView {
   private readonly fine: THREE.Mesh
   private marker: THREE.Mesh | null = null
   private readonly sheet: THREE.Mesh
-  private readonly dome: THREE.Mesh
   private readonly skyTex: THREE.DataTexture
   private readonly depthTex: THREE.DataTexture
   /** Packed light to the packed light that shows it, through this world's grade, as the far world's shows it (`farGrade.ts`). */
@@ -263,14 +285,22 @@ export class FarView {
   private plainNow = false
   private gradeKind = 0
   private gradeLook = -1
-  /** The painted tier's two stills from the far arch: 120 degrees across, and 40. */
-  private wide: THREE.RenderTarget | null = null
-  private long: THREE.RenderTarget | null = null
-  private readonly wideCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
-  private readonly longCam = new WindowCamera(60, 1 / PICTURE_SHAPE, OPEN_NEAR, FAR_PLANE)
-  /** Copies the many-sample picture a still is painted through into the still itself. */
-  private readonly blitFrom: N
-  private readonly blit: THREE.QuadMesh
+  /** The painted tier's three layers in one picture: light and coverage, and distance. */
+  private layers: THREE.RenderTarget | null = null
+  private readonly paintCam = new WindowCamera(60, 1, OPEN_NEAR, FAR_PLANE)
+  /** What the far scene writes for a layer, and what lays a painted slice into its place in them. */
+  private readonly layersMrt: N
+  private readonly copyMrt: N
+  private readonly copyLight: N
+  private readonly copyPlace: N
+  private readonly copy: THREE.QuadMesh
+  /** The rows each layer spans, seen from the far arch's front and its back. */
+  private rows: [FarRows, FarRows] = [FAR_ROWS_LEVEL, FAR_ROWS_LEVEL]
+  private readonly clearWas = new THREE.Color()
+  /** Where cloud may stand in a sky: one pattern for every world, drawn once with the first picture. */
+  private readonly puffs = new THREE.RenderTarget(PUFFS_WIDTH, PUFFS_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RedFormat, generateMipmaps: false, depthBuffer: false, samples: 0 })
+  private readonly puffsDraw: THREE.QuadMesh
+  private puffsDrawn = false
   private readonly deck: THREE.Mesh
   private readonly standing: THREE.Mesh
   /** The radius the far world's planet is drawn with, metres (Infinity: flat). */
@@ -295,7 +325,8 @@ export class FarView {
   /** What is on show: the destination key whose sky and ground are loaded. */
   private skyKey = ''
   private worldKey = ''
-  private pendingWorld: { key: string; world: FarWorld; mesh: FarMesh; fine: FarMesh; deck: FarDeck } | null = null
+  private plants: Float32Array | null = null
+  private pendingWorld: { key: string; world: FarWorld; mesh: FarMesh; fine: FarMesh; deck: FarDeck; rows: [FarRows, FarRows] } | null = null
   private phase: Phase = 'idle'
   private dim = 0
   private haze = 1
@@ -304,6 +335,17 @@ export class FarView {
   private requestId = 0
   private worker: Worker | null = null
   private steps: { key: string; gen: Generator<string, FarWorld, void> } | null = null
+  /** The next sky, light and haze: what they are for, their steps, where those are written, and the whole of it once it waits to be shown (`stepDay`). */
+  private dayFor: DayFor | null = null
+  private daySteps: Generator<void, FarDay, void> | null = null
+  private readonly dayTables = emptyFarDay()
+  private day: FarDay | null = null
+  private dayShown: DayFor | null = null
+  /** The newest sun handed in, for the stars: later than the one in a day still on its way. */
+  private starSun: readonly [number, number, number] | null = null
+  /** Where in this world a vehicle last left through the opening, and how long ago. */
+  private readonly shimmerAt = new THREE.Vector3()
+  private shimmerAge = SHIMMER_SECONDS
   private paintDirty = true
   private sinceRender = Infinity
   /** Which face of the near arch the driver is on, and which one the picture on show was made for. */
@@ -385,6 +427,7 @@ export class FarView {
   private readonly uN: N = uniform(new THREE.Vector3(0, 0, 1))
   /** The turn that carries a direction through the arch. */
   private readonly turn = new THREE.Matrix3()
+  private readonly uTurn: N = uniform(this.turn)
   /** From a sight line in this world to the far world's stars, and the turn's second half: from the far world's axes. */
   private readonly uStarTurn: N = uniform(new THREE.Matrix3())
   private readonly starFrame = new THREE.Matrix3()
@@ -392,6 +435,8 @@ export class FarView {
   private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
   private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
   private readonly uFill: N = uniform(0)
+  /** The light of a vehicle's passing: where in the opening it began, how far on it is (0 to 1), and its strength (0: none). */
+  private readonly uShimmer: N = uniform(new THREE.Vector4(0, 0, 1, 0))
   private readonly uDim: N = uniform(0)
   private readonly uGlow: N = uniform(new THREE.Color())
   private readonly uGain: N = uniform(1)
@@ -402,10 +447,14 @@ export class FarView {
   private readonly uHoldDepth: N = uniform(40)
   /** The picture's window: 1 / width, 1 / height, its left edge and its top edge, as tangents from straight through the opening. */
   private readonly uWin: N = uniform(new THREE.Vector4(1 / WW, 1 / HH, -WW / 2, HH / 2))
-  /** For the stills: the driver's eye before the far sill, across, over it (in the planet's own measure) and back from it. */
-  private readonly uView: N = uniform(new THREE.Vector3(0, 2, 10))
-  /** For the stills: the painter's height in the same measure, the driver's horizon and the painter's, and how far off the painter's is. */
-  private readonly uStill: N = uniform(new THREE.Vector4(FAR_PICTURE_EYE, 0, 0, 1e9))
+  /** For the layers: the driver's eye across, over the far sill (in the planet's own measure) and back from it, and how steeply down its level horizon lies; the painter's height in that measure; and each layer's rows. */
+  private readonly uView: N = uniform(new THREE.Vector4(0, 2, 10, 0))
+  private readonly uPainter: N = uniform(FAR_PICTURE_EYE)
+  private readonly uRows: readonly N[] = FAR_ROWS_LEVEL.map(([low, high]) => uniform(new THREE.Vector2(low, high)))
+  /** The slice being laid in: its middle as a share of the picture's width, its first row, its rows, and its half width as a tangent; its rows' span and that of the picture it comes from; and how much of that picture's height it took. */
+  private readonly uCopy: N = uniform(new THREE.Vector4(0.5, 0, 1, 1))
+  private readonly uCopyRows: N = uniform(new THREE.Vector4(0, 1, 0, 1))
+  private readonly uCopyFrom: N = uniform(new THREE.Vector3(1, 0, 0))
 
   private readonly frustum = new THREE.Frustum()
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(WW, HH) / 2)
@@ -483,11 +532,6 @@ export class FarView {
     this.sheet = new THREE.Mesh(seaGeometry(), this.sheetMaterial())
     this.sheet.frustumCulled = false
     this.sheet.renderOrder = 1
-    this.dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), this.domeMaterial())
-    // Far enough out to clear the window camera's near plane, which is the eye's whole distance from the arch.
-    this.dome.scale.setScalar(FAR_PLANE * 0.5)
-    this.dome.frustumCulled = false
-    this.dome.renderOrder = 0
     // The finer ring round the far arch: the same shader, its own shape. The coarse ground is not drawn inside it.
     const emptyFine = emptyFarMesh(FAR_FINE_SIDE)
     const fineGeo = new THREE.BufferGeometry()
@@ -518,18 +562,48 @@ export class FarView {
     this.standing.frustumCulled = false
     this.standing.visible = false
     this.standing.renderOrder = 5
-    this.scene.add(this.dome, this.sheet, this.ground, this.fine, this.deck, this.standing)
-    const copy = this.bare()
-    copy.depthTest = false
-    copy.depthWrite = false
-    this.blitFrom = texture(this.skyTex, screenUV)
-    copy.colorNode = this.blitFrom
-    this.blit = new THREE.QuadMesh(copy)
+    this.scene.add(this.sheet, this.ground, this.fine, this.deck, this.standing)
+    {
+      const copy = this.bare()
+      copy.depthTest = false
+      copy.depthWrite = false
+      this.copyLight = texture(this.skyTex, screenUV)
+      this.copyPlace = texture(this.skyTex, screenUV)
+      // Each slice is a flat picture; the layers step by equal angle across and equal rise down.
+      const at: N = screenCoordinate.xy, turn: N = at.x.div(FAR_LAYERS_WIDTH).sub(this.uCopy.x).mul(FAR_LAYERS_ARC), rows = this.uCopyRows
+      const rise: N = mix(rows.y, rows.x, at.y.sub(this.uCopy.y).div(this.uCopy.z)), ahead = cos(turn)
+      const from: N = vec2(sin(turn).div(ahead).div(this.uCopy.w).mul(0.5).add(0.5), min(rows.w.sub(rise.div(ahead)).div(rows.w.sub(rows.z)).mul(this.uCopyFrom.x), this.uCopyFrom.x.sub(this.uCopyFrom.z.mul(0.5))))
+      copy.colorNode = this.copyLight.sample(from)
+      // How far off, by the share of the pixel that is land. Carried two pixels out past the land's edge,
+      // so a sight line that grazes a hill reads that hill's distance and not half of nothing.
+      const place = Fn(() => {
+        const far: N = this.copyPlace.sample(from).r.toVar(), land: N = this.copyLight.sample(from).a.toVar()
+        for (let k = 0; k < 8; k++) {
+          const a = k * Math.PI / 4, by = from.add(this.uCopyFrom.yz.mul(vec2(Math.cos(a) * 1.7, Math.sin(a) * 1.7)))
+          far.addAssign(this.copyPlace.sample(by).r.mul(1e-3)); land.addAssign(this.copyLight.sample(by).a.mul(1e-3))
+        }
+        return vec4(far.div(max(land, 1e-6)), 0, 0, 1)
+      })()
+      this.copy = new THREE.QuadMesh(copy)
+      this.copyMrt = mrt({ output, farPlace: place })
+      const off: N = this.flatWorld().xz.sub(cameraPosition.xz)
+      this.layersMrt = mrt({ output, farPlace: vec4(float(1).div(max(length(off), 0.5)), 0, 0, 1) })
+    }
+    {
+      this.puffs.texture.wrapS = THREE.RepeatWrapping
+      this.puffs.texture.minFilter = this.puffs.texture.magFilter = THREE.LinearFilter
+      const puffs = this.bare()
+      puffs.depthTest = false
+      puffs.depthWrite = false
+      const turn = screenUV.x.mul(Math.PI * 2), up = screenUV.y.mul(screenUV.y).mul(Math.PI / 2), high = sin(up), flat = cos(up)
+      puffs.colorNode = vec4(fastFractalNoise3(vec3(cos(turn).mul(flat), sin(turn).mul(flat), 0.37).div(high.add(0.14)).mul(0.9), 3).mul(0.5).add(0.5), 0, 0, 1)
+      this.puffsDraw = new THREE.QuadMesh(puffs)
+    }
     if (options.benchMarker) {
       const post = this.bare()
       post.depthTest = false
       this.bend(post)
-      post.colorNode = vec4(encodeFar(vec3(1.2, 0, 1.2)), 0) // already exposed: the same magenta in every world
+      post.colorNode = vec4(encodeFar(vec3(1.2, 0, 1.2)), 1) // already exposed: the same magenta in every world
       this.marker = new THREE.Mesh(new THREE.BoxGeometry(2.5, 7, 2.5), post)
       this.marker.frustumCulled = false
       this.marker.renderOrder = 9
@@ -571,11 +645,18 @@ export class FarView {
   get ready(): boolean { return this.dest !== null && this.worldKey === keyOf(this.dest, this.given) }
 
   /**
-   * The far arch's site: the one handed in, or the one found on that world's own ground once the
-   * far world is ready (null before that). Its pose is the site's own; the view looks out of the
-   * face `archExitPose` gives for the side last set.
+   * The far arch's site: the one handed in, or the one found on that world's own ground as soon as
+   * that has arrived (null before that), so that its sun can be handed in before it is shown. Its
+   * pose is the site's own; the view looks out of the face `archExitPose` gives for the side last set.
    */
-  get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : null) }
+  get farSite(): ArchSite | null { return this.given ?? (this.ready ? this.site : this.pendingWorld?.world.site ?? null) }
+
+  /**
+   * Where each plant in the picture stands in its world, x and z in turn, exactly as that world's own
+   * generator has it; null while no ground is in the picture. Always of the world the picture is of,
+   * so all through a crossing, until `isReleasing` is false, of the one being entered.
+   */
+  get farPlants(): Float32Array | null { return this.plants }
 
   /** True for the meshes that show the picture: the opening and the held view's two. Their pipelines must never be waited for in play. */
   owns(object: object): boolean { return object === this.apertureMesh || object === this.heldMesh || object === this.wipeMesh }
@@ -612,15 +693,15 @@ export class FarView {
    * Toward the destination's sun, as its own clock and the far arch's place on its globe give it
    * (null: the hour handed to `setDestination`, or the hour the recipe opens at). The game's sun
    * moves with both, so the caller that knows the destination room's clock should hand this in.
-   * Call when the sun has moved enough to see: it refills the sky table and redraws the picture.
+   * Call when the sun has moved enough to see. The sky, light and haze for it are worked out a step
+   * a frame and change together on one later frame, the picture with them. Called more often than
+   * that takes, it passes over the suns between (`stepDay`).
    *
    * The arch calls it as the far day moves on while the opening is in view (WorldArch `followSun`).
    */
   setSun(sun: readonly [number, number, number] | null): void {
     this.sun = sun ? [sun[0], sun[1], sun[2]] : null
-    if (!this.dest || this.skyKey === '') return
-    this.applySky(this.skyNow())
-    this.paintDirty = true
+    this.starSun = this.sun
   }
 
   /**
@@ -629,12 +710,25 @@ export class FarView {
    */
   turnStars(sun: readonly [number, number, number]): void {
     if (!this.dest || this.skyKey === '') return
+    this.starSun = sun
     const f = farStarFrame(farRecipe(this.dest), sun, this.sunPlace ?? undefined)
     this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
   }
 
   /** True while the opening shows a picture painted once, which a moved sun has painted again. */
   get isPainted(): boolean { return this.tier === FAR_VIEW_PAINTED }
+
+  /**
+   * A vehicle has left through the opening at `at` (this world's metres, any point of it): once, a
+   * little light runs out over the picture from there and is gone in under two seconds. Call it once
+   * for each; it needs no ending. Nothing comes of it, then or later, while the opening is not drawn
+   * or its picture is held over the screen.
+   */
+  shimmer(at: { x: number; y: number; z: number }): void {
+    if (!this.apertureMesh.visible || this.fill > 0 || this.releasing > 0) return
+    this.shimmerAt.set(at.x, at.y, at.z)
+    this.shimmerAge = 0
+  }
 
   /** The tier in use and the bytes of GPU memory its picture takes. */
   get targetBytes(): number { return farViewTargetBytes(this.tier, WW / HH) }
@@ -654,9 +748,13 @@ export class FarView {
     this.hour = hour
     this.pendingWorld = null
     this.steps = null
+    this.starSun = null
     // Back to the world still on show before the other one was swapped in: it only has to brighten again.
     const key = keyOf(dest, given), back = this.skyKey !== '' && this.worldKey === key && this.skyKey === key + '@' + (hour ?? '')
-    if (back) { this.requested = this.skyKey; this.requestId++ } // an answer still on its way is for the other one
+    if (back) {
+      this.requested = this.skyKey; this.requestId++ // an answer still on its way is for the other one
+      if (this.dayShown) { this.dayFor = this.dayShown = { ...this.dayShown, dest: this.dest }; this.daySteps = this.day = null }
+    }
     this.phase = back ? 'show' : 'swap'
     if (this.wanted) this.request()
   }
@@ -679,6 +777,8 @@ export class FarView {
     if (want !== this.tier) { this.tier = want; this.buildTier() }
     if (!this.dest) { mesh.visible = false; return }
     this.site ??= this.given ?? STAND_IN
+    this.stepDay()
+    this.shimmerAge = Math.min(SHIMMER_SECONDS, this.shimmerAge + dt)
 
     const near = orthonormalPortalFrame(nearArchPose.n, nearArchPose.up)
     const p = nearArchPose.p
@@ -741,6 +841,14 @@ export class FarView {
     this.uHoldDepth.value = this.sheetDistance > 0 ? this.sheetDistance : dist + HOLD_BEHIND
     this.uDim.value = this.dim
     this.uGlow.value.copy(this.glow)
+    {
+      const age = this.shimmerAge / SHIMMER_SECONDS, on = this.uShimmer.value.set(0, 0, age, Math.min(1, age * 12) * (1 - age) * (1 - age) * archShimmer.value)
+      if (on.w > 0) {
+        const s = this.v.copy(this.shimmerAt).sub(mesh.position), x = s.dot(this.uR.value), y = s.dot(this.uU.value) - ARCH_RING_CENTRE_Y
+        const k = Math.min(1, ARCH_RING_RADIUS * SHIMMER_WITHIN / Math.max(Math.hypot(x, y), 1e-3))
+        on.x = x * k; on.y = y * k + ARCH_RING_CENTRE_Y
+      }
+    }
     this.uHaze.value = this.haze
     this.uDetail.value = archFarDetail.value
     // The picture holds the far world's light at the far world's own exposure. Divided by this
@@ -782,13 +890,12 @@ export class FarView {
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
 
     if (this.tier === FAR_VIEW_PAINTED) {
-      // What the opening's shader needs to slide the still's ground to this eye. A point y metres
+      // What the opening's shader needs to find each layer's land from this eye. A point y metres
       // up a planet of radius R is drawn as if every height were 1 + y / R times smaller, so both
       // eyes' heights are given in that measure.
       const k = Number.isFinite(radius) ? 1 + sill / radius : 1, held = Math.max(over, 0.05)
-      this.uView.value.set(a, held / k, depth)
-      const mine = horizonFall(held, radius, sill), painted = horizonFall(FAR_PICTURE_EYE, radius, sill)
-      this.uStill.value.set(FAR_PICTURE_EYE / k, mine, painted, painted > 0 ? painted * radius : 1e9)
+      this.uView.value.set(a, held / k, depth, horizonFall(held, radius, sill))
+      this.uPainter.value = FAR_PICTURE_EYE / k
       // An eye resting in the doorway may sway across its plane many times a second: the other side's
       // picture is painted at once, but not again within half a second.
       this.sincePaint += dt
@@ -895,10 +1002,12 @@ export class FarView {
 
   /**
    * Covered preparation: draws the far scene once into this tier's picture, so its pipelines exist
-   * before a player can see the arch. Call during world entry and behind the settings veil.
+   * before a player can see the arch, and works out the whole of a sky still on its way. Call during
+   * world entry and behind the settings veil.
    */
   warm(): void {
     if (this.disposed) return
+    if (this.dest) do this.stepDay(); while (this.daySteps)
     const ground = this.ground.visible
     this.showGround(true)
     try {
@@ -930,13 +1039,13 @@ export class FarView {
     this.apertureMesh.removeFromParent()
     this.worker?.terminate()
     this.worker = null
-    this.steps = null
-    this.plane?.dispose(); this.wide?.dispose(); this.long?.dispose()
-    ;(this.blit.material as THREE.Material).dispose()
+    this.steps = this.daySteps = null
+    this.plane?.dispose(); this.layers?.dispose(); this.puffs.dispose()
+    ;(this.copy.material as THREE.Material).dispose(); (this.puffsDraw.material as THREE.Material).dispose()
     this.endPrePassSkip?.()
     for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     this.apertureMesh.geometry.dispose()
-    for (const m of [this.ground, this.fine, this.sheet, this.dome, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
+    for (const m of [this.ground, this.fine, this.sheet, this.deck, this.standing]) { m.geometry.dispose(); (m.material as THREE.Material).dispose() }
     this.skyTex.dispose(); this.depthTex.dispose(); this.gradeTex.dispose()
     this.airTex.through.dispose(); this.airTex.shade.dispose(); this.airTex.glow.dispose()
   }
@@ -971,7 +1080,7 @@ export class FarView {
       if (data.id !== this.requestId || this.disposed) return
       if ('error' in data) { this.fallBack(); return }
       this.stats.generationMs = data.ms
-      this.pendingWorld = { key: this.requested, world: data.world, mesh: data.mesh, fine: data.fine, deck: data.deck }
+      this.pendingWorld = { key: this.requested, world: data.world, mesh: data.mesh, fine: data.fine, deck: data.deck, rows: data.rows }
     }
     worker.onerror = () => { this.fallBack() }
     return worker
@@ -996,7 +1105,10 @@ export class FarView {
       if (!r.done) continue
       this.steps = null
       const { site } = r.value, [cx, , cz] = site.pose.p
-      if (s.key === this.requested) this.pendingWorld = { key: s.key, world: r.value, mesh: buildFarMesh(r.value, cx, cz), fine: buildFarFineMesh(r.value, cx, cz, site), deck: buildFarDeck(r.value, site) }
+      if (s.key === this.requested && this.dest) {
+        const mesh = buildFarMesh(r.value, cx, cz), fine = buildFarFineMesh(r.value, cx, cz, site), deck = buildFarDeck(r.value, site)
+        this.pendingWorld = { key: s.key, world: r.value, mesh, fine, deck, rows: farWorldRows(r.value, mesh, fine, deck, farPlanetRadius(farRecipe(this.dest))) }
+      }
       return
     }
   }
@@ -1011,30 +1123,34 @@ export class FarView {
     const toward = (v: number, target: number, rate: number) => (v < target ? Math.min(target, v + rate * step) : Math.max(target, v - rate * step))
     const key = keyOf(this.dest!, this.given) + '@' + (this.hour ?? '')
     const arrived = this.pendingWorld !== null && this.pendingWorld.key === key
+    // The day for the place shown next is worked out: it waits, or is on show already.
+    const whole = this.daySteps === null && this.dayFor?.site === this.nextSite()
+    // For the place on show already: its sun has moved on.
+    if (whole && !arrived && this.phase !== 'swap') this.showDay()
     if (this.phase === 'swap') {
       this.dim = toward(this.dim, 0.1, 5)
-      if (this.dim <= 0.1) {
+      if (this.dim <= 0.1 && whole) {
         // The destination's sky and horizon: instant, no terrain needed. Until the coarse copy brings
         // its own site, only that shows, and any upright pose will do for it. The world that was on
         // show keeps its own to the last.
         this.site = this.given ?? STAND_IN
-        this.sunPlace = this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : null
-        this.applySky(this.skyNow())
+        this.showDay()
         this.showGround(false)
+        this.rows = [FAR_ROWS_LEVEL, FAR_ROWS_LEVEL]
         this.haze = 1
         this.skyKey = key
         this.worldKey = ''
-        this.paintDirty = true
+        this.plants = null
         this.phase = 'wait'
       }
     } else if (this.phase === 'wait') {
       this.dim = toward(this.dim, 0.5, 2)
       // A painted picture cannot clear gradually, and a view that takes its pose from the arriving world turns as it loads: both dim first.
-      if (arrived) this.phase = this.tier === FAR_VIEW_PAINTED || !this.given ? 'dip' : 'show'
-      if (arrived && this.phase === 'show') this.load()
+      if (arrived && (this.tier === FAR_VIEW_PAINTED || !this.given)) this.phase = 'dip'
+      else if (arrived && whole) { this.load(); this.phase = 'show' }
     } else if (this.phase === 'dip') {
       this.dim = toward(this.dim, 0.1, 4)
-      if (this.dim <= 0.1) { this.load(); if (this.tier === FAR_VIEW_PAINTED) this.haze = 0; this.phase = 'show' }
+      if (this.dim <= 0.1 && whole) { this.load(); if (this.tier === FAR_VIEW_PAINTED) this.haze = 0; this.phase = 'show' }
     } else if (this.phase === 'show') {
       this.dim = toward(this.dim, 1, 2.2)
       const before = this.haze
@@ -1044,9 +1160,32 @@ export class FarView {
     }
   }
 
-  /** The destination's sky for the sun handed in, or for its hour. */
-  private skyNow(): ReturnType<typeof farSky> {
-    return farSky(farRecipe(this.dest!), { hour: this.hour, sun: this.sun ?? undefined, place: this.sunPlace ?? undefined, plain: this.plain() })
+  /** The far arch's place in the world shown next: the stand-in's while one world gives way to another, the arriving ground's own from the moment it has come. */
+  private nextSite(): ArchSite {
+    if (this.phase === 'swap') return this.given ?? STAND_IN
+    return this.given ?? this.pendingWorld?.world.site ?? this.site ?? STAND_IN
+  }
+
+  /**
+   * One step toward the next sky, light and haze. If the destination, its place or a setting they
+   * follow has changed since the first step, they are begun again: what was done is for another day.
+   * A new sun alone does that only until the place has a day on show. After that the one under way is
+   * finished and shown, and the next begins from the newest sun: a day can be a minute long, and
+   * begun again at each new sun none would ever be whole.
+   */
+  private stepDay(): void {
+    const dest = this.dest!, site = this.nextSite(), { sun, hour } = this, plain = this.plain(), strength = archFarAir.value, was = this.dayFor
+    const here = this.dayShown?.dest === dest && this.dayShown.site === site, busy = this.daySteps !== null || this.day !== null
+    if (!was || was.dest !== dest || was.site !== site || was.hour !== hour || was.plain !== plain || was.strength !== strength || (was.sun !== sun && !(here && busy))) {
+      this.dayFor = { dest, site, sun, hour, plain, strength }
+      this.day = null
+      const [x, y, z] = site.pose.p
+      this.daySteps = farDaySteps(farRecipe(dest), {
+        hour, sun: sun ?? undefined, place: site === STAND_IN ? undefined : [x, z], plain, eye: y - H / 2 + FAR_PICTURE_EYE, strength,
+      }, this.dayTables)
+    }
+    const step = this.daySteps?.next()
+    if (step?.done) { this.day = step.value; this.daySteps = null }
   }
 
   /** True where the frame gets no colour grade: a bare scene, or a quality level without the post chain. */
@@ -1076,16 +1215,17 @@ export class FarView {
     this.gradeTex.needsUpdate = true
   }
 
-  private applySky(s: ReturnType<typeof farSky>): void {
-    const { sky } = s
-    if (this.dest && this.site) {
-      const recipe = farRecipe(this.dest), sea = Number(recipe.values['world.lavaAltitude'] ?? 0)
-      const air = farAir(recipe, sky, this.site.pose.p[1] - H / 2 + FAR_PICTURE_EYE, sea, archFarAir.value)
-      hazeFarSky(air, sky.dome, sky.stars.clear)
-      fillFarAir(air, this.air)
-      this.airTex.through.needsUpdate = this.airTex.shade.needsUpdate = this.airTex.glow.needsUpdate = true
-      this.uAirAt.value.set(sea, THREE.MathUtils.smoothstep(sky.sun[1], -0.05, 0.02))
-    }
+  /** Show the day that waits, if one does, all of it at once: sky, light and haze, and the picture made anew by them. */
+  private showDay(): void {
+    const day = this.day, shown = this.dayFor
+    if (!day || !shown) return
+    this.day = null
+    this.dayShown = shown
+    const { sky, air, sea } = day, [x, , z] = shown.site.pose.p
+    this.sunPlace = shown.site === STAND_IN ? null : [x, z]
+    this.air.through.set(air.through); this.air.shade.set(air.shade); this.air.glow.set(air.glow)
+    this.airTex.through.needsUpdate = this.airTex.shade.needsUpdate = this.airTex.glow.needsUpdate = true
+    this.uAirAt.value.set(sea, THREE.MathUtils.smoothstep(sky.sun[1], -0.05, 0.02))
     const out = this.skyTex.image.data as Uint16Array
     for (let i = 0, n = FAR_SKY_AZ * FAR_SKY_EL; i < n; i++) {
       out[i * 4] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3]); out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 1])
@@ -1097,9 +1237,9 @@ export class FarView {
     this.uKey.value.fromArray(light.key); this.uSunlight.value.fromArray(light.keyLight); this.uSunUp.value = light.sunUp
     this.uLeast.value.set(...light.least, light.given)
     this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
-    const recipe = this.dest ? farRecipe(this.dest) : null
-    this.farRadius = recipe ? farPlanetRadius(recipe) : Infinity
-    this.gradeKind = Number(recipe?.values['terrain.kind'] ?? 0); this.gradeLook = Number(recipe?.values['terrain.look'] ?? -1)
+    const recipe = farRecipe(shown.dest)
+    this.farRadius = farPlanetRadius(recipe)
+    this.gradeKind = Number(recipe.values['terrain.kind'] ?? 0); this.gradeLook = Number(recipe.values['terrain.look'] ?? -1)
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
     this.uRadius.value = round ? this.farRadius : 1e9
     this.uInvR.value = round ? 1 / this.farRadius : 0
@@ -1113,13 +1253,15 @@ export class FarView {
     this.uCloudLight.value.fromArray(light.cloud.light); this.uCloudSky.value.fromArray(light.cloud.sky)
     const { stars } = sky, f = stars.frame
     this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
+    if (this.starSun) this.turnStars(this.starSun)
     this.uStars.value.set(stars.gain, stars.radius, stars.twinkle, stars.clarity)
     this.uStarLook.value.set(stars.size, stars.milkyWay, stars.boost)
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     this.uLamps.value = 1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sky.sun[1] * 5)))
+    this.paintDirty = true
   }
 
-  /** Put the arrived world's ground and sea into the far scene. */
+  /** Put the arrived world's ground and sea into the far scene, under the day worked out for it. */
   private load(): void {
     const arrived = this.pendingWorld
     if (!arrived) return
@@ -1133,6 +1275,7 @@ export class FarView {
       set('position', from.positions); set('normal', from.normals); set('farColor', from.colors); set('farRock', from.rocks)
     }
     fill(this.ground.geometry, mesh)
+    this.rows = arrived.rows
     this.extent = { cell: world.cell, lowest: world.lowest, highest: world.highest, liquid: world.liquid }
     fill(this.fine.geometry, arrived.fine)
     {
@@ -1146,14 +1289,14 @@ export class FarView {
     this.standing.geometry = standingGeometry(world.standing)
     this.stats.standingTriangles = world.standing.indices.length / 3
     this.stats.baseTriangles = world.standing.baseTriangles
+    this.plants = world.plants
     // The depth map drops the copy's last row and column, which repeat its first.
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
     this.depthTex.needsUpdate = true
-    // Its place first: the sun is found there, and the haze for an eye at that height.
+    // With the day found for that place: its sun there, and the haze for an eye at its height.
     this.site = this.given ?? world.site
-    this.sunPlace = [this.site.pose.p[0], this.site.pose.p[2]]
-    this.applySky(this.skyNow())
+    this.showDay()
     const kind = world.liquid.kind
     this.uKind.value.set(kind === 'water' ? 1 : 0, kind === 'lava' ? 1 : 0, kind === 'ice' ? 1 : 0, kind === 'none' ? 1 : 0)
     this.uDeep.value.setHex(world.liquid.deep); this.uShallow.value.setHex(world.liquid.shallow)
@@ -1196,59 +1339,86 @@ export class FarView {
   // Drawing the far scene
   // -------------------------------------------------------------------------------------
 
-  /** Run `body` with the renderer set for an offscreen draw, then put everything back. */
-  private draw(body: () => void): void {
+  /** Run `body` with the renderer set for an offscreen draw, then put everything back. `body` is given the way to choose what several pictures drawn at once each hold. */
+  private draw(body: (each: (mrt: unknown) => void) => void): void {
     const r = this.renderer
     const mrtHost = r as unknown as { getMRT?: () => unknown; setMRT?: (mrt: unknown) => void }
-    const saved = { target: r.getRenderTarget(), face: r.getActiveCubeFace(), mip: r.getActiveMipmapLevel(), autoClear: r.autoClear, mrt: mrtHost.getMRT?.() }
+    const saved = { target: r.getRenderTarget(), face: r.getActiveCubeFace(), mip: r.getActiveMipmapLevel(), autoClear: r.autoClear, alpha: r.getClearAlpha(), mrt: mrtHost.getMRT?.() }
+    r.getClearColor(this.clearWas)
     try {
       mrtHost.setMRT?.(null)
       r.autoClear = true
+      // Where nothing is drawn a picture holds nothing, and the far sky shows there.
+      r.setClearColor(0x000000, 0)
+      if (!this.puffsDrawn) { this.puffsDrawn = true; r.setRenderTarget(this.puffs); this.puffsDraw.render(r) }
       const eye = this.tier === FAR_VIEW_PAINTED ? this.pictureEye : this.windowCam.position
-      this.dome.position.copy(eye)
       this.sheet.position.x = eye.x; this.sheet.position.z = eye.z
-      body()
+      body(each => { mrtHost.setMRT?.(each) })
     } finally {
       mrtHost.setMRT?.(saved.mrt ?? null)
       r.autoClear = saved.autoClear
+      r.setClearColor(this.clearWas, saved.alpha)
       r.setRenderTarget(saved.target, saved.face, saved.mip)
     }
   }
 
+  /** Turn the painter's camera `turn` radians to its right of straight out of the far arch. */
+  private aim(turn: number): void {
+    // Looking out along the exit's normal: camera x is -right, y is up, z is -n.
+    const c = Math.cos(turn), s = Math.sin(turn), cam = this.paintCam
+    this.v.copy(this.farR).multiplyScalar(-c).addScaledVector(this.farN, -s)
+    this.v2.copy(this.farN).multiplyScalar(-c).addScaledVector(this.farR, s)
+    cam.position.copy(this.pictureEye)
+    cam.quaternion.setFromRotationMatrix(this.m4.makeBasis(this.v, this.farU, this.v2))
+    cam.updateMatrixWorld()
+  }
+
   /**
-   * Paint the far scene for this destination, side and sun, as two stills from a driver's place before
-   * the far sill: each drawn through a many-sample picture that lives only for this call, then
-   * copied into the still.
+   * Paint the far land for this destination, side and sun from a driver's place before the far sill:
+   * three layers, slice by slice through a many-sample picture that lives only for this call. The
+   * camera's near and far planes part the layers.
    */
   private paint(): void {
-    if (this.wide && this.long) {
+    const { layers, renderer, paintCam: cam } = this
+    if (layers) {
       this.pictureEye.copy(this.farP).addScaledVector(this.farU, FAR_PICTURE_EYE - H / 2).addScaledVector(this.farN, -FAR_PICTURE_BACK)
+      const rows = this.rows[this.front ? 0 : 1]
+      rows.forEach(([low, high], k) => { this.uRows[k].value.set(low, high) })
       // Four samples a pixel where the level affords the memory. Else one sample in a picture 1.4 times the
-      // size each way, which the copy below smooths down: WebGPU has no two-sample picture, only one or four.
-      const fine = archFarPaint.value >= 0.5
-      const grow = fine ? 1 : FAR_PAINT_GROW
-      const through = new THREE.RenderTarget(Math.round(FAR_PICTURE_WIDTH * grow), Math.round(FAR_PICTURE_HEIGHT * grow), { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: fine ? FAR_PICTURE_SAMPLES : 0 })
-      through.texture.minFilter = through.texture.magFilter = THREE.LinearFilter
+      // size each way, which the copy smooths down: WebGPU has no two-sample picture, only one or four.
+      const fine = archFarPaint.value >= 0.5, grow = fine ? 1 : FAR_PAINT_GROW
+      const across = FAR_LAYERS_WIDTH / FAR_LAYERS_SLICES, half = FAR_LAYERS_ARC / FAR_LAYERS_SLICES / 2, side = Math.tan(half), spread = 1 / Math.cos(half)
+      const width = Math.round(across * grow), height = Math.round(FAR_PAINT_ROWS * grow)
+      const through = layered(width, height, fine ? FAR_PICTURE_SAMPLES : 0, true)
       try {
-        this.draw(() => {
-          const stills: [WindowCamera, number, THREE.RenderTarget][] = [[this.wideCam, FAR_WIDE_TAN, this.wide!], [this.longCam, FAR_LONG_TAN, this.long!]]
-          for (const [cam, tan, into] of stills) {
-            // Looking out along the exit's normal: camera x is -right, y is up, z is -n.
-            cam.position.copy(this.pictureEye)
-            this.m4.makeBasis(this.v.copy(this.farR).negate(), this.farU, this.v2.copy(this.farN).negate())
-            cam.quaternion.setFromRotationMatrix(this.m4)
-            cam.updateMatrixWorld()
-            const across = OPEN_NEAR * tan, down = across * PICTURE_SHAPE
-            cam.setWindow(-across, across, down, -down, OPEN_NEAR)
-            this.renderer.setRenderTarget(through)
-            this.renderer.render(this.scene, cam)
-            this.blitFrom.value = through.texture
-            this.renderer.setRenderTarget(into)
-            this.blit.render(this.renderer)
+        this.draw(each => {
+          this.copyLight.value = through.textures[0]; this.copyPlace.value = through.textures[1]
+          for (let i = 0; i < FAR_LAYERS_SLICES; i++) {
+            const middle = (i + 0.5) / FAR_LAYERS_SLICES
+            this.aim((middle - 0.5) * FAR_LAYERS_ARC)
+            FAR_LAYERS.forEach((layer, k) => {
+              // A slice is flat, so at its sides the same rise lies farther from its middle row.
+              const [low, high] = rows[k], under = Math.min(low, low * spread), over = Math.max(high, high * spread), near = layer.from
+              const used = Math.round(layer.rows * grow)
+              through.viewport.set(0, 0, width, used)
+              cam.setWindow(-side * near, side * near, over * near, under * near, near, k < FAR_LAYERS.length - 1 ? layer.to : FAR_PLANE)
+              each(this.layersMrt)
+              renderer.autoClear = true
+              renderer.setRenderTarget(through)
+              renderer.render(this.scene, cam)
+              this.uCopy.value.set(middle, layer.top, layer.rows, side)
+              this.uCopyRows.value.set(low, high, under, over)
+              this.uCopyFrom.value.set(used / height, 1 / width, 1 / height)
+              layers.viewport.set(i * across, layer.top, across, layer.rows)
+              each(this.copyMrt)
+              renderer.autoClear = false
+              renderer.setRenderTarget(layers)
+              this.copy.render(renderer)
+            })
           }
         })
       } finally {
-        this.blitFrom.value = this.skyTex
+        this.copyLight.value = this.copyPlace.value = this.skyTex
         through.dispose()
       }
       this.stats.paints++
@@ -1258,18 +1428,11 @@ export class FarView {
 
   /** Make this tier's picture and the opening's material for it. Only ever behind a cover. */
   private buildTier(): void {
-    this.wide?.dispose(); this.wide = null
-    this.long?.dispose(); this.long = null
+    this.layers?.dispose(); this.layers = null
     this.plane?.dispose(); this.plane = null
     if (this.built) for (const m of [this.apertureMesh, this.heldMesh, this.wipeMesh]) (m.material as THREE.Material).dispose()
     if (this.tier === FAR_VIEW_PAINTED) {
-      const still = (): THREE.RenderTarget => {
-        const t = new THREE.RenderTarget(FAR_PICTURE_WIDTH, FAR_PICTURE_HEIGHT, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: false, samples: 0 })
-        t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter
-        return t
-      }
-      this.wide = still()
-      this.long = still()
+      this.layers = layered(FAR_LAYERS_WIDTH, FAR_LAYERS_HEIGHT, 0, false)
     } else {
       const w = FAR_PLANE_WIDTH[this.tier], h = Math.round(w * HH / WW)
       this.plane = new THREE.RenderTarget(w, h, { type: THREE.UnsignedByteType, format: THREE.RGBAFormat, generateMipmaps: false, depthBuffer: true, samples: FAR_PLANE_SAMPLES })
@@ -1295,7 +1458,7 @@ export class FarView {
     const az = atan(dir.z, dir.x).div(Math.PI * 2).add(0.5 / FAR_SKY_AZ)
     const el = asin(clamp(dir.y, 0, 1))
     const row = sqrt(el.div(Math.PI / 2)).mul(FAR_SKY_EL - 1)
-    return texture(this.skyTex, vec2(az, row.add(0.5).div(FAR_SKY_EL)))
+    return texture(this.skyTex, vec2(az, row.add(0.5).div(FAR_SKY_EL)), float(0))
   }
 
   /**
@@ -1320,11 +1483,10 @@ export class FarView {
   }
 
   /**
-   * A pixel of the picture: light in the far world's units, exposed as that world exposes it and
-   * packed. `open`: how much of what lies beyond the sky shows here. The stars are not in the
-   * picture, which is too coarse for them: the opening's shader sets them where this lets them through.
+   * A pixel of land in a picture: light in the far world's units, exposed as that world exposes it
+   * and packed. Alpha is how much of the pixel is land: all of it, where anything is drawn.
    */
-  private stored(rgb: N, open: N = float(0)): N { return vec4(encodeFar(rgb.mul(this.uExpose)), open) }
+  private stored(rgb: N): N { return vec4(encodeFar(rgb.mul(this.uExpose)), 1) }
 
   /** A far scene vertex where it really is, on the flat ground the world is generated as. */
   private flatWorld(): N { return modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz }
@@ -1455,29 +1617,18 @@ export class FarView {
     return m
   }
 
-  private domeMaterial(): THREE.NodeMaterial {
-    const m = this.bare()
-    m.side = THREE.BackSide
-    m.depthTest = false
-    m.depthWrite = false
-    m.colorNode = Fn(() => {
-      const dir = normalize(positionLocal)
-      const read = this.skyRead(dir).toVar(), sky = vec3(read.rgb).toVar()
-      const cosS = max(dot(dir, this.uSun), 0)
-      // The sun's disc, a little larger than life so a 512 px picture holds it. Its glow is the sky model's own.
-      const disc = smoothstep(0.99985, 0.99995, cosS).mul(40)
-      sky.addAssign(this.uSunlight.mul(disc).mul(this.uSunUp))
-      // High thin cloud from the recipe's cover: still, and lit by that world's sun.
-      const up = max(dir.y, 0.0)
-      const at = vec3(dir.x, dir.z, 0.37).div(up.add(0.14)).mul(0.9)
-      const puff = fastFractalNoise3(at, 3).mul(0.5).add(0.5)
-      const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
-        .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
-      const veil = cover.mul(0.8), beyond = read.a.mul(float(1).sub(veil))
-      sky.assign(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil))
-      return this.stored(sky, beyond)
-    })()
-    return m
+  /** The far sky toward a unit direction, with its sun and its high cloud, and in `a` how much of a star's light comes through. */
+  private skyLight(dir: N): N {
+    const read: N = this.skyRead(dir).toVar()
+    // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
+    const disc = clamp(dot(dir, this.uSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
+    const sky: N = read.rgb.add(this.uSunlight.mul(disc).mul(this.uSunUp))
+    // High thin cloud from the recipe's cover: still, and lit by that world's sun.
+    const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
+    const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
+      .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
+    const veil = cover.mul(0.8)
+    return vec4(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil), read.a.mul(float(1).sub(veil)))
   }
 
   /** The far ground. `coarse`: the two-tile copy, which leaves the finer ring's square to the ring. */
@@ -1625,11 +1776,73 @@ export class FarView {
   }
 
   /**
-   * The far picture along this pixel's sight line, as light for the main scene. `held`: for the view
-   * over the whole screen, which also shows the far ground this side of the sill. Call inside an `Fn`.
+   * The painted land along a sight line, packed light by coverage and its coverage, from the driver's
+   * own eye. Layer by layer from the near one: a guess at how far along the line the land is, the
+   * painted distance in that place, twice over, and the place the two steps are making for. Heights,
+   * bearings and rises are as the planet's curve draws them round each eye. Call inside an `Fn`.
    */
-  private picture(held: boolean): N {
-    const plane = this.plane, wide = this.wide, long = this.long
+  private landAt(layers: THREE.RenderTarget, across: N, up: N, out: N): N {
+    const [light, places] = layers.textures
+    const flat = max(length(vec2(across, out)), 1e-4), way: N = vec2(across, out).div(flat).toVar(), rise: N = clamp(up.div(flat), -40, 40).toVar()
+    // From the painter: the driver's eye on the ground, and over it by a share of the planet's radius.
+    const inv: N = max(this.uInvR, 1e-5), eye: N = vec2(this.uView.x, float(FAR_PICTURE_BACK).sub(this.uView.z)).toVar()
+    const over: N = this.uView.y.sub(this.uPainter).mul(inv).div(this.uView.y.mul(inv).add(1)).toVar()
+    const back: N = dot(eye, way).toVar(), aside: N = back.mul(back).sub(dot(eye, eye)).toVar()
+    /** How far along the line it is `d` metres from the painter. */
+    const along = (d: N): N => max(sqrt(max(aside.add(d.mul(d)), 0)).sub(back), 0.5)
+    /** Where the painter sees the line's point `s` metres along: which way round, and at what rise. */
+    const seen = (s: N): N => {
+      const at: N = eye.add(way.mul(s)).toVar(), d: N = max(length(at), 0.5), t: N = s.mul(inv).toVar(), p: N = d.mul(inv)
+      const angle: N = vec4(t, p, t.add(p).mul(0.5), t.sub(p).mul(0.5)).toVar(), square: N = angle.mul(angle)
+      const sines: N = angle.mul(float(1).sub(square.div(6).mul(float(1).sub(square.div(20))))).toVar(), climb: N = rise.mul(sines.x)
+      return vec2(atan(at.x, at.y), sines.z.mul(sines.w).mul(2).add(climb).add(over.mul(float(1).sub(t.mul(t).mul(0.5)).sub(climb))).div(sines.y))
+    }
+    const uvOf = (at: N, layer: FarLayer, rows: N): N => vec2(
+      clamp(at.x.div(FAR_LAYERS_ARC).add(0.5), 0.5 / FAR_LAYERS_WIDTH, 1 - 0.5 / FAR_LAYERS_WIDTH),
+      clamp(rows.y.sub(at.y).div(rows.y.sub(rows.x)).mul(layer.rows), 0.5, layer.rows - 0.5).add(layer.top).div(FAR_LAYERS_HEIGHT),
+    )
+    // Where level ground would meet the line. Over the horizon nothing is known: begin at the end of
+    // the layer where the painter would see the line lowest, so that it finds the land and not the sky over it.
+    const fall: N = rise.negate(), horizon: N = this.uView.w, level: N = this.uView.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(horizon.mul(horizon)), 0))), 1e-4)).toVar()
+    const got: N = vec4(0, 0, 0, 0).toVar()
+    FAR_LAYERS.forEach((layer, k) => {
+      If(got.a.lessThan(0.996), () => {
+        const rows = this.uRows[k], near: N = along(float(layer.from)).toVar(), far: N = along(float(layer.to)).toVar()
+        const held = (s: N): N => clamp(s, near.mul(0.98), far.mul(1.02))
+        const step = (s: N): N => {
+          const one: N = texture(places, uvOf(seen(s), layer, rows), float(0)).r.toVar()
+          return select(one.greaterThan(1 / (layer.to * 1.5)), held(along(float(1).div(max(one, 1e-5)))), s)
+        }
+        const first: N = select(fall.greaterThan(horizon), clamp(level, near, far), select(eye.y.lessThan(0), far, near)).toVar()
+        const second: N = step(first).toVar(), third: N = step(second).toVar(), was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
+        const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
+        const place = held(select(still, third, second.add(now.div(float(1).sub(ratio)))))
+        got.addAssign(texture(light, uvOf(seen(place), layer, rows), float(0)).mul(float(1).sub(got.a)))
+      })
+    })
+    return got
+  }
+
+  /**
+   * What a vehicle's passing adds to this pixel of the opening: a touch on a still pool stood on edge.
+   * A few low swells spread from where it went through, slower as they go. Each shows only where its
+   * slope faces up, or a little toward the way it is looked at, in the light of the far horizon, so
+   * they are broken arcs and never whole rings; and they are gone before the stone. Light on top:
+   * nothing in the picture is moved by it.
+   */
+  private shimmerLight(across: N, out: N): N {
+    const at: N = positionGeometry.xy, off: N = at.sub(this.uShimmer.xy).toVar(), far = max(length(off), 0.5).toVar(), age = this.uShimmer.z
+    const left = float(1).sub(age), run = far.sub(float(1.5).add(float(1).sub(left.mul(left)).mul(17))).toVar(), width = run.div(age.mul(2).add(1.8))
+    const slope = exp(width.mul(width).negate()).mul(sin(run.mul(Math.PI * 2 / 2.6))).mul(off.y.add(off.x.mul(across)).div(far))
+    const sheen = max(slope, 0).toVar(), rim = smoothstep(0, 3, float(ARCH_RING_RADIUS).sub(length(at.sub(vec2(0, ARCH_RING_CENTRE_Y)))))
+    const from: N = (max as N)(this.uFogSide.mul(this.uExpose), this.uGlow.mul(0.05))
+    // A pool gives back more of the light the more it is looked along.
+    return from.mul(sheen.mul(sheen).mul(rim).mul(float(1).sub(out.mul(0.5))).mul(this.uShimmer.w))
+  }
+
+  /** The far picture along this pixel's sight line, as light for the main scene. `opening`: in its ring, not held over the screen. Call inside an `Fn`. */
+  private picture(opening = false): N {
+    const plane = this.plane, layers = this.layers
     // The sight line as the screen has it. The opening is drawn bent round this world's planet, so
     // its own flat position would look too high through it: 0.4 m at 25 m off, enough to hide the
     // whole far deck under the near sill.
@@ -1638,44 +1851,23 @@ export class FarView {
     // In the opening's frame: across, up, and through it.
     const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
     let far: N
-    if (wide && long) {
-      // Each still is a flat picture from the painter's place, so what it shows of a sight line is
-      // found by where that line goes. Under the driver's horizon it goes to the ground: level with
-      // the far sill, on the far planet, h + d d / 2R = fall d. The painter saw that same ground
-      // from another place. Over the horizon it goes far off, and only the horizon itself is moved
-      // from the painter's to the driver's, a shift that is gone HORIZON_EASE above it.
-      const flat = max(length(vec2(across, out)), 1e-4), fall = up.negate().div(flat)
-      const eye = this.uView, still = this.uStill
-      const d = eye.y.mul(2).div(max(fall.add(sqrt(max(fall.mul(fall).sub(still.y.mul(still.y)), 0))), 1e-4))
-      const past = out.div(flat).mul(d).sub(eye.z).toVar()
-      const gx: N = eye.x.add(across.div(flat).mul(d)), gz: N = max(past.add(FAR_PICTURE_BACK), 1)
-      const away = length(vec2(gx, gz)), upTo = min(away, still.w)
-      const ground = vec2(gx.div(gz), still.x.div(upTo).add(upTo.mul(this.uInvR).mul(0.5)).mul(away).div(gz).negate())
-      const eased = fall.add(still.z.sub(still.y).mul(smoothstep(still.y.sub(HORIZON_EASE), still.y, fall)))
-      const beyond = vec2(across.div(out), eased.mul(flat).div(out).negate())
-      // Through the opening a line that comes down before the far sill meets the near deck, not far
-      // ground: from low or far off, nothing level is in sight and every line goes beyond. Over the
-      // whole screen it meets the far deck, which the stills show from just before the painter.
-      const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(held ? 1 - FAR_PICTURE_BACK : -1) as N), ground, beyond).toVar()
-      const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
-      const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
-      const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999))
-      // The long picture gives way to the wide one over its outer quarter: the same scene from the same place, so only the sharpness changes, and gradually.
-      const sharp = float(1).sub(smoothstep(0.74, 0.97, max(abs(inLong.x), abs(inLong.y))))
-      far = mix(read(wide, inWide), read(long, inLong), sharp)
-    } else {
+    if (layers) far = this.landAt(layers, across, up, out)
+    else {
       // The window the picture was drawn through is held as tangents, so a place in it is the sight
       // line's own. v runs down the picture: a render target's first row is its top.
       const uv = clamp(vec2(across.div(out).sub(this.uWin.z), this.uWin.w.sub(up.div(out))).mul(this.uWin.xy), 0.002, 0.998)
       far = texture(plane!.texture, uv)
     }
-    const shown = vec4(far).toVar(), light = decodeFar(shown.rgb).toVar()
+    const land = vec4(far).toVar(), sky = vec4(0, 0, 0, 0).toVar(), open = float(1).sub(land.a)
+    If(land.a.lessThan(0.996), () => { sky.assign(this.skyLight(normalize(this.uTurn.mul(sight)))) })
+    // Laid together packed, as the pixels of the land's own edges are: a bright sky does not eat them.
+    const light = decodeFar(land.rgb.add(encodeFar(sky.rgb.mul(this.uExpose)).mul(open))).toVar()
     // The game's own stars (`AlienSkyMesh.ts`), set here at the screen's sharpness wherever the far sky
     // is open and dark enough. The light so far is exposed as the far world's, and so are they.
     const toStars = vec3(this.uStarTurn.mul(sight)).toVar(), stepX = dFdx(toStars).toVar(), stepY = dFdy(toStars).toVar()
     If(this.uStars.x.greaterThan(0), () => {
       const dark = float(1).sub(smoothstep(0.015, 0.335, dot(light, vec3(0.2126, 0.7152, 0.0722)).div(max(this.uExpose, 1e-4))))
-      const gain = this.uStars.x.mul(shown.a).mul(dark).toVar()
+      const gain = this.uStars.x.mul(sky.a).mul(open).mul(dark).toVar()
       If(gain.greaterThan(0.002), () => {
         light.addAssign(galacticSkyNode({
           skyDir: normalize(toStars), pixelAngle: sqrt(max(dot(stepX, stepX), dot(stepY, stepY))), gain, starSize: this.uStarLook.x, radius: this.uStars.y,
@@ -1684,10 +1876,11 @@ export class FarView {
         }))
       })
     })
+    if (opening) If(this.uShimmer.w.greaterThan(0), () => { light.addAssign(this.shimmerLight(across, out)) })
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
-    // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
+    // Nothing lies over the view but the light of a vehicle's passing. Only between destinations does the opening hold a little of the frame's own light.
     return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
   }
 
@@ -1699,7 +1892,7 @@ export class FarView {
     m.depthWrite = true
     m.side = THREE.FrontSide
     if (this.curve) applyCurve(m)
-    m.colorNode = Fn(() => vec4(this.picture(false), this.uAlpha))()
+    m.colorNode = Fn(() => vec4(this.picture(true), this.uAlpha))()
     return m
   }
 
@@ -1728,7 +1921,7 @@ export class FarView {
     m.vertexNode = vec4(at.xy, ahead.z.div(ahead.w).mul(at.w), at.w)
     m.colorNode = Fn(() => {
       If((interleavedGradientNoise as N)(screenCoordinate.xy.add(this.uGrain)).lessThan(this.uDissolve), () => { Discard() })
-      return vec4(this.picture(true), 1)
+      return vec4(this.picture(), 1)
     })()
     return m
   }
