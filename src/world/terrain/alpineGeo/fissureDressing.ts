@@ -55,8 +55,12 @@ export const FISSURE_DRESSING = {
   solidRadius: 0.66,
   /** A stone lying over the level floor is at most this wide in radius (m): a chip, never an obstacle. */
   floorChip: 0.38,
-  /** A wall-foot block's low side rests no higher than this above the floor (m): where the ramp meets the floor. */
-  footLift: 1.2,
+  /**
+   * A wall-foot block's low side rests no higher than this above the floor (m). The 4 m heightfield's ramp
+   * starts at the last floor cell's centre, so a block whose footprint stays off every floor cell already
+   * stands 2 m or more up it; at 1.2 m nearly every block was refused (4 a cleft, frames of 24 Dec).
+   */
+  footLift: 2.6,
   /** A stone under this radius (m) draws as a light chip; wider ones are angular slabs and wedges. */
   chip: 0.26,
   /** Ceilings per world, so a world with many clefts cannot flood the talus batch. */
@@ -258,10 +262,11 @@ export function plantFissureDebris(data: DebrisWorld, ground: Ground,
         const first = next(ci, cj), second = next(ci, cj)
         const want = first < 0.25 + 0.75 * fall ? (second < 0.7 * fall ? 2 : 1) : 0
         let placed = 0
-        for (let t = 0; t < 5 && placed < want; t++) {
+        for (let t = 0; t < 8 && placed < want; t++) {
           const u = next(ci, cj), r = placed ? 0.7 + 0.45 * u : 0.7 + 1.1 * u * u, radius = r * 1.17
           // As near the floor as the rule allows: its own cell, its footprint just clear of the level floor.
-          const off = Math.max(cell * 0.5 * fl + 0.08, radius + 0.15) + next(ci, cj) * 0.6
+          // Past the floor cell's edge by the block's own radius, so the footprint test passes.
+          const off = cell * 0.5 * fl + radius + 0.12 + next(ci, cj) * 0.6
           const lat = (next(ci, cj) - 0.5) * 3.6
           const x = fx + ox * off - oz * lat, z = fz + oz * off + ox * lat
           const a = next(ci, cj), b = next(ci, cj), c = next(ci, cj), d = next(ci, cj)
