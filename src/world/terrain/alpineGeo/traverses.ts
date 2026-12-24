@@ -269,7 +269,17 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       if (reach[k]) { local[k] = 1; run[k] = 0; seeds.push(k) }
     }
     spread(local, seeds, box)
-    const landed = local[cellOf(lx, lz)] === 1
+    // Landed when the floor's middle at the end is reached. The trace runs on the contour, only the lip inside
+    // the tread's outer edge, and every cell there takes the drop beyond the edge into its slope: read at the
+    // trace, nearly every traverse on the high faces was undone though its tread was cut through (#820, look B).
+    const q = best.pts.length / 4 - 1
+    const qu = best.shape[5 * q], qv = best.shape[5 * q + 1], qin = best.shape[5 * q + 2], qout = best.shape[5 * q + 3]
+    const qShift = Math.max(0, best.pts[4 * q + 3] - T.lip) + (qin - qout) / 2
+    const cx = lx + qu * qShift, cz = lz + qv * qShift, cr = Math.max(cell, (qin + qout) / 2 - cell)
+    let landed = false
+    for (let dz = -cr; dz <= cr && !landed; dz += cell) for (let dx = -cr; dx <= cr && !landed; dx += cell) {
+      if (dx * dx + dz * dz <= cr * cr && local[cellOf(cx + dx, cz + dz)]) landed = true
+    }
     const opened: number[] = []
     for (let dj = 0; dj <= box.h; dj++) for (let di = 0; di <= box.w; di++) {
       const k = wrapI(box.j0 + dj) * n + wrapI(box.i0 + di)
