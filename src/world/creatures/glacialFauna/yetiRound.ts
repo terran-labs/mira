@@ -27,9 +27,10 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
   const clearance = group.grid.clearance.slice()
   const { hearth, approach, parking } = site
   const px = parking.x - hearth.x, pz = parking.z - hearth.z
-  // A route can graze a cell corner. Reserve that diagonal plus a body's
-  // radius so even the outside shoulder clears the parked vehicle.
-  const margin = Math.max(...group.members.map(m => m.spec.scale * m.spec.species.radius)) + cell * Math.SQRT1_2
+  // The planner steers away from small clearances. With a binary mask it
+  // chose the shortest way round a blocked corner and the feet cut across it.
+  const shoulder = Math.max(...group.members.map(m => m.spec.scale * m.spec.species.radius))
+  const corner = cell * Math.SQRT1_2
   for (let k = 0; k < clearance.length; k++) {
     const x = x0 + (k % n + .5) * cell - hearth.x
     const z = z0 + (Math.floor(k / n) + .5) * cell - hearth.z
@@ -38,8 +39,10 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
     const along = x * approach.x + z * approach.z, across = x * approach.z - z * approach.x
     // The visitor sign is the frontmost object, at 4.25 m along the approach.
     // Allow room to walk around the car before turning into the opening.
-    const objects = d > 4.7 ** 2 && d < 10.5 ** 2 && along < 6 && (along < 0 || Math.abs(across) > 3.3)
-    if (objects || d < (1.6 + margin) ** 2 || (x - px) ** 2 + (z - pz) ** 2 < (3.3 + margin) ** 2) clearance[k] = 0
+    const radius = Math.sqrt(d)
+    const room = Math.max(5.6 - radius, radius - 9.5, along - 4.9, Math.min(along, 4 - Math.abs(across)))
+    const free = Math.min(room, radius - 1.6, Math.hypot(x - px, z - pz) - 3.3) - corner
+    clearance[k] = free < shoulder ? 0 : Math.min(clearance[k], free)
   }
   return { ...group.grid, clearance }
 }
@@ -67,7 +70,7 @@ function clearOf(a: Pick<Walk, 'into' | 'radius'>, b: Walk, delay: number) {
   return true
 }
 
-function walks(group: CreatureGroup, site: YetiGathering) {
+function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
   const camp = group.stops.length, routes: Walk[] = []
@@ -80,16 +83,23 @@ function walks(group: CreatureGroup, site: YetiGathering) {
     const from = starts[i], seat = site.seats[i]
     // Those ahead in the file may already be sitting. Those behind it may
     // not yet have moved. Only reserve their cells in the planning copy.
-    trial.grid.clearance.set(grid.clearance)
     const { n, x0, z0, cell } = grid
+    const first = Math.floor((from.z - z0) / cell) * n + Math.floor((from.x - x0) / cell)
+    // The existing stop may be clear of the vehicle by less than half a
+    // cell. Let it step out of its own cell and check the actual prints.
+    const initial = grid.clearance[first]
+    grid.clearance[first] = group.grid!.clearance[first]
+    trial.grid.clearance.set(grid.clearance)
     for (let j = 0; j < starts.length; j++) {
       if (i === j) continue
       const other = i < j ? starts[j] : site.seats[j]
       const cx = (other.x - x0) / cell - .5, cz = (other.z - z0) / cell - .5
-      const r = (sizes[i] + sizes[j] + .2) / cell
+      const r = (sizes[i] + sizes[j] + 1.5) / cell
       for (let z = Math.ceil(cz-r); z <= cz+r; z++) for (let x = Math.ceil(cx-r); x <= cx+r; x++) {
-        if ((x-cx)**2 + (z-cz)**2 < r*r && x >= 0 && x < n && z >= 0 && z < n)
-          trial.grid.clearance[z*n+x] = 0
+        if (x < 0 || x >= n || z < 0 || z >= n) continue
+        const free = Math.hypot(x-cx, z-cz) * cell - sizes[j] - .24
+        const k = z*n + x
+        trial.grid.clearance[k] = free < sizes[i] ? 0 : Math.min(trial.grid.clearance[k], free)
       }
     }
     const dx = seat.x - from.x, dz = seat.z - from.z, d = Math.sqrt(dx*dx + dz*dz)
@@ -99,12 +109,17 @@ function walks(group: CreatureGroup, site: YetiGathering) {
     const speed = Math.min(.84, gait.speed * scale)
     // Face the seat first. If the first step would enter a reserved cell,
     // turn in place before walking out of the group to either side.
-    let walk: Walk | undefined
+    let walk: Walk | undefined, foundPath = false
     for (const ground of [trial, { ...group, grid }]) {
-      for (const side of [0, 1, -1]) {
-        const hx = (side ? -side * dz : dx) / d, hz = (side ? side * dx : dz) / d
+      for (const side of [0, 1, -1, .5, -.5]) {
+        const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
+        const hx = (along * dx - across * dz) / d, hz = (along * dz + across * dx) / d
         const path = sideTrip(ground, i, from.x, from.z, hx, hz, seat.x, seat.z)
         if (!path) continue
+        const { parking, hearth } = site
+        if (path.x.some((x, k) => Math.hypot(x - parking.x, path.z[k] - parking.z) < 3.3 + sizes[i] ||
+          Math.hypot(x - hearth.x, path.z[k] - hearth.z) < 1.6 + sizes[i])) continue
+        foundPath = true
         const into = legOn(path, gait, scale, speed, camp)
         const candidate = { into, radius: sizes[i] }
         let delay = spec.lag
@@ -117,7 +132,11 @@ function walks(group: CreatureGroup, site: YetiGathering) {
       }
       if (walk) break
     }
-    if (!walk) return
+    grid.clearance[first] = initial
+    if (!walk) {
+      report?.(`Walker ${i} found no ${foundPath ? 'clear departure' : 'walkable path'} from ${from.x},${from.z} to ${seat.x},${seat.z}`)
+      return
+    }
     const { into, back } = walk, { path } = into
     const arrive = end(path), leave = end(back.path)
     into.turn = turnOnSpot(spec, from.x, from.z, from.hx, from.hz, path.hx[0], path.hz[0], camp)
@@ -146,9 +165,9 @@ function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
 
 /** The whole family is seated from arrive to leave, in group cycle seconds.
  * A frozen evening holds them at the hearth. A frozen day keeps the old round. */
-export function campRound(home: ResidentHome, site: YetiGathering, size: number) {
+export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void) {
   const { group } = home
-  const planned = walks(group, site)
+  const planned = walks(group, site, report)
   if (!planned) return
   const { routes, duration, grid } = planned
   const original = group.members.map(m => ({ ...m }))

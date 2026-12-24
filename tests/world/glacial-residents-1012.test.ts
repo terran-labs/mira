@@ -7,6 +7,8 @@ import { wrapDelta } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
+import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
+import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import type { WorldPerson } from '../../src/world/people'
@@ -106,7 +108,12 @@ describe('Glacial residents (#1012)', () => {
 
   it('walks to the fire before dusk, keeps the parking space clear and sits together overnight', () => {
     const { gathering, campRest: rest, yetiPlan: plan, yeti } = plans
-    if (!gathering || !rest || !yeti) throw Error('The Glacial family has no route to camp')
+    if (!gathering || !rest || !yeti) {
+      const site = gatheringAt(data.seed, yeti, survey.worldAt(false), data)
+      if (!site || !yeti) throw Error('No safe camp site for the Glacial family')
+      campRound(yeti, site, data.size, reason => { throw Error(reason) })
+      throw Error('A camp site was found but the resident plan has no round')
+    }
     const { hearth, parking: parked, seats } = gathering, group = plan.groups[0]
     const ground = (x: number, z: number) => sampler.heightAt(x, z)
     const time = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
