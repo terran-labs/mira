@@ -48,7 +48,7 @@ function world() {
   /** One boot comes down a stride further on, on the other side. */
   const step = () => {
     walker.footfalls++
-    const side = walker.lastFootfall.side === 1 ? -1 : 1
+    const side: -1 | 1 = walker.lastFootfall.side === 1 ? -1 : 1
     walker.lastFootfall.side = side
     walker.lastFootfall.point.set(side * 0.1, 0, -0.6 * walker.footfalls)
     // Twice, so the batch's count of live marks has been read after the print was laid.
@@ -93,7 +93,7 @@ describe('the gait says where each boot came down', () => {
     const gait = new ReyFootGait()
     const root = new T.Vector3(0, 1, 0), rotation = new T.Quaternion()
     const sides: number[] = []
-    const across = { [-1]: 0, [1]: 0 }
+    const across: Record<number, number> = { [-1]: 0, [1]: 0 }
     let seen = 0
     for (let t = 0; t < 4; t += 1 / 60) {
       root.z -= 2 / 60
