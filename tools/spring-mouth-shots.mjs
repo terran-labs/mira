@@ -28,11 +28,12 @@ const sizes = (process.env.SIZES ?? 'desktop,phone').split(',')
 const legacy = process.env.LEGACY === '1'
 const hours = (process.env.HOURS ?? '10').split(',').map(Number)
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36'
-// The pose the owner photographed on 23 December (Alpine 894493).
-// The grey patch right of the arch above the cascade (#875), same world.
-const PATCH_875 = { eye: [165, 77, -577], aim: [140, 84, -584], player: [300, 200, -400] }
-// His camera position, aimed at the outlet he was looking at (X -208.70, Z -694.14).
-const OWNER = { eye: [-241.6, 25.6, -721.2], aim: [-208.7, 34, -694.14], player: [-400, 200, -900] }
+// The grey patch right of the arch above the cascade (#875, Alpine 894493): the issue's camera,
+// aimed at the ground where the patch was reported (the aim's height is read from the terrain).
+const PATCH_875 = { eye: [165, 77, -577], ground: [150, -586], player: [300, 200, -400] }
+// Where the owner stood on 23 December in the same world. The mouth he photographed may have moved
+// with the new survey, so the aim is the nearest outlet's mouth, found on the page.
+const OWNER = { eye: [-241.6, 25.6, -721.2], nearest: true, player: [-400, 200, -900] }
 
 const messages = [], frames = []
 const ticks = async (page, n) => {
@@ -77,6 +78,12 @@ try {
         // at a driver's eye height from the other bank.
         shots.push({ name: `mouth${i}`, label, eye: at(c.portal - 30, 6, 5), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
         shots.push({ name: `near${i}`, label: 'from the bank', eye: at(c.portal - 13, 2.6, -7), aim: at(c.portal + 4, 3.5, 1), player: at(-60, 90, 30) })
+        // Nearly straight down on the mouth, stream toward the bottom of the frame: the check that
+        // every other pose is aimed at it, and the plan view of what is bare around it.
+        shots.push({ name: `top${i}`, label: 'from above', eye: at(c.portal - 8, 55), aim: at(c.portal, 0), player: at(-60, 90, 30) })
+        // The mouth frame again from eyes stepping sideways: a surface fighting another for depth
+        // changes its pattern from frame to frame, a real edge only shifts.
+        if (i === 0) for (let k = 1; k <= 4; k++) shots.push({ name: `strip${k}`, label: `mouth 0, eye ${k * 0.4} m aside`, eye: at(c.portal - 30, 6, 5 + k * 0.4), aim: at(c.portal + 2, 4), player: at(-60, 90, 30) })
         if (i === 0) shots.push({ name: `inside${i}`, label: 'looking out', eye: at(c.length - 2, 2.4), aim: at(c.portal - 4, 2.2), player: at(-60, 90, 30) })
       }
       // A spring whose hill could not carry a roof leaves by an open channel.
@@ -91,8 +98,22 @@ try {
         shots.push({ name: `channel${n++}`, label: 'open channel', eye: at(30, 14, 10), aim: at(3, 1, 0), player: at(60, 90, 30) })
         if (n >= 2) break
       }
-      if (owner) shots.push({ name: 'owner', label: 'owner pose, 23 Dec', ...owner })
-      if (patch) shots.push({ name: 'issue875', label: 'issue 875 camera', ...patch })
+      if (owner && outlets.length) {
+        const mouth = c => [c.x + c.dirX * c.portal, c.y + 3, c.z + c.dirZ * c.portal]
+        const far = c => Math.hypot(mouth(c)[0] - owner.eye[0], mouth(c)[2] - owner.eye[2])
+        const c = outlets.reduce((a, b) => (far(b) < far(a) ? b : a))
+        shots.push({ name: 'owner', label: `where the owner stood, mouth ${far(c).toFixed(0)} m away`, eye: owner.eye, aim: mouth(c), player: owner.player })
+      }
+      if (patch) {
+        const [x, z] = patch.ground
+        shots.push({ name: 'issue875', label: 'issue 875 camera', eye: patch.eye, aim: [x, terrain.heightAt(x, z) + 1, z], player: patch.player })
+      }
+      // No eye under the hill: a camera inside the ground films the back of it.
+      for (const shot of shots) {
+        if (shot.name.startsWith('inside')) continue
+        const floor = terrain.heightAt(shot.eye[0], shot.eye[2]) + 1.8
+        if (shot.eye[1] < floor) { shot.label += `, eye raised ${(floor - shot.eye[1]).toFixed(1)} m`; shot.eye[1] = floor }
+      }
       return shots
     }, { gfx, legacy, owner: type === 'alpine' && seed === 894493 ? OWNER : null, patch: type === 'alpine' && seed === 894493 ? PATCH_875 : null })
     await ticks(page, 120)

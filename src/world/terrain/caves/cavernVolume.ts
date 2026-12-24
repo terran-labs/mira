@@ -29,7 +29,7 @@ import {
 import { noise3 } from './field'
 import { roundSpringRim } from './springRim'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor, terrainSurfaceAt } from './realHoles'
+import { realHoleOwnSurface, realHoleSkinFor, surfaceField, terrainSurfaceAt } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -685,6 +685,20 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const crown = smoothstep(4.4, 5.9, y - floorY) * smoothstep(0.56, 0.15, nY)
             const open = smoothstep(2.9, 0.18, original - y)
             skin = Math.max(skin, 0.13 * crown * open)
+          }
+          // In front of the roof the cut is an open trench as wide as the whole slot. Its floor
+          // and benches lie under the sky where the hillside was, so they carry what the hillside
+          // carried: snow, turf or scree from the terrain's own material. As cave rock the trench
+          // read as a grey apron three times the mouth's width, harshest on snow (#819, found by
+          // hiding one mesh at a time on Ice 7 and Alpine 894493). Walls, undersides and the damp
+          // margin of the stream stay rock.
+          if (c.springSurvey && real && skin < 0.98 && nY > 0.38 && s < c.portal + 2) {
+            const sky = smoothstep(0.05, -0.4, surfaceField(data, c, world.x, world.z))
+            if (sky > 0) {
+              const bank = Math.abs(t - centreline(c, s))
+              const damp = smoothstep(3.1, 0.5, y - floorY) * smoothstep(4.7, 2.1, bank)
+              skin = Math.max(skin, 0.98 * sky * smoothstep(0.38, 0.72, nY) * (1 - damp))
+            }
           }
           vSkin[v] = skin
           vAo[v] = aoBefore(world.x, world.z)
