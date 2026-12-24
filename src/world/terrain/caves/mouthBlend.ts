@@ -107,7 +107,14 @@ export const mouthEarthColour = (ground: N, blend: N): N => {
  * hill's rock and its beds all the way in, and only level ground goes to earth.
  */
 export const mouthSurface = (ground: N, blend: N, steep: N, own: N): N => {
-  const earth = mix(ground, mouthEarthColour(ground, blend), blend.x.mul(float(1).sub(float(own).mul(steep))))
+  // A spring's door is as wide as its hill made it, up to 39 metres, and six metres of bare earth round
+  // one was a grey yard, blue under a clear sky. Its ground keeps its own colour to the door; from there
+  // in only what is green goes, so sand stays sand and grass gives way to damp soil out of the light.
+  const green = ground.g.sub(ground.r).div(max(ground.g, 0.001)).mul(4).clamp(0, 1)
+  const soil = vec3(0.99, 0.9, 0.756).mul(ground.r.mul(0.2126).add(ground.g.mul(0.7152)).add(ground.b.mul(0.0722)))
+  const doorstep = mix(ground.mul(0.88), soil, green)
+  const earth = mix(ground, mix(mouthEarthColour(ground, blend), doorstep, own),
+    mix(blend.x, smoothstep(0.4, 1, blend.y), own).mul(float(1).sub(float(own).mul(steep))))
   return mix(earth, mouthStoneColour(blend), blend.y.mul(float(1).sub(own))).mul(float(1).sub(blend.z.mul(steep).mul(blend.y).mul(0.6)))
 }
 
