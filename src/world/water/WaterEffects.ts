@@ -116,7 +116,7 @@ export class WaterEffects implements System {
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
       if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-      const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+      const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
       if(!Number.isFinite(surface)||y>surface+4)return
       const strength=Math.min(1,Math.max(0.55,radius*0.45))
       emitFaunaFlash(x,y,z,strength)
@@ -211,7 +211,7 @@ export class WaterEffects implements System {
         const kind=terrain.liquidKindAt?.(x,z)
         // On land the vehicle is clear of any liquid: an entry from here splashes (issue 498).
         if(!kind){cachedSurf.set(v.object,-Infinity);if(isPlayer)playerWaterSurface=-Infinity;this.vehicleFx.markClear(v);continue}
-        const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
+        const surface=terrain.liquidHeightAt?.(x,z,p.y)??-Infinity
         const waterSurf=kind==='water'?surface:-Infinity
         cachedSurf.set(v.object,waterSurf)
         if(isPlayer)playerWaterSurface=waterSurf
@@ -353,7 +353,7 @@ export class WaterEffects implements System {
     updateDirectWaterSubject(this.player, game.renderer, camPos, size, terrain, playerWaterSurface)
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
-    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
+    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z,camPos.y)??-Infinity:-Infinity
     syncCutout()
     const camDryCockpit=isInsideActiveCockpit(camPos.x,camPos.y,camPos.z)
     this.applyLens(dt,camDryCockpit?-Infinity:(camKind==='water'?camSurface:-Infinity))
@@ -502,7 +502,7 @@ export class WaterEffects implements System {
   private lastShotBioGlow=-Infinity
   private readonly visitShot=(x:number,y:number,z:number,vx:number,vy:number,vz:number)=>{
     if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-    const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
     if(!Number.isFinite(surface)||y>surface+2)return
     const size=this.shotSize,half=size*0.5,invSize=size>0?1/size:0
     const rawDx=x-this.shotCamX,rawDz=z-this.shotCamZ
@@ -672,7 +672,7 @@ export class WaterEffects implements System {
     const mode=normalizeCameraMode(camMode.value)
     const firstPerson=mode===CAMERA_MODE.ride||this.game.camera.userData.firstPerson===true
     if(waterUnderwater.value&&mode!==CAMERA_MODE.roam&&!firstPerson){
-      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
+      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)
   }
@@ -757,7 +757,7 @@ export class WaterEffects implements System {
       const dx=x-eye.x,dy=rawP.y-eye.y,dz=z-eye.z
       if(dx*dx+dy*dy+dz*dz>784)continue
       if(terrain.liquidKindAt?.(x,z)!=='water')continue
-      const vSurf=terrain.liquidHeightAt?.(x,z)??-Infinity
+      const vSurf=terrain.liquidHeightAt?.(x,z,rawP.y)??-Infinity
       if(!Number.isFinite(vSurf))continue
       const wheelCount=this.vehicleFx.place(v,rawP,ox,oz)
       const lowest=this.vehicleFx.lowestPoint(v,rawP,wheelCount)

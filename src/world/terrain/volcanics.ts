@@ -41,6 +41,7 @@ import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
+import { seabedDome } from '../water/dryPocket'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
@@ -67,6 +68,26 @@ import { retire } from '../../core/retire'
  * up; lava, which writes depth, goes before that (fx/material.ts).
  */
 export const WATER_RENDER_ORDER = -2
+
+/**
+ * A one-triangle geometry with the exact attribute layout of buildStillSurface and
+ * buildRiverSurface, for hidden placeholders that get a water material compiled under cover.
+ */
+function warmSurfaceGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
+  geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2))
+  geometry.setAttribute('groundHeight', new THREE.BufferAttribute(new Float32Array(3), 1))
+  geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(3), 1))
+  geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(3), 1))
+  geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(3), 1))
+  geometry.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(3), 1))
+  geometry.setAttribute('confluence', new THREE.BufferAttribute(new Float32Array(6), 2))
+  geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+  geometry.computeBoundingSphere()
+  geometry.computeBoundingBox()
+  return geometry
+}
 /**
  * Added to a seated river ribbon's render order: after the lake or pool it runs onto, and still
  * before the first thing drawn over the water (a wing's tint, -1).
@@ -542,6 +563,10 @@ export class Volcanics implements System {
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
   }
   private hasStillMesh = false
+  /** The water in each seabed dome's moonpool (#542), apart from the world's own bodies. */
+  private readonly moonpools: THREE.Mesh[] = []
+  /** Hidden placeholder that has the moonpool's material compiled under cover at entry. */
+  private moonpoolWarm: THREE.Mesh | null = null
   private hasRiverMesh = false
   private hasFalls = false
   private geyserActive = false
@@ -638,18 +663,7 @@ export class Volcanics implements System {
    */
   private ensureWarmInlandMesh(hot: boolean, spacing: number, material?: THREE.Material): void {
     this.clearWarmInlandMesh()
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3))
-    geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(6), 2))
-    geometry.setAttribute('groundHeight', new THREE.BufferAttribute(new Float32Array(3), 1))
-    geometry.setAttribute('flowSpeed', new THREE.BufferAttribute(new Float32Array(3), 1))
-    geometry.setAttribute('slope', new THREE.BufferAttribute(new Float32Array(3), 1))
-    geometry.setAttribute('churn', new THREE.BufferAttribute(new Float32Array(3), 1))
-    geometry.setAttribute('edge', new THREE.BufferAttribute(new Float32Array(3), 1))
-    geometry.setAttribute('confluence', new THREE.BufferAttribute(new Float32Array(6), 2))
-    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
-    geometry.computeBoundingSphere()
-    geometry.computeBoundingBox()
+    const geometry = warmSurfaceGeometry()
     const mesh = new THREE.Mesh(geometry, material ?? (hot ? this.lavaRiver.material : this.newRiver.material))
     mesh.name = hot ? 'lava-inland-warm' : 'water-inland-warm'
     mesh.userData.spacing = spacing
@@ -777,6 +791,58 @@ export class Volcanics implements System {
     deferTextureDispose(this.bed?.texture)
     this.bedSource = { data, heights }
     return bed
+  }
+
+  /**
+   * The water standing in each seabed dome's moonpool (#542): a flat calm disc at the pocket's
+   * inner level, in the inland still water's material, so a vehicle climbing out meets a surface
+   * rather than a hole and one looking down sees water. Like a lake it keeps the water's own draw
+   * order. Its material is compiled at entry while the seabed dome is on (moonpoolWarm), so building
+   * one in play only lays geometry. Replaces whatever moonpools there were.
+   */
+  setMoonpools(pools: readonly { x: number; y: number; z: number; radius: number }[]): void {
+    for (const mesh of this.moonpools) { this.group.remove(mesh); mesh.geometry.dispose(); retire(mesh) }
+    this.moonpools.length = 0
+    if (this.flowsAreLava) return
+    const ground = { heightAt: (x: number, z: number) => this.sampler.heightAt(x, z) }
+    for (const p of pools) {
+      const mesh = new THREE.Mesh(buildStillSurface(ground, p.x, p.y, p.z, p.radius, 2, undefined, true), this.newStill.material)
+      mesh.name = 'water-moonpool'
+      mesh.userData.spacing = 2
+      mesh.renderOrder = WATER_RENDER_ORDER
+      mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
+      mesh.updateMatrix()
+      mesh.matrixWorld.copy(mesh.matrix)
+      markStaticCurveTree(mesh)
+      this.group.add(mesh)
+      this.moonpools.push(mesh)
+    }
+  }
+
+  /** Keeps (or drops) the moonpool's hidden placeholder, so its pipeline is built under cover. */
+  private warmMoonpool(want: boolean): void {
+    if (want === !!this.moonpoolWarm) return
+    if (this.moonpoolWarm) {
+      this.group.remove(this.moonpoolWarm)
+      this.moonpoolWarm.geometry.dispose()
+      retire(this.moonpoolWarm)
+      this.moonpoolWarm = null
+      return
+    }
+    const mesh = new THREE.Mesh(warmSurfaceGeometry(), this.newStill.material)
+    mesh.name = 'water-moonpool-warm'
+    mesh.userData.spacing = 2
+    mesh.renderOrder = WATER_RENDER_ORDER
+    mesh.frustumCulled = false
+    mesh.visible = false
+    mesh.matrixAutoUpdate = false
+    mesh.matrixWorldAutoUpdate = false
+    mesh.updateMatrix()
+    mesh.matrixWorld.copy(mesh.matrix)
+    markStaticCurveTree(mesh)
+    this.group.add(mesh)
+    this.moonpoolWarm = mesh
   }
 
   /** Explicit rebuilds always replace the ground, even if the sampler is unchanged. */
@@ -919,6 +985,8 @@ export class Volcanics implements System {
   private rebuildSurfaces(qualityOnly: boolean): void {
     this.clear()
     const data: TerrainData = this.sampler.data
+    // A water world with the seabed dome on compiles the moonpool's water at entry (#542).
+    this.warmMoonpool(seabedDome.value && !data.settings.dry && (worldSeaKind.value as number) !== 0)
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
     this.builtGravity = worldGravity.value
@@ -1588,7 +1656,7 @@ export class Volcanics implements System {
       }
     }
     const seaWaterActive = !seaIsLava && !seaFrozen() && this.clip !== null
-    const stillWaterActive = !flowsAreLava && this.hasStillMesh
+    const stillWaterActive = !flowsAreLava && (this.hasStillMesh || this.moonpools.length > 0)
     const riverWaterActive = !flowsAreLava && this.hasRiverMesh
     if (seaIsLava) this.lavaSea.update(dt, level, dim, crustDim)
     if (this.hasFalls) {

@@ -2,6 +2,7 @@
  * The procedural world as a `Terrain`: generation, the Rapier heightfield, the chunked
  * mesh, and in-place regeneration when the seed or a terrain parameter changes.
  */
+import { DRY_POCKETS, dryPockets, onDryPockets, pocketSurface, type DryPocket } from '../water/dryPocket'
 import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
 import { cachedCavity, sampleCavity } from './cavity'
@@ -214,6 +215,7 @@ export class ProceduralTerrain implements Terrain {
 
   private detail = 1
   private disposed = false
+  private offDryPockets?: () => void
   private waterLevelMapVersion = -1
   private waterLevelMapBuild = 0
   private readonly unsubscribeSeaLevel: () => void
@@ -607,6 +609,11 @@ export class ProceduralTerrain implements Terrain {
       true,
     ), 'Lava and sea')
     if (this.volcanics.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
+    // Water stands in each seabed dome's moonpool, at its air pocket's inner level, a little wider
+    // than the hole so its edge tucks under the floor (#542).
+    const moonpools = (pockets: readonly DryPocket[]) => this.volcanics.setMoonpools(pockets.map(p => ({ x: p.x, y: p.waterY, z: p.z, radius: p.wellR + 0.6 })))
+    this.offDryPockets = onDryPockets(moonpools)
+    if (dryPockets().length) moonpools(dryPockets())
     // Slice the field build across the boot world's first frames.
     if (this.needsWaterLevelMap()) this.ensureWaterLevelMap()
     else clearWaterLevelMap()
@@ -1579,8 +1586,15 @@ export class ProceduralTerrain implements Terrain {
    * Caldera lake, pools and rivers where present, else the global lava plane. A water sea
    * carries the shared waves when they are on (`water.waves`), shrunk in the shallows exactly
    * as the sea material draws them, and damped inside coastal tide-grottos (#705).
+   *
+   * `y`, when given, is the height of the point asking: inside a seabed dome's air pocket the
+   * surface it sees is the moonpool's (dryPocket.ts). Without y, or with no pockets, nothing changes.
    */
-  liquidHeightAt(x: number, z: number): number {
+  liquidHeightAt(x: number, z: number, y?: number): number {
+    if (y !== undefined && DRY_POCKETS.count !== 0) {
+      const inside = pocketSurface(x, y, z)
+      if (inside === inside) return inside
+    }
     const body = this.liquidBodyAt(x, z)
     if (!body) return this.restSurface
     if (body.frozen) return -Infinity
@@ -1820,7 +1834,11 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** The liquid surface at rest: liquidHeightAt without the sea's waves. */
-  liquidLevelAt(x: number, z: number): number {
+  liquidLevelAt(x: number, z: number, y?: number): number {
+    if (y !== undefined && DRY_POCKETS.count !== 0) {
+      const inside = pocketSurface(x, y, z)
+      if (inside === inside) return inside
+    }
     return this.restLevelAt(x, z)
   }
 
@@ -2496,6 +2514,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.offDryPockets?.()
     this.starBlooms?.dispose()
     freeBloomSkin(this.bloomSkin.skin)
     this.bloomSkin.skin = undefined

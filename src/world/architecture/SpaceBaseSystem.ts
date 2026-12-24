@@ -137,6 +137,16 @@ interface BaseEntry {
   readonly shDSq: number
 }
 
+/**
+ * How a base's glass is sorted against the water. A base on land is always above it, a fixed and
+ * free choice. The arrival court can stand in a shallow and a seabed dome's glass sits wholly
+ * under the sea (#542): those are sorted by where the camera is, so seen from under the sea the
+ * glass draws over the sea's underside, and seen from the air the sea draws over the glass.
+ */
+export function glassAcrossMode(p: Pick<SpaceBasePlacement, 'underSea'>, isArrival: boolean): 'auto' | 'above' {
+  return isArrival || p.underSea ? 'auto' : 'above'
+}
+
 export class SpaceBaseSystem implements System {
   private readonly group = new THREE.Group()
   private readonly clock = uniform(0).setGroup(renderGroup)
@@ -416,7 +426,7 @@ export class SpaceBaseSystem implements System {
     if (glassGeom) {
       const glass = new THREE.Mesh(glassGeom, this.glassMaterial)
       glass.renderOrder = 3
-      registerAcrossWater(glass, 'above')
+      registerAcrossWater(glass, glassAcrossMode(placement, false))
       root.add(glass)
     }
     this.preview = root
@@ -555,7 +565,7 @@ export class SpaceBaseSystem implements System {
     // roughly distance² / (2R). The road and pad must bend with the ground.
     if (!p.featured) root.userData.rigidCurveRoot = true
 
-    const acrossMode = isArrival ? 'auto' : 'above'
+    const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
     const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
     const lodTris: [number, number, number, number] = [0, 0, 0, 0]

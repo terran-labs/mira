@@ -31,7 +31,7 @@ const MAX_KEY = 96
 
 /** Library kind names and their form. */
 export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = {
-  pad: 'piece', plaza: 'piece', terrace: 'piece', ring: 'piece', dome: 'piece', garden: 'piece', hangar: 'piece',
+  pad: 'piece', plaza: 'piece', terrace: 'piece', ring: 'piece', dome: 'piece', garden: 'piece', hangar: 'piece', seabed: 'piece',
   onion: 'piece', spire: 'piece', minaret: 'piece', arch: 'piece', ogee: 'piece', pool: 'piece', rosette: 'piece',
   span: 'span', ramp: 'piece', spiral: 'piece', kicker: 'piece', gate: 'piece', landing: 'piece',
   'base-overpass': 'base', 'base-skydeck': 'base', 'base-hangar': 'base', 'base-atrium': 'base',

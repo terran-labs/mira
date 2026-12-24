@@ -19,6 +19,7 @@ import {
 } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
 import { defineParam } from '../../shared/params'
+import { seabedDome, type DryPocket } from '../world/water/dryPocket'
 import { MAX_SAVED_COORD, buildTileSize, intoTile, tileDelta } from './tile'
 
 /**
@@ -106,6 +107,8 @@ export interface PieceKind {
   readonly archetype?: SpaceBaseArchetypeId
   /** Size is fixed for pieces whose proportions carry clearances. */
   readonly fixedSize?: boolean
+  /** Stands on the sea floor, under the water, rather than on its surface. */
+  readonly seabed?: boolean
   make?(c: MakeContext): ArchPrimitive[]
 }
 
@@ -152,6 +155,78 @@ const RAMP = { halfWidth: 4.8, thickness: 0.95, curbHeight: 0.4, supportEvery: 4
 export const STRAIGHT_RAMP_RUN = 30
 const SPIRAL_R = 17
 
+/**
+ * The seabed dome (#542): a sealed glass dome on a ring floor raised on legs off the sea floor, with
+ * a moonpool in the middle of the floor. A ramp runs from the sea floor, under the floor's edge and
+ * up through the moonpool onto the floor. Inside the glass is air (water/dryPocket.ts): the
+ * moonpool's water stands `waterDrop` below the floor, so a vehicle climbing the ramp comes out of
+ * the water inside the dome and leaves by driving back down. Fixed size: the ramp's grade and the
+ * headroom under the floor's edge are the clearances.
+ *
+ *  - Floor top `floor` above the sea floor, 1 m thick; its edge `wellR` from the centre.
+ *  - The ramp climbs at about 0.31 (inside BUILD_RAMP_TAN) from its toe `toeZ` out beyond the floor
+ *    to floor height at `topZ`, where the moonpool's edge is at the ramp's own edges, then runs
+ *    flat onto the floor. Headroom under the floor's edge where the ramp passes it: about 4.3 m.
+ */
+export const SEABED = {
+  floor: STOREY, deckR: 18, wellR: 10, domeR: 17, waterDrop: 1.2,
+  rampHalf: 4.8, toeZ: 20.4, topZ: -8.4, endZ: -10.8,
+  /** Clear water kept over the top of the glass, besides the waves. */
+  clearAbove: 2,
+} as const
+
+export { seabedDome } from '../world/water/dryPocket'
+
+function seabedDomePrimitives(): ArchPrimitive[] {
+  const climb = buildStraightRampPoints({ x0: 0, y0: 0.1, z0: SEABED.toeZ, x1: 0, y1: SEABED.floor + 0.02, z1: SEABED.topZ, steps: 12 })
+  return [
+    // Six legs, turned so none stands in the ramp's lane along the z axis.
+    { kind: 'deck', x: 0, y: SEABED.floor, z: 0, radius: SEABED.deckR, innerRadius: SEABED.wellR, sides: 24, thickness: 1.0, columns: 6, yaw: Math.PI / 6, glowRim: true },
+    { kind: 'dome', x: 0, y: SEABED.floor, z: 0, radius: SEABED.domeR, subdivisions: 2, haloRing: true, enterable: true },
+    {
+      kind: 'ramp', points: [...climb, [0, SEABED.floor + 0.02, SEABED.endZ]], halfWidth: SEABED.rampHalf, thickness: 0.95, curbHeight: 0.4,
+      supportEvery: 4, glowRails: true, guardRails: false, groundEntry: true,
+    },
+  ]
+}
+
+/**
+ * Names of the vehicles that can visit a seabed dome, by the same rule the vehicle swap refuses
+ * by inside one (vehicles/buoyancy.ts canLeaveAirPocket). main.ts supplies it; this module stays
+ * free of the vehicles.
+ */
+let seabedVisitors: () => readonly string[] = () => []
+export function setSeabedVisitors(source: () => readonly string[]): void { seabedVisitors = source }
+
+/** The seabed dome's card line: what it is and who can get in. */
+export function seabedBlurb(): string {
+  const names = seabedVisitors()
+  const who = names.length === 0 ? 'Only vehicles that sink or dive can visit.'
+    : names.length === 1 ? `Only the ${names[0]} can visit: it sinks or dives.`
+    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} can visit: they sink or dive.`
+  return `A dry glass dome on the sea floor, entered from below. ${who}`
+}
+
+/** How far below the water's rest level the sea floor must be for a seabed dome. */
+export function seabedDepthNeeded(waveHeight: number): number {
+  return SEABED.floor + SEABED.domeR + SEABED.clearAbove + Math.max(0, waveHeight)
+}
+
+/** The air pocket inside each seabed dome in a save, in world coordinates. */
+export function seabedPockets(save: BuildSave): DryPocket[] {
+  const out: DryPocket[] = []
+  for (const p of save.pieces) {
+    if (p.k !== 'seabed') continue
+    const baseY = p.y + SEABED.floor
+    out.push({
+      x: p.x, z: p.z, baseY, waterY: baseY - SEABED.waterDrop,
+      // A little inside the glass, so the sea still meets its outside.
+      radius: SEABED.domeR - 0.4, wellR: SEABED.wellR, bedY: p.y - 6,
+    })
+  }
+  return out
+}
+
 export const PIECE_KINDS: readonly PieceKind[] = [
   // Foundations
   {
@@ -191,6 +266,12 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     }],
   },
   // Structures
+  {
+    id: 'seabed', name: 'Seabed dome', group: 'Structures', radius: SEABED.deckR, fixedSize: true, seabed: true,
+    get blurb() { return seabedBlurb() },
+    icon: 'M4 15a8 8 0 0 1 16 0zM2 15h7M15 15h7M9 15l3 5M2 20h20M2 5c2-1.500 4-1.500 6 0s4 1.500 6 0 4-1.500 6 0',
+    make: () => seabedDomePrimitives(),
+  },
   {
     id: 'dome', name: 'Geodesic dome', group: 'Structures', radius: 16,
     blurb: 'A glass dome with four drive-through portals and a halo.',
@@ -606,7 +687,7 @@ export class PlacementCache {
   placements(save: BuildSave, world: BuildWorld): SpaceBasePlacement[] {
     const next = new Map<string, SpaceBasePlacement>()
     const out: SpaceBasePlacement[] = []
-    const pieces = save.pieces.filter(p => pieceKind(p.k))
+    const pieces = save.pieces.filter(p => pieceKind(p.k) && (p.k !== 'seabed' || seabedDome.value))
     const root = islands(pieces)
     const groups = new Map<number, BuildPiece[]>()
     pieces.forEach((p, i) => { const g = groups.get(root[i]); if (g) g.push(p); else groups.set(root[i], [p]) })
@@ -691,6 +772,7 @@ export class PlacementCache {
         return {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: origin.id,
           footprintRadius: reach, plinthRadius: 0, plan,
+          ...(members.some(p => pieceKind(p.k)!.seabed) ? { underSea: true } : {}),
         }
       },
     }

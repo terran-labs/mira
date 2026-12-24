@@ -67,6 +67,13 @@ interface TriangleMeshData {
 
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /**
+   * Glass of a dome a vehicle can enter (#542): a thin shell pressed from inside or outside. It is its own
+   * two-sided collider because the main one fixes internal edges, which makes it one-sided: a body
+   * touching a face from behind is pushed out through its front, so a vehicle inside a dome that
+   * drove into the outward-facing glass was thrown out through it.
+   */
+  readonly shell?: TriangleMeshData
 }
 
 export interface BiosphereDomeAnchor {
@@ -131,6 +138,10 @@ class MeshCollector {
   private readonly colIdx: number[] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
+  private readonly shellPos: number[] = []
+  private readonly shellIdx: number[] = []
+  /** While set, colliding triangles go to the two-sided shell collider (dome glass, #542). */
+  twoSided = false
   private readonly guardVertex = new Map<string, number>()
   readonly guards = new RouteGuards()
   /** The openings the piece being built marks in its own rails (`railGaps`). */
@@ -400,9 +411,10 @@ class MeshCollector {
       else ranges.push({ start: base, end: base + 3 })
     }
     if (collide && this.buildCollider) {
-      const cb = this.colPos.length / 3
-      this.colPos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-      this.colIdx.push(cb, cb + 1, cb + 2)
+      const pos = this.twoSided ? this.shellPos : this.colPos, idx = this.twoSided ? this.shellIdx : this.colIdx
+      const cb = pos.length / 3
+      pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+      idx.push(cb, cb + 1, cb + 2)
     }
   }
 
@@ -616,6 +628,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        shell: this.shellIdx.length ? { vertices: new Float32Array(this.shellPos), indices: new Uint32Array(this.shellIdx) } : undefined,
       },
       biosphereDomes: this.biosphereDomes,
       triangleCount: triCount,
@@ -1443,8 +1456,11 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
     const cz = (p0[2] + p1[2] + p2[2]) / 3 - z
     if (inPortal(cx, cy, cz)) continue
 
-    // Faceted Buckminster glass triangle (collidable solid dome surface!)
+    // Faceted Buckminster glass triangle. In a dome a vehicle can enter it collides from both
+    // sides (ColliderMeshData.shell); in a sealed one it stays in the main one-sided collider.
+    m.twoSided = d.enterable === true
     m.addTri('glass', p0, p1, p2, true)
+    m.twoSided = false
 
     // Deduplicated tubular Buckminster geodesic struts along every triangle edge (LOD0..LOD2).
     if (lod <= 2) {
@@ -2332,6 +2348,7 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
 // Guard surfaces collide with chassis but do not supply ground to suspension rays.
 const GROUP_BASE_GUARD = 0x0010
 const attachedGuards = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
+const attachedShells = new WeakMap<RAPIER.Collider, RAPIER.Collider>()
 
 /** Attach the road/structure collider and its optional separate guard contact surface. */
 export function attachSpaceBaseCollider(
@@ -2359,6 +2376,16 @@ export function attachSpaceBaseCollider(
       .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
     attachedGuards.set(surface, rail)
   }
+  const shell = built.collider.shell
+  if (shell) {
+    // No internal-edge fixing: a plain trimesh pushes a body back to the side it came from.
+    const glass = world.createCollider(RAPIER.ColliderDesc.trimesh(shell.vertices, shell.indices)
+      .setTranslation(origin.x, origin.y, origin.z)
+      .setRotation({ x: 0, y: Math.sin(halfYaw), z: 0, w: Math.cos(halfYaw) })
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(0.3))
+    attachedShells.set(surface, glass)
+  }
   return surface
 }
 
@@ -2370,6 +2397,8 @@ export function translateSpaceBaseCollider(
   surface.setTranslation(position)
   const rail = attachedGuards.get(surface)
   if (rail?.isValid()) rail.setTranslation(position)
+  const glass = attachedShells.get(surface)
+  if (glass?.isValid()) glass.setTranslation(position)
 }
 
 /** Remove both fixed colliders while keeping the primary handle as the base identity. */
@@ -2377,6 +2406,9 @@ export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Col
   const rail = attachedGuards.get(surface)
   if (rail?.isValid()) world.removeCollider(rail, true)
   attachedGuards.delete(surface)
+  const glass = attachedShells.get(surface)
+  if (glass?.isValid()) world.removeCollider(glass, true)
+  attachedShells.delete(surface)
   if (surface.isValid()) world.removeCollider(surface, true)
 }
 

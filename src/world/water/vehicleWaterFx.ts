@@ -20,7 +20,7 @@ export interface LiquidFxSink {
 /** The liquid under a point. */
 export interface LiquidFxTerrain {
   liquidKindAt?(x: number, z: number): string | null | undefined
-  liquidHeightAt?(x: number, z: number): number | undefined
+  liquidHeightAt?(x: number, z: number, y?: number): number | undefined
 }
 
 /**
@@ -169,7 +169,7 @@ export class VehicleLiquidFx {
     const t=this.terrain,along=Math.sqrt(vel.x*vel.x+vel.z*vel.z)
     for(let i=0;i<wheelCount;i++){
       const hx=this.wheelX[i],hz=this.wheelZ[i]
-      const surface=t.liquidKindAt?.(hx,hz)==='water'?t.liquidHeightAt?.(hx,hz)??-Infinity:-Infinity
+      const surface=t.liquidKindAt?.(hx,hz)==='water'?t.liquidHeightAt?.(hx,hz,this.wheelY[i])??-Infinity:-Infinity
       if(!Number.isFinite(surface)){st.rel[i]=Number.NaN;continue}
       const rel=this.wheelY[i]-this.wheelR[i]-surface,was=st.rel[i]
       st.rel[i]=rel
@@ -227,7 +227,7 @@ export class VehicleLiquidFx {
       const through=Math.max(Math.abs(rim),Math.abs(forward))
       if(!(through>TYRE_SPRAY_PACE)){owed.drops[i]=0;owed.bow[i]=0;continue}
       const hub=this.tyreHub.set(this.wheelX[i],this.wheelY[i],this.wheelZ[i])
-      const surface=hasLiquidKind&&t.liquidKindAt!(hub.x,hub.z)==='water'?t.liquidHeightAt?.(hub.x,hub.z)??-Infinity:-Infinity
+      const surface=hasLiquidKind&&t.liquidKindAt!(hub.x,hub.z)==='water'?t.liquidHeightAt?.(hub.x,hub.z,hub.y)??-Infinity:-Infinity
       if(!Number.isFinite(surface))continue
       // Wet from the tyre's bottom. The rim throws water while its top clears the surface; the bow of a
       // tyre a little under still heaves water up and out ahead of it.
