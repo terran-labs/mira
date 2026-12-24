@@ -601,8 +601,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
   A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
-  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
-  outside that preparation, and what the mount costs is unmeasured (#1025).
+  body and the body of every truck already in the room, waiting up to 8 seconds
+  (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
+  body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
+  one is whole, and another player's truck is out of the scene until its body is ready.
+  Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
+  own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
+  and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
