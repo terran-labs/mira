@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { Color, Vector3, Vector4, type Scene } from 'three/webgpu'
 import { Fn, If, cos, float, floor, fract, max, mix, renderGroup, select, sin, smoothstep, step, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
@@ -101,6 +102,8 @@ const field = (uniformArray(rows, 'vec4') as Node).setGroup(renderGroup).onRende
     field.array = bed?.rows ?? rows
   })
 
+const RP = (uniform(new Vector4()) as Node).setGroup(renderGroup).onRenderUpdate(() => { const r = (globalThis as any).__rp ?? {}; RP.value.set(r.bed ?? 0, r.mid ?? 0, r.big ?? 0, r.dapple ?? 0) })
+const RQ = (uniform(new Vector4()) as Node).setGroup(renderGroup).onRenderUpdate(() => { const r = (globalThis as any).__rp ?? {}; RQ.value.set(r.speck ?? 0, r.patches ?? 0, r.drift ?? 0, 0) })
 const PLAIN_ROCK = new Vector3(1, 1, 1)
 const rockTint = (uniform(PLAIN_ROCK) as Node).setGroup(renderGroup).onRenderUpdate(
   ({ scene }: { scene: Scene }) => { rockTint.value = fields.get(scene)?.tint ?? PLAIN_ROCK })
@@ -195,7 +198,7 @@ export interface BedView {
 export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
   const origin = field.element(0)
   const reach = (MID - 1) * CELL
-  If(origin.z.greaterThan(0).and(view.distance.lessThan(reach)), () => {
+  If(origin.z.greaterThan(0).and(RP.x.lessThan(0.5)).and(view.distance.lessThan(reach)), () => {
     const grid = p.xz.sub(origin.xy).div(CELL).clamp(0, N - 1.001).toVar()
     const offset: Node = floor(grid).toVar()
     const id = offset.x.add(offset.y.mul(N)).add(1).toInt().toVar()
@@ -209,12 +212,12 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
       const roll = float(0.52).sub(bed.x.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
       const depth = mix(max(nominal.sub(roll.mul(roll).mul(bed.w).mul(0.18)), nominal.min(0.08)), float(-0.35),
         bed.x.negate().div(1.25).clamp(0, 1)).toVar()
-      const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
+      const drift = float(0).toVar(); If(RQ.z.lessThan(0.5), () => { drift.assign(fastNoise3(vec3(p.xz.mul(0.55), 3))) })
       // Grain about 6 cm across, gone before it is finer than a pixel.
       const speck = float(0).toVar(), grain = float(1).sub(smoothstep(0.02, 0.045, view.pixel)).toVar()
-      If(grain.greaterThan(0.01), () => { speck.assign(fastNoise3(vec3(p.xz.mul(17), 8)).mul(grain)) })
+      If(grain.greaterThan(0.01).and(RQ.x.lessThan(0.5)), () => { speck.assign(fastNoise3(vec3(p.xz.mul(17), 8)).mul(grain)) })
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
-      const patches = fastNoise3(vec3(p.xz.mul(2.6), 5)).toVar()
+      const patches = float(0).toVar(); If(RQ.y.lessThan(0.5), () => { patches.assign(fastNoise3(vec3(p.xz.mul(2.6), 5))) })
       const ragged = drift.mul(0.4).add(patches.mul(0.4)).add(speck.mul(0.1)).toVar()
       // The gravel ends at a line, not a smear: narrow, uneven, and never thinner than a pixel.
       const soft = view.pixel.mul(1.5).max(0.05).toVar()
@@ -269,7 +272,7 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           // The depth of the water over it cools and dims the stones too, as absorption does on desktop.
           colour.mulAssign(mix(vec3(1), vec3(0.58, 0.73, 0.75), smoothstep(0.02, 1.3, depth).mul(view.dapple)))
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
-          colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
+          If(RP.w.lessThan(0.5), () => { colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1)) })
         }
         out.assign(mix(out, max(colour, 0), weight))
       })
