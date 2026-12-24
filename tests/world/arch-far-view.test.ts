@@ -16,7 +16,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_LIVE, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater, unsortedTransparent } from '../../src/world/water/acrossSurface'
@@ -253,7 +253,7 @@ describe('world arch held view', () => {
       getRenderTarget: () => null, setRenderTarget: () => {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render: () => {},
     }
     const view = new FarView({ renderer: renderer as unknown as WebGPURenderer, tier: () => FAR_VIEW_LIVE, worker: false, holdGround: true })
-    const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] } as const
+    const scene = new Scene(), camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
     scene.add(view.apertureMesh)
     camera.position.set(0, 3, 9); camera.updateMatrixWorld()
     view.setDestination({ recipe: 'desert', seed: 7 })

@@ -995,10 +995,11 @@ async function main(): Promise<void> {
     home: archHomeNow,
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
+    vehicle: () => slot.current,
   })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
   function archNear(at: { x: number; z: number }): PortalPose | null {
-    const site = (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null
+    const site = worldArchSystem.standing
     if (!site) return null
     const size = terrain.wrapSize ?? 0
     if (!(size > 0)) return site.pose

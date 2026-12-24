@@ -8,7 +8,7 @@
  * terrain's own code here, on every public world as it is played.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { ArchSite } from '../../src/world/arch/contract'
@@ -27,6 +27,7 @@ import { sharedTerrain } from './sharedTerrain'
 type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
   data: TerrainData; prepared: Map<string, unknown>
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  reseatWorldArch(): void; regenerate(): void
 }
 
 const previous = params.snapshot('world')
@@ -73,5 +74,35 @@ describe('world arch ground (#993)', () => {
     page.rebuildSteps(0).next()
     expect(page.prepared.size).toBe(0)
     expect(page.worldArchSite()).toEqual(first)
+  }, 60_000)
+
+  /**
+   * A host may raise, freeze or thaw the sea in play, and the arch's place depends on it. The map's
+   * mark once moved without the stone, and a player who joined later found the arch elsewhere.
+   */
+  it.each([[15, false], [15, true], [6, false], [-12, true]])('ice, the sea set to %i m, frozen %s: the arch stands where a later player finds it', async (level, frozen) => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set('world.spaceBases', 2, 'preset')
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const fresh = () => structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
+    const page = ground(seed, fresh)
+    page.settleGround()
+    const before = page.worldArchSite()
+    let rebuilds = 0
+    page.regenerate = () => { rebuilds++; page.rebuildSteps(0).next() }
+
+    params.set(worldLavaAltitude.def.id, level, 'preset')
+    params.set('world.seaFrozen', frozen, 'preset')
+    snapSeaLevel()
+    page.reseatWorldArch()
+    await Promise.resolve()
+
+    const later = ground(seed, fresh)
+    later.settleGround()
+    expect(page.worldArchSite()).toEqual(later.worldArchSite())
+    // The world is built again only for an arch that moves.
+    expect(rebuilds).toBe(JSON.stringify(before) === JSON.stringify(later.worldArchSite()) ? 0 : 1)
   }, 60_000)
 })
