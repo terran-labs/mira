@@ -20,7 +20,7 @@ MOST = 2000  # lines of failures, and of the rest, from one file
 
 ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 COUNT = re.compile(r'^\s*(?:Tests|Test Files)\s+(?:.*\d+ (?:passed|failed|skipped)|no tests)|^[#\u2139] fail \d')
-DECIDES = re.compile(r'^\s*Errors\s+\d+ error|WANT_FAIL|\b(?:tsc|typecheck)(?:[ _]?(?:exit|rc|code)|\s*=)', re.I)
+DECIDES = re.compile(r'^\s*Errors\s+\d+ error|WANT_FAIL|\b(?:tsc|typecheck)(?:[ _]?(?:exit|rc|code|status)|\s*=)', re.I)
 FAILS = re.compile(r'\bFAIL(?:ED)?\b|^test at \S+\.test\.|\berror TS\d+:|^=+ .*\d+ failed')
 REST = re.compile(r'\u2713\s+tests/|should fail|must not be 0|failure is what|without the|unfixed|red ?proof|old (?:game )?code', re.I)
 
@@ -93,11 +93,11 @@ def read(folder, path):
 if not (ROOT / 'done').is_dir():
     sys.exit(f'there is no queue at {ROOT}')
 now, since, seconds = time.time(), float(sys.argv[1]), float(sys.argv[2]) if len(sys.argv) > 2 else 20
-jobs = [row for folder in ('waiting', 'running') for _, path in written(folder) for row in read(folder, path)]
+jobs = {row['id']: row for folder in ('waiting', 'running') for _, path in written(folder) for row in read(folder, path)}
 due = [(at, path) for at, path in written('done') if at > since]
 for n, (at, path) in enumerate(due, 1):
-    jobs += read('done', path)
+    jobs.update((row['id'], row) for row in read('done', path))  # it may have ended since it was read as running
     if n < len(due) and time.time() - now > seconds:
         now, due = at, None
         break
-json.dump({'now': now, 'more': due is None, 'jobs': jobs}, sys.stdout)
+json.dump({'now': now, 'more': due is None, 'jobs': list(jobs.values())}, sys.stdout)
