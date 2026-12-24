@@ -1676,7 +1676,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       const posRel = relU > 0 ? relU : 0
       const high = smoothstep(4, 40, relU)
       // The glaciated range rebuilds the valleys too, on their new floor, and keeps a meadow's own fine ground.
-      const carved = wholeWorld ? floorUp[u] + posRel + (T.detail * high + (1 - high)) * fineRelief : floorUp[u] + posRel + T.detail * fineRelief * high
+      const carved = floorUp[u] + posRel + (wholeWorld ? T.detail * high + (1 - high) : T.detail * high) * fineRelief
       const weight = wholeWorld ? pad : pad * smoothstep(1, 10, peak) * maskW
       if (weight <= 0) continue
       heights[k] = Math.fround(original + (carved - original) * weight)
