@@ -477,12 +477,14 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
 }
 
 /**
- * Whether any open water of the plan passes `seen`, which is given the centre and radius of a circle holding
- * one capsule of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the
- * ice is cut at (seaIce.ts updateSeaLeadSlots). The water is drawn only then (#1019): drawn unseen, it still
- * has the picture behind it copied every frame.
+ * Hand `found` the open water of the plan that `hidden` does not rule out, as circles on the ground that hold
+ * all of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the ice is cut
+ * at (seaIce.ts updateSeaLeadSlots). The water is drawn only where these lie (#1019): drawn unseen, it still has
+ * the picture behind it copied every frame. A capsule is asked about whole first and then a width at a time, so
+ * a crack with its near half behind the camera and its far half past the horizon is out of sight.
  */
-export function leadInSight(plan: LeadPlan, x: number, z: number, seen: (cx: number, cz: number, radius: number) => boolean): boolean {
+export function openWaterInSight(plan: LeadPlan, x: number, z: number, hidden: (cx: number, cz: number, radius: number) => boolean,
+  found: (cx: number, cz: number, radius: number) => void): void {
   const { caps, shapes, size } = plan, pad = RAGGED_AMP * plan.ragged + 1
   for (let s = 0; s + 1 < shapes.length; s++) {
     const a = shapes[s], b = shapes[s + 1]
@@ -491,11 +493,17 @@ export function leadInSight(plan: LeadPlan, x: number, z: number, seen: (cx: num
     const n = 2 * (b - a)
     const ox = size > 0 ? size * Math.round((x - sx / n) / size) : 0, oz = size > 0 ? size * Math.round((z - sz / n) / size) : 0
     for (let k = a * 5; k < b * 5; k += 5) {
-      const half = 0.5 * Math.hypot(caps[k + 2] - caps[k], caps[k + 3] - caps[k + 1])
-      if (seen((caps[k] + caps[k + 2]) / 2 + ox, (caps[k + 1] + caps[k + 3]) / 2 + oz, half + caps[k + 4] + pad)) return true
+      const ax = caps[k] + ox, az = caps[k + 1] + oz, vx = caps[k + 2] - caps[k], vz = caps[k + 3] - caps[k + 1]
+      const length = Math.hypot(vx, vz), r = caps[k + 4] + pad
+      if (hidden(ax + vx / 2, az + vz / 2, length / 2 + r)) continue
+      // Circles no more than a radius apart along the centre line, wide enough to meet at the capsule's side.
+      const steps = Math.ceil(length / r), radius = steps ? Math.hypot(length / steps / 2, r) : r
+      for (let i = 0; i <= steps; i++) {
+        const t = steps ? i / steps : 0, cx = ax + vx * t, cz = az + vz * t
+        if (!hidden(cx, cz, radius)) found(cx, cz, radius)
+      }
     }
   }
-  return false
 }
 
 /**

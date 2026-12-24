@@ -277,7 +277,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     a.z = b.z + Math.round((eye.z - b.z) / size) * size
     const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
     const d2 = dx * dx + dy * dy + dz * dz
-    // Out of range, or down behind the planet's curve: from a driver's seat that is most of them past about 100 m.
+    // Out of range, or down behind the planet's curve: from a driver's seat that hides the seals and narwhals past
+    // about 170 m. Penguins and foxes are out of range before that.
     a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
     if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
