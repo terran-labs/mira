@@ -285,16 +285,22 @@ describe('the sequence', () => {
   function rig(over: Partial<ArchTransitHooks> = {}, start: { pos: [number, number, number]; lin: [number, number, number] } = { pos: [1, 1, 0.2], lin: [0, 0, -24] }) {
     const state = {
       pos: new THREE.Vector3(...start.pos), rot: new THREE.Quaternion(), lin: new THREE.Vector3(...start.lin), ang: new THREE.Vector3(0, 0.3, 0),
-      type: DYNAMIC, now: 0, teleports: 0, begun: 0, swapped: false, groundReady: false, roomReady: false, shut: [] as string[], padSeats: 0, arrived: 0,
+      type: DYNAMIC, now: 0, teleports: 0, begun: 0, swapped: false, groundReady: false, roomReady: false, shut: [] as string[], padSeats: 0, carried: 0,
+      // A camera ten metres behind the vehicle and three over it, and whether it stands with it.
+      camera: new THREE.Matrix4().makeTranslation(start.pos[0], start.pos[1] + 3, start.pos[2] + 10), cameraHeld: false, exit: null as PortalPose | null,
       farArch: FAR as PortalPose | null,
     }
     const vehicle: TransitVehicle = {
       body: {
         translation: () => state.pos, rotation: () => state.rot, linvel: () => state.lin, angvel: () => state.ang,
+        setLinvel: (v) => { state.lin.set(v.x, v.y, v.z) }, setAngvel: (v) => { state.ang.set(v.x, v.y, v.z) },
         bodyType: () => state.type, setBodyType: (t) => { state.type = t },
       },
       bottomOffset: 0.9,
-      teleportPose(p, r, l, a) { state.pos.copy(p); state.rot.copy(r); state.lin.copy(l); state.ang.copy(a); state.teleports++ },
+      carryPose(turn) {
+        const rot = new THREE.Quaternion().setFromRotationMatrix(turn)
+        state.pos.applyMatrix4(turn); state.rot.premultiply(rot); state.lin.applyQuaternion(rot); state.ang.applyQuaternion(rot); state.teleports++
+      },
     }
     const transit = new ArchTransit({
       now: () => state.now,
@@ -307,7 +313,8 @@ describe('the sequence', () => {
       roomReady: () => state.roomReady,
       arrivalSite: () => ({ pose: state.farArch, heightAt: flat(40) }),
       seatAtPad: () => { state.padSeats++ },
-      onArrive: () => { state.arrived++ },
+      holdCamera: on => { state.cameraHeld = on },
+      onCarry: (turn, exit) => { state.camera.premultiply(turn); state.exit = exit; state.carried++ },
       onShut: (_d, reason) => { state.shut.push(reason) },
       heldBodyType: HELD,
       ...over,
@@ -341,7 +348,6 @@ describe('the sequence', () => {
     step()
     expect(transit.arriving).toBe(false)
     expect(state.type).toBe(DYNAMIC)
-    expect(state.arrived).toBe(1)
     expect(state.lin.length()).toBeCloseTo(24, 6)
     // Straight on through: in at the front of this arch, out at the back of that one.
     expect(state.lin.x * FAR.n[0] + state.lin.z * FAR.n[2]).toBeCloseTo(-24, 6)
@@ -349,6 +355,30 @@ describe('the sequence', () => {
     expect(transit.claimArrival()).toBe(true)
     expect(transit.claimArrival()).toBe(false)
     expect(transit.lastHold?.how).toBe('arch')
+  })
+
+  it('moves the camera with the vehicle, so nothing changes place on screen', () => {
+    const { state, transit, step } = rig()
+    /** The camera as the vehicle sees it. */
+    const seen = () => new THREE.Matrix4().compose(state.pos, state.rot, new THREE.Vector3(1, 1, 1)).invert().multiply(state.camera)
+    step(); step()
+    expect(transit.arriving && state.cameraHeld).toBe(true)
+    const before = seen()
+    state.swapped = true
+    transit.onGround()
+    // An occupied room may answer with a world of its own, whose arch stands elsewhere.
+    state.farArch = NEAR
+    transit.onGround()
+    state.farArch = FAR
+    transit.onGround()
+    state.groundReady = state.roomReady = true
+    step()
+    expect(transit.arriving || state.cameraHeld).toBe(false)
+    seen().elements.forEach((v, i) => expect(v).toBeCloseTo(before.elements[i], 6))
+    // The vehicle is past the plane it is said to have come out of, and going away from it.
+    const { p, n } = state.exit!
+    expect((state.pos.x - p[0]) * n[0] + (state.pos.z - p[2]) * n[2]).toBeGreaterThanOrEqual(0)
+    expect(state.lin.x * n[0] + state.lin.z * n[2]).toBeCloseTo(24, 6)
   })
 
   it('takes a driver who turns round and drives back in out of the first arch\'s front', () => {
@@ -461,6 +491,7 @@ describe('the sequence', () => {
     expect(transit.arriving).toBe(false)
     expect(state.type).toBe(DYNAMIC)
     expect(state.padSeats).toBe(1)
+    expect(state.cameraHeld).toBe(false)
     expect(transit.lastHold?.how).toBe('pad')
   })
 
@@ -474,8 +505,23 @@ describe('the sequence', () => {
       expect(transit.arriving).toBe(false)
       expect(state.type).toBe(DYNAMIC)
       expect(transit.lastHold?.how).toBe('limit')
-      expect(swapped ? state.arrived : state.padSeats).toBe(1)
+      expect(state.cameraHeld).toBe(false)
+      expect(state.padSeats).toBe(swapped ? 0 : 1)
+      if (swapped) expect(state.lin.length()).toBeCloseTo(24, 6)
     }
+  })
+
+  it('gives the camera and the view back when the held vehicle is swapped for another', () => {
+    const { state, transit, step } = rig()
+    let valid = true, filled = false
+    const hooks = (transit as unknown as { hooks: ArchTransitHooks }).hooks
+    hooks.vehicle()!.body.isValid = () => valid
+    hooks.fillView = on => { filled = on }
+    step(); step()
+    expect(state.cameraHeld && filled).toBe(true)
+    valid = false
+    transit.update()
+    expect(transit.arriving || state.cameraHeld || filled).toBe(false)
   })
 })
 
