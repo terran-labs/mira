@@ -23,7 +23,7 @@
  */
 import { GOATS_PER_BAND, GOAT_BANDS_MAX } from '../../../../shared/creatureEvents'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
-import { planCreatures, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
+import { buildGrid, planGroup, type CreatureActivity, type CreatureGroup, type CreaturePlan, type CreatureWorld, type GaitSpec, type GroupSpec, type SpeciesSpec } from '../plan'
 import { freshwaterLakesOf } from '../../terrain/forestLayout'
 import { ZONE_BANDS } from '../../terrain/elevationZones'
 import type { BenchLink } from '../../terrain/alpineGeo/benchPatches'
@@ -299,12 +299,12 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       linger: [7 * tuning.linger, 17 * tuning.linger],
       cell: .75, reach: spot.two ? GOAT_HOME_MAX : REACH, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
     }
-    const near = worldAt(home, ledges)
+    const near = worldAt(home, ledges), grid = buildGrid(near, spec)
     // One draw of stops may strand somebody where the next would not. A home made for them is worth another two.
     let band: CreatureGroup | undefined
     for (const members of spot.narrow ? [IN_FILE, GOAT_MEMBERS] : [GOAT_MEMBERS]) for (const draw of spot.made ? [0, 100, 200] : [0]) {
       if (band) break
-      const drawn = planCreatures(near, [{ ...spec, id: 40 + groups.length + draw, members }]).groups[0]
+      const drawn = planGroup(near, { ...spec, id: 40 + groups.length + draw, members }, grid)
       if (roams(drawn)) band = drawn
     }
     if (!band) continue

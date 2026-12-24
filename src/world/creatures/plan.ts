@@ -292,7 +292,10 @@ function chamfer(field: Float32Array, n: number, cell: number): void {
   }
 }
 
-export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
+/** All a grid is made from: where the group lives and how it moves over the ground, and nothing of who is in it. */
+export type GridSpec = Pick<GroupSpec, 'home' | 'cell' | 'maxSlope' | 'swim' | 'contour'>
+
+export function buildGrid(world: CreatureWorld, spec: GridSpec): Grid {
   const { cell } = spec, { x, z, radius } = spec.home
   const n = Math.max(8, Math.ceil(2 * radius / cell))
   const x0 = x - n * cell / 2, z0 = z - n * cell / 2
@@ -763,7 +766,7 @@ const WALK_SLOPE = .8, BOUND_SLOPE = .72
  * under the trunk either: with its feet reaching down either side, the belly would meet the rock. Given
  * `bounds`, whether it may be taken at a bound as well.
  */
-function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: number, bounds = false): boolean {
+function even(world: CreatureWorld, spec: GridSpec, path: CreaturePath, half: number, bounds = false): boolean {
   const { maxSlope } = spec
   const every = Math.max(1, Math.round(.2 / path.ds)), run = every * path.ds
   const most = maxSlope * run * 1.25 + .02
@@ -785,25 +788,33 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
   return true
 }
 
-function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
+/**
+ * One group's round. `g` is the grid of its home when the caller has it already: planning only borrows a grid
+ * and leaves it as it was, so several draws at one home can share it (#1113).
+ */
+export function planGroup(world: CreatureWorld, spec: GroupSpec, g = buildGrid(world, spec)): CreatureGroup {
   const seed = subSeed(world.seed, 0x6c1d + spec.id * 31)
-  const g = buildGrid(world, spec)
   const members = spec.members
   const radii = members.map(m => m.species.radius * m.scale)
   const widest = Math.max(...radii)
   const pace = Math.min(...members.map(m => 1.1 * m.species.fast.speed * m.scale))
   const room = widest + .35
+  // Whether anybody may stop there. The same cells are asked for the home, the stops and every companion's
+  // spot, so each answer is kept: 1 level, 2 too steep (#1113).
+  const perch = spec.stands === undefined ? undefined : new Uint8Array(g.n * g.n)
   const level = (k: number) => {
-    if (spec.stands === undefined) return true
+    if (spec.stands === undefined || !perch) return true
+    if (perch[k]) return perch[k] === 1
     const x = cellX(g, k), z = cellZ(g, k), { ground } = world
     const a = ground(x + widest, z) - ground(x - widest, z), b = ground(x, z + widest) - ground(x, z - widest)
-    return Math.sqrt(a * a + b * b) <= 2 * widest * spec.stands
+    perch[k] = Math.sqrt(a * a + b * b) <= 2 * widest * spec.stands ? 1 : 2
+    return perch[k] === 1
   }
   let home = -1, best = Infinity
   for (let k = 0; k < g.n * g.n; k++) {
-    if (g.clearance[k] < room || !level(k)) continue
+    if (g.clearance[k] < room) continue
     const d = (cellX(g, k) - spec.home.x) ** 2 + (cellZ(g, k) - spec.home.z) ** 2
-    if (d < best) { best = d; home = k }
+    if (d < best && level(k)) { best = d; home = k }
   }
   const group: CreatureGroup = { id: spec.id, stops: [], members: [], cycle: 60, phase: 0 }
   const stand = (k: number) => {
