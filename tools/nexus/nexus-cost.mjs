@@ -129,7 +129,8 @@ for (let round = 0; round < rounds && !saved; round++) {
       const changed = Boolean(paramsB) || cube, own = arm === 'B' && paramsB ? paramsB : {}, seen = {}
       const onLevel = changed ? async (page, level) => {
         const passes = passGpuTimes ? await passGpuTimes(page) : null
-        (seen[level] ??= []).push(await page.evaluate(readArm, Object.keys(own))) // each level is visited twice
+        const visits = seen[level] ??= [] // each level is visited twice
+        visits.push(await page.evaluate(readArm, Object.keys(own)))
         return passes
       } : passGpuTimes ? (page) => passGpuTimes(page) : null
       const m = await measureSnapshot({ dir: dirs[arm], browser: changed ? armed(browser, own) : browser, backends: ['webgpu'], levels, params: { ...params, ...own }, sky, ...(onLevel ? { onLevel } : {}) })
