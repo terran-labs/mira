@@ -37,7 +37,7 @@ export const SKY_SHADE_CELLS = 128
 /** Half planes round the sun's axis, and steps along each. */
 const ROWS = 256, ALONG = 160
 /** Rows of each kind done in one frame: a sweep takes ROWS / PLANES_A_FRAME + SKY_SHADE_CELLS / CELL_ROWS_A_FRAME frames. */
-const PLANES_A_FRAME = 64, CELL_ROWS_A_FRAME = 64
+const PLANES_A_FRAME = 32, CELL_ROWS_A_FRAME = 32
 /** The camera must move this far, metres along the ground, before the shade is worked out again. */
 export const SKY_SHADE_MOVE = 16
 /** A camera this far from where the shade was worked out has cut, not moved: nothing to glide from. */
@@ -52,6 +52,8 @@ type Dir = { x: number; y: number; z: number }
 /** One working out of the sky's shade, in parts. `begin`, then `step` until it returns true. */
 export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
   const top = new Float32Array(cells * cells), table = new Float32Array(ROWS * ALONG)
+  /** Sine and cosine of each step's angle from the sun, the same along every half plane. */
+  const sines = new Float64Array(ALONG), cosines = new Float64Array(ALONG)
   let ground: Float32Array = top, gridCells = 1, size = 1, camX = 0, camZ = 0
   let R = 1, reach = 1, atCamera = 0, whole = true, spread = Math.PI, from = 0, alongStep = 1
   const s = { x: 0, y: 1, z: 0 }, e1 = { x: 1, y: 0, z: 0 }, e2 = { x: 0, y: 0, z: 1 }
@@ -61,7 +63,7 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
   const land = (x: number, z: number): number => {
     const u = (x / size + 0.5) * gridCells - 0.5, v = (z / size + 0.5) * gridCells - 0.5
     const iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv
-    const i0 = ((iu % gridCells) + gridCells) % gridCells, j0 = ((iv % gridCells) + gridCells) % gridCells
+    const i0 = iu - gridCells * Math.floor(iu / gridCells), j0 = iv - gridCells * Math.floor(iv / gridCells)
     const i1 = i0 + 1 === gridCells ? 0 : i0 + 1, j1 = j0 + 1 === gridCells ? 0 : j0 + 1
     const a = ground[j0 * gridCells + i0], b = ground[j0 * gridCells + i1], c = ground[j1 * gridCells + i0], d = ground[j1 * gridCells + i1]
     return (a + (b - a) * fu) * (1 - fv) + (c + (d - c) * fu) * fv
@@ -75,9 +77,9 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
     const cosE = Math.max(1e-4, Math.sin(atCamera))
     let most = 0, blockR = 0, blockA = 0
     for (let i = 0; i < ALONG; i++) {
-      const a = from + i * alongStep, sa = Math.sin(a), ca = Math.cos(a)
+      const a = from + i * alongStep, sa = sines[i], ca = cosines[i]
       const nx = ca * s.x + sa * ex, ny = ca * s.y + sa * ey, nz = ca * s.z + sa * ez
-      const across = Math.hypot(nx, nz), t = Math.atan2(across, ny)
+      const across = Math.sqrt(nx * nx + nz * nz), t = Math.atan2(across, ny)
       let r = 0
       // The land is drawn within half a tile of the camera; past that there is only the smooth sphere.
       if (t <= reach) { const k = across > 1e-9 ? R * t / across : R; r = R + land(camX + nx * k, camZ + nz * k) }
@@ -104,10 +106,10 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
     for (let i = 0; i < cells; i++) {
       let dx = (i + 0.5) * cell - half - camX
       dx -= size * Math.round(dx / size)
-      const d = Math.hypot(dx, dz), t = Math.min(Math.PI, d / R), k = d > 1e-9 ? Math.sin(t) / d : 0
+      const d = Math.sqrt(dx * dx + dz * dz), t = Math.min(Math.PI, d / R), k = d > 1e-9 ? Math.sin(t) / d : 0
       const nx = dx * k, ny = Math.cos(t), nz = dz * k
       const x = nx * e1.x + ny * e1.y + nz * e1.z, y = nx * e2.x + ny * e2.y + nz * e2.z
-      const a = Math.atan2(Math.hypot(x, y), nx * s.x + ny * s.y + nz * s.z), beta = Math.atan2(y, x)
+      const a = Math.atan2(Math.sqrt(x * x + y * y), nx * s.x + ny * s.y + nz * s.z), beta = Math.atan2(y, x)
       const u = Math.min(ALONG - 1.001, Math.max(0, (a - from) / alongStep))
       const v = whole ? ((beta + Math.PI) / (2 * Math.PI)) * ROWS : Math.min(ROWS - 1.001, Math.max(0, (beta / spread + 1) / 2 * (ROWS - 1)))
       const iu = Math.floor(u), fu = u - iu, fv = v - Math.floor(v)
@@ -139,6 +141,7 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
       spread = whole ? Math.PI : Math.asin(Math.min(1, Math.sin(reach) / Math.sin(atCamera)))
       from = Math.max(0, atCamera - reach)
       alongStep = (Math.min(Math.PI, atCamera + reach) - from) / (ALONG - 1)
+      for (let i = 0; i < ALONG; i++) { sines[i] = Math.sin(from + i * alongStep); cosines[i] = Math.cos(from + i * alongStep) }
       row = 0; highest = NO_SHADE
     },
     /** One frame's part of the work. True when it is done. */
