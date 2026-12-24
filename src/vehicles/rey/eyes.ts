@@ -48,8 +48,8 @@ export class ReyEyes {
   }
 
   update(geometry: T.BufferGeometry, pose: EyePose | undefined, depth: number): void {
-    const blink = pose ? T.MathUtils.clamp(pose.blink, 0, 1) : 0
-    const gaze = pose ? T.MathUtils.clamp(pose.gaze, -1, 1) : 0
+    const blink = pose && Number.isFinite(pose.blink) ? T.MathUtils.clamp(pose.blink, 0, 1) : 0
+    const gaze = pose && Number.isFinite(pose.gaze) ? T.MathUtils.clamp(pose.gaze, -1, 1) : 0
     if (blink === this.blink && gaze === this.gaze && depth === this.depth) return
     const p = geometry.attributes.position
     const first = this.spans[0].start

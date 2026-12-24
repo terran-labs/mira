@@ -111,9 +111,12 @@ export class ReyMotion {
     if (attention && this.lookSlot !== slot) {
       this.lookSlot = slot
       const idle = (jitter(seed + 4) < .5 ? -1 : 1) * (.4 + .45 * jitter(seed + 5))
-      this.lookTarget = p.lookAside?.() ?? idle
+      const target = p.lookAside?.()
+      this.lookTarget = target !== undefined && Number.isFinite(target) ? MathUtils.clamp(target, -1, 1) : idle
     }
     this.turnGaze = mix(this.turnGaze, steer, 1 - Math.exp(-25 * dt))
+    // Stop dirtying the head buffer once the remaining travel is below a micron.
+    if (Math.abs(this.turnGaze - steer) < .0001) this.turnGaze = steer
     this.eyes.gaze = this.turnGaze + (1 - Math.abs(this.turnGaze)) * attention * this.lookTarget
   }
 
