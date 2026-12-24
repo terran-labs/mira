@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { yeti, yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
 import { YETI_FAMILY, YETI_RIDER } from '../../src/world/creatures/glacialFauna/yetiSpecies'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
@@ -88,7 +89,7 @@ describe('Yeti skin', () => {
     dispose()
   })
 
-  it('keeps the baby in the right hand while the other arm swings at every distance', () => {
+  it('seats the baby inside the moving sling and leaves both arms free at every distance', () => {
     const adult = model(false, 1, 4), child = model(false, 1, family.length - 1)
     const { y, member } = adult, ground = () => 0
     const c = newCreaturePose(2), rider = newCreaturePose(2)
@@ -106,22 +107,59 @@ describe('Yeti skin', () => {
       applyCreaturePose(y.rig, member, c)
       y.animate(look.stride, look)
       applyCreatureLegs(y.rig, member, c)
-      const free = y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3())
+      const free = y.bones.arms.map(a => a.foot.getWorldPosition(new THREE.Vector3()))
       followGaze(babyLook.gaze, .72, .82, 1 / 60)
       babyLook.turn = babyLook.gaze.head
       const missed = ride(y, c, child.y, child.member, rider, babyLook, down, ground, look.stride, 1)
       if (i === 0) expect(child.y.bones.gaze.position.z).toBeLessThan(0)
       expect(missed).toBeLessThan(.004)
-      expect(y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3()).distanceTo(free)).toBeLessThan(1e-5)
-      const grip = palmPad(y.bones, new THREE.Vector3())
-      y.bones.arms[1].foot.localToWorld(grip)
-      expect(grip.y).toBeLessThan(y.bones.gaze.getWorldPosition(new THREE.Vector3()).y)
-      const leg = child.y.bones.limbs[0]
-      const shin = new THREE.Line3(leg.foot.getWorldPosition(new THREE.Vector3()), leg.cannon.getWorldPosition(new THREE.Vector3()))
-      expect(grip.distanceTo(shin.closestPointToPoint(grip, true, new THREE.Vector3()))).toBeLessThan(.19 * child.member.spec.scale)
+      y.bones.arms.forEach((a, j) => expect(a.foot.getWorldPosition(new THREE.Vector3()).distanceTo(free[j])).toBeLessThan(1e-5))
+      const pack = y.pack!, hip = child.y.bones.pelvis.getWorldPosition(new THREE.Vector3())
+      expect(hip.distanceTo(y.seat.getWorldPosition(new THREE.Vector3()))).toBeLessThan(.001)
+      const level = y.rig.root.userData.level
+      pack.meshes.forEach((mesh, j) => expect(mesh.visible).toBe(j === level))
+      if (level === 2) continue
+      // Measure the posed seat in the pack's own frame. Its back must come
+      // up behind the child's hips, with head and both feet outside.
+      adult.top.updateMatrixWorld(true)
+      const mesh = pack.meshes[level], box = new THREE.Box3(), p = new THREE.Vector3()
+      const into = pack.load.matrixWorld.clone().invert(), place = skinPlacer(mesh, into)
+      const { skinIndex, skinWeight } = mesh.geometry.attributes
+      for (let k = 0; k < skinIndex.count; k++) {
+        if (skinWeight.getX(k) === 1 && mesh.skeleton.bones[skinIndex.getX(k)].uuid === pack.load.uuid)
+          box.expandByPoint(place(k, p))
+      }
+      expect(box.containsPoint(hip.applyMatrix4(into))).toBe(true)
+      expect(child.y.bones.skull.getWorldPosition(p).applyMatrix4(into).y).toBeGreaterThan(box.max.y)
+      for (const leg of child.y.bones.limbs)
+        expect(leg.foot.getWorldPosition(p).applyMatrix4(into).y).toBeLessThan(box.min.y)
     }
     adult.dispose()
     child.dispose()
+  })
+
+  it('encloses the folded and loaded cloth inside the carrier shield through a wave and stride', () => {
+    const { y, batch, top, dispose } = model(false, 1, YETI_FAMILY.findIndex(f => f.carries))
+    const pack = y.pack!, p = new THREE.Vector3()
+    const poses = [{}, { wave: 1 }, { pace: 1, stride: .25 }, { sit: 1, lower: 1, down: .65 }, { down: 1 }]
+      .map(v => () => y.animate(1, { ...yetiLookAtRest(), ...v }))
+    const shell = batch.fitEllipsoid(y.rig.root, poses)!
+    pack.protect(shell, poses)
+    let extent = 0
+    for (const pose of poses) {
+      pose()
+      top.updateMatrixWorld(true)
+      for (const mesh of pack.meshes) {
+        const place = skinPlacer(mesh, new THREE.Matrix4())
+        for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+          place(i, p)
+          extent = Math.max(extent, Math.hypot((p.x - shell.offsetX) / shell.rx,
+            (p.y - shell.offsetY) / shell.ry, p.z / shell.rz))
+        }
+      }
+    }
+    expect(extent).toBeLessThan(1)
+    dispose()
   })
 
   it.each([0, -.29, .29])('supports the baby in both directions on a cross slope of %s', slope => {
@@ -152,10 +190,14 @@ describe('Yeti skin', () => {
         arm.foot.localToWorld(hand)
         const leg = small.y.bones.limbs[arm.s > 0 ? 0 : 1]
         const heel = leg.foot.getWorldPosition(new THREE.Vector3())
-        if (down === 0) {
-          const shin = new THREE.Line3(heel, leg.cannon.getWorldPosition(new THREE.Vector3()))
-          const nearest = shin.closestPointToPoint(hand, true, new THREE.Vector3())
-          expect(hand.distanceTo(nearest)).toBeLessThan(.19 * small.member.spec.scale)
+        if (down <= .24) {
+          const hip = small.y.bones.pelvis.getWorldPosition(new THREE.Vector3())
+          expect(hip.distanceTo(y.seat.getWorldPosition(new THREE.Vector3()))).toBeLessThan(.001)
+        }
+        if (arm.s > 0 && look.carry === 1) {
+          const torso = new THREE.Line3(small.y.bones.pelvis.getWorldPosition(new THREE.Vector3()),
+            small.y.bones.ribs.getWorldPosition(new THREE.Vector3()))
+          expect(hand.distanceTo(torso.closestPointToPoint(hand, true, new THREE.Vector3()))).toBeLessThan(.45 * small.member.spec.scale)
         }
         if (down >= .7) {
           // Once the legs hang straight, both soles approach their respective

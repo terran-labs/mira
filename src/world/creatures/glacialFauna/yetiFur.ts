@@ -1,8 +1,10 @@
 /** The Yeti parts its hood at the crown and wears the coat away at the wrists and soles. */
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import { packPressure, type YetiPack } from './yetiPack'
 import { groom } from '../worldFauna/groom'
 import { smooth, type Coat } from '../worldFauna/sculpt'
+
+const distantWool = new THREE.Vector3(.49, .39, .27)
 
 interface YetiFur {
   pack?: YetiPack
@@ -74,7 +76,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const ripple = length * mask * relief * (level === 0 ? .084 : level === 1 ? .04 : 0)
       const pressed = pressure(x, y, z)
       p.addScaledVector(n, ripple - .022 * pressed)
-      if (pressed) shade.multiplyScalar(1 - pressed * (level === 2 ? .54 : .19))
+      if (pressed && level === 2) shade.lerp(distantWool, .78 * pressed)
+      else if (pressed) shade.multiplyScalar(1 - pressed * .19)
       shade.multiplyScalar(1 + (level === 0 ? .14 : .077) * relief * mask)
     },
     lie(p, n, random, along, hair) {

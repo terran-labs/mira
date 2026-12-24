@@ -82,8 +82,10 @@ export interface YetiLook {
   tilt: number
   /** Drawn in against the weather: head down, arms folded across the chest, 0 to 1. */
   huddle: number
-  /** Hands on the shins of the child riding on its shoulders, 0 to 1. */
+  /** How firmly the right hand is holding a child during the lift. */
   carry: number
+  /** Progress from the seat to the snow. */
+  down?: number
   /** Lean over the supporting arm during the transfer. */
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
@@ -342,6 +344,6 @@ export function yeti(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'baby', va
   const motion = yetiMotion(rig, bones, build)
   return { rig, bones, pack, seat: bones.seat, posture: motion.posture, animate(t, v) {
     motion.animate(t, v)
-    pack?.show(root.userData.level ?? 0)
+    pack?.pose(root.userData.level ?? 0, v.stride, v.pace, v.down ?? 0)
   } }
 }

@@ -1,7 +1,8 @@
 /** A folded wool carrier. +X is forward. All cloth measurements are adult metres. */
 import * as THREE from 'three/webgpu'
 import { wovenWool } from './yetiWool'
-import { grip, restOf, type Hold } from '../worldFauna/skin'
+import type { ShieldEllipsoid } from '../worldFauna/batch'
+import { grip, restOf, skinPlacer, type Hold } from '../worldFauna/skin'
 import { joint, sides, smooth } from '../worldFauna/sculpt'
 import type { YetiSkeleton } from './yetiSkeleton'
 
@@ -48,6 +49,9 @@ function fitter(skin: THREE.BufferGeometry) {
 
 export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: boolean, detail: number) {
   const load = joint(b.chest, 'Sling', -.46 * width, .15)
+  // The child rides this point in the taut bag. The cloth slackens only
+  // after the child's legs have cleared the rim.
+  b.seat.position.set(-.725 * width, .148, 0)
   const bones = [...flank.bones, load]
   const skeleton = new THREE.Skeleton(bones as THREE.Bone[], bones.map(j => restOf(j, b.root).invert()))
   const cloth = wovenWool(mobile, { dyedVertices: true })
@@ -70,8 +74,9 @@ export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: bo
         const color = dye(t, u)
         colors.push(color.r, color.g, color.b)
         shares.clear()
-        if (suspended) shares.set(load, 1)
-        else flank.weigh(p, 1, shares)
+        const loose = suspended ? smooth(-p.x, .42 * width, .67 * width) : 0
+        if (loose < 1) flank.weigh(p, 1 - loose, shares)
+        if (loose) shares.set(load, loose)
         grip(shares, bones, slots, weights)
         if (i && j) indices.push(index-cols-2, index-cols-1, index, index-cols-2, index, index-1)
       }
@@ -116,6 +121,16 @@ export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: bo
       return p.addScaledVector(outward, .037 * Math.cos(u * 2 * PI))
     }, (_t, u) => u === .5 ? reed : cream, 1.23, .23, true)
     for (const s of sides) {
+      // Lap the upper wings over both the roll and the shoulder bands.
+      // The chest end follows the blade even when the empty bag folds in.
+      strip(simple ? 3 : 5, simple ? 1 : 3, (t, u) => {
+        const v = .79 + .14 * (u - .5), a = 2.37 + .22 * (u - .5)
+        const start = curve(1, (1 + s * v) * .5)
+        const end = onSkin(a, s * width * angleZ(a), simple ? .071 : .055)
+        const p = start.lerp(end, t)
+        p.y += .032 * sin(PI * t)
+        return p
+      }, border, .29, .097, true)
       // Bind the underside of each opening back into the shoulder strap.
       strip(simple ? 2 : 6, simple ? 1 : 3, (t, u) => new V(
         x0 - .413 + .55 * t, 2.056 - .24 * t + .058 * (u - .5), s * (.164 + .19 * t + .116 * sin(PI * t))),
@@ -141,7 +156,39 @@ export function makePack(b: YetiSkeleton, flank: Hold, width: number, mobile: bo
   }
   return {
     fit, triangles, meshes, load,
-    show(level: number) { meshes.forEach((m, i) => { m.visible = i === level }) },
+    pose(level: number, stride: number, pace: number, down: number) {
+      meshes.forEach((m, i) => { m.visible = i === level })
+      const empty = smooth(down, .32, .52)
+      const delayed = 2 * PI * stride - PI / 2
+      load.rotation.set(.044 * pace * sin(delayed), .082 * pace * Math.cos(delayed), .068 * empty)
+      load.position.y = .15 - .076 * empty + .013 * pace * sin(2 * delayed)
+      load.scale.set(1 - .64 * empty, 1 - .18 * empty, 1 - .14 * empty)
+      b.seat.position.set(-.265 * width, -.002, 0).applyQuaternion(load.quaternion).add(load.position)
+      b.seat.quaternion.copy(load.quaternion)
+    },
+    /** The batch fits the body. Extend its shell to the independent cloth
+     * while building the scene, before any frame can show the child. */
+    protect(shell: ShieldEllipsoid, poses: readonly (() => void)[]) {
+      const point = new V(), inverse = new THREE.Matrix4()
+      let factor = 1
+      for (const pose of poses) {
+        pose()
+        b.root.updateMatrixWorld(true)
+        inverse.copy(b.root.matrixWorld).invert()
+        for (const mesh of meshes) {
+          const place = skinPlacer(mesh, inverse)
+          for (let i = 0; i < mesh.geometry.attributes.position.count; i++) {
+            place(i, point).multiplyScalar(b.root.scale.x)
+            factor = Math.max(factor, Math.hypot((point.x - shell.offsetX) / (shell.rx - .05),
+              (point.y - shell.offsetY) / (shell.ry - .05), point.z / (shell.rz - .05)))
+          }
+        }
+      }
+      shell.rx *= factor
+      shell.ry *= factor
+      shell.rz *= factor
+      shell.radius = Math.max(shell.rx * .85, shell.rz + .12)
+    },
     dispose() {
       for (const mesh of meshes) { mesh.removeFromParent(); mesh.geometry.dispose() }
       skeleton.dispose()
