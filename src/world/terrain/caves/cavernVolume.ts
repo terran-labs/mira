@@ -424,7 +424,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   let gx0L = 0, gz0L = 0, originX = 0, originZ = 0
   /** The hill's height at each sample column (z * nx + x), world frame only. */
   let groundCol: Float32Array = new Float32Array(0)
-  /** Per vertex, world frame only: on the hill's surface; at a lattice point inside or on the edge of the zone; its visual lift. */
+  /** Per vertex, world frame only: on the hill's surface; its lattice point's place in the zone (0 outside, 1 edge, 2 inside); its visual lift. */
   let hillV: Uint8Array = new Uint8Array(0), closureV: Uint8Array = new Uint8Array(0), vLift: Float32Array = new Float32Array(0)
   /** The vertex each vertex is welded to (itself, or the first vertex put on the same lattice point). */
   let canon: Int32Array = new Int32Array(0)
@@ -721,14 +721,22 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const ci = cellIdx % cxN, rest = (cellIdx - ci) / cxN
             const cj = rest % cyN, ck = (rest - cj) / cyN
             // The hill crosses this voxel: one of its four upright edges goes from rock below to air
-            // above at the height of the ground there (the cave's floor and roof are elsewhere).
-            for (let b = 0; b < 2 && !hill; b++) for (let a = 0; a < 2; a++) {
+            // above at the height of the ground there (a roof goes the other way, and the cave's
+            // floor is elsewhere). On a face steeper than one voxel per voxel no upright edge changes
+            // sign inside the voxel at all: there the ground's heights at the four edges span it.
+            let gLo = Infinity, gHi = -Infinity, upright = false
+            for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
               const lo = ((ck + b) * ny + cj) * nx + ci + a
-              if (field[lo] > 0 && !(field[lo + nx] > 0)) {
-                const gAt = (groundCol[(ck + b) * nx + ci + a] - y0) / vox
-                if (gAt >= cj - 0.5 && gAt <= cj + 1.5) { hill = true; break }
+              const gAt = (groundCol[(ck + b) * nx + ci + a] - y0) / vox
+              if (gAt < gLo) gLo = gAt
+              if (gAt > gHi) gHi = gAt
+              const below = field[lo] > 0, above = field[lo + nx] > 0
+              if (below !== above) {
+                upright = true
+                if (below && gAt >= cj - 0.5 && gAt <= cj + 1.5) hill = true
               }
             }
+            if (!upright) hill = gHi >= cj && gLo <= cj + 1
             if (hill) {
               const lx = gx0L + ci * vL, lz = gz0L + ck * vL
               latX = -half + lx * stepL; latZ = -half + lz * stepL
@@ -743,7 +751,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               }
               latKey = (lx + 4194304) * 8388608 + (lz + 4194304)
               hillV[v] = 1
-              closureV[v] = zoneClass >= 1 ? 1 : 0
+              closureV[v] = zoneClass
             }
             if (hill && ramp === 1) {
               // On the zone's edge, or outside it: exactly the terrain's lattice vertex, as the ring
@@ -978,7 +986,16 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // One skin: the hill inside the zone, the lip, the tunnel. Hill triangles outside the zone
             // are the terrain's to draw. Vertices seated on one lattice point are one vertex, and a
             // triangle that collapses to a line with them is gone.
-            if (hillV[a] && hillV[b] && hillV[d] && !(closureV[a] && closureV[b] && closureV[d])) continue
+            if (hillV[a] && hillV[b] && hillV[d]) {
+              if (!(closureV[a] && closureV[b] && closureV[d])) continue
+              // Three points on the zone's edge can still be the corner of a cell the terrain kept
+              // (between two cells it gave up): the triangle is the zone's only if its middle is.
+              if (closureV[a] < 2 && closureV[b] < 2 && closureV[d] < 2) {
+                const mx = (vPos[a * 3] + vPos[b * 3] + vPos[d * 3]) / 3 + c.centreX
+                const mz = (vPos[a * 3 + 2] + vPos[b * 3 + 2] + vPos[d * 3 + 2]) / 3 + c.centreZ
+                if (!zone!.changed(Math.floor((mx + half) / cell), Math.floor((mz + half) / cell))) continue
+              }
+            }
             a = canon[a]; b = canon[b]; d = canon[d]
             if (a === b || b === d || a === d) continue
             if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)
