@@ -22,6 +22,7 @@ import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, t
 import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
+import { HeldScene } from '../../src/world/arch/heldScene'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -515,6 +516,37 @@ describe('the far world\'s pipelines', () => {
     expect(backend.createRenderPipeline).toBe(before)
     ask()
     expect(calls.pop()!.waits).toBe(false)
+  })
+
+  it('let what was never drawn come in late after the arrival, and never drop what the player has seen', () => {
+    // Made in the frame, a mushroom's stops the picture for a second. Made beside it, the ground's leaves a hole in the world.
+    const { hold, ask, calls } = rig()
+    const ground = {}, mushroom = {}
+    ask(ground)
+    hold.arrive()
+    ask(ground); ask(mushroom)
+    expect(calls.map(c => c.waits)).toEqual([true, false, true])
+  })
+})
+
+describe('the world behind the far view', () => {
+  it('is left out of one draw at a time, but for its lights and what is on screen', () => {
+    // Left hidden, the driver would arrive in an empty world.
+    const scene = new THREE.Scene()
+    const add = (name: string) => { const group = new THREE.Group(); group.name = name; scene.add(group); return group }
+    add('terrain'); add('forest')
+    const vehicle = add('vehicle'), lamps = new THREE.Group()
+    add('camp').add(lamps.add(new THREE.PointLight()))
+    add('asleep').visible = false
+    const held = new HeldScene(scene, object => object === vehicle)
+    const drawn = () => scene.children.filter(o => o.visible).map(o => o.name)
+    const all = drawn()
+    for (const [stage, names] of [['none', ['vehicle', 'camp']], ['ground', ['terrain', 'vehicle', 'camp']], ['all', all]] as const) {
+      held.hide(stage)
+      expect(drawn(), stage).toEqual(names)
+      held.restore()
+      expect(drawn(), stage).toEqual(all)
+    }
   })
 })
 

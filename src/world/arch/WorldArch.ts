@@ -31,6 +31,7 @@ import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
+import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { Terrain } from '../Terrain'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
 import { archSun } from './archClock'
@@ -40,15 +41,16 @@ import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
 import { ARCH_OPENING_HEIGHT, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
 import { DrawnOver } from './drawnOver'
+import { HeldScene } from './heldScene'
 import { type HoldBackend, HoldPipelines } from './holdPipelines'
 import { archDestinations, archLook, worldArch } from './params'
 
 /** Seconds the sign's light takes to cross from one glyph to the next. */
 const GLYPH_BLEND_SECONDS = 0.35
-/** Seconds the far view takes to grow from the opening to the whole screen at a crossing. */
-const FILL_SECONDS = 0.18
 /** Seconds the full-screen far view takes to dissolve into the real far world after a crossing. */
 const RELEASE_SECONDS = 0.6
+/** Seconds after a crossing in which what is drawn for the first time may come in a little late instead of stopping the picture. */
+const LATE_SECONDS = 3
 /** Seconds between looks at the far world's clock while its opening is on screen. */
 const SUN_LOOK_SECONDS = 0.25
 /** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
@@ -105,13 +107,16 @@ export class WorldArch implements System {
   /** A crossing is under way and the far ground is not in yet: this world's arch is left as it is. */
   private awaitingGround = false
   private filling = false
-  private fillLevel = 0
   /** The far view is dissolving into the real world after a crossing: its opening stays locked to the camera. */
   private handingBack = false
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
   private readonly lock = new THREE.Matrix4()
-  /** The far world's pipelines, while the vehicle is held. */
+  /** The far world's pipelines, while the vehicle is held and for a little after. */
   private hold: HoldPipelines | null = null
+  /** Seconds left of that little. */
+  private late = 0
+  /** What is drawn of the world behind the far view, while the vehicle is held. */
+  private stage: HeldScene | null = null
   /** The vehicle's draw order, from a crossing to the end of its dissolve. */
   private over: DrawnOver | null = null
   /** The arch was built since the last physics step: a vehicle may be inside it. */
@@ -198,7 +203,7 @@ export class WorldArch implements System {
   }
 
   /**
-   * The crossing: `true` as the vehicle passes the frame (the far view grows to the whole screen
+   * The crossing: `true` as the vehicle passes the frame (the far view covers the whole screen
    * and stays there while the far world is built), `false` when the far ground is drawn and the
    * vehicle is out of the far arch (the real world is shown again). No flash and no effect.
    * `front` is the side the driver went in by: a camera carried ahead of the vehicle has already
@@ -218,17 +223,18 @@ export class WorldArch implements System {
       }
       if (destination && this.view) this.view.prepare()
       this.hold?.stop()
-      const view = this.view
-      this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => view?.owns(object) === true)
+      const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.onVehicle(object as THREE.Object3D)
+      this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, onScreen)
+      this.stage = new HeldScene(this.game.scene, object => onScreen(object) || object instanceof AlienSkyMesh)
       this.over?.restore()
       this.over = new DrawnOver(ARCH_SHEET_ORDER)
       return
     }
-    this.hold?.stop()
-    this.hold = null
+    this.hold?.arrive()
+    this.late = LATE_SECONDS
+    this.stage = null
     this.filling = false
     this.awaitingGround = false
-    this.fillLevel = 0
     // The full-screen picture dissolves into the real far world; `update` ends the hand-back.
     if (this.view) {
       this.view.release(RELEASE_SECONDS)
@@ -246,10 +252,27 @@ export class WorldArch implements System {
   get farDrawn(): boolean { return this.hold?.built ?? true }
 
   prepareWorldDraw(): void {
-    this.hold?.beforeDraw(this.terrain.ready !== false)
+    // The rebuild starts after the crossing's own frame, whose draw is the dearest: the terrain
+    // still says it is ready in it.
+    const finished = !this.awaitingGround && this.terrain.ready !== false
+    this.hold?.beforeDraw(finished)
+    // Only behind a far view that is truly on screen: without one the world must be seen.
+    const stage = this.view?.apertureMesh.visible ? this.stage : null
+    if (stage && !finished) {
+      stage.hide(this.awaitingGround ? 'none' : 'ground')
+      // The draw is made in this same task, so this runs right behind it.
+      queueMicrotask(() => stage.restore())
+    }
     if (!this.over) return
     const vehicle = this.options.vehicle?.()
     if (vehicle) this.over.raise([vehicle.object, ...this.game.scene.children.filter(o => o.visible && VEHICLE_PARTS.includes(o.name))])
+  }
+
+  /** True for the driver's vehicle, whatever hangs from it, and its parts that hang in the scene. */
+  private onVehicle(object: THREE.Object3D): boolean {
+    const vehicle = this.options.vehicle?.()?.object
+    for (let o: THREE.Object3D | null = object; o; o = o.parent) if (o === vehicle || VEHICLE_PARTS.includes(o.name)) return true
+    return false
   }
 
   /**
@@ -271,6 +294,10 @@ export class WorldArch implements System {
     if (this.disposed) return
     if (this.dirty && !this.awaitingGround) this.rebuild()
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
+    if (!this.filling && this.hold && (this.late -= step) <= 0) {
+      this.hold.stop()
+      this.hold = null
+    }
     const camera = this.game.camera
     const arch = this.arch
     if (arch && this.site) {
@@ -292,10 +319,8 @@ export class WorldArch implements System {
       else { this.removeShared(); return }
     }
     if (this.filling || this.handingBack) {
-      if (this.filling) {
-        this.fillLevel = Math.min(1, this.fillLevel + step / FILL_SECONDS)
-        view.fill = this.fillLevel
-      }
+      // At once: the new world's settings are in force from here, and the old one is not drawn under them.
+      if (this.filling) view.fill = 1
       view.sheetDistance = this.behindVehicle(camera)
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.

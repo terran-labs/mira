@@ -15,6 +15,11 @@
  * `built` says when the vehicle can be let go: the ground is finished and two draws in a row
  * asked for nothing and waited for nothing. On a round world three culls nothing by the camera
  * (curve.ts), so those draws have asked for what stands behind the driver too.
+ *
+ * Some things are first drawn just after the arrival: a mushroom that was too far off, a geyser. A
+ * pipeline made in the frame for one of those stopped the picture for a second (drive six, 24
+ * December 2026). So for a little longer (`arrive`) whatever has never been drawn still comes in when
+ * its pipeline is ready. What the player has already seen is never left out: it is drawn at once.
  */
 
 /** Draws in a row, of the finished ground, that must ask for nothing. */
@@ -39,6 +44,9 @@ export class HoldPipelines {
   /** Pipelines the main scene has asked for since the hold began. */
   asked = 0
   private active = true
+  private arrived = false
+  /** Objects whose pipelines were asked for here. */
+  private readonly met = new WeakSet<object>()
   private waiting = 0
   private askedAtLastDraw = 0
   private drewGround = false
@@ -47,8 +55,8 @@ export class HoldPipelines {
   private readonly wrapped: Create
 
   /**
-   * `atOnce` names objects whose pipeline must not wait: the far view's own opening, which has to
-   * be on screen in every frame of the hold.
+   * `atOnce` names objects whose pipeline must not wait: what has to be on screen in every frame,
+   * the far view's own opening and the driver's vehicle.
    */
   constructor(private readonly backend: HoldBackend, private readonly scene: object, atOnce: (object: object) => boolean) {
     this.create = backend.createRenderPipeline
@@ -56,7 +64,8 @@ export class HoldPipelines {
     this.wrapped = function (this: HoldBackend, drawn, promises) {
       // Full-screen passes and one-shot texture painters need their pixels in the same frame.
       const ours = hold.active && drawn.scene === hold.scene && drawn.object?.isQuadMesh !== true && !atOnce(drawn.object)
-      if (!ours) return hold.create.call(this, drawn, promises)
+      if (!ours || (hold.arrived && hold.met.has(drawn.object))) return hold.create.call(this, drawn, promises)
+      hold.met.add(drawn.object)
       hold.asked++
       // On WebGL a wide line is replaced before its program links (`CoveredPipelines.run`).
       const waits = this.device ? true : !!this.parallel && drawn.material?.type !== 'Line2NodeMaterial'
@@ -69,7 +78,10 @@ export class HoldPipelines {
     backend.createRenderPipeline = this.wrapped
   }
 
-  /** Control returned, or the hold was given up. What is still being built goes on by itself. */
+  /** Control returned: from here only what has never been drawn waits for its pipeline. */
+  arrive(): void { this.arrived = true }
+
+  /** Everything is made in the frame again. What is still being built goes on by itself. */
   stop(): void {
     if (!this.active) return
     this.active = false
