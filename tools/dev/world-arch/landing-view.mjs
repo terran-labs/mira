@@ -1,11 +1,13 @@
 /**
  * World arch (#993): can someone who has just landed tell that the arch is there?
  *
- *   node tools/dev/world-arch/landing-view.mjs <out-dir> [--only alpine,desert,moon]
+ *   node tools/dev/world-arch/landing-view.mjs <out-dir> [--only alpine,desert,moon] [--day]
  *
  * For each public world as it is played, on a desktop page and on a phone page: the buggy at rest on
- * the landing, seen by the game's own chase camera, first as it arrives and then turned to face the
- * arch. The interface is hidden: only the game's own canvas is drawn, without the minimap's mark.
+ * the landing, seen by the game's own chase camera, first as it arrives and then turned until the arch
+ * stands just beside it (dead ahead, the driver's own car would hide it). No bots: they climb on the
+ * parked car. With `--day` the clock stands still at an hour with the sun well up. The interface is
+ * hidden: only the game's own canvas is drawn, without the minimap's mark.
  *
  * It prints where in the frame the arch's crown falls, and how many metres of the stone stand in
  * sight over the ground between and the planet's curve. Buildings and trees are not counted there:
@@ -24,6 +26,7 @@ if (!base) { console.error('set NEXUS_URL or ARCH_URL'); process.exit(2) }
 const out = path.resolve(process.env.NEXUS_OUT ?? process.argv[2] ?? 'landing-view')
 const onlyAt = process.argv.indexOf('--only')
 const worlds = onlyAt > 0 ? process.argv[onlyAt + 1].split(',') : ['alpine', 'desert', 'moon']
+const byDay = process.argv.includes('--day')
 await mkdir(out, { recursive: true })
 
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
@@ -64,6 +67,7 @@ async function shoot(world, size) {
     if (size === 'phone' && profile !== 'mobile') throw new Error(`the phone page resolved the ${profile} quality profile`)
     const resolved = await page.evaluate(async recipe => {
       const mira = window.mira, { canonicalSeed } = await import('/shared/publicWorldIdentity.ts')
+      mira.params.set('bots.count', 0)
       mira.params.set('world.spaceBases', 2)
       mira.params.set('world.arch', true)
       return { seed: mira.params.get('world.seed')?.value, wanted: canonicalSeed(recipe), bases: mira.params.get('world.spaceBases')?.value, arch: mira.params.get('world.arch')?.value, recipe: mira.planets?.currentPlanet?.()?.id ?? null }
@@ -78,16 +82,34 @@ async function shoot(world, size) {
       if (w.archLandData !== data || w.mira.terrain.ready === false) { w.archLandData = data; w.archLandSince = now }
       return now - w.archLandSince > 3000
     }, null, { timeout: 60000, polling: 200 })
+    if (byDay) {
+      // The hour with the sun nearest forty degrees up. After dark the scene's light is the moon, so the sun itself is asked.
+      const day = await page.evaluate(async () => {
+        const s = window.mira, frame = () => new Promise(r => requestAnimationFrame(r))
+        s.params.set('sun.dayLength', 0)
+        const at = async hour => {
+          s.params.set('sun.timeOfDay', hour)
+          for (let i = 0; i < 8; i++) await frame()
+          const [x, y, z] = window.__miraTerminator?.sun ?? []
+          return Math.atan2(y, Math.hypot(x, z)) * 180 / Math.PI
+        }
+        let best = null
+        for (let hour = 0; hour < 24; hour += 0.5) { const deg = await at(hour), off = Math.abs(deg - 40); if (!best || off < best.off) best = { hour, off } }
+        return best && { hour: best.hour, deg: await at(best.hour) }
+      })
+      if (!(day?.deg > 10)) throw new Error(`no hour with the sun up: ${JSON.stringify(day)}`)
+      console.log(`HOUR ${name} hour=${day.hour} sunHeight=${day.deg.toFixed(1)}`)
+    }
     await hideInterface(page)
     for (const facing of ['arriving', 'toward']) {
-      await page.evaluate(facing => {
+      await page.evaluate(({ facing, beside }) => {
         const s = window.mira, t = s.terrain, at = t.data.spaceBases[0].featured, p = t.worldArchSite().pose.p, size = t.data.size
         const wrap = v => v - Math.round(v / size) * size
         // Heading h faces (-sin h, -cos h).
-        const heading = facing === 'arriving' ? at.heading : Math.atan2(-wrap(p[0] - at.x), -wrap(p[2] - at.z))
+        const heading = facing === 'arriving' ? at.heading : Math.atan2(-wrap(p[0] - at.x), -wrap(p[2] - at.z)) + beside
         s.camera.clearCinematicPose?.()
         s.player.teleport({ x: at.x, y: t.heightAt(at.x, at.z) + 1.2, z: at.z, clone() { return { ...this } } }, heading)
-      }, facing)
+      }, { facing, beside: (size === 'phone' ? 9 : 14) * Math.PI / 180 })
       for (let still = 0, tries = 0; still < 6 && tries < 40; tries++) {
         const speed = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) })
         still = speed < 0.3 ? still + 1 : 0
@@ -111,10 +133,11 @@ async function shoot(world, size) {
         const lowest = cam.position.y + steepest * D + D * D * fall
         const v = cam.position.clone(); v.set(cam.position.x + dx, top - D * D * fall, cam.position.z + dz)
         cam.updateMatrixWorld(); v.project(cam)
-        return { distance: D, eye: cam.position.y - t.heightAt(cam.position.x, cam.position.z), shows: Math.max(0, Math.min(28, top - lowest)), short: Math.max(0, lowest - top), at: v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 ? [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)] : null }
+        const faces = s.player.object.getWorldDirection(cam.position.clone()), aside = Math.atan2(dx, -dz) - Math.atan2(-faces.x, faces.z)
+        return { turn: Math.atan2(Math.sin(aside), Math.cos(aside)) * 180 / Math.PI, distance: D, eye: cam.position.y - t.heightAt(cam.position.x, cam.position.z), shows: Math.max(0, Math.min(28, top - lowest)), short: Math.max(0, lowest - top), at: v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 ? [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)] : null }
       })
       await page.screenshot({ path: path.join(out, `landing-${name}-${facing}.png`) })
-      console.log(`LANDING ${name} ${facing}: arch ${seen.distance.toFixed(0)} m off, eye ${seen.eye.toFixed(1)} m up, ${seen.shows.toFixed(1)} of 28 m of the ring over the ground${seen.short > 0 ? `, its crown ${seen.short.toFixed(0)} m below what is in sight` : ''}, crown ${seen.at ? `at ${seen.at.join(', ')}` : 'outside the frame'} (${clock()})`)
+      console.log(`LANDING ${name} ${facing}: arch ${seen.distance.toFixed(0)} m off, eye ${seen.eye.toFixed(1)} m up, ${seen.shows.toFixed(1)} of 28 m of the ring over the ground${seen.short > 0 ? `, its crown ${seen.short.toFixed(0)} m below what is in sight` : ''}, crown ${seen.at ? `at ${seen.at.join(', ')}` : 'outside the frame'}, ${Math.abs(seen.turn).toFixed(0)} degrees to the ${seen.turn > 0 ? 'right' : 'left'} of the car's nose (${clock()})`)
     }
   } catch (e) {
     failures++
