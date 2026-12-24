@@ -3,7 +3,8 @@ import { params } from '../../shared/params'
 import { celestialScale, celestialSystem, MAX_CELESTIAL_BODIES, projectCelestials, spinForSolarHour } from '../../src/world/sky/ephemeris'
 import { planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
-import { hourAt } from '../../src/world/sky/dayCycle'
+import { cyclePhaseFromSolarHour, hourAt, solarHourFromCyclePhase } from '../../src/world/sky/dayCycle'
+import { sunNightShare } from '../../src/world/sky/dayParams'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
 const system = celestialSystem(bodies)
@@ -79,11 +80,15 @@ it('scales both apparent disks without moving the bodies or their terminators', 
   }
 })
 it('holds the chosen solar meridian through an orbit and resumes at that hour', () => {
+  const share = sunNightShare.value
+  const expectedResumed = solarHourFromCyclePhase(cyclePhaseFromSolarHour(5, share) + 10 / 240, share)
   for (const angle of [0, Math.PI / 2, Math.PI, 3 * Math.PI / 2]) {
     const at: [number, number, number] = [Math.cos(angle), 0, Math.sin(angle)]
     const paused = hourAt(5, 123, 0, 456)
     expect(planetSolarHour(at, spinForSolarHour(at, paused))).toBeCloseTo(5)
     expect(spinForSolarHour(at, hourAt(5, 456, 240, 456))).toBeCloseTo(spinForSolarHour(at, paused))
-    expect(planetSolarHour(at, spinForSolarHour(at, hourAt(5, 456, 240, 466)))).toBeCloseTo(6)
+    expect(planetSolarHour(at, spinForSolarHour(at, hourAt(5, 456, 240, 466)))).toBeCloseTo(expectedResumed)
+    // Linear pacing (sun.nightShare = 0.5) still advances 1/24 of a cycle by exactly 1 solar hour.
+    expect(planetSolarHour(at, spinForSolarHour(at, hourAt(5, 456, 240, 466, 0.5)))).toBeCloseTo(6)
   }
 })

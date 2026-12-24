@@ -12,6 +12,12 @@ const w = 'world' as const
  */
 export const sunDayLength = defineParam({ id: 'sun.dayLength', label: 'Day length (s)', group: 'Sun', scope: w, default: -1, min: -1, max: 10800, step: 1 })
 /**
+ * Share of each real-time cycle spent in solar night (18:00 to 06:00), C1-smooth across dawn and
+ * dusk (#808). 0.24 gives stylized shorter nights (~24% night / ~76% day); 0.50 is linear 1:1.
+ * Identical default on beta and production (#680).
+ */
+export const sunNightShare = defineParam({ id: 'sun.nightShare', label: 'Night share of day', group: 'Sun', scope: w, default: 0.24, min: 0.15, max: 0.50, step: 0.01 })
+/**
  * Room clock seconds (Unix time on the room's server) at which the hour was `sun.timeOfDay`.
  * Set with the hour, never by hand; the inspector hides it.
  */
