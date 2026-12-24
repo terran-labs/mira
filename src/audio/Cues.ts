@@ -27,8 +27,10 @@ export interface CueOptions {
    * the spawn hold and the crackle and rise stretch to fill it (0.4 to 8 s).
    */
   seconds?: number
-  /** Horn only: the pitch of its first note in Hz, the root of the chord the music is on. */
+  /** Horn only: the pitch of its lower note in Hz, the root of the chord the music is on. */
   hz?: number
+  /** Horn only: its upper note over its lower, HORN_MAJOR or HORN_MINOR to match the chord. */
+  ratio?: number
 }
 /** A bounded one-shot graph. The returned cleanup also supports immediate shutdown. */
 export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise:AudioBuffer,onEnd:()=>void=()=>{},options:CueOptions={}):()=>void {
@@ -56,32 +58,35 @@ export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise
 
 /** The horn's pitch with no music playing: G above middle C. */
 export const HORN_HZ = 392
-/** The horn's two notes last this long together, in seconds. */
-export const HORN_SECONDS = .46
+/** The horn lasts this long, in seconds. */
+export const HORN_SECONDS = .25
+/** The horn's upper note over its lower: a major third, or a minor one on a minor chord. */
+export const HORN_MAJOR = 1.25, HORN_MINOR = 1.2
 /**
- * The horn (#847): two short brass notes, the given pitch and the fifth above it. A root and
- * its fifth belong to every mode the score plays, so a horn pitched from the current chord
- * always lands in key. Two detuned saws through a lowpass that opens on each note give the
- * brass bite; a highpass keeps it out of the motor's range and on a phone speaker.
+ * The horn (#847): a compact two-tone horn, both notes at once, the given pitch and the third
+ * above it. Pitched from the chord the music is on and given that chord's own third, it lands
+ * in key. The first version played the two notes in turn; by ear (23 December 2026) that read
+ * as a reward jingle and nagged by the twentieth press, and a fifth sounded hollow. Two saws
+ * through a lowpass that opens and closes once; a highpass keeps it out of the motor's range.
  */
 function horn(context:BaseAudioContext,output:AudioNode,onEnd:()=>void,options:CueOptions):()=>void {
   const now=context.currentTime,nodes:AudioNode[]=[],sources:AudioScheduledSourceNode[]=[]
-  const root=clampAudioHz(context,Number.isFinite(options.hz)&&options.hz!>0?options.hz!:HORN_HZ,1),fifth=clampAudioHz(context,root*1.5,1)
-  const level=safeLevel(options.level),second=.17,end=now+HORN_SECONDS
+  const root=clampAudioHz(context,Number.isFinite(options.hz)&&options.hz!>0?options.hz!:HORN_HZ,1)
+  const ratio=Number.isFinite(options.ratio)&&options.ratio!>1&&options.ratio!<2?options.ratio!:HORN_MAJOR
+  const level=safeLevel(options.level),end=now+HORN_SECONDS
   const gain=context.createGain(),tone=context.createBiquadFilter(),body=context.createBiquadFilter()
-  body.type='highpass';body.frequency.value=260;body.Q.value=.5
-  tone.type='lowpass';tone.Q.value=1.4
-  tone.frequency.setValueAtTime(root*2,now);tone.frequency.exponentialRampToValueAtTime(root*5,now+.05);tone.frequency.exponentialRampToValueAtTime(root*3,now+second)
-  tone.frequency.setValueAtTime(fifth*2,now+second);tone.frequency.exponentialRampToValueAtTime(fifth*5,now+second+.05);tone.frequency.exponentialRampToValueAtTime(fifth*2.4,end)
-  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.085*level+1e-4,now+.018)
-  gain.gain.setValueAtTime(.085*level+1e-4,now+second-.03);gain.gain.linearRampToValueAtTime(.03*level+1e-4,now+second)
-  gain.gain.linearRampToValueAtTime(.1*level+1e-4,now+second+.018);gain.gain.setValueAtTime(.1*level+1e-4,end-.12);gain.gain.exponentialRampToValueAtTime(.0001,end)
+  body.type='highpass';body.frequency.value=210;body.Q.value=0
+  tone.type='lowpass';tone.Q.value=-1
+  tone.frequency.setValueAtTime(820,now);tone.frequency.exponentialRampToValueAtTime(1480,now+.025);tone.frequency.exponentialRampToValueAtTime(1190,now+.115);tone.frequency.exponentialRampToValueAtTime(680,now+.225)
+  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(.091*level+1e-4,now+.012);gain.gain.linearRampToValueAtTime(.078*level+1e-4,now+.04)
+  gain.gain.linearRampToValueAtTime(.071*level+1e-4,now+.148);gain.gain.linearRampToValueAtTime(.048*level+1e-4,now+.172);gain.gain.exponentialRampToValueAtTime(.0001,now+.242)
   tone.connect(body).connect(gain).connect(output);nodes.push(tone,body,gain)
   let last:OscillatorNode|undefined
-  for(const cents of [-7,7]) {
-    const o=context.createOscillator();o.type='sawtooth';o.detune.value=cents
-    o.frequency.setValueAtTime(root,now);o.frequency.setValueAtTime(fifth,now+second)
-    o.connect(tone);o.start(now);o.stop(end+.02);nodes.push(o);sources.push(o);last=o
+  for(const [pitch,weight] of [[root,1],[clampAudioHz(context,root*ratio,1),.69]] as const) {
+    const o=context.createOscillator(),g=context.createGain();o.type='sawtooth';g.gain.value=weight
+    // A horn's pitch sags a little as it starts and as it lets go.
+    o.frequency.setValueAtTime(pitch*.975,now);o.frequency.exponentialRampToValueAtTime(pitch,now+.018);o.frequency.exponentialRampToValueAtTime(pitch*.998,now+.142);o.frequency.exponentialRampToValueAtTime(pitch*.981,now+.21)
+    o.connect(g).connect(tone);o.start(now);o.stop(end+.02);nodes.push(o,g);sources.push(o);last=o
   }
   let ended=false
   const clean=()=>{if(ended)return;ended=true;disconnectNodes(nodes);onEnd()}

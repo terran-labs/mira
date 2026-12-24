@@ -286,6 +286,8 @@ export class Score {
     while (hz >= 523.3) hz /= 2
     return hz
   }
+  /** Whether the current chord is minor: the horn's upper note follows it. */
+  get hornMinor(): boolean { return this.active && this.synth.minor }
   /** The Lab's last phrase boundary reached on the audio clock, excluding lookahead. */
   get worldPhrase(): WorldPhrase | null {
     if (!this.active || this.synth.descending || this.context.state !== 'running') return null
