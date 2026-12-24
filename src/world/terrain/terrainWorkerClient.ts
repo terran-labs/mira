@@ -16,6 +16,8 @@ export interface TerrainResult {
   ms: number
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
+  /** True when the worker handed back the world it had kept on the device, not a new build (#872). */
+  restored?: boolean
 }
 /** What the worker is to this module: something to post to and hear from. */
 export interface TerrainWorkerLike {
@@ -30,6 +32,7 @@ type Reply = {
   ms?: number
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
+  restored?: boolean
   error?: string
   /** The stage the worker has just finished: it is still at work on this world. */
   progress?: string
@@ -72,7 +75,7 @@ export interface TerrainWorkerBroken { broken: string; dead?: 'error' | 'silent'
  * answer; `broken.dead` then says whether the worker itself is to be given up. Never rejects.
  */
 export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: number, settings: TerrainSettings, timeoutMs = WORKER_TIMEOUT_MS,
-  rtinLevels?: readonly number[]): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
+  rtinLevels?: readonly number[], remember = false): Promise<TerrainResult | { failed: string } | TerrainWorkerBroken> {
   const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : WORKER_TIMEOUT_MS
   return new Promise(resolve => {
     let settled = false
@@ -105,12 +108,13 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
         ms: reply.ms ?? 0,
         ...(reply.rtin ? { rtin: reply.rtin } : {}),
         ...(reply.realHoles ? { realHoles: reply.realHoles } : {}),
+        ...(reply.restored ? { restored: true } : {}),
       })
       else finish({ failed: reply.error ?? 'no data' })
     }
     const onError = (event: Event) => finish({ broken: (event as ErrorEvent).message || event.type, dead: 'error' })
     worker.addEventListener('message', onMessage); worker.addEventListener('error', onError); worker.addEventListener('messageerror', onError)
     listen()
-    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
+    try { worker.postMessage({ key, seed: seed | 0, settings, ...(rtinLevels?.length ? { rtinLevels: [...rtinLevels] } : {}), ...(remember ? { remember: true } : {}) }) } catch (error) { finish({ broken: String(error), dead: 'error' }) }
   })
 }

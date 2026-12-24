@@ -7,14 +7,11 @@
 import '../../core/clientDefaults'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
-import { generateTerrain } from './generate'
-import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
-import { WORKER_LAST_STAGE } from './terrainWorkerClient'
-import { insetHoleCells } from './terrainInsets'
-import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
+import { buildWorld, builtWorldTransfers } from './builtWorld'
+import { type BuiltWorld, type WorldBackend, RESTORE_WAIT_MS, STORE_STAGE, generationFingerprint, indexedDbBackend, keptWorldMatches, readKeptWorld, rememberBuiltWorld, within, worldIdentity } from './worldStore'
 
 interface PlanetMapRequest {
   kind: 'planetMap'
@@ -29,8 +26,10 @@ interface PlanetMapRequest {
 }
 
 /** `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762). */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[] }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+/** `remember`: keep this world on the device and answer from the kept copy when it is the same world (#872). */
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; remember?: boolean }
+let store: WorldBackend | null | undefined
+const scope = self as unknown as { location?: { href: string }; onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 scope.onmessage = event => {
   if (!event.data) return
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
@@ -57,30 +56,49 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels } = event.data
-  try {
-    const start = performance.now()
-    // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
-    const working = (stage: string) => scope.postMessage({ key, progress: stage })
-    const data = generateTerrain(seed, settings, { onPass: working })
-    const seam = sealSeam(data)
-    const holeState = applyRealHoleOpenings(data)
-    const realHoles = holeState ? serializeRealHoleState(holeState) : null
-    const ms = performance.now() - start
-    // The far chunks in the same job, before the heights are transferred away: the world arrives with
-    // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
-    // only the chunks: the main thread asks again.
-    let rtin = null
-    working(WORKER_LAST_STAGE)
-    if (rtinLevels?.length) {
-      try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
-    }
-    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
-    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
-    if (realHoles) transfer.push(...realHoleTransfers(realHoles))
-    if (rtin) transfer.push(...rtinTransfers(rtin))
-    scope.postMessage({ key, data, seam, ms, rtin, realHoles }, transfer)
-  } catch (error) {
-    scope.postMessage({ key, error: String(error) })
+  const { key, seed, settings, rtinLevels, remember } = event.data
+  // Remember the last world (#872, worldStore.ts): only when asked, and only where this worker's
+  // own file name carries the hash of the generation code that a stored world is checked against.
+  const gen = remember ? generationFingerprint(String(scope.location?.href ?? '')) : null
+  const backend = gen ? (store ??= indexedDbBackend()) : null
+  const world = worldIdentity(seed, settings)
+  const send = (built: BuiltWorld, restored: boolean) => {
+    scope.postMessage({ key, ...built, ...(restored ? { restored: true } : {}) }, builtWorldTransfers(built))
   }
+  // `keep`: false only when the kept copy is already this world and was merely slow to read.
+  const build = (keep = true) => {
+    try {
+      const built = buildWorld(seed, settings, rtinLevels, stage => scope.postMessage({ key, progress: stage }))
+      // Copied into the database inside this call, before the buffers leave for the page; a world
+      // whose far chunks failed is not kept. The write itself finishes after the answer.
+      if (keep && backend && gen && (built.rtin || !rtinLevels?.length)) void rememberBuiltWorld(backend, gen, world, rtinLevels, built)
+      send(built, false)
+    } catch (error) {
+      scope.postMessage({ key, error: String(error) })
+    }
+  }
+  if (!backend || !gen) { build(); return }
+  // The page judges a silent worker broken (terrainWorkerClient.ts, WORKER_TIMEOUT_MS), so the
+  // lookup reports when it starts, between its two steps and when it settles: neither step is
+  // charged against the first build stage's silence. One limit, RESTORE_WAIT_MS, covers both.
+  const start = performance.now()
+  const report = () => scope.postMessage({ key, progress: STORE_STAGE })
+  report()
+  void within(keptWorldMatches(backend, gen, world, rtinLevels).then(match => match || null), RESTORE_WAIT_MS).then(match => {
+    report()
+    // Another world, other generation code, nothing kept, or no answer in time: build and keep.
+    if (!match) { build(); return }
+    // The small record matched: only now is the kept world itself read, with its far chunks
+    // only if this request asked for them (the first world of a visit does not, #866).
+    const read = readKeptWorld(backend, rtinLevels)
+    let answered = false
+    void read.then(() => { answered = true })
+    void within(read, Math.max(0, RESTORE_WAIT_MS - (performance.now() - start))).then(found => {
+      report()
+      // A read that ran out of time leaves a good copy in place: build without writing the same
+      // world again. A read that answered with nothing usable is replaced by this build.
+      if (!found) { build(answered); return }
+      try { send({ ...found, ms: performance.now() - start }, true) } catch { build() }
+    })
+  })
 }

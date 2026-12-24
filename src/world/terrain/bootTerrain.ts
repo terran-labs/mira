@@ -23,6 +23,7 @@
  */
 import { type TerrainSettings, currentTerrainSettings } from './settings'
 import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrainWorkerClient'
+import { rememberWorld } from './worldStore'
 
 /** One world's identity to the worker and the terrain: its seed and every setting that shapes it. */
 export function terrainKey(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
@@ -53,7 +54,9 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS): B
   try { worker = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' }) } catch { return null }
   const settings = currentTerrainSettings()
   const boot: BootTerrain = { key: terrainKey(seed, settings), worker, result: Promise.resolve(null) }
-  boot.result = requestTerrain(worker, bootWireKey(boot.key), seed, settings, timeoutMs).then(result => {
+  // Remember the last world (#872): this ground-only request is answered from any kept copy of
+  // the same world, without that copy's far chunks (worldStore.ts).
+  boot.result = requestTerrain(worker, bootWireKey(boot.key), seed, settings, timeoutMs, undefined, rememberWorld.value > 0.5).then(result => {
     if ('data' in result) return result
     if ('broken' in result) {
       if (result.dead === 'error') {

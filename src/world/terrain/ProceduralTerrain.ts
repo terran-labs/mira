@@ -76,6 +76,7 @@ import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { beginMaking, finishMaking, workerStages } from './worldMaking'
 import { type BootGround, terrainKey } from './bootTerrain'
+import { rememberWorld } from './worldStore'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -405,7 +406,7 @@ export class ProceduralTerrain implements Terrain {
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) this.data.trees = new Float32Array(0)
-    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
+    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? (ready.restored ? 'stored' : 'worker') : 'main')
     this.sampler = new HeightSampler(this.data)
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
@@ -1158,7 +1159,7 @@ export class ProceduralTerrain implements Terrain {
       // is given up only when it is shown dead: an error event, or not a word for any request for
       // the whole allowance. One still reporting on a job queued ahead of this request (a boot
       // request that timed out, #866) is alive and is kept for the next world.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, rememberWorld.value > 0.5).then(result => {
         this.preparing.delete(key)
         finishMaking(key)
         if ('data' in result) {
@@ -1325,7 +1326,7 @@ export class ProceduralTerrain implements Terrain {
     }
     stage('collider')
     this.version++
-    console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
+    console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? (ready.restored ? ' restored from this device' : ' off the main thread') : ''}`)
     const listenersStart = longFrames.start()
     try {
       for (const l of this.listeners) l()
