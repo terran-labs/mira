@@ -20,7 +20,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
-import { nearCavern } from '../../terrain/caves/cavernLayout'
+import { nearOneCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
@@ -37,6 +37,9 @@ export const RESIDENT_PAD_CLEAR = 150
 export const BEAR_FROM_YETI = 250, BEAR_APART = 300
 /** How many homes are tried, best first, before a group goes without. Each try is one planning. */
 const TRIES = 5
+
+/** A round asks about discs smaller than this, metres, so what stands this much clear of a home cannot touch one there. */
+const NEAR_ROOM = 6
 
 type Clear = (x: number, z: number, radius: number) => boolean
 export interface ResidentHome { x: number; z: number; kind: 'cave' | 'bowl' | 'open' | 'shore'; group: CreatureGroup; spec: GroupSpec }
@@ -101,8 +104,8 @@ function builtDiscs(data: TerrainData): { x: number; z: number; r: number }[] {
 
 export interface ResidentSurvey {
   reach: Reach
-  /** The world a group plans on at a home: `ice` lets it walk out onto the frozen sea. */
-  worldAt(ice: boolean): CreatureWorld
+  /** The world a group plans on at a `home`: `ice` lets it walk out onto the frozen sea. Without a home, anywhere. */
+  worldAt(ice: boolean, home?: GroupSpec['home']): CreatureWorld
   /** Whether a disc is clear of roads, the pad and everything built. */
   free(x: number, z: number, r: number): boolean
   road(x: number, z: number): number
@@ -123,21 +126,30 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     const dx = wrapDelta(ax, bx, size), dz = wrapDelta(az, bz, size)
     return Math.sqrt(dx * dx + dz * dz)
   }
-  const free = (x: number, z: number, r: number) => {
+  const caverns = data.caverns ?? []
+  const clearOf = (pads: readonly { x: number; z: number }[], discs: typeof built, hollows: typeof caverns): Clear => (x, z, r) => {
     if (road(x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
-    for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
+    for (const b of discs) if (apart(x, z, b.x, b.z) < b.r + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
-    if (nearCavern(data, x, z, 2 + r)) return false
+    for (const c of hollows) if (nearOneCavern(data, c, x, z, 2 + r)) return false
     return clear?.(x, z, r) ?? true
   }
+  const free = clearOf(pads, built, caverns)
+  /** `free` for a point inside `home`, asked only of what stands near it: a round asks it of every cell (#1113). */
+  const freeIn = (home: GroupSpec['home']): Clear => {
+    const near = (x: number, z: number, reach: number) => apart(home.x, home.z, x, z) < reach + home.radius + NEAR_ROOM
+    const local = clearOf(pads.filter(p => near(p.x, p.z, 40)), built.filter(b => near(b.x, b.z, b.r)),
+      caverns.filter(c => near(c.centreX, c.centreZ, c.clearRadius + 2)))
+    return (x, z, r) => r < NEAR_ROOM ? local(x, z, r) : free(x, z, r)
+  }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const worldAt = (ice: boolean): CreatureWorld => ({
+  const worldAt = (ice: boolean, home?: GroupSpec['home']): CreatureWorld => ({
     seed: data.seed,
     ground: ice ? (x, z) => iceOrLand(land(x, z)) : land,
     // On land the frozen shore is where the walk ends. On the ice there is no water to keep off.
     water: ice ? Number.NEGATIVE_INFINITY : SEA_LEVEL + .4,
-    clear: free,
+    clear: home ? freeIn(home) : free,
   })
   return { reach, worldAt, free, road, apart }
 }
@@ -152,7 +164,7 @@ function settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x:
     if (!ok(site)) continue
     tries++
     const spec = specAt(site.x, site.z)
-    const [group] = planCreatures(survey.worldAt(ice), [spec]).groups
+    const [group] = planCreatures(survey.worldAt(ice, spec.home), [spec]).groups
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
     return { x: site.x, z: site.z, kind: site.kind, group, spec }

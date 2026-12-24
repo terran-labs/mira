@@ -353,68 +353,97 @@ const NDX = [1, -1, 0, 0, 1, 1, -1, -1]
 const NDZ = [0, 0, 1, -1, 1, -1, 1, -1]
 const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
 
+/** The path search's working space, one for the whole planner: nothing of it leaves `search`. */
+let cost = new Float64Array(0)
+const heapCell: number[] = [], heapCost: number[] = []
+/** More than the rounding in a way's cost, and far less than any two ways differ by, metres. */
+const SLACK = 1e-6
+
 /**
- * Cheapest walk from `from` to every cell that keeps `need` metres of clearance. Cost prefers
- * open ground, so paths keep off the edge of a thicket when there is room. Ties break on the
- * cell index, so every engine expands in the same order. A way that costs over `most` is not looked for.
+ * The cells of the cheapest walk from `from` to `to` that keeps `need` metres of clearance, or nothing when
+ * there is none, or none that costs `most` or less. Cost prefers open ground, so paths keep off the edge of a
+ * thicket when there is room.
+ *
+ * It looks towards the goal first: a cell waits its turn by what the way to it cost and the least the rest could
+ * (#1113). Of two ways that cost the same it takes, at every cell from the goal back, the one through the cell that
+ * is cheaper to reach, then the one with the lower index, so every engine finds the same way.
  */
-function search(g: Grid, from: number, need: number, to = -1, most = Infinity, borrow = false): { cost: Float64Array; prev: Int32Array } {
-  // Fresh arrays, which the caller may keep. With `borrow`, the grid's own, valid only until the
-  // next borrowing search: for a caller whose answer never leaves it (route, #1093).
-  const size = g.n * g.n
-  let mine = borrow ? scratch.get(g) : undefined
-  if (borrow && !mine) { mine = { cost: new Float64Array(size), prev: new Int32Array(size), done: new Uint8Array(size), heap: [] }; scratch.set(g, mine) }
-  const cost = mine ? mine.cost.fill(Infinity) : new Float64Array(size).fill(Infinity)
-  const prev = mine ? mine.prev.fill(-1) : new Int32Array(size).fill(-1)
-  const done = mine ? mine.done.fill(0) : new Uint8Array(size)
-  const heap: number[] = mine ? mine.heap : []
-  heap.length = 0; heap.push(from)
-  const less = (a: number, b: number) => cost[a] < cost[b] || (cost[a] === cost[b] && a < b)
+function search(g: Grid, from: number, to: number, need: number, most = Infinity): number[] | undefined {
+  if (from === to) return [from]
+  const { n, cell, clearance, height, contour } = g
+  if (cost.length < n * n) cost = new Float64Array(n * n)
+  cost.fill(Infinity, 0, n * n)
+  const comfort = need + 1.2, toX = to % n, toZ = (to - toX) / n
+  /** What the way to cell `b` costs coming from its neighbour `a` in direction `ni`. */
+  const by = (a: number, ni: number, b: number) => {
+    const crowd = Math.max(0, comfort - clearance[b]) / comfort
+    const next = cost[a] + NW[ni] * cell * (1 + 2.5 * crowd)
+    return height && contour ? next + contour * Math.abs(height[b] - height[a]) : next
+  }
+  /** The least the way on to the goal can cost: straight there over open, level ground. */
+  const rest = (x: number, z: number) => {
+    const dx = Math.abs(x - toX), dz = Math.abs(z - toZ)
+    return cell * (dx > dz ? dx + (SQRT2 - 1) * dz : dz + (SQRT2 - 1) * dx)
+  }
   cost[from] = 0
-  const comfort = need + 1.2
-  while (heap.length) {
-    const top = heap[0], last = heap.pop() as number
-    if (heap.length) {
+  heapCell.length = heapCost.length = 0
+  heapCell.push(from); heapCost.push(0)
+  while (heapCell.length) {
+    const top = heapCell[0], least = heapCost[0]
+    // Everything on a way as cheap as the best has been looked at.
+    if (least > cost[to] + SLACK) break
+    const lastCell = heapCell.pop() as number, lastCost = heapCost.pop() as number, count = heapCell.length
+    if (count) {
       let i = 0
       for (;;) {
         let c = 2 * i + 1
-        if (c >= heap.length) break
-        if (c + 1 < heap.length && less(heap[c + 1], heap[c])) c++
-        if (!less(heap[c], last)) break
-        heap[i] = heap[c]; i = c
+        if (c >= count) break
+        if (c + 1 < count && heapCost[c + 1] < heapCost[c]) c++
+        if (!(heapCost[c] < lastCost)) break
+        heapCell[i] = heapCell[c]; heapCost[i] = heapCost[c]; i = c
       }
-      heap[i] = last
+      heapCell[i] = lastCell; heapCost[i] = lastCost
     }
-    if (done[top]) continue
-    done[top] = 1
-    if (top === to) break
-    const tx = top % g.n, tz = (top - tx) / g.n
-    const baseCost = cost[top]
+    const tx = top % n, tz = (top - tx) / n
+    // A cheaper way here has been found, and followed, since this was put by.
+    if (top !== from && least > cost[top] + rest(tx, tz)) continue
     for (let ni = 0; ni < 8; ni++) {
       const x = tx + NDX[ni], z = tz + NDZ[ni]
-      if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
-      const k = z * g.n + x
-      if (done[k] || g.clearance[k] < need) continue
-      const crowd = Math.max(0, comfort - g.clearance[k]) / comfort
-      let next = baseCost + NW[ni] * g.cell * (1 + 2.5 * crowd)
-      if (g.height && g.contour) next += g.contour * Math.abs(g.height[k] - g.height[top])
-      if (next < cost[k] && next <= most) {
-        cost[k] = next; prev[k] = top
-        let i = heap.push(k) - 1
-        while (i > 0) {
-          const p = (i - 1) >> 1
-          if (!less(k, heap[p])) break
-          heap[i] = heap[p]; i = p
-        }
-        heap[i] = k
+      if (x < 0 || z < 0 || x >= n || z >= n) continue
+      const k = z * n + x
+      if (clearance[k] < need) continue
+      const next = by(top, ni, k)
+      if (!(next < cost[k]) || next > most) continue
+      const whole = next + rest(x, z)
+      if (whole > most + SLACK) continue
+      cost[k] = next
+      let i = heapCell.push(k) - 1
+      heapCost.push(whole)
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (!(whole < heapCost[p])) break
+        heapCell[i] = heapCell[p]; heapCost[i] = heapCost[p]; i = p
       }
+      heapCell[i] = k; heapCost[i] = whole
     }
   }
-  return { cost, prev }
+  if (!(cost[to] < Infinity)) return
+  const cells = [to]
+  for (let k = to; k !== from;) {
+    const x = k % n, z = (k - x) / n
+    let before = -1
+    for (let ni = 0; ni < 8; ni++) {
+      const px = x + NDX[ni], pz = z + NDZ[ni]
+      if (px < 0 || pz < 0 || px >= n || pz >= n) continue
+      const p = pz * n + px
+      if (!(cost[p] < cost[k]) || by(p, ni, k) !== cost[k]) continue
+      if (before < 0 || cost[p] < cost[before] || (cost[p] === cost[before] && p < before)) before = p
+    }
+    if (before < 0) return
+    cells.push(k = before)
+  }
+  return cells.reverse()
 }
-
-/** Each grid's buffers for a borrowing search, kept off the plan so the plan holds only what it says. */
-const scratch = new WeakMap<Grid, { cost: Float64Array; prev: Int32Array; done: Uint8Array; heap: number[] }>()
 
 /**
  * Every cell a walk from `from` can reach keeping `need` metres of clearance, 1 where it can: the
@@ -460,17 +489,10 @@ function climb(g: Grid, height: Float32Array, a: number, b: number): number {
 }
 
 /**
- * The searched cells, pulled taut wherever a straight line keeps its clearance and, for a group
- * that follows the contour, climbs no more than the way round it found. A search passed in is
- * the caller's and is only read. Its own search borrows the grid's buffers: the answer is read
- * here and nowhere else (#1093).
+ * The searched cells as points, pulled taut wherever a straight line keeps its clearance and, for a group
+ * that follows the contour, climbs no more than the way round it found.
  */
-function route(g: Grid, from: number, to: number, need: number, taut: boolean,
-  { prev, cost } = search(g, from, need, to, Infinity, true)): number[] | undefined {
-  if (!(cost[to] < Infinity)) return
-  const cells: number[] = []
-  for (let k = to; k >= 0; k = prev[k]) cells.push(k)
-  cells.reverse()
+function route(g: Grid, cells: readonly number[], need: number, taut: boolean): number[] {
   const { height } = g
   const climbed = height ? [0] : undefined
   if (height && climbed) for (let k = 1; k < cells.length; k++) climbed.push(climbed[k - 1] + Math.abs(height[cells[k]] - height[cells[k - 1]]))
@@ -701,12 +723,12 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
-  const found = search(g, from, need, goal, most)
+  const cells = search(g, from, goal, need, most)
+  if (!cells) return
   // Straight there, or on a hillside by the way its round would go when straight is too steep.
   // Each way is the same at every tightness, so it is drawn once (#1093).
   for (const taut of g.even ? [true, false] : [true]) {
-    const points = route(g, from, goal, need, taut, found)
-    if (!points) return
+    const points = route(g, cells, need, taut)
     points[0] = x; points[1] = z
     if (points.length < 4) points.push(toX, toZ)
     points[points.length - 2] = toX; points[points.length - 1] = toZ
@@ -1037,13 +1059,13 @@ export function planGroup(world: CreatureWorld, spec: GroupSpec, g = buildGrid(w
             path = pursue(g, points, x, z, sx, sz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
             if (path && spec.contour && !even(world, spec, path, radii[m] * .3, bounds)) path = undefined
           }
-          // The line to the goal, searched for once for each way of drawing it: the tighter tries walk the same
-          // line, so asking again found the same cells (#1093). A fresh set after the companions' spots are freed.
+          // The way to the goal, searched for once and drawn once taut and once not: the tighter tries walk the
+          // same line (#1093). A fresh one after the companions' spots are freed.
           const ways = (): ((taut: boolean) => number[] | undefined) => {
-            const found = new Map<boolean, number[] | undefined>()
+            const found = new Map<boolean, number[] | undefined>(), cells = from < 0 ? undefined : search(g, from, goal, need)
             return taut => {
               if (!found.has(taut)) {
-                const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+                const points = cells && route(g, cells, need, taut)
                 if (points) {
                   points[0] = x; points[1] = z
                   if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
@@ -1053,8 +1075,8 @@ export function planGroup(world: CreatureWorld, spec: GroupSpec, g = buildGrid(w
               return found.get(taut)
             }
           }
-          const way = ways()
-          for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
+          const way = path ? undefined : ways()
+          if (way) for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
             if (path) break
             const points = way(taut)
             if (!points) break
