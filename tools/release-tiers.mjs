@@ -208,6 +208,23 @@ export function parseGlErrorProbe(output, exitCode) {
 }
 
 /**
+ * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915).
+ * A report beside the check: it never fails a release.
+ */
+export function describeUltraProbe(output, exitCode) {
+  const clean = stripAnsi(output)
+  const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
+  if (!built) return `Ultra, report only: did not finish (exit ${exitCode})`
+  const notes = [...clean.matchAll(/^webgpu: (effects .* did not happen .*)$/gm)].map((m) => m[1])
+  if (Number(built[1]) > 0) {
+    const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
+    notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
+  }
+  if (!notes.length && exitCode !== 0) notes.push(`0 built in play, but the probe failed (exit ${exitCode}); see its output`)
+  return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}`
+}
+
+/**
  * Parse `tools/quality-frame-cost.mjs`: must emit all expected WebGPU + WebGL 2 rows with finite metrics.
  */
 export function parseQualityFrameCost(output, exitCode, { expectedRows = 12 } = {}) {
@@ -389,7 +406,7 @@ export function formatSummary(report) {
     const status = c.ok ? 'PASS' : 'FAIL'
     const dur = c.durationS !== undefined ? ` (${c.durationS.toFixed(1)} s)` : ''
     const detail = c.reason ? `  [${c.reason}]` : ''
-    return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${detail}`
+    return `  ${status.padEnd(5)} ${c.name.padEnd(22)} ${c.counted}${dur}${detail}${c.report ? `\n        ${c.report}` : ''}`
   })
   return [head, ...rows].join('\n')
 }
@@ -733,6 +750,12 @@ async function runProductionTier(opts) {
       } else if (name === 'gl-error-probe') {
         const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
         ok = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
+        const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
+          env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
+        })
+        const report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
+        checks[checks.length - 1].report = report
+        console.log(`   ${report}`)
       } else if (name === 'quality-frame-cost') {
         const res = await runCommand(process.execPath, ['tools/quality-frame-cost.mjs', frozenDir])
         const parsed = parseQualityFrameCost(res.stdout, res.exitCode)

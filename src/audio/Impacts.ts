@@ -128,7 +128,7 @@ export const contactLevel = (s: number) => 10 ** ((-22 + 22 * Math.sqrt(unit(s))
 
 const noises = new WeakMap<BaseAudioContext, AudioBuffer>()
 /** One second of white noise per context, generated once. */
-function whiteNoise(context: BaseAudioContext): AudioBuffer {
+export function whiteNoise(context: BaseAudioContext): AudioBuffer {
   let buffer = noises.get(context)
   if (!buffer) {
     buffer = context.createBuffer(1, context.sampleRate, context.sampleRate)

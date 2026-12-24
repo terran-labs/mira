@@ -17,6 +17,15 @@ export const tyreMarkSoftness = defineParam({
   default: 0.4, min: 0.05, max: 0.5, step: 0.01,
 })
 
+/**
+ * Multiplies the alpha of the prints a walker's boots leave (#887). They are drawn by the tyre
+ * mark batch, so tyre mark strength and lifetime apply to them as well. 0 lays none.
+ */
+export const bootprintStrength = defineParam({
+  id: 'gfx.tyreMarks.bootprints', label: 'Bootprint strength', group: 'Graphics', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05,
+})
+
 /** Multiplies how long marks take to fade away. */
 export const tyreMarkLife = defineParam({
   id: 'gfx.tyreMarks.life', label: 'Tyre mark lifetime', group: 'Graphics', scope: 'client',
