@@ -47,10 +47,14 @@ export interface Rider {
   least: number
   /** Whether it has a field to lift it. */
   field: boolean
+  /** The walk it is on or about to begin, where that is known. Without it, the way it is walking now. */
+  next?: Walk
   /** Its band where they stand now, itself among them at `self`. */
   band?: readonly Companion[]; self?: number
 }
 export interface Companion { x: number; z: number; radius: number }
+/** A walk: the seconds until it begins, the way it goes, and how fast, metres a second. */
+export interface Walk { wait: number; hx: number; hz: number; speed: number }
 export interface Rammer {
   id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number
   /** How fast it is turning, radians a second, from +X toward +Z. Without it, it is taken to go straight on. */
@@ -70,7 +74,24 @@ export function turnRate(was: Heading | undefined, vx: number, vz: number, dt: n
 }
 
 /** The furthest off that a vehicle can be when a goat begins to step aside, metres. */
-const FURTHEST = 24
+export const FURTHEST = 24
+/** How far ahead a goat that stands still looks for its next walk, seconds: time enough to step clear of a parked vehicle first. */
+const LOOK = 5
+/**
+ * The walk an animal is on or will begin within a few seconds, if any. `seat(s)` is where it will be `s` seconds from now, and
+ * `delta(from, to)` the short way round the world.
+ */
+export function comingWalk(seat: (ahead: number) => { x: number; z: number }, delta: (from: number, to: number) => number): Walk | undefined {
+  const { x, z } = seat(0), gone = (ahead: number) => { const to = seat(ahead); return { x: delta(x, to.x), z: delta(z, to.z) } }
+  for (let t = .5; t <= LOOK; t += .5) {
+    const first = gone(t)
+    if (Math.hypot(first.x, first.z) < .1) continue
+    const on = gone(t + 1.5), way = Math.hypot(on.x, on.z)
+    return way > .1 ? { wait: t - .5, hx: on.x / way, hz: on.z / way, speed: Math.max(.3, way / 2) } : undefined
+  }
+  return undefined
+}
+
 /** Seconds it stands where it stepped to before it walks back, and how fast it turns, radians a second. */
 const LINGER = 2.5, TURN = 1.8
 /** How fast a goat of unit scale steps sideways, and walks back afterwards; and the fastest it goes on foot, all told, metres a second. */
@@ -136,18 +157,19 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   /** The ground that holds it up: on a slope what is under its middle, at an edge the higher side. */
   const floor = (x: number, z: number) =>
     Math.max(rise(x, z), Math.max(rise(x + f, z), rise(x - f, z), rise(x, z + f), rise(x, z - f)) - SLOPE * f)
+  const walk = goat.next ?? (at.speed > STROLL ? { wait: 0, hx: at.hx, hz: at.hz, speed: at.speed } : undefined)
   let soonest = Infinity, tx = 0, tz = 0, going = 0, top = OUT, moving = false, late = false, wait = false
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z + v.vx + v.vz + v.hull) || Math.abs(v.y - at.y) > 2.5) continue
     const drives = Math.hypot(v.vx, v.vz), parked = drives < goat.least, mine = ride.id === v.id
-    // One that is parked is in the way of a goat that walks up to it: seen from the goat, it is the vehicle that comes.
-    const meets = parked && at.speed > STROLL, stopped = parked && !meets, speed = meets ? at.speed : drives
+    // One that is parked is in the way of a goat that walks up to it, or is about to: seen from the goat, it is the vehicle that comes.
+    const meets = parked && walk !== undefined, stopped = parked && !meets, speed = meets ? walk!.speed : drives
     // One that has stopped beside it keeps the side it had. A goat that stands still is in nobody's way.
     if (stopped && !mine) continue
     const round = meets || (stopped && ride.round), same = mine && ride.round === round
     // From where the goat is now, not where it lives: a driver may be following it.
     const dx = delta(v.x, at.x) + ride.x, dz = delta(v.z, at.z) + ride.z
-    const hx = stopped ? ride.hx : meets ? -at.hx : v.vx / speed, hz = stopped ? ride.hz : meets ? -at.hz : v.vz / speed
+    const hx = stopped ? ride.hx : meets ? -walk!.hx : v.vx / speed, hz = stopped ? ride.hz : meets ? -walk!.hz : v.vz / speed
     const long = v.hull + goat.radius
     // How far on it is along the way the vehicle is going, how far to the side of that, and how far round
     // the way has turned by then. One in a turn is not coming for whoever is straight ahead of it.
@@ -169,7 +191,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const [far, inside] = place(delta(v.x, c.x), delta(v.z, c.z)), room = goat.radius + c.radius
       if (inside * beside > 0 && Math.abs(inside) < Math.abs(beside) && Math.abs(far - along) < .8 * room) wide += ABREAST * room
     }
-    const time = stopped ? .5 : Math.max(0, along - long) / speed
+    const time = stopped ? .5 : (meets ? walk!.wait : 0) + Math.max(0, along - long) / speed
     if (Math.abs(beside) > wide - .02) {
       // Clear. It does not walk back into the way of one it has made room for until that has gone.
       wait ||= mine && Math.abs(beside) < 2 * wide && time <= goat.ahead
@@ -181,11 +203,14 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // never under the vehicle's nose.
     const near = beside < 0 ? -1 : 1
     // As late as will do at an easy walk: the further it has to go, the sooner it starts. Once begun it goes on.
-    const need = to(speed < CREEP && poor(near) && !poor(-near) ? -near : near).push
+    const need = to((meets || speed < CREEP) && poor(near) && !poor(-near) ? -near : near).push
     const begun = same && ride.rest === 0
+    // One that walks away from it is out of its way already.
+    if (meets && !begun && along < 0) continue
     if (!begun && time > Math.max(goat.ahead, .4 + 1.2 * need / pace) || time >= soonest) continue
     soonest = time
-    const across = Math.abs(beside) < .15 * wide || to(-near).push <= pace * time
+    // Nothing hurries it past one that is parked, so there it has its choice of sides.
+    const across = round || Math.abs(beside) < .15 * wide || to(-near).push <= pace * time
     let side = across && same ? ride.side : near
     // It looks at the footing once, as it sets off. Looking again at every step, on broken ground, it would dither.
     if (across && !begun && poor(side)) {
@@ -208,7 +233,8 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const pushed = soonest < Infinity
   // It stands a moment where it stepped to, and walks back in its own time.
   ride.rest = pushed || wait ? 0 : ride.rest + dt
-  const staying = !pushed && ride.rest < LINGER
+  // One that is on its way somewhere goes back to its own line at once: that was chosen for its footing.
+  const staying = !pushed && ride.rest < (ride.round && at.speed > STROLL ? 0 : LINGER)
   if (staying) { tx = ride.x; tz = ride.z }
   // The bubble lets go as soon as the goat can manage by itself. It has it over any ground it could not stand
   // on, there and back, and until it is down. Its own place it chose for itself.
@@ -221,8 +247,9 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   if (gap <= reach) { ride.x = tx; ride.z = tz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   ride.lift += ((ride.carried ? LIFT : 0) - ride.lift) * Math.min(1, dt * 7)
   if (!ride.carried && ride.lift < .004) ride.lift = 0
-  // From the ground it was picked up off it goes level out over a drop, and then gently down.
-  ride.y = ride.lift > 0 ? Math.max(floor(ride.x, ride.z), (wasUp ? ride.y : rise(wasX, wasZ)) - SINK * dt) : 0
+  // From the ground it was picked up off it goes level out over a drop, and then gently down. Going round one that is
+  // parked takes a while: it stays level until it is past.
+  ride.y = ride.lift > 0 ? Math.max(floor(ride.x, ride.z), (wasUp ? ride.y : rise(wasX, wasZ)) - (pushed && ride.round ? 0 : SINK * dt)) : 0
   if (!pushed && !staying && ride.x === 0 && ride.z === 0) ride.id = undefined
   // More than a pace or so and it turns to walk there, as anything on four legs does.
   if (ride.x === 0 && ride.z === 0 && !pushed) ride.aim = 0
