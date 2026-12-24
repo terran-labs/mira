@@ -50,6 +50,8 @@ export interface BuiltArch {
   readonly aperture: ArchAperture
   /** Top of the stone above the opening's centre, metres. */
   readonly top: number
+  /** How many steps the footing stands on below its deck (`ArchShape.terraces`). */
+  readonly terraces: number
   readonly material: ArchMaterial
   /** Put the arch at a site: the opening's centre and its yaw about +y (0 faces +z). */
   seat(x: number, y: number, z: number, yaw: number): void
@@ -159,7 +161,7 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
 
   return {
     group, curveOwner: group, lods, triangles: shape.triangles, colliders: shape.colliders, plates: shape.plates,
-    aperture: shape.aperture, top: shape.top, material,
+    aperture: shape.aperture, top: shape.top, terraces: shape.terraces, material,
     seat, selectLod, setDestinationIndex, pulsePlate, update, dispose,
   }
 }

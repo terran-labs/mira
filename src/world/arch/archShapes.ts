@@ -35,7 +35,7 @@ import {
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archOpeningOutlineTop, type ArchLook, type ArchStepPlate } from './contract'
-import { DEFAULT_ARCH_DESTINATIONS, type Stroke, glyphStrokes, textStrokes } from './archGlyphs'
+import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
 export interface ArchWorld {
@@ -43,6 +43,8 @@ export interface ArchWorld {
   readonly look: number
   /** The line on the plate, as `archDesignation` makes it. */
   readonly designation: string
+  /** False leaves the designation plate off. It is small type set low or to one side: the sign is the headline. */
+  readonly plate?: boolean
   /** The worlds on the sign, in order; `DEFAULT_ARCH_DESTINATIONS` when absent. `setDestinationIndex` indexes this. */
   readonly destinations?: readonly RecipeId[]
   /** How far the opening's foot stands above the ground under it, metres (`ArchSite`). */
@@ -107,6 +109,8 @@ export interface ArchShape {
    * centre at x = 0, and its slope), then two level ledges. A value far below the arch is unused.
    */
   readonly ledges: readonly [number, number, number, number]
+  /** How many steps the footing stands on below its deck: 0 on ground within `ARCH_TERRACE_WALL` of the deck. */
+  readonly terraces: number
 }
 
 /** Plain stone, and seams whose light is their `surf` glow. */
@@ -134,6 +138,9 @@ const PLATE_X = 5.2
 const PLATE_Z = 10
 const PLATE_RADIUS = 2
 const RAMP_SLOPE = ARCH_RAMP_SLOPE
+/** The tallest wall the footing shows before it steps, and how much wider each lower terrace is all round, metres. */
+export const ARCH_TERRACE_WALL = 4
+export const ARCH_TERRACE_TREAD = 4
 
 /**
  * Height of the hole's top edge above the opening's centre at `x` metres from the centre line:
@@ -145,13 +152,15 @@ export function archOpeningTop(x: number): number {
 
 type Detail = 0 | 1 | 2
 /** What a look hands back: the hole's depth, and its ledges with y from the opening's foot. */
-interface Built { depth: number; ledges: readonly [number, number, number, number] }
+interface Built { depth: number; ledges: readonly [number, number, number, number]; terraces: number }
 type P2 = readonly [number, number]
 
 class Kit {
   readonly b = new ShapeBuilder()
   readonly mark: number[] = []
   readonly colliders: MonumentCollider[] = []
+  /** Whether the designation plate is drawn (`ArchWorld.plate`). */
+  plateOn = true
   constructor(readonly detail: Detail, readonly C: Colours, readonly ground: GroundFn) {}
 
   /** Give every vertex added since the last call its mark. */
@@ -406,14 +415,17 @@ function glyph(k: Kit, recipe: RecipeId, index: number, size: number, at: Place,
   if (k.detail === 2) return
   // Unlit, a mark is dull metal a shade off the face it lies flush in; the material brightens the lit one.
   const paint: Paint = { c: mixc(k.C.body, k.C.pale, 0.35), gloss: 0.4 }
-  const tile: Paint = { c: k.C.obsidian, gloss: 0.8 }
+  // The tile is the destination biome's own colour. The material shows a tenth of it while the
+  // tile is unlit and all of it, with its light, when lit: the lit tile leads with the biome.
+  const hue = biomeColour(recipe)
+  const tile: Paint = { c: hue, gloss: 0.5 }
   const mark = MARK_TILE + index
   const tileLift = k.detail === 0 ? 0.015 : 0.06
   const h = size * 0.63
   quad(k, [at(-h, -h, tileLift), at(h, -h, tileLift), at(h, h, tileLift), at(-h, h, tileLift)], n, tile, mark)
   if (k.detail === 0) {
     // The tile's four sides, hidden in the face until it is lit: bright metal, so the raised edge catches the day.
-    const edge: Paint = { c: mixc(k.C.pale, k.C.inlay, 0.3), gloss: 0.7 }
+    const edge: Paint = { c: mixc(hue, k.C.pale, 0.35), gloss: 0.7 }
     const o = at(0, 0, 0)
     for (const [ax, ay] of [[1, 0], [0, 1], [-1, 0], [0, -1]] as const) {
       const out = sub(at(ax, ay, 0), o)
@@ -437,7 +449,7 @@ function glyphRow(k: Kit, recipes: readonly RecipeId[], cy: number, z: number, s
 
 /** The designation plate: a polished inlaid panel with the world's line cut into it. */
 function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 | -1, w: number, h: number): void {
-  if (k.detail === 2) return
+  if (k.detail === 2 || !k.plateOn) return
   const n: V3 = [0, 0, side]
   const at = onFace(cx, cy, z, side)
   const lift = k.detail === 0 ? 0.03 : 0.06
@@ -483,18 +495,38 @@ function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
  * What every look stands on: the plinth with its forecourt, the ramps (or, on a wet site, the
  * causeway to the shore and its ramp), and the two floor plates.
  */
-function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): void {
+function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): number {
   const g = k.ground
   const zc = (FORECOURT - back) / 2, hz = (FORECOURT + back) / 2
-  const deep = anchorY(g, 0, zc, Math.max(halfWidth, hz))
+  const deep = anchorY(g, 0, zc, Math.max(halfWidth, hz) + 10)
   // The deck is the arch's own material, panelled like its faces: one made thing from foot to top.
   const deck: Paint = { c: k.C.body, gloss: 0.26, course: 1 }
   // Battered: the plinth spreads as it goes down, so it sits in the ground like a footing and not a box on it.
-  const spread = 0.5 * -deep
-  prism(k, [level(0, deep, zc, (halfWidth + spread) / halfWidth, (hz + spread) / hz), level(0, -0.45, zc, (halfWidth + 0.135) / halfWidth, (hz + 0.135) / hz), level(0, 0, zc, 1, 1)], halfWidth, hz, {
-    plain: true, capEnd: true, paint: { c: k.C.body, gloss: 0.3, course: 1 }, cap: deck,
-  })
-  k.box([0, deep / 2, zc], [halfWidth, -deep / 2, hz])
+  const wall: Paint = { c: k.C.body, gloss: 0.3, course: 1 }
+  // The terrace rule. No wall of the footing stands more than ARCH_TERRACE_WALL (4 m) clear of
+  // what is below it. Where the ground falls further than that under the deck's edge, the footing
+  // steps: n = ceil(fall / 4) equal lifts, each lower terrace ARCH_TERRACE_TREAD (4 m) wider all
+  // round than the one above, so a 6 m fall is the deck on one terrace, two 3 m walls. The ramps
+  // still leave from the deck's own edge at the same slope and pass over the terraces (a terrace
+  // top is always further below the deck than the ramp has fallen by its edge), so they meet the
+  // ground within the same 45 m. A wet footing does not step: its causeway carries the way out.
+  let fall = 0
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2, c = Math.cos(a), s2 = Math.sin(a)
+    // Round the deck's edge: the rectangle's own outline, not a circle.
+    const m = 1 / Math.max(Math.abs(c), Math.abs(s2))
+    fall = Math.max(fall, -g(c * m * halfWidth, zc + s2 * m * hz))
+  }
+  const steps = world.wet ? 1 : Math.max(1, Math.ceil(fall / ARCH_TERRACE_WALL))
+  for (let i = 0; i < steps; i++) {
+    const top = (-fall * i) / steps, hw = halfWidth + ARCH_TERRACE_TREAD * i, hl = hz + ARCH_TERRACE_TREAD * i
+    // A slight batter, so each wall sits in the ground like a footing and not a box on it.
+    const spread = 0.15 * (top - deep)
+    prism(k, [level(0, deep, zc, (hw + spread) / hw, (hl + spread) / hl), level(0, top, zc, 1, 1)], hw, hl, {
+      plain: true, capEnd: true, paint: wall, cap: deck,
+    })
+    k.box([0, (deep + top) / 2, zc], [hw, (top - deep) / 2, hl])
+  }
 
   ramp(k, -back, -1, Math.min(halfWidth, 7))
   if (world.wet) {
@@ -522,7 +554,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): voi
     ramp(k, FORECOURT, 1, Math.min(halfWidth, 7))
   }
 
-  if (k.detail === 2) return
+  if (k.detail === 2) return steps - 1
   const up: V3 = [0, 1, 0]
   const inlay: Paint = { c: mixc(k.C.pale, k.C.inlay, 0.4), gloss: 0.4 }
   for (const dir of [-1, 1] as const) {
@@ -536,6 +568,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): voi
     // A chevron pointing the way this plate steps.
     if (k.detail === 0) ribbon(k, [[cx - dir * 0.4, 0.03, PLATE_Z - 0.85], [cx + dir * 0.5, 0.03, PLATE_Z], [cx - dir * 0.4, 0.03, PLATE_Z + 0.85]], up, 0.16, inlay, mark)
   }
+  return steps - 1
 }
 
 /**
@@ -570,10 +603,12 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
   for (const side of [1, -1] as const) {
     // Over the door, on the panel, in the shelter of the legs.
     glyphRow(k, recipes, H + 2.3, side * T, side, 1.1, 14)
-    plate(k, world.designation, 0, H + 4.35, side * T, side, 8.4, 0.95)
+    // Small type low on the left leg, at about eye height from the deck.
+    const ps = 1 - ((1 - taper) * 2.4) / head
+    plate(k, world.designation, -(inner + legX * ps), 2.4, side * legZ * ps, side, 3.4, 0.46)
   }
-  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
-  return { depth: T * 2, ledges: [head + ly * 2, 0, head, head] }
+  const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
+  return { terraces, depth: T * 2, ledges: [head + ly * 2, 0, head, head] }
 }
 
 /** 1: an arched door frame between two leaning obelisks, 47 m to their tips, and a keystone floating between the tips. */
@@ -620,15 +655,15 @@ function obelisks(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built
   const low = deep - 1, e = 0.25
   pierced(k, { T, deep, stone: block, outline: [[-(inner(0) + e - lean * low), low], [inner(0) + e - lean * low, low], [inner(webTop) + e, webTop], [-(inner(webTop) + e), webTop]] })
   const web = (y: number): number => inner(y) + e
-  // The plate is over the door on the web, as on the other looks, well clear of the ground cover.
-  for (const face of [1, -1] as const) plate(k, world.designation, 0, H + 1.15, face * T, face, 8.4, 0.9)
+  // Small type to one side of the crown on the web, well clear of the ground cover.
+  for (const face of [1, -1] as const) plate(k, world.designation, -4.6, H + 1.15, face * T, face, 3.6, 0.46)
   pierceColliders(k, web, web, webTop, T)
   // The keystone: a spindle of the same glass, pointed at both ends, resting on nothing.
   const ky = tall + 1.6
   prism(k, [across(-3.4, ky, 0, 0.04), across(0, ky, 0), across(3.4, ky, 0, 0.04)], 1.1, 1.6, { c: 0.1, g: 0.05, glow: 1, paint: glass })
   k.box([0, ky, 0], [1.8, 0.9, 0.7])
-  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
-  return { depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
+  const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
+  return { terraces, depth: T * 2, ledges: [webTop, 0, sockTop, sockTop] }
 }
 
 /**
@@ -654,11 +689,11 @@ function slab(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Built {
   }
   for (const side of [1, -1] as const) {
     glyphRow(k, recipes, H + 1.9, side * T, side, 1.0, 13)
-    // Under the high shoulder of the slab on both faces.
-    plate(k, world.designation, -1.5, H + 3.9, side * T, side, 8.4, 0.95)
+    // Small type low on the broad pier, at about eye height from the deck.
+    plate(k, world.designation, -10.25, 2.4, side * T, side, 3.6, 0.46)
   }
-  footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
-  return { depth: T * 2, ledges: [topLeft - fall * xl, fall, -100, -100] }
+  const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
+  return { terraces, depth: T * 2, ledges: [topLeft - fall * xl, fall, -100, -100] }
 }
 
 const LOOKS = [trilithon, obelisks, slab] as const
@@ -692,14 +727,17 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   const design = LOOKS[look] ?? LOOKS[0]
   const lift = H / 2
   let depth = 0
+  let terraces = 0
   let ledges: readonly [number, number, number, number] = [-100, 0, -100, -100]
   let colliders: MonumentCollider[] = []
   let top = 0
   const lods = ([0, 1, 2] as const).map((detail): ArchLodMesh => {
     const k = new Kit(detail, C, ground)
+    k.plateOn = world.plate !== false
     const made = design(k, world, recipes)
     if (detail === 0) {
       depth = made.depth
+      terraces = made.terraces
       ledges = [made.ledges[0] - lift, made.ledges[1], made.ledges[2] - lift, made.ledges[3] - lift]
       colliders = k.colliders.map(col => ({ ...col, p: [col.p[0], col.p[1] - lift, col.p[2]] as V3 }))
       top = k.b.top - lift
@@ -728,6 +766,7 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
     top,
     glyphCount: recipes.length,
     ledges,
+    terraces,
   }
 }
 
