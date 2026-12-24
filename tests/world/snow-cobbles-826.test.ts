@@ -72,8 +72,9 @@ describe('#826 Alpine snow cobbles and shared ground-cover night floor', () => {
       }
       expect(snowStones).toBe(0)
 
-      // Confirm stone material carries the shared outdoorMinimum night floor while non-stone plant
-      // materials stay untouched, and both compile cleanly under shader scope validation.
+      // Stone layers keep their own material and plants theirs, and both compile cleanly under shader
+      // scope validation. Since #1035 both carry the shared outdoorMinimum night floor; the `:nf` key
+      // and row flag still tell the two apart.
       const mats = (cover as unknown as { material: THREE.MeshStandardNodeMaterial[] }).material
       const stoneMats = mats.filter((m) => Boolean(m.userData.nightFloor))
       const plantMats = mats.filter((m) => !m.userData.nightFloor)

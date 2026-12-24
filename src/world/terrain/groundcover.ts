@@ -2706,12 +2706,13 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     })
     return out
   })())
-  // Share the terrain's outdoor night floor (#715, #814, #826) strictly on stone layers with zero
-  // extra textures so cobbles never read darker than the ground beneath them at night while grass,
-  // ferns, flowers, and bioluminescent cover keep their exact contrast and silhouette.
-  material.emissiveNode = inputs.nightFloor
-    ? vertEmissive.add(outdoorMinimum(normalView).floor.mul(inputs.nightFloor))
-    : vertEmissive
+  // Everything that grows or lies on the ground shares the terrain's outdoor night minimum (#715,
+  // #814, #826, #1035), with no extra texture. #826 gave it to stones only, to keep the plants'
+  // contrast. But on a night dark enough for the minimum to be all that shows of the ground, that left
+  // every blade at its true near-black on ground held up to a visible grey: the owner's "gray sheet"
+  // with dark flecks (24 December 2026). The minimum now follows each surface's own colour, so a blade
+  // keeps its green and its tip stays paler than its root.
+  material.emissiveNode = vertEmissive.add(outdoorMinimum(normalView).floor)
   return material
 }
 

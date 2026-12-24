@@ -55,6 +55,42 @@ export const nightGroundMinimum = defineParam({
   id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
   default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * How much of a surface's own colour the open ground's night minimum keeps (#1035). The owner, 24 December
+ * 2026, of an Alpine meadow before dawn: "It looks very, very odd under the moonlight. Almost just like a
+ * gray sheet." At night level 0.25 starlight on level meadow shows as 0 to 2 of 255, so the whole meadow
+ * was the minimum, and the minimum was one cool grey whatever lay under it. 0 is that grey; 1 gives the
+ * minimum the surface's own hue, so a meadow is dark green and sand is dark sand.
+ */
+export const nightGroundOwnColour = defineParam({
+  id: 'light.nightGroundOwnColour', label: 'Open ground at night: how much of its own colour the minimum keeps', group: 'Light', scope: 'client',
+  default: 0.8, min: 0, max: 1, step: 0.05,
+})
+/**
+ * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
+ * by the minimum keeps its light and dark patches and does not read as a flat sheet: 0.6 shows the palest
+ * ground at 1.6 times the darkest. The darkest ground still shows light.nightGroundMinimum, never less. 0
+ * is one brightness for everything.
+ */
+export const nightGroundRelief = defineParam({
+  id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
+  default: 0.6, min: 0, max: 2, step: 0.05,
+})
+/** The reflectance (luminance) over which the relief rises from none to all of it: dark humus to dry straw and pale rock. */
+export const NIGHT_RELIEF_FROM = 0.03
+export const NIGHT_RELIEF_TO = 0.25
+
+/**
+ * The open ground's night minimum for a surface, as a multiple of the minimum's own luminance: what the
+ * shader adds (alpineCliffs/surface.ts outdoorMinimum), and the tests read.
+ * `reflectance` is the surface's luminance, `lit` what the night's own light already shows of it as a
+ * share of the minimum. Never under `1 - lit` for any surface: the darkest ground keeps the full minimum.
+ */
+export function nightMinimumShare(reflectance: number, lit: number, relief: number): number {
+  const t = Math.min(1, Math.max(0, (reflectance - NIGHT_RELIEF_FROM) / (NIGHT_RELIEF_TO - NIGHT_RELIEF_FROM)))
+  return Math.max(0, 1 + Math.max(0, relief) * t * t * (3 - 2 * t) - Math.max(0, lit))
+}
+
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
-import { caveMinimum, caveMinimumShown, nightGroundMinimum, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { caveMinimum, caveMinimumShown, nightGroundMinimum, nightGroundRelief, nightMinimumShare, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 
 describe('headlights light dark ground', () => {
@@ -40,5 +40,22 @@ describe('open ground at night never goes black, and stays above the caves', () 
     }
     // However the two are set, the open ground never falls under the cave's.
     for (const cave of [0, 0.01, 0.05, 0.1]) for (const o of [0, 0.01, 0.05]) expect(openGroundTarget(o, cave)).toBeGreaterThanOrEqual(cave)
+  })
+
+  // The bug this catches (#1035): a minimum that follows the ground's colour letting the darkest ground,
+  // black glass or wet humus, fall under the minimum the owner asked for on 15 December 2026 (#715).
+  it('keeps the whole minimum on the darkest unlit ground however the relief is set, and never gives paler ground less', () => {
+    for (const relief of [0, nightGroundRelief.def.default, nightGroundRelief.def.max as number]) {
+      for (const dark of [0, 0.005, 0.02, 0.03]) expect(nightMinimumShare(dark, 0, relief)).toBe(1)
+      let last = 0
+      for (const reflectance of [0, 0.03, 0.06, 0.12, 0.25, 0.5, 0.9]) {
+        const share = nightMinimumShare(reflectance, 0, relief)
+        expect(share).toBeGreaterThanOrEqual(last)
+        expect(share).toBeLessThanOrEqual(1 + relief + 1e-9)
+        last = share
+      }
+    }
+    // Ground the night already lights past the minimum takes nothing more from it.
+    expect(nightMinimumShare(0.3, 5, nightGroundRelief.def.default)).toBe(0)
   })
 })
