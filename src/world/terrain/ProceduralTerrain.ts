@@ -322,6 +322,7 @@ export class ProceduralTerrain implements Terrain {
       grassy: (x, z) => this.surfaceAt(x, z) === 'grass',
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      garden: this.grottos,
     })
     // Before the cover replants, so the grass leaves the new trails bare in one pass.
     this.goatTrails?.update(this.fauna?.goats(), this.game.camera)
