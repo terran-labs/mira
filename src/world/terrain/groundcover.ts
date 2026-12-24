@@ -3004,6 +3004,18 @@ export class GroundCover implements System {
   /** A climbed level (Game.prepareClimbedLevel): take its cover budget now, so the preparation draw builds what it plants. */
   prepareClimb(): void { this.applyBudget() }
 
+  /**
+   * A covered draw builds only the shaders of what it draws. The cover is first planted round
+   * wherever the camera starts, and once that jumps to the spawn pad it grows back a slice a frame:
+   * layers still empty at entry filled in during the first second of play, and the first to need a
+   * shader had it built in view (#1045). Nobody sees these frames, so plant all of it before the draw.
+   */
+  prepareCoveredDraw(): void {
+    const slice = this.sliceMs
+    this.sliceMs = Infinity
+    try { this.update(0) } finally { this.sliceMs = slice }
+  }
+
   /** Take up the cover.* settings if any changed. */
   private applyBudget(): void {
     const was = this.budget

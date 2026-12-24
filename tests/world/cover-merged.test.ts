@@ -55,6 +55,25 @@ describe('merged ground cover draw', () => {
     } finally { plain.cover.dispose(); merged.cover.dispose() }
   })
 
+  // The camera jumps to the spawn pad behind the entry cover. Layers still empty at the covered draw
+  // grew in during play, and the first to need a shader had it built in view (#1045).
+  it('draws every plant in a covered draw after the camera has jumped', () => {
+    const jumped = coverAt(false), fresh = coverAt(false)
+    try {
+      const drawn = (c: typeof fresh) => c.batches.map((b) => b.mesh.visible ? b.drawn : 0)
+      const there = drawn(fresh)
+      jumped.camera.position.x += 300
+      jumped.cover.update()
+      jumped.camera.position.x -= 300
+      jumped.cover.sliceMs = 0
+      jumped.cover.update()
+      expect(drawn(jumped)).not.toEqual(there)
+      jumped.cover.prepareCoveredDraw()
+      expect(drawn(jumped)).toEqual(there)
+      expect(jumped.cover.sliceMs).toBe(0)
+    } finally { jumped.cover.dispose(); fresh.cover.dispose() }
+  })
+
   it('holds every batch plant, sorted, and finds each drawn vertex its plant and shape vertex', () => {
     const { cover, batches } = coverAt(true)
     try {
