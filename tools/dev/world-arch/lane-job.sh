@@ -50,6 +50,6 @@ step tests 1200 npx vitest run \
 wait $typecheck
 step living-docs-sync 120 node tools/living-docs.mjs sync
 git diff -- docs > "$OUT/living-docs.patch"
-grep -h "ARCH-SITE\|ARCH-AROUND\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
+grep -h "ARCH-SITE\|ARCH-ICE\|ARCH-AROUND\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"
 uptime | tee -a "$OUT/summary.txt"
 echo "wrote $OUT"

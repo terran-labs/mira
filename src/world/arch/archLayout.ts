@@ -7,9 +7,9 @@
  *
  * What it looks for, in order of what a player would notice:
  *  - 120 to 200 m from the landing, and farther only where no site that near will do (`STAGES`).
- *    One within about 36 degrees of the way the landing faces, with no ground between them hiding
- *    the opening, is worth a good deal, so a new arrival sees the arch, and may stand on a taller
- *    plinth; but not more than the view through it, which is what the arch is for;
+ *    One whose stone stands in sight from the landing, over the ground between and the curve of the
+ *    planet, is worth a good deal, so a new arrival can find it, and more so the less they have to
+ *    turn; but not more than the view through it, which is what the arch is for;
  *  - never on the landing, a road, a monument, a space base, a cavern or cave mouth, a natural
  *    arch or a ramp;
  *  - ground the plinth and its ramps can take up (the deck is filled down to the ground, may
@@ -33,6 +33,8 @@
  * it is used, so a last-bit difference in `sin` cannot change which candidate wins.
  */
 import { wrapCoord } from '../../../shared/wrap'
+import { districtFootprintClear } from '../architecture/siteFootprint'
+import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
 import { ROAD_DIST_CAP, type TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
@@ -67,9 +69,8 @@ export { ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE }
  */
 export const ARCH_DECK_MAX_PROUD = 4
 /**
- * The most a deck may stand proud ahead of the landing, metres. The
- * same kind of judgement (the lead, 24 December 2026): being ahead matters more to a player than
- * a metre of plinth, and the monolith terraces a deck over ARCH_DECK_MAX_PROUD.
+ * The most a deck may stand proud ahead of the landing, metres, where every new arrival sees it:
+ * the monolith terraces a deck over ARCH_DECK_MAX_PROUD.
  */
 export const ARCH_DECK_MAX_PROUD_AHEAD = 6
 /** How far the sill of a wet site stands above the liquid at rest, metres. */
@@ -78,10 +79,9 @@ export const ARCH_WET_FREEBOARD = 1.2
 export const ARCH_NEAR = 120
 export const ARCH_FAR = 200
 /**
- * How far the search goes once no site ahead of the landing will do, metres, and how far where
- * even that has none. A public world's landing is its space base's and faces it, so the ground
- * ahead is always built on; within 200 m Alpine, Desert and Moon then had nothing but the last
- * resort, Alpine on a 14 m plinth (24 December 2026). A longer drive beats a tower.
+ * How far the search goes, metres, and how far where that finds no sound site. Within 320 m Alpine
+ * is too steep everywhere, and had stood its arch on a 14 m plinth (24 December 2026): a longer
+ * drive beats a tower. On these small planets level ground hides a 40 m stone past about 300 m.
  */
 export const ARCH_WIDE = 320
 export const ARCH_FARTHEST = 560
@@ -91,8 +91,13 @@ export const ARCH_FARTHEST = 560
  * engine turns it the same.
  */
 const TURNS: readonly (readonly [number, number])[] = [[1, 0], [0.96, 0.28], [0.96, -0.28], [0.8, 0.6], [0.8, -0.6]]
-/** What a site a new arrival does not see from the landing costs against one straight ahead in plain sight, in points. */
-const UNSEEN_COST = 20
+/**
+ * What a site no stone of which shows from the landing costs, in points, and what one directly
+ * behind a new arrival costs, half of it at a right angle.
+ */
+const UNSEEN_COST = 30, BEHIND_COST = 12
+/** How much of the monolith is counted on to show over the ground, metres of the two tall looks' 35 and 40, and how much of that is plain sight. */
+const CROWN = 30, CROWN_PLAIN = 15
 /** What a turn costs a site, in points for each unit of its sine: square on unless the view gains. */
 const TURN_COST = 12
 /**
@@ -126,6 +131,8 @@ const OUTLOOK_FULL = 0.12
 const OUTLOOK_SEA = 0.6
 /** The round planet's radius over the tile's side at the default roundness (curve.ts): 1 / (2 sqrt(pi) 0.75). */
 const PLANET_SHARE = 0.37613
+/** How far level ground drops below a level sight line, per metre squared. */
+const planetFall = (size: number): number => 1 / (2 * PLANET_SHARE * size)
 
 /** Liquid deeper than this over the ground cannot be driven through on wheels, metres. */
 const WADE = 0.6
@@ -177,8 +184,8 @@ export interface ArchSiteSearch {
   readonly site: ArchSite
   /** 0 strict dry site, 1 dry with a shorter or rougher approach, 2 in the shallows, 3 the least bad place. */
   readonly pass: 0 | 1 | 2 | 3
-  /** True when the site is ahead of the landing and in plain sight of it. */
-  readonly ahead: boolean
+  /** Metres of the monolith in sight from the landing over the ground between and the planet's curve, of the CROWN counted on. Buildings and trees are not counted. */
+  readonly shows: number
   /** The radius the site keeps clear round its plinth, terraces included, metres. */
   readonly footprintRadius: number
   /** Forest plants within 8 m of the straight line from the arrival point to the corridor's start. */
@@ -188,7 +195,7 @@ export interface ArchSiteSearch {
   /** Unit direction from the landing to the arch on the ground (x, z). */
   readonly dirX: number
   readonly dirZ: number
-  /** Metres of ground standing over the sight lines to the plinth's edges, from the approach, the run-out and, where the arch is ahead, the landing. */
+  /** Metres of ground standing over the sight lines to the plinth's edges, from the approach and the run-out. */
   readonly crest: number
   /** 0 bare horizon to 1 hills right across: behind the arch, the way a driver comes out and other worlds see through theirs. */
   readonly outlook: number
@@ -209,6 +216,42 @@ function textHash(text: string): number {
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
   return h >>> 0
+}
+
+/** The grid a base's streets and buildings are marked on, and how far out from them clearance is measured, metres. */
+const BASE_CELL = 8, BASE_REACH = 96
+
+/**
+ * Metres from a place to the nearest thing a base really has there: its streets, decks, rooms and
+ * towers. A large district is mostly open land; as one disc it covered 335 m round Desert's centre.
+ * Never more than the truth: a cell's whole diagonal is taken off.
+ */
+function baseClearance(base: SpaceBasePlacement, plan: NonNullable<SpaceBasePlacement['plan']>, size: number): (x: number, z: number) => number {
+  const half = Math.ceil((base.footprintRadius + BASE_REACH) / BASE_CELL), side = half * 2 + 1
+  const reach = BASE_REACH / BASE_CELL
+  const near = new Float32Array(side * side).fill(BASE_REACH)
+  const taken: number[] = []
+  // Everything here is in the plan's own coordinates.
+  districtFootprintClear(plan, 0, (x, z) => {
+    const ix = half + Math.round(x / BASE_CELL), iz = half + Math.round(z / BASE_CELL)
+    if (ix >= 0 && iz >= 0 && ix < side && iz < side && near[iz * side + ix] !== 0) { near[iz * side + ix] = 0; taken.push(ix, iz) }
+    return true
+  })
+  for (let i = 0; i < taken.length; i += 2) {
+    const tx = taken[i], tz = taken[i + 1]
+    for (let iz = Math.max(0, tz - reach); iz <= Math.min(side - 1, tz + reach); iz++) {
+      for (let ix = Math.max(0, tx - reach); ix <= Math.min(side - 1, tx + reach); ix++) {
+        const d = Math.sqrt(sq(ix - tx) + sq(iz - tz)) * BASE_CELL
+        if (d < near[iz * side + ix]) near[iz * side + ix] = d
+      }
+    }
+  }
+  const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
+  return (x, z) => {
+    const dx = wrapCoord(x - base.x, size), dz = wrapCoord(z - base.z, size)
+    const ix = half + Math.round((dx * c - dz * s) / BASE_CELL), iz = half + Math.round((dx * s + dz * c) / BASE_CELL)
+    return (ix >= 0 && iz >= 0 && ix < side && iz < side ? near[iz * side + ix] : BASE_REACH) - BASE_CELL * Math.SQRT2
+  }
 }
 
 /**
@@ -235,8 +278,13 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
   }
   const m = data.monument
   if (m) disc(m.x, m.z, m.radius * Math.max(1, m.scale) + 12)
-  // What stands there, not the graded apron round it: that is smooth open ground, the best there is.
-  for (const b of data.spaceBases ?? []) disc(b.x, b.z, Math.max(b.footprintRadius, b.plinthRadius) + 12)
+  // What stands there, not the graded apron round it nor the open land between a district's
+  // streets: that is smooth ground, the best there is.
+  const bases = (data.spaceBases ?? []).flatMap(b => {
+    if (b.plan) return [baseClearance(b, b.plan, size)]
+    disc(b.x, b.z, Math.max(b.footprintRadius, b.plinthRadius) + 12)
+    return []
+  })
   for (const c of data.caverns ?? []) {
     disc(c.centreX, c.centreZ, c.clearRadius + 8)
     disc(c.x, c.z, 30)
@@ -282,6 +330,7 @@ export function archGroundOf(data: TerrainData, sea: ArchSea): ArchGround {
         const d = Math.sqrt(dx * dx + dz * dz) - discs[i + 2]
         if (d < best) best = d
       }
+      for (const clearance of bases) best = Math.min(best, clearance(x, z))
       return best
     },
     roadDistance(x, z) {
@@ -306,8 +355,7 @@ interface Candidate {
   onLine: number
   crest: number
   outlook: number
-  /** In plain sight ahead of the landing. */
-  seen: boolean
+  shows: number
   /** The place itself is ruled out, however the arch would stand on it. */
   blocked: boolean
 }
@@ -343,7 +391,7 @@ function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, 
  */
 function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, least = 0): number {
   const rx = -nz, rz = nx, eye = sill + APPROACH_EYE
-  const fall = 1 / (2 * PLANET_SHARE * g.size)
+  const fall = planetFall(g.size)
   // The bare horizon's own dip, from this eye over ground at the sill: rise per metre.
   const bare = -2 * Math.sqrt(APPROACH_EYE * fall)
   let sum = 0, left = OUTLOOK_FAN.length
@@ -459,7 +507,7 @@ function consider(
 
   // What is known without walking the ground round it. The rest only ever adds to a score.
   const known = penalty
-    + (inFront ? (1 - align) * 22 : UNSEEN_COST)
+    + (1 - align) * BEHIND_COST * 0.5
     + Math.abs(turnSin) * TURN_COST
     + relief * 4
     + Math.abs(dist - WANTED) * METRE_COST
@@ -504,23 +552,22 @@ function consider(
   }
   if (pass === 0 && wade > 0) return out_('wetApproach')
 
-  // The way from the landing: on the same land (no water to cross), and in sight.
-  let crossings = 0, hidden = 0
-  const eyeA = g.heightAt(g.landing.x, g.landing.z) + 2
-  const eyeB = sill + ARCH_OPENING_HEIGHT * 0.5
-  // Turned, the way from the landing is not the approach just walked, so look from the footprint on.
-  for (let d = (turn === 0 ? ARCH_APPROACH : ARCH_FOOTPRINT_RADIUS) + LATTICE; d < dist - 26; d += LATTICE) {
-    const px = x + lx * d, pz = z + lz * d
-    const h = g.heightAt(px, pz)
-    if (g.liquidAt(px, pz) - h > WADE) crossings++
-    const t = d / dist
-    if (h > eyeB + (eyeA - eyeB) * t) hidden++
+  // The way from the landing: on the same land (no water to cross), and how much of the stone
+  // stands over it. The steepest ground on the way sets the lowest height in sight at the arch.
+  let crossings = 0, steepest = -Infinity
+  const fall = planetFall(size), eye = g.heightAt(g.landing.x, g.landing.z) + APPROACH_EYE
+  for (let d = LATTICE; d < dist - ARCH_FOOTPRINT_RADIUS; d += LATTICE) {
+    const px = x + lx * (dist - d), pz = z + lz * (dist - d)
+    const h = g.heightAt(px, pz), l = g.liquidAt(px, pz)
+    if (l - h > WADE && d > 26 && d < dist - ARCH_APPROACH) crossings++
+    const rise = (Math.max(h, l) - eye - d * d * fall) / d
+    if (rise > steepest) steepest = rise
   }
   if (pass === 0 && crossings > 0) return out_('waterBetween')
-  const seen = inFront && hidden === 0
+  const shows = Math.max(0, Math.min(CROWN, sill + CROWN - (eye + steepest * dist + dist * dist * fall)))
 
   const walked = known + penalty
-    + (inFront && !seen ? UNSEEN_COST - (1 - align) * 22 : 0)
+    + (1 - Math.min(1, shows / CROWN_PLAIN)) * UNSEEN_COST
     + (samples > 0 ? rough / samples : 0) * 60
     + (wade + crossings) * 3
   if (walked >= beat) return out_('beaten')
@@ -554,16 +601,15 @@ function consider(
   const least = 1 - (beat - plain) / OUTLOOK_COST - 1e-6
   const outlook = outlookFrom(g, x, z, -nx, -nz, sill, least)
   if (outlook < 0) return Infinity
-  // From the landing where it is in sight, from the approach, and from the side a driver comes out on and turns back to.
+  // From the approach, and from the side a driver comes out on and turns back to.
   const crest = Math.max(
-    seen ? crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + lx * dist, z + lz * dist) : 0,
     crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + nx * ARCH_APPROACH, z + nz * ARCH_APPROACH),
     crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, x - nx * ARCH_RUNOUT, z - nz * ARCH_RUNOUT),
   )
   const score = plain + crest * CREST_COST + (1 - outlook) * OUTLOOK_COST
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.lx = lx; out.lz = lz; out.dist = dist
   out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
-  out.crest = crest; out.outlook = outlook; out.seen = seen
+  out.crest = crest; out.outlook = outlook; out.shows = shows
   return score
 }
 
@@ -583,7 +629,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const originX = Math.round(lx) + (hash32(salt, 1, 0) % LATTICE)
   const originZ = Math.round(lz) + (hash32(salt, 2, 0) % LATTICE)
 
-  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, seen: false, blocked: false }
+  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, lx: 0, lz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0, shows: 0, blocked: false }
   const best: Candidate = { ...trial }
   let found: Stage | null = null
   for (const stage of STAGES) {
@@ -621,7 +667,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found?.pass ?? 3, ahead: best.seen, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
+  return { site, pass: found?.pass ?? 3, shows: best.shows, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */
