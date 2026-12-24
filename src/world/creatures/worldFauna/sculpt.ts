@@ -249,7 +249,7 @@ export class Sculpt {
       previousRing = start
       if (coat && i && i < rows.length - 1) {
         // A long coat needs enough silhouette hairs even on the coarser mobile rings.
-        const density = drape === undefined ? .12 : .87
+        const density = drape === undefined ? .12 : .53
         const amount = (this.mobile ? density : 1) * count * 2.6
         const spanHalf = next.distanceTo(prev) * .55
         for (let k = 0; k < amount; k++) {
