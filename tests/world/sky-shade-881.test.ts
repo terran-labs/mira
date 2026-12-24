@@ -123,6 +123,18 @@ describe('the land\'s shade in the drawn sky (#881)', () => {
     expect(old.wrong).toBeGreaterThan(0)
   })
 
+  it('open ground under a high sun shades none of the air a driver looks through', () => {
+    // Bug caught: sunlit ground counted as shade over itself, so a camera near it saw a faintly dimmed sky.
+    const size = 2048, R = curveRadius(size, 0.75), e = 60 * Math.PI / 180, soft = Math.max(SHAFT_SOFT, size / SKY_SHADE_CELLS)
+    const sweep = createSkyShadeSweep()
+    sweep.begin(new Float32Array(SHADE_CELLS * SHADE_CELLS), SHADE_CELLS, size, { x: Math.cos(e), y: Math.sin(e), z: 0 }, CAM.x, CAM.z, 1 / R)
+    while (!sweep.step());
+    const cell = (v: number) => Math.floor((v / size + 0.5) * SKY_SHADE_CELLS)
+    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) {
+      expect(shaftLand(2, sweep.top[(cell(CAM.z) + j) * SKY_SHADE_CELLS + cell(CAM.x) + i], soft)).toBeGreaterThan(0.99)
+    }
+  })
+
   it('is worked out again when the camera or the land moves, across the world\'s edge too, and not otherwise', () => {
     const size = 2048
     updateCurve(new Vector3(0, 10, 0), size)

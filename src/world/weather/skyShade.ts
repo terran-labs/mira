@@ -16,7 +16,9 @@
  * a line to the sun r sin(a) never changes and the line stays in one half plane through the axis. So
  * in each half plane the shadow is a running maximum: walking away from the sun, a point is shaded
  * when some land already passed had a greater r sin(a). There is no approximation in it, no sun
- * height and no bearing to get wrong, and each cell costs one height and one comparison.
+ * height and no bearing to get wrong, and each cell costs one height and one comparison. The top at
+ * a place is the line from land already passed, never its own ground: sunlit ground shades none of
+ * the air over it, or a camera at driving height would sit in the soft edge of a shadow nobody casts.
  *
  * Behind the camera the sun drops toward the horizon and past it, and there the planet shades itself.
  * That is the terminator's to draw (planetaryAtmo.ts), so past the camera the sun is held at the
@@ -86,13 +88,13 @@ export function createSkyShadeSweep(cells = SKY_SHADE_CELLS) {
       let shade: number
       if (a <= atCamera) {
         const rs = r * sa
+        shade = sa > 1e-6 ? most / sa : 0
         if (rs >= most) { most = rs; blockR = r; blockA = a }
-        shade = sa > 1e-6 ? most / sa : r
       } else {
         // The sun held at the camera's height: the line from here climbs at that height, over ground that curves away.
         const turn = Math.PI / 2 - atCamera + a - blockA
         shade = turn < Math.PI / 2 ? blockR * Math.cos(turn) / cosE : 0
-        if (r >= shade) { shade = r; blockR = r; blockA = a }
+        if (r >= shade) { blockR = r; blockA = a }
       }
       table[j * ALONG + i] = Math.max(NO_SHADE, shade - R)
     }
