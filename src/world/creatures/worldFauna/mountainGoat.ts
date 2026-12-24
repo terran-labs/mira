@@ -172,9 +172,14 @@ export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs:
   const withers = .84 + hump
   const neck = joint(torso, 'Withers', .32, withers)
   const mane = new Sculpt(ctx, neck, 'Neck and throat')
+  // Where it comes out of the pale chest its underside is as pale, or the join is a dark hole with a hard edge.
+  const throat: Paint = (p, h, f, t) => {
+    const lit = h + Math.max(0, .1 - h) * (1 - smooth(t, .3, .75))
+    return mix(coatPaint(p, lit, f, t), warm, .16 * (1 - smooth(lit, -.8, .1)))
+  }
   mane.loft([[-.13, -.115, 0, .085, .09], [.01, .01, 0, .172, .135], [.095, .108, 0, .158, .118],
     [.146, .19, 0, .126, .098], [.19, .25, 0, .1, .084], [.216, .278, 0, .078, .07]],
-  (p, h) => mix(coatPaint(p, h, 0, 0), warm, .16 * (1 - smooth(h, -.8, .1))), { rings: 20, steps: 3, coat: shag })
+  throat, { rings: 20, steps: 3, coat: shag })
   mane.finish(true)
   const { head, earPivots, eyes } = goatHead(ctx, neck, build)
   const down = -1.98, noseDown = -1.02
