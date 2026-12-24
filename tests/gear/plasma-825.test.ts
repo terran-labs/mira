@@ -78,12 +78,14 @@ describe('gear plasma (#825)', () => {
           const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 0).setGravityScale(0))
           world.createCollider(RAPIER.ColliderDesc.cuboid(0.9, 0.7, 2), body)
           world.step()
+          // It sinks a little as it goes, as a jet does off its nose line.
           let was = 0, is = 0
+          const height = (z: number): number => 1 + z * 0.1
           const lasers = new Lasers(game, {
             bodyOf: () => body, judgedId: () => null, isVehicleBody: () => false, onHit: () => {}, seatedIn: () => true,
             centreOf: (_id, _alpha, out) => { out.set(0, 1, 0); return true },
-            poseOf: (_id, alpha, at, turn) => { at.set(0, 1, was + (is - was) * alpha); turn.identity(); return true },
-            noseOf: (_id, out) => { out.set(0, 1, is - nose); return true },
+            poseOf: (_id, alpha, at, turn) => { const z = was + (is - was) * alpha; at.set(0, height(z), z); turn.identity(); return true },
+            noseOf: (_id, out) => { out.set(0, height(is), is - nose); return true },
           })
           const { plasma, fx } = lasers as unknown as { plasma: PlasmaFx; fx: { muzzle(...a: unknown[]): void } }
           const sparks = vi.spyOn(fx, 'muzzle')
@@ -94,14 +96,14 @@ describe('gear plasma (#825)', () => {
               acc += 1 / fps
               while (acc >= FIXED_DT) {
                 acc -= FIXED_DT; was = is; is -= speed * FIXED_DT
-                body.setTranslation({ x: 0, y: 1, z: is }, true)
-                if (id < 4 && f % 5 === 0) lasers.spawn(1, { id: ++id, o: [0, 1, is], d: [0, 0, -1], boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
+                body.setTranslation({ x: 0, y: height(is), z: is }, true)
+                if (id < 4 && f % 5 === 0) lasers.spawn(1, { id: ++id, o: [0, height(is), is], d: [0, 0, -1], boost: 0, t: 0, ...(red ? { k: 'red' as const } : {}) })
                 lasers.fixedUpdate(FIXED_DT)
               }
               const alpha = acc / FIXED_DT, bonnet = was + (is - was) * alpha - nose
               lasers.update(1 / fps, alpha)
               for (let i = 0; i < plasma.volumes.drawn; i++) expect(tails.getZ(i)).toBeLessThanOrEqual(bonnet + 1e-3)
-              game.camera.position.set(0, 1, was + (is - was) * alpha)
+              game.camera.position.set(0, height(was), was + (is - was) * alpha)
             }
             expect(id).toBe(4)
             expect(sparks).not.toHaveBeenCalled()

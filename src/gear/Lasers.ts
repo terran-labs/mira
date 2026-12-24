@@ -203,8 +203,11 @@ const RED_PLASMA = new THREE.Color(4.2, 0.42, 0.2)
 const THIN = 0.0042
 /** How far round a vehicle its own hull is looked for, metres. */
 const HULL_REACH = 9
-/** A vehicle this far off a shot's line has turned away from it, metres: its hull no longer hides any of it. */
-const ASIDE = 3
+/**
+ * From the seat a shot off to one side is seen along its length, not end on: for each metre the
+ * vehicle has drifted off its line it starts this many metres further out, up to ASIDE_MOST.
+ */
+const ASIDE = 5, ASIDE_MOST = 12
 /** Offsets around the centre line Big Red checks for vehicles, as fractions of its radius. */
 /** The plasma's front ahead of the simulated shot, and its full length behind that front, metres. */
 const FRONT = LENGTH / 2
@@ -448,12 +451,13 @@ export class Lasers implements System {
   /**
    * Metres along the shot's line to the hull it left, as drawn this frame. A fast vehicle drives on
    * into the space its shot has just crossed, so from its own seat the plasma must start ahead of
-   * where the hull is now, or the driver's eye passes through the tail.
+   * where the hull is now, or the driver's eye passes through the tail. A jet flies a little off its
+   * nose too, which puts the shot above the canopy: it starts further out, not across the glass.
    */
   private hullNow(p: Projectile, dir: THREE.Vector3): number {
     if (!p.hull || !this.hooks.poseOf?.(p.shooter, this.alpha, this.hullAt, this.hullTurn)) return p.exit
     const to = this.look.copy(p.hull).applyQuaternion(this.hullTurn).add(this.hullAt).sub(p.origin), along = to.dot(dir)
-    return to.lengthSq() - along * along < ASIDE * ASIDE ? Math.max(p.exit, along) : p.exit
+    return Math.max(p.exit, along + Math.min(ASIDE_MOST, ASIDE * Math.sqrt(Math.max(0, to.lengthSq() - along * along))))
   }
 
   /**

@@ -9,7 +9,7 @@
  *     [--scenes tag,thunder,portal,wings,zorb] [--cams orbit,ride] [--times day,dusk,night]
  *     [--sizes desktop,phone] [--stills] [--probe]    any of the first four films that instead
  *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --cockpits
- *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --dash [--vehicles buggy,jet] [--fps 30]
+ *   node tools/gear-fx-clips.mjs --dir <built checkout> --out <folder> --dash [--vehicles buggy,jet] [--fps 30] [--gear red]
  *
  * Alpine Sierra, seed 894493, revision 2. A Buggy crosses AT on frame 0 already holding its scene's
  * speed: it is set down `back` metres short of there and driven for `lead` seconds first. Each clip is
@@ -80,15 +80,17 @@ const SCENES = {
   wings: { at: { x: -491, z: -371.5, heading: 0 }, gear: 'beam', speed: 28, lead: 6, back: 116.5, aside: 0, stills: [1.3, 2.0, 3.5, 5.0, 6.7], cues: [{ at: 1, wings: true }, { at: 6.4, wings: false }] },
   cockpit: { gear: 'beam', throttle: 0.35, lead: 4, stills: [0.7, 0.8, 0.817, 0.834, 0.85, 0.867, 0.884, 0.95], cues: [{ at: 0.8, shot: { ahead: 60 } }] },
   // Thunder into the ground close by, for the light it throws there.
-  glow: { gear: 'red', speed: 6.5, lead: 8, back: 53.9, aside: 0.1, stills: [1.1, 1.2, 1.25, 1.3, 1.35, 1.4, 1.5, 1.6], cues: [{ at: 0.8, shot: { ahead: 30, side: 4 }, red: true }] },
+  glow: { gear: 'red', speed: 6.5, lead: 8, back: 53.9, aside: 0.1, stills: [0.9, 0.95, 1, 1.05, 1.1, 1.2, 1.3, 1.5], cues: [{ at: 0.8, shot: { ahead: 13, side: 5 }, red: true }] },
   zorb: { gear: 'beam', speed: 11, lead: 8, back: 83.1, aside: -0.1, stills: [1.2, 1.6, 2.5, 4.0, 6.3], cues: [{ at: 1, zorb: true }, { at: 6, zorb: false }] },
 }
 
-const TRIGGER = [{ at: 0.5, fire: true }, { at: 3.5, fire: false }]
+/** Thunder (--gear red) charges while the trigger is held and leaves as it is let go. */
+const DASH_GEAR = opt('gear', 'beam')
+const TRIGGER = DASH_GEAR === 'red' ? [{ at: 0.3, fire: true }, { at: 2, fire: false }] : [{ at: 0.5, fire: true }, { at: 3.5, fire: false }]
 /** --dash, by vehicle. `air` is metres off the ground and `launch` the speed it is set flying at. */
 const DASH = {
-  buggy: { ...SCENES.wings, seconds: 4, cues: TRIGGER },
-  jet: { gear: 'beam', throttle: 1, air: 300, launch: 105, lead: 4, seconds: 4, stills: [], cues: TRIGGER },
+  buggy: { ...SCENES.wings, gear: DASH_GEAR, seconds: 4, cues: TRIGGER },
+  jet: { gear: DASH_GEAR, throttle: 1, air: 300, launch: 105, lead: 4, seconds: 4, stills: [], cues: TRIGGER },
 }
 
 const out = resolve(opt('out', '/tmp/mira825/clips')), dir = resolve(opt('dir', join(here, '..'))), tag = opt('tag', 'now')
@@ -204,6 +206,7 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
   let ack = null; socket.onmessage = () => { const a = ack; ack = null; a?.() }
   const send = (data) => new Promise((ok) => { ack = ok; socket.send(data) })
   let sending = null, built = 0
+  const before = window.__built?.length ?? 0
   const fired = new Map()
   try {
     for (let i = 0; i < seconds * fps; i++) {
@@ -236,7 +239,7 @@ async function film({ scene, cam, orbit, start, fps, seconds, epoch, hour, sink,
     g.input.state.special = false; if (g.input.state.zorb) g.input.toggleZorb()
     net.portals.clearOwn(); socket.close(); s.capture.end()
   }
-  return { trace, built, kind: s.player.kind, fired: fired.size, fromSeat: [...fired.values()].filter(Boolean).length }
+  return { trace, built, names: window.__built?.slice(before) ?? null, builtBefore: before, kind: s.player.kind, fired: fired.size, fromSeat: [...fired.values()].filter(Boolean).length }
 }
 
 /** In the page: how smooth and open the ground is each way from AT, for choosing its heading. */
@@ -266,14 +269,18 @@ try {
   for (const sizeName of review ? [...new Set(mine.map((r) => r[0]))] : list('sizes', cockpits || dash ? 'desktop' : 'desktop,phone')) {
     const size = SIZES[sizeName]
     const context = await browser.newContext({ viewport: { width: size.width, height: size.height }, deviceScaleFactor: size.ratio, isMobile: size.touch, hasTouch: size.touch })
-    await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now() })
+    await context.addInitScript(() => { const now = performance.now.bind(performance); window.__cinemaWall = () => now()
+      // Every pipeline the page builds, by name, so one built in view can be told.
+      const built = window.__built = [], D = window.GPUDevice?.prototype
+      for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) if (D?.[name]) { const make = D[name]; D[name] = function (d) { built.push(d.label); return make.call(this, d) } }
+    })
     const takes = []
     if (review) takes.push(...mine.filter((r) => r[0] === sizeName).map(([, time, cam, name]) => ({ time, cam, name, vehicle: 'buggy' })))
     else if (cockpits) for (const time of list('times', 'night')) for (const vehicle of COCKPITS) takes.push({ time, cam: 'ride', name: 'cockpit', vehicle })
     else if (dash) for (const time of list('times', 'night')) for (const vehicle of list('vehicles', 'buggy,jet')) takes.push({ time, cam: 'ride', name: 'dash', vehicle })
     else for (const time of list('times', 'day,dusk')) for (const cam of list('cams', 'orbit,ride')) for (const name of list('scenes', 'tag,thunder,portal,wings,zorb')) takes.push({ time, cam, name, vehicle: 'buggy' })
     for (const { time, cam, name, vehicle } of takes) {
-      const clip = `${tag}-${cockpits || dash ? `${name}-${vehicle}` : name}-${cam}-${time}-${sizeName}${FPS === 60 ? '' : `-${FPS}fps`}`, t0 = Date.now(), still = cockpits || has('stills')
+      const clip = `${tag}-${cockpits || dash ? `${name}-${vehicle}${dash && DASH_GEAR === 'red' ? '-thunder' : ''}` : name}-${cam}-${time}-${sizeName}${FPS === 60 ? '' : `-${FPS}fps`}`, t0 = Date.now(), still = cockpits || has('stills')
       const scene = dash ? DASH[vehicle] : cockpits && vehicle !== 'buggy' ? { ...SCENES[name], throttle: 0 } : SCENES[name]
       if (has('skip-done') && existsSync(join(out, `${clip}.json`))) continue
       const w = size.width * size.ratio, h = size.height * size.ratio
@@ -307,7 +314,7 @@ try {
           const by = lit[i].glass - lit.slice(i - 6, i).map((x) => x.glass).sort((a, b) => a - b)[3]
           if (by > jump.by) { jump.by = +by.toFixed(4); jump.at = lit[i].i }
         }
-        const report = { clip, code, kind: r.kind, fired: r.fired, fromSeat: r.fromSeat, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, at: r.trace[0].at, firstSecond: firstSecond(r.trace), errors: errors.splice(0) }
+        const report = { clip, code, kind: r.kind, fired: r.fired, fromSeat: r.fromSeat, glassJump: jump, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore, at: r.trace[0].at, firstSecond: firstSecond(r.trace), errors: errors.splice(0) }
         console.log(JSON.stringify(report))
         await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, start: startOf(scene), vehicle, hour: HOURS[time], stills: scene.stills, trace: r.trace }))
       } catch (e) { failed++; ff.stdin.end(); console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
