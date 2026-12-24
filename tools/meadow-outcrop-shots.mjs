@@ -3,7 +3,7 @@
  * and close, by day and in the Buggy's headlights. A capture for review, not a check.
  *
  *   MIRA_ROOM_PORT=8841 tools/heavy.sh node tools/meadow-outcrop-shots.mjs /tmp/out \
- *     [--seeds=853714,349433] [--sizes=desktop,phone] [--hours=10.5,2.37] [--knobs=0|1] \
+ *     [--seeds=853714,349433] [--sizes=desktop,phone] [--hours=10.5,2.37] \
  *     [--port=5233] [--url=http://127.0.0.1:5233/]
  *
  * With --url it uses a dev server that is already running and starts none of its own. It imports
@@ -11,12 +11,15 @@
  *
  * It runs unchanged on any checkout, so the same poses can be taken before and after a change:
  * the outcrops are picked from the world's own anchors (plantAlpineOutcroppings), which a change to
- * how an outcrop is drawn does not move. --knobs=1 adds terrain.meadowKnobs=1 to the world, which a
- * checkout without that setting ignores.
+ * how an outcrop is drawn does not move. The before of a pair is this tool on the older checkout.
  *
  * The owner's pose, 24 December 2026, seed 853714: Buggy at (-781.1, 23.4, 367.2), camera at
- * (-790.1, 24.1, 365.9), local solar hour 2.37, High. His rock is the outcrop anchored at
- * (-760.5, 366.1). The same pose is taken at each hour given. An outcrop's drive pose is 40 m off by
+ * (-790.1, 24.1, 365.9), local solar hour 2.37, High. His Diagnostics panel read "Yaw / pitch
+ * (rad): -1.41 / 2.57", which is the camera's rotation.y and rotation.x in three's default XYZ
+ * order (Shell.ts), not a heading and a tilt. For a camera with no roll those two numbers mean a
+ * heading of -1.71 rad and 5 degrees up: straight over the Buggy, as a chase camera looks. The
+ * take uses that direction and the chase camera's own field of view. His rock is the outcrop
+ * anchored at (-760.5, 366.1). The same pose is taken at each hour given. An outcrop's drive pose is 40 m off by
  * day and, at a night hour, 24 m off with the Buggy 14 m from the rock so its lamps reach it.
  * Desktop 1280 x 720 at level 3 (High, where the headlights first light the ground), phone
  * 915 x 412 at level 2 with the phone's own quality profile. The phone has no headlights at its
@@ -37,7 +40,6 @@ const opt = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.sli
 const seeds = opt('seeds', '853714,349433').split(',').map(Number)
 const sizes = opt('sizes', 'desktop,phone').split(',')
 const hours = opt('hours', '10.5,2.37').split(',').map(Number)
-const knobs = opt('knobs', '')
 const port = Number(opt('port', '5233'))
 const VIEW = { desktop: { width: 1280, height: 720, level: 3 }, phone: { width: 915, height: 412, level: 2 } }
 // A narrow window is not a phone: src/core/device.ts classes a page as a phone by its user agent alone.
@@ -45,7 +47,21 @@ const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, 
 const givenUrl = opt('url', '')
 /** A night hour: the sun is down and the headlights are what lights the rock. */
 const isNight = hour => hour < 5 || hour > 20
-const OWNER = { seed: 853714, buggy: [-781.1, 23.4, 367.2], eye: [-790.1, 24.1, 365.9], rock: [-760.5, 366.1] }
+const OWNER = { seed: 853714, buggy: [-781.1, 23.4, 367.2], eye: [-790.1, 24.1, 365.9], rock: [-760.5, 366.1], euler: { y: -1.41, x: 2.57 } }
+/**
+ * The way a camera with no roll looks, from the rotation.y and rotation.x its XYZ Euler angles show.
+ * With heading h and tilt t (R = Ry(h) Rx(t)): sin(y) = sin(h) cos(t) and tan(x) = sin(t) / (cos(h) cos(t)).
+ */
+const forwardOf = ({ x, y }) => {
+  let tilt = 0, heading = 0
+  for (let pass = 0; pass < 20; pass++) {
+    const sine = Math.max(-1, Math.min(1, Math.sin(y) / Math.cos(tilt)))
+    // rotation.x beyond a quarter turn means the camera faces the far half of the circle.
+    heading = Math.abs(x) > Math.PI / 2 ? Math.sign(sine || 1) * Math.PI - Math.asin(sine) : Math.asin(sine)
+    tilt = Math.atan(Math.tan(x) * Math.cos(heading))
+  }
+  return { heading, tilt, forward: [-Math.sin(heading) * Math.cos(tilt), Math.sin(tilt), -Math.cos(heading) * Math.cos(tilt)] }
+}
 setTimeout(() => { console.log('meadow-outcrop-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
 await mkdir(out, { recursive: true })
 
@@ -53,8 +69,8 @@ await mkdir(out, { recursive: true })
 // put them in the world code. Read from the source so the capture never drifts from the game.
 const sierraSource = await readFile(new URL('../shared/alpineSierra.ts', import.meta.url), 'utf8')
 const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)]
-  .filter(m => m[1] !== 'sun.timeOfDay' && (knobs === '' || m[1] !== 'terrain.meadowKnobs')).map(m => `${m[1]}=${m[2]}`).join(',')
-const world = knobs === '' ? sierra : `${sierra},terrain.meadowKnobs=${knobs}`
+  .filter(m => m[1] !== 'sun.timeOfDay').map(m => `${m[1]}=${m[2]}`).join(',')
+const world = sierra
 
 let server = null
 if (!givenUrl) {
@@ -120,6 +136,8 @@ const helpers = () => {
     })
     return { total: drawn.length, anchors: anchors.length, list }
   }
+  /** The chase camera's own field of view, which is what a player's screenshot was taken with. */
+  window.chaseFov = async () => (await import('/src/core/ChaseCamera.ts')).camFov.value
   /** Stand the Buggy at `at`, nose toward `toward`, braked. Its forward is -Z, so heading h faces (-sin h, -cos h). */
   window.park = (at, toward) => {
     const y = s.terrain.heightAt(at[0], at[1]) + 1
@@ -215,15 +233,19 @@ try {
     const outcrops = await page.evaluate(() => window.meadowOutcrops())
     const settings = await page.evaluate(() => {
       const d = window.mira.terrain.data
-      return { meadowKnobs: d.settings.meadowKnobs ?? null, geomorph: d.settings.alpineGeomorph ?? 0, backend: window.mira.game.backend }
+      return { revision: d.settings.alpineRevision ?? 0, geomorph: d.settings.alpineGeomorph ?? 0, backend: window.mira.game.backend }
     })
     console.log(JSON.stringify({ seed, size, profile, settings, drawn: outcrops.total, anchors: outcrops.anchors, meadow: outcrops.list.length, knobs: outcrops.list.filter(o => o.knob).length }))
 
     /** [name, pose] where a pose has eye, target, buggy (x, z), rock (x, z) and fov. */
     const poses = []
     if (seed === OWNER.seed) {
-      const [bx, by, bz] = OWNER.buggy
-      poses.push(['owner', { eye: OWNER.eye, target: [(bx + OWNER.rock[0]) / 2, by + 3.2, (bz + OWNER.rock[1]) / 2], buggy: [bx, bz], rock: OWNER.rock, fov: 62 }])
+      const [bx, , bz] = OWNER.buggy, [ex, ey, ez] = OWNER.eye
+      const { forward, heading, tilt } = forwardOf(OWNER.euler)
+      const fov = await page.evaluate(() => window.chaseFov())
+      console.log(JSON.stringify({ owner: { heading: +heading.toFixed(3), tiltDegrees: +(tilt * 180 / Math.PI).toFixed(1), forward: forward.map(n => +n.toFixed(3)), fov } }))
+      // The Buggy's nose is on the line from the camera through it, as a chase camera has it.
+      poses.push(['owner', { eye: OWNER.eye, target: [ex + forward[0] * 30, ey + forward[1] * 30, ez + forward[2] * 30], buggy: [bx, bz], rock: [bx + (bx - ex), bz + (bz - ez)], fov }])
     }
     const chosen = pick(outcrops.list, seed)
     for (const [k, site] of chosen.entries()) {
@@ -255,6 +277,8 @@ try {
           throw new Error(`${name} at hour ${hour}: the sun stands at y ${sunY}, which is not ${isNight(hour) ? 'night' : 'day'}`)
         }
         const file = `${name}-seed${seed}-${size}-h${hour}.png`
+        // Anything the interface has shown since entry (a tool list, a hint) is hidden again.
+        await page.evaluate(() => window.hideUi())
         await page.screenshot({ path: `${out}/${file}` })
         const state = await page.evaluate(p => {
           const s = window.mira, v = s.player.body.linvel(), at = s.player.object.position
