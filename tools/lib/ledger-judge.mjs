@@ -97,7 +97,7 @@ export function traceOf(branch, record, options = DEFAULTS) {
 /**
  * @param record { now, beta: {version, at, train}, branches, accepted, worktrees, threads, accounts, jobs }
  *   A part that could not be read is null, and is named in `record.problems` as { source, text }.
- * @returns { headline, stopped, stoppers, rows, counts }
+ * @returns { headline, stopped, stoppers, rows, counts, attention }; attention(issue) says who is on an issue
  */
 export function judge(record, overrides = {}) {
   const options = { ...DEFAULTS, ...overrides }
@@ -110,7 +110,7 @@ export function judge(record, overrides = {}) {
   const describe = (t) => {
     const wake = wakeOf(t, threads)
     const spent = t.status === 'running' ? null : spentScope(t, record.accounts, now, options)
-    return { id: t.id, title: t.title, status: t.status, last: t.last, wake, spent, titled: true }
+    return { id: t.id, title: t.title, status: t.status, last: t.last, account: t.account, model: t.model, wake, spent, titled: true }
   }
   /** Whether anybody works on something: the owners, the level it earns, and why. */
   const attention = (what, tipAt) => {
@@ -174,7 +174,9 @@ export function judge(record, overrides = {}) {
       else add({ ...row, level: 'red', since: b.at, reasons: [{ kind: 'accepted-unnamed', text: 'Accepted, tip not named.' }], next: `git push origin ${b.sha}:refs/accepted/${name}` })
     } else if (b.labels.includes('needs-owner')) add({ ...row, level: 'owner', reasons: [{ kind: 'owner', text: 'Waits on the owner.' }], notes: [...row.notes, on.why] })
     else if (b.labels.includes('later')) add({ ...row, level: 'parked', reasons: [{ kind: 'parked', text: 'Parked on purpose: labelled later.' }] })
-    else if (on.level === 'red') add({ ...row, level: 'red', since: on.since, reasons: [{ kind: 'nobody', text: on.why }], next: on.who.length ? `Wake or reassign ${on.who[0].id.slice(0, 8)}, or label the issue later.` : 'Give it a builder, or label the issue later.' })
+    // built-unshipped alone does not say parked: somebody has to have written down what is left.
+    else if (b.left && on.level !== 'ok') add({ ...row, level: 'parked', reasons: [{ kind: 'parked', text: `Parked on purpose. Left: ${b.left}.` }] })
+    else if (on.level === 'red') add({ ...row, level: 'red', since: on.since, reasons: [{ kind: 'nobody', text: on.why }], next: on.who.length ? `Wake or reassign ${on.who[0].id.slice(0, 8)}, or park it: say what is left in a Left-behind trailer on its tip.` : 'Give it a builder, or park it: say what is left in a Left-behind trailer on its tip.' })
     else add({ ...row, level: on.level, since: on.since, reasons: [{ kind: 'worked', text: on.why }] })
   }
 
@@ -189,11 +191,13 @@ export function judge(record, overrides = {}) {
   }
 
   for (const w of record.worktrees ?? []) {
-    if (!w.unpushed && !w.files) continue
-    const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files ? w.newestEdit ?? 0 : 0) || null
-    const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`].filter(Boolean).join(' and ')
-    const level = w.backedUp ? 'done' : at && now - at < options.freshMs ? 'watch' : 'red'
+    if (!w.unpushed && !w.files && !w.untracked) continue
+    const at = Math.max(w.unpushed ? w.newestCommit ?? 0 : 0, w.files || w.untracked ? w.newestEdit ?? 0 : 0) || null
+    const what = [w.unpushed && `${w.unpushed} commit${w.unpushed > 1 ? 's' : ''} on no remote branch`, w.files && `${w.files} changed file${w.files > 1 ? 's' : ''} not committed`, w.untracked && `${w.untracked} new file${w.untracked > 1 ? 's' : ''} nobody added`].filter(Boolean).join(' and ')
+    // New files alone are as often scratch as work, so they are shown and do not go red by themselves.
+    const level = w.backedUp ? (w.skipped?.length ? 'watch' : 'done') : (at && now - at < options.freshMs) || !(w.unpushed || w.files) ? 'watch' : 'red'
     add({ key: `disk:${w.path}`, issue: w.issue, title: w.title ?? '', branch: w.branch, tip: w.head?.slice(0, 9) ?? null, at, path: w.path, who: known ? ownersOf({ issue: w.issue, path: w.path }, threads, options).map(describe) : [], level, since: at,
+      notes: w.skipped?.length ? [`Never copied, and nothing else will save them: ${w.skipped.slice(0, 12).join(', ')}${w.skipped.length > 12 ? ` and ${w.skipped.length - 12} more` : ''}.`] : [],
       reasons: [{ kind: 'one-disk', text: w.backedUp ? `${what}, copied: ${w.backedUp}.` : `On this disk only: ${what}.` }],
       next: w.unpushed && w.branch ? `git -C ${w.path} push origin HEAD:refs/heads/${w.branch}` : `Commit and push from ${w.path}, or drop it.` })
   }
@@ -217,7 +221,7 @@ export function judge(record, overrides = {}) {
   const headline = blind.length ? `New work is stopped: this run could not read ${blind.map((p) => p.source).join(' or ')}`
     : stoppers.length ? `New work is stopped: ${stoppers.length} row${stoppers.length > 1 ? 's' : ''} red for more than two hours`
       : 'New work may start'
-  return { headline, stopped: blind.length > 0 || stoppers.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts }
+  return { headline, stopped: blind.length > 0 || stoppers.length > 0, stoppers: stoppers.map((r) => r.key), rows, counts, attention: (issue) => attention({ issue }, null) }
 }
 
 /**
@@ -236,6 +240,17 @@ export function nudgesFor(rows, { now, nudged = {}, limit = 3, days = 7 }) {
     if (chosen.length === limit) break
   }
   return chosen
+}
+
+/** Red rows by the thread that last held them, largest first; rows no thread held come last under null. */
+export function triage(rows) {
+  const groups = new Map()
+  for (const row of rows.filter((r) => r.level === 'red')) {
+    const holder = row.who[0] ?? null, key = holder?.id ?? null
+    if (!groups.has(key)) groups.set(key, { thread: holder && { id: holder.id, title: holder.title, status: holder.status, last: holder.last, account: holder.account, model: holder.model, spent: holder.spent, wake: holder.wake.text }, rows: [] })
+    groups.get(key).rows.push({ key: row.key, issue: row.issue, branch: row.branch, tip: row.tip, kinds: row.reasons.map((r) => r.kind), next: row.next })
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.thread) - Number(!b.thread) || b.rows.length - a.rows.length)
 }
 
 /** Issues whose only fault is a missing state label, for --label. */

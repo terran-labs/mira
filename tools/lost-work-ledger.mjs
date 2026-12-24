@@ -7,7 +7,11 @@
  *     --out <folder>    where they go; default <main checkout>/.runtime/ledger
  *     --label           also add a missing built-unshipped label
  *     --nudge           also send a stopped builder one message, once per tip, at most three a run
+ *     --triage          read nothing new: print the last run's red rows by the thread that last held them,
+ *                       with its account, model and allowance (the same list is `triage` in ledger.json)
  *     --gate            exit 3 when lost work stops new work (ops/PROTOCOL.md)
+ *     --answer <key> "<answer>"   record what became of something the owner asked for, and stop there:
+ *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key
  *     --host-state <folder>   Vorteo's state, default $PASEO_HOME or ~/.local/share/vorteo-host/state/host
  *
  * It reads: unmerged remote branches (tools/unshipped-report.mjs), accepted tips (tools/accepted.mjs),
@@ -15,26 +19,36 @@
  * deadlines, account allowance, and the files nexus-collector.json and local-rescue.json that two
  * sibling tools leave in the same folder. tools/lib/ledger-judge.mjs decides what is red.
  *
+ * The page also lists what the owner asked for in the last week and what became of each
+ * (tools/lib/ledger-asks.mjs). Those rows are counted on their own and do not stop new work.
+ *
  * With no flags it changes nothing but its own folder. It never stops a process, runs a suite, a build
  * or a browser, posts a comment, pushes or prints a credential. It fetches nothing: it says on the page
  * when GitHub has branches this checkout has not seen. The page quotes private things (thread names):
  * the folder is readable by its owner alone and ignores itself in git.
  */
 import { execFile, execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { carries, readAccepted } from './accepted.mjs'
-import { age, issuesIn, judge, labelsFor, nudgesFor, when } from './lib/ledger-judge.mjs'
+import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
+import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
+import { age, issuesIn, judge, labelsFor, nudgesFor, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
 const exec = promisify(execFile)
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WEEK = 7 * 24 * 3_600_000
-const run = async (cmd, args, options = {}) => (await exec(cmd, args, { encoding: 'utf8', maxBuffer: 256 << 20, ...options })).stdout
+// Nothing here waits for ever: a call that hangs is ended, and the page names what could not be read.
+const run = async (cmd, args, options = {}) => (await exec(cmd, args, { encoding: 'utf8', maxBuffer: 256 << 20, timeout: 900_000, ...options })).stdout
+/** One plain line from a failed call: paseo writes its errors as JSON, git and gh as text. */
+const why = (error) => { const text = String(error.stderr || error.stdout || error.message).trim(); return (/"message":\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? text.split('\n')[0]).slice(0, 200) }
+/** Vorteo's command, told which state it belongs to: outside an agent's thread nothing says so. */
+const paseo = (state, ...args) => run('paseo', args, { env: { ...process.env, PASEO_HOME: state } })
 const time = (iso) => { const at = Date.parse(iso ?? ''); return Number.isFinite(at) ? at : null }
 
 /** `work` over `items`, a few at a time: this Mac has other things to do. */
@@ -86,9 +100,10 @@ export function worktreesFrom(rescue, now) {
   const good = time(rescue?.goodAt ?? rescue?.at)
   if (rescue?.version !== 1 || !good || now - good > 2 * 3_600_000) return null
   return rescue.rows.map((r) => {
-    const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !r.files || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
-    return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, newestEdit: edited,
-      backedUp: pushed && copied ? [r.pushedTo && `pushed to ${r.pushedTo}`, r.files && `copied ${when(time(r.copiedAt))}`].filter(Boolean).join(', ') : null }
+    const edited = time(r.newestEdit), pushed = !r.unpushed || Boolean(r.pushedTo), copied = !(r.files || r.untracked) || (r.copiedAt && (!edited || edited <= time(r.copiedAt)))
+    return { path: r.path ?? `(no worktree) ${r.branch}`, branch: r.branch, head: r.head, unpushed: r.unpushed, newestCommit: time(r.lastCommitAt ?? r.newestEdit), files: r.files, untracked: r.untracked ?? 0, newestEdit: edited,
+      skipped: Object.values(r.skipped ?? {}).filter(Array.isArray).flat(),
+      backedUp: pushed && copied ? [r.pushedTo && `pushed to ${r.pushedTo}`, (r.files || r.untracked) && `copied ${when(time(r.copiedAt))}`].filter(Boolean).join(', ') : null }
   })
 }
 
@@ -130,7 +145,7 @@ async function walkWorktrees(root, common, always) {
 
 /** Which of these issues name one of their branches or its tip, from their text on GitHub. */
 async function issueText(root, numbers) {
-  const [, owner, name] = /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/.exec((await run('git', ['remote', 'get-url', 'origin'], { cwd: root })).trim())
+  const [owner, name] = await repoOf(root)
   const text = new Map(), batches = []
   for (let i = 0; i < numbers.length; i += 40) batches.push(numbers.slice(i, i + 40))
   await pool(batches, async (batch) => {
@@ -141,23 +156,50 @@ async function issueText(root, numbers) {
   return text
 }
 
+const repoOf = async (root) => /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/.exec((await run('git', ['remote', 'get-url', 'origin'], { cwd: root })).trim()).slice(1)
+
+/** Every issue changed since `since`, with its text: { number, state, labels, text }. */
+async function issuesSince(root, since) {
+  const [owner, name] = await repoOf(root), out = []
+  for (let after = ''; ;) {
+    const query = `{repository(owner:"${owner}",name:"${name}"){issues(first:50${after},orderBy:{field:UPDATED_AT,direction:DESC},filterBy:{since:"${new Date(since).toISOString()}"}){pageInfo{hasNextPage endCursor} nodes{number state labels(first:20){nodes{name}} body comments(last:100){nodes{body}}}}}}`
+    const { nodes, pageInfo } = JSON.parse(await run('gh', ['api', 'graphql', '-f', `query=${query}`], { cwd: root })).data.repository.issues
+    out.push(...nodes.map((i) => ({ number: i.number, state: i.state, labels: i.labels.nodes.map((l) => l.name), text: [i.body, ...i.comments.nodes.map((c) => c.body)].join('\n') })))
+    if (!pageInfo.hasNextPage) return out
+    after = `,after:"${pageInfo.endCursor}"`
+  }
+}
+
+/** The owner's messages of the last week in this project's threads, as Vorteo stored them. */
+function ownerMessages(state, agents, now) {
+  return agents.flatMap((a) => {
+    const folder = join(state, 'task-owner-evidence', createHash('sha256').update(a.id).digest('hex'))
+    if (!existsSync(folder)) return []
+    return readdirSync(folder).map((f) => { try { return JSON.parse(readFileSync(join(folder, f), 'utf8')) } catch { return null } })
+      .filter((m) => typeof m?.text === 'string' && m.principalId === 'owner' && now - time(m.receivedAt) < WEEK)
+      .map((m) => ({ key: `${a.id.slice(0, 8)}:${m.sequence}`, at: time(m.receivedAt), text: m.text, thread: a.title ?? 'untitled', threadId: a.id }))
+  })
+}
+
 /** Read everything at once. A part that fails is null and is named in `problems`; `blind` ones stop new work. */
 async function readRecord({ root, common, out, state, memory }) {
   const now = Date.now(), problems = []
-  const part = async (source, blind, work) => { try { return await work() } catch (error) { problems.push({ source, blind, text: String(error.stderr || error.message).trim().split('\n')[0].slice(0, 200) }); return null } }
+  const part = async (source, blind, work) => { try { return await work() } catch (error) { problems.push({ source, blind, text: why(error) }); return null } }
   const json = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch { return null } }
 
   const folder = (name) => readdirSync(join(state, name), { recursive: true }).filter((f) => f.endsWith('.json')).map((f) => json(join(state, name, f))).filter(Boolean)
   const trees = new Set(gitSync('git', ['worktree', 'list', '--porcelain'], root).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)))
   const inRepo = (cwd) => typeof cwd === 'string' && (cwd === root || cwd.startsWith(`${root}/`) || cwd.startsWith(`${root}-`) || trees.has(cwd))
   const agents = (await part('the threads', true, async () => folder('agents'))) ?? []
-  const threads = part('the threads', true, async () => threadsFrom({ list: JSON.parse(await run('paseo', ['ls', '-a', '--json'])), records: agents, schedules: folder('schedules'), watches: json(join(state, 'finish-subscriptions.json')) ?? [],
+  const threads = part('the threads', true, async () => threadsFrom({ list: JSON.parse(await paseo(state, 'ls', '-a', '--json')), records: agents, schedules: folder('schedules'), watches: json(join(state, 'finish-subscriptions.json')) ?? [],
     journals: new Map(agents.filter((a) => inRepo(a.cwd) && !a.archivedAt).map((a) => { try { return [a.id, readFileSync(join(state, 'agent-journals', `${a.id}.json`), 'utf8')] } catch { return [a.id, ''] } })), inRepo }))
   const patchFile = join(out, 'patches.txt')
   const branches = part('the branches', true, async () => {
     const rows = JSON.parse(await run(process.execPath, [join(HERE, 'unshipped-report.mjs'), '--json', `--patches=${patchFile}`], { cwd: root }))
     if (!rows.some((r) => r.labels.length)) throw new Error('GitHub gave no issue labels')
-    return rows.map((r) => ({ ...r, at: r.at * 1000 }))
+    // What a parked branch says is left: a Left-behind trailer on its own tip, naming itself.
+    const left = new Map((await run('git', ['for-each-ref', '--format=%(refname:lstrip=3)%09%(trailers:key=Left-behind,valueonly,separator=%x2C)', 'refs/remotes/origin'], { cwd: root })).split('\n').filter((l) => l.split('\t')[1]).map((l) => { const [name, value] = l.split('\t'); return [name, parseLeftBehind(value).get(name)] }))
+    return rows.map((r) => ({ ...r, at: r.at * 1000, left: left.get(r.branch.replace(/^origin\//, '')) ?? null }))
   })
   const beta = part('the newest beta', true, async () => {
     const found = resolveLiveBeta((cmd, args) => gitSync(cmd, args, root))
@@ -175,10 +217,21 @@ async function readRecord({ root, common, out, state, memory }) {
   const walked = part('the worktrees', false, async () => (fromRescue ? { rows: fromRescue.filter((w) => now - Math.max(w.newestCommit ?? 0, w.newestEdit ?? 0) < WEEK) }
     : walkWorktrees(root, common, new Set([...agents.filter((a) => !a.archivedAt).map((a) => a.cwd), ...(memory.worktrees ?? []).map((w) => w.path)]))))
 
+  // Quotations found once are remembered, so later runs read only the issues that changed since.
+  const asked = part("the owner's requests", false, async () => {
+    const { asks, skipped } = asksFrom(ownerMessages(state, agents.filter((a) => inRepo(a.cwd)), now))
+    if (!asks.length) return { asks, skipped, quoted: {}, issues: new Map(), readAt: now }
+    const changed = await issuesSince(root, memory.asks ? memory.asks.readAt - 600_000 : now - WEEK)
+    const quoted = { ...memory.asks?.quoted, ...quotedOn(asks, changed) }
+    const issues = new Map([...(memory.asks?.issues ?? []), ...changed.map((i) => [i.number, { state: i.state, labels: i.labels }])])
+    return { asks, skipped, quoted: Object.fromEntries(asks.filter((a) => quoted[a.key]).map((a) => [a.key, quoted[a.key]])), issues, readAt: now }
+  })
+
   const record = { now, problems, threads: await threads, branches: await branches, beta: await beta, accounts: accountsFrom(json(join(state, 'provider-usage-history.json'))) }
   if (await behind) problems.push({ source: 'GitHub', text: `${await behind} branches on GitHub are newer than this checkout. Run git fetch origin --prune, then this again.` })
   for (const [name, file] of [['The Nexus collector', collector], ['The local rescue', rescue]]) {
     const good = time(file?.goodAt ?? file?.at)
+    if (file?.notWorktrees?.length) problems.push({ source: name, text: `Nobody can say what changed in these folders, their git link is gone: ${file.notWorktrees.map((w) => w.path ?? w).join(', ')}.` })
     if (file && (!file.ok || now - good > 2 * 3_600_000)) problems.push({ source: name, text: `${name} last worked ${good ? `${age(now - good)} ago` : 'at an unknown time'}${file.problem ? `: ${file.problem}` : '.'}` })
   }
   const jobsFresh = collector?.version === 1 && now - time(collector.goodAt ?? collector.at) < 2 * 3_600_000
@@ -201,13 +254,14 @@ async function readRecord({ root, common, out, state, memory }) {
   record.worktrees = found && found.rows.map(({ patches, ...w }) => {
     const issue = w.branch ? issueOf(w.branch) : issueOf(`x/${w.path.split('/').at(-1)}`)
     return { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed, issue, title: titles.get(issue) ?? '' }
-  }).filter((w) => w.unpushed || w.files)
+  }).filter((w) => w.unpushed || w.files || w.untracked)
   const byBranch = new Map((record.worktrees ?? []).filter((w) => w.branch).map((w) => [w.branch, w.path]))
   for (const b of record.branches ?? []) b.path = byBranch.get(b.branch.replace(/^origin\//, ''))
+  record.asked = await asked
   return record
 }
 
-const gitSync = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'ignore'] })
+const gitSync = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', maxBuffer: 64 << 20, timeout: 300_000, stdio: ['ignore', 'pipe', 'ignore'] })
 
 const nudgeText = ({ row, who }) => `From the lost work ledger (tools/lost-work-ledger.mjs), one message for this tip. ${row.issue ? `#${row.issue}, ` : ''}branch ${row.branch} at ${row.tip} is on no beta. You stopped ${when(who.last)} and nothing on record will wake you. Carry on from what is pushed, or reply with what blocks you and who can lift it. If you are waiting for a job, set yourself a heartbeat that reads its result. Label the issue built-unshipped if it is not.`
 
@@ -223,30 +277,52 @@ async function main(argv) {
   chmodSync(out, 0o700)
   writeFileSync(join(out, '.gitignore'), '*\n')
   const dataFile = join(out, 'ledger.json')
+  const answersFile = join(out, 'answers.json')
+  let answers = {}
+  if (existsSync(answersFile)) answers = JSON.parse(readFileSync(answersFile, 'utf8'))
+  if (flag('--answer')) {
+    const key = value('--answer'), text = argv[argv.indexOf('--answer') + 2]
+    if (!/^[0-9a-f]{8}:\d+$/.test(key ?? '') || !parseAnswer(text)) { console.error('usage: --answer <key from the page> "#1051" | "card ..." | "answered ..." | "not work ..."'); return 2 }
+    writeFileSync(`${answersFile}.draft`, JSON.stringify({ ...answers, [key]: text }, null, 1), { mode: 0o600 })
+    renameSync(`${answersFile}.draft`, answersFile)
+    console.log(`Recorded for ${key}: ${text}`)
+    return 0
+  }
+  if (flag('--triage')) {
+    const last = JSON.parse(readFileSync(dataFile, 'utf8'))
+    console.log(`${last.headline}. Read ${age(Date.now() - time(last.at))} ago.`)
+    for (const { thread: t, rows } of last.triage) {
+      console.log(`\n${t ? `${t.id.slice(0, 8)}  ${t.title}\n  ${t.status}, last turn ${when(t.last)}, ${t.account.replace(/-account-(\w{8})[\w-]*/, ' $1')}, ${t.model}, ${t.spent ? `OUT OF ${t.spent.toUpperCase()}` : 'has allowance'}` : 'No thread'}: ${rows.length} red`)
+      for (const r of rows) console.log(`  ${r.issue ? `#${r.issue}` : '-'}  ${r.kinds.join('+')}  ${r.branch ?? r.key}${r.tip ? ` at ${r.tip}` : ''}`)
+    }
+    return 0
+  }
   let memory = {}
   try { memory = JSON.parse(readFileSync(dataFile, 'utf8')) } catch { /* the first run here */ }
 
   const record = await readRecord({ root, common, out, state, memory: { ...memory.memory, worktrees: memory.worktrees } })
   const verdict = judge(record)
+  const asks = record.asked && judgeAsks({ ...record.asked, answers, threads: record.threads, now: record.now, standing: standingOf(record.asked.issues, verdict.rows, verdict.attention) })
   const actions = []
   if (flag('--label')) for (const issue of labelsFor(verdict.rows)) {
-    try { await run('gh', ['issue', 'edit', String(issue), '--add-label', 'built-unshipped'], { cwd: root }); actions.push(`Labelled #${issue} built-unshipped.`) } catch (error) { actions.push(`Could not label #${issue}: ${String(error.stderr || error.message).split('\n')[0]}`) }
+    try { await run('gh', ['issue', 'edit', String(issue), '--add-label', 'built-unshipped'], { cwd: root }); actions.push(`Labelled #${issue} built-unshipped.`) } catch (error) { actions.push(`Could not label #${issue}: ${why(error)}`) }
   }
   const nudged = { ...memory.memory?.nudged }
   if (flag('--nudge')) for (const pick of nudgesFor(verdict.rows, { now: record.now, nudged })) {
     // Asked again just before sending: a message must never land in a turn that has since begun, and
     // `steer` joins one rather than cancelling it if it does.
     try {
-      const { Status } = JSON.parse(await run('paseo', ['inspect', '--json', pick.who.id]))
+      const { Status } = JSON.parse(await paseo(state, 'inspect', '--json', pick.who.id))
       if (!['idle', 'closed'].includes(Status)) continue
-      await run('paseo', ['send', pick.who.id, '--behavior', 'steer', '--no-wait', '--prompt', nudgeText(pick)])
+      await paseo(state, 'send', pick.who.id, '--behavior', 'steer', '--no-wait', '--prompt', nudgeText(pick))
       nudged[`${pick.row.branch}@${pick.row.tip}`] = new Date().toISOString()
       actions.push(`Told "${pick.who.title}" about ${pick.row.branch}.`)
-    } catch (error) { actions.push(`Could not tell "${pick.who.title}": ${String(error.stderr || error.message).split('\n')[0]}`) }
+    } catch (error) { actions.push(`Could not tell "${pick.who.title}": ${why(error)}`) }
   }
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, looked: record.looked, accounts: record.accounts, rows: verdict.rows, worktrees: record.worktrees, memory: { nudged, accepted } }
+    problems: record.problems, actions, beta: record.beta, looked: record.looked, accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    memory: { nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) {
     writeFileSync(`${file}.draft`, text, { mode: 0o600 })
     renameSync(`${file}.draft`, file)
@@ -254,6 +330,7 @@ async function main(argv) {
   console.log(verdict.headline)
   for (const p of record.problems) console.log(`Could not see everything: ${p.source}: ${p.text}`)
   for (const a of actions) console.log(a)
+  if (asks) console.log(`The owner's requests: ${asks.filter((a) => a.level === 'red').length} of ${asks.length} red`)
   console.log(`${Object.entries(verdict.counts).map(([k, n]) => `${n} ${k}`).join(', ')}; ${data.seconds} s; ${join(out, 'ledger.html')}`)
   return flag('--gate') && verdict.stopped ? 3 : 0
 }

@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { issuesIn, judge, labelsFor, nudgesFor } from './lib/ledger-judge.mjs'
+import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
+import { issuesIn, judge, labelsFor, nudgesFor, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
 
@@ -45,6 +46,39 @@ test('red: a labelled branch whose thread is idle with nothing due to wake it, a
   const spent = { record: { accounts: { acct: [{ scope: 'weekly_model_opus', percent: 100, at: NOW }] } } }
   assert.equal(level({ heartbeat: { next: NOW + H } }, spent), 'red')
   assert.equal(level({ heartbeat: { next: NOW + H }, model: 'claude-fable-5-2' }, spent), 'ok')
+})
+
+// The coordinator, 24 December 2026: parked means somebody wrote down what is left.
+test('parked: labelled later, or a branch whose tip says what is left; built-unshipped alone is not parked', () => {
+  assert.equal(only({ branches: [branch({ labels: ['later'], state: 'later' })] }).level, 'parked')
+  const row = only({ branches: [branch({ left: 'phone frames, then review' })] })
+  assert.deepEqual([row.level, row.reasons[0].text], ['parked', 'Parked on purpose. Left: phone frames, then review.'])
+  assert.equal(only({ branches: [branch({ labels: [], state: 'OPEN, NO STATE LABEL', tracked: false, left: 'review' })] }).level, 'red')
+})
+
+test('triage gathers red rows under the thread that last held them, with what it would take to wake it', () => {
+  const { rows } = judge(record({ branches: [branch(), branch({ branch: 'origin/fix/11-b' }), branch({ branch: 'origin/fix/12-c', issue: 12 })], threads: [thread()], accounts: { acct: [{ scope: 'weekly', percent: 100, at: NOW }] } }))
+  const [first, last] = triage(rows)
+  assert.deepEqual([first.thread.id, first.thread.account, first.thread.model, first.thread.spent, first.rows.length], ['builder-1', 'acct', 'claude-opus-5-6', 'allowance', 2])
+  assert.deepEqual([last.thread, last.rows.map((r) => r.issue)], [null, [12]])
+})
+
+test("the owner's requests: one row each, answered by an issue that moves, a recorded answer, or red after an hour", () => {
+  const said = (n, text, at = NOW - 5 * H) => ({ key: `4d899dad:${n}`, at, text, thread: 'Factory', threadId: 'builder-1' })
+  const pads = 'The lily pads should smoothly move around when vehicles get close to them.'
+  const { asks, skipped } = asksFrom([said(1, pads), said(2, pads), said(3, 'From the M5 coordinator thread, for your information only.'), said(4, 'I just switched you to another account, please continue now.'), said(5, 'Yes.'),
+    said(6, 'Horns should stay on for as long as the key is pressed.'), said(7, 'Please disable it on all layers below high.'), said(8, 'What is the status of the arch right now?'), said(9, 'Make the snow deeper on the north side please.', NOW - H / 2)])
+  assert.deepEqual([asks.length, asks[0].also.length, skipped], [5, 1, { relayed: 1, housekeeping: 1, short: 1 }])
+  const quoted = quotedOn(asks, [{ number: 1051, text: `He said:\n> The lily pads should smoothly move around when vehicles get close to them!` }, { number: 1039, text: '"horns should stay on for as long as the key is pressed"' }])
+  assert.deepEqual(quoted, { '4d899dad:1': [1051], '4d899dad:6': [1039] })
+  const issues = new Map([[1051, { state: 'OPEN', labels: [] }], [1039, { state: 'CLOSED', labels: [] }]])
+  const verdict = judge(record({ threads: [thread({ last: NOW - H })] }))
+  const level = (answers = {}) => Object.fromEntries(judgeAsks({ asks, quoted, answers, threads: [thread({ last: NOW - H })], now: NOW, standing: standingOf(issues, verdict.rows, verdict.attention) }).map((r) => [r.key.split(':')[1], r.level]))
+  // On an issue nobody works on is not an answer (#1051 had no builder); shipped is.
+  assert.deepEqual(level(), { 1: 'red', 6: 'done', 7: 'red', 8: 'watch', 9: 'watch' })
+  assert.equal(level({ '4d899dad:7': 'not work: superseded' })[7], 'done')
+  assert.equal(level({ '4d899dad:7': '#1039' })[7], 'done')
+  assert.equal(parseAnswer('maybe later'), null)
 })
 
 test('a coordinator that lists every issue is nobody working on them', () => {
@@ -90,6 +124,9 @@ test('the local rescue file is believed only while it is fresh, and an edit afte
   assert.equal(worktreesFrom(file({}, { newestEdit: iso(NOW) }), NOW)[0].backedUp, null)
   assert.equal(worktreesFrom(file({}, { unpushed: 1 }), NOW)[0].backedUp, null)
   assert.equal(worktreesFrom(file({ goodAt: iso(NOW - 3 * H) }), NOW), null)
+  // A copy leaves some files out, by name. Those exist nowhere else, so the row is not finished.
+  const partly = only({ worktrees: worktreesFrom(file({}, { skipped: { secretLike: ['notes.key'], buildOutput: 3 } }), NOW).map((w) => ({ ...w, issue: 11 })) })
+  assert.deepEqual([partly.level, partly.notes[0]], ['watch', 'Never copied, and nothing else will save them: notes.key.'])
   assert.equal(worktreesFrom(null, NOW), null)
 })
 

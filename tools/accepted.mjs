@@ -15,6 +15,8 @@
  * `check` exits 0 when it does, 1 when an accepted tip is missing, 2 when the list could not be read.
  * To leave a branch behind on purpose, say so in a commit on the train, and the next train asks again:
  *   git commit --allow-empty -m "Leave the test audit for the next train" -m "Left-behind: fix/933-test-audit (waits for #1050)"
+ * Only commits made on the train itself count, not those a merge brings: a parked work branch says what
+ * is left of it with the same trailer on its tip (ops/PROTOCOL.md, tools/lost-work-ledger.mjs).
  * A branch rebased or changed on the way into the train has a new tip: accept that one.
  */
 import { execFileSync } from 'node:child_process'
@@ -48,7 +50,7 @@ export const parseLeftBehind = (text) => new Map(text.split('\n').map((l) => /^\
 export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
   let previous = null
   try { previous = previousBetaCommit(readFileSync(join(cwd, 'release-notes/betas.tsv'), 'utf8')) } catch { /* the whole history is read */ }
-  const left = parseLeftBehind(git(cwd, 'log', '--format=%(trailers:key=Left-behind,valueonly)', previous ? `${previous}..${rev}` : rev))
+  const left = parseLeftBehind(git(cwd, 'log', '--first-parent', '--no-merges', '--format=%(trailers:key=Left-behind,valueonly)', previous ? `${previous}..${rev}` : rev))
   const out = { missing: [], left: [], carried: [] }
   for (const a of accepted) {
     if (carries(cwd, rev, a.sha)) out.carried.push(a)

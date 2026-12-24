@@ -33,7 +33,7 @@ never change).
 ## The two steps
 
 1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (gap, dry run, load gate, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (accepted work check, gap, dry run, load gate, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in

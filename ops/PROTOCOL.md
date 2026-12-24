@@ -53,11 +53,14 @@ Git and GitHub issues are the sole record of built work (never chat history or m
 1. **On the next beta train:** labelled `ready-to-merge`, accepted tip named.
 2. **Being worked or reviewed:** live worker named on the coordinator's checklist.
 3. **Waiting on the owner:** labelled `needs-owner`, with an open Question Card stating the decision needed.
-4. **Unfinished and parked:** labelled `built-unshipped`, with a comment listing what remains.
+4. **Unfinished and parked:** labelled `later`, or labelled `built-unshipped` with what is left written on the branch tip as a trailer: `Left-behind: <branch> (what is left)`. Without either it is not parked, it is stopped.
 5. **Dropped or superseded:** noted on the issue and branch deleted.
 
 Operating rules:
-- **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label tested revisions `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
+- **Lost work stops new work** (the owner, 24 December 2026, #1063). `node tools/lost-work-ledger.mjs` rebuilds one private page from git, GitHub and Vorteo, and its first line says whether new work may start. While any row has been red for more than two hours, start no new work: give that row a builder, ship it, park it or drop it first (`--triage` lists the red rows by the thread that last held them). A row is red when a branch has commits and no state, when nobody is on it and nothing is due to wake its thread, when an accepted tip is not on the newest beta, when a hold is past its end, or when work is on one disk only. The page quotes private things: never commit it or post it.
+- **Accepted means the next beta.** The coordinator accepts a tip with `node tools/accepted.mjs accept <branch>`, which records it in git and prints the line for the issue. `tools/ship.sh --beta` stops when an accepted tip is not in the train, unless a commit on the train says `Left-behind: <branch> (why)`. The next train asks again.
+- **A pause has an end.** Hold a thread with a deadline on a blocked checklist item in that thread, never with a sentence: nothing can read a sentence. A thread waiting for a job sets itself a heartbeat.
+- **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label the issue `built-unshipped` the moment the branch is pushed, tested or not, remove `factory:ready`, and message the coordinator with the tip.
 - **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
 - **Handoffs rebuild from the record:** list every unmerged branch and open issue with a branch and reconcile the checklist before reporting status.
 - **Stopped workers leave a trail:** record on each issue what was pushed, what was not, and where uncommitted work lives the same day.

@@ -8,7 +8,7 @@ const SECTIONS = [
   ['watch', 'Watch', 'Not lost yet.'],
   ['owner', 'Waiting on the owner', ''],
   ['ok', 'In hand', 'Somebody is working, or something is due to wake them.'],
-  ['parked', 'Parked on purpose', 'Labelled later.'],
+  ['parked', 'Parked on purpose', 'Labelled later, or the branch says what is left.'],
   ['done', 'Shipped, copied or on the next train', 'Only tidying is left.'],
 ]
 
@@ -27,6 +27,10 @@ ${who.length ? `<ul>${who.map(thread).join('')}</ul>` : ''}
 </article>`
 }
 
+const ask = (a) => `<article class="${a.level}"><p class="why">${esc(a.answer)}</p>
+<p class="ask">${esc(a.text.length > 420 ? `${a.text.slice(0, 420)}...` : a.text)}</p>
+<p class="dim">${esc(when(a.at))}, ${esc(a.thread)}, ${esc(a.key)}${a.also ? `, sent to ${a.also + 1} threads` : ''}</p></article>`
+
 /** Rows gathered by issue, in the order the first of each appears. */
 function byIssue(rows) {
   const groups = new Map()
@@ -39,6 +43,8 @@ export function page(data) {
   const of = (level) => data.rows.filter((r) => r.level === level)
   const fold = (title, note, rows, open = false) => (rows.length ? `<details${open ? ' open' : ''}><summary>${esc(title)} <span class="n">${rows.length}</span></summary>${note ? `<p class="dim">${esc(note)}</p>` : ''}${byIssue(rows).map((group) => card(group, now)).join('\n')}</details>` : '')
   const red = of('red')
+  const asks = data.asks ?? [], unanswered = asks.filter((a) => a.level === 'red')
+  const askFold = (title, rows, open) => (rows.length ? `<details${open ? ' open' : ''}><summary>${title} <span class="n">${rows.length}</span></summary>${rows.map(ask).join('\n')}</details>` : '')
   const spent = Object.entries(data.accounts ?? {}).flatMap(([account, scopes]) => scopes.filter((s) => s.percent >= 85 && now - s.at < 7_200_000).map((s) => `${account.replace(/-account-(\w{8})[\w-]*/, ' $1')} ${s.scope.replaceAll('_', ' ')} ${Math.round(s.percent)}%`))
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Lost work ledger</title>
@@ -50,7 +56,7 @@ main{max-width:760px;margin:0 auto;padding:16px 16px 64px}h1{font-size:1.5rem;li
 h2{font-size:1.15rem;margin:1.6em 0 .4em}h3{font-size:1rem;line-height:1.3;margin:0 0 .3em}p{margin:.25em 0}ul{margin:.3em 0;padding-left:1.1em}
 article{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--line);border-radius:8px;padding:12px 14px;margin:10px 0;overflow-wrap:anywhere}
 article.red{border-left-color:var(--red)}article.watch,article.owner{border-left-color:var(--amber)}article.ok,article.done{border-left-color:var(--ok)}
-.dim{color:var(--dim);font-size:.88rem}.why{font-weight:600}.row+.row{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.dim{color:var(--dim);font-size:.88rem}.why{font-weight:600}.ask{white-space:pre-line}.row+.row{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
 .next code{display:block;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:.82rem;white-space:pre-wrap;user-select:all}
 summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color:var(--dim);font-weight:400}.problem{border:1px solid var(--red);border-radius:8px;padding:10px 12px;margin:10px 0}
 #old{display:none}
@@ -58,11 +64,17 @@ summary{cursor:pointer;font-weight:600;padding:12px 0;font-size:1.05rem}.n{color
 <p class="problem" id="old"></p>
 <h1 class="${data.stopped ? 'no' : 'yes'}">${esc(data.headline)}</h1>
 <p class="dim">Built ${esc(when(now))} Pacific in ${data.seconds} seconds.${data.beta ? ` Newest beta: ${esc(data.beta.version)}.` : ''}</p>
+${unanswered.length ? `<p>${unanswered.length} of his requests have no answer or nobody on them: see the end of this page.</p>` : ''}
 ${data.problems.map((p) => `<p class="problem">${esc(p.text)}</p>`).join('\n')}
 ${data.actions.length ? `<h2>Done by this run</h2><ul>${data.actions.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
-${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, label its issue later to park it, or drop it.', red.filter((r) => stops.has(r.key)), true)}
+${fold('Red for more than two hours', 'These stop new work. Give each one a builder, ship it, park it (label its issue later, or write what is left in a Left-behind trailer on its tip), or drop it.', red.filter((r) => stops.has(r.key)), true)}
 ${fold('Red, more recent', '', red.filter((r) => !stops.has(r.key)), true)}
 ${SECTIONS.map(([level, title, note]) => fold(title, note, of(level))).join('\n')}
+${data.asks ? `<h2 id="asks">What the owner asked for, last seven days</h2>
+<p>${asks.length - unanswered.length} of ${asks.length} are on an issue that is moving, shipped or answered. ${unanswered.length} are not.</p>
+${unanswered.length ? `<p class="dim">Record an answer with: node tools/lost-work-ledger.mjs --answer 4d899dad:1041 "#1012" (or "card ...", "answered ...", "not work ...").</p>` : ''}
+${askFold('Red', unanswered, true)}${askFold('Not settled', asks.filter((a) => a.level === 'watch' || a.level === 'owner'))}${askFold('In hand', asks.filter((a) => a.level === 'ok' || a.level === 'parked'))}${askFold('Done', asks.filter((a) => a.level === 'done'))}
+<p class="dim">Not listed: ${data.skipped.relayed} messages from other agents, ${data.skipped.housekeeping} about accounts, ${data.skipped.short} under six words or with no words. "On an issue" means eight of his words in a row are quoted there.</p>` : ''}
 <h2>What this run looked at</h2>
 <p class="dim">${data.looked?.rescue ? 'Worktrees: as the local rescue found them.' : data.looked ? `Worktrees: ${data.looked.looked} of ${data.looked.total}, those with a commit or checkout in the last week or a thread in them. New files nobody added are not counted.` : 'Worktrees: not read.'}
 ${spent.length ? ` Accounts at 85 percent or more: ${esc(spent.join('; '))}.` : ''} A pause written only as a sentence cannot be read: it shows as nothing due to wake the thread.</p>
