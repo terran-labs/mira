@@ -41,7 +41,7 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { muleDeer, type DeerLook } from './deer'
 import { mountainGoat } from './mountainGoat'
 import { GOAT_MEMBERS, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
-import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
+import { SIERRA_DEER_FAMILY, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, planDeerFamily, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 export { worldFaunaCover } from './cover'
 import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
@@ -343,10 +343,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const plan = planCreatures({
-    seed, ground: land, water: lakeWaterY,
-    clear: (x,z,r) => distW(x,z,pad.x,pad.z) > pad.radius+r && (clear?.(x,z,r) ?? true),
-  }, [homeIn(frame,SIERRA_DEER_FAMILY)])
+  const plan = planDeerFamily(seed, frame, land, lakeWaterY, clear, wrapSize)
   const shade = shadeGeometry()
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,

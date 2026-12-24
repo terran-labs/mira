@@ -276,14 +276,15 @@ export const MEET_CAMERA_BACK = 9.25, MEET_LENS = Math.tan(40 * Math.PI / 180)
  * and the camera is behind the vehicle on a line through it. So where the vehicle cannot stand
  * 4.6 m from a deer, it stands where it can, further along that line, and the camera stays where
  * the picture wants it: the arm is longer, the vehicle smaller in the middle, the animal a tenth
- * of the height on the left. `MEET_ARM_MOST` is the furthest a player can zoom out
- * (camera.zoomFar + camera.offset), which puts the vehicle 15 m from a deer. The game holds that
- * arm until the player looks, zooms or drives, then eases back to their own distance
- * (`ChaseCamera.holdArm`); no setting is written.
+ * of the height on the left. `MEET_ARM_MOST` is 16 m, inside what a player can zoom out to
+ * (camera.zoomFar + camera.offset, 21 m): further, and the vehicle is lost in the picture and the
+ * player does not know where they are (the lane lead, the same day). It puts the vehicle up to
+ * 11 m from a deer. The game holds that arm until the player looks, zooms or drives, then eases
+ * back to their own distance (`ChaseCamera.holdArm`); no setting is written.
  */
-export const MEET_ARM_MOST = 21
+export const MEET_ARM_MOST = 16
 /** The arms tried past the camera's own, metres. */
-const ARMS = [11, 13, 15, 17, 19, MEET_ARM_MOST] as const
+const ARMS = [11, 13, 15, MEET_ARM_MOST] as const
 /** What a metre of arm past the camera's own costs a place: a long arm is one sixteenth of a turn round the animal worse than a place beside it. */
 const ARM_COST = .2
 /** The shape of the screen the picture is planned for when the link's world does not say: a desktop window, width over height. */
@@ -609,7 +610,7 @@ export interface MeetFound {
  *
  * A tenth of the height is a rule, not a wish. Where the vehicle cannot stand that near (a bank, a
  * bear that keeps it eight metres off), the camera stays where the picture wants it and the
- * vehicle stands further along its line, on an arm of up to 21 m (`MEET_ARM_MOST`): every such
+ * vehicle stands further along its line, on an arm of up to 16 m (`MEET_ARM_MOST`): every such
  * place, on a bench and then on a bank, is tried before any that shows the animal smaller.
  *
  * Five searches, each wider than the last: those places on a bench, open ground no steeper than

@@ -37,8 +37,10 @@ import type { MeetStart } from '../../src/world/Terrain'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
-import { planCreatures } from '../../src/world/creatures/plan'
-import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
+import { multiLakeFaunaFrame, planDeerFamily } from '../../src/world/creatures/worldFauna/species'
+import { sierraBasinFrame } from '../../src/world/terrain/glacialBasinFrame'
+import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
+import { usesGlacialBasinPasses } from '../../src/world/terrain/worldTraits'
 import { camDistance, camFov, camHeight, camOffset, camZoomFar } from '../../src/core/ChaseCamera'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -281,7 +283,7 @@ describe('the first picture', () => {
     expect(MEET_CAMERA_BACK).toBe(camDistance.def.default + camOffset.def.default)
     expect(MEET_LENS).toBeCloseTo(Math.tan(camFov.def.default * Math.PI / 360), 9)
     // The longest arm a start asks for is one the player can zoom to, and the camera rises along it as theirs does.
-    expect(MEET_ARM_MOST).toBe(camZoomFar.def.default + camOffset.def.default)
+    expect(MEET_ARM_MOST).toBeLessThanOrEqual(camZoomFar.def.default + camOffset.def.default)
     expect(MEET_CAMERA_RISE).toBe(camHeight.def.default)
   })
 
@@ -584,7 +586,7 @@ describe('in the worlds the table names', () => {
   type Home = { at: (t: number) => Whereabouts | undefined; ground: MeetGround }
   const found = new Map<string, Home>()
   const goats: { seed: number; home: Home }[] = []
-  /** Mule deer planned on the same Alpine worlds: the species the valley has, on real mountain ground, for the picture's arithmetic. */
+  /** The mule deer of the same Alpine worlds, planned as the game plans them: the one herd, on the shore of the lake beside the pad. */
   const deer: { seed: number; homes: Home[] }[] = []
   let pod: { plan: PodPlan; sea: SwimSea } | undefined
   beforeAll(() => {
@@ -602,12 +604,21 @@ describe('in the worlds the table names', () => {
     for (const seed of GOAT_SEEDS) {
       if (goats.length >= WANTED_GOAT_WORLDS) break
       const alpine = world('alpine', seed)
-      const pad = SIERRA_PAD_KEEP_OUT
-      const herds = planCreatures({
-        seed, ground: alpine.ground.heightAt, water: 0,
-        clear: (x: number, z: number, r: number) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + r && alpine.clear(x, z, r),
-      }, [SIERRA_DEER_FAMILY])
-      if (herds.groups.length) deer.push({ seed, homes: herds.groups.map((_, group) => ({ at: (t: number) => planWhereabouts(herds, group, 0, t, alpine.ground.heightAt), ground: alpine.ground })) })
+      // The frame the Alpine recipe gives its animals (ALPINE_FAUNA_RECIPE), and the level of its lake.
+      const frame = usesGlacialBasinPasses(alpine.data) ? sierraBasinFrame(alpine.data) : multiLakeFaunaFrame(alpine.data, alpine.sampler)
+      const level = frame.waterY ?? (frame.lake as { waterY?: number }).waterY ?? 0
+      const herds = planDeerFamily(seed, frame, alpine.ground.heightAt, Number.isFinite(level) ? level : 0, alpine.clear, alpine.data.size)
+      // The herd lives on a shore, so its ground has the lakes: no start is put in one. A lake is water where the ground is under its level, within its own reach.
+      const lakes = freshwaterLakesOf(alpine.data), size = alpine.data.size
+      const shore: MeetGround = {
+        ...alpine.ground,
+        liquidHeightAt: (x, z) => {
+          const y = alpine.sampler.heightAt(x, z)
+          for (const lake of lakes) if (y < lake.elevation && wrapDistance(x, z, lake.x, lake.z, size) < lake.radius * 1.3) return lake.elevation
+          return -Infinity
+        },
+      }
+      if (herds.groups.length) deer.push({ seed, homes: herds.groups.map((_, group) => ({ at: (t: number) => planWhereabouts(herds, group, 0, t, alpine.ground.heightAt), ground: shore })) })
       const bands = planGoats(alpine.data, alpine.sampler, { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }, alpine.clear)
       if (!bands.plan.groups.length) continue
       goats.push({ seed, home: { at: t => planWhereabouts(bands.plan, 0, 0, t, alpine.ground.heightAt), ground: alpine.ground } })
@@ -713,6 +724,7 @@ describe('in the worlds the table names', () => {
     console.info(`[meet test] deer planned on ${deer.length} Alpine worlds: ${deer.map(d => `${d.seed} (${d.homes.length} herds)`).join(', ')}`)
     const tell = (name: string, homes: Home[]) => {
       const by: Record<string, number> = {}, why: Record<string, number> = {}, small: string[] = []
+      let where = ''
       let least = Infinity, longest = 0
       for (const t of clocks) {
         // The first of its kind, then the next where the first lacks something: as the terrain asks (`meetRank`).
@@ -730,17 +742,19 @@ describe('in the worlds the table names', () => {
         by[key] = (by[key] ?? 0) + 1
         least = Math.min(least, best!.spot!.share ?? 0)
         longest = Math.max(longest, best!.spot!.arm)
+        where ||= `${best!.animal.x.toFixed(0)}, ${best!.animal.z.toFixed(0)}`
         if (meetSmall(best!.spot!) || best!.spot!.share === undefined) small.push(`${t}: ${((best!.spot!.share ?? 0) * 100).toFixed(1)}% by ${best!.spot!.by}`)
         // What turned the nearer places down, where the start is not one of them.
         const refused = meetRefused(best!.refused)
         if (refused) why[refused.replace(/, \d+ of \d+ places/, '')] = (why[refused.replace(/, \d+ of \d+ places/, '')] ?? 0) + 1
       }
-      console.info(`[meet test] ${name}: first pictures ${JSON.stringify(by)} of ${clocks.length} moments; smallest ${(least * 100).toFixed(1)}% of the height; longest arm ${longest.toFixed(1)} m; ${JSON.stringify(why)}`)
-      // The rule (the lane lead, 24 December 2026): a tenth of the height, for the animal asked for, at every moment.
-      expect(small, `${name}: smaller than a tenth of the height at ${small.length} of ${clocks.length} moments`).toEqual([])
+      console.info(`[meet test] ${name}: first pictures ${JSON.stringify(by)} of ${clocks.length} moments; smallest ${(least * 100).toFixed(1)}% of the height; longest arm ${longest.toFixed(1)} m; first met at ${where}; ${JSON.stringify(why)}`)
+      return small.map(one => `${name} at ${one}`)
     }
-    for (const { seed, homes } of deer) tell(`deer on Alpine ${seed}`, homes)
-    for (const animal of ['polar-bear', 'yeti']) tell(animal, [found.get(animal)!])
+    // Every world is told before any fails, so one run says how each of them stands.
+    const small = [...deer.flatMap(({ seed, homes }) => tell(`deer on Alpine ${seed}`, homes)), ...['polar-bear', 'yeti'].flatMap(animal => tell(animal, [found.get(animal)!]))]
+    // The rule (the lane lead, 24 December 2026): a tenth of the height, for the animal asked for, at every moment.
+    expect(small, `smaller than a tenth of the height at ${small.length} moments`).toEqual([])
   })
 
   it('opens at mid morning by the sun at the place, and in the dark there when the link asks for 22', () => {
