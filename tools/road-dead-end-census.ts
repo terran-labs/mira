@@ -33,6 +33,10 @@
  *   npx tsx tools/road-dead-end-census.ts --ends                also list every unjoined end
  *   npx tsx tools/road-dead-end-census.ts --json                one JSON object per world
  *   npx tsx tools/road-dead-end-census.ts --arrive              with the roads that arrive
+ *   npx tsx tools/road-dead-end-census.ts --cuts                also list every road that stands over
+ *                                                               6 m from the ground the roads pass found
+ *                                                               (CUT lines: deepest cut and fill, and how
+ *                                                               much of the road is over 6 m and over 9 m)
  *                                                               (terrain.roadArrivals 1)
  *   npx tsx tools/road-dead-end-census.ts --set=terrain.alpineGeomorph:2,terrain.x:1
  *                                                               set world settings after the recipe
@@ -62,7 +66,7 @@ import sharp from 'sharp'
 import { params } from '../shared/params'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
-import { generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
+import { defaultPasses, generateTerrain, SEA_LEVEL, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
 import { SUMMIT_VIEW, summitHeld } from '../src/world/terrain/roadArrivals'
 import { pocketFlood, roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
@@ -164,7 +168,7 @@ const worst: string[] = []
 const origins: Record<string, string | number>[] = []
 const timings = new Map<string, Record<string, number | string>>()
 const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
-const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; onSpur: number; cutM: number; atLanding: number; bench: number; shoulder: number; hairpin: number; classicTop: number; backM: number; faceM: number; highestFaceM: number; fillM: number; small: number; refused: number; view: number; finishedNotLevel: number; finishedNoView: number }>()
+const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; onSpur: number; cutM: number; atLanding: number; bench: number; shoulder: number; hairpin: number; layby: number; classicTop: number; backM: number; faceM: number; highestFaceM: number; fillM: number; small: number; refused: number; view: number; finishedNotLevel: number; finishedNoView: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -175,7 +179,33 @@ for (const kind of kinds) {
     applyPlanet(kind, seed, { nameSeed: 0, fresh: true })
     for (const [id, value] of sets) params.set(id, value)
     const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
-    const data = generateTerrain(seed, settings)
+    // --cuts keeps the ground as the roads pass found it, to measure each road against.
+    let natural: Float32Array | null = null
+    const data = flag('--cuts')
+      ? generateTerrain(seed, settings, { passes: defaultPasses().map(pass => ({ name: pass.name, run(d: TerrainData) { if (pass.name === 'roads') natural = d.heights.slice(); pass.run(d) } })) })
+      : generateTerrain(seed, settings)
+    const found = natural as Float32Array | null
+    if (found && !flag('--json')) {
+      const n = data.resolution, c = data.cell, half = data.size / 2
+      const ground = (x: number, z: number) => {
+        const fx = Math.min(n - 1.001, Math.max(0, (x + half) / c)), fz = Math.min(n - 1.001, Math.max(0, (z + half) / c))
+        const i = Math.floor(fx), j = Math.floor(fz), u = fx - i, w = fz - j, k = j * n + i
+        return (found[k] * (1 - u) + found[k + 1] * u) * (1 - w) + (found[k + n] * (1 - u) + found[k + n + 1] * u) * w
+      }
+      data.roads.forEach((road, index) => {
+        let cut = 0, cutAt = road.points[0], fill = 0, length = 0, over6 = 0, over9 = 0
+        road.points.forEach((p, i) => {
+          const step = i ? Math.hypot(p.x - road.points[i - 1].x, p.z - road.points[i - 1].z) : 0
+          length += step
+          const d = ground(p.x, p.z) - p.y
+          if (d > cut) { cut = d; cutAt = p }
+          if (-d > fill) fill = -d
+          if (Math.abs(d) > 6) over6 += step
+          if (Math.abs(d) > 9) over9 += step
+        })
+        if (cut > 6 || fill > 6) console.log(`${kind} CUT      seed ${seed} road ${index} (${road.kind}${road.arrives ? ', arrives ' + road.arrives : ''}${road.surface ? ', ' + road.surface : ''}): ${round(length)} m long, deepest cut ${cut.toFixed(1)} m at x ${round(cutAt.x)} z ${round(cutAt.z)}, deepest fill ${fill.toFixed(1)} m; ${round(over6)} m of it over 6 m from the ground, ${round(over9)} m over 9 m`)
+      })
+    }
     // Ramps and overlooks placed: with roads that arrive, a site whose strip ends walled is passed over.
     row.ramps += data.architectures?.length ?? 0
     const plan = data.roadPlanStats
@@ -219,7 +249,7 @@ for (const kind of kinds) {
     if (mapDir) writeMap(kind, seed, data, sea, ends)
     const summit = data.roadSummit
     if (summit) {
-      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, onSpur: 0, cutM: 0, atLanding: 0, bench: 0, shoulder: 0, hairpin: 0, classicTop: 0, backM: 0, faceM: 0, highestFaceM: 0, fillM: 0, small: 0, refused: 0, view: 0, finishedNotLevel: 0, finishedNoView: 0 }
+      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, onSpur: 0, cutM: 0, atLanding: 0, bench: 0, shoulder: 0, hairpin: 0, layby: 0, classicTop: 0, backM: 0, faceM: 0, highestFaceM: 0, fillM: 0, small: 0, refused: 0, view: 0, finishedNotLevel: 0, finishedNoView: 0 }
       t.worlds++
       t.view += summit.view
       const sampler = new HeightSampler(data)
@@ -234,7 +264,8 @@ for (const kind of kinds) {
         else if (summit.where === 'landing') t.atLanding++
         else {
           if (summit.where === 'shoulder') { t.shoulder++; t.backM += summit.back ?? 0 }
-          else if (summit.where === 'hairpin') { t.hairpin++; t.backM += summit.back ?? 0 } else t.bench++
+          else if (summit.where === 'hairpin') { t.hairpin++; t.backM += summit.back ?? 0 }
+          else if (summit.where === 'layby') { t.layby++; t.backM += summit.back ?? 0 } else t.bench++
           t.faceM += summit.face ?? 0; t.fillM += summit.fill ?? 0; t.highestFaceM = Math.max(t.highestFaceM, summit.face ?? 0)
         }
         if (summit.radius < 16) t.small++
@@ -243,11 +274,11 @@ for (const kind of kinds) {
       }
       summits.set(kind, t)
       if (!flag('--json')) {
-        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'CLASSIC TOP (' + summit.refused + ' at the nearest fit, ' + round(summit.back ?? 0) + ' m down the climb; climb and spur laid as classic)' : summit.where === 'hairpin' ? `on the outside of a hairpin ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'shoulder' ? `on a shoulder ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'bench' ? 'on a bench at the landing, no spur laid' : summit.where === 'landing' ? 'on level ground at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m${summit.face !== undefined ? ` (cutFaceM ${summit.face.toFixed(1)}, fill ${(summit.fill ?? 0).toFixed(1)})` : ''}, view ${(summit.view * 100).toFixed(0)}% when chosen` +
+        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'CLASSIC TOP (' + summit.refused + ' at the nearest fit, ' + round(summit.back ?? 0) + ' m down the climb; climb and spur laid as classic)' : summit.where === 'hairpin' ? `on the outside of a hairpin ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'shoulder' ? `on a shoulder ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'layby' ? `in a lay-by on the road, which ends ${round(summit.back ?? 0)} m down the climb, level for its last 28 m, the climb above not laid` : summit.where === 'bench' ? 'on a bench at the landing, no spur laid' : summit.where === 'landing' ? 'on level ground at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m${summit.face !== undefined ? ` (cutFaceM ${summit.face.toFixed(1)}, fill ${(summit.fill ?? 0).toFixed(1)})` : ''}, view ${(summit.view * 100).toFixed(0)}% when chosen` +
           (held ? `; on the finished world relief ${held.relief.toFixed(1)} m${held.relief > 1 ? ' NOT LEVEL' : ''}, view ${(held.view * 100).toFixed(0)}%` : ''))
         // Why: every point tried down the climb, with the nearest fit at each.
         if (summit.tried && (summit.refused || flag('--ends'))) {
-          for (const p of summit.tried) console.log(`${kind} SUMMIT     seed ${seed} ${String(round(p.back)).padStart(4)} m down the climb${p.hairpin ? ' (hairpin)' : ''}: fill ${p.fill.toFixed(1)} m, cut face ${p.face.toFixed(1)} m, view ${(p.view * 100).toFixed(0)}%, cut stands ${p.lip.toFixed(0)} m off the crater: ${p.why ?? 'TAKEN'}`)
+          for (const p of summit.tried) console.log(`${kind} SUMMIT     seed ${seed} ${String(round(p.back)).padStart(4)} m down the climb${p.hairpin ? ' (hairpin)' : p.layby ? ' (lay-by)' : ''}: fill ${p.fill.toFixed(1)} m, cut face ${p.face.toFixed(1)} m, view ${(p.view * 100).toFixed(0)}%, cut stands ${p.lip.toFixed(0)} m off the crater: ${p.why ?? 'TAKEN'}`)
         }
       }
     }
@@ -311,8 +342,8 @@ if (!flag('--json')) {
   console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
   if (summits.size) {
-    console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: on level ground at the landing, no spur laid. bench: on a bench cut at the landing, no spur laid. shoulder: on a bench beside the climb lower down, the climb above it not laid. hairpin: the same on the outside of a switchback corner. meanBackM: how far down the climb, over shoulders and hairpins. meanFaceM, highestFaceM and meanFillM are over benches, shoulders and hairpins: the cut face behind and the fill at the outer edge (m). small: a 12 m disc (every bench, shoulder and hairpin is one). classicTop: no place fits within 120 m of road below the landing, so the climb and spur are laid as the classic roads lay them, with a line for every point tried. refused: a summit with nothing laid at all (none by the present rule); the reasons are in the refusals table below. view is the mean share of the circumference open when chosen. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')
-    console.table([...summits.values()].map(({ cutM, faceM, fillM, backM, ...t }) => ({ ...t, meanCutM: t.onSpur ? Math.round(cutM / t.onSpur) : 0, meanBackM: t.shoulder + t.hairpin ? Math.round(backM / (t.shoulder + t.hairpin)) : 0, meanFaceM: t.bench + t.shoulder + t.hairpin ? +(faceM / (t.bench + t.shoulder + t.hairpin)).toFixed(1) : 0, highestFaceM: +t.highestFaceM.toFixed(1), meanFillM: t.bench + t.shoulder + t.hairpin ? +(fillM / (t.bench + t.shoulder + t.hairpin)).toFixed(1) : 0, view: +(t.view / t.worlds).toFixed(2) })))
+    console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: on level ground at the landing, no spur laid. bench: on a bench cut at the landing, no spur laid. shoulder: on a bench beside the climb lower down, the climb above it not laid. hairpin: the same on the outside of a switchback corner. layby: on the road itself, 3 m to the view side, the road level through it and ending at its far edge (its cut and fill are the ground beyond the road's own flat). meanBackM: how far down the climb, over shoulders, hairpins and lay-bys. meanFaceM, highestFaceM and meanFillM are over benches, shoulders, hairpins and lay-bys: the cut face behind and the fill at the outer edge (m). small: a 12 m disc (every bench, shoulder, hairpin and lay-by is one). classicTop: no place fits within 120 m of road below the landing, so the climb and spur are laid as the classic roads lay them, with a line for every point tried. refused: a summit with nothing laid at all (none by the present rule); the reasons are in the refusals table below. view is the mean share of the circumference open when chosen. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')
+    console.table([...summits.values()].map(({ cutM, faceM, fillM, backM, ...t }) => ({ ...t, meanCutM: t.onSpur ? Math.round(cutM / t.onSpur) : 0, meanBackM: t.shoulder + t.hairpin + t.layby ? Math.round(backM / (t.shoulder + t.hairpin + t.layby)) : 0, meanFaceM: t.bench + t.shoulder + t.hairpin + t.layby ? +(faceM / (t.bench + t.shoulder + t.hairpin + t.layby)).toFixed(1) : 0, highestFaceM: +t.highestFaceM.toFixed(1), meanFillM: t.bench + t.shoulder + t.hairpin + t.layby ? +(fillM / (t.bench + t.shoulder + t.hairpin + t.layby)).toFixed(1) : 0, view: +(t.view / t.worlds).toFixed(2) })))
   }
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')

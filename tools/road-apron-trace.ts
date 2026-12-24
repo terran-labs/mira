@@ -148,6 +148,36 @@ if (verdicts.length) {
   console.log('Each pass\'s largest and nearest move: under a cavern roof (the flood reads hillsideKept there) or a real change to the ground:')
   console.table(verdicts)
 }
+// The summit place: every cell under its disc, verge and the ring the surface is read from that
+// is off its level, with the stretch of the climb it takes its height from. A place that reads
+// out of level with no pass moving a cell is explained here or nowhere.
+if (summit && world.roadSummit && !world.roadSummit.refused) {
+  const place = world.roadSummit
+  const climb = world.roads.find(road => road.kind === 'volcano')
+  const pts = climb?.points ?? []
+  const along = new Float64Array(pts.length)
+  for (let i = 1; i < pts.length; i++) along[i] = along[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)
+  const ring = place.radius + 2.75
+  const offLevel: Record<string, string | number>[] = []
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = i * world.cell - half, z = j * world.cell - half
+    const d = Math.hypot(x - place.x, z - place.z)
+    if (d > ring) continue
+    const k = j * n + i
+    const by = world.heights[k] - place.y
+    if (Math.abs(by) <= 0.3) continue
+    let best = Infinity, at = -1
+    pts.forEach((p, q) => { const e = Math.hypot(p.x - x, p.z - z); if (e < best) { best = e; at = q } })
+    offLevel.push({
+      x: Math.round(x), z: Math.round(z), metresFromCentre: +d.toFixed(1), offLevelM: +by.toFixed(2), roadDist: +world.roadDist[k].toFixed(1),
+      nearestClimbPointM: +best.toFixed(1), thatPointBackFromEndM: at < 0 ? '' : Math.round(along[pts.length - 1] - along[at]), thatPointOffLevelM: at < 0 ? '' : +(pts[at].y - place.y).toFixed(2),
+    })
+  }
+  console.log(offLevel.length
+    ? `Cells within ${ring.toFixed(2)} m of the summit place more than 0.3 m off its level (${place.y.toFixed(2)}). roadDist under 9.5 is a road's own flat; thatPointBackFromEndM is how far back along the climb from its end the nearest point of it lies:`
+    : `No cell within ${ring.toFixed(2)} m of the summit place is more than 0.3 m off its level (${place.y.toFixed(2)}).`)
+  if (offLevel.length) console.table(offLevel)
+}
 // Which roads pass the point, and how deep each one cut or filled there.
 const near = world.roads.map((road, index) => {
   let best = Infinity, bestPoint = road.points[0]

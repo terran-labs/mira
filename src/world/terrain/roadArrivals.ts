@@ -76,11 +76,12 @@ export interface RoadSummit {
   /**
    * Where it stands: at the spur's end, back along the spur, or at the landing with no spur laid,
    * there on level ground or on a bench cut into the mountainside; or lower, where the summit
-   * road now ends: on a shoulder (a bench beside the climb) or on the outside of a hairpin.
+   * road now ends: on a shoulder (a bench beside the climb), on the outside of a hairpin, or in
+   * a lay-by (the place on the road itself, the road level through it and ending at its far edge).
    * 'classic': no place fits within 120 m of the landing, and the climb and spur are laid as the
    * classic roads lay them (`refused` says what the nearest fit lacked).
    */
-  where: 'end' | 'spur' | 'landing' | 'bench' | 'shoulder' | 'hairpin' | 'classic'
+  where: 'end' | 'spur' | 'landing' | 'bench' | 'shoulder' | 'hairpin' | 'layby' | 'classic'
   /** A shoulder: how far down the climb from the landing it stands, metres. The climb above is not laid. */
   back?: number
   /**
@@ -88,7 +89,7 @@ export interface RoadSummit {
    * fill and cut face it would take, the open share of its horizon, how far its cut would stand
    * off the crater (negative: into it), and why it was refused (absent on the one taken).
    */
-  tried?: { back: number; hairpin: boolean; fill: number; face: number; view: number; lip: number; why?: string }[]
+  tried?: { back: number; hairpin: boolean; layby?: boolean; fill: number; face: number; view: number; lip: number; why?: string }[]
   /** A bench: the height of the cut face behind it and the depth of fill at its outer edge, metres. */
   face?: number
   fill?: number
@@ -262,6 +263,17 @@ const BENCH_VERGE = 2
 /** The road comes into a bench level over this many metres: the verge, a cell and a half, and the 8 m its end stands inside. */
 const BENCH_RUN_IN = 12
 const LIP = 'the cut would breach the crater lip'
+/**
+ * A lay-by: the summit place on the road itself, where no bench fits beyond the road's end or
+ * beside it. A bench is 24 m of new ground across the mountainside, and on a 45 degree face that
+ * is 24 m of relief to cut and fill. A lay-by's disc stands LAYBY_OFF to the view side of the
+ * centreline, so the road's own flat (9.5 m either side) is most of it and the mountain gives
+ * only the strip beyond. The road ends at the disc's far edge and runs level through it and the
+ * ring just outside, LAYBY_RUN metres in all (measured 24 December 2026 on Volcanic, Obsidian and
+ * Ares seed 349433, where every bench within 120 m of the landing overran: tools/summit-cross-section.ts).
+ */
+const LAYBY_OFF = 3
+const LAYBY_RUN = 28
 /** The share of the circumference that must be open, unbroken, for a summit place to have a view. */
 export const SUMMIT_VIEW = 0.25
 /** A meadow: this share of the lattice within MEADOW_REACH steps is gentle ground the road reaches. */
@@ -390,8 +402,10 @@ export function summitHeld(data: TerrainData, heightAt: (x: number, z: number) =
  *            into the mountainside, turned into the hill until its fill is small, its cut face
  *            laid back and bounded (BENCH_FACE), and nowhere near enough the crater to breach it;
  *   hairpin  the same bench on the outside of the highest switchback corner where it fits;
- *   shoulder failing that, beside the climb at the highest point where it fits. Both lie within
- *            SHOULDER_BACK of the landing, and the climb ends there (`climbEnd`). The climb ends there (`climbEnd` is its last point to lay).
+ *   shoulder failing that, beside the climb at the highest point where it fits;
+ *   lay-by   failing that, on the road itself: the disc mostly on the road's own flat, the
+ *            road level through it. These three lie within SHOULDER_BACK of the landing, and
+ *            the climb ends there (`climbEnd` is its last point to lay).
  *
  * `spur` holds the natural ground heights from the landing out. Returned: the spur points to lay
  * (none when the place is the landing or below it) and the level their end is pinned to. Where
@@ -464,11 +478,49 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   const after = (k: number, metres: number) => { let j = k; while (j < top && along[j] - along[k] < metres) j++; return j }
   /** Whether a disc and whatever is cut round it stay off the crater: never breach a lip. */
   const offLip = (x: number, z: number, footprint: number) => Math.sqrt(sq(x - v.x) + sq(z - v.z)) - footprint >= v.calderaRadius + 2
-  interface Bench { x: number; y: number; z: number; face: number; fill: number; view: number; lip: number; at: number; back: number; hairpin: boolean; why?: string }
+  interface Bench { x: number; y: number; z: number; face: number; fill: number; view: number; lip: number; at: number; from: number; back: number; hairpin: boolean; layby?: boolean; why?: string }
   const over = (c: Bench) => Math.max(0, c.fill - BENCH_FILL) + Math.max(0, c.face - BENCH_FACE) + (c.why === LIP ? 100 : 0) + (c.why === 'no view' || c.why === 'on the climb' ? 50 : 0)
   let least: Bench | null = null
   const tried: NonNullable<RoadSummit['tried']> = []
   const radius = SUMMIT_RADIUS_LEAST
+  /**
+   * Whether a stretch of the climb other than the level run-in (points `from` to k) lies under a
+   * place at (x, z), its verge, or the ring of cells just outside that the surface is read from.
+   * A road keeps its own height outside a disc, and inside one the disc levels it: either way a
+   * stretch more than half a metre off the place's level there leaves the place out of level and
+   * a step across that stretch. Two Archipelago shoulders finished 1.2 and 1.5 m out of level on
+   * 24 December 2026 with the grid inside 10 m dead level and no later pass moving a cell: the
+   * test for a lower stretch only looked more than 40 m back along the road. This reads the cells.
+   */
+  const climbUnder = (x: number, z: number, level: number, from: number, k: number): boolean => {
+    const ring = radius + BENCH_VERGE + 0.75
+    // A cell takes its height from along the road, and this reads the nearest point, up to half
+    // a step (2 m, so 0.4 m of height at full grade) from there: half a metre off, plus that.
+    const most = 0.9
+    const near: number[] = []
+    let off = false
+    for (let i = 0; i <= k; i++) {
+      if (sq(road[i].x - x) + sq(road[i].z - z) > sq(ring + ROAD_FLAT_HALF + 2)) continue
+      near.push(i)
+      if (i < from && Math.abs(road[i].y - level) > most) off = true
+    }
+    if (!off) return false
+    const c = data.cell, half = data.size / 2
+    const i0 = Math.ceil((x - ring + half) / c), i1 = Math.floor((x + ring + half) / c)
+    const j0 = Math.ceil((z - ring + half) / c), j1 = Math.floor((z + ring + half) / c)
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const cx = i * c - half, cz = j * c - half
+      if (sq(cx - x) + sq(cz - z) > ring * ring) continue
+      // The road point this cell takes its height from: the nearest, if the cell is on its flat.
+      let best = Infinity, at = -1
+      for (const q of near) {
+        const d = sq(road[q].x - cx) + sq(road[q].z - cz)
+        if (d < best) { best = d; at = q }
+      }
+      if (best <= sq(ROAD_FLAT_HALF + 1) && at < from && Math.abs(road[at].y - level) > most) return true
+    }
+    return false
+  }
   /**
    * A bench at the end of the road cut short at point k (the lead: a bench with a face behind it
    * and the world falling away in front is what a summit car park is). The disc stands just
@@ -479,7 +531,8 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
    * 24 December 2026 was this).
    */
   const tryAt = (k: number, dx: number, dz: number, hairpin: boolean): Bench | null => {
-    const here = road[k], level = road[before(k, BENCH_RUN_IN)].y
+    const from = before(k, BENCH_RUN_IN)
+    const here = road[k], level = road[from].y
     let nearestHere: Bench | null = null, fit: Bench | null = null
     // Uphill is against the fall of the natural ground here.
     let gx = heightAt(here.x + 8, here.z) - heightAt(here.x - 8, here.z)
@@ -498,7 +551,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
       // The cut face lies back at BENCH_BATTER beyond the verge.
       const footprint = radius + BENCH_VERGE + face / BENCH_BATTER
       const spot: Bench = {
-        x, y: level, z, face, fill: Math.max(0, level - disc.low), view: disc.view, at: k, back: along[top] - along[k], hairpin,
+        x, y: level, z, face, fill: Math.max(0, level - disc.low), view: disc.view, at: k, from, back: along[top] - along[k], hairpin,
         lip: Math.sqrt(sq(x - v.x) + sq(z - v.z)) - footprint - v.calderaRadius,
       }
       // No lower stretch of the climb may pass through the disc or its verge: a second road there
@@ -510,7 +563,7 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
         if (sq(road[i].x - x) + sq(road[i].z - z) < sq(radius + BENCH_VERGE + ROAD_FLAT_HALF)) clear = false
       }
       if (!offLip(x, z, footprint)) spot.why = LIP
-      else if (!clear) spot.why = 'on the climb'
+      else if (!clear || climbUnder(x, z, level, from, k)) spot.why = 'on the climb'
       else if (spot.fill > BENCH_FILL) spot.why = `fill over ${BENCH_FILL} m`
       else if (spot.face > BENCH_FACE) spot.why = `cut face over ${BENCH_FACE} m`
       else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
@@ -521,6 +574,56 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     }
     if (nearestHere) tried.push({ back: nearestHere.back, hairpin, fill: nearestHere.fill, face: nearestHere.face, view: nearestHere.view, lip: nearestHere.lip, ...(nearestHere.why ? { why: nearestHere.why } : {}) })
     return fit
+  }
+  /**
+   * A lay-by with the road ending at point k: the disc centred radius back along the road and
+   * LAYBY_OFF to the view side, the road level from LAYBY_RUN back. Its fill and cut are read on
+   * the ground under the disc and verge that is not the road's own flat: the strip on the view
+   * side, and the ground ahead of the road's end, which the climb no longer cuts through.
+   */
+  const tryOn = (k: number): Bench | null => {
+    const from = before(k, LAYBY_RUN), mid = before(k, radius + 0.5)
+    // Too near the foot of the climb for a level run.
+    if (along[k] - along[from] < LAYBY_RUN) return null
+    const here = road[mid], level = road[from].y
+    const a = road[before(mid, 8)], b = road[Math.min(k, after(mid, 8))]
+    let tx = b.x - a.x, tz = b.z - a.z
+    const tl = Math.sqrt(tx * tx + tz * tz) || 1
+    tx /= tl; tz /= tl
+    // Across the road, away from the mountain's centre: the view side.
+    let nx = -tz, nz = tx
+    if (nx * (here.x - v.x) + nz * (here.z - v.z) < 0) { nx = -nx; nz = -nz }
+    const x = here.x + nx * LAYBY_OFF, z = here.z + nz * LAYBY_OFF
+    const full = radius + BENCH_VERGE
+    let fill = 0, face = 0
+    for (let ox = -full; ox <= full; ox += 2.8) for (let oz = -full; oz <= full; oz += 2.8) {
+      if (ox * ox + oz * oz > full * full) continue
+      const px = x + ox, pz = z + oz
+      let own = false
+      for (let i = from; i <= k && !own; i++) own = sq(road[i].x - px) + sq(road[i].z - pz) <= sq(ROAD_FLAT_HALF)
+      if (own) continue
+      const y = heightAt(px, pz)
+      if (level - y > fill) fill = level - y
+      if (y - level > face) face = y - level
+    }
+    const spot: Bench = {
+      x, y: level, z, face, fill, view: readDisc(heightAt, x, z, radius, 1, level).view, at: k, from, back: along[top] - along[k], hairpin: false, layby: true,
+      lip: Math.sqrt(sq(x - v.x) + sq(z - v.z)) - full - v.calderaRadius,
+    }
+    let clear = true
+    for (let i = 0; i < from && clear; i++) {
+      if (along[k] - along[i] < 40) continue
+      if (sq(road[i].x - x) + sq(road[i].z - z) < sq(radius + BENCH_VERGE + ROAD_FLAT_HALF)) clear = false
+    }
+    if (spot.lip < 2) spot.why = LIP
+    else if (!clear || climbUnder(x, z, level, from, k)) spot.why = 'on the climb'
+    else if (fill > BENCH_FILL) spot.why = `fill over ${BENCH_FILL} m`
+    else if (face > BENCH_FACE) spot.why = `cut face over ${BENCH_FACE} m`
+    else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
+    tried.push({ back: spot.back, hairpin: false, layby: true, fill, face, view: spot.view, lip: spot.lip, ...(spot.why ? { why: spot.why } : {}) })
+    if (!spot.why) return spot
+    if (!least || over(spot) < over(least)) least = spot
+    return null
   }
   /** The way the road is travelling as it arrives at point k. */
   const heading = (k: number) => {
@@ -570,15 +673,17 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     const [hx, hz] = heading(k)
     bench = tryAt(k, hx, hz, false)
   }
+  // A lay-by: the place on the road itself, from the landing down, its centre within SHOULDER_BACK.
+  for (let k = top; !bench && k >= 2 && along[top] - along[k] <= SHOULDER_BACK - radius; k = before(k, 7)) bench = tryOn(k)
   const spot = (bench ?? least)!
   data.roadSummit = {
     x: spot.x, y: spot.y, z: spot.z, radius, relief: spot.face + spot.fill, view: spot.view,
-    where: !bench ? 'classic' : spot.hairpin ? 'hairpin' : spot.at === top ? 'bench' : 'shoulder',
+    where: !bench ? 'classic' : spot.layby ? 'layby' : spot.hairpin ? 'hairpin' : spot.at === top ? 'bench' : 'shoulder',
     cut: 0, face: spot.face, fill: spot.fill, back: spot.back, tried, ...(spot.why ? { refused: spot.why } : {}),
   }
   if (bench) {
     ;(data.roadTurnouts ??= []).push({ x: bench.x, y: bench.y, z: bench.z, radius, bench: true })
-    return { points: [], climbEnd: bench.at, climbLevel: bench.y, climbLevelFrom: before(bench.at, BENCH_RUN_IN) }
+    return { points: [], climbEnd: bench.at, climbLevel: bench.y, climbLevelFrom: bench.from }
   }
   // The classic top: the place is not moved down the mountain to find it ground. The climb and
   // the spur are laid as they always were, and the record says what the nearest fit lacked.
