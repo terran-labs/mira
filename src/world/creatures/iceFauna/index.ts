@@ -274,7 +274,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
           // The bird nearest the front of the group greets with the display, the others just look.
           if (m === 0 && a.body.act === 'mill') a.pose.display = Math.max(a.pose.display, 0.8 * a.interest * Math.max(0, Math.sin(shown * 0.7)))
         }
-        if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
+        // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+        if (Math.max(smoothBatch.drawn(a.root), furBatch.drawn(a.root)) === 3) releaseField(a)
+        else if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
         a.model.pose(a.pose, shown)
       }
     }
@@ -302,7 +304,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
           a.pose.blink *= 1 - a.interest
         }
       }
-      if (!paused) syncField(a, SEAL_FIELD, a.body.y + 0.4, dt, last, vehicles, mobile)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (Math.max(smoothBatch.drawn(a.root), furBatch.drawn(a.root)) === 3) releaseField(a)
+      else if (!paused) syncField(a, SEAL_FIELD, a.body.y + 0.4, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)
     }
     // Foxes: ears up and a head tilt at a slow visitor, between their games.
@@ -319,7 +323,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
         a.pose.ears = Math.max(a.pose.ears, a.interest)
         a.pose.headRoll += 0.3 * a.interest * Math.sin(shown * 1.3)
       }
-      if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (Math.max(smoothBatch.drawn(a.root), furBatch.drawn(a.root)) === 3) releaseField(a)
+      else if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
       a.model.pose(a.pose, shown)
     }
     smoothBatch.sync(); furBatch.sync()

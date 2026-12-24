@@ -334,7 +334,9 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         }
         d.above = d.root.visible && dt > 0 ? above : d.above
         if (!d.root.visible) { d.above = NaN; releaseField(d); continue }
-        if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
+        // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+        if (batch.drawn(d.root) === 3) releaseField(d)
+        else if (!paused) syncField(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, dt, last, vehicles, mobile || d2 > 55 * 55)
         d.root.userData.level = d2 > (DOLPHIN_MID * reach) ** 2 ? 2 : d2 > (DOLPHIN_NEAR * reach) ** 2 ? 1 : 0
         d.d2 = d2
         const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
@@ -361,7 +363,9 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       for (const d of dolphins) if (d.root.visible && d.root.userData.level === 0) d.near = true
       // The strand rides under its holder's flipper and crosses to the next in the middle of the hand-over.
       const from = pass ? dolphins[pass.from] : undefined, to = pass ? dolphins[pass.to] : undefined
-      strand.visible = Boolean(pass && from?.root.visible && to?.root.visible)
+      // Not handed between dolphins the shared life budget has hidden (issue #886).
+      strand.visible = Boolean(pass && from?.root.visible && to?.root.visible
+        && batch.drawn(from.root) < 3 && batch.drawn(to.root) < 3)
       if (pass && from && to && strand.visible) {
         const u = smoothStep((pass.u - 0.4) / 0.2)
         holdPoint(from, hold0); holdPoint(to, hold1)
@@ -370,7 +374,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
         strand.rotation.set(0, yaw0 + turn * u, 0.25 * Math.sin(shown * 1.3))
         // Picked up small and let go small: it never pops into a flipper.
         strand.scale.setScalar(Math.max(0.001, smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12)))
-        strand.userData.level = Math.max(from.root.userData.level ?? 0, to.root.userData.level ?? 0)
+        strand.userData.level = Math.min(2, Math.max(batch.drawn(from.root), batch.drawn(to.root)))
       }
     } else {
       for (const d of dolphins) { d.root.visible = false; releaseField(d) }
@@ -390,7 +394,9 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const d2 = dx * dx + dy * dy + dz * dz
       turtle.root.visible = d2 < (TURTLE_FAR * reach) ** 2
       if (!turtle.root.visible) { releaseField(turtle); continue }
-      if (!paused) syncField(turtle, TURTLE_FIELD, turtle.x, pose.y, turtle.z, pose.yaw, dt, last, vehicles, mobile || d2 > 45 * 45)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(turtle.root) === 3) releaseField(turtle)
+      else if (!paused) syncField(turtle, TURTLE_FIELD, turtle.x, pose.y, turtle.z, pose.yaw, dt, last, vehicles, mobile || d2 > 45 * 45)
       turtle.root.userData.level = d2 > (TURTLE_MID * reach) ** 2 ? 2 : d2 > (TURTLE_NEAR * reach) ** 2 ? 1 : 0
       poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance: 0.5 * turtle.visit.weight })
     }

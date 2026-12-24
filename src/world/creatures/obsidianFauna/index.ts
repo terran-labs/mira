@@ -420,7 +420,9 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       root.userData.level = distance > (mid * reach) ** 2 || !close && distance > (near * reach) ** 2 ? 2
         : distance > (near * reach) ** 2 ? 1 : 0
       if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!paused) syncShield(animal, pose, dt, simTime, vehicles, mobile || distance > 40 * 40)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(root) === 3) hideShield(animal)
+      else if (!paused) syncShield(animal, pose, dt, simTime, vehicles, mobile || distance > 40 * 40)
       if (!animal.eased) { Object.assign(look, frame.look); animal.eased = true }
       else if (!frozen) for (const key of EASED) look[key] += (frame.look[key] - look[key]) * ease
       if (!frozen) { look.pace = frame.look.pace; look.thrust = frame.look.thrust; look.tailYaw = frame.look.tailYaw; look.armFlap = frame.look.armFlap; look.jaw = frame.look.jaw }
@@ -441,7 +443,9 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       wing.root.visible = distance < (wingRange * reach) ** 2
       wing.root.userData.level = distance > (90 * reach) ** 2 || !close && distance > (14 * reach) ** 2 ? 2 : distance > (14 * reach) ** 2 ? 1 : 0
       if (!wing.root.visible) { hideShield(shield); continue }
-      if (!paused) syncShield(shield, wing, dt, simTime, vehicles, mobile || distance > 60 * 60)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(wing.root) === 3) hideShield(shield)
+      else if (!paused) syncShield(shield, wing, dt, simTime, vehicles, mobile || distance > 60 * 60)
       // Veins of light that swell and fade slowly, each on its own beat, and bank down at the roost.
       const breath = .5 + .5 * Math.sin(shown * (.37 + .06 * i) + wing.seed * 40)
       const glow = (.5 + .5 * breath) * (1 - .65 * wing.sleep)

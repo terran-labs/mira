@@ -7,11 +7,14 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
-import { lifeBudgetDraws, lifeBudgetOn, lifeBudgetTriangles } from '../../shared/faunaParams'
+import { lifeBudgetDraws, lifeBudgetOn, lifeBudgetTriangles, lifeKeepNear, lifeKeepNearMetres } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
 import { createCast, lifeShadowPasses } from '../../src/world/creatures/cast'
 import { LIFE_HIDDEN, LifeBudget, setWorldLifeBudget, type LifeBudgetLimits } from '../../src/world/creatures/lifeBudget'
+import { createTropicSeaFauna } from '../../src/world/creatures/seaFauna'
+import { podCentreAt, podPassAt } from '../../src/world/creatures/swim/pose'
 import { ALPINE_FAUNA_RECIPE } from '../../src/world/creatures/worldFauna'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { SUN_SHADOW_LEVELS } from '../../src/world/Environment'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -26,6 +29,10 @@ afterEach(() => {
   params.set(lifeBudgetOn.def.id, false)
   params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.default)
   params.set(lifeBudgetDraws.def.id, lifeBudgetDraws.def.default)
+  params.set(lifeKeepNear.def.id, lifeKeepNear.def.default)
+  params.set(lifeKeepNearMetres.def.id, lifeKeepNearMetres.def.default)
+  setWorldVehicles(() => [])
+  setVehicleDeflector(() => false)
   setWorldLifeBudget(undefined)
   applyPlanet('volcanic', 1, { nameSeed: 0 })
 })
@@ -284,5 +291,95 @@ describe('the beach crabs under the shared life budget', () => {
     expect(crabRun(new LifeBudget(), false)).toEqual(before)
     params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.max!)
     expect(crabRun(new LifeBudget(), true)).toEqual(before)
+  })
+})
+
+describe('what a family hangs on an animal follows what the budget draws', () => {
+  /**
+   * The lagoon's pod, the camera over its middle, at a second when the pod is handing its strand of
+   * seaweed from one dolphin to the next. `starved` turns the budget on with room for the nearest
+   * animal alone, so every other animal is hidden by it. Then a hull reaches the farthest dolphin.
+   */
+  function run(starved: boolean) {
+    applyPlanet('archipelago', 4242)
+    snapSeaLevel()
+    params.set(lifeBudgetOn.def.id, starved)
+    if (starved) {
+      params.set(lifeBudgetTriangles.def.id, lifeBudgetTriangles.def.min!)
+      params.set(lifeBudgetDraws.def.id, lifeBudgetDraws.def.min!)
+      params.set(lifeKeepNear.def.id, 0)
+      params.set(lifeKeepNearMetres.def.id, 0)
+    }
+    const data = generateTerrain(4242, currentTerrainSettings())
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const budget = new LifeBudget()
+    budget.eye = camera.position
+    setWorldLifeBudget(budget)
+    let room = 700000
+    setDayClock(() => room)
+    const family = createTropicSeaFauna({ data, game: { scene, camera, isPaused: false } as unknown as Game })
+    let seconds = 20
+    const step = (): void => {
+      room += 0.05
+      family.update(seconds += 0.05)
+      if (budget.active) budget.resolve(camera)
+    }
+    const turned: number[] = []
+    try {
+      const plan = family.plan()
+      // The first second, from here on, a little way into a hand-over.
+      let found = false
+      for (let t = room; t < room + 4000 && !found; t += 0.25) {
+        const pass = podPassAt(plan.dolphins, t)
+        if (pass && pass.u > 0.2 && pass.u < 0.4) { room = t; found = true }
+      }
+      expect(found, 'the pod hands its strand over at some second').toBe(true)
+      const centre = { x: 0, z: 0 }
+      podCentreAt(plan.dolphins, room, centre)
+      camera.position.set(centre.x, plan.sea.sea + 2, centre.z)
+      camera.updateMatrixWorld(true)
+      step(); step(); step()
+      const dolphins: THREE.Object3D[] = []
+      for (let m = 0; m < 12; m++) { const d = scene.getObjectByName(`Spinner dolphin ${m}`); if (d) dolphins.push(d) }
+      /** True when the family shows the animal and none of its meshes is drawn: hidden by the budget. */
+      const hidden = (root: THREE.Object3D): boolean => {
+        if (!root.visible) return false
+        for (const mesh of root.parent!.children) if (mesh.name.startsWith(`${root.name}, `) && mesh.visible) return false
+        return true
+      }
+      const shown = dolphins.filter(d => d.visible)
+      expect(shown.length, 'dolphins in range').toBeGreaterThan(1)
+      const strandShown = scene.getObjectByName('Seaweed strand')!.visible
+      // The dolphin farthest from the camera: never the protected nearest animal.
+      let victim = shown[0]
+      for (const d of shown) if (d.position.distanceToSquared(camera.position) > victim.position.distanceToSquared(camera.position)) victim = d
+      const victimHidden = hidden(victim)
+      const at = victim.position.clone()
+      setVehicleDeflector(id => { turned.push(id); return true })
+      setWorldVehicles(() => [{ id: 9, x: at.x - 0.4, y: at.y, z: at.z, vx: 12, vy: 0, vz: 0, radius: 1.5 }])
+      step()
+      let fields = 0
+      scene.traverse(o => { if (o.name === 'creature-zorb-shield' && o.visible) fields++ })
+      return { victimHidden, strandShown, turned: turned.includes(9), fields, hiddenDolphins: shown.filter(hidden).length, shown: shown.length }
+    } finally {
+      family.dispose()
+    }
+  }
+
+  it('with the setting off the strand is handed over and a hull reaching a dolphin is turned aside, as before', () => {
+    const off = run(false)
+    expect(off.hiddenDolphins).toBe(0)
+    expect(off.strandShown).toBe(true)
+    expect(off.turned).toBe(true)
+  })
+
+  it('an animal the budget hid raises no field, and no strand is handed between hidden dolphins', () => {
+    const on = run(true)
+    // Room for one animal: at most one dolphin is drawn, so the hand-over has a hidden end.
+    expect(on.hiddenDolphins).toBeGreaterThanOrEqual(on.shown - 1)
+    expect(on.victimHidden, 'the farthest dolphin is hidden by the budget').toBe(true)
+    expect(on.strandShown).toBe(false)
+    expect(on.turned, 'nothing turns a hull aside round an animal that is not drawn').toBe(false)
+    expect(on.fields).toBe(0)
   })
 })

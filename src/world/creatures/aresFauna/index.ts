@@ -347,7 +347,9 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
       if (!root.visible) { hideShield(animal); animal.eased = false; continue }
-      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 40 * 40)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(root) === 3) hideShield(animal)
+      else if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 40 * 40)
       // The body's own numbers are exact; only the glance and the peek are eased, so a look
       // that begins or ends never snaps.
       drawn.roll = state.roll; drawn.stride = state.stride; drawn.trot = state.trot; drawn.stand = state.stand; drawn.blink = state.blink
@@ -399,7 +401,9 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope * (1 - .5 * Math.abs(state.bank)), 'YZX')
       if (!root.visible) { hideShield(animal); continue }
-      if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 50 * 50)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(root) === 3) hideShield(animal)
+      else if (!paused) syncShield(animal, state, dt, simTime, vehicles, mobile || distance > 50 * 50)
       drawn.ripple = state.ripple; drawn.amplitude = state.amplitude; drawn.bank = state.bank
       drawn.settle = state.settle; drawn.look = state.look; drawn.blink = state.blink
       animal.model.pose(drawn)

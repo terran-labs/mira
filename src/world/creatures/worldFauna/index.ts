@@ -857,7 +857,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         hideShield(deer)
         continue
       }
-      if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(root) === 3) hideShield(deer)
+      else if (!paused) syncShield(deer,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 55*55)
       applyCreaturePose(deer.rig,member,pose)
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
       for (let i = 0; i < deer.hooves.length; i++) {
@@ -963,7 +965,9 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
       if (!root.visible) { if (!frozen) animal.quietSince = undefined; hideShield(animal); continue }
-      if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
+      // Hidden by the shared life budget (issue #886): no force field round an animal that is not drawn.
+      if (batch.drawn(root) === 3) hideShield(animal)
+      else if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
       // Like the deer, a small animal looks up at a quiet visitor or slow explorer while standing.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(animal,simTime) : attention(animal,simTime,gentle,distance,8,phase))
       if (!frozen && pose.moving) animal.quietSince = undefined
@@ -1059,7 +1063,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
       // contacting them on the surface or a basking log still gets bounced off a tight shield.
       if (!paused) {
-        if (root.visible) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,submerged >= .65,dt,simTime,vehicles,mobile || distance > 45*45)
+        if (root.visible && batch.drawn(root) < 3) syncShield(actor,root.position.x,root.position.y,root.position.z,root.rotation.y,submerged >= .65,dt,simTime,vehicles,mobile || distance > 45*45)
         else hideShield(actor)
       }
     }
