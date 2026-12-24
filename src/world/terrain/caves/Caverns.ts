@@ -955,15 +955,7 @@ export class Caverns implements System {
       const next = this.pendingFar.shift()
       if (next) this.buildFarEntry(next)
     }
-    markStaticCurveTree(this.group)
-    this.placedInvR = NaN
-    this.place()
-    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
-      const px = this.lastSyncX, pz = this.lastSyncZ
-      this.lastSyncX = NaN
-      this.lastSyncZ = NaN
-      this.syncColliders(px, pz)
-    }
+    this.settlePendingFar()
   }
 
   /**
@@ -977,7 +969,15 @@ export class Caverns implements System {
 
   /** After deferred far volumes were built: seat them and take up the colliders where they were. */
   private settlePendingFar(): void {
-    this.settlePendingFar()
+    markStaticCurveTree(this.group)
+    this.placedInvR = NaN
+    this.place()
+    if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
+      const px = this.lastSyncX, pz = this.lastSyncZ
+      this.lastSyncX = NaN
+      this.lastSyncZ = NaN
+      this.syncColliders(px, pz)
+    }
   }
 
   /**
@@ -1011,6 +1011,8 @@ export class Caverns implements System {
     if (!built) return
     markStaticCurveTree(this.group)
     this.placedInvR = NaN
+    // No place() here: this runs inside a fixed step, and update() places every frame before the
+    // draw; the reset above makes its next call seat the new meshes.
     // Make this call walk the entries even if the player has not moved since the last one.
     this.hasDeferredNear = true
   }
