@@ -30,6 +30,10 @@ const SHELF_PAD_CLEAR = 90
  * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
  * keep clear of all of them. Fresh Alpine worlds only (terrain.alpineShelves, stamped at creation),
  * so a saved world keeps its ground.
+ *
+ * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
+ * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time): 18 to 22 ms per world across
+ * seeds 894493, 4, 7, 42 and 4242 (data.timings.graniteShelves). Not yet measured on a phone.
  */
 export const graniteShelvesPass: TerrainPass = {
   name: 'graniteShelves',
