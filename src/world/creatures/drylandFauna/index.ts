@@ -34,6 +34,10 @@ const names = {
   sentinel: 'Prairie dog sentinel', west: 'Prairie dog west', east: 'Prairie dog east',
   owl: 'Burrowing owl', fox: 'Fennec fox', jerboa: 'Jerboa',
 }
+const speciesIds: Record<Role, string> = {
+  sentinel: 'dryland-prairie-dog', west: 'dryland-prairie-dog', east: 'dryland-prairie-dog',
+  owl: 'dryland-burrowing-owl', fox: 'dryland-fennec-fox', jerboa: 'dryland-jerboa',
+}
 
 export interface DrylandsHandle {
   site?: DrylandPlan
@@ -185,7 +189,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   }
   const unregister = registerWildlifeSource(visit => {
     if (active) for (const {actor,role} of animals) {
-      visit(actor.x,actor.y,actor.z,actor.radius,3.4,role,names[role],true)
+      visit(actor.x,actor.y,actor.z,actor.radius,3.4,speciesIds[role],names[role],true)
     }
   })
   function dispose() {
