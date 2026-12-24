@@ -481,17 +481,25 @@ it('walk round a vehicle that is parked on their way, and never through it', () 
   for (const ledge of [false, true]) for (const scale of [1, .55]) for (const place of [-.8, -.3, 0, .3, .8]) for (const speed of [.5, 1, 1.6]) {
     const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), radius = MOUNTAIN_GOAT.radius * scale
     const land = ledge ? height : () => 0, label = `${ledge ? 'on a ledge' : 'in the open'}, a goat of ${scale}, ${place} m off the middle at ${speed} m/s`
-    let nearest = Infinity, outermost = Infinity, lifted = false
+    let nearest = Infinity, outermost = Infinity, lifted = false, askew = 0, turns = 0, way = 0
     for (let k = 0; k < (34 / speed + 8) / FRAME; k++) {
+      const was = ride.z
       Object.assign(pose, { x: speed * k * FRAME - 26, z: place, speed })
+      for (const [i, foot] of pose.feet.entries()) Object.assign(foot, { x: pose.x + (i < 2 ? .4 : -.4) * scale, z: place + (i % 2 ? .15 : -.15) * scale })
       stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => land(place + dz) - land(place))
+      const to = Math.sign(ride.z - was)
+      if (to && to !== way) { turns++; way = to }
+      if (Math.abs(pose.x + ride.x) < hull) askew = Math.max(askew, Math.abs(ride.turn))
       nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, place + ride.z))
       outermost = Math.min(outermost, place + ride.z)
       lifted ||= ride.lift > 0
     }
     expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull)
     expect(lifted, `lifted, ${label}`).toBe(false)
+    // Out once and back once, and beside it they look where they are going.
+    expect(turns, `times it changed its mind, ${label}`).toBeLessThanOrEqual(2)
+    expect(askew, `radians off the way it walks, beside it, ${label}`).toBeLessThan(.3)
     if (ledge) expect(outermost, `how far out it went, ${label}`).toBeGreaterThan(-3.8)
     expect(Math.hypot(ride.x, ride.z), `back on its own way, ${label}`).toBeLessThan(.02)
   }
@@ -513,6 +521,7 @@ it('come by a vehicle parked on a ledge too narrow for both on the uphill side, 
       outermost = Math.min(outermost, edge + place + ride.z, rock ? Infinity : edge - place - ride.z)
       lowest = Math.min(lowest, ride.y)
     }
+    // Its hull is a circle round the whole of it. Where the ledge has no more room than that, they brush the circle by a hand or two.
     expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull - .3)
     expect(outermost, `metres inside the brink, ${label}`).toBeGreaterThan(0)
     expect(lowest, `metres below its ledge, ${label}`).toBeGreaterThan(-.05)
@@ -527,16 +536,19 @@ it('standing by a parked vehicle, walk round it when they set off toward it, on 
     // Past it to the far side and on, along a line that does not follow either axis.
     const hx = Math.cos(way * turn), hz = Math.sin(way * turn), gone = (t: number) => { const s = Math.max(0, t - setsOff); return -from + speed * (s < 1 ? s * s / 2 : s - .5) }
     const seat = (t: number) => ({ x: hx * gone(t) - hz * place, z: hz * gone(t) + hx * place })
-    let nearest = Infinity, highest = 0
+    let nearest = Infinity, highest = 0, askew = 0
     for (let k = 0; k < (setsOff + 10 / speed + 8) / FRAME; k++) {
       const t = k * FRAME, along = gone(t)
       Object.assign(pose, seat(t), { hx, hz, speed: (along - gone(t - FRAME)) / FRAME })
+      for (const [i, foot] of pose.feet.entries()) { const on = (i < 2 ? .4 : -.4) * scale, out = (i % 2 ? .15 : -.15) * scale; Object.assign(foot, { x: pose.x + hx * on - hz * out, z: pose.z + hz * on + hx * out }) }
       stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, next: comingWalk(ahead => seat(t + ahead), (a, b) => b - a) },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
       nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, pose.z + ride.z))
       highest = Math.max(highest, ride.lift)
+      if (t > setsOff && Math.abs(along) < hull) askew = Math.max(askew, Math.abs(ride.turn))
     }
     expect(highest, `metres off the ground, ${label}`).toBe(0)
+    expect(askew, `radians off the way it walks, beside it, ${label}`).toBeLessThan(.5)
     expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull - .1)
     expect(Math.hypot(ride.x, ride.z), `back on its own way, ${label}`).toBeLessThan(.02)
   }
@@ -796,7 +808,8 @@ it('walk round a Buggy that has parked right in front of them, and are not picke
         const { x, y, z } = goat(name).position
         const off = Math.hypot(x - buggy.x, z - buggy.z)
         nearest = Math.min(nearest, off)
-        // Further on, rock too steep for a hoof may lie beside its own way.
+        // Only near the Buggy, whose doing that would be. Further on, on its way back to its own line, a goat may have to cross rock
+        // too steep to stand on, and its bubble takes it over that, as it does after any vehicle has gone.
         if (off < 6) highest = Math.max(highest, y - ground(x, z))
         past = Math.max(past, (x - at.x) * at.hx + (z - at.z) * at.hz)
       }
