@@ -186,6 +186,9 @@ if (flags.includes('--pad')) {
     const eye = height(pad.x, pad.z) + 3, trees = Math.tan(14 * Math.PI / 180), steep = Math.tan(35 * Math.PI / 180)
     let seen = 0
     const byQuarter = [0, 0, 0, 0]
+    // Stature: how high the skyline stands, in degrees, per bearing. Rock in sight says a wall is
+    // there; this says whether it reads as a mountain or a bank.
+    const skies: number[] = []
     for (let a = 0; a < 72; a++) {
       const dx = Math.sin(a / 72 * Math.PI * 2), dz = -Math.cos(a / 72 * Math.PI * 2)
       let sky = -Infinity, rock = -Infinity
@@ -197,7 +200,10 @@ if (flags.includes('--pad')) {
         if (e > sky) sky = e
       }
       if (rock > trees) { seen++; byQuarter[Math.floor(((a + 9) % 72) / 18)]++ }
+      skies.push(Math.atan(sky) * 180 / Math.PI)
     }
+    skies.sort((p, q) => p - q)
+    console.log(`padsky: skyline degrees median ${skies[36].toFixed(1)}, upper quarter ${skies[54].toFixed(1)}, top ${skies[71].toFixed(1)}`)
     console.log(`padrock: ${seen} of 72 bearings show rock over the trees; by quarter n ${byQuarter[0]} e ${byQuarter[1]} s ${byQuarter[2]} w ${byQuarter[3]} (of 18 each)`)
   }
   for (const [name, dx, dz] of [['n', 0, -1], ['e', 1, 0], ['s', 0, 1], ['w', -1, 0]] as const) {
