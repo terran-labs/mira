@@ -2,8 +2,9 @@
  * Solid Mars rocks are solid where they are drawn (#830).
  *
  * Bugs caught: the box that stood around every rock, which stopped a car on thin air in 41% of
- * the approaches measured and let bumpers into the new shapes; and a change to where rocks stand,
- * which would put scenery on top of a car parked in a world somebody saved.
+ * the approaches measured and let bumpers into the new shapes; a change to where rocks stand,
+ * which would put scenery on top of a car parked in a world somebody saved; and a rock dressed for
+ * the wrong ground, with sand at its foot on the ice or its foot shaded in mid air.
  */
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
@@ -56,6 +57,36 @@ describe('solid Mars rocks', () => {
       expect(compared).toBeGreaterThan(200)
     } finally {
       system.dispose(); world.free(); material.dispose(); for (const m of drawn) m.geometry.dispose()
+    }
+  })
+
+  it('carry the ground they stand on', () => {
+    marsSlabVariant.value = marsVentifactVariant.value = 1
+    applyPlanet('ares', 4)
+    const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
+    const scene = new THREE.Scene(), world = createWorld(9.81)
+    const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
+    const ice = new Map<string, number>(), at = new THREE.Matrix4(), spot = new THREE.Vector3()
+    let read = 0, worst = 0
+    try {
+      scene.traverse(o => {
+        const ground = o instanceof THREE.InstancedMesh && o.geometry.getAttribute('marsGround')
+        if (!ground) return
+        const rocks = o as THREE.InstancedMesh, block = rocks.parent!.position
+        for (let i = 0; i < rocks.count; i++) {
+          rocks.getMatrixAt(i, at); spot.setFromMatrixPosition(at)
+          const plane = ground.getX(i) + ground.getY(i) * spot.x + ground.getZ(i) * spot.z
+          worst = Math.max(worst, Math.abs(plane - sampler.heightAt(spot.x + block.x, spot.z + block.z)))
+          ice.set(`${Math.round(spot.x + block.x)},${Math.round(spot.z + block.z)}`, ground.getW(i))
+          read++
+        }
+      })
+      expect(read).toBeGreaterThan(100)
+      expect(worst).toBeLessThan(0.6)
+      expect(ice.get('-41,108')).toBeLessThan(0.05)
+      expect(ice.get('-56,-165')).toBeGreaterThan(0.9)
+    } finally {
+      system.dispose(); world.free()
     }
   })
 
