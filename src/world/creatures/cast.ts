@@ -15,6 +15,7 @@ import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } fr
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ICE_FAMILY } from './iceFauna'
+import { VOLCANIC_CAST } from './volcanicFauna'
 
 export interface CastMember {
   update(seconds: number): void
@@ -28,7 +29,7 @@ export interface CastFamily {
 }
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
-export const CAST: readonly CastFamily[] = [ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, ICE_FAMILY]
+export const CAST: readonly CastFamily[] = [ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, ICE_FAMILY, VOLCANIC_CAST]
 
 export interface CastHandle extends CastMember {
   /** The mounted families' ids, in mount order, for tools and tests. */
