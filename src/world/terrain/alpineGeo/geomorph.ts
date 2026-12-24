@@ -1144,40 +1144,30 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
       }
     }
     // How wide is the massif each cell stands in: the distance at its crest, carried down its
-    // flanks. Sweeps forward and back, twice, like the distance itself.
+    // flanks.
     const crest = Float64Array.from(dist)
     for (let k = 0; k < fineCount; k++) if (crest[k] >= FAR) crest[k] = 0
-    for (let round = 0; round < 3; round++) {
-      for (let j = 0; j < fineN; j++) {
-        const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
-        for (let i = 0; i < fineN; i++) {
-          const k = row + i
-          const d = dist[k]
-          if (!(d > 0)) continue
-          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
-          let m = crest[k]
-          let q = row + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = up + i; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = up + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = up + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          crest[k] = m
-        }
-      }
-      for (let j = nM1; j >= 0; j--) {
-        const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
-        for (let i = nM1; i >= 0; i--) {
-          const k = row + i
-          const d = dist[k]
-          if (!(d > 0)) continue
-          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
-          let m = crest[k]
-          let q = row + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = dn + i; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = dn + l; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          q = dn + r; if (dist[q] >= d && crest[q] > m) m = crest[q]
-          crest[k] = m
-        }
-      }
+    // Cells are visited from the crests outward, so each one's uphill neighbours are already settled.
+    const order = new Uint32Array(fineCount)
+    let inRange = 0
+    for (let k = 0; k < fineCount; k++) if (crest[k] > 0) order[inRange++] = k
+    const byDistance = order.subarray(0, inRange).sort((p, q) => crest[q] - crest[p])
+    for (let o = 0; o < inRange; o++) {
+      const k = byDistance[o]
+      const d = dist[k]
+      const i = k % fineN, j = (k - i) / fineN
+      const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+      const up = (j === 0 ? nM1 : j - 1) * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN, row = j * fineN
+      let m = crest[k]
+      let q = row + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = row + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + i; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + i; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = up + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + l; if (dist[q] > d && crest[q] > m) m = crest[q]
+      q = dn + r; if (dist[q] > d && crest[q] > m) m = crest[q]
+      crest[k] = m
     }
     const width = blur(crest, fineN, 6, 2)
     const headSite = new Uint8Array(fineCount)
