@@ -636,12 +636,13 @@ export class FarView {
     if (same) return
     this.dest = { recipe: dest.recipe, seed: dest.seed, ...(dest.spaceBases === undefined ? {} : { spaceBases: dest.spaceBases }) }
     this.given = given
-    // Until the coarse copy brings its own site, only the sky shows: any upright pose will do for that.
-    this.site = given ?? STAND_IN
     this.hour = hour
     this.pendingWorld = null
     this.steps = null
-    this.phase = 'swap'
+    // Back to the world still on show before the other one was swapped in: it only has to brighten again.
+    const key = keyOf(dest, given), back = this.skyKey !== '' && this.worldKey === key && this.skyKey === key + '@' + (hour ?? '')
+    if (back) { this.requested = this.skyKey; this.requestId++ } // an answer still on its way is for the other one
+    this.phase = back ? 'show' : 'swap'
     if (this.wanted) this.request()
   }
 
@@ -661,7 +662,8 @@ export class FarView {
     const mesh = this.apertureMesh
     const want = this.tierOf()
     if (want !== this.tier) { this.tier = want; this.buildTier() }
-    if (!this.dest || !this.site) { mesh.visible = false; return }
+    if (!this.dest) { mesh.visible = false; return }
+    this.site ??= this.given ?? STAND_IN
 
     const near = orthonormalPortalFrame(nearArchPose.n, nearArchPose.up)
     const p = nearArchPose.p
@@ -990,7 +992,10 @@ export class FarView {
     if (this.phase === 'swap') {
       this.dim = toward(this.dim, 0.1, 5)
       if (this.dim <= 0.1) {
-        // The destination's sky and horizon: instant, no terrain needed.
+        // The destination's sky and horizon: instant, no terrain needed. Until the coarse copy brings
+        // its own site, only that shows, and any upright pose will do for it. The world that was on
+        // show keeps its own to the last.
+        this.site = this.given ?? STAND_IN
         this.sunPlace = this.given ? [this.given.pose.p[0], this.given.pose.p[2]] : null
         this.applySky(this.skyNow())
         this.showGround(false)
@@ -1123,7 +1128,9 @@ export class FarView {
     const n = world.resolution, dn = FAR_WORLD_CELLS - 1, depth = this.depthTex.image.data as Uint8Array
     if (n === FAR_WORLD_CELLS) for (let z = 0; z < dn; z++) depth.set(world.depth.subarray(z * n, z * n + dn), z * dn)
     this.depthTex.needsUpdate = true
-    { const at = (this.given ?? world.site).pose.p; this.sunPlace = [at[0], at[2]] }
+    // Its place first: the sun is found there, and the haze for an eye at that height.
+    this.site = this.given ?? world.site
+    this.sunPlace = [this.site.pose.p[0], this.site.pose.p[2]]
     this.applySky(this.skyNow())
     const kind = world.liquid.kind
     this.uKind.value.set(kind === 'water' ? 1 : 0, kind === 'lava' ? 1 : 0, kind === 'ice' ? 1 : 0, kind === 'none' ? 1 : 0)
@@ -1142,8 +1149,7 @@ export class FarView {
     // A sea hides the ground under it by a cut in the ground's own shader: an exact shoreline at any distance.
     this.uSeaCut.value = kind === 'none' ? -1e9 : world.liquid.level
     this.sheet.position.y = kind === 'none' ? world.lowest - 1 : world.liquid.level
-    if (!this.given) this.site = world.site
-    this.weatherStone(world.look, this.site!)
+    this.weatherStone(world.look, this.site)
     this.showGround(true)
     this.worldKey = keyOf(this.dest!, this.given)
     this.paintDirty = true
