@@ -356,8 +356,12 @@ class Circuit {
     this.push(mode, true)
   }
 
-  /** Circle a thermal for a number of eighth-turns, climbing to its ceiling. */
-  circle(thermal: Thermal, radius: number, eighths: number, speed: number, climb: number, turn: 1 | -1, mode: FlightMode = MODE_SOAR, leaveAt = -1) {
+  /**
+   * Circle a thermal for a number of eighth-turns, climbing to its ceiling. With `around`, the ring is
+   * always the one round the thermal's own centre, even for a bird already near it: a spiral home must
+   * end where a landing can be flown from (see descend).
+   */
+  circle(thermal: Thermal, radius: number, eighths: number, speed: number, climb: number, turn: 1 | -1, mode: FlightMode = MODE_SOAR, leaveAt = -1, around = false) {
     // Join the circle where the bird's line to it is a tangent, so it slides into the turn
     // instead of meeting it square: a quarter turn back from the point straight ahead of it.
     const cx = thermal.x - this.x, cz = thermal.z - this.z
@@ -371,7 +375,7 @@ class Circuit {
     const dt = 6.2831853 * radius / 8 / speed
     const last = this.knots[this.knots.length - 1]
     let tx = thermal.x, tz = thermal.z
-    if (cd < radius * 2 && last && !last.still) {
+    if (!around && cd < radius * 2 && last && !last.still) {
       // Already inside the lift or on its edge: there is no tangent to fly in on, and turning back to
       // find one is a zigzag. The bird starts circling where it is, on the ring that passes through it
       // in the direction it is already going. Lift is wide; the ring moves less than its own width.
@@ -421,6 +425,9 @@ class Circuit {
    * Come home from wherever the circuit left the bird: glide to within sight of the perch, wind
    * down round it in a spiral until the height is one a landing can use, then land. Without the
    * spiral a bird that ends its flight high over its perch has nowhere to go but straight down.
+   * The spiral is round the perch itself. A raven that began it close to its seat (seed 61, #863)
+   * was put on a ring through where it was, came off that ring 16 m from the seat at its full
+   * height, and dropped 30 m onto it in a second and a half, turning as it fell.
    */
   descend(perch: Perch, canopy: number, speed: number, ratio: number) {
     const floor = perch.y + canopy + 8
@@ -434,7 +441,7 @@ class Circuit {
     const dt = 6.2831853 * radius / 8 / speed
     const high = Math.max(this.y, floor) - floor
     const eighths = Math.max(2, Math.min(48, Math.ceil(high / (sink * dt))))
-    this.circle({ x: perch.x, z: perch.z, radius: 1, floor, ceiling: floor }, radius, eighths, speed, -sink, 1, MODE_GLIDE, this.lowSide(perch))
+    this.circle({ x: perch.x, z: perch.z, radius: 1, floor, ceiling: floor }, radius, eighths, speed, -sink, 1, MODE_GLIDE, this.lowSide(perch), true)
     this.land(perch, speed)
   }
 
@@ -607,25 +614,61 @@ export function requiredClearance(canopy: number, perches: readonly Perch[], x: 
   return canopy * s * s * (3 - 2 * s)
 }
 
-/** Raise knots until the curve between them has the clear air it needs. Perches never move. */
-function clearGround(world: FlightWorld, c: Circuit, passes: number): void {
+/**
+ * Raise knots until the curve between them has the clear air it needs. Perches never move.
+ *
+ * With `spacing`, each stretch is looked at once every `spacing` metres along the way, and what
+ * lies between two looks is allowed for. Sixteen looks a stretch, three or four metres apart, let a
+ * peregrine on seed 109 and a hawk on seed 137 pass two or three metres under their clearance over
+ * ground that rose six metres for every metre across between two of them (#863). Closer looks
+ * alone shrink that gap but never close it, so the air between two looks is taken as low as it
+ * could be if it changed no faster than it does at the looks either side: on an even slope that
+ * costs nothing, beside a spike or a cliff edge it asks for a few metres more.
+ */
+function clearGround(world: FlightWorld, c: Circuit, passes: number, spacing = 0): void {
   const scratch = {} as FlightSample
   const fixed = (k: Knot) => k.mode === MODE_PERCH
+  // Per look: clear air over what is needed (negative when short), NaN at a bird on its perch; and what was needed.
+  const air = new Float64Array(MAX_LOOKS + 1), room = new Float64Array(MAX_LOOKS + 1)
   for (let pass = 0; pass < passes; pass++) {
     let moved = false
     const raise = new Float64Array(c.knots.length)
     for (let i = 0; i < c.knots.length - 1; i++) {
       const a = c.knots[i], b = c.knots[i + 1]
-      let short = 0, where = .5
-      for (let j = 0; j <= 16; j++) {
+      let short = 0, where = .5, n = 16
+      if (spacing > 0) {
+        // The way across, measured on the curve's sixteen points: a circling stretch is longer than its chord.
+        let len = 0, px = a.x, pz = a.z
+        for (let j = 1; j <= 16; j++) {
+          const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 16, scratch)
+          len += Math.sqrt((p.x - px) ** 2 + (p.z - pz) ** 2)
+          px = p.x; pz = p.z
+        }
+        n = Math.max(16, Math.min(MAX_LOOKS, Math.ceil(len / spacing)))
+      }
+      for (let j = 0; j <= n; j++) {
         // A bird on its perch is where it should be: no raise of its neighbour can clear that sample.
-        if ((j === 0 && fixed(a)) || (j === 16 && fixed(b))) continue
-        const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 16, scratch)
+        if ((j === 0 && fixed(a)) || (j === n && fixed(b))) { air[j] = NaN; continue }
+        const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / n, scratch)
         // The margin fades out with the clearance: a bird sitting on its perch has none and wants none.
         // A fixed margin there read as a shortfall no raise could cure, and lifted the next knot every pass.
         const need = requiredClearance(world.canopy, c.used, p.x, p.z)
-        const d = need + Math.min(.6, need) - (p.y - surface(world, p.x, p.z))
-        if (d > short) { short = d; where = j / 16 }
+        air[j] = p.y - surface(world, p.x, p.z) - need - Math.min(.6, need)
+        room[j] = need
+        if (-air[j] > short) { short = -air[j]; where = j / n }
+      }
+      if (spacing > 0) for (let j = 0; j < n; j++) {
+        const h0 = air[j], h1 = air[j + 1]
+        if (h0 !== h0 || h1 !== h1) continue
+        // The fastest the clear air changes from one look to the next, here and either side.
+        let rate = Math.abs(h1 - h0)
+        if (j > 0 && air[j - 1] === air[j - 1]) rate = Math.max(rate, Math.abs(h0 - air[j - 1]))
+        if (j + 1 < n && air[j + 2] === air[j + 2]) rate = Math.max(rate, Math.abs(air[j + 2] - h1))
+        // Changing no faster than that, the air between the two looks can fall to (h0 + h1 - rate) / 2.
+        // Never more than the clearance itself is asked for what the looks did not see: by a perch, nothing.
+        const unseen = Math.min((rate - Math.abs(h1 - h0)) / 2, room[j], room[j + 1])
+        const d = unseen - Math.min(h0, h1)
+        if (d > short) { short = d; where = (j + .5) / n }
       }
       if (short <= 0) continue
       // The end nearer the shortfall carries it; the far end only when the near one cannot move.
@@ -670,11 +713,21 @@ function easeSlopes(c: Circuit): void {
   }
 }
 
+/**
+ * The coarse look does the heavy lifting; the last look, every two metres along the way, finds what
+ * fell between its points. It keeps going until nothing moves, up to 24 passes: it finds more to
+ * raise than the coarse look left, and each knot it raises reshapes its neighbours' curves.
+ */
 function lift(world: FlightWorld, c: Circuit): void {
   clearGround(world, c, 24)
   easeSlopes(c)
-  clearGround(world, c, 6)
+  clearGround(world, c, 24, CHECK_SPACING)
 }
+
+/** Metres along the way between the planner's last looks at the clear air under a bird. */
+const CHECK_SPACING = 2
+/** Most looks on one stretch: a stretch over half a kilometre is looked at less closely. */
+const MAX_LOOKS = 256
 
 /** A companion's circuit: the same knots, a little to one side, a little lower, a little later. */
 function beside(world: FlightWorld, lead: Circuit, follows: NonNullable<FlightSpec['follows']>): Circuit {
