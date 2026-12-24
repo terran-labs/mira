@@ -175,16 +175,19 @@ function spire(s: Shape, tier: Tier, random: () => number) {
   }, p => v3(p.x - 0.08, 0.1, p.z), 0.45, true)
   if (tier === 2) return
   // Round cupped flowers, crowded over one another: full at the base, buds at the tip, a few standing proud.
-  const n = tier ? 125 : 250, nu = tier ? 6 : 8, nv = tier ? 2 : 3
+  const n = tier ? 125 : 250, nv = tier ? 2 : 3
   for (let i = 0; i < n; i++) {
     const f = 0.99 * (i + 0.5) / n, a = i * GOLDEN + 0.5 * random(), t = wayUp(f)
-    const proud = random() < 0.14 ? 1.22 + 0.2 * random() : 0.88 + 0.2 * random()
+    const stands = random() < 0.14, proud = stands ? 1.22 + 0.2 * random() : 0.88 + 0.2 * random()
     const size = (tier ? 0.108 : 0.083) * (1 - 0.6 * f) * (0.78 + 0.5 * random())
     const face = v3(cos(a), 0.1 - 0.6 * (1 - f) * random(), sin(a)).normalize()
     const side = face.clone().cross(UP).normalize(), top = side.clone().cross(face)
     const at = path(t).addScaledVector(v3(cos(a), 0, sin(a)), swell(f) * proud)
     const shade = random(), bud = Math.max(0, (f - 0.7) / 0.3)
-    s.patch(nu, nv, (u, v) => {
+    // A flower lying on the head stops at its widest: its back faces the stem, where nobody sees it.
+    const rows = tier || stands ? nv : nv - 1
+    s.patch(tier || bud > 0 ? 6 : 8, rows, (u, along) => {
+      const v = along * rows / nv
       // A ball open at the front: round shoulders, a shallow cup in the middle, the back drawn in to the stem.
       const b = u * TAU, turn = v * PI * 0.8, r = size * sin(turn) * (1 + 0.07 * cos(b * 5) * (1 - bud))
       const out = size * (0.85 * cos(turn) - 0.5 * (1 - bud) * (1 - v) ** 4)
