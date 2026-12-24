@@ -36,6 +36,9 @@ const cases: [string, number][] = [
 function search(recipe: string, seed: number) {
   // A public Alpine world is created with the Sierra settings (its forest, its lakes, no sea): `fresh`.
   applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+  // A public world is played with its space bases (main.ts sets 2 on entry) and its landing is the
+  // featured base's, so the arch is looked for there. A world a player makes has none.
+  params.set('world.spaceBases', seed === canonicalSeed(recipe) ? 2 : 0, 'preset')
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings())
   const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
@@ -93,7 +96,7 @@ describe('world arch site (#993)', () => {
 
     const bearing = (Math.atan2(found.dirX, -found.dirZ) * 180 / Math.PI + 360) % 360
     const facing = (Math.atan2(-Math.sin(ground.landing.heading), Math.cos(ground.landing.heading)) * 180 / Math.PI + 360) % 360
-    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} rung=${found.rung} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
+    console.log(`ARCH-SITE recipe=${recipe} seed=${seed} bases=${data.spaceBases?.length ?? 0} distance=${distance.toFixed(1)} bearing=${bearing.toFixed(0)} landingFaces=${facing.toFixed(0)} wet=${site.wet} pass=${found.pass} rung=${found.rung} ahead=${found.ahead} sill=${sill.toFixed(2)} groundY=${site.groundY.toFixed(2)} proud=${(sill - site.groundY).toFixed(2)} x=${x.toFixed(1)} z=${z.toFixed(1)} heading=${archHeading(site).toFixed(3)} wallOver=${worst.toFixed(2)} footprintRadius=${found.footprintRadius} plantsOnLine=${found.standingOnLine} crest=${found.crest.toFixed(2)} outlook=${found.outlook.toFixed(2)} arrival=${ground.landing.x.toFixed(1)},${ground.landing.z.toFixed(1)} pad0=${data.layout.spawns[0].x.toFixed(1)},${data.layout.spawns[0].z.toFixed(1)} arrivalIsPad0=${Math.abs(ground.landing.x - data.layout.spawns[0].x) < 0.5 && Math.abs(ground.landing.z - data.layout.spawns[0].z) < 0.5}`)
     // Why places ahead of the landing were ruled out, counted by reason (ok: strict, ahead and in sight).
     const proud = [...why.proudRefused].sort((a, b) => a - b)
     const spread = proud.length ? ` unevenProud(min/median/max)=${proud[0].toFixed(1)}/${proud[proud.length >> 1].toFixed(1)}/${proud[proud.length - 1].toFixed(1)}` : ''

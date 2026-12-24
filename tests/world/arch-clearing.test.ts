@@ -38,6 +38,8 @@ describe('world arch clearing (#993)', () => {
     const seed = canonicalSeed(recipe)
     // A public Alpine world is created with the Sierra settings (its forest, its lakes, no sea): `fresh`.
     applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    // A public world is played with its space bases (main.ts sets 2 on entry).
+    params.set('world.spaceBases', 2, 'preset')
     snapSeaLevel()
     const data = sharedTerrain(seed, currentTerrainSettings())
     const sea = { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }
