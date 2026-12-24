@@ -99,6 +99,43 @@ describe('Glacial polar bears', () => {
       }
     })
 
+  it('covers both eyes with skin when the bear closes its lids', () => {
+    const ray = new THREE.Ray(), hit = new THREE.Vector3()
+    for (const mobile of [false, true]) for (const info of BEAR_FAMILIES[0].slice(0, 2)) {
+      const { run, bear, meshes, dispose } = build(info, mobile)
+      const head = bear.rig.root.getObjectByName('Poll')!
+      const coat = meshes.find(m => m.name.endsWith('near coat'))!
+      const glass = meshes.find(m => m.name.endsWith('near eyes and nose'))!
+      const eye = glass.skeleton.bones.findIndex(b => b.name === 'Gaze')
+      const { skinIndex } = glass.geometry.attributes
+      const index = coat.geometry.index!.array
+      for (const rest of [0, 1]) {
+        run({ rest }, 2.7)
+        const into = head.matrixWorld.clone().invert()
+        const iris = skinPlacer(glass, into), skin = skinPlacer(coat, into)
+        const points = Array.from({ length: coat.geometry.attributes.position.count }, (_, i) => skin(i, new THREE.Vector3()))
+        // Look straight out from the cornea. A closed lid must cover the
+        // edges of the eye too, where the corners travel the least.
+        const visible = new Set<number>()
+        for (let i = 0; i < skinIndex.count; i++) {
+          if (skinIndex.getX(i) !== eye) continue
+          iris(i, ray.origin)
+          const side = Math.sign(ray.origin.z)
+          ray.direction.set(.54, .29, .79 * side).normalize()
+          let covered = false
+          for (let j = 0; j < index.length; j += 3) {
+            const a = points[index[j]], b = points[index[j + 1]], c = points[index[j + 2]]
+            if (a.x < 0 && b.x < 0 && c.x < 0) continue
+            if (ray.intersectTriangle(c, b, a, true, hit)) { covered = true; break }
+          }
+          if (!covered) visible.add(side)
+        }
+        expect(visible.size, info.name).toBe(rest ? 0 : 2)
+      }
+      dispose()
+    }
+  })
+
   it('closes the seated haunch at every distance and keeps the top of the knee facing up', () => {
     for (const mobile of [false, true]) {
       const { run, bear, meshes, dispose } = build(BEAR_FAMILIES[1][0], mobile)
