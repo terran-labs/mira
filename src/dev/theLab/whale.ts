@@ -37,6 +37,8 @@ const TIP = 38 * Math.PI / 180, RISING = 8
 const CLEAR = .7, STANDING = 1.8, BOAT = 6
 /** The size of the head, metres, and how far ahead of the eye its middle is. */
 const HEAD = 8.4, AHEAD = 1.4
+/** How near a visitor comes to look into the eye, metres. */
+const NEAR = 2.2
 const LEVELS = ['near', 'middle', 'far'] as const
 /**
  * Straight from the side, from above and from ahead, through a lens so long that the nearer of two is not drawn
@@ -53,7 +55,7 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   object.name = 'Great whale'
   object.add(pod, sea)
   let whale!: Swimmer, batch!: FaunaBatch, skin!: ReturnType<typeof seaSkin>, eye: THREE.Object3D | undefined
-  let level = 0, phone = false, night = false, does = '', view = '', t = 0, rise = 0, fade = 0
+  let level = 0, phone = false, night = false, does = '', view = '', t = 0, rise = 0
 
   const pose = () => {
     whale.root.rotation.z = TIP * THREE.MathUtils.smoothstep(rise, 0, 1)
@@ -102,8 +104,10 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
    */
   const lay = (rises: boolean) => {
     const body = new THREE.Box3(), identity = new THREE.Matrix4(), was = { t, rise }
-    for (let n = 0; n < LOOKS; n++) {
-      t = n * WATCHED / LOOKS; rise = rises ? Math.min(1, n / 8) : 0
+    // It may start to rise at any moment of its stroke, so every part of the rise is watched for as long as the swimming.
+    const looks = rises ? LOOKS * 5 / 2 : LOOKS
+    for (let n = 0; n < looks; n++) {
+      t = n * WATCHED / looks; rise = rises ? n % 5 / 4 : 0
       pose()
       object.updateMatrixWorld(true)
       pod.traverseVisible(node => {
@@ -134,15 +138,16 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     float.position.copy(place.afloat)
     top.visible = Number.isFinite(place.water)
     if (top.visible) { top.position.set(0, place.water, 0); top.scale.setScalar(1.4 * Math.max(place.frame.max.x, place.frame.max.z, -place.frame.min.x)) }
-    fade = 1
     pose(); swim()
   }
   settle()
 
-  // Two looks at the head itself, which go where it goes.
+  // Looks at the head itself, which go where it goes: all of it, its eye from a boat, and its eye from an arm's length or two.
   const face = new THREE.Vector3(), pupil = new THREE.Vector3()
   const head: View = { yaw: -Math.PI / 2 + .7, pitch: 0, lens: 34, at: face, across: HEAD }
   const boat: View = { yaw: -.5, pitch: Math.asin((STANDING - CLEAR) / BOAT), lens: 50, at: pupil, away: BOAT }
+  const near = { yaw: -.22, lens: 40, at: pupil, away: NEAR }, close = new Map<string, { label: string; view: View }>([
+    ['eye', { label: 'Its eye, as a diver meets it', view: { ...near, pitch: 0 } }], ['eye-above', { label: 'Its eye, from a little above', view: { ...near, pitch: .4 } }]])
   const follow = () => {
     if (!eye) return
     eye.updateWorldMatrix(true, false)
@@ -153,7 +158,10 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   }
   follow()
   const views = new Map<string, { label: string; view: View }>([['side', { label: 'Side', view: SIDE }], ['top', { label: 'Top', view: TOP }], ['front', { label: 'Front', view: FRONT }]])
-  if (eye) views.set('head', { label: 'Head, at the height of its eye', view: head }).set('boat', { label: 'Eye to eye, from a boat', view: boat })
+  if (eye) {
+    views.set('head', { label: 'Head, at the height of its eye', view: head }).set('boat', { label: 'Eye to eye, from a boat', view: boat })
+    for (const [id, each] of close) views.set(id, each)
+  }
 
   const long = hull.isEmpty() ? 0 : hull.max.x - hull.min.x
   return {
@@ -161,15 +169,15 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     caption: `Grown whale ${metres(whale.length)}, adult whale shark ${metres(SHARK)}, nose to tail fork${long ? `. Buggy ${metres(long)}` : ''}`,
     get frame() { return place.frame },
     get view() { return views.get(view)?.view },
-    // In the air: its head alone, and all of it once it looks out of the water.
-    get dry() { return view === 'head' || does === 'night-rise' },
+    // In the air, where shapes and colours show best: its head and its eye alone, and all of it once it looks out of the water.
+    get dry() { return view === 'head' || close.has(view) || does === 'night-rise' },
     get daylight() { return night ? 0 : .9 },
-    get fade() { return fade },
     choices: () => [
       { id: 'view', label: 'View', value: view, options: [{ value: '', label: 'Walk round it' }, ...[...views].map(([value, { label }]) => ({ value, label }))],
         set(value) {
           view = value
-          fade = 1
+          // Whoever comes this close is looked at.
+          if (close.has(value) && !does) { does = 'looking-at-you'; pose() }
           if (value !== 'boat') return
           // From a boat there is only the whale that has come up to look.
           does = 'night-rise'; night = true; rise = 1
@@ -192,7 +200,6 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     update(dt) {
       t += dt
       if (does === 'night-rise') rise = Math.min(1, rise + dt / RISING)
-      fade = Math.max(0, fade - dt / .6)
       pose(); swim(); follow(); buggy?.update?.(dt)
     },
     dispose() { drop(); sharks.dispose(); top.geometry.dispose(); top.material.dispose(); buggy?.dispose?.() },

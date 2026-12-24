@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { exhibits } from '../../src/dev/theLab/catalog'
+import { lookOn, looksOn } from '../../src/dev/theLab/worlds'
+import { RECIPE_IDS, type RecipeId } from '../../shared/recipes'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
 import { FORMER_ITEMS, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
@@ -22,6 +24,24 @@ it('opens every link to the former NPCs and Creatures pages on the one NPCs page
   expect(route('forge=space-bases&mode=drive&vehicle=rey')).toEqual({
     section: 'space bases', mode: 'drive', vehicle: 'rey',
   })
+})
+
+it('opens the NPCs page on somebody worth meeting', () => {
+  // The page starts with the first of its list.
+  const npcs = exhibits.filter(exhibit => exhibit.category === 'NPCs').map(exhibit => exhibit.id), place = (id: string) => npcs.indexOf(id)
+  expect(npcs[0]).toBe('goat-billy')
+  const met = ['goat-kid', 'deer-buck', 'yeti', 'polar-bear', 'rey', 'penguin'].map(place)
+  expect(met).toEqual([...met].sort((a, b) => a - b))
+  expect(met.every(at => at >= 0)).toBe(true)
+})
+
+it('counts a merged world as the world it joined on the NPCs page (#1093)', () => {
+  const at = (id: RecipeId) => RECIPE_IDS.indexOf(id)
+  expect(looksOn('NPCs').map(look => RECIPE_IDS[look])).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp', 'ares'])
+  expect(looksOn('Vegetation')).toHaveLength(RECIPE_IDS.length)
+  // An old link opens the world its own joined, and still opens its own ground among the plants.
+  expect((['obsidian', 'badlands', 'ice'] as const).map(id => lookOn('NPCs', at(id)))).toEqual([at('volcanic'), at('ares'), at('ice')])
+  expect((['obsidian', 'badlands'] as const).map(id => lookOn('Vegetation', at(id)))).toEqual([at('obsidian'), at('badlands')])
 })
 
 it('opens each real section and defaults unknown routes to In This Build', () => {

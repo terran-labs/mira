@@ -249,8 +249,6 @@ export class Stage {
     cameraInWater.value = Number(tile.underwater())
     liquidDaylight.value = tile.underwater() ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)
-    // A model that jumps to something else dissolves into it: the new picture goes over the old one a little at a time.
-    tile.surface.globalAlpha = 1 - .85 * (tile.model.fade ?? 0)
     tile.surface.drawImage(backing, 0, 0)
     if (!canvas.dataset.drawn) {
       canvas.dataset.drawn = 'true'

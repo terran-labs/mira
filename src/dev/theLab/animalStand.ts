@@ -234,7 +234,7 @@ export function standAnimal(animal: Animal): Model {
   object.name = animal.name
   object.add(spin); spin.add(shift)
   const { apart = 0 } = animal, heights = apart ? [apart, ...HEIGHTS.filter(each => each > apart)] : HEIGHTS
-  let live: Live, now = 0, left = 0, height = heights[0], fade = 0, bob = 0
+  let live: Live, now = 0, left = 0, height = heights[0], bob = 0
   let level = 0, phone = false, night = false, chosen = '', showing = 0
   const land = animal.lives === 'land'
   let patch: Patch | undefined
@@ -281,7 +281,6 @@ export function standAnimal(animal: Animal): Model {
     step(0); live.run(EPOCH + now); watch(.05)
     while (now < moment.at) { step(.05); watch(.05) }
     settleLevel()
-    fade = 1
   }
   /** Nobody else on the stand, and the stand under the animal. */
   function pose() {
@@ -333,10 +332,8 @@ export function standAnimal(animal: Animal): Model {
   return {
     object, radius: .84 * radius, dry: animal.lives !== 'water', choices,
     get daylight() { return night ? 0 : .9 },
-    get fade() { return fade },
     update(dt) {
       step(dt); watch(dt); pose()
-      fade = Math.max(0, fade - dt / .6)
       if ((left -= dt) <= 0) go(chosen ? showing : (showing + 1) % live.moments.length)
     },
     dispose() { drop(); patch?.dispose() },

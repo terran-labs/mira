@@ -5,6 +5,7 @@ import { FORMER_ITEMS } from './routes'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
 import type { Category, Model } from './types'
+import { lookOn, looksOn } from './worlds'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
   if (signal.aborted) return
@@ -25,7 +26,11 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       RECIPE_IDS.findIndex((name) => name === query.get('biome')),
     ),
   )
-  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item')
+  const offered = looksOn(category)
+  biome.value = String(lookOn(category, Number(biome.value)))
+  for (const option of [...biome.options]) if (!offered.includes(Number(option.value))) option.remove()
+  // An animal is worth seeing up close, so that page opens on one and not on ten small ones.
+  lineup.checked = query.has('lineup') ? query.get('lineup') !== '0' : !query.has('item') && category !== 'NPCs'
   let request = 0
 
   function showParameters(ids: string[]) {
@@ -129,7 +134,7 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       ? BIOME_NAMES.map((label, index) => ({ look: index, label }))
       : [{ look, label: BIOME_NAMES[look] }]
     try {
-      const models = await stage.show(exhibit, looks)
+      const models = await stage.show(exhibit, looks.filter(({ look }) => offered.includes(look)))
       if (version !== request) return
       if (exhibit.single) showChoices(models?.[0])
       state.textContent = ''
