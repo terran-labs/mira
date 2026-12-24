@@ -130,6 +130,9 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   const wrapD = (d: number) => d - size * Math.round(d / size)
   const kept = (x: number, z: number, margin: number) => options.keep.some(k => Math.hypot(wrapD(x - k.x), wrapD(z - k.z)) < k.radius + margin)
   const noiseSeed = subSeed(options.seed, 8203)
+  // Why traces end or are undone, counted into timings (benchTraverses.why.*) for the coverage probe.
+  const why: Record<string, number> = {}
+  const fail = (r: string): null => { why[r] = (why[r] ?? 0) + 1; return null }
 
   // Ground joined to a pad within the climb, over cells that themselves hold a vehicle; water impassable.
   const flood = (): Uint8Array => {
@@ -193,11 +196,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     }
     if (!best) continue
     const kept0 = carve(best.pts, best.shape)
-    if (!kept0) continue
+    if (!kept0) { fail('carveUndone'); continue }
     // The landing must be reached by the pad flood on the carved ground, or the whole traverse is undone.
     const nextReach = flood()
     const lx = best.pts[best.pts.length - 4], lz = best.pts[best.pts.length - 3]
-    if (!nextReach[cellOf(lx, lz)]) { undo(kept0); continue }
+    if (!nextReach[cellOf(lx, lz)]) { undo(kept0); fail('unreached'); continue }
     reach = nextReach
     for (const k of kept0.cells) clear[k] = 1
     for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
@@ -212,7 +215,12 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   }
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
-  if (options.timings) { options.timings.benchTraverses = performance.now() - t0; options.timings['benchTraverses.count'] = traverses.length }
+  if (options.timings) {
+    options.timings.benchTraverses = performance.now() - t0
+    options.timings['benchTraverses.count'] = traverses.length
+    options.timings['benchTraverses.starts'] = starts.length
+    for (const r in why) options.timings['benchTraverses.why.' + r] = why[r]
+  }
   return { traverses, clear }
 
   /** Trace a climb from `s` along the face on `side`; points as x, z, floor, half width. */
@@ -246,18 +254,18 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
       }
-      if (gr.s < T.minFace * 0.5 && along > 8) return null
-      if (gr.s > T.maxFace) return null
-      if (kept(x, z, w)) return null
+      if (gr.s < T.minFace * 0.5 && along > 8) return fail('flat')
+      if (gr.s > T.maxFace) return fail('sheer')
+      if (kept(x, z, w)) return fail('kept')
       const k = cellOf(x, z)
-      if (options.protect?.[k] || options.water?.[k]) return null
+      if (options.protect?.[k] || options.water?.[k]) return fail('protect')
       const c = carvedFloor[k]
-      if (c === c && Math.abs(c - floor) > 1) return null
+      if (c === c && Math.abs(c - floor) > 1) return fail('crossed')
       const ux = gr.x / gr.s, uz = gr.z / gr.s
       // Inner edge cut depth.
-      if (height(x + ux * w / 2, z + uz * w / 2) - floor > T.maxCut) return null
+      if (height(x + ux * w / 2, z + uz * w / 2) - floor > T.maxCut) return fail('deepCut')
       // Outer edge: the rock breaks away; a dip deeper than maxFill under the floor stops it.
-      if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return null
+      if (floor - height(x - ux * w / 2, z - uz * w / 2) > T.maxFill + gr.s * w / 2) return fail('dip')
       if (along >= runEnd) {
         runEnd = along + T.biteRun * (1 + 1.3 * rand())
         bite = rand() < T.biteShare ? T.biteMin + (T.biteMax - T.biteMin) * rand() : 0
@@ -281,7 +289,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       let dx = tx * cos + ux * sin, dz = tz * cos + uz * sin
       const dl = Math.hypot(dx, dz) || 1
       dx /= dl; dz /= dl
-      if (along > 0 && dx * px + dz * pz < T.turnCos) return null
+      if (along > 0 && dx * px + dz * pz < T.turnCos) return fail('turn')
       px = dx; pz = dz
       x += dx * T.step; z += dz * T.step
       floor += grade * T.step
@@ -293,7 +301,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         x -= g2.x / g2.s * pull; z -= g2.z / g2.s * pull
       }
     }
-    return null
+    return fail('long')
   }
 
   /** Room for a landing at (x, z): its disc clear of reserved ground and not cut deeper than maxCut. */
