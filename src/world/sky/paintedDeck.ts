@@ -12,8 +12,9 @@
  *
  * Three looks, chosen by `sky.paintedDeck` (0 keeps the dome's own noise clouds). The look is read when
  * a graph is built (paintedDeckLook), so each is its own shader:
- *   1  one tap on the column's one weather read, lit flat: the phone's look, two texture reads a cloud
- *      pixel and one a clear one. It gives up depth through the column and its own shading.
+ *   1  one tap on the column's one weather read: the phone's look, two texture reads a cloud pixel and one
+ *      a clear one. Its shade comes from how deep in the billow the tap stands, with no tap toward the sun.
+ *      It gives up depth through the column.
  *   2  two taps and one tap toward the sun: shaded bases, bright sunward heads, a silver rim
  *   3  three taps, each with its own tap toward the sun: depth through the slab. Too dear for a phone.
  *
@@ -84,6 +85,12 @@ export const SUN_GAIN = 2.2, FILL_GAIN = 0.45, SHADOW_GAIN = 2.5
  * It reads no weather of its own: the column's one reference read serves it (see build).
  */
 export const PAINTED_TAPS_1: readonly (readonly [number, number])[] = [[0.35, 0.6]]
+/**
+ * Look 1's sun term, with no tap toward the sun. How far the shape noise stands over the edge it was cut
+ * at (its body less the need, the march's own two values) is how deep inside a billow the tap is; at this
+ * much over, the tap is shaded as the march's sun tap shades a billow's core. A number to tune from frames.
+ */
+export const PAINTED_BODY_SPAN = 0.3
 export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.45], [0.58, 0.55]]
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
@@ -546,8 +553,9 @@ export function createPaintedDeck(): PaintedDeck {
      * detail noise: writes density to `rho` and the height within the cloud to `within`.
      * `blur` softens the edge as the march does for a long step; a tap toward the sun passes none.
      * `known` is a weather read already taken for this column, used in place of one here.
+     * `depth`, when given, takes how far the shape stands over its edge (body less need): look 1's sun term.
      */
-    const sampleDeck = (point: N, blur: N | null, rho: N, within: N, known: N | null = null) => {
+    const sampleDeck = (point: N, blur: N | null, rho: N, within: N, known: N | null = null, depth: N | null = null) => {
       const radial = point.sub(centre).toVar()
       const invDist = float(1).toVar()
       const xz2 = float(0).toVar()
@@ -602,6 +610,7 @@ export function createPaintedDeck(): PaintedDeck {
           const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z).toVar()
           const dense = (paintedShapeF16({ shape, needIn: col.x, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
           If(dense.greaterThan(0), () => {
+            if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(col.x))
             rho.assign(blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
           })
         })
@@ -641,6 +650,7 @@ export function createPaintedDeck(): PaintedDeck {
               If(body.greaterThan(need), () => {
                 const edge = blur ? w.mul(0.03).add(0.025).add(blur.mul(1.5)) : w.mul(0.03).add(0.025)
                 const dense = smoothstep(need, need.add(edge), body)
+                if (depth) depth.assign(body.sub(need))
                 rho.assign(blur ? dense.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
               })
             })
@@ -761,7 +771,9 @@ export function createPaintedDeck(): PaintedDeck {
           If(t.greaterThan(0).and(t.lessThan(stop)).and(transmission.greaterThan(0.02)), () => {
             const point = origin.add(direction.mul(t)).toVar()
             const rho = float(0).toVar(), within = float(0).toVar()
-            sampleDeck(point, softness, rho, within, oneRead ? refWeather : null)
+            // Look 1 alone asks how deep in the billow its tap stands, and only where light is worked out.
+            const depth: N | null = L && look === 1 ? float(0).toVar() : null
+            sampleDeck(point, softness, rho, within, oneRead ? refWeather : null, depth)
             If(rho.greaterThan(0.001), () => {
               // How far the sight line runs through this tap's share of the column: longer at a slant.
               const upright = select(curved, abs(b.add(t)).div(radius.add(base)), abs(direction.y)).max(0.06)
@@ -785,6 +797,12 @@ export function createPaintedDeck(): PaintedDeck {
                 }
                 if (look === 3) sunTap()
                 else if (look === 2) If(tap.equal(0), sunTap).Else(() => { tau.mulAssign(0.6) })
+                // Look 1: no tap. The depth toward the sun is this tap's own density, by how deep in the billow it
+                // stands, through the same light step and gains as the march's sun tap (lightK carries the sun's
+                // height). An edge stays sunlit, a core takes the march's shaded tint, and everything after this
+                // line is the march's own light. TODO(954, merge): SHADOW_GAIN and the rest come from cloudStrata.ts
+                // once slice D exports them; until then the mirrored constants above and their drift test.
+                else if (depth) tau.assign(rho.mul(clamp(depth.mul(1 / PAINTED_BODY_SPAN), 0, 1)).mul(PAINTED_SUN_TAP[1]).mul(lightK))
                 if (useF16) {
                   const step = (paintedDirectF16({
                     tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare, backlitIn: backlit,
