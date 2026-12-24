@@ -5,8 +5,9 @@
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
 import { describe, expect, it, vi } from 'vitest'
+import { Vector3 } from 'three/webgpu'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { settingsForRecipe } from '../../src/world/planetMap'
+import { curveOffsetAt } from '../../src/world/curve'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { applyPlanet } from '../../src/world/planets'
@@ -14,11 +15,17 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
-import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
-import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
+import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, FAR_VIEW_PAINTED } from '../../src/world/arch/contract'
+import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, farOpeningTop, farSheetTop } from '../../src/world/arch/farMesh'
+import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
+import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
+import { generateWorldSpaceBase, selectSpaceBaseArchetype } from '../../src/world/architecture/archetypes'
+import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { wrapCoord } from '../../shared/wrap'
 
 // Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
@@ -29,7 +36,7 @@ const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++)
 
 describe('world arch far world', () => {
   it('gives every destination a finite ground, sky and sun', () => {
-    const times: string[] = []
+    const times: string[] = [], standing: string[] = []
     for (const recipe of DESTINATIONS) {
       const t = performance.now()
       const w = buildFarWorld({ recipe, seed: 7 })
@@ -49,7 +56,13 @@ describe('world arch far world', () => {
       const mesh = buildFarMesh(w, 120, -340)
       expect(mesh.positions.length).toBe(FAR_MESH_SIDE * FAR_MESH_SIDE * 3)
       expect(allFinite(mesh.positions) && allFinite(mesh.normals)).toBe(true)
+      // One vertex that is not a number tears a sheet across the whole opening.
+      const { positions, normals, indices } = w.standing
+      expect(allFinite(positions) && allFinite(normals)).toBe(true)
+      expect(indices.reduce((most, i) => Math.max(most, i), 0)).toBeLessThan(positions.length / 3)
+      standing.push(`${recipe} ${indices.length / 3}`)
     }
+    console.log('far world standing triangles: ' + standing.join(', '))
     // For the report, not asserted: one generation per destination on this machine.
     console.log('far world generation: ' + times.join(', '))
   })
@@ -57,10 +70,11 @@ describe('world arch far world', () => {
   it('is the destination\'s own ground: the same heights the world is built from', () => {
     const dest = { recipe: 'alpine', seed: 4 }
     const w = buildFarWorld(dest)
-    const real = generateTerrain(dest.seed, settingsForRecipe(farRecipe(dest)), { resolution: FAR_WORLD_CELLS })
+    const real = asPlayed(generateTerrain(dest.seed, archWorldSettings(dest)))
     expect(w.size).toBe(real.size)
+    const every = (real.resolution - 1) / (w.resolution - 1)
     let worst = 0
-    for (let i = 0; i < real.heights.length; i++) worst = Math.max(worst, Math.abs(real.heights[i] - w.heights[i]))
+    for (let z = 0; z < w.resolution; z++) for (let x = 0; x < w.resolution; x++) worst = Math.max(worst, Math.abs(real.heights[z * every * real.resolution + x * every] - w.heights[z * w.resolution + x]))
     expect(worst).toBe(0)
     // And the mesh stands on it: the vertex nearest the centre is the copy's own sample there.
     const mesh = buildFarMesh(w, 200, 96)
@@ -94,33 +108,92 @@ describe('world arch far world', () => {
   })
 
   it('looks out from the world\'s own arch site, above its sea', () => {
-    const lines: string[] = []
+    const lines: string[] = [], faults: string[] = []
     const previous = params.snapshot('world')
     for (const recipe of DESTINATIONS) {
       const dest = { recipe, seed: canonicalSeed(recipe) }
       const w = buildFarWorld(dest)
       const [x, y, z] = w.site.pose.p
       expect(allFinite([x, y, z, ...w.site.pose.n, w.site.groundY])).toBe(true)
-      // A viewpoint under the far sea would fill the opening with its underside. (Where the coarse ground
-      // stands above the true site, FarView lifts the viewpoint clear of it.)
+      // A viewpoint under the far sea would fill the opening with its underside.
       if (w.liquid.kind !== 'none') expect(y).toBeGreaterThan(w.liquid.level)
-      // For the report, not asserted: how far the far view's site lands from the one the game finds
-      // in a fresh public world of this kind, taken the game's own way, through the settings registry.
+      // No drawn ground stands through the far deck: it did, and a dune lay across the threshold.
+      const fine = buildFarFineMesh(w, x, z, w.site), deck = buildFarDeck(w, w.site), [nx, , nz] = w.site.pose.n
+      expect(allFinite(fine.positions) && allFinite(deck.positions) && allFinite(deck.normals) && allFinite(deck.bed)).toBe(true)
+      let through = 0
+      for (let i = 0; i < fine.positions.length; i += 3) {
+        const dx = fine.positions[i], dz = fine.positions[i + 2], along = dx * nx + dz * nz
+        if (Math.abs(dx * nz - dz * nx) < ARCH_DECK_HALF_WIDTH && along < ARCH_DECK_FRONT && along > -ARCH_DECK_BACK && fine.positions[i + 1] > y - ARCH_OPENING_HEIGHT / 2) through++
+      }
+      if (through) faults.push(`${recipe}: ${through} points of ground stand through the far deck`)
+      // The picture must be of the place the driver comes out at: the site the game itself finds in a
+      // fresh public world of this kind, taken the game's own way, through the settings registry, with
+      // the space bases a public world is played with. It was once 1.6 km off.
       applyPlanet(recipe, dest.seed, { source: 'preset', fresh: true })
+      params.set('world.spaceBases', 2, 'preset')
       snapSeaLevel()
-      const full = generateTerrain(dest.seed, currentTerrainSettings())
+      const full = asPlayed(generateTerrain(dest.seed, currentTerrainSettings()))
       const real = archSite(archGroundOf(full, { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true }), recipe, dest.seed)
       const dx = wrapCoord(real.pose.p[0] - x, w.size), dz = wrapCoord(real.pose.p[2] - z, w.size)
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
+      if (Math.hypot(dx, dz) > 1) faults.push(`${recipe}: the picture is ${Math.hypot(dx, dz).toFixed(1)} m from the world's own arch`)
       lines.push(`${recipe} ${Math.hypot(dx, dz).toFixed(1)} m, ${(real.pose.p[1] - y).toFixed(1)} m up, turned ${turn.toFixed(0)} deg`)
     }
     params.applySnapshot(previous, 'preset'); snapSeaLevel()
     console.log('FAR-SITE far view against the game\'s own site, public seeds: ' + lines.join('; '))
-  }, 120_000)
+    expect(faults).toEqual([])
+  }, 300_000)
 
   it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {
     const w = buildFarWorld({ recipe: 'no-such-world', seed: 1 })
     expect(allFinite(w.heights)).toBe(true)
+  })
+})
+
+describe('world arch far skyline', () => {
+  it('stands each space base in the outline the game gives it', () => {
+    // The player picks out a tower through the opening and drives in to find it. The far view builds
+    // its own plain shapes, so a base that changes in the game must change here too.
+    const faults: string[] = [], counts: string[] = []
+    for (const [biome, look] of [['volcanic', 0], ['desert', 1], ['alpine', 2], ['archipelago', 3], ['ice', 4], ['moon', 5], ['swamp', 8]] as const) {
+      for (const slot of [0, 1]) {
+        const id = selectSpaceBaseArchetype(look, slot, 77), { plan, detail } = gardenDesign(biome, generateWorldSpaceBase(id, look, 77))
+        const { bounds } = buildSpaceBaseGeometry(plan, 3, false, () => 0, detail)
+        const m = new FarStandingBuilder()
+        m.place(0, 0, 0, 0)
+        addFarBase(m, plan)
+        detail?.(m, plan, 2)
+        const { positions } = m.finish(), low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]
+        for (let i = 0; i < positions.length; i++) { low[i % 3] = Math.min(low[i % 3], positions[i]); high[i % 3] = Math.max(high[i % 3], positions[i]) }
+        // How far under the ground a footing goes is nobody's business: the top and the four sides.
+        const off = Math.max(Math.abs(high[1] - bounds.max[1]), ...[0, 2].flatMap(k => [Math.abs(low[k] - bounds.min[k]), Math.abs(high[k] - bounds.max[k])]))
+        if (off > 3) faults.push(`${biome} ${id}: ${off.toFixed(1)} m off`)
+        counts.push(`${id} ${m.triangles}`)
+      }
+    }
+    console.log('far base triangles: ' + counts.join(', '))
+    expect(faults).toEqual([])
+  })
+})
+
+describe('world arch threshold', () => {
+  it('draws the far sill where the near sill is drawn, so far ground runs on from the doorway', () => {
+    // A sight line down to the near sill must come down on the far one. When it did not, the near sill
+    // hid the far deck and ground from 25 m off and the opening showed only sky.
+    const out = { x: 0, y: 0, z: 0 }
+    for (const nearRadius of [Infinity, 770, 500]) for (const farRadius of [Infinity, 770, 430]) for (const [nearSill, farSill] of [[4, 4], [60, 9]]) {
+      for (const back of [8, 25, 60]) for (const over of [1.6, 4]) {
+        const eye = nearSill + over
+        curveOffsetAt(new Vector3(0, 0, 1 / nearRadius), 0, nearSill, back, out)
+        const near = (eye - (nearSill + out.y)) / (back + out.z)
+        const farOver = farEyeOverSill(near, back, farRadius, farSill)
+        curveOffsetAt(new Vector3(0, 0, 1 / farRadius), 0, farSill, back, out)
+        const far = (farOver - out.y) / (back + out.z)
+        // Half a pixel at the default field of view, 800 rows.
+        expect(Math.abs(far - near)).toBeLessThan(0.0007)
+        if (nearRadius === farRadius && nearSill === farSill) expect(farOver).toBeCloseTo(over, 6)
+      }
+    }
   })
 })
 

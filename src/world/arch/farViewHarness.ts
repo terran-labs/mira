@@ -58,10 +58,12 @@ await renderer.init()
 const nearDest = { recipe: q.get('near') ?? 'alpine', seed: num('nearSeed', 4) }
 const farDest = { recipe: q.get('far') ?? 'desert', seed: num('farSeed', 7) }
 let t = performance.now()
-const near = buildFarWorld(nearDest, undefined, undefined, [0, 0])
+// The bench picks its own arch sites from the finished copies: no search is run for either.
+const ANYWHERE: ArchSite = { pose: { p: [0, 0, 0], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false }
+const near = buildFarWorld(nearDest, undefined, undefined, ANYWHERE)
 bench.ms.nearWorld = performance.now() - t
 t = performance.now()
-const farCopy = buildFarWorld(farDest, undefined, undefined, [0, 0])
+const farCopy = buildFarWorld(farDest, undefined, undefined, ANYWHERE)
 bench.ms.farWorldMainThread = performance.now() - t
 Object.assign(bench.ms, Object.fromEntries(Object.entries(farCopy.timings).map(([k, v]) => ['far.' + k, v])))
 

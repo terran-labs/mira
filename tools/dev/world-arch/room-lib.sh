@@ -1,4 +1,4 @@
-# World arch (#993): shared by mac-room-smoke.sh and mac-crossing-time.sh. Sourced, not run.
+# World arch (#993): shared by room-smoke.sh and crossing-time.sh. Sourced, not run.
 #
 # Builds the game, serves the build in the real Workers runtime (workerd, through
 # tools/dry-run-server.mjs, as a release's dry run does) and stops that one server by the
@@ -27,13 +27,13 @@ arch_stop() {
   fi
 }
 
-# arch_serve <log dir>: build, start the Workers runtime on a free-looking port, wait for it.
+# arch_serve <log dir>: build, start the Workers runtime on the queue's port or a free-looking one, wait for it.
 # Sets ARCH_URL. Returns non-zero, with the reason printed, if the build or the boot fails.
 arch_serve() {
   _logs=$1
   echo "== build"
   if limit 900 npx vite build >"$_logs/build.log" 2>&1; then echo "PASS build"; else tail -20 "$_logs/build.log"; echo "FAIL build"; return 1; fi
-  _port=$((8800 + $$ % 400))
+  _port=${NEXUS_PORT:-$((8800 + $$ % 400))}
   ARCH_STATE="$_logs/room-state"
   echo "== Workers runtime on port $_port"
   node tools/dry-run-server.mjs --dir "$(pwd)" --port "$_port" --ip 127.0.0.1 --persist-dir "$ARCH_STATE" >"$_logs/server.log" 2>&1 &
