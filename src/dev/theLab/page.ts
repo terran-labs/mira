@@ -3,7 +3,7 @@ import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { exhibits } from './catalog'
 import { Stage } from './stage'
 import { waitForLabRelease } from './lifetime'
-import type { Category } from './types'
+import type { Category, Model } from './types'
 
 export function mountCollection(category: Category, signal: AbortSignal) {
   if (signal.aborted) return
@@ -12,6 +12,8 @@ export function mountCollection(category: Category, signal: AbortSignal) {
   const lineup = document.querySelector<HTMLInputElement>('#lineup')!
   const state = document.querySelector<HTMLElement>('#state')!
   const controls = document.querySelector<HTMLElement>('#parameters')!
+
+  const choices = document.querySelector<HTMLElement>('#choices')!
 
   const query = new URLSearchParams(location.search)
   const stage = new Stage(document.querySelector('#grid')!, signal)
@@ -66,6 +68,27 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     controls.closest('details')!.hidden = !controls.childElementCount
   }
 
+  /** The lists a model offers, each kept in the address under its own id and carried to the next animal. */
+  function showChoices(model: Model | undefined) {
+    choices.replaceChildren()
+    for (const choice of model?.choices?.() ?? []) {
+      const asked = new URLSearchParams(location.search).get(choice.id)
+      if (asked !== null && asked !== choice.value && choice.options.some(option => option.value === asked)) { choice.set(asked); choice.value = asked }
+      const label = document.createElement('label'), select = document.createElement('select')
+      for (const { value, label } of choice.options) select.add(new Option(label, value))
+      select.value = choice.value
+      select.addEventListener('change', () => {
+        choice.set(select.value)
+        const url = new URL(location.href)
+        if (select.selectedIndex) url.searchParams.set(choice.id, select.value)
+        else url.searchParams.delete(choice.id)
+        history.replaceState(null, '', url)
+      }, { signal })
+      label.append(choice.label, select)
+      choices.append(label)
+    }
+  }
+
   async function show() {
     if (item.value === 'water-splashes') {
       const next = new URL(location.href)
@@ -83,13 +106,17 @@ export function mountCollection(category: Category, signal: AbortSignal) {
     url.searchParams.set('lineup', lineup.checked ? '1' : '0')
     history.replaceState(null, '', url)
     showParameters(exhibit.parameters ?? [])
+    showChoices(undefined)
+    for (const input of [biome, lineup]) input.closest('label')!.hidden = Boolean(exhibit.single)
     state.textContent = 'Loading ' + exhibit.label.toLowerCase() + '…'
-    const looks = lineup.checked
+    const looks = exhibit.single ? [{ look, label: exhibit.label }] : lineup.checked
       ? BIOME_NAMES.map((label, index) => ({ look: index, label }))
       : [{ look, label: BIOME_NAMES[look] }]
     try {
-      await stage.show(exhibit, looks)
-      if (version === request) state.textContent = ''
+      const models = await stage.show(exhibit, looks)
+      if (version !== request) return
+      if (exhibit.single) showChoices(models?.[0])
+      state.textContent = ''
     } catch (error) {
       if (version === request) state.textContent = 'Could not open ' + exhibit.label + '. ' + String(error)
       if (version === request) console.error(error)

@@ -1,6 +1,7 @@
 import { buildDeer } from './deerModel'
 import * as THREE from 'three/webgpu'
 import type { Coat, Paint } from './sculpt'
+import type { Gaze } from '../gaze'
 import type { GaitSpec, LegSpec } from '../plan'
 import type { CreatureRig, LegJoints } from '../rig'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
@@ -132,6 +133,8 @@ export interface DeerLook {
   alert: number
   /** Where the alert head turns, radians from straight ahead. */
   turn: number
+  /** The same turn as the eyes, head, neck and chest each get to it, eased, with no flip when a visitor passes behind. `turn` is the head's. */
+  gaze?: Gaze
   /** Standing easy with the head carried low, 0 to 1. */
   rest: number
   /** How fast it is going against its cruise, 0 to 1, and strides taken. */

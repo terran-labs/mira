@@ -10,6 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
+import { followGaze, type Gaze } from '../gaze'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Place, type Rammer, wayAhead } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
@@ -107,6 +108,8 @@ interface Watcher {
   quietSince?: number
   visit?: number
   dive?: number
+  /** Where its eyes, head, neck and chest have got to on the way to what it looks at. */
+  gaze?: Gaze
 }
 interface Shielded {
   shieldState: CreatureShieldState
@@ -1163,14 +1166,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         curiosity *= 1-deer.aloof
       }
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
-      const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const scan = .55*Math.sin(shown*.37+phase)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       let feed = dodging && deer.ride!.carried ? 0 : Math.max(pose.graze,pose.drink)
       if (of.sidesteps) feed = deer.feed = deer.feed === undefined ? feed : deer.feed+(feed-deer.feed)*Math.min(1,dt*2.5)
+      deer.gaze = followGaze(deer.gaze,curiosity > .02 ? direction : scan,.64,dt)
       deer.animate(shown%3600+phase,{
         feed, alert: Math.max(.75*pose.look,curiosity),
-        turn: curiosity > .02 ? toward : scan, rest: pose.rest,
+        turn: deer.gaze.head, gaze: deer.gaze, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
         drink: Math.min(feed,pose.drink), waterY: lakeWaterY, gait: pose.gait, since: pose.since, until: pose.until,
       })
@@ -1265,12 +1268,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
       }
       const direction = Math.atan2(-dxW(pose.z,lookZ),dxW(pose.x,lookX))-pose.yaw
-      const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
+      animal.gaze = followGaze(animal.gaze,curiosity > .02 ? direction : .5*Math.sin(shown*.43+phase),.64,dt)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const look: SmallLook = {
         feed: Math.max(pose.graze,pose.drink),
         alert: Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),
-        turn: curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase), rest: pose.rest,
+        turn: animal.gaze.head, gaze: animal.gaze, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
       animal.posture(pose,member,look)
@@ -1330,8 +1333,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         }
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
-      const turn = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
-      const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
+      actor.gaze = followGaze(actor.gaze,direction,.64,dt)
+      const submerged = animate(simTime+phase,curiosity,actor.gaze.head,simTime,depth,people) ?? depth
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
