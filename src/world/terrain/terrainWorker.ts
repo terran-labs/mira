@@ -88,8 +88,9 @@ scope.onmessage = event => {
     report()
     // Another world, other generation code, nothing kept, or no answer in time: build and keep.
     if (!match) { build(); return }
-    // The small record matched: only now is the kept world itself read.
-    const read = readKeptWorld(backend)
+    // The small record matched: only now is the kept world itself read, with its far chunks
+    // only if this request asked for them (the first world of a visit does not, #866).
+    const read = readKeptWorld(backend, rtinLevels)
     let answered = false
     void read.then(() => { answered = true })
     void within(read, Math.max(0, RESTORE_WAIT_MS - (performance.now() - start))).then(found => {

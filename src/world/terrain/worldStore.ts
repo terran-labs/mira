@@ -9,7 +9,11 @@
  * one player's device only. So a stored world is used only when three things all match:
  *
  *  1. the world: its seed and every terrain setting, compared as text;
- *  2. the far chunk levels that were built with it;
+ *  2. the far chunk levels that were built with it, when far chunks are asked for. The first
+ *     world of a visit asks for the ground only (bootTerrain.ts, #866) and is answered from any
+ *     kept copy of the same world, whatever chunks that copy holds; the ground does not depend
+ *     on them. The chunks are kept in a record of their own and read only for a request that
+ *     asks for those same levels (a world entered from the lobby, ProceduralTerrain.prepare);
  *  3. the generation fingerprint: the content hash the build puts in the terrain worker's own
  *     file name (assets/terrainWorker-<hash>.js). That file holds all of world generation, so
  *     any change to any line of it changes the hash, with nobody having to remember to raise a
@@ -82,13 +86,16 @@ export interface WorldMeta {
 }
 
 /**
- * Where the two records are kept. IndexedDB in the game; a map in the tests.
- * `meta` is the small record and `built` the world; they are written and cleared together.
+ * Where the records are kept. IndexedDB in the game; a map in the tests.
+ * `meta` is the small record, `built` the ground and `chunks` its far chunks; they are written
+ * and cleared together.
  */
 export interface WorldBackend {
   meta(): Promise<WorldMeta | undefined>
-  /** The kept world. Costly (11 to 14 MB): call it only after `meta` has matched. */
+  /** The kept ground, its `rtin` null. Costly (megabytes): call it only after `meta` has matched. */
   built(): Promise<BuiltWorld | undefined>
+  /** The kept far chunks. Costly too: only for a request that asked for the kept levels. */
+  chunks(): Promise<RtinBuild | undefined>
   /** Must copy the world before it returns: the caller transfers its buffers away next. */
   put(meta: WorldMeta, built: BuiltWorld): Promise<void>
   clear(): Promise<void>
@@ -119,17 +126,26 @@ export async function keptWorldMatches(backend: WorldBackend, gen: string, world
     const meta = await backend.meta()
     if (!meta) return false
     if (meta.gen !== gen) { await backend.clear(); return false }
-    return meta.world === world && meta.levels === levelsIdentity(levels)
+    if (meta.world !== world) return false
+    // A request for the ground only is served by any copy of this world; one that asks for far
+    // chunks needs the copy's chunks to be at those levels.
+    return !levels?.length || meta.levels === levelsIdentity(levels)
   } catch {
     return false
   }
 }
 
-/** The kept world, read in full. Only after `keptWorldMatches`. Never rejects. */
-export async function readKeptWorld(backend: WorldBackend): Promise<BuiltWorld | null> {
+/**
+ * The kept world: its ground, and its far chunks only when `levels` asks for any. Only after
+ * `keptWorldMatches` for the same `levels`. Never rejects.
+ */
+export async function readKeptWorld(backend: WorldBackend, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
   try {
     const built = await backend.built()
-    return built?.data?.heights ? built : null
+    if (!built?.data?.heights) return null
+    if (!levels?.length) return { ...built, rtin: null }
+    const rtin = await backend.chunks()
+    return rtin ? { ...built, rtin } : null
   } catch {
     return null
   }
@@ -140,7 +156,7 @@ export async function readKeptWorld(backend: WorldBackend): Promise<BuiltWorld |
  * order. The worker runs them itself so that it can report between them. Never rejects.
  */
 export async function restoreWorld(backend: WorldBackend, gen: string, world: string, levels: readonly number[] | undefined): Promise<BuiltWorld | null> {
-  return (await keptWorldMatches(backend, gen, world, levels)) ? readKeptWorld(backend) : null
+  return (await keptWorldMatches(backend, gen, world, levels)) ? readKeptWorld(backend, levels) : null
 }
 
 /** Keep this world in place of whichever was kept before. Never rejects; resolves once written. */
@@ -156,11 +172,12 @@ export async function rememberBuiltWorld(backend: WorldBackend, gen: string, wor
 /**
  * How long a lookup may take, from the request arriving to the kept world being in hand, before
  * the world is simply generated. It covers both steps: opening the database and reading the
- * small record, then reading the world. This is the one place to retune it.
+ * small record, then reading the ground and any far chunks. This is the one place to retune it.
  *
  * Not yet measured on a phone. What a measurement must give, on the reference phone at its
  * sustained clocks, for a kept world with far chunks: the time to open the database and read the
- * small record, and the time to read the world. Set this comfortably above their sum. If the
+ * small record, the time to read the ground, and the time to read the far chunks. Set this
+ * comfortably above their sum. If the
  * sum is close to what a build costs there, the feature does not pay on that device. Keep it
  * well under the page's silence allowance (WORKER_TIMEOUT_MS in terrainWorkerClient.ts); the
  * worker reports at the start, between the two steps and at the end, so each step is measured
@@ -171,8 +188,8 @@ export const RESTORE_WAIT_MS = 1500
 /** The stage name the worker reports while it looks for a kept world. */
 export const STORE_STAGE = 'store'
 
-/** The two record keys. `last` was the only record in the store's first shape. */
-const META_KEY = 'meta', BUILT_KEY = 'last'
+/** The record keys. `last` was the only record in the store's first shape. */
+const META_KEY = 'meta', BUILT_KEY = 'last', CHUNKS_KEY = 'rtin'
 
 function openDb(idb: IDBFactory): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -223,13 +240,19 @@ export function indexedDbBackend(idb: IDBFactory | undefined = (globalThis as { 
     },
     built: async () => {
       await opened()
-      return (await run<{ built?: BuiltWorld } | undefined>('readonly', store => store.get(BUILT_KEY)))?.built
+      const built = (await run<{ built?: BuiltWorld } | undefined>('readonly', store => store.get(BUILT_KEY)))?.built
+      return built ? { ...built, rtin: null } : undefined
     },
-    // Both records in one transaction, so the small record never describes another world. The
+    chunks: async () => {
+      await opened()
+      return (await run<{ rtin?: RtinBuild } | undefined>('readonly', store => store.get(CHUNKS_KEY)))?.rtin
+    },
+    // All records in one transaction, so the small record never describes another world. The
     // small record is removed first: were the write cut short, no small record is a miss.
     put: (meta, built) => run('readwrite', store => {
       store.delete(META_KEY)
-      store.put({ id: BUILT_KEY, built })
+      store.put({ id: BUILT_KEY, built: { ...built, rtin: null } })
+      if (built.rtin) store.put({ id: CHUNKS_KEY, rtin: built.rtin }); else store.delete(CHUNKS_KEY)
       return store.put({ id: META_KEY, ...meta })
     }).then(() => undefined),
     clear: () => run('readwrite', store => store.clear()),

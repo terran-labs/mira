@@ -10,7 +10,6 @@ import { MarsRocks, plantGlacialErratics } from '../../src/world/terrain/MarsRoc
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
-import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { ShoreBoulders, shoreNearNow } from '../../src/world/terrain/ShoreBoulders'
@@ -84,7 +83,8 @@ it.each([4, 373048])('matches the visible surface of every solid Alpine rock on 
     const erratics = plantGlacialErratics(data, sampler)
     const shore = plantShoreBoulders(data, sampler, erratics)
     const outcrops = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
-    const talus = plantTalus(data, sampler, outcrops)
+    // The talus the cliffs actually built: planted, then cleared of stones buried in a cliff (#821).
+    const talus = cliffs.talusStones
     const check = (system: MarsRocks | TerrainOutcroppings, items: readonly { x: number; y: number; z: number; solid: boolean }[]) => {
       let worst = 0
       const solids = items.filter(it => it.solid)

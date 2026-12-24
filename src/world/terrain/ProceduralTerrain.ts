@@ -388,22 +388,15 @@ export class ProceduralTerrain implements Terrain {
     // planted at the covered entry, when its result can have arrived (trees.ts plantDeferredConifers).
     if (alpineLandscapeEnabled({ settings: currentTerrainSettings() })) void prefetchConiferPrep(!!coniferDeepCrowns.value)
     resetSeamShift()
-    // Keep the boot worker for later worlds; one that broke is not asked again.
+    // Keep the boot worker for later worlds, whether or not it delivered this one: a boot request
+    // that only timed out leaves it in place. It is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
     const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
-    let bootRtin: { build: RtinBuild; finest: number } | null = null
     if (ready) {
       this.data = ready.data
-      configureWorldWater(ready.data.size, this.seed)
-      this.syncSurfBreaks(ready.data)
-      this.lastSeamCorrection = ready.seam
-      this.lastGenerateMs = ready.ms
-      // The worker opened the real holes before it built the far chunks; a trial override is
-      // applied here instead and its chunks are not used (as in rebuildSteps).
-      const trialOverride = realHoleTrial()
-      if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
-      else applyRealHoleOpenings(this.data)
-      if (ready.rtin && !trialOverride) bootRtin = { build: ready.rtin, finest: boot!.rtinFinest }
+      // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
+      // asks for them on its first rebuild, at the level the graphics level has set by then.
+      this.adoptWorkerGround(ready)
     } else {
       this.data = this.generate()
       applyRealHoleOpenings(this.data)
@@ -643,7 +636,6 @@ export class ProceduralTerrain implements Terrain {
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
-    if (bootRtin) this.rtin.offer(bootRtin.build, bootRtin.finest, this.data)
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     this.buildSkyAccess()
     this.cascadeFerns = game.add(new ArchipelagoFerns(game.scene, this.sampler, game.camera, game.world), 'Cascade ferns')
@@ -1112,6 +1104,26 @@ export class ProceduralTerrain implements Terrain {
   private static key(seed: number, settings: TerrainSettings): string { return terrainKey(seed, settings) }
 
   /**
+   * Take a world the terrain worker generated as this terrain's ground. The one place this is done,
+   * for the first world (the constructor, #866) and every later one (rebuildSteps), so the two
+   * cannot come to disagree about a world's water, seam or openings.
+   * Returns the far chunks built with these heights when they may be used, else null: the worker
+   * opened the default real holes before it built them, so an explicit `realHoleTrial()` override,
+   * which changes the heights here, leaves them unusable.
+   */
+  private adoptWorkerGround(ready: TerrainResult): RtinBuild | null {
+    this.data = ready.data
+    configureWorldWater(ready.data.size, this.seed)
+    this.syncSurfBreaks(ready.data)
+    this.lastSeamCorrection = ready.seam
+    this.lastGenerateMs = ready.ms
+    const trialOverride = realHoleTrial()
+    if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
+    else applyRealHoleOpenings(this.data)
+    return ready.rtin && !trialOverride ? ready.rtin : null
+  }
+
+  /**
    * Start generating a world off the main thread before it is asked for: the shell calls this
    * at the tap on a planet, so the heights are ready by the time the dive reaches the air.
    * A later rebuild for the same seed and settings uses the result instead of generating.
@@ -1132,8 +1144,10 @@ export class ProceduralTerrain implements Terrain {
       longFrames.event('terrain.worker.request')
       const rtinFinest = Number(rtinFinest_.value) || 1
       const rtinLevels = rtinOn.value > 0.5 ? levelsDownTo(rtinFinest) : undefined
-      // Any failure leaves the world to be generated on the main thread (rebuildSteps); a worker
-      // that could not run or went silent is not used again.
+      // Any failure leaves the world to be generated on the main thread (rebuildSteps). The worker
+      // is given up only when it is shown dead: an error event, or not a word for any request for
+      // the whole allowance. One still reporting on a job queued ahead of this request (a boot
+      // request that timed out, #866) is alive and is kept for the next world.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, rememberWorld.value > 0.5).then(result => {
         this.preparing.delete(key)
         if ('data' in result) {
@@ -1141,8 +1155,8 @@ export class ProceduralTerrain implements Terrain {
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
           this.prepared.set(key, { ...result, rtinFinest })
         } else if ('broken' in result) {
-          console.warn('Terrain worker unavailable; generating on the main thread.', result.broken)
-          if (this.worker === worker) { worker.terminate(); this.worker = null }
+          console.warn(result.dead ? 'Terrain worker unavailable; generating on the main thread.' : 'Terrain worker busy; generating this world on the main thread.', result.broken)
+          if (result.dead && this.worker === worker) { worker.terminate(); this.worker = null }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
       })
       this.preparing.set(key, job)
@@ -1256,18 +1270,9 @@ export class ProceduralTerrain implements Terrain {
       try {
         longFrames.event('terrain.worker.adopt')
         this.prepared.delete(key)
-        this.data = ready.data
-        configureWorldWater(ready.data.size, this.seed)
-        this.syncSurfBreaks(ready.data)
-        this.lastSeamCorrection = ready.seam
-        this.lastGenerateMs = ready.ms
         // The far chunks built with these heights (#762): RtinTerrain takes them on its rebuild.
-        // Worker already ran default `applyRealHoleOpenings(data)` before building `ready.rtin`;
-        // only skip worker RTIN if an explicit `realHoleTrial()` override mutates heights on main.
-        const trialOverride = realHoleTrial()
-        if (!trialOverride && ready.realHoles) adoptRealHoleState(this.data, ready.realHoles)
-        else applyRealHoleOpenings(this.data)
-        if (ready.rtin && !trialOverride) this.rtin.offer(ready.rtin, ready.rtinFinest, ready.data)
+        const rtin = this.adoptWorkerGround(ready)
+        if (rtin) this.rtin.offer(rtin, ready.rtinFinest, ready.data)
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }

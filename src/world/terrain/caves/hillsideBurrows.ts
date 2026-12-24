@@ -13,7 +13,7 @@
  */
 import { type TerrainData, rimRadius } from '../generate'
 import { rng, subSeed } from '../noise'
-import { distanceToPolyline } from '../raster'
+import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
@@ -21,7 +21,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
-  loopPlanDistance, planDistance, toLocal, toWorld, tunnelEndS,
+  loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE } from './volcanoChambers'
 // A burrow is refused, not lowered, where its approach fails the rule (#705, #720).
@@ -114,7 +114,7 @@ function clearOfWorldHazards(
     const b = r.bounds
     if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
       const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
-      if (distanceToPolyline(r.points, false, x, z) < minR) return false
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
     }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 30)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 30)) return false
@@ -199,13 +199,17 @@ function verifyCarveCellsSafe(
   const lakeClear = Math.max(lake ? lake.radius : 0, v.calderaRadius) + VOLCANO_CALDERA_WALL_CLEARANCE + 0.5
   const minLakeSq = lakeClear * lakeClear
   const local = { s: 0, t: 0 }
+  // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
+  const near = planReachBoxes(c, CAVERN_REACH)
+  const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
 
-  for (let iz = iz0; iz <= iz1; iz++) {
+  for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
     const row = iz * n
-    for (let ix = ix0; ix <= ix1; ix++) {
+    for (let ix = jx0; ix <= jx1; ix++) {
       const wx = -half + ix * cell
       toLocal(c, wx, wz, local)
+      if (outsidePlanReach(near, local.s, local.t)) continue
       const distance = planDistance(c, local.s, local.t)
       if (distance >= CAVERN_REACH) continue
       if (original) {
@@ -223,7 +227,7 @@ function verifyCarveCellsSafe(
     const pt = checkPoints[i]
     for (let ri = 0; ri < data.roads.length; ri++) {
       const road = data.roads[ri]
-      if (distanceToPolyline(road.points, road.closed, pt.x, pt.z) < minRoadPolyline) return false
+      if (distanceToPolylineCapped(road.points, road.closed, pt.x, pt.z, minRoadPolyline) < minRoadPolyline) return false
     }
   }
   return true
@@ -612,8 +616,14 @@ export function extendCavernDescent(
             const reachT = Math.abs(bend) + original.tunnelHalf + pocket.length + pocket.pocketRadius + 4
             let covered = true
             let minPocketCover = Infinity
+            // Points past these boxes are more than 3 m from the new void and are skipped below anyway (#840).
+            const near = planReachBoxes(c, 3)
+            const span: [number, number] = [0, 0]
             for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
+              planReachSpan(near, ls, span, c, 3)
+              if (span[0] > span[1]) continue
               for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
+                if (lt < span[0] || lt > span[1]) continue
                 const distance = planDistance(c, ls, lt)
                 if (distance > 3 || distance >= planDistance(original, ls, lt)) continue
                 toWorld(c, ls, lt, world)

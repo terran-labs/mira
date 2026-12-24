@@ -146,6 +146,10 @@ export class FaunaBatch {
         // distance cull already decides whether it is drawn.
         mesh.frustumCulled = false
         mesh.matrixAutoUpdate = false
+        // The bones already put every vertex in the world, `top`'s move across the map edge
+        // included. The mesh's own world matrix is applied after them, so it stays the identity or
+        // that move counts twice and the coat is drawn a whole world away (#833).
+        mesh.matrixWorldAutoUpdate = false
         top.add(mesh)
         animal.meshes.push(mesh)
       }
@@ -171,6 +175,7 @@ export class FaunaBatch {
       mesh.castShadow = mesh.receiveShadow = shadows
       mesh.frustumCulled = false
       mesh.matrixAutoUpdate = false
+      mesh.matrixWorldAutoUpdate = false
       mesh.visible = false
       top.add(mesh)
       this.warm.push(mesh)

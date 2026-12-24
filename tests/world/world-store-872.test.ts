@@ -10,6 +10,8 @@
  *  - a copy of another world, or of the same world with other far chunk levels, being served;
  *  - a copy taken after the buffers had already left for the page, which would be empty;
  *  - a miss paying to read the whole kept world (11 to 14 MB) before it is refused;
+ *  - the first world of a visit, which asks for the ground only (#866), missing a copy kept
+ *    with far chunks, paying to read those chunks, or getting ground that differs from a build;
  *  - a copy kept in the store's first shape (one record, no small record beside it) being
  *    served or tripping the lookup, instead of being passed over and replaced.
  *
@@ -40,20 +42,27 @@ function settingsOf(planet: string): TerrainSettings {
 
 /**
  * Records kept as IndexedDB keeps them: cloned on the way in, inside put(), and on the way out.
- * `worldReads` counts reads of the world itself. `first`: start with a world kept in the store's
- * first shape, which had no small record.
+ * `worldReads` counts reads of the ground and `chunkReads` reads of the far chunks. `first`: start
+ * with a world kept in the store's first shape, which had no small record.
  */
-function memoryBackend(first?: BuiltWorld): WorldBackend & { held(): BuiltWorld | undefined; worldReads(): number } {
+function memoryBackend(first?: BuiltWorld): WorldBackend & { held(): BuiltWorld | undefined; worldReads(): number; chunkReads(): number } {
   let meta: WorldMeta | undefined
   let built = first ? structuredClone(first) : undefined
-  let reads = 0
+  let rtin: BuiltWorld['rtin'] = null
+  let reads = 0, chunkReads = 0
   return {
     held: () => built,
     worldReads: () => reads,
+    chunkReads: () => chunkReads,
     meta: async () => (meta ? { ...meta } : undefined),
     built: async () => { reads++; return built ? structuredClone(built) : undefined },
-    put: (meta_, built_) => { built = structuredClone(built_); meta = { ...meta_ }; return Promise.resolve() },
-    clear: async () => { meta = undefined; built = undefined },
+    chunks: async () => { chunkReads++; return rtin ? structuredClone(rtin) : undefined },
+    put: (meta_, built_) => {
+      const copy = structuredClone(built_)
+      rtin = copy.rtin; built = { ...copy, rtin: null }; meta = { ...meta_ }
+      return Promise.resolve()
+    },
+    clear: async () => { meta = undefined; built = undefined; rtin = null },
   }
 }
 
@@ -121,14 +130,20 @@ describe('remember the last world (#872)', () => {
     const [name, value] = Object.entries(settings).find(([, v]) => typeof v === 'number')!
     expect(await restoreWorld(backend, 'gen-a', worldIdentity(SEED, { ...settings, [name]: (value as number) + 1 }), LEVELS)).toBeNull()
     expect(await restoreWorld(backend, 'gen-a', id, levelsDownTo(8))).toBeNull()
-    expect(await restoreWorld(backend, 'gen-a', id, undefined)).toBeNull()
-    // None of those misses, nor one for other generation code, read the kept world itself.
+    // None of those misses read the kept world itself.
     expect(backend.worldReads()).toBe(0)
+    // The first world of a visit asks for the ground only (#866): the same world's kept ground
+    // answers it, exactly as a ground-only build would, and its far chunks are not read.
+    const ground = await restoreWorld(backend, 'gen-a', id, undefined)
+    expect(ground).not.toBeNull()
+    expect(differences(world(ground!), world(buildWorld(SEED, settings)))).toEqual([])
+    expect(backend.worldReads()).toBe(1)
+    expect(backend.chunkReads()).toBe(0)
     // The copy is still the last world: it is replaced by the next build, not thrown away here.
-    expect(await restoreWorld(backend, 'gen-a', id, LEVELS)).not.toBeNull()
-    expect(backend.worldReads()).toBe(1)
+    expect((await restoreWorld(backend, 'gen-a', id, LEVELS))?.rtin?.chunks.length).toBeGreaterThan(0)
+    expect(backend.worldReads()).toBe(2)
     expect(await restoreWorld(backend, 'gen-b', id, LEVELS)).toBeNull()
-    expect(backend.worldReads()).toBe(1)
+    expect(backend.worldReads()).toBe(2)
   })
 
   it('passes over a copy kept in the first shape of the store, and replaces it', async () => {
@@ -158,6 +173,7 @@ describe('remember the last world (#872)', () => {
     const failing: WorldBackend = {
       meta: () => Promise.reject(new Error('no database')),
       built: () => Promise.reject(new Error('no database')),
+      chunks: () => Promise.reject(new Error('no database')),
       put: () => { throw new Error('full') },
       clear: () => Promise.reject(new Error('no database')),
     }
