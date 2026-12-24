@@ -211,6 +211,15 @@ export const skyShaftSkyFloor = defineParam<number>({
   group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
 })
 /**
+ * sky.shaftSkyFloorLow: the same share with the sun low, where one mountain's shadow fills the whole dusk
+ * sky (#823). At 0.38 that sky kept about a third of its light; at 0.75 it keeps about two thirds and the
+ * shadow still reads as a soft wedge. The day's value takes over as the sun climbs (atmoNodes.ts shaftSkyFloorAt).
+ */
+export const skyShaftSkyFloorLow = defineParam<number>({
+  id: 'sky.shaftSkyFloorLow', label: 'Sky light kept inside those shadows at a low sun',
+  group: 'Sky', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.01,
+})
+/**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
  * is the shafts as shipped; the beta's 0.45, ported with the sky floor, keeps the sky behind cloud from
  * going grey. A client setting: it is a look.
@@ -502,11 +511,22 @@ export const alpineGeomorph = defineParam<number>({
 /**
  * Granite shelves (#820). 1 carves drivable shelves into a revision 2 Alpine world's ordinary granite
  * hillsides, each with an approach a vehicle can climb and leave by (src/world/terrain/alpineGeo/shelves.ts).
- * Fresh Alpine worlds stamp this on (shared/alpineSierra.ts); a saved world without it keeps its ground.
+ * Better in every way, so it carries no link row (#1054): every revision 2 Alpine world, saved or new,
+ * opens with it on, and the pass gates on biome and revision. 0 is kept for tuning only.
  * The same default on beta and production (#680).
  */
 export const alpineShelves = defineParam<number>({
   id: 'terrain.alpineShelves', label: 'Granite shelves (#820)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
+ * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
+ * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
+ */
+export const alpineRiverBanks = defineParam<number>({
+  id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
@@ -621,6 +641,29 @@ export const mushroomWheelGive = defineParam<number>({
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
+/**
+ * How long a mushroom trip lasts (issue 999): each trip draws its own length, uniform between
+ * these two, when it starts. Client scoped: a trip is drawn and played on each player's own
+ * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
+ */
+export const mushroomTripMin = defineParam<number>({
+  id: 'world.mushroomTripMin', label: 'Mushroom trip shortest (s)',
+  group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
+})
+export const mushroomTripMax = defineParam<number>({
+  id: 'world.mushroomTripMax', label: 'Mushroom trip longest (s)',
+  group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
+})
+/**
+ * How round or sharp a mushroom trip's rise and fall is (issue 999). Strength follows one curve
+ * over the whole trip, zero at both ends and full at the middle: sin squared at 1, a broader
+ * crest below 1, a narrower one above. The peak stays at the middle at any value.
+ */
+export const mushroomTripShape = defineParam<number>({
+  id: 'world.mushroomTripShape', label: 'Mushroom trip curve (below 1 broad, above 1 sharp)',
+  group: 'World', scope: 'client', default: 1, min: 0.6, max: 3, step: 0.05,
 })
 
 export const floraBend = defineParam<number>({

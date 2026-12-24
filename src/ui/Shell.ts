@@ -94,8 +94,9 @@ import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
 import { qualityLevel } from './quality/ladder'
-import { uiFrostState } from './hudFrost'
+import { glassBlur, uiFrostState } from './hudFrost'
 import { Vector3 } from 'three/webgpu'
+import { mountHornTap } from './hornTap'
 import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
@@ -662,7 +663,10 @@ export class Shell implements System {
     this.element.querySelector('.galaxy-ui')!.append(totals)
     this.lobbyTotals = mountLobbyTotals(totals)
     this.abort.signal.addEventListener('abort', () => this.lobbyTotals.dispose(), { once: true })
+    this.game.input.onHorn = () => this.audio.horn()
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
+    // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
+    this.audio.onNowPlaying = title => this.toast(`Now playing: ${title}`, { key: 'music', durationMs: 5000 })
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
@@ -1342,6 +1346,9 @@ export class Shell implements System {
   }
   private boundCanvas?: HTMLCanvasElement
   private canvasAbort?: AbortController
+  /** The vehicle the player drives, for the tap that sounds its horn on touch (#847). Set by main. */
+  hornVehicle?: () => { object: { position: Vector3 }; hullPlanRadius(): number } | null
+  private readonly hornTapTarget = { position: new Vector3(), radius: 0 }
   /** Attach pointer/input listeners to the active game canvas (re-run if Game.init replaced it for WebGL 2). */
   bindCanvas(canvas: HTMLCanvasElement = this.game.canvas): void {
     if (this.boundCanvas === canvas) return
@@ -1365,6 +1372,19 @@ export class Shell implements System {
     document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== canvas) this.game.input.mouseFire = false }, { signal })
     for (const name of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) canvas.addEventListener(name, () => { this.game.input.mouseFire = false }, { signal })
     window.addEventListener('blur', () => { this.game.input.mouseFire = false }, { signal })
+    // On touch, a tap on your own vehicle sounds its horn (#847).
+    mountHornTap(canvas, {
+      active: () => this.playing && !this.userPaused && !this.game.input.suspended && !this.game.input.typing,
+      camera: () => this.game.camera,
+      vehicle: () => {
+        const v = this.hornVehicle?.()
+        if (!v) return null
+        const target = this.hornTapTarget
+        target.position = v.object.position; target.radius = v.hullPlanRadius()
+        return target
+      },
+      horn: () => this.game.input.requestHorn(),
+    }, signal, new Vector3())
   }
   private updateRoomLabels(): void {
     this.updateInvite()
@@ -5879,6 +5899,7 @@ export class Shell implements System {
   private lastQualityLevel = -1
   private lastGfxLevelVal: unknown = null
   private lastFrostLevel = -1
+  private lastGlassBlur: boolean | null = null
   private lastFrostPlaying = false
   private bootSettled = false
   private lastLobbySeed: number | null = null
@@ -5994,14 +6015,15 @@ export class Shell implements System {
     const qLevel = qualityLevel()
     const gfxVal = graphicsLevel.value
     const liveLevel = levelNumber(qualityParam.value)
-    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || this.playing !== this.lastFrostPlaying) {
+    if (qLevel !== this.lastQualityLevel || gfxVal !== this.lastGfxLevelVal || liveLevel !== this.lastFrostLevel || glassBlur.value !== this.lastGlassBlur || this.playing !== this.lastFrostPlaying) {
       this.lastQualityLevel = qLevel
       this.lastGfxLevelVal = gfxVal
       this.lastFrostLevel = liveLevel
+      this.lastGlassBlur = glassBlur.value
       this.lastFrostPlaying = this.playing
       const gfxNum = qLevel >= 2 ? 0 : levelNumber(gfxVal)
-      // In play below High the glass drops its blur (#810, hudFrost.ts).
-      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, level: liveLevel, playing: this.playing })
+      // In play below High the glass drops its blur (#810, hudFrost.ts). GlassPost reads the same setting.
+      const frost = uiFrostState({ budgetFrost: qualityBudget().uiFrost, ladderStep: qLevel, blurInPlay: glassBlur.value, playing: this.playing })
       if (this.lastUiFrost !== frost) { this.lastUiFrost = frost; this.element.dataset.uiFrost = frost }
       if (this.lastDocGfxNum !== gfxNum) { this.lastDocGfxNum = gfxNum; document.documentElement.dataset.gfx = String(gfxNum) }
     }

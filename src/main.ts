@@ -32,7 +32,7 @@ import { parallelRoomName } from './net/parallel'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
-import { glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
+import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
@@ -356,6 +356,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    shell.hornVehicle = () => slot.current
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {
@@ -488,8 +489,9 @@ async function main(): Promise<void> {
     roomTime: () => crabRoomClock?.(),
   }), 'Beach space crabs')
   const glassDiagnostics = () => {
-    if (glassStyle.value !== 0) return 'Glass: off, 0 surfaces'
-    if (!liquidEligible()) return 'Glass: ' + liquidQualityHint
+    if (glassStyle.value === 0 && !liquidEligible()) return 'Glass: ' + liquidQualityHint
+    // Flat is drawn by the shader in play on Android WebGPU (glassMaterial.ts), by CSS everywhere else.
+    if (!driveGlassActive() || (!liquidSelected() && !shell.playing)) return cssGlassLine()
     if (!shell.playing && shell.lobbyGlassContextLost) return 'Glass: lobby graphics context lost, using Glass'
     return glass?.diagnosticLine() ?? 'Glass: shader unavailable, using Glass'
   }
@@ -631,6 +633,8 @@ async function main(): Promise<void> {
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
       if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
+      // A wave asked for in the last vehicle is not carried into this one (#889).
+      game.input.takeWave()
       return next
     } catch (error) {
       console.error('swapVehicle', error)

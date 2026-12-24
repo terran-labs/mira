@@ -77,7 +77,8 @@ each morph begins, so a live change never reshapes a ball part way.
 - Look (client settings): the morph front follows the same ease, its light gathers to
   1 + `zorb.lockFlash` at the lock, the shield flares by half that, the drawn shell springs past
   its size by up to `zorb.lockWobble` on a damped spring, and the light and flare melt back over
-  `zorb.meltTime`. Same material, same uniforms, no new pipeline.
+  `zorb.meltTime`. Same material, same uniforms, no new pipeline. Closing, a camera inside the ball
+  sees the lattice at `zorb.closeRide` of its light (#825).
 - Measured headless with the defaults (`zorb-springy.test.ts`, 9 December 2026): every kind pops
   0.65 to 0.70 m on flat ground, bounces once more (about 0.18 m) and rests within about a second;
   on water the ball rises 1.77 m above its floating level, plunges 0.47 m, bobs once and rests in

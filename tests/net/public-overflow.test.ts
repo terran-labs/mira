@@ -261,7 +261,8 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   const env = {
     PUBLIC_OVERFLOW: master,
     OVERFLOW_TOKEN: TOKEN,
-    ASSETS: { fetch: async () => new Response('asset') },
+    // A deployment that knows its release (#836): without one a public address seats nobody.
+    ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('asset') },
     ROOMS: {
       idFromName: (name: string) => ({ name }),
       get: ({ name }: { name: string }) => ({
@@ -276,7 +277,7 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   return { env, reached, calls: () => registryCalls }
 }
 const join = (query: string, headers: Record<string, string> = {}) =>
-  new Request(`https://mira.cc/ws?${query}`, { headers: { Upgrade: 'websocket', ...headers } })
+  new Request(`https://mira.cc/ws?${query}&rel=26.12.2302`, { headers: { Upgrade: 'websocket', ...headers } })
 const flip = (env: object, on: boolean, token = TOKEN) =>
   worker.fetch(new Request('https://mira.cc/overflow', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ on }) }), env as never)
 

@@ -19,7 +19,6 @@
 import { afterAll, describe, expect, it } from 'vitest'
 import { applyPlanet, applyWorldLink, encodeWorld } from '../../src/world/planets'
 import { alpineShelves } from '../../shared/previewParams'
-import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, shapePass, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { alpineGeomorphPass, graniteShelvesPass } from '../../src/world/terrain/alpineGeo/pass'
@@ -33,7 +32,6 @@ import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
 import { alpineRoadClearance } from '../../src/world/terrain/alpineLandform'
 import { ROAD_ENVELOPE, SHELVES } from '../../src/world/terrain/alpineGeo/shelves'
-import { ALPINE_SHELVES_LINK_VERSION, LINK_VERSION_KEY } from '../../shared/worldLinkVersion'
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
@@ -90,26 +88,18 @@ function cellOf(d: TerrainData, x: number, z: number): number {
 }
 
 describe('granite shelves (#820)', () => {
-  it('is off by default and stamped on fresh Alpine worlds', () => {
-    expect(alpineShelves.def.default).toBe(0)
-    expect(ALPINE_SIERRA_SETTINGS['terrain.alpineShelves']).toBe(1)
-  })
-
-  it('keeps an older compact link on its ground and carries shelves in new links', () => {
+  // The owner (#1054): terrain that is better in every way reaches every world, saved ones too. A link
+  // made before the shelves, or after, opens on shelved ground, and no link names the setting.
+  it('opens old and new Alpine links on shelved ground', () => {
+    expect(alpineShelves.def.default).toBe(1)
     applyWorldLink('alpine.894493~terrain.alpineRevision=2')
-    const old = currentTerrainSettings()
-    expect(old).toMatchObject({ alpineRevision: 2, alpineGeomorph: 1, alpineShelves: 0 })
-    const linked = generateTerrain(894493, old)
-    const before = generateTerrain(894493, { ...old, alpineShelves: undefined })
-    expect(terrainChecksum(linked)).toBe(terrainChecksum(before))
+    expect(currentTerrainSettings()).toMatchObject({ alpineRevision: 2, alpineShelves: 1 })
     applyPlanet('alpine', 894493, { nameSeed: 0, fresh: true })
-    // A fresh world's link carries the link version (#827), not the setting itself.
     const link = encodeWorld()
-    expect(link).toMatch(new RegExp(`(?:~|,)${LINK_VERSION_KEY}=${ALPINE_SHELVES_LINK_VERSION}(?:,|$)`))
     expect(link).not.toContain('terrain.alpineShelves=')
     applyWorldLink(link)
     expect(currentTerrainSettings().alpineShelves).toBe(1)
-  }, 120_000)
+  })
 
   it('leaves the ground unchanged when off', () => {
     const off = alpine(4, 0)

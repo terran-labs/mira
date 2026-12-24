@@ -33,6 +33,11 @@ export type VoiceServerMessage = Extract<ServerMessage, { type: 'voice-session' 
 export interface VoiceSessionOptions {
   echoCancellation?: boolean
   listenOnly?: boolean
+  /**
+   * Start with the microphone muted: a player who muted and then dropped comes back muted (#853).
+   * It holds from the first moment, so the captured track is never live before the mute applies.
+   */
+  muted?: boolean
   /** Field diagnostic (?voicerelay=1): only TURN relay candidates, to prove the relay path. */
   relayOnly?: boolean
   send(message: ClientMessage): void
@@ -94,7 +99,9 @@ export class VoiceSession {
   private stopMeter?: () => void
   private readonly counts = { offers: 0, answers: 0, drops: 0, refreshes: 0, failures: 0 }
 
-  constructor(private readonly options: VoiceSessionOptions) {}
+  constructor(private readonly options: VoiceSessionOptions) {
+    if (options.muted && !options.listenOnly) this.current = { ...this.current, muted: true }
+  }
 
   get state(): VoiceState { return this.current }
 

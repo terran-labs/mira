@@ -46,3 +46,13 @@ tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 2/3 --r
 tools/heavy.sh node tools/performance-check.mjs /tmp/mira-matrix --shard 3/3 --resume
 node tools/performance-check.mjs /tmp/mira-matrix --merge
 ```
+
+## World build time (`tools/world-build-report.ts`)
+
+How long each planet's ground takes to generate, in processor milliseconds, with the three slowest stages. Reported, never a gate. World building became two to four times slower between 14 and 23 December 2026 and nothing showed it until a phone was measured (#840); one table per release makes a doubling visible the day it lands.
+
+```
+npx tsx tools/world-build-report.ts
+```
+
+Run it on Nexus as a `run` job, for the release and for the one before it, and put both tables in the release report. Compare only tables from the same machine. A phone takes several times longer than either; its figures come from the Pixel.
