@@ -1,0 +1,203 @@
+/**
+ * The far side of a portal, seen through it (#1075).
+ *
+ * Each frame, the linked opening that fills most of the screen gets a picture of what lies beyond
+ * its other end: the scene drawn once more (fx/post/sceneView.ts) from where the player's eye is
+ * carried to by the pair's turn, with that end's own plane as the near plane and the opening as
+ * the window (windowCamera.ts). The disc lays the picture on itself by its own coordinates
+ * (portalMesh.ts), so it is right for the eye wherever the eye is.
+ *
+ * One picture a frame and one picture deep: the other openings stay gas, and so does any portal
+ * seen inside a picture. A pair that faces itself is never a hall of mirrors.
+ *
+ * Cost: one more draw of the scene at `portal.viewSize` pixels each way while an opening is on
+ * screen and larger than MIN_SHARE of its height, and nothing otherwise. The size is the quality
+ * level's (PRESET_TABLE); 0 draws none.
+ *
+ * What the picture is not:
+ *  - It is where the pair's turn alone takes the eye. A crossing also adds a lead where rock is
+ *    close behind an opening, and a lift to clear the ground (PortalGun.cross), so by a wall the
+ *    vehicle lands a hull's length further out than the picture promised.
+ *  - The world is streamed and bent round the player, so the far side has the detail the player's
+ *    own distance from it gives it, and none of its own.
+ *  - Liquid is weighed for the player's eye alone. No picture is drawn while that eye is in water
+ *    or lava, and a far end that is under water while the player is not is drawn as if dry.
+ */
+import * as THREE from 'three/webgpu'
+import type { SceneViewRequest, SceneViewSource } from '../../fx/post/sceneView'
+import { copyCurveState, rigidCurveMatrix } from '../../world/curve'
+import { cameraInLava, cameraInWater } from '../../world/water/daylight'
+import { portalViewSize } from './looks'
+import { PORTAL_RADIUS } from './portalMath'
+import { portalViewGate, type PortalMaterialRig } from './portalMesh'
+import { WINDOW_NEAR_MIN, WindowCamera, aimThroughOpening, openingWindow, screenOnPlane, type PlaneBox } from './windowCamera'
+
+/** One end of a pair as it is drawn. */
+export interface PortalViewEnd {
+  readonly mesh: THREE.Mesh
+  readonly rig: PortalMaterialRig
+}
+
+/** An opening smaller than this share of the screen's height is gas: too small to be worth a scene. */
+const MIN_SHARE = 0.05
+/** By this share of the screen's height the far side shows in full. */
+const FULL_SHARE = 0.1
+/** Seconds the far side takes to come up through the gas. */
+const FADE_IN = 0.25
+/** Another opening takes the picture only when it is this much larger on screen: no flicker between two. */
+const KEEP = 1.2
+
+const bend = new THREE.Vector3()
+const ONE = new THREE.Vector3(1, 1, 1)
+const nearFrame = new THREE.Matrix4()
+const toNear = new THREE.Matrix4()
+const farFrame = new THREE.Matrix4()
+const rigid = new THREE.Matrix4()
+const eye = new THREE.Vector3()
+const centre = new THREE.Vector3()
+const viewProjection = new THREE.Matrix4()
+const frustum = new THREE.Frustum()
+const ball = new THREE.Sphere()
+const reachBox: PlaneBox = [0, 0, 0, 0]
+const windowBox: PlaneBox = [0, 0, 0, 0]
+
+/** An end's own frame (x right, y up, z out of its front, metres) to the world as it is drawn over the curve. */
+function drawnFrame(end: PortalViewEnd, out: THREE.Matrix4): THREE.Matrix4 {
+  out.compose(end.mesh.position, end.mesh.quaternion, ONE)
+  return out.premultiply(rigidCurveMatrix(bend, end.mesh.position, rigid))
+}
+
+/**
+ * How large an opening of `radius` metres is to an eye `distance` metres from its centre, as a
+ * share of the screen's height, for a camera of `fov` degrees.
+ */
+export function shareOfScreen(radius: number, distance: number, fov: number): number {
+  return radius / (Math.max(distance, 1e-3) * Math.tan(THREE.MathUtils.degToRad(fov) / 2))
+}
+
+/**
+ * Where the disc lies in a picture whose window is `box`, for the disc's own -1..1 coordinates:
+ * picture = disc * (x, y) + (z, w), from the picture's left and its bottom.
+ */
+export function discInPicture(radius: number, box: PlaneBox, out: THREE.Vector4): THREE.Vector4 {
+  const w = box[1] - box[0], h = box[3] - box[2]
+  return out.set(radius / w, radius / h, -box[0] / w, -box[2] / h)
+}
+
+export class PortalView implements SceneViewSource {
+  private readonly camera = new WindowCamera()
+  /** The opening whose picture was asked for this frame, and the one that has a picture now. */
+  private asked: PortalViewEnd | null = null
+  private live: PortalViewEnd | null = null
+  private liveShare = 0
+  private drawn = false
+  private hidden: THREE.Mesh | null = null
+  private readonly request: SceneViewRequest
+
+  /** `ends` gives each linked opening with its other end, both ways round. */
+  constructor(private readonly ends: () => Iterable<readonly [near: PortalViewEnd, far: PortalViewEnd]>) {
+    this.camera.name = 'portal-view'
+    const camera = this.camera
+    const self = this
+    this.request = {
+      camera,
+      get size() { return portalViewSize.value },
+      before() {
+        // A portal inside the picture is gas, and the far end's own ring is the frame of the picture already.
+        portalViewGate.value = 0
+        if (self.hidden) self.hidden.visible = false
+      },
+      after() {
+        portalViewGate.value = 1
+        if (self.hidden) self.hidden.visible = true
+        self.hidden = null
+      },
+    }
+  }
+
+  sceneView(main: THREE.PerspectiveCamera): SceneViewRequest | null {
+    this.asked = null
+    if (!(portalViewSize.value > 0) || cameraInWater.value || cameraInLava.value) return null
+    copyCurveState(bend)
+    main.updateMatrixWorld()
+    let best: PortalViewEnd | null = null, bestFar: PortalViewEnd | null = null, bestShare = 0, bestScore = 0
+    for (const [near, far] of this.ends()) {
+      if (!near.mesh.visible || !far.mesh.visible) continue
+      drawnFrame(near, nearFrame)
+      centre.setFromMatrixPosition(nearFrame)
+      const share = shareOfScreen(PORTAL_RADIUS * near.mesh.scale.x, centre.distanceTo(main.position), main.fov)
+      // The one that has the picture keeps it against a rival of about its own size.
+      const score = near === this.live ? share * KEEP : share
+      if (share < MIN_SHARE || score <= bestScore) continue
+      // Only from its front, and not from so near its plane that the window has no depth.
+      eye.copy(main.position).applyMatrix4(toNear.copy(nearFrame).invert())
+      if (!(eye.z > WINDOW_NEAR_MIN)) continue
+      best = near; bestFar = far; bestShare = share; bestScore = score
+    }
+    if (!best || !bestFar) return null
+
+    drawnFrame(best, nearFrame)
+    toNear.copy(nearFrame).invert()
+    eye.copy(main.position).applyMatrix4(toNear)
+    const radius = PORTAL_RADIUS * best.mesh.scale.x
+    // The part of the opening the screen shows: all the picture's pixels go there.
+    let reach = screenOnPlane(main, toNear, eye, 0.04, reachBox)
+    if (!reach) {
+      // The opening's plane runs off the screen's edge: is any of the opening on screen at all?
+      frustum.setFromProjectionMatrix(viewProjection.multiplyMatrices(main.projectionMatrix, main.matrixWorldInverse), main.coordinateSystem, main.reversedDepth)
+      if (!frustum.intersectsSphere(ball.set(centre.setFromMatrixPosition(nearFrame), radius))) return null
+    }
+    const box = openingWindow(radius, reach, windowBox)
+    if (!box) return null
+
+    this.camera.far = main.far
+    aimThroughOpening(this.camera, drawnFrame(bestFar, farFrame), eye, box)
+    discInPicture(radius, box, best.rig.uWindow.value)
+    this.asked = best
+    this.liveShare = bestShare
+    this.hidden = bestFar.mesh
+    return this.request
+  }
+
+  sceneViewDrawn(picture: THREE.Texture): void {
+    const asked = this.asked
+    if (!asked) return
+    if (asked.rig.picture.value !== picture) asked.rig.picture.value = picture
+    if (this.live !== asked) {
+      // The picture is now another opening's: the one that had it is gas again at once.
+      if (this.live) this.live.rig.uView.value = 0
+      this.live = asked
+    }
+    this.drawn = true
+  }
+
+  /** Once a frame, before it is drawn: bring the far side up through the gas, or let it go. */
+  update(dt: number): void {
+    const live = this.live
+    if (!live) return
+    if (!this.drawn) {
+      // No picture was drawn last frame: what the disc holds is stale.
+      live.rig.uView.value = 0
+      this.live = null
+      return
+    }
+    this.drawn = false
+    const want = THREE.MathUtils.smoothstep(this.liveShare, MIN_SHARE, FULL_SHARE)
+    const now = live.rig.uView.value
+    live.rig.uView.value = want <= now ? want : Math.min(want, now + Math.max(0, dt) / FADE_IN)
+  }
+
+  /** An opening was closed or moved to another pair: it holds no picture. */
+  forget(end: PortalViewEnd): void {
+    end.rig.uView.value = 0
+    if (this.live === end) this.live = null
+    if (this.asked === end) this.asked = null
+  }
+
+  dispose(): void {
+    if (this.live) this.live.rig.uView.value = 0
+    this.live = null
+    this.asked = null
+    portalViewGate.value = 1
+  }
+}

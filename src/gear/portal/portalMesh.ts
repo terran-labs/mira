@@ -6,8 +6,13 @@
  * the tube is thickest where it is seen face on and nothing at its outline, torn by noise, so it has
  * no edge of its own. It opens as a tear that widens, not a disc that scales up.
  *
+ * A linked portal can show its far side (#1075): a picture drawn by PortalView.ts, laid on the disc
+ * by the disc's own coordinates, with the gas left as a rim and a thin veil. Without a picture
+ * (`uView` 0: the level draws none, the portal is far off, or seen from behind) it is all gas.
+ *
  * Design invariants:
- *  - 0 extra render passes, 0 extra sampled textures (#772), 0 DynamicDrawUsage, 0 binary assets.
+ *  - 0 render passes of its own, 1 sampled texture (the far side's picture; #772 counted none
+ *    before there was one), 0 DynamicDrawUsage, 0 binary assets.
  *  - 1 draw call per portal (2 per active A/B pair), 0 draw calls when no portals exist.
  *  - Unified scene fog/air enabled (`fog: true`, #743/#771).
  *  - Zero unnamed nested TSL loops (#775); pause-freeze safe (`uTime` advances only when dt > 0, #796).
@@ -15,8 +20,9 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, cos, dot, float, max, mix, modelWorldMatrixInverse, normalWorld, normalize,
-  positionLocal, positionWorld, sin, smoothstep, uniform, uv, varying, vec2, vec3, vec4,
+  positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
+import { stampSwappableTexture } from '../../core/textureLifecycle'
 import { fastFractal3 } from '../../vehicles/effects/fastFractal'
 import { fastNoise3 } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -126,6 +132,23 @@ export function buildPortalGeometry(radius = PORTAL_RADIUS): THREE.BufferGeometr
   return geo
 }
 
+/** What a disc reads until a picture of its far side is drawn. */
+let blank: THREE.DataTexture | undefined
+function blankPicture(): THREE.DataTexture {
+  if (!blank) {
+    blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+    blank.name = 'portal-no-picture'
+    stampSwappableTexture(blank)
+  }
+  return blank
+}
+
+/**
+ * 0 while a portal's far side is itself being drawn, 1 otherwise: a portal seen through a portal
+ * is gas, so a pair that faces itself is one picture deep and never a hall of mirrors.
+ */
+export const portalViewGate = uniform(1.0)
+
 export interface PortalMaterialRig {
   readonly material: THREE.MeshBasicNodeMaterial
   readonly uTime: { value: number }
@@ -134,10 +157,16 @@ export interface PortalMaterialRig {
   readonly uLinked: { value: number }
   /** 0 shut to 1 open: how far the tear has spread. */
   readonly uOpen: { value: number }
+  /** 0 gas only to 1 the far side shown: eased by PortalView. */
+  readonly uView: { value: number }
+  /** Where the disc lies in the picture: (scale x, scale y, offset x, offset y) from the disc's own -1..1. */
+  readonly uWindow: { value: THREE.Vector4 }
+  /** The far side's picture (a second view of the scene, fx/post/sceneView.ts). */
+  readonly picture: { value: THREE.Texture }
 }
 
 /**
- * Create a procedural TSL swirling portal material with zero sampled textures and zero nested loops.
+ * Create a procedural TSL swirling portal material with one sampled texture (the far side's picture) and zero nested loops.
  * Each slot (or active portal) binds its own uniforms while sharing the same compiled program cache.
  */
 export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
@@ -146,6 +175,9 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   const uLinked = uniform(0.0)
 
   const uOpen = uniform(1.0)
+  const uView = uniform(0.0)
+  const uWindow = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
+  const picture: N = texture(blankPicture())
 
   const aRing: N = attribute('aRing', 'float')
   const pUv: N = uv()
@@ -172,6 +204,8 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
 
   const look: N = Fn(() => {
     const out = vec4(0).toVar()
+    // The far side where it shows: xyz its light, w how much of the fragment it takes.
+    const beyondView: N = vec4(0).toVar()
     // How the tear spreads: wide at once along a ragged line, then rounding out.
     const spread = uOpen.mul(uOpen).mul(float(3).sub(uOpen.mul(2))).toVar()
     If(aRing.lessThan(0.5), () => {
@@ -193,6 +227,12 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
         // Mostly solid: against a bright sky a thin throat is only a tint on it.
         const cover = mix(float(0.84), float(0.94), uLinked).add(near.mul(0.05)).mul(inside)
         out.assign(vec4(light, cover.clamp(0, 0.97)))
+        // The far side itself, from the front only. The gas keeps the lip and a faint veil.
+        const see = uView.mul(portalViewGate).mul(step(0, eye.z)).mul(inside).mul(float(1).sub(smoothstep(lip.sub(0.3), lip.sub(0.04), r))).toVar()
+        If(see.greaterThan(0.002), () => {
+          const at = vec2(pUv.x.mul(uWindow.x).add(uWindow.z), float(1).sub(pUv.y.mul(uWindow.y).add(uWindow.w)))
+          beyondView.assign(vec4(picture.sample(at.clamp(0.001, 0.999)).level(float(0)).xyz, see))
+        })
       })
     }).Else(() => {
       const away: N = normalize(cameraPosition.sub(positionWorld))
@@ -214,7 +254,9 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
       const light = uColor.mul(wisps.add(body.mul(vein).mul(1.8))).add(whiteHot(uColor, 0.5).mul(heart.mul(6)))
       out.assign(vec4(light, wisps.mul(strands.mul(0.35).add(0.55)).add(heart.mul(0.5)).clamp(0, 0.97).mul(smoothstep(0.35, 0.95, spread))))
     })
-    return vec4(out.xyz.mul(hotExposureNode()), out.w)
+    // The picture is the scene's own light and is exposed with the frame; the gas is lit to be seen at any exposure.
+    const gas = out.xyz.mul(hotExposureNode())
+    return vec4(mix(gas, beyondView.xyz.add(gas.mul(0.06)), beyondView.w), mix(out.w, float(1), beyondView.w))
   })().toVar()
   const finalRgb: N = look.xyz
   const finalAlpha: N = look.w
@@ -230,5 +272,5 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   material.opacityNode = finalAlpha
   material.name = slot === 0 ? 'portal-vortex-a' : 'portal-vortex-b'
 
-  return { material, uTime, uColor, uDestTint, uLinked, uOpen }
+  return { material, uTime, uColor, uDestTint, uLinked, uOpen, uView, uWindow, picture }
 }

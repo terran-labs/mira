@@ -173,6 +173,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'portal.allowed': 'Allows players in this world to open a linked pair of amber and cyan portals on terrain or cliffs and drive or fly straight through.',
   'gear.portalGun': 'Keeps the portal gun in your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
   'portal.crossingLook': 'How the view takes a portal crossing. Through follows the vehicle through the opening. Into the seat eases to the driver\'s view on the way in and back out on the far side. Time warp blurs along the line of travel for a moment. Plain adds nothing.',
+  'portal.viewSize': 'Size in pixels of the picture of a portal\'s far side, seen through it. 0 leaves the portal as swirling gas. The game draws the world a second time for it while a linked portal is in view, so lower graphics levels leave it off.',
   'portal.range': 'Maximum distance in metres at which a portal can be placed onto terrain or rock surfaces.',
   'world.crabBurrowMark': 'How dark the mark is that a beach crab leaves in the sand when it burrows. 0 leaves no mark.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',

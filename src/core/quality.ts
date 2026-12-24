@@ -349,6 +349,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // The far side of a portal seen through it (src/gear/portal/PortalView.ts, issue 1075): one more
+  // draw of the scene, this many pixels each way, while a linked portal is in view. None through
+  // Medium, where the portal stays gas. Unmeasured: set by what a second scene draw is, not by a number.
+  'portal.viewSize': [0, 0, 0, 384, 640, 1024],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -358,6 +362,9 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * and introduces volumetric raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A second scene draw is draw calls as well as pixels, and phone High is already over its
+  // budget: none through High until it is measured on the reference phone (issue 1075).
+  'portal.viewSize': [0, 0, 0, 0, 256, 384],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],

@@ -53,6 +53,7 @@ import {
   createPortalMaterial,
   type PortalMaterialRig,
 } from './portalMesh'
+import { PortalView, type PortalViewEnd } from './PortalView'
 
 export interface PortalVehicle {
   readonly body: RAPIER.RigidBody
@@ -160,6 +161,8 @@ export class PortalGun implements System {
   private readonly unbind: (() => void)[] = []
   private readonly unwarm: () => void
   private readonly unparam: () => void
+  /** The far side seen through a linked opening (PortalView.ts). */
+  private readonly view = new PortalView(() => this.linkedEnds())
 
   private fireWas = false
   private nextTouchSlot: 0 | 1 = 0
@@ -193,6 +196,7 @@ export class PortalGun implements System {
     this.sparks.taper.value = 1
     this.root.add(this.warmMeshA, this.warmMeshB, this.sparks.mesh)
     this.game.scene.add(this.root)
+    this.game.sceneViews?.add(this.view)
 
     this.unwarm = warmGear(
       game,
@@ -502,6 +506,16 @@ export class PortalGun implements System {
     return soonest
   }
 
+  /** Each linked opening with its other end, both ways round. */
+  private *linkedEnds(): Iterable<readonly [PortalViewEnd, PortalViewEnd]> {
+    if (!portalAllowed.value) return
+    for (const pair of this.pairs.values()) {
+      if (!pair.a || !pair.b) continue
+      yield [pair.a, pair.b]
+      yield [pair.b, pair.a]
+    }
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     yield this.warmMeshA
     yield this.warmMeshB
@@ -525,6 +539,7 @@ export class PortalGun implements System {
     }
     this.sparks.flush()
     if (this.pairs.size > 0) this.syncWorldTransforms()
+    this.view.update(safeDt)
   }
 
   private disposed = false
@@ -536,7 +551,9 @@ export class PortalGun implements System {
     this.unbind.length = 0
     this.unparam()
     this.unwarm()
+    this.game.sceneViews?.delete(this.view)
     this.clearAll()
+    this.view.dispose()
     unregisterAcrossWater(this.warmMeshA)
     unregisterAcrossWater(this.warmMeshB)
     this.warmMeshA.removeFromParent()
@@ -724,6 +741,7 @@ export class PortalGun implements System {
   }
 
   private removePortalMesh(portal: PlacedPortal): void {
+    this.view.forget(portal)
     if (portal.pooled) {
       portal.mesh.visible = false
       if (portal.slot === 0) this.warmAInUse = false

@@ -66,6 +66,7 @@ import { measureCanvasViewport, ViewFit, watchCanvasViewport } from './viewFit'
 import { coveredTickDue, drawFrame, gpuDeadlineMs, probeAdapter, startRenderer, viewState, withDeadline, type PostChain } from './renderOptions'
 import { noteGrantedSampledTextures, sampledTexturesToRequest } from './textureBudget'
 import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHullDirectFallback } from '../fx/post/rideHullOverlay'
+import type { SceneViewSource } from '../fx/post/sceneView'
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
@@ -729,6 +730,12 @@ export class Game {
     if (resetRenderHistory) this.postChain?.invalidateHistory?.()
     this.renderer.setAnimationLoop(this.frameBound)
   }
+
+  /**
+   * Second views of the scene, drawn before the frame's own while effects draw (a portal's far
+   * side, #1075; fx/post/sceneView.ts). A source that is not asked in a frame has no picture for it.
+   */
+  readonly sceneViews = new Set<SceneViewSource>()
 
   /** Reset temporal post-processing history after an instantaneous camera jump (e.g. Portal Gun transit, #37). */
   invalidatePostHistory(): void {

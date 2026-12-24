@@ -73,6 +73,7 @@ import { denoise } from 'three/addons/tsl/display/DenoiseNode.js'
 import { taau } from './TAAUNode'
 import { CloudBackdrop } from './CloudBackdrop'
 import { CurvedVelocity } from './CurvedVelocity'
+import { SceneViewPass, type SceneViewSource } from './sceneView'
 import { getNormalsOnlyPrePassSkip, getPrePassSkip } from '../../core/prePassSkip'
 import { cloudVolume, sampleCompositeCloud } from './clouds'
 import { CloudTemporal } from './cloudTemporal'
@@ -369,6 +370,8 @@ export interface PostChainHost {
    * the governor whether there is anything to shed, so its post rung exists only while the
    * chain draws a costly effect.
    */
+  /** Second views of the scene to draw before the frame's own (sceneView.ts, #1075). */
+  readonly sceneViews?: Iterable<SceneViewSource>
   readonly quality: {
     readonly postTier?: PostTier
     readonly postBudget?: number
@@ -568,6 +571,7 @@ export class PostChain {
   private readonly sharedSceneContextCache = new Map<string, { ctx: N; contactTex: N | null }>()
   private readonly sharedMergedContextCache = new Map<string, N>()
   private readonly rideOverlay = new RideHullOverlayPass()
+  private readonly sceneViewPass = new SceneViewPass()
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
@@ -1250,6 +1254,7 @@ export class PostChain {
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
+    if (!this.covered && !this.cleanFrame) this.drawSceneViews(renderer, scene, camera, built)
     try {
       const lowQuality = level !== undefined && level < 2
       const glassSelected = glassShaderSelected(this.isWebGPU(renderer), level)
@@ -1791,6 +1796,45 @@ export class PostChain {
     }
   }
 
+  /**
+   * Draw the one second view a source asks for this frame (a portal's far side, #1075), before
+   * the frame's own scene and through its scene pass's pipelines, so nothing is built. The first
+   * source with a request is drawn. What reads the player's own screen is off for it: occlusion,
+   * contact shadows and indirect light belong to the player's camera, and the velocity pass
+   * neither takes this camera for the frame's nor remembers where it saw things.
+   */
+  private drawSceneViews(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, built: Built): void {
+    const sources = this.host.sceneViews
+    if (!sources) return
+    for (const source of sources) {
+      const request = source.sceneView(camera as THREE.PerspectiveCamera)
+      if (!request) continue
+      request.camera.layers.mask = camera.layers.mask
+      const u = this.u
+      const prevAo = u.aoActive.value, prevContact = u.contactActive.value, prevGi = u.giActive.value
+      const prevAoTex = this.sharedAoTexNode.value, prevContactTex = this.sharedContactTexNode.value
+      try {
+        u.aoActive.value = 0
+        u.contactActive.value = 0
+        u.giActive.value = 0
+        this.sharedAoTexNode.value = SHED_AO_WHITE_TEX
+        this.sharedContactTexNode.value = SHED_CONTACT_WHITE_TEX
+        this.sharedVelocity.sideView = true
+        source.sceneViewDrawn(this.sceneViewPass.draw(renderer, scene, request, built.scenePass as never))
+      } finally {
+        this.sharedVelocity.sideView = false
+        u.aoActive.value = prevAo
+        u.contactActive.value = prevContact
+        u.giActive.value = prevGi
+        this.sharedAoTexNode.value = prevAoTex
+        this.sharedContactTexNode.value = prevContactTex
+      }
+      return
+    }
+  }
+  /** Second views drawn so far, for tools and tests. */
+  get sceneViewDraws(): number { return this.sceneViewPass.draws }
+
   /** Seed the next draw from the new scene even after a short background interval. */
   invalidateHistory(): void { this.hasPrev = false }
 
@@ -1909,6 +1953,7 @@ export class PostChain {
     this.lensInLava = false
     this.release()
     this.rideOverlay.dispose()
+    this.sceneViewPass.dispose()
     this.scope = null
     this.reportActive(false)
     // The sky's cheap rays follow this chain's settings; without it they stop.

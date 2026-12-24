@@ -5,7 +5,7 @@
  *    parked (#1075). The turn itself is held by portal-turn-1075.test.ts.
  *  - Zero false reportRescue('underground') on short (< 25 m) portals via Vehicle.teleportPose.
  *  - Seamless toroidal tileshift and pause-freeze safety (#796).
- *  - Procedural TSL portal shader: 0 sampled textures (#772), 0 DynamicDrawUsage, 0 unnamed nested
+ *  - Procedural TSL portal shader: 1 sampled texture, the far side's picture (#1075), 0 DynamicDrawUsage, 0 unnamed nested
  *    loops (#775), 2 draw calls per active pair (0 when none exist).
  *  - GearRack registration (`Portal Gun`), touch actions, and #680 beta/production parity.
  */
@@ -234,7 +234,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     } finally { world.free() }
   })
 
-  it('compiles portal TSL shader cleanly with 0 sampled textures, 0 DynamicDrawUsage, and registers Portal Gun in GearRack (#680 parity)', () => {
+  it('compiles portal TSL shader cleanly with 1 sampled texture (the far side), 0 DynamicDrawUsage, and registers Portal Gun in GearRack (#680 parity)', () => {
     expect(portalAllowed.def.default).toBe(true)
     expect('betaDefault' in portalAllowed.def).toBe(false)
     expect('betaDefault' in portalRange.def).toBe(false)
@@ -253,7 +253,8 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       expect(validateShaderMesh(meshA)).toEqual([])
       expect(validateShaderMesh(meshB)).toEqual([])
       const { fragment } = buildStages(meshA, THREE.WGSLNodeBuilder)
-      expect(fragment).not.toMatch(/texture_2d|texture_3d|texture_cube/)
+      expect(fragment).not.toMatch(/texture_3d|texture_cube/)
+      expect(fragment.match(/: texture_2d</g) ?? []).toHaveLength(1)
       expect(fragment.length).toBeGreaterThan(100)
     } finally {
       geo.dispose()

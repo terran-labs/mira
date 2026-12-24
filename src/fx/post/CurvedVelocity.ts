@@ -34,8 +34,21 @@ export class CurvedVelocity extends VelocityNode {
     this.carryDue = true
   }
 
+  /**
+   * True while a second view of the scene is drawn (sceneView.ts): its camera is not the frame's,
+   * so this frame's bend and carry are left for the frame's own draw, and where an object stood
+   * in the second view is not remembered as where it stood.
+   */
+  sideView = false
+
+  override updateAfter(frame: NodeFrame): undefined {
+    if (!this.sideView) super.updateAfter(frame)
+    return undefined
+  }
+
   override update(frame: NodeFrame): undefined {
     super.update(frame)
+    if (this.sideView) return undefined
     if (this.frame !== frame.frameId) {
       this.previousState.copy(this.currentState)
       copyCurveState(this.currentState)

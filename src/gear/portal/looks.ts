@@ -13,6 +13,22 @@
 import { defineParam } from '../../../shared/params'
 import { hasCreatorAccess } from '../../vehicles/available'
 
+/**
+ * The far side of a portal seen through it (PortalView.ts): the picture's size in pixels each way,
+ * 0 for none. One more draw of the scene while a linked portal is in view, so the quality level
+ * owns it (PRESET_TABLE in core/quality.ts).
+ */
+export const portalViewSize = defineParam<number>({
+  id: 'portal.viewSize',
+  label: 'Portal see-through picture, px (0 gas only)',
+  group: 'Portals',
+  scope: 'client',
+  default: 512,
+  min: 0,
+  max: 1024,
+  step: 64,
+})
+
 export const PORTAL_LOOK = { through: 0, seat: 1, warp: 2, plain: 3 } as const
 
 export const portalCrossingLook = defineParam<number>({
