@@ -40,7 +40,7 @@ import { peregrine } from './birds/peregrine'
 import { raven } from './birds/raven'
 import { redTailedHawk } from './birds/redTailedHawk'
 import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
-import { poseWhereabouts } from '../meet'
+import { birdWhereabouts } from '../flight/seat'
 
 /** Tallest Alpine canopy plus a margin: the clear air a bird keeps under it in cruise. */
 export const ALPINE_CANOPY = 38
@@ -71,6 +71,9 @@ export const ALPINE_SKY_CAST: readonly Kind[] = [
   { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7 } }, beat: 3.5, scale: 1.2, dihedral: .04 },
   { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1 } }, beat: 3.3, scale: 1.15, dihedral: .04 },
 ]
+
+/** The birds a link can ask for (`?meet=`, creatures/meet.ts), by the name of the one that leads its circuit. */
+export const ALPINE_SKY_MEET: Readonly<Record<string, string>> = { eagle: 'Golden eagle', hawk: 'Red-tailed hawk', peregrine: 'Peregrine', raven: 'Raven' }
 
 /** The plan for a world, for the family, tools and tests alike. */
 export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }): FlightPlan {
@@ -222,10 +225,11 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   }
 
   update(0)
-  // The golden eagle, as last drawn: the visit starts on the ground under its circle (`meet.ts`).
-  const whereabouts = (animal: string) => {
-    const eagle = animal === 'eagle' ? birds.find(bird => bird.kind.name === 'Golden eagle') : undefined
-    return eagle && poseWhereabouts({ x: eagle.root.position.x + group.position.x, y: eagle.root.position.y, z: eagle.root.position.z + group.position.z })
+  // The first of each kind, from its circuit at the asked time: at its seat when it is on it or
+  // nearly, else under where it flies (`flight/seat.ts`). Its mate or its gang flies beside it.
+  const whereabouts = (animal: string, t: number) => {
+    const name = ALPINE_SKY_MEET[animal]
+    return name === undefined ? undefined : birdWhereabouts(plan.paths[ALPINE_SKY_CAST.findIndex(kind => kind.name === name)], t)
   }
   return { update, dispose, plan, birds, whereabouts }
 }

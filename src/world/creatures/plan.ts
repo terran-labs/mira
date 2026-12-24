@@ -93,7 +93,16 @@ export interface SpeciesSpec {
    * its back along the slope, so its legs stay under it.
    */
   tilt?: { pitch: number; roll: number }
+  /**
+   * How far ahead of its square place one forefoot stands while the animal drinks, metres at unit
+   * scale. Which one is the animal's own habit. The last step of its walk to the water puts the foot
+   * there, it stays, and the first step away leaves from there. Absent, it drinks standing square.
+   */
+  shore?: number
 }
+
+/** One foot standing ahead of its square place, by metres at unit scale. */
+export interface CreatureStagger { foot: number; by: number }
 
 export interface MemberSpec {
   species: SpeciesSpec
@@ -188,6 +197,8 @@ export interface CreaturePath {
   hx: Float64Array; hz: Float64Array
   /** Strides taken by each sample: footfalls are keyed to this, so steps shorten at each end. */
   u: Float64Array
+  /** The foot that comes down ahead of the others where the path ends (`SpeciesSpec.shore`). */
+  ahead?: CreatureStagger
 }
 
 export interface CreatureLeg {
@@ -281,7 +292,7 @@ function chamfer(field: Float32Array, n: number, cell: number): void {
   }
 }
 
-function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
+export function buildGrid(world: CreatureWorld, spec: GroupSpec): Grid {
   const { cell } = spec, { x, z, radius } = spec.home
   const n = Math.max(8, Math.ceil(2 * radius / cell))
   const x0 = x - n * cell / 2, z0 = z - n * cell / 2
@@ -862,6 +873,9 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       const member = members[m], species = member.species, scale = member.scale
       const need = radii[m] + .1
       const ds = Math.max(.03, .1 * scale * species.radius / .7)
+      const own = subSeed(seed, 700 + m)
+      const fores = species.legs.flatMap((leg, i) => leg.fore ? [i] : [])
+      const stagger = species.shore && fores.length ? { foot: fores[(own >>> 0) % fores.length], by: species.shore } : undefined
       const legs: CreatureLeg[] = []
       if (m) {
         for (let s = 0; s < stops.length && failed < 0; s++) {
@@ -1020,6 +1034,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             if (speed > 1.25 * species.walk.speed * scale && gentle) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
+          if (stagger && stops[to].activity === 'drink') path.ahead = stagger
           if (path.hx[0] !== hx || path.hz[0] !== hz) leg.turn = turnOnSpot(member, x, z, hx, hz, path.hx[0], path.hz[0], s)
           x = path.x[path.n - 1]; z = path.z[path.n - 1]
           hx = path.hx[path.n - 1]; hz = path.hz[path.n - 1]
@@ -1036,7 +1051,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           } else legs.push(leg)
         }
       }
-      built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: subSeed(seed, 700 + m) })
+      built.push({ spec: member, legs, x: startX, z: startZ, hx: 1, hz: 0, seed: own })
       if (!m) for (let s = 0; s < stops.length; s++) mirrors.push(1)
     }
     if (failed < 0) {

@@ -23,12 +23,12 @@ import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { planMire, type MirePlan } from './bank'
 import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
-import { poseWhereabouts, type Whereabouts } from '../meet'
+import { MEET_SMALL, poseWhereabouts, type Whereabouts } from '../meet'
 
 export interface MireFamily {
   plan?: MirePlan
-  /** Where the first capybara is, as last posed (`meet.ts`). */
-  whereabouts?(animal: string): Whereabouts | undefined
+  /** Where the first capybara, heron or tree frog is at room time `t` (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   roots: Group[]
   triangles: readonly number[]
   update(seconds: number): void
@@ -219,9 +219,19 @@ function create(ctx: WorldFaunaContext): MireFamily {
     palette.dispose()
   }
   update(0)
-  const whereabouts = (animal: string) => {
-    const root = animal === 'capybara' ? family[0]?.root : undefined
-    return root && poseWhereabouts({x:root.position.x,y:root.position.y,z:root.position.z,hx:Math.cos(root.rotation.y),hz:-Math.sin(root.rotation.y)})
+  const whereabouts = (animal: string, t: number) => {
+    const one = animal === 'capybara' ? family[0] : animal === 'heron' ? birds[0] : animal === 'tree-frog' ? frogs[0] : undefined
+    if (!one) return undefined
+    // Posed for the asked time, every one of them and the host before its passenger, as a frame
+    // poses them: before the first frame the roots hold the moment the world was built.
+    frame.now = t
+    frame.t = ((t+plan!.offset)%ROUND+ROUND)%ROUND
+    frame.night = chorus(t,plan!.bank.x,data.size)
+    frame.visitors = worldPeople()
+    for (const a of animals) a.pose(frame)
+    const root = one.root
+    const at = poseWhereabouts({x:root.position.x,y:root.position.y,z:root.position.z,hx:Math.cos(root.rotation.y),hz:-Math.sin(root.rotation.y)})
+    return at && animal !== 'capybara' ? {...at,keep:MEET_SMALL} : at
   }
   const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle

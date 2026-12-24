@@ -69,13 +69,15 @@ export const ASIDE_TRIP = { rest: 5, least: CREATURE_TRIP_LIMITS[CREATURE_ASIDE]
 
 /**
  * The turn that brings an animal at the end of `path` round to the way it faces on `seat`. Within a
- * hair of that already, the path is made to arrive on it exactly, so its feet land where they stood.
+ * hair of that already, the path is made to arrive on it exactly, so its feet land where they stood,
+ * the one it had ahead at the water included.
  */
 export function arriveFacing(path: CreaturePath, spec: MemberSpec, seat: CreatureSeat, returned: CreatureSeat): CreatureLeg | undefined {
   const face = turnOnSpot(spec, seat.x, seat.z, returned.hx, returned.hz, seat.hx, seat.hz, 0)
   if (!face) {
     path.hx[path.n - 1] = returned.hx = seat.hx; path.hz[path.n - 1] = returned.hz = seat.hz
   }
+  if (seat.ahead) (face?.path ?? path).ahead = seat.ahead
   return face
 }
 
@@ -101,7 +103,7 @@ export function planTrip(group: CreatureGroup, index: number, home: CreatureSeat
   if (hold < least) return
   return {
     member: index, start, end: start + moving + hold, gaze,
-    home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz }, far, returned, out, hold, back, face,
+    home: { x: home.x, z: home.z, hx: home.hx, hz: home.hz, ahead: home.ahead }, far, returned, out, hold, back, face,
   }
 }
 

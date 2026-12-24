@@ -113,12 +113,11 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { MEET_LATER, MEET_SLAB, MEET_SLAB_REACH, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import { MEET_CAMERA_BACK, MEET_LATER, MEET_SLAB, MEET_SLAB_REACH, MEET_SLAB_TIP, meetAtVent, meetBand, meetFind, meetFramed, meetRank, meetRefused, meetSmall, startNear, type MeetFound, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
+import { openGround } from './openGround'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -307,18 +306,8 @@ export class ProceduralTerrain implements Terrain {
       this.fauna = undefined
       return
     }
-    const forest = forestOccupancy(this.data)
-    const rocks = new SceneryOccupancy(this.data.size)
-    for (const o of this.marsRocks.obstacles()) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.outcroppings?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.lakeFloor?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const clear = openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor])
+    // Kept for `meetStart`: a link's start stands clear of what the animals plan round (#1065).
     this.faunaClear = clear
     this.fauna = createCast({
       data: this.data,
@@ -2103,9 +2092,9 @@ export class ProceduralTerrain implements Terrain {
    * ground, if any is in reach. Undefined when none lives here; a refusal, with the reason, when
    * one does and nowhere round it is fit to start on.
    */
-  meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
+  meetStart(animal: string, floats = false, aspect?: number): MeetStart | MeetRefusal | undefined {
     // A place and not an animal (MEET_PLACES): the widest ice slab (#1019).
-    if (animal === 'floe') return this.meetSlab(floats)
+    if (animal === 'floe') return this.meetSlab(floats, aspect)
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
       // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
@@ -2116,35 +2105,50 @@ export class ProceduralTerrain implements Terrain {
       if (!floats) return { animal: at, refused: 'its vent is on the sea bed, and only a vehicle that floats starts above it' }
       return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: at }
     }
-    const now = dayNow()
-    let asked = this.fauna?.whereabouts(animal, now)
-    if (!asked) return undefined
-    // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
-    const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER)
-    if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
-    const found = meetFind(asked, this.meetGround(), floats)
+    const now = dayNow(), ground = this.meetGround()
+    // The first of its kind, and where its first picture would lack something (a bank or a trunk
+    // before it, no bench beside it), the next: up to six, and the best of them.
+    let found: MeetFound | undefined, rank = Infinity, first: { x: number; z: number } | undefined
+    for (let nth = 0; nth < 6 && rank > 0; nth++) {
+      let asked = this.fauna?.whereabouts(animal, now, nth)
+      // A family with one to offer answers the same for every `nth`.
+      if (!asked || (first && asked.x === first.x && asked.z === first.z)) break
+      first ??= { x: asked.x, z: asked.z }
+      // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
+      const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER, nth)
+      if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
+      const one = meetFind(asked, ground, floats, aspect)
+      const score = meetRank(one?.spot)
+      if (one && (!found || score < rank)) { found = one; rank = score }
+    }
     if (!found) return undefined
     const { spot, animal: at } = found
     const why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
-    const far = spot.by === 'near' ? undefined
-      : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
+    const far = spot.by === 'near' ? meetSmall(spot) ? `no place beside it shows it a tenth of the height${why ? `: ${why}` : ''}` : undefined
+      : `${spot.by === 'easy' ? 'no bench under 12 degrees beside it, so ground under 20' : spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
         : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
-    const searched = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
+    const sight = !spot.seen ? 'no place in reach has it in view, so the ground may hide it' : spot.open ? undefined : 'a trunk or a rock may stand before it'
+    const searched = far && sight ? `${far}; ${sight}` : far ?? sight
     // What the place is, when the family said (the narwhals' next surfacing), before how it was found.
-    const note = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
-    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
+    const said = at.note && searched ? `${at.note}; ${searched}` : at.note ?? searched
+    // What the first picture should show, for whoever judges it: how far across, and how tall.
+    const picture = meetFramed(at) && spot.seen && spot.share !== undefined
+      ? `in the picture ${Math.round(spot.at * 100)}% across from the left and ${Math.round(spot.share * 100)}% of its height${
+        spot.arm > MEET_CAMERA_BACK + .01 ? `, the camera ${spot.arm.toFixed(0)} m behind the vehicle until it is driven` : ''}` : undefined
+    const note = said && picture ? `${picture}; ${said}` : picture ?? said
+    return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look, arm: spot.arm, animal: at, note }
   }
 
   /**
-   * A start beside the widest ice slab: on the open water 10 to 15 m from its edge
-   * (`MEET_SLAB`), turned to it, by the search every animal's start is found by. A vehicle that
+   * A start beside the widest ice slab: on the open water 6 to 9 m from its edge
+   * (`MEET_SLAB`), square on to it with the camera tipped down onto its top, by the search every animal's start is found by. A vehicle that
    * does not float is offered the nearest shelf ice or shore that will do. Never on the slab or
    * on a neighbour: from its own top a slab is a white plain. A slab drifts, so this is asked
    * when the vehicle is placed and not before.
    */
-  private meetSlab(floats: boolean): MeetStart | MeetRefusal | undefined {
+  private meetSlab(floats: boolean, aspect?: number): MeetStart | MeetRefusal | undefined {
     const floes = this.iceTop > -Infinity ? activeFloes() : null, on = floes ? floeArrival() : null
     if (!floes || !on) return undefined
     const over = (x: number, z: number): boolean => floes.topAt(x, z) > -Infinity
@@ -2169,13 +2173,15 @@ export class ProceduralTerrain implements Terrain {
     const found = meetFind(
       // It 'faces' its nearest rim, so that side is tried first: `floeArrival` gives that heading, and a heading's forward is (-sin, -cos).
       { x: on.x, y: on.y, z: on.z, hx: -Math.sin(on.heading), hz: -Math.cos(on.heading), afloat: true, keep: MEET_SLAB, reach: MEET_SLAB_REACH, edge },
-      { ...ground, clear: (x, z, r) => clear(x, z, r) && !onSlab(x, z, r) }, floats)
+      { ...ground, clear: (x, z, r) => clear(x, z, r) && !onSlab(x, z, r) }, floats, aspect)
     if (!found) return undefined
     const { spot, animal: at } = found, why = meetRefused(found.refused)
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const far = spot.by === 'near' ? '' : `; nothing fit ${MEET_SLAB} to ${MEET_SLAB_REACH} m from it${why ? `: ${why}` : ''}`
     return {
       position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at,
+      // Square on, from the camera's own distance, looking down onto its top.
+      look: spot.look, arm: spot.arm, tip: MEET_SLAB_TIP,
       note: `the widest ice slab, ${Math.round(spot.distance)} m from its edge${far}`,
     }
   }
