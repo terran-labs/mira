@@ -37,13 +37,14 @@
  *   mkdir -p /tmp/mira-pack-encoder && cd /tmp/mira-pack-encoder && npm init -y && npm install ktx2-encoder@0.6.0
  *   node tools/terrain-pack-build.mjs /tmp/my-pack-sources --encoder /tmp/mira-pack-encoder
  *
- * Image reading uses this repository's own sharp. The run prints each file's bytes and each
+ * Image reading uses this repository's own sharp (or one installed beside the encoder). The run prints each file's bytes and each
  * albedo layer's mean linear luminance, which goes in the pack's `meanLuma` in
  * src/world/terrain/pbrTerrainPackRegistry.ts.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { createRequire } from 'node:module'
 
 const ENCODER_VERSION = '0.6.0'
 const KiB = 1024
@@ -90,11 +91,14 @@ async function loadEncoder(dir) {
   return new NodeBasisEncoder().init()
 }
 
-async function loadSharp() {
+async function loadSharp(encoderDir) {
   try {
     return (await import('sharp')).default
   } catch {
-    fail('sharp is missing; run npm ci in the repository first')
+    // A checkout without node_modules: use a sharp installed beside the encoder, if there is one.
+    const beside = encoderDir && join(resolve(encoderDir), 'node_modules', 'sharp', 'package.json')
+    if (beside && existsSync(beside)) return createRequire(beside)('sharp')
+    fail('sharp is missing; run npm ci in the repository first, or npm install sharp beside the encoder')
   }
 }
 
@@ -155,7 +159,7 @@ async function main() {
     .map(([name, base]) => ({ name, ...base, ...(recipe.tiers?.[name] ?? {}) }))
   if (!tiers.length) fail(`unknown tier ${args.tier}`)
 
-  const sharp = await loadSharp()
+  const sharp = await loadSharp(args.encoder)
   const basis = await loadEncoder(args.encoder)
   mkdirSync(args.out, { recursive: true })
 

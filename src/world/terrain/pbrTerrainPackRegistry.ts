@@ -92,7 +92,8 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     ground: {
       kind: 'layered',
       look: {
-        meanLuma: [0.5, 0.5, 0.5, 0.5],
+        // Printed by tools/terrain-pack-build.mjs for the desktop file, 23 December 2026.
+        meanLuma: [0.288, 0.05, 0.246, 0.189],
         tint: [[1.06, 1.02, 0.94], [0.72, 0.74, 0.76], [1.08, 1.03, 0.94], [0.78, 0.98, 0.62]],
         share: [0.72, 0.8, 0.5, 0.34],
         tile: [[9, 2.4], [7.5, 2.1], [6, 1.5], [5.2, 1.4]],

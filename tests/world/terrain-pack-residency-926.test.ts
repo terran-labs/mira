@@ -8,6 +8,8 @@
 import { describe, expect, it } from 'vitest'
 import { createPackResidency } from '../../src/world/terrain/pbrPackResidency'
 import { TERRAIN_PBR_PACKS, terrainPbrPackFor } from '../../src/world/terrain/pbrTerrainPackRegistry'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { KIND_ALPINE } from '../../src/world/terrain/settings'
 
 type Id = 'alpine' | 'tropic'
 interface Tex { name: string }
@@ -111,6 +113,33 @@ describe('ground pack registry (#926)', () => {
     expect(terrainPbrPackFor({ look: 2, ascent: false, relief: 4 })).toBeNull()
     expect(terrainPbrPackFor({ look: 3, ascent: false, relief: 0 })).toBe('tropic')
     expect(terrainPbrPackFor({ look: 1, ascent: false, relief: 0 })).toBeNull()
+  })
+
+  it('no planet recipe can be claimed by two packs', () => {
+    // The ground material is told `ascent` only on an Alpine-kind world (alpineLandscapeEnabled:
+    // terrain.kind === KIND_ALPINE with the ascent on), so a matcher that asks for ascent can
+    // only ever match a recipe of that kind. For each recipe, count the packs that could claim
+    // it under any ascent and relief a player's settings allow.
+    expect(PLANETS.length).toBeGreaterThanOrEqual(10)
+    for (const planet of PLANETS) {
+      const look = Number(planet.values['terrain.look'])
+      const alpineKind = planet.values['terrain.kind'] === KIND_ALPINE
+      const claims = new Set<string>()
+      for (const ascent of alpineKind ? [false, true] : [false]) {
+        for (let relief = 0; relief <= 4; relief++) {
+          for (const id of Object.keys(TERRAIN_PBR_PACKS)) {
+            const m = TERRAIN_PBR_PACKS[id as Id].world
+            if ((m.look === undefined || m.look === look) && (m.ascent === undefined || m.ascent === ascent)
+              && (m.relief === undefined || m.relief === relief)) claims.add(id)
+          }
+        }
+      }
+      expect([...claims].length, `${planet.id} is claimed by ${[...claims].join(' and ')}`).toBeLessThanOrEqual(1)
+    }
+    // Tropic's recipe is not Alpine-kind, so Alpine's granite matcher cannot reach it.
+    const tropic = PLANETS.find(planet => Number(planet.values['terrain.look']) === 3)!
+    expect(tropic.id).toBe('archipelago')
+    expect(tropic.values['terrain.kind']).not.toBe(KIND_ALPINE)
   })
 
   it('every pack names four layers, and the first matching pack in registry order wins', () => {
