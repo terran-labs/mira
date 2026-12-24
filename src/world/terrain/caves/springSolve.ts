@@ -416,13 +416,17 @@ function wayThrough(rock: Rock, from: number, to: number, low: number, high: num
     const now = queue.time
     if (best[i] !== now) continue
     if (i === to) break
-    const iy = Math.floor(i / LAYER), iz = Math.floor((i - iy * LAYER) / N), ix = i - (iy * N + iz) * N
+    const iy = Math.floor(i / LAYER), column = i - iy * LAYER, iz = Math.floor(column / N), ix = column - iz * N
+    const inside = ix > 4 && iz > 4 && iy > low && ix < N - 5 && iz < N - 5 && iy < high
     for (let k = 0; k < NEAR.length; k++) {
       const j = i + NEAR[k]
       if (best[j] <= now) continue
-      const jy = iy + UP[k], jz = iz + ON[k], jx = ix + OVER[k]
-      if (jx < 4 || jz < 4 || jy < low || jx > N - 5 || jz > N - 5 || jy > high) continue
-      const t = now + Math.max(6, known[j] ? cost[j] : rock.at(j)) * TOLL[k] * (jy > lid[jz * N + jx] ? 5 : 1)
+      const jy = iy + UP[k]
+      if (!inside) {
+        const jz = iz + ON[k], jx = ix + OVER[k]
+        if (jx < 4 || jz < 4 || jy < low || jx > N - 5 || jz > N - 5 || jy > high) continue
+      }
+      const t = now + Math.max(6, known[j] ? cost[j] : rock.at(j)) * TOLL[k] * (jy > lid[j - jy * LAYER] ? 5 : 1)
       if (t < best[j] && t <= best[to]) { best[j] = t; back[j] = i; queue.add(j, t) }
     }
   }
@@ -434,7 +438,13 @@ function wayThrough(rock: Rock, from: number, to: number, low: number, high: num
 /** Blur a block of samples by one metre each way, in place. */
 function soften(a: Float32Array): void {
   const scratch = bench().blur
-  for (const step of [1, N, LAYER]) {
+  // Along x the two samples in hand are enough; the others need the block as it was.
+  for (let i = 1, back = a[0], here = a[1]; i < COUNT - 1; i++) {
+    const on = a[i + 1]
+    a[i] = here * 0.5 + (back + on) * 0.25
+    back = here; here = on
+  }
+  for (const step of [N, LAYER]) {
     scratch.set(a)
     for (let i = step; i < COUNT - step; i++) a[i] = scratch[i] * 0.5 + (scratch[i - step] + scratch[i + step]) * 0.25
   }
@@ -700,54 +710,77 @@ const WIDEST = 11
 
 /** Distance from every sample of a box to the nearest marked one, metres, no more than `cap`. */
 function away(marked: Uint8Array, nx: number, ny: number, nz: number, cap = BELL + 1): Float32Array {
-  const layer = nx * nz, out = new Float32Array(marked.length)
+  const layer = nx * nz, out = new Float32Array(marked.length), none = cap * cap
   for (let row = 0; row < marked.length; row += nx) {
-    for (let k = 0, d = cap; k < nx; k++) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); out[row + k] = d * d }
-    for (let k = nx - 1, d = cap; k >= 0; k--) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); if (d * d < out[row + k]) out[row + k] = d * d }
+    let d = cap, any = false
+    for (let i = row; i < row + nx; i++) { if (marked[i]) { d = 0; any = true } else if (d < cap) d++; out[i] = d * d }
+    if (!any) continue
+    d = cap
+    for (let i = row + nx - 1; i >= row; i--) { if (marked[i]) d = 0; else if (d < cap) d++; if (d * d < out[i]) out[i] = d * d }
   }
-  // Along each line the nearest is the lowest of the curves standing on its samples; each curve is
-  // lowest over one stretch, so one walk finds the stretches and a second reads them.
-  const none = cap * cap, most = Math.max(ny, nz), at = new Int32Array(most), high = new Float64Array(most), from = new Float64Array(most + 1)
-  const sweep = (start: number, step: number, n: number) => {
-    let held = 0
-    for (let k = 0, i = start; k < n; k++, i += step) {
-      const d = out[i]
-      // Most lines pass nothing marked.
-      if (d >= none) continue
-      const h = d + k * k
-      let s = -Infinity
-      while (held) {
-        s = (h - high[held - 1]) / (2 * (k - at[held - 1]))
-        if (s > from[held - 1]) break
-        held--
-        s = -Infinity
-      }
-      at[held] = k; high[held] = h; from[held] = s
-      held++
-    }
-    if (!held) return
-    from[held] = Infinity
-    for (let k = 0, i = start, e = 0; k < n; k++, i += step) {
-      while (from[e + 1] < k) e++
-      const r = k - at[e], d = high[e] - at[e] * at[e] + r * r
-      out[i] = d < none ? d : none
-    }
-  }
-  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) sweep(iy * layer + ix, nx, nz)
-  for (let c = 0; c < layer; c++) sweep(c, layer, ny)
+  const most = Math.max(ny, nz), at = new Int32Array(most), high = new Float64Array(most), from = new Float64Array(most + 1)
+  for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) nearest(out, iy * layer + ix, nx, nz, none, at, high, from)
+  for (let c = 0; c < layer; c++) nearest(out, c, layer, ny, none, at, high, from)
   for (let i = 0; i < out.length; i++) out[i] = Math.sqrt(out[i])
   return out
 }
 
+/**
+ * One line of `away`, squared distances in place. Along a line the nearest is the lowest of the curves
+ * standing on its samples; each curve is lowest over one stretch, so one walk finds the stretches and a
+ * second reads them. A run of marked samples is nearest to itself, so only its two ends stand for it.
+ */
+function nearest(out: Float32Array, start: number, step: number, n: number, none: number, at: Int32Array, high: Float64Array, from: Float64Array): void {
+  let held = 0, first = -1, last = -2
+  for (let k = 0, i = start; k < n; k++, i += step) {
+    const d = out[i]
+    // Most lines pass nothing marked.
+    if (d >= none) continue
+    if (d === 0) {
+      if (last === k - 1) {
+        if (at[held - 1] === first) held++
+        at[held - 1] = k; high[held - 1] = 0; from[held - 1] = (first + k) / 2
+        last = k
+        continue
+      }
+      first = last = k
+    }
+    let s = -Infinity
+    while (held) {
+      const b = at[held - 1]
+      s = (d + k * k - high[held - 1] - b * b) / (2 * (k - b))
+      if (s > from[held - 1]) break
+      held--
+      s = -Infinity
+    }
+    at[held] = k; high[held] = d; from[held] = s
+    held++
+  }
+  if (!held) return
+  from[held] = Infinity
+  for (let k = 0, i = start, e = 0; k < n; k++, i += step) {
+    if (out[i] === 0) continue
+    while (from[e + 1] < k) e++
+    const r = k - at[e], d = high[e] + r * r
+    out[i] = d < none ? d : none
+  }
+}
+
 /** Blur a box of samples by one metre each way, in place. */
 function softenBox(a: Float32Array, nx: number, ny: number, nz: number): void {
-  const from = new Float32Array(a.length)
-  for (const [step, n] of [[1, nx], [nx, nz], [nx * nz, ny]]) {
+  const from = bench().blur, size = a.length
+  for (let row = 0; row < size; row += nx) {
+    const end = row + nx - 1
+    let back = a[row], here = back
+    for (let i = row; i < end; i++) { const on = a[i + 1]; a[i] = here * 0.5 + (back + on) * 0.25; back = here; here = on }
+    a[end] = here * 0.5 + (back + here) * 0.25
+  }
+  for (const [step, n] of [[nx, nz], [nx * nz, ny]]) {
     from.set(a)
     const span = step * n
-    for (let start = 0; start < a.length; start += span) for (let k = 0, i = start; k < n; k++) {
+    for (let start = 0; start < size; start += span) for (let k = 0, i = start; k < n; k++) {
       const back = k ? step : 0, on = k < n - 1 ? step : 0
-      for (let m = 0; m < step; m++, i++) a[i] = from[i] * 0.5 + (from[i - back] + from[i + on]) * 0.25
+      for (const end = i + step; i < end; i++) a[i] = from[i] * 0.5 + (from[i - back] + from[i + on]) * 0.25
     }
   }
 }
@@ -765,13 +798,14 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
   const { one } = rock
   // The day comes as far as the weather has taken the hill.
   const open = (i: number): boolean => { const iy = Math.floor(i / LAYER); return y0 + iy > before[i - iy * LAYER] }
-  const outside = (i: number): boolean => worn[i] < 0 || open(i)
   // Where the hollow meets the day.
   const door: number[] = []
   let ax = N, bx = 0, ay = M, by = 0, az = N, bz = 0
   for (let iy = base + 1; iy < M - 1; iy++) for (let iz = 2; iz < N - 2; iz++) for (let ix = 2; ix < N - 2; ix++) {
-    const i = (iy * N + iz) * N + ix
-    if (!(field[i] < 0) || outside(i) || !(outside(i + LAYER) || outside(i + 1) || outside(i - 1) || outside(i + N) || outside(i - N))) continue
+    const c = iz * N + ix, i = iy * LAYER + c, high = y0 + iy
+    if (!(field[i] < 0) || worn[i] < 0 || high > before[c]) continue
+    if (!(worn[i + LAYER] < 0 || high + 1 > before[c] || worn[i + 1] < 0 || high > before[c + 1] || worn[i - 1] < 0 || high > before[c - 1]
+      || worn[i + N] < 0 || high > before[c + N] || worn[i - N] < 0 || high > before[c - N])) continue
     door.push(i)
     ax = Math.min(ax, ix); bx = Math.max(bx, ix); ay = Math.min(ay, iy); by = Math.max(by, iy); az = Math.min(az, iz); bz = Math.max(bz, iz)
   }
@@ -801,8 +835,12 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
     // Half a metre of each distance is the way to the surface between two samples.
     const a = face[k] - 0.5, b = wall[k] - 0.5
     if (hollow[k] || sky[k] || a >= WIDEST || b >= WIDEST || far[k] >= reach) continue
+    const gives = rock.gives(i), near = smoothstep(reach, 0, far[k])
+    // The noise is never over 1, so most of the rock is known to be out of reach without it.
+    const most = round * 1.56 * gives * near
+    if (most <= 0.5 || a >= most || b >= most) continue
     const uneven = 1 + 0.55 * noise3((ax + x) / 7, y / 6, (az + z) / 7, seed + 91)
-    const r = Math.min(WIDEST, round * uneven * rock.gives(i) * smoothstep(reach, 0, far[k])) * (1 - 0.7 * brow(k))
+    const r = Math.min(WIDEST, round * uneven * gives * near) * (1 - 0.7 * brow(k))
     if (r <= 0.5 || a >= r || b >= r) continue
     const v = r - Math.sqrt((r - a) * (r - a) + (r - b) * (r - b))
     if (v < field[i]) field[i] = Math.max(-3, v)
@@ -823,8 +861,9 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
     if (v < field[i]) field[i] = Math.max(-3, v)
   }
   // Carry it all out into the open air beside it, or the hill keeps a torn rim there (as wearEdge).
+  const top = highestNear(before)
   for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
-    if (!sky[k]) continue
+    if (!sky[k] || y0 + y - 1 > top[z * N + x]) continue
     let near = 0
     for (let n = 0; n < NEAR.length; n++) { const j = i + NEAR[n]; if (field[j] < near && !open(j)) near = field[j] }
     if (near < 0 && near < field[i]) field[i] = near
