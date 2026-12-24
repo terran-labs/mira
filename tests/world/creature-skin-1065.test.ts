@@ -9,7 +9,7 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, standLeg, type CreatureRig, type LegJoints } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { Sculpt, joint, materials, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
+import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
@@ -189,6 +189,85 @@ describe('one skin over several bones', () => {
       }
     }
     rest()
+  })
+})
+
+describe('limbs that grow out of the body', () => {
+  /** A bare body with a leg on each side, on one bone and a leg bone each, at every level. */
+  const bare = (mobile: boolean, limbs: boolean, fixedUp?: [number, number, number]) => {
+    const top = new THREE.Group(), root = joint(top, 'Bare'), trunk = joint(root, 'Trunk', 0, .7), herd = new FaunaBatch()
+    const thighs = [-1, 1].map(side => joint(trunk, 'Thigh', .1, -.1, side * .12))
+    const sockets = [-1, 1].map((side): Socket => ({ at: V(.1, .62, side * .19), way: V(0, -.5, side), along: .11, across: .1 }))
+    const back = fixed(root, trunk), body = new Sculpt({ mobile, batch: herd, palette, random: randomStream(3) }, root, 'Body', false, back)
+    body.loft([[-.5, .7, 0, .03], [-.4, .7, 0, .2], [0, .7, 0, .24], [.35, .75, 0, .2], [.5, .9, 0, .05]], 0x998877, { rings: 22, steps: 5, sockets, fixedUp })
+    if (limbs) sockets.forEach((socket, i) => {
+      const z = i ? 1 : -1
+      body.over(strand(root, back, [{ bone: thighs[i], at: V(.1, .55, z * .2), way: V(0, -1), soft: .1 }]))
+      body.limb(socket, [[.1, .57, z * .24, .1], [.1, .48, z * .27, .085], [.1, .3, z * .27, .06], [.1, 0, z * .27, .05]], 0x776655, { rings: 12, steps: 3, axis: [0, 0, 1] })
+    })
+    body.finish()
+    herd.build(top, palette.fur, palette.polished, false)
+    return { top, thighs, herd, meshes: top.children.filter(m => (m as THREE.SkinnedMesh).isSkinnedMesh && m.name.startsWith('Bare,')) as THREE.SkinnedMesh[] }
+  }
+  /** Edges of the skin that do not have exactly two faces, once points in the same place are one. */
+  const open = (mesh: THREE.SkinnedMesh) => {
+    mesh.parent!.updateMatrixWorld(true)
+    const placed = skinPlacer(mesh, new THREE.Matrix4()), v = new THREE.Vector3(), ids = new Map<string, number>(), edges = new Map<string, number>()
+    const id = (i: number) => {
+      const key = placed(i, v).toArray().map(x => Math.round(x * 1e4)).join(' ')
+      if (!ids.has(key)) ids.set(key, ids.size)
+      return ids.get(key)!
+    }
+    const index = mesh.geometry.index!.array
+    for (let i = 0; i < index.length; i += 3) {
+      const at = [id(index[i]), id(index[i + 1]), id(index[i + 2])]
+      if (at[0] === at[1] || at[1] === at[2] || at[2] === at[0]) continue
+      // Two faces that share an edge run along it in opposite directions, or one of them is inside out.
+      for (let k = 0; k < 3; k++) {
+        const a = at[k], b = at[(k + 1) % 3], key = a < b ? `${a} ${b}` : `${b} ${a}`
+        edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : 1000))
+      }
+    }
+    return [...edges.values()].filter(n => n !== 1001).length
+  }
+
+  it('leaves one closed skin at every level, standing and with a leg swung, on desktop and phone', () => {
+    for (const mobile of [false, true]) {
+      const one = bare(mobile, true)
+      for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
+      one.thighs[0].rotation.z = .6; one.thighs[1].rotation.z = -.6
+      for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
+      one.herd.dispose()
+    }
+  })
+
+  it('has one normal where body and limb meet', () => {
+    const one = bare(false, true)
+    for (const mesh of one.meshes) {
+      const { position, normal } = mesh.geometry.attributes, at = new Map<string, THREE.Vector3>(), n = new THREE.Vector3()
+      let met = 0
+      for (let i = 0; i < position.count; i++) {
+        const key = [position.getX(i), position.getY(i), position.getZ(i)].map(x => Math.round(x * 1e5)).join(' ')
+        n.fromBufferAttribute(normal as THREE.BufferAttribute, i)
+        const other = at.get(key)
+        if (!other) at.set(key, n.clone())
+        else { met++; expect(other.angleTo(n)).toBeLessThan(.02) }
+      }
+      expect(met).toBeGreaterThan(8)
+    }
+    one.herd.dispose()
+  })
+
+  it('closes a socket no limb was given', () => {
+    const one = bare(false, false)
+    for (const mesh of one.meshes) expect(open(mesh), mesh.name).toBe(0)
+    one.herd.dispose()
+  })
+
+  it('stands every section upright when asked, however the line turns', () => {
+    const one = bare(false, false, [0, 1, 0]), { position } = one.meshes[0].geometry.attributes
+    for (let ring = 0; ring < 20; ring++) for (let k = 1; k <= 22; k++) expect(position.getX(ring * 23 + k)).toBeCloseTo(position.getX(ring * 23), 5)
+    one.herd.dispose()
   })
 })
 
