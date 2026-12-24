@@ -43,8 +43,11 @@ HOLD_ROOT="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}"; HOLD="$HOLD_ROOT/hold"
 rm -f "$OUT-dry.rc" "$OUT-release.rc" "$OUT.done"
 # The result carries how busy the machine was around each smoke test (tools/smoke-busy.py).
 READINGS=""
-readings() { READINGS="$READINGS$(grep '^SMOKE MACHINE' "$1" 2>/dev/null | sed 's/^/\
-/')"; }
+readings() {
+  _lines="$(grep '^SMOKE MACHINE' "$1" 2>/dev/null)" || return 0
+  READINGS="$READINGS
+$_lines"
+}
 finish() { echo "$1$READINGS" > "$OUT.done"; echo "DONE: $1$READINGS"; exit 0; }
 # Our own hold only: never remove one naming another process (release.sh's, or another ship).
 unhold() { [ "$(head -1 "$HOLD" 2>/dev/null)" = "$$" ] && rm -f "$HOLD"; return 0; }
