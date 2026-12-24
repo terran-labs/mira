@@ -110,6 +110,27 @@ describe('cloud handover between the dome and the march (#954)', () => {
     } finally { postClouds.value = before }
   })
 
+  it('leaves what the clouds hold alone when the mist crosses beside them', () => {
+    // Both fades step every frame. If the mist's wrote the clouds' held settings, the clouds would empty on
+    // the step frame at any level where the mist is not leaving.
+    const before = postClouds.value
+    try {
+      const clouds = new CloudHandover(), mist = new CloudHandover(false)
+      postClouds.value = 1
+      settle(clouds, true); settle(mist, true)
+      postClouds.value = 0
+      const s = live(clouds, false)
+      expect(live(mist, true).share).toBe(1)
+      expect(s.draw).toBe(true)
+      expect(marchSetting(postClouds)).toBe(1)
+      mist.reset()
+      expect(marchSetting(postClouds)).toBe(1)
+      // On the same clock the two shares are the same number.
+      settle(clouds, true); settle(mist, true)
+      for (let i = 0; i < 12; i++) expect(live(mist, false).share).toBe(live(clouds, false).share)
+    } finally { postClouds.value = before }
+  })
+
   it('swaps in one frame with the time set to 0, as before the fade existed', () => {
     const h = new CloudHandover()
     const at0 = (wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds: 0, snap: false }) })

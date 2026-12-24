@@ -73,6 +73,12 @@ export class CloudHandover {
   private fresh = true
   private readonly state: CloudHandoverState = { draw: false, share: 0, resumed: false, faded: false }
 
+  /**
+   * `holdsMarch`: this fade holds the march's settings while it leaves. The mist's fade (#954, slice F) is
+   * a second one of these stepped beside the clouds', and must not touch what the clouds hold.
+   */
+  constructor(private readonly holdsMarch = true) {}
+
   /** One live frame. The returned object is reused: read it before the next call. */
   step(frame: CloudHandoverFrame): CloudHandoverState {
     const s = this.state
@@ -104,8 +110,10 @@ export class CloudHandover {
     s.draw = draw
     // While the level asks for the march its settings are the ones to keep; once it stops asking and the
     // march is still drawn, they are held (marchSetting above).
-    if (frame.wanted) for (const p of HELD_MARCH_SETTINGS) heldValues.set(p, Number(p.value))
-    marchLeaving = draw && !frame.wanted
+    if (this.holdsMarch) {
+      if (frame.wanted) for (const p of HELD_MARCH_SETTINGS) heldValues.set(p, Number(p.value))
+      marchLeaving = draw && !frame.wanted
+    }
     // Eased at both ends, so neither picture starts or stops moving with a visible corner.
     s.share = draw ? this.progress * this.progress * (3 - 2 * this.progress) : 0
     this.drawing = draw
@@ -119,7 +127,7 @@ export class CloudHandover {
     this.drawing = false
     this.fresh = true
     this.state.draw = false; this.state.share = 0; this.state.resumed = false; this.state.faded = false
-    marchLeaving = false
+    if (this.holdsMarch) marchLeaving = false
   }
 
   /** The march's share as of the last frame. */

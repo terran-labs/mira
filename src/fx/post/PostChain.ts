@@ -92,7 +92,7 @@ import { flatFromDrawn, inlandAirStop } from '../../world/weather/waterLevelMap'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../../world/weather/unifiedFog'
 import { cloudShade } from '../../world/weather/cloudShadow'
 import { FroxelFogNode } from './froxelFog'
-import { hasFreshFroxelLamps, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
+import { hasFreshFroxelLamps, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from './froxelLamps'
 import { froxelGrid } from './froxelGrid'
 import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, postWaterMedium, screenMedium, waterMeniscusBlur, waterMeniscusWidth } from '../../world/water/drawnSurface'
 import type { CloudInputs } from '../../world/Environment'
@@ -642,6 +642,8 @@ export class PostChain {
   historyResets = 0
   /** The fade between the dome's clouds and the march across a level step (#954, cloudHandover.ts). */
   readonly cloudHandover = new CloudHandover()
+  /** The same fade for the mist volume, stepped in the same frame, so cloud and mist cross a level together. */
+  readonly mistHandover = new CloudHandover(false)
   /** Times the march had to leave the picture in one frame while it still showed: a cut the fade could not cover. */
   cloudHandoverCuts = 0
   /** The tier the last frame used, for checks and the lab. */
@@ -982,6 +984,7 @@ export class PostChain {
         if (previous) this.retire(previous)
         this.setGraphEffectsActive(false)
         this.cloudHandover.reset()
+        this.mistHandover.reset()
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
@@ -1125,10 +1128,19 @@ export class PostChain {
     const newWorld = b.worldRevision !== this.worldRevision
     // Not on a cleared picture history alone: a swap to another graph clears it and the fade must carry on.
     const snap = this.covered || newWorld
+    const handoverDt = (performance.now() - this.lastAt) / 1000
     const handover = this.cloudHandover.step({
-      wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: (performance.now() - this.lastAt) / 1000,
+      wanted: cloudsWanted, able: this.cloudsDrawable(b), dt: handoverDt,
       seconds: P.postCloudHandover.value, snap,
     })
+    // The mist volume crosses on the same clock. A shed budget has already faded it (`fade`), so it is not
+    // kept drawn through one. Without the volume's sunlight its picture has no weight to fade: it swaps.
+    const mist = this.mistHandover.step({
+      wanted: Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0,
+      able: effects && !!b.froxelFog, dt: handoverDt,
+      seconds: P.postCloudHandover.value, snap: snap || !spec.froxelSun,
+    })
+    setFroxelBeamShare(spec.froxelSun && P.postCloudHandover.value > 0 ? fade * mist.share : 1)
     const volumeShare = fairShare * handover.share
     if (this.updateCloudPasses(b, handover.draw)) {
       // Within a fade the passes start and stop at a share of 0, where nothing on screen changes: only the
@@ -1193,10 +1205,10 @@ export class PostChain {
     u.optics.value = effects ? submergedOptics(lens?.kind, lens?.depth ?? 0) * underwaterOptics.value * fade : 0
     u.focus.value = focusAmount
     // The shared atlas applies the lens mask at each output pixel, including a split waterline.
-    const froxelWanted = effects && Number(P.postFroxelFog.value) > 0 && Number(P.postFroxelSlices.value) > 0
+    const froxelWanted = mist.draw
     const fogWanted = !froxelWanted && effects && Number(P.postVolumetricFog.value) > 0 && Number(P.postVolumetricFogSteps.value) > 0
     this.froxelWanted = froxelWanted
-    u.fog.value = froxelWanted && spec.froxelSun && cover !== 'under' ? fade : 0
+    u.fog.value = froxelWanted && spec.froxelSun && cover !== 'under' ? fade * mist.share : 0
     if (fogWanted && spec.fogSteps > 0 && air > 0) {
       const fogSubmerged = cover === null ? underwaterAmountForCamera(camera) : cover === 'under' ? 1 : 0
       u.fog.value = volumetricFogAmount(1, fade, fogSubmerged)
@@ -1896,6 +1908,7 @@ export class PostChain {
     this.glass?.release()
     this.setGraphEffectsActive(false)
     this.cloudHandover.reset()
+    this.mistHandover.reset()
     const warm = this.warmGraph
     this.warmGraph = undefined
     if (warm && warm !== this.built && !this.standby.has(warm.key)) this.disposeGraph(warm)
