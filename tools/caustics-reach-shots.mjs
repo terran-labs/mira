@@ -11,6 +11,9 @@
  *   floes   a frozen sea with floes (needs the #1019 line; --floe-world, default glacial.406384): the
  *           owner's pose near 861, 775, about 13 m down, looking up and across at the ice, and the bed
  *           straight under the nearest floe, looking down.
+ *   shader  no frames: the generated fragment shader of up to 24 lit materials on --bed-world, on WebGPU
+ *           and on WebGL 2 (?webgl=1), counted for texture reads and bindings, to shader-<tag>.json. Run
+ *           it on two commits and compare the counts per material to see whether a change added a lookup.
  *
  * The vehicle is a Hovercraft, placed and left to settle before anything is shot. Everything but the
  * canvas is hidden. Each frame's pose, level and world go to trace-<tag>.json beside the frames.
@@ -28,9 +31,49 @@ await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('caustics-reach-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
 
 const trace = []
+if (scenesArg.split(',').includes('shader')) {
+  const counts = {}
+  for (const backend of ['webgpu', 'webgl']) {
+    const b = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+    try {
+      const page = await b.newPage({ viewport: { width: 1280, height: 720 } })
+      await page.routeWebSocket(/\/ws/, socket => socket.close())
+      await page.goto(`${base}?autoplay=1&vehicle=hovercraft&world=${flag('shader-world', WORLDS.bed)}&daydream=0&gfx=${level}${backend === 'webgl' ? '&webgl=1' : ''}`)
+      await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+      await page.waitForTimeout(4000)
+      counts[backend] = await page.evaluate(async () => {
+        const s = window.mira, seen = new Map()
+        s.game.scene.traverse(o => {
+          const m = o.material
+          if (!o.isMesh || !m || Array.isArray(m) || !o.visible || seen.has(m.uuid)) return
+          // The ones the caustic code is compiled into: lit, opaque or blended, never basic, sprite or additive.
+          if (m.isMeshBasicNodeMaterial || m.isSpriteNodeMaterial || m.isPointsNodeMaterial || m.isMeshBasicMaterial || m.blending === 2) return
+          seen.set(m.uuid, o)
+        })
+        const out = {}
+        const count = (text, re) => (text.match(re) ?? []).length
+        for (const o of [...seen.values()].slice(0, 24)) {
+          const key = `${o.name || o.parent?.name || o.type}|${o.material.name || o.material.type}`
+          try {
+            const sh = await s.game.renderer.debug.getShaderAsync(s.game.scene, s.game.camera, o)
+            const f = sh.fragmentShader ?? ''
+            out[key] = {
+              reads: count(f, /textureSample\w*\(|textureLoad\(|texture(Lod|Grad)?\(|texelFetch\(/g),
+              bindings: count(f, /@binding\(|uniform\s+\w*sampler\w*\s/g),
+              skyAccess: count(f, /skyAccess\w*\(/g), chars: f.length,
+            }
+          } catch (e) { out[key] = { error: String(e.message ?? e).slice(0, 120) } }
+        }
+        return { backend: s.game.renderer.backend?.isWebGPUBackend ? 'webgpu' : 'webgl', materials: out }
+      })
+      console.log(`shader ${backend}: ${Object.keys(counts[backend].materials).length} materials, drawn on ${counts[backend].backend}`)
+    } finally { await b.close() }
+  }
+  await writeFile(`${out}/shader-${tag}.json`, JSON.stringify(counts, null, 1))
+}
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
-  for (const size of sizes) for (const scene of scenesArg.split(',')) for (const world of WORLDS[scene].split(',')) {
+  for (const size of sizes) for (const scene of scenesArg.split(',').filter(x => x !== 'shader')) for (const world of WORLDS[scene].split(',')) {
     if (trace.some(t => t.scene === scene && t.size === size && !t.error)) continue
     const phone = size === 'phone'
     const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 720 }, deviceScaleFactor: phone ? 2 : 1 })
