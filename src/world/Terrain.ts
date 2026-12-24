@@ -8,6 +8,7 @@
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
 import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
+import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -218,7 +219,7 @@ export interface Terrain {
   onRegenerate?(listener: () => void): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
-  setPlayerBases?(placements: readonly SpaceBasePlacement[]): void
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
   setBasePreview?(placement: SpaceBasePlacement | null): void
   moveBasePreview?(x: number, y: number, z: number, yaw: number): void
   /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
