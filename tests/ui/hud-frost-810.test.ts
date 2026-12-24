@@ -36,12 +36,11 @@ describe('the shader glass (#810)', () => {
   // passes ran at every level.
   it('draws its blur passes in play only where the level asks for blur, and always under cover', () => {
     const glass = Object.create(GlassPost.prototype) as GlassPost
-    const fade = new BlurFade()
     Object.assign(glass, {
       renderer: { getDrawingBufferSize: (v: THREE.Vector2) => v.set(780, 1688) },
       buffer: new THREE.Vector2(), lastPerPoint: NaN, sourcePerPoint: { value: 1 }, blurMipLevel: { value: 0 },
       graphReady: true, driving: true, driveBlock: '', drawPlain: false, showing: false,
-      blurFade: fade, blurAmount: { value: 1 }, updateTuning: () => {}, wake: () => {}, record: () => {}, clearRail: () => {},
+      blurFade: new BlurFade(), blurAmount: { value: 1 }, updateTuning: () => {}, wake: () => {}, record: () => {}, clearRail: () => {},
       timing: { draw: () => {} },
       controls: {
         flatMode: true, hasSurface: true, available: true, animating: false, pairSlots: undefined,
@@ -54,12 +53,14 @@ describe('the shader glass (#810)', () => {
     const plain = { render: () => {} } as unknown as THREE.RenderPipeline
     const blurs = (covered = false) => { update.mockClear(); glass.render(graph, plain, covered); return update.mock.calls[0][2] as boolean }
 
-    params.set(glassBlur.def.id, blurAt(2, 'mobile')); fade.settle(glassBlur.value)
-    glass.render(graph, plain, false)
+    const arriveAt = (level: number) => {
+      params.set(glassBlur.def.id, blurAt(level, 'mobile'))
+      ;(glass as unknown as { settleBlur(on: boolean): void }).settleBlur(glassBlur.value)
+    }
+    arriveAt(2)
     expect(blurs()).toBe(false)
     expect(blurs(true)).toBe(true)
-    params.set(glassBlur.def.id, blurAt(3, 'mobile')); fade.settle(glassBlur.value)
-    ;(glass as unknown as { blurAmount: { value: number } }).blurAmount.value = fade.amount
+    arriveAt(3)
     expect(blurs()).toBe(true)
   })
 
