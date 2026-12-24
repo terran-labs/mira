@@ -202,6 +202,7 @@ export function warmMesh(material: T.Material, withSide = false): T.Mesh {
   g.setAttribute('trail', new T.Float32BufferAttribute([0, 0, 0.1, 0, 0, 0.1, 0, 0, 0.1], 3))
   const mesh = new T.Mesh(g, material)
   mesh.name = `${material.name} warm`
+  mesh.userData.waterSortExempt = 'a triangle of no area, far below the world, there only to build the pipeline: it draws nothing'
   mesh.frustumCulled = false
   return mesh
 }
