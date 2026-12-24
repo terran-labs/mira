@@ -40,8 +40,8 @@ export const ARCH_RING_CENTRE_Y = ARCH_RING_CENTRE - ARCH_OPENING_HEIGHT / 2
  * deep it is front to back. For what has to know its bulk without building it, such as its shadow in
  * the far view; the stone (archShapes.ts) stays within them.
  */
-export const ARCH_RING_OUTER_RADIUS = 17.8
-export const ARCH_RING_DEPTH = 3.6
+export const ARCH_RING_OUTER_RADIUS = 18.2
+export const ARCH_RING_DEPTH = 4
 /** Half the opening's width where the deck cuts the circle, metres (8.66): what traffic has to drive through. */
 export const ARCH_SILL_HALF_WIDTH = Math.sqrt(ARCH_RING_RADIUS * ARCH_RING_RADIUS - ARCH_RING_CENTRE * ARCH_RING_CENTRE)
 
