@@ -6,7 +6,52 @@ import { signed, unit } from './face'
 import type { IceBuilder, IceModelBuild, WhalePose } from './types'
 
 const cream = color(0xfffbeb), blue = color(0xbaccdc), slate = color(0x3c4a5a)
-const mouth = color(0x534447), rim = color(0xd8b9af)
+const mouth = color(0x534447), rim = color(0xd8b9af), pewter = color(0x798798)
+const eyeX = 1.29, eyeY = -.035
+const lipY = (x: number) => -.109 - .054*smooth(x,1.31,1.628) + .04*smooth(x,1.635,1.766)
+
+// Put a row along the lip and, where there are enough vertices, three
+// around the eye. The cheek, eyelids and lower lip move with the skull.
+function latitude(angle: number, around: number, x: number, y: number, h: number) {
+  if (x <= 1) return angle
+  const sign = angle > Math.PI ? -1 : 1
+  const a = sign < 0 ? 2*Math.PI-angle : angle
+  const i = Math.round(a*around/(2*Math.PI)), last = around/2
+  const lip = Math.round(.36*around)
+  const jaw = Math.acos(.76*signed((lipY(x)-y)/(.76*h)))
+  let theta = i < lip ? i*jaw/lip : jaw+(Math.PI-jaw)*(i-lip)/(last-lip)
+  if (around >= 20) {
+    if (i > lip) {
+      const lower = jaw+Math.min(.023/h,.45*(Math.PI-jaw))
+      theta = lower+(Math.PI-lower)*(i-lip-1)/(last-lip-1)
+    } else if (i < lip && x < 1.54) {
+      const pupil = lip-2
+      const centre = Math.acos(signed((eyeY-y)/h))
+      const upper = centre-.029/h
+      const row = i < pupil ? upper*i/(pupil-1) : i === pupil ? centre : centre+.027/h
+      theta += (row-theta)*(1-smooth(x,1.39,1.54))
+    }
+  }
+  return sign * (a+(theta-a)*smooth(x,1,1.22))
+}
+
+function sculptCheek(p: Vector3, top: number, side: number) {
+  const {x,y} = p
+  // A low dorsal ridge and the soft rolls on either side of the tail stock.
+  if (x < .36) {
+    const ridge = smooth(x,-1.62,-.68)*(1-smooth(x,-.68,.36))
+    p.y += .035*ridge*smooth(top,.89,1)
+    p.z += .013*side*ridge*smooth(Math.abs(side),.93,1)
+    return
+  }
+  if (x < 1.08) return
+  const r = Math.hypot((x-eyeX)/.064,(y-eyeY)/.047)
+  const socket = .014*(1-smooth(r,.4,2.3))-.01*(1-smooth(r,.14,.72))
+  const gap = y-lipY(x)
+  const lip = (.009*(1-smooth(Math.abs(gap+.026),0,.063))-.013*(1-smooth(Math.abs(gap),0,.018)))
+    *smooth(x,1.305,1.405)*(1-smooth(x,1.69,1.76))
+  p.z += side*(socket+lip)
+}
 
 export const buildBeluga: IceBuilder<WhalePose> = (ctx,scale = 1) => whale(ctx,scale)
 
@@ -19,22 +64,23 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
   const end = tusk ? -2.335 : -2.12
   const body = swimSpine(root,[.99,.74,.44,-.17,-.79,-1.42,end],2)
   const head = body.spine[0], chest = body.spine[2]
-  const eyes = joint(head,'eyes',.337,-.038)
+  const eyes = joint(head,'eyes',eyeX-.99,eyeY)
   const melon = tusk ? undefined : joint(head,'melon',.319,.105)
   const lips = joint(head,'lips',tusk ? .749 : .779,-.123)
   const nose = joint(lips,'nose',.016)
-  const vent = joint(head,'blowhole',.073,tusk ? .367 : .34)
-  // Follow the changing depth of the cheek, lifting the corner under the eye.
-  const smile = (x: number) => -.42 + (tusk ? .135 : .057)*(1-smooth(x,1.33,1.505))
-    + .31*smooth(x,1.47,1.77)
-  const coat: Paint = (p,top) => {
+  const vent = joint(head,'blowhole',.13,tusk ? .364 : .343)
+  const coat: Paint = p => {
     const { x,y,z } = p
     const patch = Math.cos(11*x + 1.6*Math.sin(16*z))*Math.sin(15*y + 13*z)
     const mottles = smooth(patch+.26*Math.sin(43*x-28*y),-.23,.38)
     const back = smooth(y,-.28,.23)*(1-.28*smooth(x,.7,1.7))
-    const skin = tusk ? mix(cream,slate,back*(.45+.55*mottles)) : mix(cream,blue,.33*smooth(-y,.047,.42))
-    const lip = smooth(x,1.36,1.44)*(1-smooth(Math.abs(top-smile(x)),.02,.135))
-    return mix(skin,mouth,.81*lip)
+    const skin = tusk ? mix(cream,slate,back*(.45+.55*mottles))
+      : mix(cream,blue,.12+.32*smooth(-y,.047,.42)+.046*patch)
+    if (x < 1.08) return skin
+    const socket = Math.hypot((x-eyeX)/.062,(y-eyeY)/.042)
+    const lid = (1-smooth(socket,.45,1.55))*(.53-.2*smooth(y,eyeY,eyeY+.05))
+    const lip = smooth(x,1.31,1.393)*(1-smooth(Math.abs(y-lipY(x)),.001,.015))
+    return mix(mix(skin,pewter,lid),mouth,.85*lip)
   }
   const edge: Paint = (_,top,side,t) => tusk ? mix(blue,slate,smooth(top,-.91,.42)+.21*side*side)
     : mix(cream,blue,.47*side*side + .39*t)
@@ -65,17 +111,19 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     [-1.36,0,.229,.183],[-1.153,0,.277,.233],[-.941,0,.322,.289],[-.73,0,.373,.349],
     [-.53,0,.427,.405],[-.306,.01,.495,.469],[0,.012,.541,.517],
     [.392,0,.514,.499],[.595,0,.484,.478],[.78,0,.43,.424],
-    [.99,0,tusk ? .38 : .355,.369],[1.12,0,tusk ? .365 : .337,.354],
-    [1.22,tusk ? 0 : .027,.362,.344],[1.36,tusk ? 0 : .053,tusk ? .343 : .361,.318],
+    [.99,0,tusk ? .38 : .345,.369],[1.12,0,tusk ? .365 : .344,.35],
+    [1.224,tusk ? 0 : .022,.356,.341],[1.265,tusk ? 0 : .035,.36,.334],
+    [eyeX,tusk ? 0 : .043,.361,.329],[1.32,tusk ? 0 : .049,tusk ? .355 : .363,.323],
+    [1.39,tusk ? 0 : .056,tusk ? .34 : .357,.305],
     [1.475,tusk ? -.032 : .046,tusk ? .316 : .34,.281],
-    [1.573,tusk ? -.068 : .014,tusk ? .249 : .272,.219],
+    [1.573,tusk ? -.068 : .008,tusk ? .249 : .277,.236],
     [1.627,tusk ? -.095 : -.048,.194,.183],
     [1.665,-.099,.123,.15],[tusk ? 1.712 : 1.725,-.113,.087,.111],
     [tusk ? 1.744 : 1.771,-.123,.041,.063],
   ],coat,[lobe(-1),lobe(1),...fins],{
-    detail:[ctx.mobile ? [24,2,8] : [32,3,11], [20,1,7], [12,1,4]],
-    flank:smile,
-    flex:melon && {bone:melon,weight:(x,y)=>smooth(x,1.1,1.36)*smooth(y,.02,.34)},
+    detail:[ctx.mobile ? [24,2,7] : [32,3,tusk ? 9 : 10], [20,1,7], [12,1,3]],
+    latitude,contour:sculptCheek,
+    flex:melon && {bone:melon,weight:(x,y)=>smooth(x,1.14,1.398)*smooth(y,.015,.273)},
   })
   if (tusk) {
     const skull = new Sculpt(ctx,head,'Spiral ivory',false,fixed(root,head))
@@ -83,24 +131,26 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
     skull.finish()
   }
   const glass = new Sculpt(ctx,eyes,'Whale eyes',true,fixed(root,eyes))
-  for (const s of sides) glass.oval([0,0,s*(tusk ? .322 : .313)],[.034,.026,.018],0x192533,0,10)
-  // The eye sits flush with the slope of each cheek. A soft outer ring and
-  // a low upper lid leave the polished centre to reflect the sky.
+  const height = tusk ? .035 : .078
+  const cheek = .329*Math.sqrt(1-(height/.361)**2)
+  for (const s of sides) glass.oval([0,0,s*(cheek+.006)],[.037,.025,.016],0x15212a,0,12)
+  // The dark, wet middle sits below a pale upper fold. The far side
+  // of this lens is buried so it vanishes into the cheek on a blink.
+  const iris = color(0x694d37)
   glass.finish(false,g=>{
     const { position,normal,color } = g.attributes
     for (let i=0;i<position.count;i++) {
       const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
-      const s = Math.sign(z), slope = tusk ? .10 : .22
-      const lid = smooth(Math.hypot(x/.034,y/.026),.67,1)
-      const shade = mix(slate,tusk ? blue : cream,.18 + .34*smooth(y,.001,.024))
-      const amount = .78*lid
-      color.setXYZ(i,
-        color.getX(i)*(1-amount) + shade.r*amount,
-        color.getY(i)*(1-amount) + shade.g*amount,
-        color.getZ(i)*(1-amount) + shade.b*amount)
-      position.setZ(i,z + s*(-.21*x + slope*y))
+      const s = Math.sign(z), slope = height*cheek/(.361**2-height**2)
+      const r = Math.hypot(x/.037,y/.025)
+      const lid = smooth(r,.73,1)
+      const shade = iris.clone().multiplyScalar(.15+.66*smooth(r,.28,.61))
+      shade.lerp(tusk ? pewter : blue,lid*(.44+.37*smooth(y,0,.021)))
+      shade.lerp(cream,.92*(1-smooth(Math.hypot(x-.009,y-.009),.002,.009)))
+      color.setXYZ(i,shade.r,shade.g,shade.b)
+      position.setZ(i,z+s*(-.2*x+slope*y))
       const nz = normal.getZ(i)*s
-      normal.setXY(i,normal.getX(i)+.21*nz,normal.getY(i)-slope*nz)
+      normal.setXY(i,normal.getX(i)+.2*nz,normal.getY(i)-slope*nz)
     }
     g.normalizeNormals()
   })
@@ -119,14 +169,25 @@ export function whale(ctx: Coat, scale: number, tusk?: (skull: Sculpt) => void):
       const limit = tusk ? .38 : .698
       swimWave(body,phase,wave,turn,-limit*signed(p.headYaw/limit),.21*rise-limit*signed(p.headPitch/limit),-.52*rise)
       head.rotation.x = .45*signed(p.headRoll/.45)
-      eyes.scale.y = 1-.96*unit(p.blink)
-      if (melon) melon.scale.set(1+.085*signed(p.melon),1+.28*signed(p.melon),1+.06*signed(p.melon))
+      const blink = unit(p.blink)
+      eyes.scale.set(1-.1*blink,1-.94*blink,1-.032*blink)
+      // Lead the turn with the eyes. The two pupils slide opposite ways
+      // along the cheeks and settle as the nose catches up.
+      const glance = signed(p.headYaw/limit)
+      eyes.rotation.y = -.03*glance*(1-.78*glance*glance)
+      eyes.position.y = eyeY-.005*signed(p.headPitch/limit)
+      if (melon) {
+        const shape = signed(p.melon)
+        melon.position.x = .319+.034*shape
+        melon.scale.set(1+.068*shape,1+.20*shape,1-.034*shape)
+      }
       lips.scale.set(1+.54*unit(p.purse),.12+.88*unit(p.purse),1-.22*unit(p.purse))
       vent.scale.x = .17+.83*unit(p.blowhole)
       for (const {s,arm,tip} of paddles) {
         const tuck = 1-unit(s < 0 ? p.flipperL : p.flipperR)
         arm.rotation.set(.52*tuck*s-.31*turn,-.76*tuck*s,0,'YXZ')
-        tip.rotation.x = .21*s*wave*Math.sin(phase-1.1)
+        const trim = wave*Math.sin(phase-1.1)
+        tip.rotation.x = s*(.21*trim+.17*tuck)-.12*turn
       }
     },
   } }
