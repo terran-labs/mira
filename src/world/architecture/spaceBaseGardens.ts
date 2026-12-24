@@ -250,8 +250,9 @@ export function gardenView(plan: SpaceBasePlan, biome: RecipeId, aspect: number)
 export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   const garden = gardens[biome]
   if (!garden) return { plan: source }
-  // The Shard Crown keeps its own black glass and seam light under Fire's kiln (#542).
-  const own = source.archetype === 'shard-crown' ? { trim: source.palette.trim, glow: source.palette.glow } : {}
+  // The Shard Crown keeps its own black glass, seam light and basalt deck under Fire's kiln (#542).
+  const own = source.archetype === 'shard-crown'
+    ? { trim: source.palette.trim, glow: source.palette.glow, deck: source.palette.deck } : {}
   const plan = { ...source, palette: { ...source.palette, ...garden.palette, ...own } }
   const detail: BaseDetail = (m, base, lod) => {
     if (biome === 'ares') railheadDetail(m, base, lod)
