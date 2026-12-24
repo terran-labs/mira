@@ -115,8 +115,9 @@ describe('where the room server seats a release', () => {
     await join('room=friends')
     expect(seated).toEqual([])
     expect(closes).toEqual([4005, 4005])
-    expect(publicHost('mira.cc') && publicHost('beta.mira.cc') && publicHost('syn3h.example.workers.dev')).toBe(true)
-    expect(publicHost('127.0.0.1') || publicHost('localhost') || publicHost('notmira.cc')).toBe(false)
+    // Every address is public unless it is a development one: an older domain gets no pass.
+    expect(publicHost('mira.cc') && publicHost('beta.mira.cc') && publicHost('syn3h.example.workers.dev') && publicHost('www.syn3h.com')).toBe(true)
+    expect(publicHost('127.0.0.1') || publicHost('localhost') || publicHost('[::1]') || publicHost('mira.test')).toBe(false)
   })
 
   it('tells the room both releases on every seat, so the room can judge', async () => {

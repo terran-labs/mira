@@ -520,10 +520,13 @@ async function assignPublic(env: Env, base: string, prefer: string | null, full:
   return on ? null : base
 }
 
-/** Mira's public addresses: production, beta and the Workers addresses behind them. Not a local or test host. */
+/**
+ * Every address but a development one. Named by what is local, not by Mira's domains: an older
+ * domain that still serves the game must be held to the same rule as mira.cc.
+ */
 export function publicHost(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/\.$/, '')
-  return host === 'mira.cc' || host.endsWith('.mira.cc') || host.endsWith('.workers.dev')
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
+  return !(host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.localhost') || host.endsWith('.test'))
 }
 
 /**
