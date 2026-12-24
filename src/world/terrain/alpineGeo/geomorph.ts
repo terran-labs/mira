@@ -128,6 +128,10 @@ export const GEOMORPH = {
   shoulderRise: 0.06,
   /** Half-width (m) of a massif that carries a full-height peak. */
   massifRun: 300,
+  /** Valleys narrower than about this (m) are closed into the range, where the blurred crag
+   * cover passes massLevel. */
+  massClose: 32,
+  massLevel: 0.5,
   /** How far ridges are rounded before the ice comes (0 none): the old rolling upland that cirques
    * then bite into, leaving gentle shoulders and high ground between sharp headwalls. */
   upland: 0,
@@ -155,6 +159,8 @@ export const GLACIATED = {
   summit: 170,
   massive: 0.55,
   footEase: 0.5,
+  massClose: 110,
+  massLevel: 0.38,
   peakSteep: 0.7,
   lowWear: 0.25,
   upland: 0.35,
@@ -1074,10 +1080,15 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // floor, so a wide massif carries a high peak and a narrow one is a foothill. Where the shoulder
     // lies, how wide it is and how fast the distance runs all drift across the world, and rivers
     // and ice then cut through it, so it is never a ring of terraces round a hill.
-    const mass = blur(inside, fineN, 4, 2)
+    // The crag field's mountains are threaded by valleys every 200 to 300 m, and a massif 100 m
+    // from edge to crest cannot stand 150 m tall without being a wall. So valleys narrower than
+    // massClose are closed: the range is fewer, wider bodies, and the valleys that remain are the
+    // broad ones.
+    const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
+    for (let k = 0; k < fineCount; k++) if (mass[k] > T.massLevel && footprint[k] < 1) footprint[k] = 1
     const dist = new Float64Array(fineCount)
     const FAR = 1e9
-    for (let k = 0; k < fineCount; k++) dist[k] = mass[k] > 0.5 ? FAR : 0
+    for (let k = 0; k < fineCount; k++) dist[k] = mass[k] > T.massLevel ? FAR : 0
     const dD = fineCell * SQRT2
     const nM1 = fineN - 1
     // Chamfer distance, forward then back, twice so it settles across the tile's wrap.
