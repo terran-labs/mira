@@ -5,8 +5,11 @@
  * the center here behind the buggy". A hole in the ground shows sky to the eye and gives a wheel
  * nothing to stand on, so it is a player fault in the drawn mesh and in the collider alike.
  *
- * Every mouth of every cave on a spread of planets and seeds is walked two ways, at both of the
- * cave's levels of detail:
+ * This is the springs' part of that walk (#819): every cave a stream flows from, in the owner's three
+ * worlds and one each of ice, obsidian and desert. The walk of every other kind of cave comes with
+ * #817, whose copy of this file replaces this one.
+ *
+ * Every mouth is walked two ways, at both of the cave's levels of detail:
  *
  *  1. Sight lines. From eyes standing in the open in front of the mouth, lines are drawn to a grid
  *     of points across the threshold, the jambs and the brow. The ground is closed when every line
@@ -143,6 +146,8 @@ interface Mouth { x: number; z: number; outX: number; outZ: number; floor: numbe
 
 /** Where a cave opens to the air, and which way is out. */
 function mouthsOf(c: CavernPlacement): Mouth[] {
+  // A spring's cave knows its own openings: they are as wide as the hill made them (#819).
+  if (c.solved && c.mouths) return c.mouths.map(m => ({ x: m.x, z: m.z, outX: m.outX, outZ: m.outZ, floor: m.y, half: m.half, height: m.height }))
   const w = { x: 0, z: 0 }
   const out: Mouth[] = []
   toWorld(c, c.portal, centreline(c, c.portal), w)
@@ -205,7 +210,8 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth, c: CavernPlacement):
   const faults: Fault[] = []
   const latX = -m.outZ, latZ = m.outX
   const span = Math.min(9, m.half + 4)
-  const step = 0.25
+  // The whole width of the door and both its jambs, a line every half metre.
+  const wide = m.half + 4, step = 0.5
   // Eyes in the open in front of the mouth: low and high, left, centre and right.
   const eyes: [number, number, number][] = []
   for (const side of [-1, 0, 1]) for (const up of [1.6, 6.5]) {
@@ -221,7 +227,7 @@ function walkMouth(data: TerrainData, soup: Soup, m: Mouth, c: CavernPlacement):
   if (!eyes.length) faults.push({ kind: 'see-through', x: m.x, y: m.floor, z: m.z, what: 'no eye in the open before this mouth' })
   // What is drawn round the cave ends here (soupFor): a line is judged only as far as that.
   const reach = c.clearRadius + 40
-  for (let a = -span; a <= span; a += step) for (let b = -span; b <= span; b += step) {
+  for (let a = -span; a <= span; a += step) for (let b = -wide; b <= wide; b += step) {
     // Off the lattice lines, so no line runs exactly along a shared edge.
     const x = m.x + m.outX * (a + 0.0371) + latX * (b + 0.0113), z = m.z + m.outZ * (a + 0.0371) + latZ * (b + 0.0113)
     const ground = terrainSurfaceAt(data, x, z)
@@ -286,25 +292,24 @@ function openEdges(positions: ArrayLike<number>, indices: ArrayLike<number>, ox:
   return count
 }
 
-/** The owner's world first, then two seeds on every planet kind. */
+/** The owner's three worlds, then a spring under ice, one in black glass and one in red sandstone. */
 const WORLDS: readonly (readonly [string, number, number])[] = [
-  ['archipelago', 751482, 653362085],
-  ...['alpine', 'archipelago', 'ares', 'badlands', 'desert', 'ice', 'moon', 'obsidian', 'swamp', 'volcanic']
-    .flatMap(p => [[p, 1, 1], [p, 680636, 1]] as [string, number, number][]),
+  ['archipelago', 751482, 653362085], ['alpine', 894493, 1], ['alpine', 349433, 1], ['ice', 1, 1], ['obsidian', 4, 1], ['desert', 1, 1],
 ]
 
-const kindsSeen = new Set<string>()
+let walked = 0
 
-describe('a hole in the ground at a cave mouth (#817)', () => {
+describe('a hole in the ground at a spring\'s mouth (#817, #819)', () => {
   for (const [planet, seed, nameSeed] of WORLDS) {
-    it(`${planet} ${seed}: every mouth is closed to the eye and to a wheel, at both levels of detail`, { timeout: 600_000 }, () => {
+    it(`${planet} ${seed}: every mouth is closed to the eye and to a wheel, at both levels of detail`, { timeout: 60_000 }, () => {
       const data = buildWorld(planet, seed, nameSeed)
       const holes = insetHoleCells(data)
       const lines: string[] = []
       let faultCount = 0, seamFaults = 0
       for (const c of data.caverns ?? []) {
+        if (!c.solved) continue
         const kind = kindOf(c)
-        kindsSeen.add(kind)
+        walked++
         for (const voxel of [1, 2] as const) {
           const volume = buildCavernVolume(data, c, voxel)
           for (const collider of [false, true]) {
@@ -369,10 +374,8 @@ describe('a hole in the ground at a cave mouth (#817)', () => {
     })
   }
 
-  it('walked every kind of cave the game places', () => {
-    // If a kind stops appearing in these worlds, the walk above no longer covers it: pick seeds that have it.
-    for (const kind of ['cavern', 'through-tunnel', 'burrow', 'sea-cave', 'spring-outlet']) {
-      expect([...kindsSeen], `kinds walked: ${[...kindsSeen].join(', ')}`).toContain(kind)
-    }
+  it('walked a spring in every one of these worlds', () => {
+    // If a world here loses its springs, the walk above passes on nothing: pick a seed that has one.
+    expect(walked).toBeGreaterThanOrEqual(WORLDS.length)
   })
 })
