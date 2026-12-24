@@ -117,7 +117,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
-| `light.plantShadowReach` | 60 | 60 | 60 | 70 | 100 | 130 |
+| `light.plantShadowReach` | 60 | 60 | 60 | 90 | 100 | 130 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `gfx.glassBlur` | false | false | false | default | default | default |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
@@ -436,13 +436,13 @@ ways (script count of what is handed to each shadow map, 24 December 2026), mean
 
 | World | Device and level | Before | Now |
 |---|---|---|---|
-| Alpine | desktop High | 129,075 (256,484) | 81,748 (251,027) |
+| Alpine | desktop High | 129,075 (256,484) | 106,103 (308,905) |
 | Alpine | desktop Cinematic | 164,703 (330,003) | 116,763 (325,576) |
 | Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
 | Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
 | Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
 | Tropic | desktop Medium | 69,777 (124,542) | 51,202 (136,670) |
-| Tropic | desktop High | 84,953 (172,882) | 67,128 (162,106) |
+| Tropic | desktop High | 84,953 (172,882) | 67,961 (165,082) |
 | Tropic | desktop Cinematic | 95,498 (183,336) | 75,983 (171,820) |
 | Tropic | desktop Ultra | 95,498 (183,336) | 96,567 (185,240) |
 | Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
@@ -451,8 +451,10 @@ ways (script count of what is handed to each shadow map, 24 December 2026), mean
 | Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
 
 The counts use a 62 degree picture 16 wide by 9 tall, so a phone's are for a phone held sideways, and a sun 0.861 high in
-Alpine, 0.488 in Tropic and 0.4 elsewhere (the sine of its height). A lower sun reaches more trees: with it at 0.116
-Tropic's Ultra counts 106,529 (248,690). The other worlds have no plants that cast. Phones on WebGPU draw no sun shadows
+Alpine, 0.488 in Tropic and 0.4 elsewhere (the sine of its height). A lower sun reaches more trees: with it at 0.383
+Alpine's High counts 119,709 (375,903), and at 0.116 Tropic's Ultra counts 106,529 (248,690). High reached 70 m until
+the owner chose 90 m from matched pictures (24 December 2026), so that the long shadows of far trees under a low sun
+are on the grass before a player arrives; Alpine's High counted 81,748 (251,027) at 70 m. The other worlds have no plants that cast. Phones on WebGPU draw no sun shadows
 (`gateSunShadows`, `src/core/flashSwitches.ts`), so the phone rows apply to WebGL 2.
 
 Measured on a Pixel 11 Pro (WebGL 2, Medium, one glacial view, 24 December 2026): 60.1 frames a second before and after,
@@ -461,8 +463,8 @@ shadows forced on (`?shadows=1`): GPU time a frame 11.14 ms before and 10.98 aft
 inside the spread of one build. The phone stood upright; sideways, and other worlds, are not measured.
 
 Measured on an Apple M2 Max (Chrome, WebGPU, 1280 by 720, four parked bots, four interleaved runs a build, load 4 to 13 on
-12 cores, 24 December 2026), median GPU time a frame before and after: beside an Alpine wood at High 17.6 and 17.2 ms, and
-18.1 with the reach set to 90 m; in a Tropic palm grove 15.6 and 15.9 ms at High, 16.9 and 16.6 at Ultra. A second set of
+12 cores, 24 December 2026), median GPU time a frame before and after: beside an Alpine wood at High 17.6 and 18.1 ms, and
+17.2 with the reach set to 70 m; in a Tropic palm grove 15.6 and 15.9 ms at High (at 70 m), 16.9 and 16.6 at Ultra. A second set of
 the before build gave 17.7, 16.2 and 17.4, so none of these is a measured change.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
