@@ -230,9 +230,11 @@ describe('a parked vehicle keeps its place on the ice', () => {
   }, 60_000)
 
   it.each([['and hears of it at once', true], ['and hears of it only a moment later', false]] as const)('a player comes back to a slab somebody else has tipped meanwhile, %s, and is not thrown', (_when, open) => {
-    // The bug: the slab came back at the lean it had when they left and went to the one it has now in a few steps, with them on it.
+    // The bugs: the slab came back at the lean it had when they left and went to the one it has now in a few steps, with them on it; and
+    // then, brought there gently, it rose at 2 m/s under wheels that were told 0.3, and pressed them 0.8 m into the ice.
+    // B stands near enough to the middle to stay there: a slab that springs level when somebody slides off it is another matter.
     const { a, b, link, put, away } = twoOnOne(), from = a.floes.placeOf(a.v)!.p
-    put(b, -0.35)
+    put(b, -0.2)
     link.open = open
     away(10)
     expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeGreaterThan(1)
@@ -240,14 +242,17 @@ describe('a parked vehicle keeps its place on the ice', () => {
     a.step(); b.step()
     expect(spot()).toBeLessThan(0.02)
     if (open) expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeLessThan(0.2)
-    let fastest = 0
+    // Whatever the slab does under them, they ride it: neither in the air over it nor pressed into it.
+    const rest = above(a, a.v.body.translation())
+    let most = 0
     for (let n = 0; n < 5 / FIXED_DT; n++) {
       if (n === 5) link.open = true
       a.step(); b.step()
-      fastest = Math.max(fastest, Math.abs(a.v.body.linvel().y))
+      most = Math.max(most, Math.abs(above(a, a.v.body.translation()) - rest))
     }
-    expect(fastest).toBeLessThan(2)
-    expect(spot()).toBeLessThan(0.5)
+    // A share of the buggy's own spring travel.
+    expect(most).toBeLessThan(0.1)
+    expect(spot()).toBeLessThan(0.1)
     expect(Math.abs(leanDeg(b.floes) - leanDeg(a.floes))).toBeLessThan(0.2)
   }, 60_000)
 

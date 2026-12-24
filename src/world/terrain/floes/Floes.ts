@@ -47,7 +47,7 @@ import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, t
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
 import {
-  FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, insideFloe, newFloeLoad, overFloe, stepFloe,
+  FLOE_RIM, FLOE_STATE, addFloeLoad, clearFloeLoad, floeAtRest, floeLoadMass, floeMiddleY, floeRide, floeRotation, levelFloe, floeSprings, floeTopAt, insideFloe, newFloeLoad, overFloe, stepFloe,
   type FloeLoad, type FloeSprings, type FloeTuning,
 } from './tilt'
 
@@ -68,8 +68,8 @@ const CLOCK_GAP = 0.5
 const CLOCK_LEAN = 0.1
 /** The hardest a floe is pushed while it glides after a gap, m/s²: half of what sea ice's friction holds. */
 const GLIDE_ACCEL = 0.3
-/** The fastest a slab with a body is brought to the lean its simulator has, at the rim and beyond its own motion, m/s: about a drop of 0.2 m. */
-const CATCH_UP = 2
+/** The fastest a slab with a body is brought to the lean its simulator has, at its highest and beyond its own motion, m/s, and how hard that starts and stops, m/s²: a lift, not a kick. */
+const CATCH_UP = 3, CATCH_ACCEL = 5
 /** A vehicle parked at the rim of a leaning slab may be this far past it, metres, on the same slab laid flat. */
 const RIM_SLACK = 1
 /** Numbers kept per floe for a glide: x, z, heading and the swell's two slopes still to go, when it began and how long it takes. */
@@ -121,7 +121,8 @@ export interface FloeView {
   shape: Uint8Array
 }
 
-interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number }
+/** `frame`: how the body moves in the step it was last sent on, in full precision. */
+interface Slot { body: RAPIER.RigidBody; colliders: RAPIER.Collider[]; floe: number; frame: IceFrame }
 
 /** Shortest wrapped offset on a tile of side `size`. */
 const wrapDelta = (d: number, size: number): number => wrapCoord(d, size)
@@ -131,7 +132,6 @@ const _swell = { x: 0, z: 0 }, _swellWas = { x: 0, z: 0 }
 const _q = { x: 0, y: 0, z: 0, w: 1 }
 const _v = new THREE.Vector3()
 const _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _quat = new THREE.Quaternion()
-const _translation = { x: 0, y: 0, z: 0 }
 /** Where one vehicle presses, world x, y, z in a row (findFeet), and a load nobody reads. */
 const _feet: number[] = [], _noLoad = newFloeLoad()
 const _frame = newIceFrame()
@@ -153,6 +153,8 @@ export class Floes {
   /** The plan was made afresh since the last step: whatever slab a vehicle stood on is gone. */
   private replanned = false
   private glide = new Float64Array(0)
+  /** How fast each followed floe is being brought to its simulator's lean, m/s (follow). */
+  private closing = new Float64Array(0)
   authority: FloeAuthority = ALL_MINE
   private plan: FloePlan = emptyFloePlan()
   private springs: FloeSprings = floeSprings(this.plan, { tipGiant: 0, tipSmall: 0, refMass: 1, period: 3, damping: 0.5, giantRadius: 1, gravity: 9.81 })
@@ -212,6 +214,7 @@ export class Floes {
     this.level = new Float64Array(this.plan.count * FLOE_STATE)
     this.ahead = new Float64Array(this.plan.count * FLOE_STATE)
     this.glide = new Float64Array(this.plan.count * GLIDE)
+    this.closing = new Float64Array(this.plan.count)
     this.loads = Array.from({ length: this.plan.count }, newFloeLoad)
     this.own = new Uint8Array(this.plan.count)
     this.moving = new Uint8Array(this.plan.count)
@@ -376,13 +379,16 @@ export class Floes {
    * Take floe `i` toward where its simulator has it. The two are a hair apart as a rule. After a
    * gap, a stall or a join they can be metres apart at the rim, and closing that in a few steps
    * would throw whoever stands there: where a vehicle of ours may be on it, whatever there is to make
-   * up beyond the slab's own motion is made up at CATCH_UP.
+   * up beyond the slab's own motion is made up at CATCH_UP, gently at both ends.
    */
   private follow(i: number, dt: number): void {
     const s = this.state, k = i * FLOE_STATE, heave = s[k], x = s[k + 1], z = s[k + 2]
-    if (!this.authority.follow?.(i, s, k) || !this.slotOf(i)) return
+    if (!this.authority.follow?.(i, s, k) || !this.slotOf(i)) { this.closing[i] = 0; return }
     const dh = s[k] - heave - s[k + 3] * dt, dx = s[k + 1] - x - s[k + 4] * dt, dz = s[k + 2] - z - s[k + 5] * dt
-    const far = Math.abs(dh) + Math.hypot(dx, dz) * this.plan.radius[i], most = CATCH_UP * dt
+    // The high rim rises by the slope and by the lift of the middle together (tilt.ts floeLift).
+    const far = Math.abs(dh) + Math.hypot(dx, dz) * this.plan.radius[i] * (1 + FLOE_RIM)
+    const most = Math.min(CATCH_UP, this.closing[i] + CATCH_ACCEL * dt, Math.sqrt(2 * CATCH_ACCEL * far)) * dt
+    this.closing[i] = Math.min(far, most) / dt
     if (!(far > most)) return
     const back = 1 - most / far
     s[k] -= dh * back; s[k + 1] -= dx * back; s[k + 2] -= dz * back
@@ -399,11 +405,16 @@ export class Floes {
     return v
   }
 
-  /** Tell every vehicle standing on a floe how the ice under it moves over the coming step. */
+  /**
+   * Tell every vehicle standing on a floe how the ice under it moves in this step: as its body was sent,
+   * whatever moved it (drift, swell, load, a glide, another player's lean caught up with), since that
+   * is the motion its wheels meet.
+   */
   private tellStanding(): void {
     for (let n = 0; n < this.standing.length; n++) {
-      const vehicle = this.standing[n], ground = vehicle.movingGround
-      iceMotion(this.frameAt(this.standingOn[n], this.clock), this.plan.size, vehicle.body.worldCom(), ground.v, ground.w)
+      const slot = this.slotOf(this.standingOn[n]), vehicle = this.standing[n], ground = vehicle.movingGround
+      if (!slot) continue
+      iceMotion(slot.frame, this.plan.size, vehicle.body.worldCom(), ground.v, ground.w)
       ground.on = true
     }
   }
@@ -443,8 +454,8 @@ export class Floes {
       this.moving[i] = 1
       this.authority.stepped?.(i, this.own[i] === 1, false, this.state, at)
     }
+    if (this.world) this.moveBodies(this.clock, dt)
     this.tellStanding()
-    if (this.world) this.moveBodies(this.clock)
   }
 
   /** Turn one vehicle into point loads on whichever floes it is over. */
@@ -510,7 +521,7 @@ export class Floes {
   private get gravity(): number { const g = this.world ? -this.world.gravity.y : 9.81; return g > 0 && Number.isFinite(g) ? g : 9.81 }
 
   /** Give the nearest floes to each simulated vehicle a body, and move every body to its floe's next place. */
-  private moveBodies(next: number): void {
+  private moveBodies(next: number, dt: number): void {
     const plan = this.plan, size = plan.size, world = this.world!
     // Release bodies whose floe no simulated vehicle is near any more; claim bodies for floes that one is.
     for (const s of this.slots) if (s.floe >= 0 && this.nearestRider(s.floe, next) > BODY_KEEP) this.release(s)
@@ -520,7 +531,7 @@ export class Floes {
       if (near > BODY_NEAR) continue
       let slot = this.slots.find(s => s.floe < 0)
       if (!slot && this.slots.length < FLOE_BODIES) {
-        slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), colliders: [], floe: -1 }
+        slot = { body: world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()), colliders: [], floe: -1, frame: newIceFrame() }
         this.slots.push(slot)
       }
       if (!slot) {
@@ -548,13 +559,14 @@ export class Floes {
     }
     for (const s of this.slots) {
       if (s.floe < 0) continue
-      this.poseOf(s.floe, next, _translation, _q)
+      const { p, q, pNext, qNext } = s.frame
+      p.copy(pNext); q.copy(qNext); s.frame.h = dt
+      this.poseOf(s.floe, next, pNext, qNext)
       // The image of the wrapping tile nearest where the body is, so it never sweeps across the world.
-      const at = s.body.translation()
-      _translation.x = at.x + wrapDelta(_translation.x - at.x, size)
-      _translation.z = at.z + wrapDelta(_translation.z - at.z, size)
-      s.body.setNextKinematicTranslation(_translation)
-      s.body.setNextKinematicRotation(_q)
+      pNext.x = p.x + wrapDelta(pNext.x - p.x, size)
+      pNext.z = p.z + wrapDelta(pNext.z - p.z, size)
+      s.body.setNextKinematicTranslation(pNext)
+      s.body.setNextKinematicRotation(qNext)
     }
   }
 
@@ -569,9 +581,10 @@ export class Floes {
 
   /** Put a floe's body straight where the floe is at time `t`, with no sweep between. */
   private seat(slot: Slot, t: number): void {
-    this.poseOf(slot.floe, t, _translation, _q)
-    slot.body.setTranslation(_translation, false)
-    slot.body.setRotation(_q, false)
+    const { pNext, qNext } = slot.frame
+    this.poseOf(slot.floe, t, pNext, qNext)
+    slot.body.setTranslation(pNext, false)
+    slot.body.setRotation(qNext, false)
   }
 
   private slotOf(i: number): Slot | undefined { for (const s of this.slots) if (s.floe === i) return s; return undefined }
