@@ -131,7 +131,7 @@ export const FLIP: Accessory = {
 
 /** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
 export const HORN: Accessory = {
-  id: 'horn', name: 'Horn', cap: 'N', code: 'KeyN', title: 'Horn: two tones, in key with the music. N sounds it.',
+  id: 'horn', name: 'Horn', cap: 'N', code: 'KeyN', title: 'Horn: two tones, in key with the music. N sounds it; on a touch screen, tap your vehicle.',
   read(_vehicle, _input, out) {
     out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
     return out

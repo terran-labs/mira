@@ -63,9 +63,11 @@ cd "$(dirname "$0")/.."
 # It also holds the machine until it exits: the hold names this PID, which exec keeps through
 # heavy.sh, so the hold lifts by itself when the release ends or dies, and says 'running', so
 # heavy.py lets one other job share a slot beside it (tools/heavy.py; tools/ship.sh holds it
-# fully, 'gate', while it waits for the load to fall before starting this).
+# fully, 'gate', while it waits for the load to fall before starting this). From each deploy (or
+# a dry run's smoke) to the end of its checks the hold says 'quiet': see machine().
 if [ -z "${MIRA_RELEASE_SLOT:-}" ] && [ -x tools/heavy.sh ]; then
-  _hold_root="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}"; mkdir -p "$_hold_root" && printf '%s\nrunning\n' "$$" >"$_hold_root/hold"
+  # Refused, with nothing started, while another release has the machine (#832).
+  python3 tools/heavy.py hold running "$$" || exit 3
   # A release may run long (R2, both addresses, a rollback): its own limit, not the 30 minute default.
   MIRA_HEAVY_TIMEOUT_S="${MIRA_HEAVY_TIMEOUT_S:-7200}" MIRA_HEAVY_RELEASE=1 MIRA_RELEASE_SLOT=1 exec tools/heavy.sh env MIRA_RELEASE_SLOT=1 "$(pwd)/tools/release.sh" "$@"
 fi
@@ -376,6 +378,12 @@ settle() { : >>"$3"; node tools/settle-gate.mjs "$@"; }
 # while it is set, for any reason, rolls back.
 DEPLOYED=""
 STAGING_DEPLOYED=""
+
+# machine quiet|running: change this release's own hold. Quiet lets no heavy job start beside the
+# smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
+# after it) for one already running; typechecks and named unit tests go on. Never fails a release.
+machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
+
 roll_back_staging() {
   echo "Rolling staging back to Worker version $STAGING_PREV_VERSION (build $STAGING_LIVE_ID)." >&2
   if [ -n "$STUB" ]; then
@@ -459,6 +467,7 @@ if [ -n "$DRY" ]; then
   (cd "$DEST" && with_cf_token node "$WRANGLER" deploy --dry-run --outdir "$LOG-bundle") >"$LOG-check.log" 2>&1 \
     || { tail -30 "$LOG-check.log"; fail "wrangler deploy --dry-run"; }
   grep -iE "Total Upload|gzip|bindings|ROOMS|ASSETS" "$LOG-check.log" || true
+  machine quiet
   PORT="${RELEASE_DRY_PORT:-8795}"
   PROXY_PORT=$((PORT + 1))
   # Serve the frozen copy with all file watchers disabled (#265): wrangler dev --local watches
@@ -476,6 +485,7 @@ else
   # A failed beta or staging-only release restores the previous staging Worker.
   # Promote skips this: the same bytes were deployed and checked here when they shipped as a beta.
   if [ -z "$PROMOTE" ]; then
+  machine quiet
   if [ -n "$RESUME" ]; then
   # Nothing is copied or deployed: the checks read the frozen copy itself. (STAGING_DEST stays
   # unset: on_exit removes it, and it must never name a frozen copy.)
@@ -568,6 +578,7 @@ else
     exit 0
   fi
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
+    machine running
     _tier_receipt="../Syn3h-stable/tiers/$ID.json"
     if [ -n "${MIRA_TIER_FORCE:-}" ]; then
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force
@@ -576,6 +587,7 @@ else
     fi
   fi
   # --- Deploy ---------------------------------------------------------------------------------
+  machine quiet
   echo "Deploying from the frozen copy..."
   # From here until the release is accepted, leaving the script rolls back (on_exit).
   DEPLOYED=1

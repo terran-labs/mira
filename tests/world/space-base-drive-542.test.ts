@@ -21,12 +21,18 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { resolveRoads } from '../../src/world/architecture/roadLanding'
 import { harness } from '../vehicles2/harness'
 import { followRoute, resample, VEHICLES, type P } from './spaceBaseDriver'
 
 beforeAll(initPhysics)
 
-interface Route { label: string; points: P[] }
+interface Route {
+  label: string
+  points: P[]
+  /** Metres of road before a fitted ramp end that the lane sweep leaves out; see `routes`. */
+  sweepStop?: number
+}
 
 /** Earth, Mars and the Moon: a base may stand on any world. */
 const GRAVITIES = (process.env.BASE_GRAVITIES ?? '9.81').split(',').map(Number)
@@ -37,6 +43,7 @@ const SHOULDER = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.belt[1])) + LEV
 const CABIN_HALF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[0])) + 0.35
 const ROOF = Math.max(...LEVIATHAN_SHAPE.stations.map(s => s.top[1])) + LEVIATHAN_DRAWING_GROUND + 0.3
 const UNDER = 0.45
+const COLLIDER_LOD = 1
 const MIN_DRIVE_NORMAL = Math.cos(MAX_DRIVABLE_RAMP_SLOPE_DEG * Math.PI / 180)
 const TRACK_X = LEVIATHAN_CHASSIS.wheel.x
 const AXLES = [...new Set(LEVIATHAN_WHEELS.map(wheel => wheel.axle * LEVIATHAN_CHASSIS.wheel.z))].sort((a, b) => a - b)
@@ -45,16 +52,21 @@ const AXLES = [...new Set(LEVIATHAN_WHEELS.map(wheel => wheel.axle * LEVIATHAN_C
 const SEEDS = (process.env.BASE_SEEDS ?? '42').split(',').map(Number)
 const DISTRICTS = process.env.BASE_DISTRICTS === '1'
 
-function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number }[] {
+/**
+ * Every design, and every design with its outer district. The districts are always swept, which costs
+ * little and finds a rail across a lane; driving their long loops is slow and waits for BASE_DISTRICTS=1.
+ */
+function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; drives: boolean }[] {
   const out: ReturnType<typeof designs> = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
     for (const id of [...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, 'arrival-court'] as const) {
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
-      out.push({ id: id + tag, plan })
-      if (DISTRICTS) out.push({
+      out.push({ id: id + tag, plan, drives: true })
+      out.push({
         id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground), districtStart: plan.primitives.length,
+        drives: DISTRICTS,
       })
     }
   }
@@ -65,38 +77,49 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number }[
 /** Each drivable route in a plan, in both directions. */
 function routes(plan: SpaceBasePlan, districtStart = plan.primitives.length): Route[] {
   const out: Route[] = []
+  const roads = resolveRoads(plan.primitives, COLLIDER_LOD)
   const stations = plan.primitives.slice(districtStart).filter((p): p is DeckSpec => p.kind === 'deck' && p.guardRails === true)
   const add = (label: string, pts: P[]) => { out.push({ label, points: pts }, { label: `${label} (back)`, points: [...pts].reverse() }) }
   plan.primitives.forEach((p, i) => {
+    const road = roads.get(i)
+    const pts = road?.points.map(([x, y, z]): P => [x, y, z])
     if (p.kind === 'ramp') {
-      const pts = p.points.map(q => [q[0], q[1], q[2]] as P)
+      if (!pts) throw new Error(`Missing resolved ramp ${i}`)
+      // Fitting a ramp to its deck can carry the end metres past the authored tip, to where a driver
+      // is already turning. Past that tip, sweep the lane only while the nose is still over the road:
+      // straight on from the end may be a building on the deck (the oasis dome, ramp 12).
+      const fitted = pts[pts.length - 1], before = pts[pts.length - 2], tipPoint = p.points[p.points.length - 1]
+      const beyondTip = Math.hypot(fitted[0] - before[0], fitted[2] - before[2]) - Math.hypot(tipPoint[0] - before[0], tipPoint[2] - before[2])
+      const plain = pts.length
       if (i >= districtStart && !p.openTip) {
+        // Identify the station by the authored tip. A fitted end can move along the approach.
         const tip = pts[pts.length - 1], previous = pts[pts.length - 2]
         const deck = stations.find(d =>
-          Math.hypot(tip[0] - d.x, tip[2] - d.z) < 0.1 && Math.abs(d.y - tip[1]) < 0.1)
+          Math.hypot(tipPoint[0] - d.x, tipPoint[2] - d.z) < 0.1 && Math.abs(d.y - tipPoint[1]) < 0.1)
         if (deck) {
           const dx = tip[0] - previous[0], dz = tip[2] - previous[2]
           const spacing = Math.hypot(dx, dz)
+          if (spacing === 0) throw new Error(`No landing direction for ramp ${i}`)
           // Move a full vehicle length onto the plaza before asking the driver to stop or reverse.
           // Its nose stays inside the perimeter, so crossing an external guard cannot pass this test.
           const distance = Math.min(LEVIATHAN_ENVELOPE.length + 0.7, deck.radius - HALF_L - 1)
-          pts.push([tip[0] + dx / spacing * distance, deck.y, tip[2] + dz / spacing * distance])
+          const runout: P = [deck.x + dx / spacing * distance, deck.y, deck.z + dz / spacing * distance]
+          if ((runout[0] - tip[0]) * dx + (runout[2] - tip[2]) * dz > 0) pts.push(runout)
         }
       }
       // A jump kicker (open tip) is driven up only: it ends in the air by design.
       if (p.openTip) out.push({ label: `ramp ${i} (jump)`, points: pts })
-      else add(`ramp ${i}`, pts)
-    }
-    else if (p.kind === 'skybridge') {
-      // The drawn bridge arches 0.45 m up at mid-span (emitSkybridge); the route follows it.
-      const pts: P[] = []
-      for (let k = 0; k <= 16; k++) {
-        const t = k / 16
-        pts.push([p.from[0] + (p.to[0] - p.from[0]) * t, p.from[1] + (p.to[1] - p.from[1]) * t + Math.sin(t * Math.PI) * 0.45, p.from[2] + (p.to[2] - p.from[2]) * t])
+      else {
+        add(`ramp ${i}`, pts)
+        // A runout onto a plaza is there to be swept in full.
+        if (pts.length === plain) out[out.length - 2].sweepStop = Math.max(0, Math.min(HALF_L, beyondTip))
       }
-      add(`skybridge ${i}`, pts)
     }
-    else if (p.kind === 'overpass') add(`overpass ${i}`, p.points.map(q => [q[0], q[1], q[2]] as P))
+    else if (p.kind === 'skybridge' || p.kind === 'overpass') {
+      if (!pts) throw new Error(`Missing resolved ${p.kind} ${i}`)
+      if (p.kind === 'overpass' && p.closed) pts.push(pts[0])
+      add(`${p.kind} ${i}`, pts)
+    }
     else if (p.kind === 'room') {
       const dx = Math.sin(p.yaw), dz = Math.cos(p.yaw), h = p.length / 2 + 4
       add(`room ${i}`, [[p.x - dx * h, p.y, p.z - dz * h], [p.x + dx * h, p.y, p.z + dz * h]])
@@ -154,9 +177,9 @@ function intersectingFaces(
 
 describe('every vehicle drives every route of every space base (#542)', () => {
   const all = designs()
-  for (const { id, plan, districtStart } of all) {
+  for (const { id, plan, districtStart, drives } of all) {
     describe(id, () => {
-      const built = buildSpaceBaseGeometry(plan, 1, true)
+      const built = buildSpaceBaseGeometry(plan, COLLIDER_LOD, true)
       const rs = routes(plan, districtStart)
 
       it('has routes to drive', () => { expect(rs.length).toBeGreaterThan(0) })
@@ -175,10 +198,18 @@ describe('every vehicle drives every route of every space base (#542)', () => {
         const body = new RAPIER.Cuboid(LANE_HALF, (SHOULDER - UNDER) / 2, HALF_L)
         const cabin = new RAPIER.Cuboid(CABIN_HALF, (ROOF - SHOULDER) / 2, HALF_L)
         const filter = groups(GROUP_ALL, GROUP_TERRAIN)
+        // Guard rails have a collision group of their own; a vehicle touches them like anything else.
+        const touch = groups(GROUP_ALL, GROUP_ALL)
         const faults: string[] = []
         for (const r of rs.filter(r => !r.label.endsWith('(back)'))) {
           const pts = resample(r.points, 1)
-          for (let i = 0; i + 1 < pts.length; i++) {
+          // Measured back along the road: a spiral's lower turns pass right under its end.
+          let stop = pts.length - 1
+          for (let left = r.sweepStop ?? 0; stop > 0; stop--) {
+            left -= Math.hypot(pts[stop][0] - pts[stop - 1][0], pts[stop][2] - pts[stop - 1][2])
+            if (left < 0) break
+          }
+          for (let i = 0; i < stop; i++) {
             const a = pts[i], b = pts[i + 1]
             // The box rests on the surface as a rigid vehicle does: pitched to the slope across its
             // own length (the route held level beyond its ends, as the ground or deck it meets) and
@@ -237,7 +268,7 @@ describe('every vehicle drives every route of every space base (#542)', () => {
             const bodyAt = at((SHOULDER + UNDER) / 2)
             const cabinAt = at((ROOF + SHOULDER) / 2)
             const hitAt = (center: RAPIER.Vector, shape: RAPIER.Cuboid) =>
-              h.world.intersectionWithShape(center, rot, shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+              h.world.intersectionWithShape(center, rot, shape, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, touch)
             const bodyHit = hitAt(bodyAt, body)
             const cabinHit = bodyHit ? null : hitAt(cabinAt, cabin)
             if (bodyHit || cabinHit) {
@@ -261,7 +292,7 @@ describe('every vehicle drives every route of every space base (#542)', () => {
         expect(faults, faults.join('\n')).toEqual([])
       })
 
-      for (const g of GRAVITIES) {
+      if (drives) for (const g of GRAVITIES) {
         it(`every vehicle drives every route at ${g} m/s²`, () => {
           const faults: string[] = []
           for (const r of rs) for (const [kind, config, name] of VEHICLES) {
