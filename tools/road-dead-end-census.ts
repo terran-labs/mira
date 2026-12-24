@@ -52,6 +52,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { params } from '../shared/params'
+import { HeightSampler } from '../src/world/terrain/sampler'
 import { applyPlanet, PLANETS } from '../src/world/planets'
 import { generateTerrain, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
 import { roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
@@ -89,11 +90,26 @@ function writeMap(kind: string, seed: number, data: TerrainData, sea: number | n
     const shade = 0.82 + 0.18 * Math.max(0, Math.min(1, h[k] / 200))
     rgb[k * 3] = colour[0] * shade; rgb[k * 3 + 1] = colour[1] * shade; rgb[k * 3 + 2] = colour[2] * shade
   }
+  const sampler = new HeightSampler(data)
   const S = 2, px = (x: number) => ((x + half) / c * S).toFixed(1)
   let svg = ''
   for (const road of data.roads) {
     const d = road.points.map((p, t) => `${t ? 'L' : 'M'}${px(p.x)} ${px(p.z)}`).join('') + (road.closed ? 'Z' : '')
-    svg += `<path d="${d}" fill="none" stroke="${road.arrives ? '#d1172b' : road.kind === 'ramp' ? '#7a3fb0' : '#8f1d14'}" stroke-width="${road.arrives ? 4 : 3}"/>`
+    svg += `<path d="${d}" fill="none" stroke="${road.arrives ? '#d1172b' : road.kind === 'ramp' ? '#7a3fb0' : road.surface ? '#e07a10' : '#8f1d14'}" stroke-width="${road.arrives ? 4 : 3}"/>`
+  }
+  // Where a road that arrives stands more than 2 m from the ground the map draws (after grading):
+  // nothing should show. The planner's own cut and fill is against the ground before grading, which
+  // the finished world no longer holds, so the mark is made from the road's height against the
+  // mean of the ground 12 m either side of it.
+  for (const road of data.roads) {
+    if (!road.arrives) continue
+    for (let t = 1; t < road.points.length - 1; t += 2) {
+      const p = road.points[t], q = road.points[t + 1]
+      const len = Math.hypot(q.x - p.x, q.z - p.z) || 1
+      const sx = -(q.z - p.z) / len * 12, sz = (q.x - p.x) / len * 12
+      const beside = (sampler.heightAt(p.x + sx, p.z + sz) + sampler.heightAt(p.x - sx, p.z - sz)) / 2
+      if (Math.abs(p.y - beside) > 2) svg += `<circle cx="${px(p.x)}" cy="${px(p.z)}" r="3.5" fill="${p.y < beside ? '#f2c200' : '#00a7b5'}"/>`
+    }
   }
   for (const t of data.roadTurnouts ?? []) svg += `<circle cx="${px(t.x)}" cy="${px(t.z)}" r="${t.radius / c * S}" fill="none" stroke="#d1172b" stroke-width="3"/>`
   const v = data.layout.volcano
@@ -112,7 +128,7 @@ function writeMap(kind: string, seed: number, data: TerrainData, sea: number | n
   }
   const pad = data.layout.spawns[0]
   svg += `<rect x="${Number(px(pad.x)) - 7}" y="${Number(px(pad.z)) - 7}" width="14" height="14" fill="#1c2530"/>`
-  svg += `<rect x="0" y="0" width="${n * S}" height="30" fill="#fbfaf7" fill-opacity="0.85"/><text x="8" y="21" font-size="17" fill="#1c2530">${kind} seed ${seed}${flag('--arrive') ? ', roads that arrive' : ", today's roads"}. Pale: road grade. Tan: Buggy climbs. Brown: to 30 degrees. Black: wall. Blue numbers: no road laid.</text>`
+  svg += `<rect x="0" y="0" width="${n * S}" height="30" fill="#fbfaf7" fill-opacity="0.85"/><text x="8" y="21" font-size="17" fill="#1c2530">${kind} seed ${seed}${flag('--arrive') ? ', roads that arrive' : ", today's roads"}. Pale: road grade. Tan: Buggy climbs. Brown: to 30 degrees. Black: wall. Blue numbers: no road laid. Orange roads: laid by a later pass. Yellow dots: cutting over 2 m. Teal: fill.</text>`
   const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${n * S}" height="${n * S}" font-family="Helvetica, Arial, sans-serif">${svg}</svg>`)
   pending.push(sharp(rgb, { raw: { width: n, height: n, channels: 3 } }).resize(n * S, n * S, { kernel: 'nearest' })
     .composite([{ input: overlay }]).png().toFile(join(mapDir!, `roads-${kind}-${seed}${flag('--arrive') ? '-arrive' : ''}.png`)))
@@ -150,6 +166,16 @@ for (const kind of kinds) {
     for (const [id, value] of sets) params.set(id, value)
     const settings = { ...currentTerrainSettings(), ...(flag('--arrive') && { roadArrivals: 1 }) }
     const data = generateTerrain(seed, settings)
+    const plan = data.roadPlanStats
+    if (plan) {
+      const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0 } as Record<string, number | string>
+      t.worlds = (t.worlds as number) + 1
+      t.searches = (t.searches as number) + plan.searches
+      t.searchMs = (t.searchMs as number) + plan.searchMs
+      t.settledK = (t.settledK as number) + plan.settled / 1000
+      for (const [name, ms] of Object.entries(plan.ms)) t[name] = ((t[name] as number) ?? 0) + ms
+      timings.set(kind, t)
+    }
     if (flag('--arrive')) {
       const laid = data.roads.filter(r => r.arrives)
       const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, circuit: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
@@ -162,16 +188,6 @@ for (const kind of kinds) {
       a.served += served
       a.fewest = Math.min(a.fewest, served)
       if (served < 4) a.underFour++
-      const plan = data.roadPlanStats
-      if (plan) {
-        const t = timings.get(kind) ?? { kind, worlds: 0, searches: 0, searchMs: 0, settledK: 0 } as Record<string, number | string>
-        t.worlds = (t.worlds as number) + 1
-        t.searches = (t.searches as number) + plan.searches
-        t.searchMs = (t.searchMs as number) + plan.searchMs
-        t.settledK = (t.settledK as number) + plan.settled / 1000
-        for (const [name, ms] of Object.entries(plan.ms)) t[name] = ((t[name] as number) ?? 0) + ms
-        timings.set(kind, t)
-      }
       for (const r of data.roadRefusals ?? []) {
         const key = `${kind}: ${r.why}`
         const t = refusals.get(key) ?? { n: 0, reachable: 0, furthest: 0 }

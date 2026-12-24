@@ -200,7 +200,19 @@ export function arrivingApproaches(
   const H = new Float32Array(N), GX = new Float32Array(N), GZ = new Float32Array(N)
   const UX = new Float32Array(N), UZ = new Float32Array(N), RR = new Float32Array(N)
   const blocked = new Uint8Array(N)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = s.heightAt(X(i), X(j))
+  // Where the lattice falls on the heights grid (a 2 or 4 m grid under an 8 m lattice) the
+  // heights are read straight off it: the same values the sampler returns at a grid point, without
+  // 65,000 calls made while this code is still cold. A world is built once, so cold is what counts.
+  const stride = LS / data.cell, res = data.resolution
+  if (Number.isInteger(stride) && (n - 1) * stride <= res - 1) {
+    const heights = data.heights
+    for (let j = 0; j < n; j++) {
+      const row = j * stride * res
+      for (let i = 0; i < n; i++) H[j * n + i] = heights[row + i * stride]
+    }
+  } else {
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) H[j * n + i] = s.heightAt(X(i), X(j))
+  }
   const maxFootR = v.radius * (1 + v.gentleStretch) * (FOOT_RING + 0.12) + 14
   const pad = L.spawns[0]
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -220,8 +232,12 @@ export function arrivingApproaches(
   // profile() does along a road. A search "through cuttings" grades itself on this, so it may
   // cross a dune rib in a shallow cutting, and stays off ground more than CUT_DEPTH from it
   // (a crag or a mesa wall, which no road cuts).
-  const HS = new Float32Array(N), SGX = new Float32Array(N), SGZ = new Float32Array(N)
-  {
+  // Built the first time a direction reaches the cuttings round; most worlds never do.
+  let HS = H, SGX = GX, SGZ = GZ, smoothed = false
+  const smoothGround = () => {
+    if (smoothed) return
+    smoothed = true
+    HS = new Float32Array(N); SGX = new Float32Array(N); SGZ = new Float32Array(N)
     const row = new Float32Array(N)
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       let sum = 0
@@ -353,6 +369,7 @@ export function arrivingApproaches(
    */
   const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number, limit = Infinity) => {
     const a = anchors[index], start = starts[index]!
+    if (cutting) smoothGround()
     const key = gradeLimit === SEARCH_GRADE && limit === Infinity ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) + (cutting ? 1000 : 0) : -1
     const h = cutting ? HS : H, gx = cutting ? SGX : GX, gz = cutting ? SGZ : GZ
     const had = kept.get(key)
