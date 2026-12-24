@@ -15,6 +15,22 @@ export interface NetMesh {
   positions: Float32Array
   /** Triangle indices, wound so the front face looks out of the rock, into the air. */
   indices: Uint32Array
+  /**
+   * With `cells` asked for: the lattice cell each vertex was placed in, `(z * (ny - 1) + y) * (nx - 1) + x`.
+   * A vertex's position can sit on a cell's far face, so its cell cannot be read back from the position.
+   */
+  cells?: Int32Array
+}
+
+export interface SurfaceNetsOptions {
+  /** Return each vertex's lattice cell in `NetMesh.cells`. */
+  cells?: boolean
+  /**
+   * Split the quads round upright lattice edges along the diagonal from (x - 1, z) to (x, z - 1): the
+   * terrain's own split of a grid cell (mesh.ts, sampler.ts), so a quad lying on the ground folds as the
+   * ground does (#817). The winding is unchanged.
+   */
+  terrainDiagonal?: boolean
 }
 
 export interface SurfaceNetsStepper {
@@ -28,11 +44,13 @@ export interface SurfaceNetsStepper {
  * Create an incremental Surface Nets mesher whose output is bit-identical to `surfaceNets()`,
  * allowing distant non-urgent caverns to slice meshing across frames without main-thread stalls (#408).
  */
-export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: number, nz: number): SurfaceNetsStepper {
+export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: number, nz: number, options: SurfaceNetsOptions = {}): SurfaceNetsStepper {
   const cx = nx - 1, cy = ny - 1, cz = nz - 1
   const cellVertex = new Int32Array(cx * cy * cz).fill(-1)
   const positions: number[] = []
   const indices: number[] = []
+  const cells: number[] | null = options.cells ? [] : null
+  const terrainDiagonal = options.terrainDiagonal === true
   const sy = nx, sz = nx * ny
   const sy1 = sy + 1, sz1 = sz + 1, szSy = sz + sy, szSy1 = sz + sy + 1
   let vertCount = 0
@@ -78,6 +96,7 @@ export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: nu
               if (s2 !== s6) { py += 1; pz += c2 / (c2 - c6); count++ }
               if (s3 !== s7) { px += 1; py += 1; pz += c3 / (c3 - c7); count++ }
               cellVertex[cellRow + x] = vertCount++
+              if (cells) cells.push(cellRow + x)
               const invCount = 1 / count
               positions.push(x + px * invCount, y + py * invCount, z + pz * invCount)
             }
@@ -136,7 +155,10 @@ export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: nu
                 const c = cellVertex[rZY + x]
                 const d = cellVertex[rZm1Y + x]
                 if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
-                  if (!solid) indices.push(a, c, b, a, d, c)
+                  if (terrainDiagonal) {
+                    if (!solid) indices.push(a, d, b, b, d, c)
+                    else indices.push(a, b, d, b, c, d)
+                  } else if (!solid) indices.push(a, c, b, a, d, c)
                   else indices.push(a, b, c, a, c, d)
                 }
               }
@@ -160,7 +182,7 @@ export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: nu
         }
       }
       pass = 2
-      result = { positions: new Float32Array(positions), indices: new Uint32Array(indices) }
+      result = { positions: new Float32Array(positions), indices: new Uint32Array(indices), cells: cells ? Int32Array.from(cells) : undefined }
     }
     return result
   }
@@ -176,8 +198,8 @@ export function createSurfaceNetsStepper(field: Float32Array, nx: number, ny: nu
  * `field[(z * ny + y) * nx + x]`. Positive is solid, negative is air. The surface is left
  * open where it leaves the lattice.
  */
-export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: number): NetMesh {
-  return createSurfaceNetsStepper(field, nx, ny, nz).finish()
+export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: number, options: SurfaceNetsOptions = {}): NetMesh {
+  return createSurfaceNetsStepper(field, nx, ny, nz, options).finish()
 }
 
 function sampleField(

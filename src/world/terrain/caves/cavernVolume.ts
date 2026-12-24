@@ -28,7 +28,7 @@ import {
 } from './cavernShape'
 import { noise3 } from './field'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { HOLE_SKIN_LIFT, LATTICE, realHoleOwnSurface, realHoleSkinFor, realHoleZoneFor, terrainNormalAt, terrainSurfaceAt } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -410,6 +410,52 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const real = c.realHole === true
   const liftedFloor = real || hasLiftedRockFloor(c)
   const sample: RockSample = { value: 0, skin: 0 }
+  // A real opening (#817): the cave's mesh is also the hill inside the cells the terrain gave up
+  // (realHoles.ts, changed cells), and ends on their outer edges at the terrain's own lattice points.
+  // For that its voxels are set square to the world, with a voxel's centre on every lattice point,
+  // so the vertex the mesher puts in a voxel the hill crosses can be put exactly on that point.
+  const zone = real ? realHoleZoneFor(data, c) : null
+  const worldFrame = zone !== null
+  const stepL = cell / LATTICE
+  /** A voxel's side in lattice steps, and in metres. */
+  const vL = worldFrame ? Math.max(1, Math.round(voxel / stepL)) : 1
+  const vox = worldFrame ? vL * stepL : voxel
+  /** Lattice index of voxel 0's centre along x and z, and the world position of sample 0. */
+  let gx0L = 0, gz0L = 0, originX = 0, originZ = 0
+  /** The hill's height at each sample column (z * nx + x), world frame only. */
+  let groundCol: Float32Array = new Float32Array(0)
+  /** Per vertex, world frame only: on the hill's surface; its lattice point's place in the zone (0 outside, 1 edge, 2 inside); its visual lift. */
+  let hillV: Uint8Array = new Uint8Array(0), closureV: Uint8Array = new Uint8Array(0), vLift: Float32Array = new Float32Array(0)
+  /** The vertex each vertex is welded to (itself, or the first vertex put on the same lattice point). */
+  let canon: Int32Array = new Int32Array(0)
+  /** Lattice key of a vertex put exactly on a lattice point on the zone's edge, or -1. */
+  let edgeKey: Float64Array = new Float64Array(0)
+  const seated = new Map<number, number>()
+  const local = { s: 0, t: 0 }, partnerLocal = { s: 0, t: 0 }
+  const partners = zone ? zone.partners : []
+  let partnerColumn: Float32Array = new Float32Array(0)
+  /** Sample (gx, gz) of the lattice: sets `world` and `local`. */
+  const place = (gx: number, gz: number): void => {
+    if (worldFrame) {
+      world.x = originX + gx * vox; world.z = originZ + gz * vox
+      toLocal(c, world.x, world.z, local)
+    } else {
+      local.s = s0 + gx * voxel; local.t = t0 + gz * voxel
+      toWorld(c, local.s, local.t, world)
+    }
+  }
+  /** 0 where lattice point (lx, lz) touches no cell of the zone, 1 on the zone's edge, 2 inside it. */
+  const pointClass = (lx: number, lz: number): number => {
+    const ix = Math.floor(lx / LATTICE), iz = Math.floor(lz / LATTICE)
+    const onX = lx - ix * LATTICE === 0, onZ = lz - iz * LATTICE === 0
+    let any = false, all = true
+    for (let dz = onZ ? -1 : 0; dz <= 0; dz++) for (let dx = onX ? -1 : 0; dx <= 0; dx++) {
+      if (zone!.changed(ix + dx, iz + dz)) any = true
+      else all = false
+    }
+    return all ? 2 : any ? 1 : 0
+  }
+  const nScratch = [0, 0, 0]
   const fastSkipPlan = VOLUME_MARGIN + 3
   const isOutlet = isSpringOutlet(c)
   const isVolcano = isVolcanoChamber(c)
@@ -436,6 +482,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   }
   /** How far the meshed skin is sunk at (s, t): only near the box's sides, to dive under what covers it. */
   const boxSink = (s: number, t: number) => {
+    // Square to the world the box has no sides to dive at: the mesh ends on the zone's edge instead.
+    if (worldFrame) return 0
     const edge = Math.min(s - s0, s1 - s, t - t0, t1 - t)
     return 2.5 * (1 - smoothstep(0, 3, edge))
   }
@@ -447,6 +495,81 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   const coveredAt = (x: number, z: number): boolean => {
     const ix = Math.floor((x + half) * invCell) - g.ix0, iz = Math.floor((z + half) * invCell) - g.iz0
     return ix >= 0 && iz >= 0 && ix < cellsX && iz < cellsZ && covered[iz * cellsX + ix] === 1
+  }
+
+  /**
+   * The far level's voxels are two lattice steps wide, so along the zone's edge its mesh has a vertex
+   * on every second lattice point, while the ring beside it has one on every point. Give the mesh the
+   * points between: each open edge that runs along the zone's edge between two seated vertices is
+   * split at the lattice point in its middle, which lies on the terrain exactly as the ring has it.
+   */
+  const splitSeamEdges = (rockTris: number[], floorTris: number[]): void => {
+    const lists = [rockTris, floorTris]
+    const uses = new Map<number, number>()
+    const edgeId = (u: number, w: number) => (u < w ? u * 4194304 + w : w * 4194304 + u)
+    for (const tris of lists) for (let i = 0; i < tris.length; i += 3) for (let e = 0; e < 3; e++) {
+      const k = edgeId(tris[i + e], tris[i + (e + 1) % 3])
+      uses.set(k, (uses.get(k) ?? 0) + 1)
+    }
+    const added: number[][] = []
+    const made = new Map<number, number>()
+    const midpoint = (u: number, w: number): number => {
+      // Vertices added here carry no key: an edge that ends on one is already split.
+      if (u >= edgeKey.length || w >= edgeKey.length) return -1
+      const ku = edgeKey[u], kw = edgeKey[w]
+      if (ku < 0 || kw < 0) return -1
+      const ux = Math.floor(ku / 8388608) - 4194304, uz = ku % 8388608 - 4194304
+      const wx = Math.floor(kw / 8388608) - 4194304, wz = kw % 8388608 - 4194304
+      const dx = Math.abs(ux - wx), dz = Math.abs(uz - wz)
+      if (!((dx === vL && dz === 0) || (dx === 0 && dz === vL)) || vL !== 2) return -1
+      const id = edgeId(u, w)
+      if (uses.get(id) !== 1) return -1
+      const known = made.get(id)
+      if (known !== undefined) return known
+      const lx = (ux + wx) / 2, lz = (uz + wz) / 2
+      if (pointClass(lx, lz) !== 1) return -1
+      const x = -half + lx * stepL, z = -half + lz * stepL
+      terrainNormalAt(data, x, z, nScratch, 0)
+      const v = count + added.length
+      added.push([
+        Math.fround(x) - c.centreX, Math.fround(terrainSurfaceAt(data, x, z)) + HOLE_SKIN_LIFT, Math.fround(z) - c.centreZ,
+        nScratch[0], nScratch[1], nScratch[2], samplePatch(g, g.volcanic, cell, half, x, z, false), aoBefore(x, z),
+      ])
+      made.set(id, v)
+      return v
+    }
+    for (const tris of lists) {
+      // A triangle in a corner of the zone has two such edges: it is looked at again after each split,
+      // and so are the halves it leaves.
+      for (let i = 0; i < tris.length; i += 3) {
+        for (let e = 0; e < 3; e++) {
+          const u = tris[i + e], w = tris[i + (e + 1) % 3], o = tris[i + (e + 2) % 3]
+          const m = midpoint(u, w)
+          if (m < 0) continue
+          // (u, w, o) becomes (u, m, o) and (m, w, o): same winding, same surface.
+          tris[i] = u; tris[i + 1] = m; tris[i + 2] = o
+          tris.push(m, w, o)
+          i -= 3
+          break
+        }
+      }
+    }
+    if (!added.length) return
+    const total = count + added.length
+    const growF = (old: Float32Array, width: number): Float32Array => { const out = new Float32Array(total * width); out.set(old); return out }
+    const growB = (old: Uint8Array): Uint8Array => { const out = new Uint8Array(total); out.set(old); return out }
+    vPos = growF(vPos, 3); vNor = growF(vNor, 3)
+    vVol = growF(vVol, 1); vSkin = growF(vSkin, 1); vOcc = growF(vOcc, 1); vAo = growF(vAo, 1)
+    vFill = growF(vFill, 1); vMouth = growF(vMouth, 1); vGlow = growF(vGlow, 1); vLift = growF(vLift, 1)
+    under = growB(under); floorVertex = growB(floorVertex); hillV = growB(hillV); closureV = growB(closureV)
+    for (let i = 0; i < added.length; i++) {
+      const v = count + i, a = added[i]
+      vPos[v * 3] = a[0]; vPos[v * 3 + 1] = a[1]; vPos[v * 3 + 2] = a[2]
+      vNor[v * 3] = a[3]; vNor[v * 3 + 1] = a[4]; vNor[v * 3 + 2] = a[5]
+      vVol[v] = a[6]; vAo[v] = a[7]
+      vSkin[v] = 1; vOcc[v] = 1; vLift[v] = HOLE_SKIN_LIFT; hillV[v] = 1; closureV[v] = 1
+    }
+    count = total
   }
 
   const step = (budgetMs: number): CavernVolume | null => {
@@ -478,9 +601,36 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         maxCavityH = plan.maxCavityH; y0 = plan.y0; yTop = plan.yTop
         pv = plan.pv; ps = plan.ps; pt = plan.pt; cellsX = plan.cellsX; cellsZ = plan.cellsZ
         covered = plan.covered; limit = plan.limit
-        nx = Math.ceil((s1 - s0) / voxel) + 1
-        ny = Math.ceil((yTop - y0) / voxel) + 1
-        nz = Math.ceil((t1 - t0) / voxel) + 1
+        if (worldFrame) {
+          // The box in the world's axes: round the cavern's own box and every cell of the zone.
+          let minX = -half + zone!.ix0 * cell, maxX = -half + (zone!.ix1 + 1) * cell
+          let minZ = -half + zone!.iz0 * cell, maxZ = -half + (zone!.iz1 + 1) * cell
+          for (const [bs, bt] of [[s0, t0], [s1, t0], [s0, t1], [s1, t1]]) {
+            toWorld(c, bs, bt, world)
+            if (world.x < minX) minX = world.x
+            if (world.x > maxX) maxX = world.x
+            if (world.z < minZ) minZ = world.z
+            if (world.z > maxZ) maxZ = world.z
+          }
+          gx0L = Math.floor(((minX + half) / stepL - vL) / vL) * vL
+          gz0L = Math.floor(((minZ + half) / stepL - vL) / vL) * vL
+          const cubesX = Math.ceil(((maxX + half) / stepL + vL - gx0L) / vL) + 1
+          const cubesZ = Math.ceil(((maxZ + half) / stepL + vL - gz0L) / vL) + 1
+          originX = -half + (gx0L - vL / 2) * stepL
+          originZ = -half + (gz0L - vL / 2) * stepL
+          // The hill must cross the lattice in every cell of the zone, or that cell would have no ground.
+          if (zone!.yMin - 2 * vox < y0) y0 = zone!.yMin - 2 * vox
+          if (zone!.yMax + 2 * vox > yTop) yTop = zone!.yMax + 2 * vox
+          nx = cubesX + 1
+          ny = Math.ceil((yTop - y0) / vox) + 1
+          nz = cubesZ + 1
+          groundCol = new Float32Array(nx * nz)
+          if (partners.length) partnerColumn = new Float32Array(ny)
+        } else {
+          nx = Math.ceil((s1 - s0) / voxel) + 1
+          ny = Math.ceil((yTop - y0) / voxel) + 1
+          nz = Math.ceil((t1 - t0) / voxel) + 1
+        }
         field = new Float32Array(nx * ny * nz)
         kCursor = 0
         stage = 1
@@ -491,12 +641,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         const sliceStride = ny * nx
         let kDone = 0
         for (; kCursor < nz; kCursor++) {
-          const t = t0 + kCursor * voxel
           const kBase = kCursor * sliceStride
           for (let i = 0; i < nx; i++) {
-            const s = s0 + i * voxel
-            toWorld(c, s, t, world)
-            const before = heightBefore(world.x, world.z)
+            place(i, kCursor)
+            const s = local.s, t = local.t
+            const before = worldFrame ? terrainSurfaceAt(data, world.x, world.z) : heightBefore(world.x, world.z)
+            if (worldFrame) groundCol[kCursor * nx + i] = before
             const pd = planDistance(c, s, t)
             const ground = real
               ? before - boxSink(s, t)
@@ -504,10 +654,19 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 boxSink(s, t), openGroundSink(before - floorAt(c, s)), 2.5 * smoothstep(SKIN_DIVE, CAVERN_REACH - 2, pd))
             // Tight corridor skip: outside cavity + collar reach, the field is strictly the hill skin (ground - y).
             if (pd > fastSkipPlan) {
-              for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * voxel)
-              continue
+              for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) field[fi] = ground - (y0 + j * vox)
+            } else {
+              rockFieldColumn(c, s, t, y0, vox, ny, ground, field, kBase + i, nx)
             }
-            rockFieldColumn(c, s, t, y0, voxel, ny, ground, field, kBase + i, nx)
+            // A cave whose opening shares cells with this one is cut out of the same rock here, so the
+            // lip they share is one surface in whichever mesh draws the cell.
+            for (let pi = 0; pi < partners.length; pi++) {
+              const o = partners[pi]
+              toLocal(o, world.x, world.z, partnerLocal)
+              if (planDistance(o, partnerLocal.s, partnerLocal.t) > fastSkipPlan) continue
+              rockFieldColumn(o, partnerLocal.s, partnerLocal.t, y0, vox, ny, ground, partnerColumn, 0, 1)
+              for (let j = 0, fi = kBase + i; j < ny; j++, fi += nx) if (partnerColumn[j] < field[fi]) field[fi] = partnerColumn[j]
+            }
           }
           kDone++
           if (deadline !== Infinity && kDone >= 2 && performance.now() >= deadline) {
@@ -515,7 +674,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             return null
           }
         }
-        netStepper = createSurfaceNetsStepper(field, nx, ny, nz)
+        netStepper = createSurfaceNetsStepper(field, nx, ny, nz, worldFrame ? { cells: true, terrainDiagonal: true } : {})
         stage = 2
         if (deadline !== Infinity && performance.now() >= deadline) return null
       }
@@ -532,6 +691,13 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         vAo = new Float32Array(count); vFill = new Float32Array(count); vMouth = new Float32Array(count); vGlow = new Float32Array(count)
         under = new Uint8Array(count)
         floorVertex = new Uint8Array(count)
+        if (worldFrame) {
+          hillV = new Uint8Array(count); closureV = new Uint8Array(count); vLift = new Float32Array(count)
+          canon = new Int32Array(count)
+          for (let i = 0; i < count; i++) canon[i] = i
+          edgeKey = new Float64Array(count).fill(-1)
+          seated.clear()
+        }
         vCursor = 0
         stage = 3
         if (deadline !== Infinity && performance.now() >= deadline) return null
@@ -544,10 +710,77 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const v = vCursor
           const v3 = v * 3
           const gx = net.positions[v3], gy = net.positions[v3 + 1], gz = net.positions[v3 + 2]
-          const s = s0 + gx * voxel, t = t0 + gz * voxel
-          let y = y0 + gy * voxel
-          toWorld(c, s, t, world)
-          const original = heightBefore(world.x, world.z)
+          place(gx, gz)
+          const s = local.s, t = local.t
+          let y = y0 + gy * vox
+          // --- A real opening: is this vertex the hill, and where does its voxel sit in the zone? ---
+          let hill = false, zoneClass = 0, ramp = 0, latX = 0, latZ = 0, latKey = -1
+          if (worldFrame) {
+            const cxN = nx - 1, cyN = ny - 1
+            const cellIdx = net.cells![v]
+            const ci = cellIdx % cxN, rest = (cellIdx - ci) / cxN
+            const cj = rest % cyN, ck = (rest - cj) / cyN
+            // The hill crosses this voxel: one of its four upright edges goes from rock below to air
+            // above at the height of the ground there (a roof goes the other way, and the cave's
+            // floor is elsewhere). On a face steeper than one voxel per voxel no upright edge changes
+            // sign inside the voxel at all: there the ground's heights at the four edges span it.
+            let gLo = Infinity, gHi = -Infinity, upright = false
+            for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
+              const lo = ((ck + b) * ny + cj) * nx + ci + a
+              const gAt = (groundCol[(ck + b) * nx + ci + a] - y0) / vox
+              if (gAt < gLo) gLo = gAt
+              if (gAt > gHi) gHi = gAt
+              const below = field[lo] > 0, above = field[lo + nx] > 0
+              if (below !== above) {
+                upright = true
+                if (below && gAt >= cj - 0.5 && gAt <= cj + 1.5) hill = true
+              }
+            }
+            if (!upright) hill = gHi >= cj && gLo <= cj + 1
+            if (hill) {
+              const lx = gx0L + ci * vL, lz = gz0L + ck * vL
+              latX = -half + lx * stepL; latZ = -half + lz * stepL
+              zoneClass = pointClass(lx, lz)
+              if (zoneClass < 2) ramp = 1
+              else {
+                // One voxel in from the edge the vertex goes half way to its lattice point, so the
+                // mesh eases from the terrain's lattice into its own shape.
+                for (let dz = -vL; dz <= vL && ramp === 0; dz += vL) for (let dx = -vL; dx <= vL; dx += vL) {
+                  if ((dx !== 0 || dz !== 0) && pointClass(lx + dx, lz + dz) < 2) { ramp = 0.5; break }
+                }
+              }
+              latKey = (lx + 4194304) * 8388608 + (lz + 4194304)
+              hillV[v] = 1
+              closureV[v] = zoneClass
+            }
+            if (hill && ramp === 1) {
+              // On the zone's edge, or outside it: exactly the terrain's lattice vertex, as the ring
+              // beside it has it (realHoles.ts `vertex`), so the two meshes share the point to the bit.
+              // Every hill voxel stacked over one lattice point lands on it and is welded to the first.
+              const first = seated.get(latKey)
+              if (first !== undefined) canon[v] = first
+              else seated.set(latKey, v)
+              if (zoneClass === 1) edgeKey[v] = latKey
+              const fx = Math.fround(latX), fz = Math.fround(latZ)
+              terrainNormalAt(data, latX, latZ, nScratch, 0)
+              vPos[v3] = fx - c.centreX
+              vPos[v3 + 1] = Math.fround(terrainSurfaceAt(data, latX, latZ)) + HOLE_SKIN_LIFT
+              vPos[v3 + 2] = fz - c.centreZ
+              vNor[v3] = nScratch[0]; vNor[v3 + 1] = nScratch[1]; vNor[v3 + 2] = nScratch[2]
+              vVol[v] = samplePatch(g, g.volcanic, cell, half, latX, latZ, false)
+              vSkin[v] = 1
+              vAo[v] = aoBefore(latX, latZ)
+              vOcc[v] = 1; vFill[v] = 0; vMouth[v] = 0; vGlow[v] = 0
+              vLift[v] = HOLE_SKIN_LIFT
+              vDone++
+              if (deadline !== Infinity && vDone >= 1024 && (vCursor & 511) === 511 && performance.now() >= deadline) {
+                vCursor++
+                return null
+              }
+              continue
+            }
+          }
+          const original = worldFrame ? terrainSurfaceAt(data, world.x, world.z) : heightBefore(world.x, world.z)
           const ground = fieldGround(s, t, original)
           // Deep underground interior vertices (`ground - y > 4.5`) always have `cavity - hill < 0.4`
           // so `rockField(...).skin` is identically 0; skip full SDF evaluation on ~90% of vertices.
@@ -586,10 +819,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           fieldGradient(field, nx, ny, nz, gx, gy, gz, grad)
           // Out of the rock, turned from the cavern's frame into the world's.
-          let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
+          let nX = worldFrame ? -grad.x : -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y
+          let nZ = worldFrame ? -grad.z : -(grad.x * c.dirZ + grad.z * c.dirX)
           let vx = world.x, vz = world.z
           if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
-            normalBefore(world.x, world.z, nb)
+            if (worldFrame) {
+              terrainNormalAt(data, world.x, world.z, nScratch, 0)
+              nb.x = nScratch[0]; nb.y = nScratch[1]; nb.z = nScratch[2]
+            } else normalBefore(world.x, world.z, nb)
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
@@ -607,7 +844,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // hillSkin >= 0.58) the uncarved HoleSkin already covers the cliff face, so gently
             // duck outer collar vertices behind HoleSkin along -nb to prevent Z-fighting while
             // keeping zero gap at the cut lip itself.
-            if (real && hillSkin > 0.62 && !onFloor && !underFloor) {
+            if (real && !worldFrame && hillSkin > 0.62 && !onFloor && !underFloor) {
               const tuck = 0.14 * smoothstep(0.62, 0.98, hillSkin)
               vx -= nbx * tuck
               y -= nby * tuck
@@ -638,6 +875,22 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
+          }
+          if (worldFrame && hill) {
+            // Inside the zone the hill part of the mesh lies on the terrain's own surface wherever the
+            // cave has not rounded it away, and eases onto the lattice toward the zone's edge.
+            const onHill = Math.max(ramp, smoothstep(0.9, 0.999, hillSkin))
+            if (onHill > 0) {
+              if (ramp > 0) { vx += (latX - vx) * ramp; vz += (latZ - vz) * ramp }
+              const surface = terrainSurfaceAt(data, vx, vz) + HOLE_SKIN_LIFT
+              y += (surface - y) * onHill
+              terrainNormalAt(data, vx, vz, nScratch, 0)
+              nX += (nScratch[0] - nX) * onHill; nY += (nScratch[1] - nY) * onHill; nZ += (nScratch[2] - nZ) * onHill
+              const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
+              nX *= invL; nY *= invL; nZ *= invL
+              if (onHill > skin) skin = onHill
+              vLift[v] = HOLE_SKIN_LIFT * onHill
+            }
           }
           vPos[v3] = vx - c.centreX; vPos[v3 + 1] = y; vPos[v3 + 2] = vz - c.centreZ
           vNor[v3] = nX; vNor[v3 + 1] = nY; vNor[v3 + 2] = nZ
@@ -704,7 +957,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               }
             }
           }
-          if (underFloor) under[v] = 1
+          // A real opening hides nothing: its mesh is one welded skin, and what lies under the floor
+          // outside a mouth is the ground a wheel drives on (#817).
+          if (worldFrame) { /* keep every triangle */ }
+          else if (underFloor) under[v] = 1
           // Skin well inside the grid's cells is hidden under them: only a 1.5 m lap is kept.
           else if (hillSkin > 0.999 && coveredAt(world.x + 1.5, world.z + 1.5) && coveredAt(world.x - 1.5, world.z + 1.5)
             && coveredAt(world.x + 1.5, world.z - 1.5) && coveredAt(world.x - 1.5, world.z - 1.5)) under[v] = 1
@@ -725,12 +981,33 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
         /** Rock triangles that are only looked at: the floor inside. Listed last, left out of the collider. */
         const floorTris: number[] = []
         for (let i = 0; i < net.indices.length; i += 3) {
-          const a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
+          let a = net.indices[i], b = net.indices[i + 1], d = net.indices[i + 2]
+          if (worldFrame) {
+            // One skin: the hill inside the zone, the lip, the tunnel. Hill triangles outside the zone
+            // are the terrain's to draw. Vertices seated on one lattice point are one vertex, and a
+            // triangle that collapses to a line with them is gone.
+            if (hillV[a] && hillV[b] && hillV[d]) {
+              if (!(closureV[a] && closureV[b] && closureV[d])) continue
+              // Three points on the zone's edge can still be the corner of a cell the terrain kept
+              // (between two cells it gave up): the triangle is the zone's only if its middle is.
+              if (closureV[a] < 2 && closureV[b] < 2 && closureV[d] < 2) {
+                const mx = (vPos[a * 3] + vPos[b * 3] + vPos[d * 3]) / 3 + c.centreX
+                const mz = (vPos[a * 3 + 2] + vPos[b * 3 + 2] + vPos[d * 3 + 2]) / 3 + c.centreZ
+                if (!zone!.changed(Math.floor((mx + half) / cell), Math.floor((mz + half) / cell))) continue
+              }
+            }
+            a = canon[a]; b = canon[b]; d = canon[d]
+            if (a === b || b === d || a === d) continue
+            if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)
+            else rockTris.push(a, b, d)
+            continue
+          }
           if (under[a] && under[b] && under[d]) continue
           if (vSkin[a] > 0.999 && vSkin[b] > 0.999 && vSkin[d] > 0.999) skinTris.push(a, b, d)
           else if (floorVertex[a] && floorVertex[b] && floorVertex[d]) floorTris.push(a, b, d)
           else rockTris.push(a, b, d)
         }
+        if (worldFrame && vL > 1) splitSeamEdges(rockTris, floorTris)
         const solidRockIndices = rockTris.length
         for (let i = 0; i < floorTris.length; i++) rockTris.push(floorTris[i])
 
@@ -842,7 +1119,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // Lock outer canonical loop vertices to exact 0.000 m terrain height; give interior skin
               // vertices a 2 cm visual lift to prevent coplanar depth fighting if a coarser clipmap ring
               // keeps outer-ring vertices unsunk at distance (collider keeps exact un-offset heights).
-              const lift = skin.boundaryVertices[i] ? 0 : 0.02
+              const lift = skin.boundaryVertices[i] ? 0 : HOLE_SKIN_LIFT
               skinPos[i3] = wx - c.centreX
               skinPos[i3 + 1] = wy + lift
               skinPos[i3 + 2] = wz - c.centreZ
@@ -862,11 +1139,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             indices: skin ? skin.indices.slice() : new Uint32Array(0),
           }
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
+          // Physics stands on the surface itself: without the drawn mesh's lift, as the ring's collider is.
+          const colliderVertices = rock.positions.slice()
+          if (worldFrame) for (let i = 0; i < rockCount; i++) colliderVertices[i * 3 + 1] -= vLift[rockPart.order[i]]
           stage = 5
           result = {
             ground: realGround,
             rock,
-            collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() },
+            collider: { vertices: colliderVertices, indices: rock.indices.slice() },
             ms: totalMs + (performance.now() - sliceStart),
           }
           return result

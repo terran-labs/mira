@@ -22,8 +22,8 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, caveSkyField, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE, THRESHOLD_OUTSIDE } from '../terrain/caves/skyAccessParams'
 
 type N = any // TSL node
 
@@ -341,6 +341,27 @@ export function caveAccessAt(world: N): N {
   return nodeObject(new CaveAccessNode(world))
 }
 
+class CaveThresholdNode extends ThreeNode {
+  constructor(private readonly world: N) { super() }
+  override getNodeType(): string { return 'float' }
+  override setup(builder: NodeBuilder): ThreeNode {
+    caveAccessHere(builder, this.world)
+    const cached = accessByBuilder.get(builder)
+    return (cached?.threshold ?? float(-THRESHOLD_OUTSIDE)) as ThreeNode
+  }
+}
+/**
+ * Signed metres to the nearest cave threshold at a point (#817, skyAccessNodes.ts caveSkyField):
+ * negative outside, positive inside, the same number in the terrain's ground and the cave's rock, so
+ * the two can cross-fade across a mouth and agree at every point. It rides the sky light's own
+ * lookup: no texture read of its own. Only a material that sets `userData.caveThreshold` gets it;
+ * any other reads fully outside. First use it at the top level of a shader function, never under a
+ * condition (the shared value is assigned where it is first built).
+ */
+export function caveThresholdAt(world: N): N {
+  return nodeObject(new CaveThresholdNode(world))
+}
+
 class CaveFogFloorNode extends ThreeNode {
   constructor(private readonly world: N) { super() }
   override getNodeType(): string { return 'vec3' }
@@ -403,12 +424,21 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
  * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
  * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
  */
-const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N }>()
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N; threshold: N | null }>()
 function caveAccessHere(builder: NodeBuilder, world: N): N {
   const cached = accessByBuilder.get(builder)
   if (cached && cached.world === world) return cached.access
+  // The two materials that meet at a cave mouth also take the signed distance to its threshold (#817),
+  // from the same texture read. Every other lit shader keeps the access alone, unchanged.
+  const wantsThreshold = (builder.material as { userData?: { caveThreshold?: boolean } } | null)?.userData?.caveThreshold === true
+  if (wantsThreshold) {
+    const field = (caveSkyField(world) as N).toVar()
+    const access = field.x as N, threshold = field.y as N
+    accessByBuilder.set(builder, { world, access, threshold })
+    return access
+  }
   const access = (caveSkyAccess(world) as N).toVar()
-  accessByBuilder.set(builder, { world, access })
+  accessByBuilder.set(builder, { world, access, threshold: null })
   return access
 }
 
