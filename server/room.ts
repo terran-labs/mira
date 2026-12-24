@@ -79,6 +79,7 @@ import {
   MAX_BOTS, type BotVehicleKind, type WireVehicleKind,
   CLOSE_REPLACED,
   cleanDropReport,
+  cleanHornHz,
 } from '../shared/protocol'
 // Imported for their side effect of defining world parameters, so the server knows their
 // ranges. Modules that define parameters next to Three.js code cannot be imported here; their
@@ -274,6 +275,8 @@ interface Player {
   /** A Plasma Thunder charge the room has relayed and not yet seen end, and the server ms of its last relay. */
   charging?: boolean
   chargeAt?: number
+  /** Server ms of the horns the room relayed for this player in the last minute, oldest first (#847). */
+  horns?: number[]
   /** Live Pesters (Gear lane): shot id to server ms of launch. Capped at pester.max. */
   pesters: Map<number, number>
   /** Who each live Pester chases. */
@@ -306,6 +309,13 @@ const MAX_JSON_PER_SECOND = 40
 const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
 const CHARGE_RELAY_MS = 80
+/**
+ * The least time between two relayed horns from one vehicle (#847). The game spaces its own
+ * horn at 600 ms; this sits just under, so jitter on the way here never eats an honest honk.
+ */
+export const HORN_RELAY_MS = 500
+/** The most horns one vehicle may have relayed in any minute: nobody becomes a car alarm. */
+export const HORNS_PER_MINUTE = 20
 /** Seconds a `held` stuck report keeps a player off the hill if its `freed` never arrives. */
 const HELD_STUCK_S = 600
 /**
@@ -864,6 +874,9 @@ export class Room {
         if (actor) this.onCharge(peer, actor, msg.c)
         break
       }
+      case 'horn':
+        this.onHorn(peer, player, msg.hz)
+        break
       case 'creature':
         this.onCreature(player, msg.e)
         break
@@ -1672,6 +1685,7 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      horn: true,
       creatures: this.liveCreatures(),
       ufo: this.liveUfoVisit(),
       portalSync: true,
@@ -2440,6 +2454,26 @@ export class Room {
       player.chargeAt = now
     }
     this.broadcast({ type: 'charge', from: player.info.id, c }, peer)
+  }
+
+  /**
+   * A player's horn (#847), passed to everyone else to hear from that vehicle. Nothing in the
+   * room depends on it. Dropped without a word when the pitch is not a number, the vehicle is
+   * not reporting or is paused, the player is muted here, or they are honking faster than the
+   * game itself allows.
+   */
+  private onHorn(peer: Peer, player: Player, raw: unknown): void {
+    const hz = cleanHornHz(raw)
+    if (hz === null || player.info.muted || player.heldUntil) return
+    const now = this.now()
+    const st = player.lastState
+    if (!st || st.paused || now - player.lastStateAt > RESPONDING_MS) return
+    const horns = player.horns ??= []
+    while (horns.length && now - horns[0] >= 60_000) horns.shift()
+    if (horns.length >= HORNS_PER_MINUTE) return
+    if (horns.length && now - horns[horns.length - 1] < HORN_RELAY_MS) return
+    horns.push(now)
+    this.broadcast({ type: 'horn', from: player.info.id, hz }, peer)
   }
 
   /**

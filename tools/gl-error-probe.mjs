@@ -6,12 +6,18 @@
 // pipeline requested after entry is counted. Manual preparation under its opaque veil is timed
 // separately. Fails on GL errors and exposed builds. Written for v26.11.2601, whose WebGL 2 build polled deleted programs every
 // frame (GL_INVALID_VALUE from getProgramParameter COMPLETION_STATUS_KHR).
+//
+// MIRA_PROBE_GFX=5 names the graphics level, MIRA_PROBE_BACKENDS=webgpu the backends, and
+// MIRA_PROBE_DROP=1 also drops the post effects and brings them back, as automatic quality does on
+// a slow machine: a quiet one never would, and that is when Ultra rebuilt the scenery (#882, #915).
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 const dir = process.argv[2] ?? '.'
 const host = process.argv[3] === "beta" ? "beta.localhost" : "127.0.0.1"
 const phone = process.argv[4] === 'phone'
-const graphics = process.argv[4] ? `&gfx=${phone ? 2 : 4}` : ''
+const level = process.env.MIRA_PROBE_GFX || (process.argv[4] ? (phone ? 2 : 4) : '')
+const graphics = level === '' ? '' : `&gfx=${level}`
+const backends = (process.env.MIRA_PROBE_BACKENDS || 'webgl,webgpu').split(',').map((s) => s.trim()).filter(Boolean)
 const fromLobby = process.argv[5] === 'from-lobby'
 // The world(s) probed: Alpine unless MIRA_PROBE_PLANET names one or a comma-separated list
 // (e.g. archipelago,volcanic shares one serveStable + Chromium launch, #706).
@@ -20,7 +26,7 @@ let failed = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 for (const planet of planets) {
-for (const backend of ['webgl', 'webgpu']) {
+for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
 const page = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, deviceScaleFactor: phone ? 2 : 1 })
 await page.addInitScript(() => {
@@ -133,6 +139,17 @@ const qualityPhase = async (name, run) => {
   await page.waitForTimeout(150)
   await waitForQuality()
   await page.waitForTimeout(2500)
+}
+if (process.env.MIRA_PROBE_DROP) {
+  const setPost = (rung) => { window.mira.game.quality.governor.rung = rung }
+  for (const [name, rung, tier] of [['effects dropped', 1, 'base'], ['effects back', 0, 'full']]) {
+    await page.evaluate((n) => { window.__phase = n }, name)
+    await page.evaluate(setPost, rung)
+    await page.waitForTimeout(3000)
+    const drawnTier = await page.evaluate(() => window.mira.game.postChain?.built?.tier)
+    // A drop that never happened proves nothing, so it fails instead of passing quietly.
+    if (drawnTier !== tier) { failed = true; console.log(`${label}: ${name} did not happen (post effects are ${drawnTier}, expected ${tier})`) }
+  }
 }
 await qualityPhase('quality change', () => window.mira.game.quality.setLevel(Math.max(0, window.mira.game.quality.governor.level - 1)))
 await qualityPhase('quality back', () => window.mira.game.quality.setLevel(window.mira.game.quality.governor.level + 1))
