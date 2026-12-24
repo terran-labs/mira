@@ -232,8 +232,8 @@ export function shaftTile(px: number, py: number, pz: number, radius: number): {
   return { x: px * k, z: pz * k }
 }
 
-/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor and `cloudMost` sky.shaftCloudShade. */
-export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7, blend: 1 }
+/** What the sky's shader reads for the shafts, written by Environment each frame. `strength` 0 skips all of it. `crisp` is the space sun's share (spaceSunCrisp). `skyFloor` is sky.shaftSkyFloor and `cloudMost` sky.shaftCloudShade. `table` is the shade table's strength (sky.shadeTable, #954), 0 wherever `strength` shades the sky's own steps. */
+export const atmoShade = { strength: 0, invSize: 1 / 2048, camX: 0, camZ: 0, top: 500, landTop: 260, cloud: 0, cloudHeight: 380, weatherInvSize: 1 / 2048, crisp: 0, skyFloor: 0, cloudMost: 0.7, blend: 1, table: 0 }
 const blankHalf = new DataTexture(new Uint16Array(4), 1, 1, RGBAFormat, HalfFloatType)
 blankHalf.name = 'Limb shaft shade stand-in'
 // Match the real shade map's filter and wrap state BEFORE texture() builds the
@@ -263,6 +263,8 @@ const shadeCeiling = (uv: N): N => {
 const shadeLandTopU: N = liveU(260, () => atmoShade.landTop)
 const shadeSkyFloorU: N = liveU(0, () => atmoShade.skyFloor)
 const shadeCloudMostU: N = liveU(0.7, () => atmoShade.cloudMost)
+/** The shade table's strength now, for a table that holds the shaded sky itself (SkyViewLut.ts). */
+export const shadeTableU: N = liveU(0, () => atmoShade.table)
 /**
  * How far the sun has sharpened, 0 to 1 (issue 387, sky.spaceSun): none in the planet's full
  * air, all of it above the air, by the setting. `air` is the air at the camera, 1 at the sea
@@ -327,6 +329,19 @@ const CLOUD_SHELL_DETAIL = 5
 export interface AtmoRayVars { light: N; through: N; column: N; ground: N }
 
 /**
+ * How the shade table's march differs from the dome's (sky.shadeTable, #954). Chosen in JavaScript as the graph
+ * is built: without it atmoMarchNode is the shipped march, word for word.
+ */
+export interface AtmoTableShade {
+  /** How strong the shade is, in place of sky.limbShafts' strength, which is 0 at the levels that read the table. */
+  readonly strength: N
+  /** Steps along the ray, in place of the level's own. */
+  readonly steps: number
+  /** If given, takes the share of the ray's light the shade leaves, per channel: 1 where the ray carries no light. */
+  readonly kept?: N
+}
+
+/**
  * Hardware f16 atmosphere scattering step for WebGPU devices with `shader-f16`.
  * Keeps ray-sphere geometry (t, pr, h) in f32 while executing the per-step vec3 exp()
  * and Rayleigh/Mie scattering accumulation in native vec3<f16> (2x ALU throughput, half register pressure).
@@ -372,8 +387,9 @@ function atmoScatterStepNode(
  * the air it crossed and whether it ends on the planet into `out` (vars the caller declared).
  * Call inside a shader function, under `If(atmoOn)`.
  */
-export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N, includeLimbShafts = true): void {
-  const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = atmoU.light.y as N
+export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, cosThetaIn?: N, mieParams?: N, includeLimbShafts = true, table?: AtmoTableShade): void {
+  const R = atmoU.shape.x as N, h0 = atmoU.shape.z as N, steps = (table ? float(table.steps) : atmoU.light.y) as N
+  const shadeStrength = (table ? table.strength : shadeU.x) as N
   const top = atmoU.derived.x as N, rc = atmoU.derived.y as N
   // The solid ground: the planet's own sphere from height 0 up, lower below it (skyGroundRadius).
   const Rg = atmoU.floor.x as N
@@ -405,7 +421,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const tauMPhase = vec3(0.0).toVar() as N
       const rcSunY = float(0.0).toVar() as N
       const sunDotStep = float(0.0).toVar() as N
-      const ds = t1.sub(t0).mul(invStepsU).toVar() as N
+      const ds = t1.sub(t0).mul(table ? float(1 / table.steps) : invStepsU).toVar() as N
       // Skip Rayleigh/Mie phase math on deep-night frames where sunScale == 0.
       If(hasSunLight, () => {
         const c = cosTheta.mul(0.5).add(0.5).toVar() as N
@@ -443,7 +459,7 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const rc2 = atmoU.derived.w as N
       const b2 = b.mul(2.0).toVar() as N
       // Hoist loop-invariant limb-shaft projection and threshold terms outside the 8-12 step march.
-      const shaftOn = includeLimbShafts ? shadeU.x.greaterThan(0.001).toVar() as N : null
+      const shaftOn = includeLimbShafts ? shadeStrength.greaterThan(0.001).toVar() as N : null
       // The land's shadow: one cell of the shade map in metres (shadeU.y is 1 / world size). The step's own
       // length is covered by shaftLandStep, the share of the step clear of the shadow (#823).
       const shaftSoft = includeLimbShafts ? max(float(SHAFT_SOFT), float(1 / SKY_SHADE_CELLS).div(max(shadeU.y, 1e-9))).toVar() as N : null
@@ -465,6 +481,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       const blueSky = max(float(0.0), tauR.z.sub(tauR.x)).div(max(tauR.z, float(1e-6))).toVar() as N
       const colR = float(0.0).toVar() as N, colM = float(0.0).toVar() as N
       const light = vec3(0.0).toVar() as N
+      // The same light with no shade on it, for the share the shade leaves (the shade table only).
+      const plain = table?.kept ? vec3(0.0).toVar() as N : null
       const t = t0.add(ds.mul(0.5)).toVar() as N
       const sunDot = rcSunY.add(t.mul(cosTheta)).toVar() as N
       Loop(ATMO_MAX_STEPS, ({ i }: N) => {
@@ -511,6 +529,14 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
             stepLocal.assign(max(0.0, float(1.0).sub(exp(float(CUTOFF_ANGLE).sub(acos(hStep)).mul(-LOCAL_SUN.invSteepness)))).mul(LOCAL_SUN.invZenith))
           })
           const stepSun = mix(float(1.0), stepLocal, localU).toVar() as N
+          // Scattering is in proportion to the step's sun, so the table works one step out once and shades it after.
+          const stepKept = plain ? float(1.0).toVar() as N : null
+          const addLight = (rgb: N): void => {
+            if (!plain) { light.addAssign(rgb); return }
+            const own = vec3(rgb).toVar() as N
+            plain.addAssign(own)
+            light.addAssign(own.mul(stepKept))
+          }
           // Shafts (sky.limbShafts): the land's shadow and the clouds take their share of this step's sun.
           // Omitted at compile time when sky.limbShafts is off (Minimal/Low/Medium) so 2 texture reads and atan() leave the loop.
           // The step's two ends, for the share of it in the land's shadow (#823).
@@ -555,7 +581,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
               lit.assign(mix(lit, float(1.0), beyondTile))
               // The sky light scattered more than once stays inside the shadow (sky.shaftSkyFloor, #556).
               const shadedLit = mix(shadeSkyFloorU, float(1.0), lit)
-              stepSun.mulAssign(mix(float(1.0), shadedLit, shadeU.x))
+              const kept = mix(float(1.0), shadedLit, shadeStrength)
+              if (stepKept) stepKept.assign(kept)
+              else stepSun.mulAssign(kept)
             })
           })
           If(stepSun.greaterThan(1e-4), () => {
@@ -570,9 +598,9 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
                 ozScale.assign(exp(exR.mul(-SUN_PATH_OZONE_G).mul(blueSky).mul(sunPathPinU)))
               })
               const stepRgb = atmoScatterStepNode(midR, midM, dR, dM, msSun, negTauR, negTauM, tauRPhase, tauMPhase)
-              light.addAssign(vec3(stepRgb.x, stepRgb.y.mul(ozScale), stepRgb.z))
+              addLight(vec3(stepRgb.x, stepRgb.y.mul(ozScale), stepRgb.z))
             }).Else(() => {
-              light.addAssign(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
+              addLight(atmoScatterStepNode(midR, midM, dR, dM, stepSun, negTauR, negTauM, tauRPhase, tauMPhase))
             })
           })
           sunDot.addAssign(sunDotStep)
@@ -585,6 +613,8 @@ export function atmoMarchNode(direction: N, sunDir: N, g: N, out: AtmoRayVars, c
       out.light.assign(light.mul(float(1.0).add(duskLiftU.mul(smoothstep(0.6, -0.2, clamp(cosTheta, -1.0, 1.0))))))
       out.through.assign(exp(negTauR.mul(colR).add(negTauM.mul(colM))))
       out.column.assign(colR)
+      // The small term takes the share to 1 where there is no light to shade, with no division by nothing.
+      if (plain) table!.kept.assign(clamp(light.add(1e-6).div(plain.add(1e-6)), 0.0, 1.0))
     })
   })
 }

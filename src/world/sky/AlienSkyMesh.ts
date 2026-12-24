@@ -41,7 +41,7 @@ import type { FogLayers } from '../weather/fog'
 import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../weather/unifiedFog'
 import { seaShieldOpenSoft } from '../water/seaShield'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyShadeTable, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
 import { sharedWeather } from '../weather/params'
 import { sharedDomeTurn } from '../weather/weatherStateNodes'
@@ -62,8 +62,9 @@ import { iceHaloSky } from './sunOpticsNodes'
 import { SUN_LOOK_PHYSICAL } from './sunOptics'
 import { sunDogForceFloor, sunDogWorldAffinity } from './sunDogOccurrence'
 import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
-import { spaceSunU, atmoMarchNode, atmoOn, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
-import { SkyViewLut } from './SkyViewLut'
+import { spaceSunU, atmoMarchNode, atmoOn, atmoShade, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
+import { SkyViewLut, type SkyTableKind } from './SkyViewLut'
+import { shadeTableBuilt } from './shadeTable'
 import { galacticSkyNode } from './galacticSky'
 import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -1009,6 +1010,10 @@ export class AlienSkyMesh extends Mesh {
   disposeViewLut: () => void = () => {}
   /** Access the active Sky-View LUT instance for diagnostics and tests (null when unused). */
   getViewLut: () => SkyViewLut | null = () => null
+  /** The shade table a sky that marches its own light reads (sky.shadeTable), null while none is built. */
+  getShadeTable: () => SkyViewLut | null = () => null
+  /** Whether the sky's shader now takes the shade in its own steps, at the strength sky.limbShafts gives. */
+  marchesShade: () => boolean = () => false
 
   readonly marsCirrus = uniform(new Vector4(0, 7, 1, 0))
   readonly marsCirrusWind = uniform(new Vector2(MARS_WIND[0], MARS_WIND[1]))
@@ -1460,21 +1465,19 @@ export class AlienSkyMesh extends Mesh {
       return lowSunGraded(base, gradeIn, glowTintIn)
     }
 
-    let viewLut: SkyViewLut | null = null
-    const ensureViewLut = (): SkyViewLut => {
-      if (!viewLut) {
-        viewLut = new SkyViewLut({
-          sunDirection: this.sunDirection,
-          mieDirectionalG: this.mieDirectionalG,
-          mieParams: this.mieParams,
-          glowTint: this.glowTint,
-          duskTint: this.duskTint,
-          sunTerms,
-          gradePlanetarySky,
-        })
-      }
-      return viewLut
-    }
+    // One table for each thing a graph can ask of it, made when a graph first does. The cached graphs below keep reading theirs.
+    const tables: Partial<Record<SkyTableKind, SkyViewLut>> = {}
+    const ensureTable = (kind: SkyTableKind): SkyViewLut => tables[kind] ??= new SkyViewLut({
+      sunDirection: this.sunDirection,
+      mieDirectionalG: this.mieDirectionalG,
+      mieParams: this.mieParams,
+      glowTint: this.glowTint,
+      duskTint: this.duskTint,
+      sunTerms,
+      gradePlanetarySky,
+    }, kind)
+    /** How much of the shade table shows: none until the table has been drawn, so the sky is never read from an empty one. */
+    const shadeShareU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => tables.shade?.ready ? atmoShade.table : 0) as N
 
     const buildSkyColorNode = (
       sunLookMode: number,
@@ -1494,6 +1497,7 @@ export class AlienSkyMesh extends Mesh {
       paintedLook: 0 | 1 | 2 | 3,
       volcanic: VolcanicSky,
       includeSkyBanks: boolean,
+      shadeTable: boolean,
     ) => Fn(() => {
       const includePaintedDeck = paintedLook > 0
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
@@ -1574,7 +1578,7 @@ export class AlienSkyMesh extends Mesh {
         const cheapRayLight = includePreethamFallback ? vec3(0.0).toVar() as N : null
         const atmoBranch = () => {
           if (useViewLut) {
-            const lut = ensureViewLut()
+            const lut = ensureTable(shadeTable ? 'shadedSky' : 'sky')
             const rc = atmoU.derived.y as N
             const Rg = atmoU.floor.x as N
             const dirFlat = length(direction.xz).toVar() as N
@@ -1591,6 +1595,11 @@ export class AlienSkyMesh extends Mesh {
             atmoMarchNode(direction, sunDir, this.mieDirectionalG as N, ray, cosTheta, this.mieParams as N, includeLimbShafts)
             air.assign(min(ray.column, 1.0).mul(atmoU.extra.w))
             open.assign(float(1.0).sub(ray.ground))
+            // The shade the steps above left out (sky.shadeTable), on the light itself: the grading raises it to a power.
+            if (shadeTable) If(shadeShareU.greaterThan(0.001), () => {
+              const kept = ensureTable('shade').sampleNode(direction, ray.ground.greaterThan(0.5)).rgb
+              ray.light.mulAssign(mix(vec3(1.0), kept, shadeShareU))
+            })
             graded.assign(gradePlanetarySky(ray, grade, this.glowTint as N, this.duskTint as N, direction))
             Fex.assign(ray.through)
           }
@@ -2536,6 +2545,9 @@ export class AlienSkyMesh extends Mesh {
         // it as they build.
         roomClock: sharedWeather(),
         includeSkyBanks: Boolean(this.skyBanks?.openBank),
+        // Not a latch either, and the same at every level: a sky whose own steps take the shade skips the read by a
+        // uniform, so an Auto drop out of it turns the table on and builds nothing.
+        shadeTable: shadeTableBuilt(),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2557,6 +2569,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.roomClock ? (1 << 22) : 0)
       | (f.volcanic << 23)
       | (f.includeSkyBanks ? (1 << 26) : 0)
+      | (f.shadeTable ? (1 << 27) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2568,7 +2581,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic, f.includeSkyBanks,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic, f.includeSkyBanks, f.shadeTable,
         )
         skyColorCache.set(key, cached)
       }
@@ -2608,19 +2621,26 @@ export class AlienSkyMesh extends Mesh {
       this.latchedLiquidMode = next
       syncSkyTier()
     }
+    /** The table the shader in use reads, or null for none. */
+    const tableInUse = (): SkyViewLut | null => skyFlags.useViewLut
+      ? ensureTable(skyFlags.shadeTable ? 'shadedSky' : 'sky')
+      : skyFlags.shadeTable ? ensureTable('shade') : null
     this.updateViewLut = (renderer: WebGPURenderer) => {
-      if (!skyFlags.useViewLut) return
-      ensureViewLut().update(renderer)
+      const table = tableInUse()
+      // While the sky's own steps take the shade the table is only built, on a covered draw, ready for an Auto drop.
+      if (table?.kind === 'shade' && !(atmoShade.table > 0)) table.discover(renderer)
+      else table?.update(renderer)
     }
-    this.discoverViewLut = (renderer: WebGPURenderer) => {
-      if (!skyFlags.useViewLut) return
-      ensureViewLut().discover(renderer)
-    }
+    this.discoverViewLut = (renderer: WebGPURenderer) => { tableInUse()?.discover(renderer) }
     this.disposeViewLut = () => {
-      viewLut?.dispose()
-      viewLut = null
+      for (const kind of Object.keys(tables) as SkyTableKind[]) {
+        tables[kind]?.dispose()
+        delete tables[kind]
+      }
     }
-    this.getViewLut = () => viewLut
+    this.getViewLut = () => tables[skyFlags.shadeTable ? 'shadedSky' : 'sky'] ?? null
+    this.getShadeTable = () => tables.shade ?? null
+    this.marchesShade = () => skyFlags.includeLimbShafts
     const unlistenTier = params.onChange((id) => {
       if (
         id === qualityLevel.def.id
@@ -2651,6 +2671,7 @@ export class AlienSkyMesh extends Mesh {
         || id === 'terrain.snowLine'
         || id === 'post.clouds'
         || id === skyPaintedDeck.def.id
+        || id === skyShadeTable.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
