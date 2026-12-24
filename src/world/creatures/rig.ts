@@ -53,7 +53,7 @@ interface Footing { ground?: CreatureGround; x: number; z: number; up: THREE.Vec
 /** The slope last felt under each foot. A planted foot stays where it is, and so does its slope. */
 const felt = new WeakMap<LegJoints, Footing>()
 
-const lay = { slope: 0, lift: 0 }
+const footing = { slope: 0, lift: 0 }
 /**
  * How a stiff sole lies along one line over the ground: its slope, and how far its middle is held off the ground.
  * At the lip of a ledge it lies on the gentler side, on the ledge and not over the drop. At the foot of a rise it
