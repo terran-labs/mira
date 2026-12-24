@@ -22,20 +22,33 @@ const seed = flag('seed', '751482')
 const sunY = Number(flag('sunY', '0.116'))
 const tag = flag('tag', 'tip')
 const VIEW = { desktop: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } }
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 // The whole job is bounded: a hung page must not hold a heavy slot.
 setTimeout(() => { console.log('fig-far-shots: deadline reached, giving up'); process.exit(2) }, 45 * 60 * 1000).unref()
 
-// The owner's report, 24 December 2026: Buggy and orbit camera. The camera looked about 26
-// degrees below level along -X (the buggy sat two thirds of the way down his frame).
+// The owner's report, 24 December 2026: Buggy and orbit camera, looking along -X. His pitch and
+// field of view are not in the report. In his frame the horizon is 12 per cent down and the buggy
+// 65 per cent down, 41 degrees apart from this eye: a 77 degree view pitched 29 degrees down.
 const PLAYER = { x: 411.2, z: -510.7 }
 const EYE = { x: 418.2, y: 11.7, z: -510.9 }
-const LOOK = { x: -0.899, y: -0.438, z: 0.01 }
+const pitch = Number(flag('pitch', '-29')) * Math.PI / 180
+const LOOK = { x: -Math.cos(pitch), y: Math.sin(pitch), z: 0.01 }
+const FOV = Number(flag('fov', '77'))
 /** What is switched for each held frame at the owner's pose. Every id is restored after its frame. */
 const HOLDS = {
   asplayed: {},
-  'shadows-off': { 'gfx.shadowQuality': 0 },
   'aerial-off': { 'weather.aerial': 0 },
+  'banks-off': { 'weather.fogBanks': 0 },
+  'density-off': { 'weather.hazeDensity': 0 },
   'haze-off': { 'weather.aerial': 0, 'weather.hazeDensity': 0, 'weather.fogBanks': 0, 'weather.fogDensity': 0 },
+}
+/** What each probe changes on the 'Tropic canopy flora' material. */
+const PROBES = {
+  'coverage-off': 'alphaToCoverage off: bark is drawn solid or not at all',
+  'solid': 'no alpha test, no coverage, no opacity node: every fragment solid',
+  'no-fog': 'the scene fog is not applied to this material',
+  'no-map': 'no atlas texture: vertex colour only',
+  'no-bump': 'no bark bump: the geometry normal, as on a phone',
 }
 /** Metres the camera has moved along the ground toward the far group, keeping its height over the ground. */
 const WALK = [15, 30, 45, 60, 75]
@@ -58,7 +71,7 @@ const helpers = () => {
     for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
   }
   window.sunHeight = () => s.game.scene.children.find(o => o.sunDirection?.value)?.sunDirection.value.y ?? null
-  window.look = (eye, dir) => s.camera.setCinematicPose(new V(eye.x, eye.y, eye.z), new V(eye.x + dir.x * 40, eye.y + dir.y * 40, eye.z + dir.z * 40))
+  window.look = (eye, dir, fov) => s.camera.setCinematicPose(new V(eye.x, eye.y, eye.z), new V(eye.x + dir.x * 40, eye.y + dir.y * 40, eye.z + dir.z * 40), fov)
   /** Figs within 20 degrees of the view's centre line on the ground, nearest first. */
   window.figsAhead = (eye, dir) => {
     const len = Math.hypot(dir.x, dir.z), fx = dir.x / len, fz = dir.z / len
@@ -72,9 +85,24 @@ const helpers = () => {
       .sort((a, b) => a.d - b.d)
       .slice(0, 16)
   }
+  window.probeFlora = name => {
+    let material = null
+    s.game.scene.traverse(o => { if (o.material?.name === 'Tropic canopy flora') material = o.material })
+    if (!material) return false
+    const kept = (window.probeKept ??= { alphaToCoverage: material.alphaToCoverage, alphaTest: material.alphaTest, opacityNode: material.opacityNode, fog: material.fog, map: material.map, normalNode: material.normalNode })
+    Object.assign(material, kept)
+    if (name === 'coverage-off') material.alphaToCoverage = false
+    if (name === 'solid') Object.assign(material, { alphaToCoverage: false, alphaTest: 0, opacityNode: null })
+    if (name === 'no-fog') material.fog = false
+    if (name === 'no-map') material.map = null
+    if (name === 'no-bump') material.normalNode = null
+    material.needsUpdate = true
+    return true
+  }
   window.frameFacts = (eye, dir) => ({
     sunY: +(window.sunHeight() ?? NaN).toFixed(3),
     level: s.game.quality.governor.level,
+    player: (p => ({ x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1) }))(s.player.object.position),
     flora: s.terrain.tropicFlora.getStats(),
     figs: window.figsAhead(eye, dir),
   })
@@ -84,12 +112,15 @@ const report = []
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
   for (const size of sizes) {
-    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone' })
+    // A phone-sized window is not a phone page: the game tells a phone by its user agent (src/core/device.ts).
+    const page = await browser.newPage({ viewport: VIEW[size], deviceScaleFactor: size === 'phone' ? 2 : 1, isMobile: size === 'phone', hasTouch: size === 'phone', ...(size === 'phone' ? { userAgent: PHONE_AGENT } : {}) })
     const errors = []
     page.on('pageerror', e => errors.push(e.message))
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
     await page.goto(`${base}?planet=archipelago&seed=${seed}&autoplay=1&vehicle=buggy&daydream=0&room=fig1013-${tag}-${size}-${Date.now().toString(36)}`)
     await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning, null, { timeout: 300000 })
+    const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+    if (profile !== (size === 'phone' ? 'mobile' : 'desktop')) throw new Error(`the game runs its ${profile} profile on a ${size} page`)
     await page.evaluate(helpers)
     const world = await page.evaluate(({ PLAYER }) => {
       const { params, game, terrain, player } = window.mira
@@ -120,12 +151,27 @@ try {
       const facts = await page.evaluate(({ eye, dir }) => window.frameFacts(eye, dir), { eye, dir: LOOK })
       const file = `${tag}-${size}-${name}.png`
       await page.screenshot({ path: `${out}/${file}` })
-      const row = { file, tag, size, name, hour: +hour.toFixed(2), eye, ...extra, ...facts, errors: errors.splice(0) }
+      const row = { file, tag, size, profile, name, hour: +hour.toFixed(2), eye, ...extra, ...facts, errors: errors.splice(0) }
       report.push(row)
       console.log(JSON.stringify({ file, sunY: row.sunY, level: row.level, flora: row.flora, nearest: row.figs.slice(0, 4) }))
     }
+    // Park the buggy where the owner's was. The entry sequence can seat the vehicle on its pad
+    // after an early teleport (the first runs filmed an empty clearing), so place it again here
+    // and fail the take if it is not there.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const off = await page.evaluate(({ PLAYER }) => {
+        const { terrain, player, game } = window.mira, V = game.camera.position.constructor
+        const p = player.object.position, off = Math.hypot(p.x - PLAYER.x, p.z - PLAYER.z)
+        if (off > 3) player.teleport(new V(PLAYER.x, terrain.heightAt(PLAYER.x, PLAYER.z) + 1.2, PLAYER.z), Math.PI / 2)
+        game.input.external.brakes = true
+        return off
+      }, { PLAYER })
+      if (off <= 3) break
+      if (attempt === 3) throw new Error(`the buggy is ${off.toFixed(0)} m from the owner's spot after three teleports`)
+      await ticks(page, 90)
+    }
     // The owner's pose, held. The camera eases to it, the suspension settles and the exposure adapts.
-    await page.evaluate(({ eye, dir }) => window.look(eye, dir), { eye: EYE, dir: LOOK })
+    await page.evaluate(({ eye, dir, fov }) => window.look(eye, dir, fov), { eye: EYE, dir: LOOK, fov: FOV })
     await ticks(page, 420)
     for (const [name, values] of Object.entries(HOLDS)) {
       const before = await page.evaluate(values => {
@@ -138,16 +184,29 @@ try {
       await page.evaluate(kept => { for (const [id, value] of Object.entries(kept)) window.mira.params.set(id, value) }, before)
       await ticks(page, 30)
     }
+    // Probes of the fig's own material at the held pose (--probe): which part of it turns far bark
+    // grey. Each one is undone before the next. These rebuild the material, which a capture may do.
+    if (flags.includes('--probe')) {
+      for (const name of Object.keys(PROBES).filter(n => !flag('only', '') || flag('only', '').split(',').includes(n))) {
+        const found = await page.evaluate(name => window.probeFlora(name), name)
+        await ticks(page, 150)
+        await shot(`probe-${name}`, EYE, { probe: name, found })
+        await page.evaluate(() => window.probeFlora(null))
+        await ticks(page, 60)
+      }
+      await page.close()
+      continue
+    }
     // The walk in: the same look, the camera moved along the ground toward the far group.
     for (const metres of WALK) {
-      const eye = await page.evaluate(({ EYE, LOOK, PLAYER, metres }) => {
+      const eye = await page.evaluate(({ EYE, LOOK, PLAYER, metres, FOV }) => {
         const t = window.mira.terrain, len = Math.hypot(LOOK.x, LOOK.z)
         const x = EYE.x + (LOOK.x / len) * metres, z = EYE.z + (LOOK.z / len) * metres
         const over = EYE.y - t.heightAt(PLAYER.x, PLAYER.z)
         const eye = { x, y: t.heightAt(x, z) + over, z }
-        window.look(eye, LOOK)
+        window.look(eye, LOOK, FOV)
         return eye
-      }, { EYE, LOOK, PLAYER, metres })
+      }, { EYE, LOOK, PLAYER, metres, FOV })
       await ticks(page, 240)
       await shot(`walk-${String(metres).padStart(2, '0')}m`, eye, { metres })
     }

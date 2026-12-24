@@ -21,14 +21,6 @@ class Surface {
   faces: number[] = []
   /** Tubes fit their rings to the whole radius profile instead of point-sampling it. See tube(). */
   fit = false
-  /**
-   * The trunk radius whose girth spans the whole bark tile; 0 gives every tube the whole tile.
-   * A thinner bark tube takes a share in proportion, centred in the tile, so the grain keeps
-   * one size from trunk to root, and a root a few pixels wide no longer squeezes the whole
-   * tile into them and reads the coarse atlas levels where bark blends into its neighbours.
-   */
-  girth = 0
-  private span = 1
   patch(n: number, m: number, tile: number, point: Point) {
     const start = this.pos.length / 3
     for (let j = 0; j <= m; j++)
@@ -38,7 +30,7 @@ class Surface {
         const [p, c, l = 0] = point(u, v)
         this.pos.push(...p.toArray())
         this.rgb.push(...c.toArray())
-        this.uv.push(((tile % 2) + 0.5 + 0.988 * this.span * (u - 0.5)) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
+        this.uv.push(((tile % 2) + 0.006 + 0.988 * u) / 2, ((tile >> 1) + 0.006 + 0.988 * v) / 2)
         this.botanics.push(tile === 2 ? 0 : 1, l)
         if (i < n && j < m) {
           const a = start + j * (n + 1) + i,
@@ -82,21 +74,18 @@ class Surface {
       for (let i = m - 1; i >= 0; i--) load[i] = (load[i] - side * load[i + 1]) / diag[i]
       ring = (t) => Math.max(least, load[Math.round(t * m)])
     }
-    if (tile === 2 && this.girth > 0) {
-      // From the profile itself, not the rings, so every level takes the same share.
-      let widest = 0
-      for (let k = 0; k <= 16; k++) widest = Math.max(widest, radius(k / 16))
-      this.span = Math.min(1, Math.max(0.08, widest / this.girth))
-    }
     this.patch(n, m, tile, (u, t) => {
       const d = path(Math.min(1, t + 0.001))
         .sub(path(Math.max(0, t - 0.001)))
         .normalize()
       axis.addScaledVector(d, -axis.dot(d)).normalize()
-      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, u * tau), ring(t))
+      // Wound against the path, so patch()'s triangles face out of the stem and the computed
+      // normals point out of it. Wound the other way every stem was inside out: bark was lit from
+      // its far side, and a trunk with its back to a low sun counted as facing it and took the
+      // bright sun-ward haze, pale grey at a distance (#1013).
+      const p = path(t).addScaledVector(axis.clone().applyAxisAngle(d, -u * tau), ring(t))
       return [p, new C(color).multiplyScalar(0.55 + 0.45 * t), light]
     })
-    this.span = 1
   }
   geometry() {
     const g = new T.BufferGeometry()
@@ -192,7 +181,6 @@ export function grow(kind: number, lod: number, seed = 802 + kind) {
   }
   if (kind === 1) {
     s.fit = true
-    s.girth = 1.84
     const bark = 0xb58058
     s.tube(
       q(15, 8, 5),
