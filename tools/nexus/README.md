@@ -31,6 +31,17 @@ A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <
 A job's result is `~/mira-queue/results/<id>.txt`, and `<id>.tgz` holds everything it kept.
 Queue your own job and let `wait <id>` tell you when it ends. Nobody names a slot for you.
 
+## The word beside a waiting job
+
+`list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.
+
+- `release`: marked `first` or `urgent`, or a suite or rest on a `release/` branch. It goes first.
+- `next`: marked with `next`. After release work.
+- `to accept`: its issue or its own id is on the `accept` list.
+- `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
+  within half an hour goes ahead of it. Nothing needs lifting. This word was `later` until 24 December
+  2026, and was misread as "waits until someone lifts it".
+
 ## No quiet times
 
 There are no clock-based quiet windows, here or on any machine. On 24 December 2026 a window
