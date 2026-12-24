@@ -16,6 +16,10 @@
  *     --set=terrain.alpineGeomorph:2
  *   npx tsx tools/road-apron-trace.ts --kind obsidian --seed 271828 --at=120,-300 --reach 120
  *
+ *   npx tsx tools/road-apron-trace.ts --kind badlands --seed 349433 --summit
+ *     the same for the summit place: the point is where the roads pass put it and the reach is
+ *     its disc, so the pass after which cells move is the one that left it out of level.
+ *
  * Roads that arrive are always on (the check only exists with them). It runs the core pass list
  * (defaultPasses), which is what every kind builds from today. A report, not a check.
  */
@@ -29,7 +33,8 @@ const arg = (name: string) => { const i = process.argv.indexOf(name); return i <
 const kind = arg('--kind') ?? 'alpine'
 const seed = Number(arg('--seed') ?? 894493)
 const at = (process.argv.find(a => a.startsWith('--at='))?.slice(5) ?? '0,0').split(',').map(Number)
-const reach = Number(arg('--reach') ?? 300)
+const summit = process.argv.includes('--summit')
+let reach = Number(arg('--reach') ?? 300)
 const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 
@@ -39,10 +44,17 @@ for (const [id, value] of sets) params.set(id, value)
 let last: Float32Array | null = null
 const rows: Record<string, string | number>[] = []
 function probe(name: string, data: TerrainData): void {
+  if (summit) {
+    // Nothing to follow until the roads pass has placed it.
+    const place = data.roadSummit
+    if (!place) return
+    at[0] = place.x; at[1] = place.z; reach = place.radius * 0.85
+  }
   const { heights, resolution: n, cell: c } = data
   const half = data.size / 2
   const i0 = Math.max(0, Math.floor((at[0] - reach + half) / c)), i1 = Math.min(n - 1, Math.ceil((at[0] + reach + half) / c))
   const j0 = Math.max(0, Math.floor((at[1] - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((at[1] + reach + half) / c))
+  let low = Infinity, high = -Infinity
   let cells = 0, sum = 0, moved = 0, most = 0, mostAt = '', lowered = 0, raised = 0, nearest = Infinity, nearestAt = ''
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const x = i * c - half, z = j * c - half
@@ -51,6 +63,8 @@ function probe(name: string, data: TerrainData): void {
     const k = j * n + i
     cells++
     sum += heights[k]
+    if (heights[k] < low) low = heights[k]
+    if (heights[k] > high) high = heights[k]
     if (!last) continue
     const d = heights[k] - last[k]
     if (Math.abs(d) > 0.25) {
@@ -75,7 +89,7 @@ function probe(name: string, data: TerrainData): void {
     verdict = `${flood.walled(e, e.dx, e.dz, e.back) ? 'WALLED' : 'open'}: ${(steep.area / 10000).toFixed(2)} ha at 30 degrees, ${(climb.area / 10000).toFixed(2)} ha at 14${climb.reachedLiquid ? ', reaches liquid' : ', no liquid'} (strip end ${strip.d.toFixed(0)} m from the point)`
   }
   rows.push({
-    after: name, meanHeight: +(sum / Math.max(1, cells)).toFixed(2), cellsMovedOver25cm: moved, lowered, raised,
+    after: name, meanHeight: +(sum / Math.max(1, cells)).toFixed(2), reliefM: +(high - low).toFixed(2), cellsMovedOver25cm: moved, lowered, raised,
     largestMoveM: +most.toFixed(2), largestAt: mostAt, nearestMove: nearestAt, placerCheck: verdict,
   })
   last = heights.slice()
@@ -83,7 +97,7 @@ function probe(name: string, data: TerrainData): void {
 
 const passes = defaultPasses().map(pass => ({ name: pass.name, run(data: TerrainData) { pass.run(data); probe(pass.name, data) } }))
 const world = generateTerrain(seed, { ...currentTerrainSettings(), roadArrivals: 1 }, { passes })
-console.log(`${kind} seed ${seed}, ground within ${reach} m of x ${at[0]} z ${at[1]}, after each pass (moves are against the pass before):`)
+console.log(`${kind} seed ${seed}, ground within ${reach.toFixed(0)} m of x ${Math.round(at[0])} z ${Math.round(at[1])}${summit ? ` (the summit place: ${world.roadSummit?.where}${world.roadSummit?.refused ? ', refused' : ''})` : ''}, after each pass (moves are against the pass before):`)
 console.table(rows)
 const holes = [...(world.caves ?? []).map(c => ({ what: 'cave', x: c.x, z: c.z })), ...(world.caverns ?? []).map(c => ({ what: 'cavern', x: c.x, z: c.z }))]
   .map(h => ({ ...h, x: Math.round(h.x), z: Math.round(h.z), metresOff: Math.round(Math.hypot(h.x - at[0], h.z - at[1])) }))

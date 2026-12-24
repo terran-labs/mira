@@ -40,6 +40,7 @@ import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import { cavernPass } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
+import { alpineValleyActive } from './alpineValley'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
@@ -1576,6 +1577,11 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   const terrainSettings = { ...terrainGenerationSettings(settings) }
+  // The surveyed Alpine valley (one authored seed) hangs its approach, ascent and lookouts on the
+  // classic outer roads at fixed coordinates (alpineValley.ts). Roads that arrive (#1009) lay
+  // different outer roads, so on that one world the setting does not apply: without this the
+  // ascent finds no approach and silently drops out.
+  if (terrainSettings.roadArrivals === 1 && alpineValleyActive({ seed: seed | 0, settings: terrainSettings })) terrainSettings.roadArrivals = 0
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
