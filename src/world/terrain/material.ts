@@ -1072,7 +1072,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   /** The Mire's wetland ground (#919): 1 on the Mire with terrain.mireWetland on, 0 everywhere else. */
   const mireOn = uniform(0)
   /** The colour of each of its zones (MIRE_WETLAND, palettes.ts). */
-  const mirePal = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
+  const mirePal: Record<'crust' | 'mud' | 'turf', GroundNode> = { crust: U(MIRE_WETLAND.crust), mud: U(MIRE_WETLAND.mud), turf: U(MIRE_WETLAND.turf) }
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
