@@ -43,7 +43,7 @@ Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-
 3. **Nothing suffers and nothing threatens.** "Animals should never show fear" (`src/world/creatures/plan.ts`). They notice, get curious, step aside. Looks are "super playful and explorational ... Not militant or violent or evil looking" (#542).
 4. **One skin over a real skeleton (N1).** The owner asked for "proper rigging" that does not "just articulate joints in relation to each other" (#1065). No land animal in the game has this yet.
 5. **Planted feet do not move.** A foot stands on one fixed point of the world until it lifts (`src/world/creatures/pose.ts`).
-6. **Plants, roots and rocks belong to the ground they stand in.** "Vegetation needs to blend as absolutely smoothly as possible into the surrounding terrain environment."
+6. **Plants, roots and rocks belong to the ground they stand in.** "Vegetation needs to blend as absolutely smoothly as possible into the surrounding terrain environment." Grass does this today. Trees do not yet (#1067).
 7. **Glow is small and local.** Tips, veins, a core. Never the whole surface (#1056).
 8. **Every transparent mesh declares its place in the water order** in the same change (`src/world/AGENTS.md`; held by `tests/water/transparent-water-sort-736.test.ts`).
 9. **Nothing is built in view.** Materials and pipelines are made under the loading cover (`tools/gl-error-probe.mjs`).

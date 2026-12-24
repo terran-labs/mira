@@ -18,8 +18,8 @@ Open this when you want to know why a rule is here or read the original. Gathere
 | One source per region for the colour of plants, rock and lichen | N16 | The same slides, "ecotopes" | Read |
 | Big objects bring their small ones, by radius | N18 | [Snowdrop and Pandora's landscape](https://www.massive.se/blog/games-technology/snowdrop/crafting-pandoras-breathtaking-landscape-with-snowdrop/) | Read |
 | Drop leaves in a random order, enlarge the rest | N20 | [Pixar, Stochastic Simplification, 2007](https://graphics.pixar.com/library/StochasticSimplification/paper.pdf) | Read |
-| Lizard walking: standing wave when slow, travelling wave when fast | N10 | [Sceloporus](https://cob.silverchair.com/jeb/article/200/4/753/7444/Sprawling-locomotion-in-the-lizard-Sceloporus), [a second study](https://scilit.com/publications/c2bce1f55dfdba874131a196eedbd65f) | In part |
-| The tail as a fifth leg when a gecko slips | N10 | [Gecko tails](https://pmc.ncbi.nlm.nih.gov/articles/PMC2393739) | In part |
+| The head chooses where it points, then the neck is solved to reach it | N10 | The Last Guardian's "Lion Dance Method", as reported by our research pass; link to follow with the full report | In part |
+| A tail that catches its owner's balance | N10 | [Gecko tails](https://pmc.ncbi.nlm.nih.gov/articles/PMC2393739). Taken for the tail only, not the sprawled walk | In part |
 
 ## How Avatar's world was made
 
@@ -47,4 +47,5 @@ The bar, so worth knowing. Lessons, not looks.
 | A seam that closes because two bones share it | `src/vehicles/rey/sculpt.ts` (#905) |
 | A body that waves for almost nothing | `src/world/water/AbyssalFauna.ts` (#707) |
 | Smooth, weathered stone from code | `src/world/terrain/graniteBoulders/weathered.ts` (#821) |
+| Trunks that take their ground's colour | `fix/1067-trunk-foot-ground-blend` (#1067), being built |
 | Glow in tips, veins or cores only | `fix/1056-glacial-groves` at `a9c581681`, not merged |
