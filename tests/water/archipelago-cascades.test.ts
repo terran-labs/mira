@@ -135,7 +135,9 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const origZ = firstStand.position.z
     expect(firstStand.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
     expect((firstStand.material as THREE.Material).userData.leanFog).toBeUndefined()
-    expect(firstStand.castShadow).toBe(true)
+    // The stands never cast; the ferns' own casters do (plantShadows.ts).
+    expect(desktopMeshes.some(m => m.castShadow)).toBe(true)
+    expect(firstStand.castShadow).toBe(false)
     expect(firstStand.receiveShadow).toBe(true)
 
     // Move camera one full tile away: toroidal wrap must move the stand to origX + size (NOT to cam.x!).
@@ -161,7 +163,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const mobileMeshes = [...mobileFerns.precompileMeshes()]
     expect(mobileMeshes.length).toBeGreaterThanOrEqual(4)
     expect((mobileMeshes[0].material as THREE.Material).userData.leanFog).toBe('fx')
-    expect(mobileMeshes[0].castShadow).toBe(false)
+    expect(mobileMeshes.some(m => m.castShadow)).toBe(false)
     expect(mobileMeshes[0].receiveShadow).toBe(false)
     mobileFerns.dispose()
   })

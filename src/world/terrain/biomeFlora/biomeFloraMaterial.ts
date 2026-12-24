@@ -2,7 +2,12 @@ import * as T from 'three/webgpu'
 import { attribute, float, normalView, positionViewDirection, texture, uniform, uv, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import { usePlantIrradiance } from '../vegBlend'
+
+/** Whole to 142 m, 17 m on phones, as the drawn plants' shadows were. */
+export const DESERT_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 17 : 142)
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
@@ -22,6 +27,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
+  mat.maskShadowNode = plantShadowMask(DESERT_SHADOWS)
   applyCurve(mat, 'instance')
   return { mat, daylight }
 }

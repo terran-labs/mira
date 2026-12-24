@@ -125,7 +125,19 @@ export function phoneSceneTable(source) {
     ...drawn.map((r, i) => `| ${i} ${r.name} | ${r.ratio} | ${r.share} | ${(r.pixels / drawn[2].pixels).toFixed(2)} |`)].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+/** The hand-over every change of level uses, from src/world/lod/lodTransitions.ts. */
+export function lodTransitionTable(source) {
+  const value = id => {
+    const found = new RegExp(`id: '${id.replace(/\./g, '\\.')}'[^}]*?default: ([\\d.]+)`).exec(source)?.[1]
+    if (!found) throw new Error(`${id} not found in src/world/lod/lodTransitions.ts`)
+    return found
+  }
+  return ['| Control | Default | Setting |', '|---|---|---|',
+    `| Both levels drawn for | ${value('lod.fadeSeconds')} s | \`lod.fadeSeconds\` |`,
+    `| Margin past a switch point | ${Number((100 * value('lod.hysteresis')).toFixed(1))}% of its distance | \`lod.hysteresis\` |`].join('\n')
+}
+
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'light.plantShadowReach', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 const GENERATORS = {
   buildSize: () => limitsTable(),
@@ -133,6 +145,7 @@ const GENERATORS = {
   presets: () => presetsTable(read('src/core/quality.ts'), PRESET_ROWS),
   axis: () => axisTable(read('src/core/quality.ts')),
   phoneScene: () => phoneSceneTable(read('src/core/quality.ts')),
+  lodTransition: () => lodTransitionTable(read('src/world/lod/lodTransitions.ts')),
   terrainRings: () => {
     const radii = arrayLiteral(read('shared/terrainLod.ts'), 'TERRAIN_LOD_RADII')
     if (!radii?.length || radii.some(r => !Number.isInteger(Number(r)))) throw new Error('Missing terrain radius ladder')

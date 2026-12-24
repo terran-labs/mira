@@ -159,6 +159,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
+  // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
+  // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
+  // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.
+  'light.plantShadowReach': [60, 60, 60, 90, 100, 130],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
@@ -372,6 +376,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  // No further than conifers had before #1007, until a phone has measured more.
+  'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],

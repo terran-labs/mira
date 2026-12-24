@@ -117,6 +117,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
+| `light.plantShadowReach` | 60 | 60 | 60 | 90 | 100 | 130 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `gfx.glassBlur` | false | false | false | default | default | default |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
@@ -376,6 +377,53 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+**A change of level is a transition, never a swap (owner, 24 December 2026, #1015).** The owner
+adopted these rules for everything in the game that changes shape, material or presence with
+distance: plants, vehicles, creatures, structures, terrain and effects.
+
+- **One mechanism.** A kind registers its levels with `registerLodKind` in
+  `src/world/lod/lodTransitions.ts` and asks a `LodField` for them. A kind that switches levels
+  in private code departs from this standard.
+- **An object's level comes from its own size on screen.** That is its distance, its size and
+  the camera's zoom. Never use a count of what else is in view, a nearest first list, or a
+  triangle allowance shared with its neighbours. Hold the cost with the reaches.
+- **A switch has a margin.** An object keeps its level until it is past the switch point by the
+  margin below, so a camera rocking at that distance changes nothing.
+- **Nothing changes in one frame.** Both levels are drawn while one hands over to the other, on
+  a clock, so the change finishes even when the camera stops. Meshes hand over through
+  complementary screen masks (`src/world/lod/lodFadeNode.ts`), where every pixel belongs to
+  exactly one level. Terrain keeps its geometric morph. An object coming into view takes its
+  level outright.
+- **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
+- **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
+  band. No stand appears at a line.
+- **Render scale never changes a level.** The governor lowering the resolution must not move a
+  switch.
+- **The graphics level moves the distances, never the mechanism.** Reaches scale with its detail
+  share.
+- **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
+  A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
+  for free. Plants with leaf cutouts already discard.
+- **A new kind ships with its transition.** The change that adds it registers it and shows a
+  clip of driving toward it at desktop and phone size.
+
+How levels must match in shape and colour is in `docs/ART-STYLE.md`, section 1. Kinds that do
+not meet these rules yet are tracked on #1015.
+
+<!-- generated:lodTransition (from src/world/lod/lodTransitions.ts; do not edit, run: node tools/living-docs.mjs sync) -->
+| Control | Default | Setting |
+|---|---|---|
+| Both levels drawn for | 0.4 s | `lod.fadeSeconds` |
+| Margin past a switch point | 8% of its distance | `lod.hysteresis` |
+<!-- /generated:lodTransition -->
+
+Measured on a Pixel 11 Pro in Chrome with WebGPU at High, 24 December 2026, on a warm phone
+(thermal status 1, 39.6 to 40.3 C), over the same 48 m slide through a Tropic grove (#1015). With
+the fade a frame took 10.99 ms of GPU time (four readings, 10.88 to 11.14). With the fade off in
+the same build it took 10.59 ms (two readings, 10.42 to 10.75). A script counted 0 sudden changes
+with the fade and 6 without it, against 14 in v26.12.2313. The reference phone, a fast drive or
+flight, Safari and WebGL 2 were not measured.
+
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
 version and 1,300 far. Some animals in the game are over this today and come inside it when each is
@@ -444,6 +492,51 @@ Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
 2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
+
+**Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
+cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the
+sun's shadow cameras draw, one draw a shape in each shadow map. A plant is given to the maps while it stands within the reach and
+its shadow can land in view. The casters are built with the covered entry. Each kind keeps its shadows whole at least as far
+as its drawn plants did: conifers 35, 58 or 82 m by shadow level, older Alpine patches and bank willows 50, 74 or
+98 m, Tropic trees 90 m times the level's detail less 14, ferns 95 m, glacial plants 105 m (60 m on phones) and
+desert plants 142 m (17 m on phones). The last quarter of the reach dissolves. A kind casts one
+light shape at every distance, so no shadow changes shape as a player drives up: conifers their crown with each bent
+foliage card laid flat, about 60 per cent of a fir's triangles; glacial plants every part of the mid shape at half the
+steps, 29 to 44 per cent. Phones cast the far shape of glacial and desert plants, and no Tropic plants or ferns. Counted at six places a world, looking 24
+ways (script count of what is handed to each shadow map, 24 December 2026), mean and most triangles:
+
+| World | Device and level | Before | Now |
+|---|---|---|---|
+| Alpine | desktop High | 129,075 (256,484) | 106,103 (308,905) |
+| Alpine | desktop Cinematic | 164,703 (330,003) | 116,763 (325,576) |
+| Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
+| Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
+| Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
+| Tropic | desktop Medium | 69,777 (124,542) | 51,202 (136,670) |
+| Tropic | desktop High | 84,953 (172,882) | 67,961 (165,082) |
+| Tropic | desktop Cinematic | 95,498 (183,336) | 75,983 (171,820) |
+| Tropic | desktop Ultra | 95,498 (183,336) | 96,567 (185,240) |
+| Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
+| Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
+| Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |
+| Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
+
+The counts use a 62 degree picture 16 wide by 9 tall, so a phone's are for a phone held sideways, and a sun 0.861 high in
+Alpine, 0.488 in Tropic and 0.4 elsewhere (the sine of its height). A lower sun reaches more trees: with it at 0.383
+Alpine's High counts 119,709 (375,903), and at 0.116 Tropic's Ultra counts 106,529 (248,690). High reached 70 m until
+the owner chose 90 m from matched pictures (24 December 2026), so that the long shadows of far trees under a low sun
+are on the grass before a player arrives; Alpine's High counted 81,748 (251,027) at 70 m. The other worlds have no plants that cast. Phones on WebGPU draw no sun shadows
+(`gateSunShadows`, `src/core/flashSwitches.ts`), so the phone rows apply to WebGL 2.
+
+Measured on a Pixel 11 Pro (WebGL 2, Medium, one glacial view, 24 December 2026): 60.1 frames a second before and after,
+and 31,784 fewer triangles a frame, the same as the count for that view. The same phone and view on WebGPU with the
+shadows forced on (`?shadows=1`): GPU time a frame 11.14 ms before and 10.98 after at Medium, 12.73 and 12.78 at High,
+inside the spread of one build. The phone stood upright; sideways, and other worlds, are not measured.
+
+Measured on an Apple M2 Max (Chrome, WebGPU, 1280 by 720, four parked bots, four interleaved runs a build, load 4 to 13 on
+12 cores, 24 December 2026), median GPU time a frame before and after: beside an Alpine wood at High 17.6 and 18.1 ms, and
+17.2 with the reach set to 70 m; in a Tropic palm grove 15.6 and 15.9 ms at High (at 70 m), 16.9 and 16.6 at Ultra. A second set of
+the before build gave 17.7, 16.2 and 17.4, so none of these is a measured change.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends
@@ -712,6 +805,9 @@ Enforced today, so a change need not re-prove it:
 - `tests/core/quality-levels.test.ts`: six levels, each with a complete preset of the
   registered parameters; presets own only client parameters and never write a world
   parameter; a finished feature a level turns on is never off again at a higher level.
+- `tests/world/lod-transitions.test.ts`: every kind registered with `registerLodKind` draws both
+  levels through a switch, finishes on the clock, holds its level inside the margin, picks the
+  same level alone or in a crowd, and never lets the drawn level cast its shadow (section 4).
 - `tests/water/underwater-fx-refraction.test.ts`: every transparent world, fauna and effect
   mesh sorts correctly against the water surface (section 5).
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view

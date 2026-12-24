@@ -9,6 +9,7 @@ import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
 import { rng, subSeed } from './noise'
+import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
 import type { HeightSampler } from './sampler'
 import { sampleGrid } from './surface'
@@ -133,12 +134,16 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
 
 interface Stand { x: number; z: number; meshes: [THREE.InstancedMesh, THREE.InstancedMesh] }
 
+/** Whole to where the near fronds end, as their own shadows were. */
+const FERN_SHADOWS = new PlantShadowReach(() => 95)
+
 /** Two discrete frond meshes, each instanced once per cascade bank stand and warmed under the entry veil. */
 export class ArchipelagoFerns implements System {
   private readonly group = new THREE.Group()
   private geometry?: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
+  private readonly shadows = new PlantShadows(this.group, FERN_SHADOWS)
   /** Ferns on soft springs (issue 710): a drag on what drives through them, by their size. */
   private springs?: SpringFlora
   private chain?: ChainShape
@@ -167,6 +172,7 @@ export class ArchipelagoFerns implements System {
     this.springs?.dispose()
     this.springs = undefined
     this.partList = []
+    this.shadows.clear()
     for (const stand of this.stands) for (const mesh of stand.meshes) {
       this.group.remove(mesh)
       retire(mesh)
@@ -193,6 +199,7 @@ export class ArchipelagoFerns implements System {
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
       this.material.positionNode = landPartingPosition('press')
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
+      this.material.maskShadowNode = plantShadowMask(FERN_SHADOWS)
       applyCurve(this.material)
     } else if (mobile) {
       this.material.userData.leanFog = 'fx'
@@ -212,6 +219,8 @@ export class ArchipelagoFerns implements System {
     let reach = 0
     { const pos = geometryPoints(geometry[0]).position
       for (let i = 0; i < pos.length; i += 3) reach = Math.max(reach, Math.hypot(pos[i], pos[i + 2])) }
+    // Phones never cast these.
+    const casts = mobile ? -1 : this.shadows.kind('Cascade fern', geometry[0], this.material)
     for (const sites of groups) {
       const { x, z } = sites[0]
       const meshes: Stand['meshes'] = [
@@ -226,6 +235,7 @@ export class ArchipelagoFerns implements System {
           this.springs.register({ x: p.x, y: p.y - 0.08, z: p.z, yaw: p.yaw, radius: reach * p.scale, chain, wake: reach * p.scale + 16,
             visible: () => true, shapes: () => [], draw: () => {} })
         }
+        if (casts >= 0) this.shadows.plant(casts, p.x, p.y - 0.08, p.z, p.yaw, p.scale, p.scale)
         pose.position.set(p.x - x, p.y - 0.08, p.z - z)
         pose.rotation.y = p.yaw
         pose.scale.setScalar(p.scale)
@@ -235,7 +245,6 @@ export class ArchipelagoFerns implements System {
       }
       for (const [lod, mesh] of meshes.entries()) {
         mesh.name = lod === 0 ? 'cascade-fern-stand-near' : 'cascade-fern-stand-far'
-        mesh.castShadow = !mobile && lod === 0
         mesh.receiveShadow = !mobile
         mesh.position.set(x, 0, z)
         freezeMatrix(mesh)
@@ -244,11 +253,13 @@ export class ArchipelagoFerns implements System {
       }
       this.stands.push({ x, z, meshes })
     }
+    this.shadows.ready(this.ground.data.size)
     markStaticCurveTree(this.group)
     this.update()
   }
 
   update(): void {
+    if (this.stands.length) this.shadows.update(this.camera)
     const cam = this.camera.position, size = this.ground.data.size
     for (const { x, z, meshes } of this.stands) {
       // Nearest toroidal image of the stand relative to the camera.
@@ -266,6 +277,7 @@ export class ArchipelagoFerns implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const stand of this.stands) yield* stand.meshes
+    yield* this.shadows.warm(this.camera)
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
