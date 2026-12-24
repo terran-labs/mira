@@ -12,6 +12,7 @@ import { sealSeam } from './sampler'
 import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
+import { WORKER_LAST_STAGE } from './terrainWorkerClient'
 import { insetHoleCells } from './terrainInsets'
 import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
 
@@ -70,7 +71,7 @@ scope.onmessage = event => {
     // them, so entry never waits on a second request (#762, RtinTerrain.offer). A failure here costs
     // only the chunks: the main thread asks again.
     let rtin = null
-    working('openings')
+    working(WORKER_LAST_STAGE)
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }

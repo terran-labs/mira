@@ -46,6 +46,16 @@ type Reply = {
 export const WORKER_TIMEOUT_MS = 6000
 
 /**
+ * The one stage the worker reports that is not a generation pass: its cave openings are cut and
+ * the far chunks are next. The worker sends it and the count of a world's stages ends with it
+ * (worldMaking.ts workerStages), so the two cannot drift apart.
+ */
+export const WORKER_LAST_STAGE = 'openings'
+
+/** Told each stage the worker reports, by world: the dive draws its planet from them (worldMaking.ts, #873). */
+export const terrainProgress: { heard: ((key: string, stage: string) => void) | null } = { heard: null }
+
+/**
  * Ask for one world. Resolves with the result, or with `{ failed }` when the worker answered
  * with an error (it still works for later worlds), or `{ broken }` when it could not run or
  * never answered (do not use it again). Never rejects.
@@ -71,7 +81,7 @@ export function requestTerrain(worker: TerrainWorkerLike, key: string, seed: num
     const onMessage = (event: Event) => {
       const reply = (event as MessageEvent<Reply>).data
       if (!reply || reply.key !== key) return
-      if (reply.progress !== undefined && !reply.data && reply.error === undefined) { listen(); return }
+      if (reply.progress !== undefined && !reply.data && reply.error === undefined) { listen(); terrainProgress.heard?.(key, reply.progress); return }
       if (reply.data) finish({
         data: reply.data,
         seam: reply.seam ?? 0,

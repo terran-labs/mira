@@ -2160,7 +2160,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    const makingKey = this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -2179,7 +2179,7 @@ export class Shell implements System {
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
-      covered = await galaxy.descend(galaxyId, seen > 0)
+      covered = await galaxy.descend(galaxyId, seen > 0, makingKey)
       if (!covered) return
       galaxy.setSurfaceWorld(galaxyId)
       // Only now can a recipe or a room welcome start rebuilding the world. Keep the
@@ -5023,8 +5023,13 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
-    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
+  /**
+   * Returns the name of the build it asked the worker for, when it asked for one: the dive draws
+   * that world, and no other, as it is made (Galaxy.descend, #873).
+   */
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): string | undefined {
+    const ground = this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void>; preparingKey?(seed: number, settings?: TerrainSettings): string } | undefined
+    const prepare = ground?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
     if (!world || world.forming) return
@@ -5044,6 +5049,7 @@ export class Shell implements System {
       }
     }
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+    return ground?.preparingKey?.(targetSeed, target as TerrainSettings)
   }
 
   private isFreshAlpineSelection(galaxyId: string): boolean {
