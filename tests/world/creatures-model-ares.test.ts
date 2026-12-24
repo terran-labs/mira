@@ -1,0 +1,127 @@
+import * as T from 'three/webgpu'
+import { expect, it } from 'vitest'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream, type Coat } from '../../src/world/creatures/worldFauna/sculpt'
+import { dustSkimmer } from '../../src/world/creatures/aresFauna/models/dustSkimmer'
+import { rustTumbler } from '../../src/world/creatures/aresFauna/models/rustTumbler'
+import type { SkimmerPose, TumblerPose } from '../../src/world/creatures/aresFauna/models/types'
+import { slotsOf } from './skinSlots'
+
+const seeds = [373048, 1, 4242, 90210]
+type Bounds = (tier: number) => T.Box3
+
+/** Measure the same rigid-bone vertices the production batch submits. */
+function examine<Model>(name: string, make: (ctx: Coat, root: T.Group) => Model,
+  check: (model: Model, bounds: Bounds) => void) {
+  for (const seed of seeds) {
+    const batch = new FaunaBatch(), palette = materials(false)
+    const top = new T.Group(), root = new T.Group()
+    root.name = name
+    top.add(root)
+    const model = make({ batch, palette, random: randomStream(seed), mobile: false }, root)
+    batch.build(top, palette.fur, palette.polished, true)
+    try {
+      const meshes = top.children.filter((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.name.startsWith(name))
+      const bones = meshes[0].skeleton.bones
+      const bound = new Set<number>()
+      if (seed === seeds[0]) console.log(name, 'triangles', batch.triangles,
+        'vertices by draw', meshes.map(m => m.geometry.attributes.position.count), 'bones', bones.length)
+      expect(bones.length).toBeLessThanOrEqual(16)
+      for (const mesh of meshes) {
+        const { position, normal, color, uv } = mesh.geometry.attributes
+        for (const attr of [position, normal, color, uv]) expect(attr.array.every(Number.isFinite)).toBe(true)
+        expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
+        const n = new T.Vector3()
+        for (let i = 0; i < position.count; i++) {
+          if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
+          for (const k of slotsOf(mesh, i)) bound.add(k)
+        }
+      }
+      expect(bound.size).toBe(bones.length)
+      for (const [tier, limit] of [6000, 1600, 400].entries()) {
+        expect(batch.triangles[tier]).toBeGreaterThan(0)
+        expect(batch.triangles[tier]).toBeLessThanOrEqual(limit)
+      }
+      check(model, tier => {
+        root.userData.level = tier
+        batch.sync()
+        top.updateMatrixWorld(true)
+        const draws = meshes.filter(m => m.visible)
+        expect(draws).toHaveLength(tier === 0 ? 2 : 1)
+        const box = new T.Box3(), v = new T.Vector3()
+        for (const mesh of draws) {
+          const position = mesh.geometry.attributes.position
+          for (let i = 0; i < position.count; i++) {
+            mesh.applyBoneTransform(i, v.fromBufferAttribute(position, i))
+            if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
+            box.expandByPoint(v)
+          }
+        }
+        return box
+      })
+    } finally {
+      batch.dispose()
+      palette.dispose()
+    }
+    expect(top.children).toEqual([root])
+  }
+}
+
+it('keeps the skimmer continuous in size and clear of sand when it settles', () => {
+  examine('Dust skimmer', dustSkimmer, (model, bounds) => {
+    const glide: SkimmerPose = { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }
+    const rest = { ...glide, settle: 1 }
+    for (const tier of [0, 1, 2]) {
+      model.pose(glide)
+      const initial = bounds(tier)
+      expect(Math.abs(initial.getSize(new T.Vector3()).z / model.span - 1)).toBeLessThan(.05)
+      for (const sign of [-1, 1]) {
+        const wave = { ...glide, ripple: sign * 2, amplitude: 1, bank: sign, look: sign * .65, blink: 1 }
+        model.pose(wave)
+        bounds(tier)
+        model.pose({ ...wave, settle: .5 })
+        bounds(tier)
+        model.pose({ ...wave, settle: 1 })
+        expect(bounds(tier).min.y).toBeGreaterThanOrEqual(-.002)
+      }
+      model.pose(rest)
+      const flat = bounds(tier)
+      expect(flat.min.y).toBeLessThan(.025)
+      for (const eye of model.eyes) expect(eye.getWorldPosition(new T.Vector3()).y).toBeGreaterThan(0)
+      model.pose(glide)
+      expect(bounds(tier).equals(initial)).toBe(true)
+    }
+  })
+})
+
+it('closes the tumbler around its rolling centre and unfolds into supported poses', () => {
+  examine('Rust tumbler', rustTumbler, (model, bounds) => {
+    const quiet: TumblerPose = { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }
+    for (const tier of [0, 1, 2]) {
+      model.pose(quiet)
+      const initial = bounds(tier)
+      const nose = model.nose.getWorldPosition(new T.Vector3())
+      expect(Math.abs(initial.getSize(new T.Vector3()).x / model.length - 1)).toBeLessThan(.09)
+      for (const phase of [0, .25, .5, .75, 1]) {
+        model.pose({ ...quiet, trot: 1, stride: phase * 2 * Math.PI, blink: phase })
+        bounds(tier)
+        model.pose({ ...quiet, curl: phase })
+        expect(bounds(tier).min.y).toBeGreaterThan(-.015)
+        model.pose({ ...quiet, curl: 1, roll: phase * 3.7 })
+        const ball = bounds(tier)
+        for (const d of ball.getSize(new T.Vector3()).toArray()) {
+          expect(Math.abs(d / (2 * model.radius) - 1)).toBeLessThan(.1)
+        }
+        expect(ball.min.y).toBeGreaterThan(-.005)
+      }
+      for (const sign of [-1, 1]) {
+        model.pose({ ...quiet, stand: 1, yaw: sign * .75, pitch: sign * .35 })
+        const up = bounds(tier)
+        expect(up.min.y).toBeGreaterThan(-.015)
+        expect(model.nose.getWorldPosition(new T.Vector3()).y).toBeGreaterThan(nose.y)
+      }
+      model.pose(quiet)
+      expect(bounds(tier).equals(initial)).toBe(true)
+    }
+  })
+})

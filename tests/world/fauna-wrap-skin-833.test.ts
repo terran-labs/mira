@@ -48,6 +48,10 @@ it('draws every animal where it stands, on this side of the map edge and across 
       camera.position.set(home.x + tx * data.size, home.y + 5, home.z + tz * data.size)
       fauna.update(seconds += .1)
       scene.updateMatrixWorld()
+      // An animal out of sight keeps its bones as they were until it is shown again (#1019). Show them all: the
+      // ones that were hidden while the herd moved across the edge must come with it.
+      for (const { root } of animals) root.visible = true
+      scene.updateMatrixWorld()
       let drawn = 0
       for (const { mesh, root } of animals) {
         // One too far off to be drawn waits, hidden, wherever it was last: a band of goats lives a long way from the deer.

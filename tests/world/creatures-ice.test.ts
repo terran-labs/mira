@@ -1,0 +1,228 @@
+/**
+ * Glacial cast (#863): penguins, seals and foxes on the ice.
+ *
+ * Bugs these catch: an animal with a non-finite pose; one standing inside the ground or floating
+ * above it; two players seeing a different animal at the same clock; anything moving while the game
+ * is paused (#796); a family left registered after a world change; the cast mounting on a world that
+ * is not Glacial.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { applyPlanet } from '../../src/world/planets'
+import { params, worldLavaAltitude } from '../../shared/params'
+import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
+import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
+import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
+import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
+import { sharedTerrain } from './sharedTerrain'
+
+const SEEDS = [373048, 1, 4242, 90210]
+
+function glacial(seed: number) {
+  applyPlanet('ice', seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings())
+  const sampler = new HeightSampler(data)
+  const world = iceWorldOf(data, sampler, seaLevel())
+  return { data, sampler, world }
+}
+
+const plans = new Map<number, { plan: IcePlan; world: IceWorld }>()
+function iceOf(seed: number) {
+  let got = plans.get(seed)
+  if (!got) {
+    const { world } = glacial(seed)
+    got = { plan: planIce(world), world }
+    plans.set(seed, got)
+  }
+  return got
+}
+
+afterEach(() => {
+  applyPlanet('volcanic', 1)
+  snapSeaLevel()
+  setDayClock(() => Date.now() / 1000)
+})
+
+const finite = (b: IceBody, pose: object): boolean =>
+  [b.x, b.y, b.z, b.yaw, b.pitch, b.roll, ...Object.values(pose)].every(v => typeof v !== 'number' || Number.isFinite(v))
+
+/** Every animal of a plan at time t, as [body, pose] pairs. */
+function everyone(plan: IcePlan, world: IceWorld, t: number): [IceBody, object][] {
+  const out: [IceBody, object][] = []
+  for (const file of plan.files) for (let m = 0; m < file.members.length; m++) {
+    const b = newBody(), p = newPenguinPose(); penguinAt(file, m, world, t, b, p); out.push([b, p])
+  }
+  plan.seals.forEach((s, i) => { const b = newBody(), p = newSealPose(); sealAt(s, i, world, t, b, p); out.push([b, p]) })
+  for (const r of plan.foxes) for (const w of [0, 1] as const) { const b = newBody(), p = newFoxPose(); foxAt(r, plan.files[r.file], w, world, t, b, p); out.push([b, p]) }
+  return out
+}
+
+describe('the Glacial cast belongs on Glacial', () => {
+  it.each(['volcanic', 'archipelago', 'alpine', 'moon'] as const)('%s does not mount it', planet => {
+    applyPlanet(planet, 373048)
+    const data = sharedTerrain(373048, currentTerrainSettings())
+    expect(isGlacial(data)).toBe(false)
+    expect(ICE_FAMILY.matches(data)).toBe(false)
+  })
+
+  it.each(SEEDS)('seed %i has penguins, and every animal it plans is finite and on the ground through a whole cycle', seed => {
+    const { plan, world } = iceOf(seed)
+    expect(plan.files.length).toBeGreaterThan(0)
+    const longest = Math.max(...plan.files.map(f => f.period), ...plan.seals.map(s => s.period * 2), ...plan.foxes.map(r => plan.files[r.file].period))
+    for (let t = 0; t < longest; t += 1.3) {
+      for (const [b, p] of everyone(plan, world, 1_800_000_000 + t)) {
+        expect(finite(b, p)).toBe(true)
+        const ground = world.ground(b.x, b.z)
+        // On the ground: never inside it, and only a fox's leap lifts anyone off it.
+        expect(b.y).toBeGreaterThanOrEqual(ground - 1e-6)
+        expect(b.y - ground).toBeLessThan(b.act === 'leap' ? 1.5 : 0.1)
+      }
+    }
+  })
+})
+
+describe('nobody jumps', () => {
+  // A hand-over between phases that starts somewhere else is a visible teleport. Nothing here moves
+  // faster than a fox at play, so ten metres a second is a teleport.
+  it.each(SEEDS)('seed %i: every animal moves continuously through a whole cycle', seed => {
+    const { plan, world } = iceOf(seed)
+    const longest = Math.max(...plan.files.map(f => f.period), ...plan.seals.map(s => s.period * 2))
+    const step = 0.05
+    let prev = everyone(plan, world, 1_800_000_000)
+    for (let t = step; t < longest; t += step) {
+      const now = everyone(plan, world, 1_800_000_000 + t)
+      for (let i = 0; i < now.length; i++) {
+        const [a] = prev[i], [b] = now[i]
+        expect(Math.hypot(b.x - a.x, b.z - a.z), `animal ${i} at ${t.toFixed(2)} s (${a.act} to ${b.act})`).toBeLessThan(10 * step)
+      }
+      prev = now
+    }
+  })
+})
+
+describe('everyone agrees', () => {
+  it.each(SEEDS)('seed %i: two plans built apart give the same animals at the same clock', seed => {
+    const a = iceOf(seed)
+    const { world } = glacial(seed)
+    const b = planIce(world)
+    for (const t of [1_800_000_000, 1_800_000_123.4, 1_800_003_600]) {
+      expect(everyone(b, world, t)).toEqual(everyone(a.plan, a.world, t))
+    }
+  })
+})
+
+describe('the mounted family', () => {
+  it('a penguin on its belly lies on the ice, as one on its feet stands on it', () => {
+    // The bug: a sliding penguin hovered 16 cm up, since it tips over about its middle.
+    const parts: { anchor: THREE.Object3D; near: THREE.BufferGeometry }[] = []
+    const batch = { add: (anchor: THREE.Object3D, _: boolean, [near]: THREE.BufferGeometry[]) => { parts.push({ anchor, near }) } }
+    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette: {}, batch } as unknown as Parameters<typeof buildPenguin>[0], 1)
+    const v = new THREE.Vector3()
+    for (const prone of [0, 0.5, 1]) {
+      model.pose({ ...newPenguinPose(), prone, headPitch: -0.35 * prone }, 0)
+      root.updateMatrixWorld(true)
+      let lowest = Infinity
+      for (const { anchor, near } of parts) for (let i = 0; i < near.getAttribute('position').count; i++)
+        lowest = Math.min(lowest, v.fromBufferAttribute(near.getAttribute('position'), i).applyMatrix4(anchor.matrixWorld).y + model.stand)
+      expect(Math.abs(lowest), `prone ${prone}`).toBeLessThan(0.03)
+    }
+  })
+
+  it('has a body for every animal a replanned world can hold, and takes its warm-up with it on dispose', () => {
+    // The bugs (#1019): a lead that opens or a sea that settles replans the ice, and a plan with more
+    // penguins, seals or foxes than the first one showed only the first plan's count; and every world
+    // build left a warm-up system behind in the game, one more for each visit to Glacial.
+    const { data, sampler } = glacial(373048)
+    const systems: unknown[] = []
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const game = {
+      scene, camera, isPaused: false,
+      add: (s: unknown) => { systems.push(s); return s },
+      remove: (s: unknown) => { const i = systems.indexOf(s); if (i >= 0) systems.splice(i, 1) },
+    } as unknown as Game
+    for (let visit = 0; visit < 3; visit++) {
+      const fauna = createIceFauna({ data, game, sampler })
+      const names = fauna.animals().map(a => a.name)
+      const count = (prefix: string) => names.filter(n => n.startsWith(prefix)).length
+      expect(count('Penguin ')).toBe(PENGUIN_FILES * PENGUIN_FILE_MOST)
+      expect(count('Weddell seal ')).toBe(SEALS)
+      expect(count('Arctic fox ')).toBe(FOXES * 2)
+      fauna.dispose()
+    }
+    expect(systems).toEqual([])
+  })
+
+  it('rides the ice up while the sea glides to a new level, and leaves the land animals on the land', () => {
+    // The bug (#1019): the plan is for where the sea is going, so for the glide's second and a half
+    // every animal on the ice stood metres over it or under it, and then the ice caught up.
+    const { data, sampler } = glacial(373048)
+    let sea = 0, day = 0, seconds = 0
+    setSeaClock(() => sea)
+    setDayClock(() => day)
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false } as unknown as Game
+    const before = seaLevel()
+    params.set(worldLavaAltitude.def.id, before + 2)
+    const fauna = createIceFauna({ data, game, sampler })
+    // The same twelve moments of the animals' day, once with the sea part way and once with it at rest.
+    const round = () => Array.from({ length: 12 }, (_, i) => { day = 1_800_000_000 + i * 41; fauna.update(++seconds); return fauna.animals() })
+    try {
+      sea = 0.6
+      const during = seaLevel()
+      expect(during).toBeGreaterThan(before + 0.4)
+      expect(during).toBeLessThan(before + 1.8)
+      const gliding = round()
+      sea = 10
+      const settled = round()
+      let onIce = 0, onLand = 0
+      settled.forEach((all, i) => all.forEach((a, k) => {
+        if (a.x === 0 && a.z === 0) return // no such animal in this plan
+        const was = gliding[i][k], land = sampler.heightAt(a.x, a.z), rose = a.y - was.y
+        expect(was.x).toBe(a.x)
+        if (land < before) { onIce++; expect(rose, a.name).toBeCloseTo(before + 2 - during, 5) }
+        else if (land > before + 2) { onLand++; expect(rose, a.name).toBeCloseTo(0, 5) }
+      }))
+      expect(onIce).toBeGreaterThan(0)
+      expect(onLand).toBeGreaterThan(0)
+    } finally { fauna.dispose(); setSeaClock() }
+  })
+
+  it('holds still while paused, keeps within its triangle budgets and leaves nothing registered on dispose', () => {
+    const { data, sampler } = glacial(373048)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const state = { scene, camera, isPaused: false }
+    const game = state as unknown as Game
+    let now = 1_800_000_000
+    setDayClock(() => now)
+    const before = wildlifeSourceCount()
+    const fauna = createIceFauna({ data, game, sampler })
+    try {
+      const plan = fauna.plan()
+      // Stand the camera by the first file's home so its birds are drawn.
+      const [hx, hz] = plan.files[0].home
+      camera.position.set(hx, sampler.heightAt(hx, hz) + 3, hz)
+      camera.updateMatrixWorld(true)
+      let seconds = 0
+      for (let i = 0; i < 30; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
+      expect(wildlifeSourceCount()).toBe(before + 1)
+      const snapshot = (): number[] => { const all: number[] = []; scene.updateMatrixWorld(true); scene.traverse(o => all.push(...o.matrixWorld.elements)); return all }
+      state.isPaused = true
+      const held = snapshot()
+      for (let i = 0; i < 20; i++) { seconds += 0.1; now += 0.1; fauna.update(seconds) }
+      expect(snapshot()).toEqual(held)
+      // Budgets for the whole family at each level, from each model's own limit (creatures-model-ice):
+      // 43 penguins (27 on the slopes at most, 2 lead files of 8), 4 narwhals, 4 seals, 2 foxes.
+      const PENGUIN = [2500, 1000, 300], NARWHAL = [9000, 4000, 1200], SEAL = [8000, 3500, 1200], FOX = [6000, 2500, 400]
+      const levels = fauna.triangles()
+      for (let l = 0; l < 3; l++) expect(levels[l], `level ${l}`).toBeLessThanOrEqual(43 * PENGUIN[l] + 4 * NARWHAL[l] + 4 * SEAL[l] + 2 * FOX[l])
+    } finally { fauna.dispose() }
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.children.filter(o => o.name === 'Glacial fauna').length).toBe(0)
+  })
+})

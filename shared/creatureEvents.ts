@@ -31,9 +31,12 @@ export const CREATURE_VISIT = 1
 export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
-export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2 } as const
+export const CREATURE_PLANS = { sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4 } as const
 /** The most goat bands a world can hold, and the goats in each (worldFauna/goatHabitat.ts). */
 export const GOAT_BANDS_MAX = 8, GOATS_PER_BAND = 4
+/** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
+export const YETI_WALKERS = 10
+export const BEAR_GROUPS: readonly number[] = [3, 1]
 /**
  * Each plan's animals: members per group, by plan key. A record for any other plan, group or
  * member is refused when it is read, by the room and by clients alike, so everything the room
@@ -46,6 +49,10 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   // Mountain goats (#820): as many bands as a world may ask for. One with fewer ignores a record
   // for a band it does not have, as it does any trip it cannot build.
   [CREATURE_PLANS.alpineGoats]: Array.from({ length: GOAT_BANDS_MAX }, () => GOATS_PER_BAND),
+  // Glacial's Yeti family (#1012): ten walk in file; the smallest rides and has no round of its own.
+  [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
+  // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
+  [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
@@ -68,11 +75,14 @@ export const GOAT_TRIP_MAX = 90
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
 /**
- * Live trips one person or bot may hold at once: as many as the largest group, because a vehicle
- * passing one makes each of them step aside (three deer in the Sierra, four goats on a shelf). A
- * visitor is standing still, so cannot also be the passing vehicle.
+ * Live trips one person or bot may hold at once. More than one because a vehicle passing a
+ * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
+ * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012; the
+ * four goats of a band on a shelf fit within that); a visitor is standing still, so cannot also
+ * be the fast vehicle. Any beyond this still step aside on the passing player's own screen
+ * (world/creatures/events.ts).
  */
-export const CREATURE_LIVE_PER_PERSON = GOATS_PER_BAND
+export const CREATURE_LIVE_PER_PERSON = 6
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
 // creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */

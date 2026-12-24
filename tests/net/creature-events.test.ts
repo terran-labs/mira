@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, CREATURE_VISIT, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX, creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX, creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
@@ -164,12 +164,14 @@ describe('creature records in the room', () => {
   // One person must not be able to hold every animal, or flood the welcome everyone else receives.
   it('holds a person to a few live trips at once, and refuses an animal or plan the room does not know', () => {
     const a = join('A'), b = join('B')
-    // Enough for every animal of the largest group to make way for one vehicle, and then no more.
-    const goats = CREATURE_PLAN_SHAPES[CREATURE_PLANS.alpineGoats]
-    expect(CREATURE_LIVE_PER_PERSON).toBe(Math.max(...Object.values(CREATURE_PLAN_SHAPES).flat()))
-    for (let n = 0; n <= CREATURE_LIVE_PER_PERSON; n++) {
-      propose(a.peer, goatSteps(a.id, { group: Math.floor(n / goats[0]), member: n % goats[0] }))
-    }
+    // The largest family sets the limit: a vehicle passing Glacial's Yeti file makes several step aside (#1012).
+    // It is also enough for every goat of a band on its shelf to make way at once (#820).
+    expect(CREATURE_LIVE_PER_PERSON).toBeGreaterThanOrEqual(GOATS_PER_BAND)
+    const plan = CREATURE_PLANS.glacialYeti
+    expect(CREATURE_LIVE_PER_PERSON).toBeLessThanOrEqual(CREATURE_PLAN_SHAPES[plan][0])
+    for (let member = 0; member < CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, plan, member }))
+    // One more than the limit is not relayed.
+    propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, plan, member: CREATURE_LIVE_PER_PERSON }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
     for (const over of [{ plan: 9 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))

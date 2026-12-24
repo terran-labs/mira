@@ -81,6 +81,13 @@ export interface SpeciesSpec {
   /** Legs shorter than this many metres are travelled at the walk. */
   hurryOver: number
   /**
+   * Where the trunk reads the ground for its pitch, metres fore and aft of the body origin at
+   * unit scale (aft is negative). A four-legged animal leaves this unset and its shoulders and
+   * haunches are used. A biped has only hips, which would be a span of nothing: it names the
+   * chest and the tail root it balances between.
+   */
+  trunk?: { fore: number; aft: number }
+  /**
    * How far the trunk leans with the ground, radians: nose up or down, and to either side.
    * 0.42 and 0.2 when absent, which suits a meadow animal. One that lives on a hillside keeps
    * its back along the slope, so its legs stay under it.
@@ -95,6 +102,11 @@ export interface MemberSpec {
   lag: number
   /** Metres to the leader's right it stands at a stop. A leader turning right round swings left, away from its followers. */
   side: number
+  /**
+   * A follower that travels this many times the leader's speed, up to its own fast gait: with a
+   * long `lag` it sets off late and makes the ground up. Unset, it keeps the leader's speed.
+   */
+  hurry?: number
 }
 
 export interface GroupSpec {
@@ -129,6 +141,18 @@ export interface GroupSpec {
    * blocked. Slope means nothing afloat. Pose it with the water's surface as the ground.
    */
   swim?: number
+  /**
+   * Followers walk round companions who are standing, as the leader already does: those still
+   * waiting to set off from the stop it is leaving, and those already arrived where it is going.
+   * Without it a follower walks the leader's line whoever stands on it, which three deer get
+   * away with and a family of ten does not (#1012). Off by default: it changes a group's paths.
+   */
+  courteous?: boolean
+  /**
+   * Extra metres between any two members' standing spots, beyond their bodies and a hand's width.
+   * A large family needs it so that one of them can walk out between two others (#1012).
+   */
+  spread?: number
   /** Share of long legs taken at the fast gait, 0 to 1. A quarter when absent. */
   hurry?: number
   /**
@@ -464,7 +488,13 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
     const inv = 1 / Math.sqrt(nx * nx + nz * nz)
     hx = nx * inv; hz = nz * inv
     x += hx * ds; z += hz * ds
-    if (clearanceAt(g, x, z) < need - g.cell) return
+    // A smoothed line may cut a cell's width into ground with too little room, but never onto
+    // blocked ground itself. Without the first test an animal whose `need` is under a cell was
+    // never refused anything: Glacial's Yeti leader walked over the spots held for its own
+    // family as it left a stop (#1012). A group that follows the contour has every path judged
+    // against the ground itself (`even`), and keeps the rounds it was approved with (#820).
+    const room = clearanceAt(g, x, z)
+    if ((room <= 0 && !g.contour) || room < need - g.cell) return
     xs.push(x); zs.push(z)
     if (step === limit - 1) return
   }
@@ -545,12 +575,20 @@ export function bodiesOverlap(ax: number, az: number, ahx: number, ahz: number, 
   return true
 }
 
+/** Clearance written over ground somebody is standing on while a companion's path is planned round them. */
+const OCCUPIED = -8
+
 /**
  * Whether member `m`, setting off `wait` seconds into leg `s`, would overlap an earlier member
  * at any moment of the leg, with a tenth to spare. Earlier members' starts are relative to the
  * same moment.
+ *
+ * The count stops once it reaches `stopAt`: the timetable only asks whether this wait beats the
+ * best so far, and a count can only grow. Two bodies further apart than both boxes' corners can
+ * reach are passed over without the box test. Neither changes any timetable; together they took
+ * this from most of a ten-strong family's planning time to a small part of it (#1012).
  */
-function crowds(built: CreatureMember[], s: number, m: number, wait: number): number {
+function crowds(built: CreatureMember[], s: number, m: number, wait: number, stopAt = Infinity): number {
   const mine = built[m].legs[s], reachM = built[m].spec.species.radius * built[m].spec.scale
   const mTurn = mine.turn, mTurnStart = mTurn ? wait - (mTurn.pre + mTurn.move + mTurn.post) - .1 : wait
   let score = 0
@@ -558,6 +596,8 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): nu
     const other = built[j].legs[s], lead = other.start
     const oTurn = other.turn, oTurnStart = oTurn ? lead - (oTurn.pre + oTurn.move + oTurn.post) - .1 : lead
     const reachJ = built[j].spec.species.radius * built[j].spec.scale
+    // A box `r` long and .32 r wide reaches r * sqrt(1 + .32 * .32) from its middle; 1.1 is the wider test below.
+    const far = (reachM + reachJ) * 1.1 * 1.05, far2 = far * far
     const start = Math.min(0, mTurnStart, oTurnStart)
     const end = Math.max(wait + mine.pre + mine.move, lead + other.pre + other.move)
     for (let t = start; t <= end; t += .1) {
@@ -577,8 +617,10 @@ function crowds(built: CreatureMember[], s: number, m: number, wait: number): nu
         const b = Math.min(other.path.n - 1, Math.round(legDistance(other, t - lead - other.pre) / other.path.ds))
         bx = other.path.x[b]; bz = other.path.z[b]; bhx = other.path.hx[b]; bhz = other.path.hz[b]
       }
+      if ((bx - ax) * (bx - ax) + (bz - az) * (bz - az) > far2) continue
       if (bodiesOverlap(ax, az, ahx, ahz, reachM * .85, bx, bz, bhx, bhz, reachJ * .85)) score += 1000
       else if (bodiesOverlap(ax, az, ahx, ahz, reachM * 1.1, bx, bz, bhx, bhz, reachJ * 1.1)) score += 1
+      if (score >= stopAt) return score
     }
   }
   return score
@@ -785,7 +827,8 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
     const tz = lead.z[e] + lead.hx[e] * side - lead.hz[e] * back * .5
     const c = cellAt(g, tx, tz)
     const sx = c < 0 ? taken[0] % g.n : c % g.n, sz = Math.floor((c < 0 ? taken[0] : c) / g.n)
-    const span = Math.ceil((2 * widest + 2.5) / g.cell)
+    const apart = spec.spread ?? 0
+    const span = Math.ceil((2 * widest + 2.5 + 2 * apart) / g.cell)
     const last = taken[taken.length - 1]
     const behind = taken.length > 1 ? (cellX(g, last) - lead.x[e]) * lead.hx[e] + (cellZ(g, last) - lead.z[e]) * lead.hz[e] : .25
     let pick = -1, score = Infinity
@@ -802,7 +845,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       let free = true
       for (let o = 0; o < taken.length; o++) {
         const d = Math.sqrt((cellX(g, k) - cellX(g, taken[o])) ** 2 + (cellZ(g, k) - cellZ(g, taken[o])) ** 2)
-        if (d < radii[m] + radii[o] + .3) free = false
+        if (d < radii[m] + radii[o] + .3 + apart) free = false
       }
       const value = (cellX(g, k) - tx) ** 2 + (cellZ(g, k) - tz) ** 2
       if (free && value < score) { score = value; pick = k }
@@ -867,6 +910,31 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
                 if ((cellX(g, k) - x) ** 2 + (cellZ(g, k) - z) ** 2 < (radii[0] + .3) ** 2) continue
                 held.push(k, g.clearance[k])
                 g.clearance[k] = 0
+              }
+            }
+          }
+          if (m && spec.courteous) {
+            const gx = cellX(g, goal), gz = cellZ(g, goal)
+            const standing: number[] = []
+            // Everyone behind it in the order is still at this stop; everyone ahead is at the next by the time it arrives.
+            for (let f = m + 1; f < members.length; f++) if (places[s][f] !== undefined) standing.push(places[s][f], f)
+            for (let f = 0; f < m; f++) if (places[to][f] !== undefined) standing.push(places[to][f], f)
+            for (let i = 0; i < standing.length; i += 2) {
+              const c = standing[i], f = standing[i + 1], cx = c % g.n, cz = (c - cx) / g.n
+              // Half a cell further than the bodies reach, since a point is judged by the cell it falls in.
+              const reach = radii[f] + .85 * radii[m] + .5 * g.cell, span = Math.ceil(reach / g.cell)
+              for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
+                const ix = cx + dx, iz = cz + dz
+                if (ix < 0 || iz < 0 || ix >= g.n || iz >= g.n || (dx * dx + dz * dz) * g.cell * g.cell > reach * reach) continue
+                const k = iz * g.n + ix
+                // Never the ground it stands on, or the spot it is walking to.
+                if ((cellX(g, k) - x) ** 2 + (cellZ(g, k) - z) ** 2 < (radii[m] + .3) ** 2) continue
+                if ((cellX(g, k) - gx) ** 2 + (cellZ(g, k) - gz) ** 2 < (radii[m] + .3) ** 2) continue
+                if (g.clearance[k] <= 0) continue
+                held.push(k, g.clearance[k])
+                // Below zero, not zero: a smoothed line is allowed a cell's width of blocked ground
+                // (`pursue`), which for a small animal on a coarse grid is all of it.
+                g.clearance[k] = OCCUPIED
               }
             }
           }
@@ -948,6 +1016,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             speed = Math.min(gait.speed * scale, pace)
           } else {
             speed = lead.speed
+            if (member.hurry) speed = Math.min(species.fast.speed * scale, speed * member.hurry)
             if (speed > 1.25 * species.walk.speed * scale && gentle) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
@@ -996,7 +1065,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
             let bestWait = wait, bestScore = Infinity
             for (const option of options) {
-              const sVal = crowds(built, s, m, option)
+              const sVal = crowds(built, s, m, option, bestScore)
               if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
             }
             wait = bestWait

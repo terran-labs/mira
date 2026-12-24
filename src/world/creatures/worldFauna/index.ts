@@ -14,12 +14,13 @@ import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, typ
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   SHIELD_DEFAULT_VEHICLE_RADIUS, absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
+import { shadeGeometry } from '../groundShade'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { HeightSampler } from '../../terrain/sampler'
@@ -52,6 +53,7 @@ import {
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
+import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 
 export {
   resolveFreshwaterHabitat,
@@ -201,29 +203,6 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59]],
 ] as const
 
-// A soft patch of shade that travels under a walking animal.
-function shadeGeometry() {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const rings = 4, segments = 16
-  for (let i = 0; i <= rings; i++) {
-    const r = i/rings
-    for (let j = 0; j < segments; j++) {
-      const a = j*Math.PI*2/segments
-      points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
-      if (i) {
-        const n = segments*i+j, next = segments*i+(j+1)%segments
-        indices.push(n-segments,next,n,next,n-segments,next-segments)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
-  geometry.setIndex(indices)
-  return geometry
-}
-
 /** How far a grazer's flat shade is drawn across the body, along it and to each side. */
 const SHADE = [.86,.36] as const
 /**
@@ -300,8 +279,14 @@ export interface WorldFaunaContext {
   sampler: HeightSampler
   liquidHeightAt: Ground
   clear?: (x: number, z: number, radius: number) => boolean
+  /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
+  bare?: (x: number, z: number, radius: number) => boolean
+  /** Where the ground is meadow: long grass a small bird would vanish in. */
+  grassy?: (x: number, z: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
+  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
 }
 
 export interface WorldFaunaRecipe {
@@ -676,7 +661,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         // Fitted to the sculpt below, like the deer's.
         { shieldRadius: .8*spec.scale, shieldRx: .9*spec.scale, shieldRy: .7*spec.scale, shieldRz: .5*spec.scale, shieldOffsetY: .6*spec.scale, touching: new Set() }))
     }
-    goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,batch.bones)
+    goatBatch.build(goatTop,palette.fur,palette.polished,!mobile,undefined,batch.bones)
   }
   const hoofed = [...herd,...flock]
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
@@ -1185,6 +1170,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         turn: curiosity > .02 ? toward : scan, rest: pose.rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
+      applyCreatureLegs(deer.rig,member,pose)
     } }
     if (goatsNear) {
       const were = headings
@@ -1288,6 +1274,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       animal.animate(shown%3600+phase,look)
+      applyCreatureLegs(animal.rig,member,pose)
     }
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
@@ -1553,11 +1540,11 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     else creaturePose(plan, 0, herd.indexOf(deer), 0, flatGround, deer.pose)
     applyCreaturePose(deer.rig, deer.member, deer.pose)
     applyFittedShield(deer, deer.root, [
-      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-    ], goat ? goatBatch : batch)
+      { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 },
+      { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 },
+    ].map(look => () => { deer.animate(0, look); applyCreatureLegs(deer.rig, deer.member, deer.pose) }), goat ? goatBatch : batch)
     deer.root.position.copy(savedPos)
   }
   for (const animal of small) {
@@ -1567,6 +1554,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       animal.posture(animal.pose, animal.member, look)
       applyCreaturePose(animal.rig, animal.member, animal.pose)
       animal.animate(0, look)
+      applyCreatureLegs(animal.rig, animal.member, animal.pose)
     }
     applyFittedShield(animal, animal.root, [
       () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
@@ -1614,7 +1602,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
 }
 
 /** Registered biome fauna recipes; future planets register their own species sets here. */
-export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE]
+export const DEFAULT_FAUNA_RECIPES: readonly WorldFaunaRecipe[] = [ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE]
 
 /** True when any registered biome fauna recipe matches this world's terrain settings. */
 export function hasWorldFaunaRecipe(

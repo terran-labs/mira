@@ -109,7 +109,9 @@ def rank(job, accept):
         return (1, job['added']), 'next'
     if {job['id'], *job.get('issues', ())} & accept:
         return (2, job['added']), 'to accept'
-    return (2, job['added'] + HEAD_START_S), 'later'
+    # 'in turn', not 'later': it is no hold. The job runs when its turn comes, and only counts as HEAD_START_S
+    # younger than it is. The word was 'later' until 24 December 2026 and was read as 'waits to be lifted'.
+    return (2, job['added'] + HEAD_START_S), 'in turn'
 
 
 def listed(name):
