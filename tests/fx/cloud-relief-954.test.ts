@@ -1,0 +1,32 @@
+/**
+ * Cloud relief (#954): what must stay true whatever the looks are tuned to. A world with no cloud stays clear,
+ * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
+ */
+import { describe, expect, it } from 'vitest'
+import { BODY_DENSITY, TAPS_TWO, TAPS_TWO_NEAR, cloudBodyDensity } from '../../src/fx/post/cloudRelief'
+
+describe('cloud relief (#954)', () => {
+  it('leaves the deck alone at 0, never thins it, and puts no cloud in a clear or airless sky', () => {
+    for (const density of [0, 1e-4, 0.05, 0.16, 0.4, 1, 1.65]) {
+      expect(cloudBodyDensity(density, 0)).toBe(density)
+      let last = density
+      for (let body = 0; body <= 1.001; body += 0.1) {
+        const solid = cloudBodyDensity(density, body)
+        expect(Number.isFinite(solid)).toBe(true)
+        expect(solid).toBeGreaterThanOrEqual(last)
+        expect(solid).toBeLessThanOrEqual(Math.max(density, BODY_DENSITY))
+        last = solid
+      }
+      // An airless world draws none of it.
+      expect(cloudBodyDensity(density, 1, 0)).toBe(density)
+    }
+    expect(cloudBodyDensity(0, 1)).toBe(0)
+    // Fading a deck out never pops: a trace of cloud takes a trace of body.
+    expect(cloudBodyDensity(1e-4, 1)).toBeLessThan(0.01)
+  })
+
+  it('has the sun taps stand for the same length of cloud with and without self-shadow', () => {
+    const whole = (taps: readonly (readonly number[])[]) => taps.reduce((sum, [, stands]) => sum + stands, 0)
+    expect(whole(TAPS_TWO_NEAR)).toBeCloseTo(whole(TAPS_TWO), 12)
+  })
+})

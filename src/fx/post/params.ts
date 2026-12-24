@@ -222,6 +222,15 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/**
+ * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). All 0 by default, which is the deck as it
+ * was, all uniforms, and none adds a texture read. They are made to be used together: folds shade nothing in mist.
+ */
+export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud relief: solid bodies (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud relief: dark bases and folds, bright heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud relief: silver edge against the sun (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud relief: domed heads over a flat base (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud relief: lumps on the heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
