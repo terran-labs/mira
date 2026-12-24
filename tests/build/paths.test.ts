@@ -13,6 +13,8 @@ import { describe, expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { withinPolyline } from '../../src/world/terrain/raster'
+import type { LavaPool, LavaRiver } from '../../src/world/terrain/lava'
 import {
   MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, parsePaths, pathsKey, playerRoad, riverBankSlope, type PlayerPaths,
 } from '../../src/world/terrain/playerPaths'
@@ -29,6 +31,32 @@ function synthetic(height: (x: number, z: number) => number, settings: Record<st
     roadDist: new Float32Array(n * n).fill(999), roads: [],
     lava: { lake: null, rivers: [], pools: [] },
   } as unknown as TerrainData
+}
+
+/** Bilinear ground height, wrapping, as the terrain samples it. */
+function groundAt(d: TerrainData, x: number, z: number): number {
+  const n = d.resolution, m = n - 1, half = d.size / 2, w = (v: number) => ((((v + half) % d.size) + d.size) % d.size)
+  const fx = w(x) / d.cell, fz = w(z) / d.cell, ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+  const at = (i: number, j: number) => d.heights[((j % m + m) % m) * n + ((i % m + m) % m)]
+  return (at(ix, iz) * (1 - tx) + at(ix + 1, iz) * tx) * (1 - tz) + (at(ix, iz + 1) * (1 - tx) + at(ix + 1, iz + 1) * tx) * tz
+}
+
+/**
+ * The still surface of a pond is drawn as a flat disc to its radius, so no point of that edge may
+ * be over lower ground (water standing in the air past its rim), but for a river's own mouth.
+ * Returns the worst overhang in metres.
+ */
+function pondOverhang(d: TerrainData, pools: readonly LavaPool[], rivers: readonly LavaRiver[]): number {
+  let worst = 0
+  for (const p of pools) {
+    const n = Math.max(48, Math.ceil(Math.PI * 2 * p.radius))
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2, x = p.x + Math.cos(a) * p.radius, z = p.z + Math.sin(a) * p.radius
+      if (rivers.some(r => withinPolyline(r.points, false, x, z, r.width * 0.5 / 0.9 + 2))) continue
+      worst = Math.max(worst, p.surface - groundAt(d, x, z))
+    }
+  }
+  return worst
 }
 
 const periodic = (d: TerrainData): boolean => {
@@ -128,6 +156,19 @@ describe('a river finds its own course', () => {
     }
     expect(pool.surface).toBeLessThan(rim)
     for (let i = 1; i < river.points.length; i++) expect(river.points[i].y).toBeLessThanOrEqual(river.points[i - 1].y)
+    expect(pondOverhang(d, d.lava.pools, d.lava.rivers)).toBeLessThanOrEqual(0.05)
+  })
+
+  it('keeps a pond inside its basin where the ground falls away past one side of it', () => {
+    // A hollow on a shelf whose east edge drops away: a disc level with the west rim would stand
+    // in the air over the drop (seen on a mesa-top pond on 23 December 2026).
+    const d = synthetic((x, z) => {
+      const shelf = x < 10 ? 60 : 60 - (x - 10) * 0.9
+      return shelf - 5 * Math.max(0, 1 - Math.hypot(x, z) / 30)
+    }, { landlocked: 1 })
+    applyPlayerRivers(d, { v: 1, r: [], s: [[-40, 0]] })
+    expect(d.lava.pools.length + d.lava.rivers.length).toBeGreaterThan(0)
+    expect(pondOverhang(d, d.lava.pools, d.lava.rivers)).toBeLessThanOrEqual(0.05)
   })
 
   it('runs on across the edge of the tile, as the world itself does', () => {
@@ -243,6 +284,9 @@ describe('paths in a generated world', () => {
     sealSeam(a)
     expect(a.heights.every(Number.isFinite)).toBe(true)
     for (const pool of a.lava.pools) expect(Number.isFinite(pool.surface)).toBe(true)
+    // The player's ponds stay inside their basins in the finished world, after every later pass.
+    const theirs = a.lava.pools.filter(p => !plain.lava.pools.some(q => Math.hypot(q.x - p.x, q.z - p.z) < 1 && q.radius === p.radius))
+    expect(pondOverhang(a, theirs, a.lava.rivers)).toBeLessThanOrEqual(0.05)
     if (paths.s.length) {
       expect(a.lava.rivers.length).toBeGreaterThan(plain.lava.rivers.length)
       const river = a.lava.rivers[a.lava.rivers.length - 1]

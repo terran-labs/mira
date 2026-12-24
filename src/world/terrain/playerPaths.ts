@@ -270,14 +270,44 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
 /** A pond poured at (x, z), its surface no higher than `y` and half a metre under its lowest rim. */
 function pourPond(data: TerrainData, g: Grid, x: number, z: number, y: number, tuning: PathTuning): LavaPool {
   const radius = tuning.pond
-  let rim = Infinity
-  for (let k = 0; k < 48; k++) {
-    const a = (k / 48) * Math.PI * 2
-    rim = Math.min(rim, groundAt(g, x + Math.cos(a) * radius, z + Math.sin(a) * radius))
-  }
-  const level = Math.min(y, rim - 0.5)
+  const level = Math.min(y, rimLow(g, x, z, radius) - 0.5)
   carveLake(data, { x, z, radius, surface: level, depth: Math.max(3, Math.min(8, radius * 0.2)), primary: false, keepAbove: 5 }, data.seed)
   return { x, z, radius, surface: level }
+}
+
+/** The lowest ground on the circle a pond's surface is drawn to (every metre of it), skipping `skip`. */
+function rimLow(g: Grid, x: number, z: number, radius: number, skip?: (x: number, z: number) => boolean): number {
+  const n = Math.max(48, Math.ceil(Math.PI * 2 * radius))
+  let low = Infinity
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2, px = x + Math.cos(a) * radius, pz = z + Math.sin(a) * radius
+    if (skip?.(px, pz)) continue
+    low = Math.min(low, groundAt(g, px, pz))
+  }
+  return low
+}
+
+/** How far a pond's drawn surface may stand over the ground at its edge, m: none, to rounding. */
+const POND_EDGE_SLACK = 0.05
+const MIN_POND = 8
+
+/**
+ * Keep a pond inside its basin, measured on the ground as finally carved: the still surface is
+ * drawn as a flat disc out to its radius (water/surface.ts buildStillSurface), so wherever the
+ * ground at that edge is lower than the surface the water stands in the air past the rim (seen on
+ * a mesa-top pond on 23 December 2026). Shrink the pond until its edge is on ground at or above
+ * its surface, but for the river's own mouth, which is under the surface by design; failing that,
+ * lower the surface under the smallest pond's rim.
+ */
+function fitPond(g: Grid, pool: LavaPool, mouth?: (x: number, z: number) => boolean): void {
+  const ok = (radius: number): boolean => rimLow(g, pool.x, pool.z, radius, mouth) >= pool.surface - POND_EDGE_SLACK
+  if (ok(pool.radius)) return
+  // A smaller pond whose edge is on high enough ground, if one is most of the size; else the same
+  // pond, its surface lowered under the lowest point of its edge.
+  for (let radius = pool.radius - 1; radius >= Math.max(MIN_POND, pool.radius * 0.6); radius -= 1) {
+    if (ok(radius)) { pool.radius = radius; return }
+  }
+  pool.surface = rimLow(g, pool.x, pool.z, pool.radius, mouth) - 0.3
 }
 
 function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning): LavaRiver | null {
@@ -289,7 +319,9 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   if (course.points.length < 2) {
     if (course.end === 'pond' || course.end === 'length') {
       const p = course.points[0]
-      data.lava.pools.push(pourPond(data, g, p.x, p.z, p.g - 0.15, tuning))
+      const pond = pourPond(data, g, p.x, p.z, p.g - 0.15, tuning)
+      fitPond(g, pond)
+      data.lava.pools.push(pond)
     }
     return null
   }
@@ -368,6 +400,10 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
     seaMouth: course.end === 'sea' ? true : undefined,
     tributary: course.end === 'river' ? true : undefined,
     bounds: { minX, maxX, minZ, maxZ },
+  }
+  if (pushPool) {
+    fitPond(g, pool, (x, z) => withinPolyline(points, false, x, z, half + 2))
+    last.y = Math.min(last.y, pool.surface)
   }
   data.lava.rivers.push(river)
   if (pushPool) data.lava.pools.push(pool)
