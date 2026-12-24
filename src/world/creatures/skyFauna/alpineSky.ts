@@ -40,6 +40,7 @@ import { peregrine } from './birds/peregrine'
 import { raven } from './birds/raven'
 import { redTailedHawk } from './birds/redTailedHawk'
 import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
+import { poseWhereabouts } from '../meet'
 
 /** Tallest Alpine canopy plus a margin: the clear air a bird keeps under it in cruise. */
 export const ALPINE_CANOPY = 38
@@ -221,7 +222,12 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
   }
 
   update(0)
-  return { update, dispose, plan, birds }
+  // The golden eagle, as last drawn: the visit starts on the ground under its circle (`meet.ts`).
+  const whereabouts = (animal: string) => {
+    const eagle = animal === 'eagle' ? birds.find(bird => bird.kind.name === 'Golden eagle') : undefined
+    return eagle && poseWhereabouts({ x: eagle.root.position.x + group.position.x, y: eagle.root.position.y, z: eagle.root.position.z + group.position.z })
+  }
+  return { update, dispose, plan, birds, whereabouts }
 }
 
 /** The Alpine sky lives wherever the Alpine valley animals do. */
