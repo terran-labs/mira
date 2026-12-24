@@ -53,6 +53,8 @@ export interface BuildHost {
   /** Desktop only: free the cursor and fly the camera while building; restore on leaving. */
   enterFreeCamera(): void
   leaveFreeCamera(): void
+  /** False while anyone else is in the room: nothing built or shaped is shown or collided then. */
+  solo(): boolean
   /** Regenerate the ground after the player shaped it. Absent where the ground cannot be reshaped. */
   reshape?(): void
 }
@@ -130,6 +132,7 @@ export class BuildMode {
   private settle = 0
   private frame = 0
   private offered = false
+  private solo = true
   private readonly ray = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly abort = new AbortController()
@@ -198,7 +201,7 @@ export class BuildMode {
   }
 
   private apply(store = true): void {
-    this.host.setPlayerBases(this.cache.placements(this.save, this.world()))
+    this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [])
     if (store) {
       try {
         if (this.save.pieces.length) localStorage.setItem(STORE + this.key, serializeSave(this.save))
@@ -428,9 +431,25 @@ export class BuildMode {
     this.frame = requestAnimationFrame(this.tick)
     const playing = this.host.playing()
     if (playing !== this.offered) { this.offered = playing; document.documentElement.classList.toggle('mira-can-build', playing) }
+    const solo = this.host.solo()
+    if (solo !== this.solo) {
+      // Someone arrived or the last guest left: withdraw or restore what was built and shaped.
+      this.solo = solo
+      this.stroke = null
+      this.spanStart = null
+      this.apply(false)
+      if (this.land.length) this.host.reshape?.()
+    }
     if (!this.active) return
     if (!playing) { this.close(); return }
     if (this.host.worldKey() !== this.key) this.loadWorld()
+    if (!this.solo) {
+      this.candidate = null
+      this.target = null
+      this.showPreview(null)
+      this.renderHint(null)
+      return
+    }
     const hit = this.pick(this.tool === 'land')
     if (this.tool === 'land') {
       this.target = null
@@ -487,7 +506,7 @@ export class BuildMode {
 
   /** Build, remove or set a span's first end, whichever the tool and cursor call for. */
   act(): void {
-    if (!this.active) return
+    if (!this.active || !this.solo) return
     if (this.tool === 'land') {
       const ground = this.pick(true)
       if (ground) { this.beginStroke(ground); this.stroke = null }
@@ -623,6 +642,7 @@ export class BuildMode {
     e.stopImmediatePropagation()
     e.preventDefault()
     this.pointer = { x: e.clientX, y: e.clientY }
+    if (e.button === 0 && !this.solo) return
     if (e.button === 0 && this.tool === 'land') { const ground = this.pick(true); if (ground) this.beginStroke(ground) }
     else if (e.button === 0) this.act()
     else if (e.button === 2 || e.button === 1) this.looking = true
@@ -806,7 +826,9 @@ export class BuildMode {
     let text: string
     let action = 'Place'
     let can = false
-    if (this.tool === 'land') {
+    if (!this.solo) {
+      text = 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
+    } else if (this.tool === 'land') {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'

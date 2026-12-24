@@ -37,7 +37,7 @@ import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
-import { landFor } from './build/landStore'
+import { landInPlay } from './build/landStore'
 import { setSculptSource } from './world/terrain/sculpt'
 import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
@@ -101,6 +101,9 @@ import { phoneHome } from './world/ufo/phoneHome'
 
 import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } from './ui/updates/updateReload'
 import { airVolumeStats } from './world/weather/airVolume'
+
+/** People in this room besides this player. Set once the room is joined; build mode is for solo worlds (#542). */
+let roomHumans: () => number = () => 0
 
 async function main(): Promise<void> {
   initializeFrozenResources(location.href)
@@ -329,7 +332,7 @@ async function main(): Promise<void> {
       : null
 
     // Ground the player shaped by hand in this world is part of its generation (#542).
-    setSculptSource(() => landFor(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`))
+    setSculptSource(() => landInPlay(`${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`, roomHumans()))
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -1089,6 +1092,7 @@ async function main(): Promise<void> {
     for (const p of net.players.values()) if (!p.bot && !isBotId(p.id) && p.id !== net.id) others++
     return others
   }
+  roomHumans = othersInRoom
   let takeModule: typeof import('./core/captureTake') | null = null
   game.onCaptureEnded = () => { bots.choreo.release(); takeModule?.releaseTake() }
   const takeSource = {
@@ -1139,6 +1143,7 @@ async function main(): Promise<void> {
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
+    solo: () => roomHumans() === 0,
     enterFreeCamera: () => {
       cameraBeforeBuild = camMode.value
       if (typeof document !== 'undefined' && document.pointerLockElement) document.exitPointerLock?.()
