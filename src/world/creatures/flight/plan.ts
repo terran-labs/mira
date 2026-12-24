@@ -541,8 +541,6 @@ function layOut(world: FlightWorld, spec: FlightSpec, thermals: Thermal[], perch
 
 export interface FlightSample { x: number; y: number; z: number; vx: number; vy: number; vz: number; ax: number; ay: number; az: number }
 
-const AXES = ['x', 'y', 'z'] as const
-
 /** Velocity through knot `i`: none at rest, otherwise the chord across its neighbours. */
 function tangent(knots: readonly Knot[], i: number, axis: 'x' | 'y' | 'z'): number {
   const k = knots[i]
@@ -570,13 +568,21 @@ export function sampleSegment(knots: readonly Knot[], i: number, t: number, out:
   const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2
   const d00 = 6 * s2 - 6 * s, d10 = 3 * s2 - 4 * s + 1, d01 = -d00, d11 = 3 * s2 - 2 * s
   const e00 = 12 * s - 6, e10 = 6 * s - 4, e01 = -e00, e11 = 6 * s - 2
-  const o = out as unknown as Record<string, number>
-  for (const axis of AXES) {
-    const p0 = a[axis], p1 = b[axis], m0 = tangent(knots, i, axis) * h, m1 = tangent(knots, i + 1, axis) * h
-    o[axis] = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
-    o['v' + axis] = h > 0 ? (d00 * p0 + d10 * m0 + d01 * p1 + d11 * m1) / h : 0
-    o['a' + axis] = h > 0 ? (e00 * p0 + e10 * m0 + e01 * p1 + e11 * m1) / (h * h) : 0
-  }
+  // The three axes written out, each the same sum: the planner samples this hundreds of thousands
+  // of times a world and every bird once a frame, and a property named by joining strings at each
+  // call cost more than the arithmetic (#1093).
+  let p0 = a.x, p1 = b.x, m0 = tangent(knots, i, 'x') * h, m1 = tangent(knots, i + 1, 'x') * h
+  out.x = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
+  out.vx = h > 0 ? (d00 * p0 + d10 * m0 + d01 * p1 + d11 * m1) / h : 0
+  out.ax = h > 0 ? (e00 * p0 + e10 * m0 + e01 * p1 + e11 * m1) / (h * h) : 0
+  p0 = a.y; p1 = b.y; m0 = tangent(knots, i, 'y') * h; m1 = tangent(knots, i + 1, 'y') * h
+  out.y = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
+  out.vy = h > 0 ? (d00 * p0 + d10 * m0 + d01 * p1 + d11 * m1) / h : 0
+  out.ay = h > 0 ? (e00 * p0 + e10 * m0 + e01 * p1 + e11 * m1) / (h * h) : 0
+  p0 = a.z; p1 = b.z; m0 = tangent(knots, i, 'z') * h; m1 = tangent(knots, i + 1, 'z') * h
+  out.z = h00 * p0 + h10 * m0 + h01 * p1 + h11 * m1
+  out.vz = h > 0 ? (d00 * p0 + d10 * m0 + d01 * p1 + d11 * m1) / h : 0
+  out.az = h > 0 ? (e00 * p0 + e10 * m0 + e01 * p1 + e11 * m1) / (h * h) : 0
   return out
 }
 
@@ -591,8 +597,21 @@ export function requiredClearance(canopy: number, perches: readonly Perch[], x: 
   return canopy * s * s * (3 - 2 * s)
 }
 
+/**
+ * What the ground asks of each sample of a circuit, kept across the passes that lift it: the
+ * surface under the sample and the clear air wanted there, NaN until first read. Lifting moves
+ * knots up and never across, so a sample stands over the same point on every pass, and the
+ * ground and the lava are read once for it instead of once a pass (#1093).
+ */
+interface Under { floor: Float64Array; need: Float64Array }
+const SAMPLES = 17
+const under = (c: Circuit): Under => {
+  const n = Math.max(0, c.knots.length - 1) * SAMPLES
+  return { floor: new Float64Array(n).fill(NaN), need: new Float64Array(n).fill(NaN) }
+}
+
 /** Raise knots until the curve between them has the clear air it needs. Perches never move. */
-function clearGround(world: FlightWorld, c: Circuit, passes: number): void {
+function clearGround(world: FlightWorld, c: Circuit, passes: number, below: Under = under(c)): void {
   const scratch = {} as FlightSample
   const fixed = (k: Knot) => k.mode === MODE_PERCH
   for (let pass = 0; pass < passes; pass++) {
@@ -607,8 +626,13 @@ function clearGround(world: FlightWorld, c: Circuit, passes: number): void {
         const p = sampleSegment(c.knots, i, a.t + (b.t - a.t) * j / 16, scratch)
         // The margin fades out with the clearance: a bird sitting on its perch has none and wants none.
         // A fixed margin there read as a shortfall no raise could cure, and lifted the next knot every pass.
-        const need = requiredClearance(world.canopy, c.used, p.x, p.z)
-        const d = need + Math.min(.6, need) - (p.y - surface(world, p.x, p.z))
+        const at = i * SAMPLES + j
+        let need = below.need[at], floor = below.floor[at]
+        if (need !== need) {
+          need = below.need[at] = requiredClearance(world.canopy, c.used, p.x, p.z)
+          floor = below.floor[at] = surface(world, p.x, p.z)
+        }
+        const d = need + Math.min(.6, need) - (p.y - floor)
         if (d > short) { short = d; where = j / 16 }
       }
       if (short <= 0) continue
@@ -655,9 +679,10 @@ function easeSlopes(c: Circuit): void {
 }
 
 function lift(world: FlightWorld, c: Circuit): void {
-  clearGround(world, c, 24)
+  const below = under(c)
+  clearGround(world, c, 24, below)
   easeSlopes(c)
-  clearGround(world, c, 6)
+  clearGround(world, c, 6, below)
 }
 
 /** A companion's circuit: the same knots, a little to one side, a little lower, a little later. */
