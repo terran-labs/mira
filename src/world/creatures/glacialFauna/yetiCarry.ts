@@ -30,7 +30,7 @@ export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolea
 /** Both feet change from hanging astride the shoulders to standing on their own.
  * Solve to their ground angles before the hands release, even on a cross slope. */
 export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: CreatureMember, pose: CreaturePose,
-  look: YetiLook, down: number, ground: CreatureGround, t: number) {
+  look: YetiLook, down: number, ground: CreatureGround, t: number, warmth = 0) {
   const b = adult.bones, small = child.bones, scale = b.root.scale.x, ratio = member.spec.scale / scale
   const across = smooth(down, .26, .57), forward = smooth(down, .4, .71)
   const lower = smooth(down, .49, .83), stand = smooth(down, .3, .7)
@@ -49,9 +49,10 @@ export function ride(adult: Yeti, c: CreaturePose, child: Yeti, member: Creature
   pose.y = c.y + (hip.y - 1.05 * ratio) * scale
   pose.roll = lerp(c.roll, pose.roll, stand)
   look.glance = -smooth(down, .36, .51) * (1 - smooth(down, .58, .75))
-  look.alert = .6 * off
-  look.turn = .56 * Math.sin(t * .4)
-  look.tilt = .36 * Math.sin(t * .63) * off
+  // The parent has the child's attention during the transfer.
+  const peek = warmth * (1 - Math.abs(look.glance))
+  look.alert = lerp(.6 * off, 1, peek)
+  look.tilt = lerp(.36 * Math.sin(t * .63) * off, -.77 * look.turn, peek)
   look.play = smooth(down, .94, 1) * Math.max(c.graze, c.look)
   child.rig.tread = ground
   applyCreaturePose(child.rig, member, pose)

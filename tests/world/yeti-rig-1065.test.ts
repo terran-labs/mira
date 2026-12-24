@@ -88,7 +88,8 @@ describe('Yeti skin', () => {
     const adult = model(false, 1, 4), child = model(false, 1, family.length - 1)
     const { y, member } = adult, ground = () => 0
     const c = newCreaturePose(2), rider = newCreaturePose(2)
-    const look = { ...yetiLookAtRest(), pace: 1 }, babyLook = yetiLookAtRest()
+    const look = { ...yetiLookAtRest(), pace: 1 }
+    const babyLook = { ...yetiLookAtRest(), gaze: followGaze(undefined, 0, .82, 0) }
     for (let i = 0; i < 60; i++) {
       standPose(member, { x: 127 + i / 60, z: -127, hx: .6, hz: .8 }, ground, c)
       settlePose(member, ground, c)
@@ -102,7 +103,10 @@ describe('Yeti skin', () => {
       y.animate(look.stride, look)
       applyCreatureLegs(y.rig, member, c)
       const free = y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3())
-      const missed = ride(y, c, child.y, child.member, rider, babyLook, down, ground, look.stride)
+      followGaze(babyLook.gaze, .72, .82, 1 / 60)
+      babyLook.turn = babyLook.gaze.head
+      const missed = ride(y, c, child.y, child.member, rider, babyLook, down, ground, look.stride, 1)
+      if (i === 0) expect(child.y.bones.gaze.position.z).toBeLessThan(0)
       expect(missed).toBeLessThan(.004)
       expect(y.bones.arms[0].foot.getWorldPosition(new THREE.Vector3()).distanceTo(free)).toBeLessThan(1e-5)
       const grip = palmPad(y.bones, new THREE.Vector3())
