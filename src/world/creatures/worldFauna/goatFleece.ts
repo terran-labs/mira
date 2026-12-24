@@ -7,11 +7,11 @@ import * as THREE from 'three/webgpu'
 import { smooth, type Coat } from './sculpt'
 import { growFrom } from './skin'
 
-type Patch = 'back' | 'ruff' | 'thigh' | 'cuff' | 'chin' | 'tail'
-const hairs: Record<Patch, number> = { back: 1540, ruff: 880, thigh: 105, cuff: 180, chin: 260, tail: 55 }
+type Patch = 'back' | 'chin' | 'tail'
+const hairs: Record<Patch, number> = { back: 3350, chin: 260, tail: 55 }
 
-export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
-  const trunk = patch === 'back', mane = patch === 'ruff', side = trunk || mane
+export function comb(ctx: Coat, patch: Patch, length: number) {
+  const trunk = patch === 'back'
   const chin = patch === 'chin', random = ctx.random
   return (surface: THREE.BufferGeometry, level: number) => {
     const { position, normal, uv, color, skinIndex, skinWeight } = surface.attributes
@@ -28,13 +28,9 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
       const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
       const relief = .64 * wave + .36 * tuft
-      if (side) {
-        const across = x - y * (trunk ? .47 : .19) + .016 * curl + .004 * tuft
+      if (trunk) {
+        const across = x - y * (.47 - .28 * smooth(x, .3, .56)) + .016 * curl + .004 * tuft
         uv.setXY(i, 1.03 * (-y - .38 * x + Math.abs(z)) + .019 * wave, 3.21 * across)
-      } else if (lean) {
-        // Gravity runs across an angled elbow. The threads can cross the joint without
-        // turning a corner with the bone.
-        uv.setXY(i, 1.6 * (x * lean - y), 3.7 * (x + lean * y + .54 * Math.abs(z)) + .026 * curl)
       } else {
         uv.setXY(i, uv.getX(i) * .4, uv.getY(i) + .04 * curl + .013 * tuft)
       }
@@ -47,7 +43,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
     if (!count) return
 
     // Stratify by area. Otherwise thin end rings get most of the coat, and the broad
-    // parts of the flank look shorn. The jaw and its beard share one bone.
+    // parts of the flank look shorn. The long guard hairs stop short of the muzzle and ankles.
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
     const areas = new Float32Array(index.count / 3)
     let area = 0
@@ -56,8 +52,8 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       b.fromBufferAttribute(position, index.getX(k + 1))
       c.fromBufferAttribute(position, index.getX(k + 2))
       const edge = Math.abs(normal.getY(index.getX(k)))
-      if ((!chin || a.y < -.168) && (!trunk || a.x < .585) && (!lean || a.y > .24)) {
-        area += b.sub(a).cross(c.sub(a)).length() * (side ? .34 + edge : 1)
+      if ((!chin || a.y < -.168) && (!trunk || (a.x < .585 && a.y > .24))) {
+        area += b.sub(a).cross(c.sub(a)).length() * (trunk ? .34 + edge + .48 * smooth(a.x, .29, .52) : 1)
       }
       areas[k / 3] = area
     }
@@ -89,12 +85,13 @@ export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
       blend(p, position, ia, ib, ic, r, s)
       blend(n, normal, ia, ib, ic, r, s).normalize()
       blend(shade, color, ia, ib, ic, r, s)
-      const crown = side ? smooth(n.y, .36, .92) : 0
+      const crown = trunk ? smooth(n.y, .36, .92) : 0
       const curl = Math.sin(41 * p.x + 23 * p.y + 34 * Math.abs(p.z))
-      const sweep = trunk ? -.43 - .45 * crown : mane ? -.22 - .5 * crown : chin ? -.12 : lean - .14
+      const mane = trunk ? smooth(p.x, .28, .56) * smooth(p.y, .46, .71) : 0
+      const sweep = trunk ? -.43 - .45 * crown + .21 * mane : chin ? -.12 : -.14
       along.set(sweep + .15 * curl + .24 * (random() - .5), -1, .19 * (random() - .5) + .3 * crown * n.z)
       along.addScaledVector(n, -along.dot(n)).normalize()
-      const len = length * (.48 + .69 * random()) * (1 - .42 * crown)
+      const len = length * (1 + .48 * mane) * (.48 + .69 * random()) * (1 - .42 * crown)
       const spread = len * (.032 + .052 * random()) * (level || ctx.mobile ? 1.27 : 1)
       width.crossVectors(along, n).addScaledVector(n, .78 * (random() - .5)).normalize().multiplyScalar(spread)
       // A narrow root tucked inside the wool and a pale tip that turns away from the skin.

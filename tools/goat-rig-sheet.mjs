@@ -64,7 +64,11 @@ try {
     root.userData.level = 0
     const bones = top.children.find(m => m.isSkinnedMesh).skeleton.bones
     const lines = ['Standing', 'Grazing', 'Looking back', 'Long stride', 'Foreleg folded', 'Cross slope']
-    for (const [i, label] of lines.entries()) {
+    // Three advances its skinning uniforms once per animation frame. Capture one pose
+    // per renderer frame so the skeleton and the skin are always the same take.
+    let i = 0
+    await new Promise(resolve => renderer.setAnimationLoop(() => {
+      const label = lines[i]
       slope = i === 5 ? .39 : 0
       plane.rotation.x = -Math.PI/2 - Math.atan(slope)
       const at = newCreaturePose(4)
@@ -119,7 +123,11 @@ try {
         pen.stroke()
       }
       pen.restore()
-    }
+      if (++i === lines.length) {
+        renderer.setAnimationLoop(null)
+        resolve()
+      }
+    }))
     return sheet.toDataURL()
   }, profile === 'phone')
   await writeFile(output, Buffer.from(sheet.split(',')[1], 'base64'))
