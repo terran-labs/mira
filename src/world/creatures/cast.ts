@@ -24,6 +24,7 @@ import { MIRE_SEA_FAMILY } from './seaFauna/mire'
 import { BADLANDS_SEA_FAMILY } from './seaFauna/badlands'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { MIRE_CAST } from './mireFauna'
+import { createGardener } from './waft/garden'
 import { ALPINE_BIG_CAST } from './alpineBig'
 import { ARES_CAST } from './aresFauna'
 import type { Whereabouts } from './meet'
@@ -49,6 +50,7 @@ export interface CastFamily {
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
   ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
+  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
 ]
 
 export interface CastHandle extends CastMember {

@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest'
+import { PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { createWaftStudy } from '../../src/world/creatures/waft'
+import { planGarden } from '../../src/world/creatures/waft/route'
+import { createGardener } from '../../src/world/creatures/waft/garden'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
+
+const sites = [{ x: 0, z: 0, style: 0, species: 1, plants: [-3, 3].map((x, i) => ({
+  x, y: .2, z: 0, scale: .49, tone: .5, variant: i, yaw: .9,
+})) }]
+
+it('follows the same two caps for a late joiner and gives room without missing a visit', () => {
+  const plan = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const route = plan(), guest = plan()
+  const start = 8 - route.group.phase
+  const home = route.at(start, [], 1024).position.clone()
+  const visitor = { id: 2, x: home.x, y: 1, z: home.z }
+  const giving = route.at(start, [visitor], 1024)
+  expect(giving.position.distanceTo(home)).toBeGreaterThan(1)
+  expect(giving.tending).toBe(1)
+  const yaw = route.at(start, [], 1024).yaw
+  for (const direction of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    const x = home.x + 2.5 * Math.sin(yaw + direction)
+    const z = home.z + 2.5 * Math.cos(yaw + direction)
+    const now = route.at(start, [{ ...visitor, x, z }], 1024)
+    expect(Math.hypot(now.position.x - x, now.position.z - z)).toBeGreaterThan(2.5)
+    expect(now.tending).toBe(1)
+    const target = now.cap.clone().applyAxisAngle(new Vector3(0, 1, 0), now.yaw).add(now.position)
+    expect(target.distanceTo(route.caps[0])).toBeLessThan(.00001)
+  }
+  expect(route.at(start, [], 1024).position).toEqual(home)
+  const seen = new Set<number>()
+  for (let t = start; t < start + route.group.cycle; t += .25) {
+    const now = route.at(t, [], 1024)
+    expect(now).toEqual(guest.at(t, [], 1024))
+    expect(now.position.y - 1.6).toBeGreaterThan(.2)
+    for (const [index, cap] of route.caps.entries()) {
+      if (now.tending === 1 && now.position.distanceTo(cap) < 2) seen.add(index)
+    }
+  }
+  expect(seen.size).toBe(2)
+})
+
+it('holds the pose and light through a pause, then removes the gardener with the world', () => {
+  const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
+  const light = new Vector3()
+  const ctx = { data: { seed: 42, size: 1024, settings: { look: LOOK_MIRE } },
+    game, sampler: { heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number) { light.set(x, y, z) } },
+  } as unknown as WorldFaunaContext
+  const resident = createGardener(ctx)
+  const body = scene.getObjectByName('Waft')!
+  const saved = body.position.clone()
+  game.isPaused = true
+  resident.update(220)
+  expect(body.position).toEqual(saved)
+  expect(light).toEqual(saved)
+  resident.dispose()
+  expect(scene.children).toHaveLength(0)
+})
+
+describe('the Waft on the stand', () => {
+  it('keeps the steadying fingertip on the drawn cap while the other hand brushes', () => {
+    const study = createWaftStudy(51, 'near')
+    const cap = study.root.getObjectByName('Mushroom')!
+    const pad = study.root.getObjectByName('Left hand')!.children[0]
+    const ray = new Raycaster()
+    ray.ray.direction.set(0, -1, 0)
+    try {
+      for (let t = 9; t <= 17; t += .5) {
+        study.update(t)
+        study.root.updateMatrixWorld(true)
+        pad.getWorldPosition(ray.ray.origin)
+        ray.ray.origin.y += .5
+        const [hit] = ray.intersectObject(cap)
+        expect(hit).toBeDefined()
+        // A gap or penetration wider than the fingertip reads as a missed touch.
+        expect(Math.abs(hit.distance - .5)).toBeLessThan(.035)
+      }
+    } finally { study.dispose() }
+  })
+
+  it('keeps the same body and working hands as detail changes and releases the mantle', () => {
+    let expected: number[] | undefined
+    for (const detail of ['near', 'phone', 'middle', 'far'] as const) {
+      const study = createWaftStudy(51, detail)
+      const mesh = study.root.getObjectByName('Waft eyes and hands') as SkinnedMesh
+      const mantle = study.root.getObjectByName('Waft folded mantle') as SkinnedMesh
+      try {
+        expect(trackedAcrossWater().has(mantle)).toBe(true)
+        for (const m of [mesh, mantle]) {
+          const a = m.geometry.attributes
+          for (let i = 0; i < a.position.count; i++) {
+            let sum = 0
+            for (let k = 0; k < 4; k++) {
+              const index = a.skinIndex.getComponent(i, k)
+              if (!m.skeleton.bones[index]) throw Error('Missing joint at ' + i)
+              sum += a.skinWeight.getComponent(i, k)
+            }
+            if (!(Math.abs(sum - 1) < .00001)) throw Error('Detached skin at ' + i)
+          }
+        }
+        const point = new Vector3()
+        function read(t: number) {
+          study.update(t)
+          study.root.updateMatrixWorld(true)
+          const joints = mesh.skeleton.bones.flatMap(b => b.matrixWorld.toArray())
+          for (const m of [mesh, mantle]) {
+            const a = m.geometry.attributes.position
+            for (let i = 0; i < a.count; i++) {
+              m.applyBoneTransform(i, point.fromBufferAttribute(a, i)).applyMatrix4(m.matrixWorld)
+              if (!Number.isFinite(point.lengthSq()) || point.y < 0) throw Error('Broken pose at ' + t)
+            }
+          }
+          return joints
+        }
+        const tending = read(12)
+        if (expected) expect(tending).toEqual(expected)
+        expected = tending
+        expect(read(23)).not.toEqual(tending)
+        expect(read(12)).toEqual(tending)
+      } finally { study.dispose() }
+      expect(trackedAcrossWater().has(mantle)).toBe(false)
+    }
+  })
+})

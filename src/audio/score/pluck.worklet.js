@@ -17,8 +17,10 @@ class Pluck extends AudioWorkletProcessor {
     }))
     this.pending = []
     this.seed = 22222
+    this.over = false // Told to end by ScoreSynth.dispose: the next block is the last.
     this.port.onmessage = event => {
       const data = event.data
+      if (data === 'end') { this.over = true; return }
       if (!data || !Number.isFinite(data.t)) return
       if (this.pending.length >= 64) this.pending.shift()
       this.pending.push(data)
@@ -83,6 +85,7 @@ class Pluck extends AudioWorkletProcessor {
     voice.level = vel
   }
   process(_inputs, outputs) {
+    if (this.over) return false
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
     const horizon = currentTime + frames / sampleRate
     const pending = this.pending

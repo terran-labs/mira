@@ -25,6 +25,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { shadeGeometry } from '../groundShade'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
+import type { Grottos } from '../../terrain/Grottos'
 import type { HeightSampler } from '../../terrain/sampler'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
@@ -274,6 +275,7 @@ export interface WorldFaunaContext {
   lakeHabitat?: FreshwaterHabitatAnchors
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
   grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'>
 }
 
 export interface WorldFaunaRecipe {

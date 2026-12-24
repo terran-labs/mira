@@ -1,0 +1,117 @@
+import { Bone, Group, MathUtils, Object3D, Skeleton, Vector3 } from 'three/webgpu'
+import { Chain } from '../chain'
+import { followGaze } from '../gaze'
+import { domeHeight } from './cap'
+
+const { sin, cos, PI } = Math
+const V = Vector3
+export const SIDES = [-1, 1] as const
+export const SLEEVE_SCALE = .8
+export const REST_HEIGHT = 1.45, WORK_HEIGHT = .73
+
+/** Rest centres in the gardener's frame. The sleeves emerge under the hem.
+ * The hand has its own joint inside the cuff. */
+export function sleeve(side: number) {
+  return [
+    [.3, .21], [.425, .05], [.505, -.134], [.53, -.34], [.54, -.56],
+    [.53, -.795], [.50, -1.025], [.485, -1.19], [.48, -1.35],
+  ].map(([x, y]) => new V(x * side, y * SLEEVE_SCALE, 0))
+}
+
+export interface Task {
+  /** Centre of the crown of the cap, relative to the hem in the gardener's frame. */
+  cap: Vector3
+  dome?: Float32Array
+  yaw?: number
+  tending: number
+  look: number
+  turn: number
+}
+
+export function createRig(seed: number) {
+  const root = new Group(), bones: Bone[] = []
+  function bone(parent: Object3D, name: string, at = new V()) {
+    const joint = new Bone()
+    joint.name = name
+    joint.position.copy(at)
+    bones.push(joint)
+    parent.add(joint)
+    return joint
+  }
+  const hem = bone(root, 'Hem')
+  const face = bone(hem, 'Hood', new V(0, .32, 0))
+  const pod = bone(face, 'Husk', new V(0, .46, 0))
+  const crown = bone(pod, 'Crown', new V(0, .59, 0))
+  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.226 * s, .07, .345)))
+  const arms = SIDES.map(side => {
+    const points = sleeve(side)
+    let parent = hem
+    const run = points.slice(0, -1).map((p, i) => {
+      parent = bone(parent, (side > 0 ? 'Right ' : 'Left ') + (i === 7 ? 'hand' : 'sleeve ' + i),
+        i ? p.clone().sub(points[i - 1]) : p)
+      return parent
+    })
+    const tip = new Object3D()
+    tip.position.subVectors(points[8], points[7])
+    parent.add(tip)
+    const chain = new Chain(run, tip, [.61, .78, .82, .86, .86, .9, .92, .52], [.16, .18, .18, .15, .13, .1, .07, .03])
+    return { run, side, chain, tip }
+  })
+  root.updateMatrixWorld(true)
+  const skeleton = new Skeleton(bones)
+  const phase = ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
+  const reach = new V(), rest = new V()
+  const gaze = followGaze(undefined, 0, .55, 0)
+
+  // Replay the short turn from its start. A jump in the stand's clock has
+  // exactly the same effect as watching that moment arrive in real time.
+  function pose(t: number, task: Task) {
+    const { tending, cap } = task
+    const time = t * (.63 + .04 * cos(phase)) + phase
+    const breathe = sin(time)
+    const bow = .065 + tending * .24
+    gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
+    followGaze(gaze, task.look, .57, task.turn)
+    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6))
+    pod.rotation.set(.54 * bow + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
+    pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
+    crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
+    crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
+    const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
+    eyes.forEach((eye, i) => {
+      // Turn around the face first so looking down never scissors the lids.
+      eye.rotation.set(.045 + .105 * tending, SIDES[i] * .40 + gaze.eyes * .36, -SIDES[i] * .125, 'YXZ')
+      eye.scale.y = 1 - .94 * blink
+    })
+    for (const { chain, side, run } of arms) {
+      // The last joint slides out of the sleeve only as the fingers unfold.
+      run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
+      chain.trail(time + side, .26, (a, e) => {
+        e.x = -.48 + .21 * sin(a)
+        e.z = side * (-.57 + .19 * cos(a * .71))
+        e.y = .1 * sin(a + side)
+      })
+      // Gather the cuffs in front between caps. Both poses reach from the
+      // same rest curve, so seeking in either direction never snaps a joint.
+      const restX = side * (.16 + .035 * sin(time * .82))
+      const restY = -.44 + .052 * cos(time + side)
+      const restZ = .56 + side * .095 + .031 * sin(time * .76)
+      if (tending > 0) {
+        const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
+        reach.copy(cap)
+        const x = side * .195 + brush, z = side * .075
+        reach.x += x
+        reach.z += z
+        if (task.dome) reach.y += domeHeight(task.dome, x, z, task.yaw ?? 0)
+        reach.y += .004 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
+        reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
+      } else reach.set(restX, restY, restZ)
+      chain.reach(reach)
+    }
+    const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
+    return .46 + .28 * swell * swell + .24 * tending
+  }
+  return { root, skeleton, hem, face, pod, crown, eyes, arms, pose }
+}
+
+export type WaftRig = ReturnType<typeof createRig>

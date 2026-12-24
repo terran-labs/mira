@@ -92,8 +92,18 @@ chase), on an M-series Mac that was loaded by other work, so the figures are pro
 | Lighter (`audio.score.lite`) | 7.7% | 31% | 46% |
 | Not sounding (a recording selected, or faded out) | 0.03% | | |
 
-The scaled columns are arithmetic, not measurements: nothing here has been run on a phone.
-Chrome's CPU throttle does not slow the audio thread, so its zero underruns prove nothing.
+The scaled columns are arithmetic, not measurements. Chrome's CPU throttle does not slow the
+audio thread, so its zero underruns prove nothing.
+
+On a phone the lighter score costs about 19% of one core. Measured on a Pixel 11 Pro (Chrome
+158, 24 December 2026, beta v26.12.2400, Medium, driving on Alpine, thermal status 1 to 4): the
+audio thread worked 295 ms a second with the music on and 107 with it muted, the engine and wind
+still going. The same sound rose from about 230 to 290 ms as the phone heated and its processor
+slowed. The full score costs the same phone nearly twice as much: 536 ms a second against 299,
+three and six blocks of 15 s, sound effects included, thermal status 1 to 3. Hot, it also
+dropped buffers by itself (up to 8 in a block, the lighter score none) and stepped down after
+about a minute. The lighter figure is high rather than low: that beta still ran the full
+score's worklets, unheard, after each change back (`tests/audio/score-worklets-end.test.ts`).
 
 Why it costs what it does:
 - **The graph runs whether or not it is heard.** About two thirds of the cost is a hundred
@@ -108,10 +118,12 @@ Why it costs what it does:
 
 `audio.score.lite` builds a cheaper set of instruments: no sung choir (filtered saws stand
 in), no shimmer, halo or endless rise, fewer oscillators, and the algorithmic hall. The music
-is the same. No graphics level sets it (a phone gets the full score unless strained); it is a
-setting, and the score sets it itself for the rest of the session after two strained readings in a row from the browser's audio counters, where a
+is the same. No graphics level sets it. It is a setting, on by default on phones and tablets
+(`audio.score.lite` and `audio.score.networkHall` in `Score.ts`, both default to true off the
+desktop), and on a desktop the score sets it itself for the rest of the session after two strained readings in a row from the browser's audio counters, where a
 browser has them: `renderCapacity` (an underrun ratio over 0.01 or a load over 75%), or
-`playbackStats`, polled every 2 s (2 or more new underrun events). Chrome 157 has
+`playbackStats`, polled every 2 s (2 or more new underrun events). The two seconds after sound
+comes back from a mute, a pause or a hidden tab do not count: that drops buffers by itself. Chrome 157 has
 `playbackStats` and not `renderCapacity`. The step-down is a crossfade: the full set fades out
 over 0.4 s as the lighter set fades in over 0.6 s. Copy diagnostics has a Music line with the
 tier, whether the step-down fired and the underrun count; `tests/audio/score-stepdown.test.ts`

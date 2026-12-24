@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
+import { groundRoseOver, parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
@@ -23,13 +23,17 @@ describe('resume validation', () => {
     for (const change of [{q:[0,0,0,0]}, {v:[999,0,0]}, {colors:{}}, {world:{x:'oops'}}, {p:[null,0,0]}]) expect(parseResume(JSON.stringify({...s,...change}))).toBeNull()
   })
   // Bugs caught: a player who quit in lava or deep water is moved on resume (the owner's
-  // rule, AGENTS.md); a buried or broken pose is restored.
+  // rule, AGENTS.md); a broken pose is restored; a spot the ground has risen over is given up
+  // for a spawn pad (no-reset.test.ts holds where the vehicle then stands).
   it('restores a pose in liquid, and refuses only a broken one', () => {
     const s = saved(), terrain = {size:100,heightAt:()=>10}
     expect(safeResumePosition(s,terrain)).toBe(true)
     expect(safeResumePosition(s,{...terrain,liquidHeightAt:()=>40} as typeof terrain)).toBe(true)
     expect(safeResumePosition({...s,p:[50,12,20]},terrain)).toBe(true)
-    expect(safeResumePosition({...s,p:[10,10,20]},terrain)).toBe(false)
+    expect(safeResumePosition({...s,p:[10,10,20]},terrain)).toBe(true)
+    expect(groundRoseOver({...s,p:[10,10,20]},terrain)).toBe(true)
+    expect(groundRoseOver(s,terrain)).toBe(false)
+    expect(safeResumePosition({...s,p:[10,90000,20]},terrain)).toBe(false)
     expect(safeResumePosition({...s,p:[90,12,20]},terrain)).toBe(false)
     expect(safeResumePosition({...s,p:[10,NaN,20]},terrain)).toBe(false)
     expect(safeResumePosition(s,{...terrain,heightAt:()=>NaN})).toBe(false)
