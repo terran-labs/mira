@@ -19,7 +19,7 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `add capture <commit> <name> [options] -- '<command>'` | A browser capture; one that names cinema or a clip is a film |
 | `add cost <commit A> <commit B> [name]` | Frame cost of B against A |
 | `add rest <commit>` | A release's local checks on a built commit: the Workers runtime, the two player smoke test and the startup profile |
-| `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` reads it, so the result finds its thread |
+| `add --by <thread id> ...` | Any of the above, with the thread that queued it on record (`echo $PASEO_AGENT_ID` on the Mac). `tools/nexus-collector.mjs` writes the result down under it, and wakes nobody |
 | `add --base ...` | An older commit on purpose, the "before" of a comparison: never skipped as stale |
 | `add --here capture ...` | Keeps a capture on Nexus; otherwise the M5 may make it |
 | `add --away capture ...` | Only the M5 may make it, and it waits for that however long it takes. For WebKit, which crashes on Nexus, and for a page Nexus cannot reach |
@@ -32,6 +32,10 @@ AGENTS.md and ops/PROTOCOL.md section 4.
 | `urgent`, `accept`, `operator` | The coordinator's lists: branches that go with the release, issues that go before other work, and threads whose jobs may be marked `first` |
 | `work [--hours H] [--memory GiB]` | Runs jobs for H hours, then finishes what is running |
 | `drain` | The worker starts nothing more and ends with its last job |
+
+Two things no capture on Nexus can do. WebKit crashes there: use `--away`. And the headless Chromium that captures run in
+refuses pointer lock, on the M5 as well, so a check that needs it (`cursor`, `gear-wired`) fails there on every commit.
+Run such a check with the installed Google Chrome.
 
 A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`. It tries a failed fetch once
 more, prints each ref with the hash the repository now has, and exits 1 if one did not arrive: read that
