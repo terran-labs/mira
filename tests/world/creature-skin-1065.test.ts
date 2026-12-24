@@ -394,6 +394,31 @@ describe('a limb that is not walking', () => {
     const stood = one.legs[0].lower.getWorldPosition(new THREE.Vector3()), start = place.clone()
     expect(solveLimb(one.legs[0], one.root, spec, { at: start, turn: turn.clone(), pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
     expect(one.legs[0].lower.getWorldPosition(new THREE.Vector3()).distanceTo(stood)).toBeLessThan(1e-6)
+    let reached = 0
+    // On any slope a foot lies flat on, and with the body stood up until its legs are nearly straight.
+    for (const [x, z] of [[.17, 0], [-.36, 0], [.42, .1], [0, -.4]]) for (const taller of [-.1, 0, .05]) {
+      const ground = (a: number, b: number) => x * a + z * b
+      LEGS.forEach((each, i) => { at.feet[i].y = ground(each.footX, each.footZ) })
+      at.y = taller; one.rig.tread = ground
+      applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
+      one.legs.forEach((leg, i) => {
+        const bones = [leg.upper, leg.lower, leg.cannon, leg.foot], places = bones.map(bone => { placeOf(bone, one.root, place, turn); return [place.clone(), turn.clone()] as const })
+        // The pose never stands an animal so tall that a leg cannot reach its foot.
+        if (places[0][0].distanceTo(places[3][0]) > .77) return
+        reached++
+        solveLimb(leg, one.root, LEGS[i], { at: places[3][0], turn: places[3][1], pole: V(LEGS[i].fore ? -1 : 1, 0, 0) })
+        bones.forEach((bone, k) => {
+          placeOf(bone, one.root, place, turn)
+          // A knee that is all but straight magnifies the last digit. It stays within half a millimetre.
+          expect(place.distanceTo(places[k][0])).toBeLessThan(5e-4)
+          if (k < 3) expect(V(0, -1).applyQuaternion(turn).distanceTo(V(0, -1).applyQuaternion(places[k][1]))).toBeLessThan(2e-3)
+        })
+      })
+    }
+    expect(reached).toBeGreaterThan(30)
+    LEGS.forEach((_, i) => { at.feet[i].y = 0 })
+    at.y = 0; one.rig.tread = undefined
+    applyCreaturePose(one.rig, member, at); applyCreatureLegs(one.rig, member, at)
     // On its toe, then in the air: the toe stays where it is asked and the heel is free.
     const toe = V(.06, 0, 0), up = start.clone().add(V(.1, .15))
     expect(solveLimb(one.legs[0], one.root, spec, { at: up, turn: padTurn(V(.5, 1), V(1, 0), new THREE.Quaternion()), pad: toe, pole: V(-1, 0, 0) })).toBeLessThan(1e-6)
