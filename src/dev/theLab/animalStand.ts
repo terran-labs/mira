@@ -208,7 +208,13 @@ export function standAnimal(animal: Animal): Model {
   let patch: Patch | undefined
   setDayClock(() => EPOCH + now)
 
-  const step = (dt: number) => { now += dt; seconds += dt; live.cast.update(seconds) }
+  const step = (dt: number) => {
+    now += dt; seconds += dt
+    // An animal looks for the ground under its mouth where it is in its own world, and the stand has moved that.
+    live.scene.removeFromParent()
+    live.cast.update(seconds)
+    shift.add(live.scene)
+  }
   /**
    * The game's camera straight above the animal, near enough for the level asked for. Animals look up at a visitor
    * who keeps still, and here there is none: so it bobs, faster than anybody they would call quiet.
@@ -248,14 +254,14 @@ export function standAnimal(animal: Animal): Model {
     facing.set(1, 0, 0).applyQuaternion(turn)
     const ground = live.sampler.heightAt(place.x, place.z), moment = live.moments[showing]
     const y = land ? Math.max(ground, floor(animal)) : moment.level ?? place.y
-    spin.rotation.y = Math.atan2(facing.z, facing.x)
+    // Facing whoever opens the page, a little to one side.
+    spin.rotation.y = Math.PI + Math.atan2(facing.z, facing.x)
     shift.position.set(-place.x, -y, -place.z)
     patch?.lay(place.x, y, place.z)
   }
   const build = () => {
     live = mount(animal, phone)
     if (!live.moments.length) throw new Error(`${animal.name} does nothing the stand can show`)
-    shift.add(live.scene)
     showing = Math.max(0, live.moments.findIndex(each => slug(each.name) === chosen))
     go(showing)
   }
@@ -275,7 +281,7 @@ export function standAnimal(animal: Animal): Model {
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3().setFromMatrixPosition(into), new THREE.Vector3(1, 1, 1))
   const radius = box.getSize(corner).length() * .5
   object.position.copy(box.getCenter(corner)).negate()
-  if (land) { patch = new Patch(1.9 * radius, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal))); shift.add(patch.mesh); pose() }
+  if (land) { patch = new Patch(1.5 * radius, (x, z) => Math.max(live.sampler.heightAt(x, z), floor(animal))); shift.add(patch.mesh); pose() }
 
   const choices = (): Choice[] => [
     { id: 'pose', label: 'Pose', value: chosen, options: [{ value: '', label: 'Each in turn' }, ...live.moments.map(({ name }) => ({ value: slug(name), label: name }))],
@@ -288,7 +294,7 @@ export function standAnimal(animal: Animal): Model {
       set(value) { night = value === 'night' } },
   ]
   return {
-    object, radius: 1.15 * radius, dry: animal.lives !== 'water', choices,
+    object, radius: .84 * radius, dry: animal.lives !== 'water', choices,
     get daylight() { return night ? 0 : .9 },
     get fade() { return fade },
     update(dt) {
