@@ -72,6 +72,8 @@ const DESERT = 1, ALPINE = 2, ARCHIPELAGO = 3, ICE = 4, OBSIDIAN = 5, MOON = 7, 
 
 /** The bare ground of each look, away from cliffs, snow, shore and roads. */
 const BASE: readonly SurfaceKind[] = ['dust', 'sand', 'grass', 'grass', 'ice', 'glass', 'dust', 'regolith', 'mud', 'dust']
+/** What a look's open ground is made of, away from cliffs, snow, shore and roads. */
+export function baseGround(look: number): SurfaceKind { return BASE[look] ?? 'dust' }
 const HALF_ROAD_WIDTH = ROAD_WIDTH * 0.5
 const INV_BASALT_SLOPE = 1 / 0.17
 
