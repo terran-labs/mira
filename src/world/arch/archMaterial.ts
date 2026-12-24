@@ -37,7 +37,10 @@ import { applyCurve } from '../curve'
 import { MONUMENT_ACCENT_HEX } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
-import { MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE, SURF_REVEAL } from './archShapes'
+import {
+  CRADLE_BEVEL_HEIGHT, MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE,
+  PLATE_STROKE_WIDTH, SURF_REVEAL, archAccent,
+} from './archShapes'
 import { ARCH_OPENING_HEIGHT, ARCH_SILL_HALF_WIDTH } from './contract'
 
 // TSL nodes: the chained maths below is checked by the shader compiler, not by TypeScript.
@@ -103,6 +106,8 @@ export interface ArchMaterialUniforms {
   ledges: THREE.UniformNode<'vec4', THREE.Vector4>
   /** The seams', glyphs' and plates' light. */
   accent: THREE.UniformNode<'color', THREE.Color>
+  /** The winding strip's colour in reflected light. */
+  inlayColor: THREE.UniformNode<'color', THREE.Color>
   /** The sign: glyph index lit before, glyph index lit now, and how far the light has moved (0..1). */
   destination: THREE.UniformNode<'vec3', THREE.Vector3>
   /** Extra light on the back and forward floor plates, 0..1 each. */
@@ -137,6 +142,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     amounts: uniform(new THREE.Vector3()),
     ledges: uniform(new THREE.Vector4(-100, 0, -100, -100)),
     accent: uniform(new THREE.Color()),
+    inlayColor: uniform(new THREE.Color()),
     destination: uniform(new THREE.Vector3(0, 0, 1)),
     pulse: uniform(new THREE.Vector2(0, 0)),
     glow: uniform(new THREE.Vector3(1, 3.8, 0.015)),
@@ -148,6 +154,9 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
   const bed: N = attribute('bed', 'float')
   const glowAttr = surf.x, gloss = surf.y
   const p: N = positionLocal
+  // The twist can come out of the inner wall of a shoe just above the deck.
+  // End both tint and light inside the bevel, even on the longest triangles.
+  const winding = glowAttr.sign().mul(smoothstep(u.ledges.z.sub(CRADLE_BEVEL_HEIGHT), u.ledges.z, p.y))
 
   // How lit this vertex's glyph (or its tile) is: the light crosses from the old glyph to the
   // new as `destination.z` runs 0 to 1. Flat across a mark, so it is worked out per vertex.
@@ -196,7 +205,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     // The narrow lip beside a joint takes a little more light.
     const lip = under(toJoint, seamHalf.mul(2.2), seamHalf.mul(3.8)).mul(panelled).mul(near)
     const plate = fract(sin(floor(rowF).mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5).mul(panelled)
-    const stone = attribute('color', 'vec3')
+    const stone = mix(attribute('color', 'vec3'), u.inlayColor, winding)
       .mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.08)).add(grit.mul(0.12)).add(1))
       .mul(float(1).sub(groove.mul(0.9)).add(lip.mul(0.18)).add(plate.mul(0.14)))
 
@@ -274,12 +283,16 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const tile = attribute('color', 'vec3').mul(isTile.mul(lit).mul(0.8))
     const back = between(mark, MARK_PLATE_BACK - 0.5, MARK_PLATE_BACK + 0.5)
     const forward = between(mark, MARK_PLATE_FORWARD - 0.5, MARK_PLATE_FORWARD + 0.5)
-    const plates = back.mul(u.pulse.x.mul(3).add(0.5)).add(forward.mul(u.pulse.y.mul(3).add(0.5)))
+    // Seen edge on, a floor plate can shrink to a handful of bright pixels.
+    // Fade its light as one pixel comes to span one to three stroke widths.
+    const span = p.xz.fwidth()
+    const coverage = under(max(span.x, span.y), PLATE_STROKE_WIDTH, 3 * PLATE_STROKE_WIDTH)
+    const plates = back.mul(u.pulse.x.mul(3).add(0.5)).add(forward.mul(u.pulse.y.mul(3).add(0.5))).mul(coverage)
     const letter = between(mark, MARK_LETTER - 0.5, MARK_LETTER + 0.5).mul(0.35)
     // Spill from the centre seam falls off across the polished reveal. No light or
     // transparent mesh is needed, and the stone cannot cover the view through it.
     const spill = step(surf.z, SURF_REVEAL + 0.5).mul(under(abs(p.z), 0, 1.1)).mul(0.22)
-    const seam = glowAttr.mul(1.45).add(spill)
+    const seam = glowAttr.mul(winding).mul(1.45).add(spill)
     return u.accent.mul(seam.add(plates).add(letter)).add(mix(u.accent, vec3(1, 1, 1), lit.mul(0.6)).mul(glyph)).add(tile).mul(u.glow.x)
   }) as N)(), vec3(0))
   // The lit glyph and its tile stand proud of the face they are on (the sign is on the two faces
@@ -299,6 +312,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     uniforms.settle.value.set(w.settleUp, w.settleFoot, w.creep)
     uniforms.amounts.value.set(w.streakAmount, w.patchAmount, w.settleRough)
     uniforms.accent.value.setHex(MONUMENT_ACCENT_HEX[look] ?? 0x48e8d8)
+    uniforms.inlayColor.value.setRGB(...archAccent(look))
   }
   setWorldLook(worldLook)
   return { material, uniforms, setWorldLook }
