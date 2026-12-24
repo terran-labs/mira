@@ -801,7 +801,12 @@ async function main(): Promise<void> {
       // World arch (#993): an entry by the arch is placed by the arch, never on the pad.
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || (!preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalHeld: () => archTransit?.arriving === true,
-      leftByArch: vehicle => { const arch = archNear(vehicle.body.translation()); return arch !== null && inArchDoorway(arch, vehicle.body.translation()) },
+      leftByArch: vehicle => {
+        const at = vehicle.body.translation(), arch = archNear(at)
+        if (!arch || !inArchDoorway(arch, at)) return false
+        worldArchSystem.shimmer(at)
+        return true
+      },
       onFreshArrival: () => freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize }),
       // Room voice (src/voice): mounts into the Chat card's Voice tab for rooms that offer it,
       // off until the player turns it on. The switches are field diagnostics, read once.

@@ -194,6 +194,13 @@ export class WorldArch implements System {
     return this.arch?.plates ?? NO_PLATES
   }
 
+  /** Another player's vehicle has left this world through the arch, at `at`: the opening shimmers there once. */
+  shimmer(at: { x: number; y: number; z: number }): void {
+    if (!this.face) return
+    const { p } = this.face, size = this.terrain.wrapSize ?? 0
+    this.view?.shimmer(size > 0 ? { x: nearestImage(at.x, p[0], size), y: at.y, z: nearestImage(at.z, p[2], size) } : at)
+  }
+
   /** A floor plate was passed over: show the previous (-1) or the next (1) world. */
   step(dir: -1 | 1): void {
     const count = this.destinations.length
