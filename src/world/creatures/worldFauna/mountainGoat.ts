@@ -32,7 +32,7 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
 // The hair map adds cool highlights. The fibres shade from ivory to dry
 // straw, with the darkest wool inside the legs and under the belly.
 const wool = color(0xf3deb7), ivory = color(0xfaf3e1), oat = color(0xb19c6d), umber = color(0x604d2d)
-const shell = color(0xe1bda1)
+const shell = color(0xb0968e)
 const soot = color(0x292420), ash = color(0x817872), black = color(0x110f0f)
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
@@ -118,9 +118,10 @@ function goatHead(ctx: Coat, root: THREE.Group, bones: GoatSkeleton, build: Goat
       [-.029, .055, s * .065, .019, .036], [-.038, .096, s * .113, .012, .021],
       [-.043, .135, s * .14, .001, .003]],
     (p, h, f, t) => {
-      const cup = smooth(h * s, .42, .98) * (1 - smooth(t, .61, .94))
+      // The cup faces forward on both ears. Keep a cream fringe round the edge and tip.
+      const cup = smooth(h * s, .2, .86) * (1 - smooth(t, .61, .94))
       const root = mix(oat, shell, smooth(t, .05, .43))
-      return mix(ivory, root, cup * (.8 + .13 * Math.cos(32 * f)))
+      return mix(wool, root, cup)
     }, { rings: 10, steps: 2, axis: [0, 1, 0], grain: 2.2 })
     ear.finish()
   }
