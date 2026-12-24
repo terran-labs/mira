@@ -4,6 +4,7 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
+  octopusJoints, octopusSkin,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -78,6 +79,40 @@ it.each([false, true])('keeps the dolphin skinned, smooth and within budget (mob
   const joints = dolphinJoints(new THREE.Group())
   const skin = dolphinSkin(ctx, joints)
   check('Spinner', ctx.batch, joints, skin, ['chest','head','tail1','tail2','fluke','flipperL','flipperR'], [9000,4000,1200])
+  ctx.palette.dispose()
+})
+
+it.each([false, true])('binds all eight arms and changes only octopus colour (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const joints = octopusJoints(new THREE.Group())
+  const names = ['head','mantle']
+  for (let k = 0; k < 8; k++) {
+    const a = 'arm' + k
+    names.push(a+'a', a+'b', a+'c')
+    const parts: Parts = joints
+    expect(parts[a+'b'].parent).toBe(parts[a+'a'])
+    expect(parts[a+'c'].parent).toBe(parts[a+'b'])
+    const reach = parts[a+'c'].localToWorld(new THREE.Vector3(.25,0,0))
+    expect(Math.hypot(reach.x, reach.z)).toBeCloseTo(.8, 5)
+  }
+  const limits = [10000,4500,1000]
+  const calm = octopusSkin(ctx, joints, 0)
+  expect(calm.eyes).toBeDefined()
+  const first = check('Rust octopus', ctx.batch, joints, calm, names, limits)
+  const other = { ...ctx, batch: new Sample() }
+  const curious = octopusSkin(other, joints, 1)
+  expect(curious.eyes).toBeUndefined()
+  const second = check('Sand octopus', other.batch, joints, curious, names, limits)
+  for (const id of names) {
+    first(id).forEach((a, level) => {
+      const b = second(id)[level]!
+      for (const attr of ['position','normal','uv']) {
+        expect(a!.attributes[attr].array).toEqual(b.attributes[attr].array)
+      }
+      expect(a!.getIndex()!.array).toEqual(b.getIndex()!.array)
+      expect(a!.attributes.color.array).not.toEqual(b.attributes.color.array)
+    })
+  }
   ctx.palette.dispose()
 })
 
