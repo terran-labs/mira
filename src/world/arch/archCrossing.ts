@@ -202,10 +202,13 @@ const turned = (v: Vec3Tuple): Vec3Tuple => [-v[0], v[1], -v[2]]
 
 /**
  * Where and how a carried vehicle leaves the far arch: at the same place in the opening, on or
- * just outside the face it comes out of, moving outward with the speed it brought, lifted clear of
- * the far ground and of the sill. `far` is that face (`archExitPose`), its `n` the way it leaves.
+ * just outside the face it comes out of, moving outward with the speed it brought, as high over
+ * the far sill as it was over the near one. `far` is that face (`archExitPose`), its `n` the way
+ * it leaves.
  *
- * `bottomOffset` is the height the body's centre needs above what it stands on;
+ * `bottomOffset` is a height that clears any ground, and is more than most vehicles ride at (0.9 m,
+ * where a Buggy rides at 0.69): it is used only over ground that stands above the far sill, which
+ * the near side knew nothing of. The two decks are alike, and there it would drop the vehicle.
  * `heightAt` is the far world's ground. Returns null when any input is not finite.
  */
 export function applyCarry(
@@ -222,7 +225,9 @@ export function applyCarry(
   // the room to each side is the circle's width there, which at the deck is far less than the whole.
   const room = ARCH_RING_RADIUS - ARCH_RING_MARGIN - archReach(clear)
   const up = clamp(o[1], SILL, ARCH_RING_CENTRE_Y + room)
-  const rides = Math.max(up, SILL + clear) - ARCH_RING_CENTRE_Y
+  // Its own height over the deck it left. One that measured under it has dug in: just clear of it.
+  const over = clamp(o[1] - SILL, ARCH_RING_MARGIN, clear)
+  const rides = Math.max(up, SILL + over) - ARCH_RING_CENTRE_Y
   const half = Math.sqrt(Math.max(0, room * room - rides * rides))
   const local: Vec3Tuple = [clamp(o[0], -half, half), up, clamp(o[2], 0, 2)]
   const world = fromFrame(f, local)
@@ -232,7 +237,7 @@ export function applyCarry(
   // An upright arch's sill is the floor of its opening; the plinth under it is not in heightAt.
   const sill = far.p[1] - (ARCH_OPENING_HEIGHT / 2) * f.up[1]
   const ground = heightAt(x, z)
-  y = Math.max(y, (Number.isFinite(ground) ? Math.max(ground, sill) : sill) + clear)
+  y = Math.max(y, sill + over, Number.isFinite(ground) && ground > sill ? ground + clear : -Infinity)
 
   const v = fromFrame(f, turned(carry.linvel))
   const w = fromFrame(f, turned(carry.angvel))

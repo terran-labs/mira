@@ -62,7 +62,7 @@ export interface TransitBody {
 export interface TransitVehicle {
   readonly body: TransitBody
   readonly bottomOffset?: number
-  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3): void
+  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3, clearance?: number): void
 }
 
 /** What the far side offers once its ground is built. */
@@ -381,7 +381,7 @@ export class ArchTransit {
     _pos.set(out.pos.x, out.pos.y, out.pos.z)
     _rot.set(out.rot.x, out.rot.y, out.rot.z, out.rot.w)
     if (!moving) {
-      c.vehicle.teleportPose(_pos, _rot, _zero, _zero)
+      c.vehicle.teleportPose(_pos, _rot, _zero, _zero, 0)
       return true
     }
     this.unhold(c)
@@ -396,7 +396,8 @@ export class ArchTransit {
     }
     _lin.set(out.linvel.x, out.linvel.y, out.linvel.z)
     _ang.set(out.angvel.x, out.angvel.y, out.angvel.z)
-    c.vehicle.teleportPose(_pos, _rot, _lin, _ang)
+    // `applyCarry` has set its height, over the deck and the ground both: it is only kept out of the ground.
+    c.vehicle.teleportPose(_pos, _rot, _lin, _ang, 0)
     try { this.hooks.onArrive?.(_rot, _pos) } catch (error) { console.warn('World arch: camera snap failed', error) }
     return true
   }

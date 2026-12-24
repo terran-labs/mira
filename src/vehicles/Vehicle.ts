@@ -1405,13 +1405,15 @@ export abstract class Vehicle implements System {
   /**
    * Momentum-preserving portal transit (#37): moves the body, resets the previous-step ground
    * sweep anchor (`currPos`/`prevPos`) so short portals never trigger false underground rescue,
-   * clamps cleanly above local terrain height + `bottomOffset`, and applies transformed velocity.
+   * clamps cleanly above local terrain height + `clearance`, and applies transformed velocity.
+   * `clearance` is `bottomOffset` unless the caller has already set the vehicle at its own height.
    */
   teleportPose(
     position: THREE.Vector3,
     rotation: THREE.Quaternion,
     linvel: THREE.Vector3,
     angvel: THREE.Vector3,
+    clearance = this.bottomOffset,
   ): void {
     if (!Number.isFinite(position.x + position.y + position.z)) return
     const qLenSq = rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w
@@ -1423,7 +1425,7 @@ export abstract class Vehicle implements System {
       // Honour #705 real-cut cavern floors & stacked crossings via groundUnder (supportBelow)
       // so transiting into an underground cavern never snaps the vehicle onto the hill roof.
       const ground = this.groundUnder(safePos.x, safePos.y + 1.5, safePos.z)
-      if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + this.bottomOffset)
+      if (Number.isFinite(ground)) safePos.y = Math.max(safePos.y, ground + clearance)
     }
     const safeLin = this.zorbVelocity.set(
       Number.isFinite(linvel.x) ? linvel.x : 0,
