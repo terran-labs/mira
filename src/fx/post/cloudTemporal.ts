@@ -14,7 +14,7 @@ import type { CloudInputs } from '../../world/Environment'
 import { deckThickness, strataFor } from './cloudLook'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 import { cloudDeckRayLimit } from './cloudOrbit'
-import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSkyKeep, postCloudFarSmooth, postCloudFreshSmooth, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
+import { postCloudBase, postCloudBillow, postCloudClamp, postCloudDepth, postCloudFarSkyKeep, postCloudFarSmooth, postCloudFreshSmooth, postCloudHistoryAcrossResize, postCloudJitterTurn, postCloudSkyHistory, postCloudTemporalBlend } from './params'
 
 type N = any
 type CameraNodes = { projInv: N; prevClipFromView: N; camPos: N; camWorld: N }
@@ -192,6 +192,16 @@ fn cloudTemporalResolveF16(
 }
 `)
 
+/**
+ * Whether last frame's cloud history may be read this frame although the cloud buffer is now `w` by `h`
+ * (#824). True when nothing changed. After a change, true only when there is a history and
+ * `post.cloudHistoryAcrossResize` is on; the first sizing and the setting at 0 clear it, as before.
+ */
+export function cloudHistorySurvivesResize(oldW: number, oldH: number, w: number, h: number, initialized: boolean, keep: number): boolean {
+  if (oldW === w && oldH === h) return true
+  return initialized && keep > 0.5
+}
+
 export class CloudTemporal extends Node {
   static get type(): string { return 'CloudTemporal' }
   readonly updateBeforeType = NodeUpdateType.FRAME
@@ -248,15 +258,20 @@ export class CloudTemporal extends Node {
     const renderer = frame.renderer
     renderer.getDrawingBufferSize(this.size)
     const w = Math.max(1, Math.floor(this.size.x * this.scale)), h = Math.max(1, Math.floor(this.size.y * this.scale))
-    let resized = false
-    for (const rt of this.targets) {
-      if (rt.width !== w || rt.height !== h) { rt.setSize(w, h); resized = true }
-    }
-    if (resized) {
-      this.resetHistory()
+    const previous = this.targets[this.read], next = this.targets[1 - this.read]
+    if (next.width !== w || next.height !== h) {
+      next.setSize(w, h)
       ;(this.invSize.value as Vector2).set(1 / w, 1 / h)
     }
-    const previous = this.targets[this.read], next = this.targets[1 - this.read]
+    // A change of size used to clear the history, and the governor changes the render scale as often as
+    // every two seconds: each step showed one frame of the raw neighbourhood mean and about ten frames of
+    // settling, over the whole sky at once (#824). The resolve reads history by screen position, never
+    // by texel, so last frame's target is read once at its old size and takes the new size a frame
+    // later, when it is the one written.
+    if (!cloudHistorySurvivesResize(previous.width, previous.height, w, h, this.initialized, postCloudHistoryAcrossResize.value)) {
+      previous.setSize(w, h)
+      this.resetHistory()
+    }
     const strata = strataFor(this.clouds.look ?? 2, this.clouds.atmosphere)
     const base = postCloudBase.value * (0.5 + this.clouds.elevation), thick = deckThickness(postCloudDepth.value, strata, postCloudBillow.value)
     this.altitude.value = base + thick * 0.5
