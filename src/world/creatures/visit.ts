@@ -30,6 +30,8 @@ export interface CreatureVisit {
   out: CreatureLeg
   /** Seconds it stands looking. */
   hold: number
+  /** The turn on the spot it makes before it sets off back, where there is no room to walk round, and how it stands after it. */
+  about?: { leg: CreatureLeg; seat: CreatureSeat }
   back: CreatureLeg
   /** The turn that brings it round to its old heading, when it needs one. */
   face?: CreatureLeg
@@ -211,8 +213,10 @@ export function visitPose(group: CreatureGroup, visit: CreatureVisit, t: number,
     // Standing aside, it goes back to grazing as though nothing had passed.
     if (visit.gaze) alert = 1
     else out.graze = Math.min(1, into / 1.2, (visit.hold - into) / 1.2)
-  } else if ((into -= visit.hold) < span(visit.back)) {
-    walkPose(member, visit.back, into, visit.far, ground, out)
+  } else if ((into -= visit.hold) < (visit.about ? span(visit.about.leg) : 0)) {
+    walkPose(member, visit.about!.leg, into, visit.far, ground, out)
+  } else if ((into -= visit.about ? span(visit.about.leg) : 0) < span(visit.back)) {
+    walkPose(member, visit.back, into, visit.about?.seat ?? visit.far, ground, out)
     alert = visit.gaze ? Math.max(0, 1 - into / 1.2) * .6 : 0
   } else if (visit.face) {
     walkPose(member, visit.face, into - span(visit.back), visit.returned, ground, out)

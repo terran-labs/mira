@@ -1,6 +1,6 @@
 /**
- * Mountain goats (#820). What a player would see as a bug: a goat floating, sunk in the rock or
- * stretched off its hooves on a steep slope, one that jumps from place to place, a band standing in
+ * Mountain goats (#820). What a player would see as a bug: a herd grazing in a valley meadow, a goat
+ * floating, sunk in the rock or stretched off its hooves on a steep slope, one that jumps from place to place, a band standing in
  * a lake or on a road, two players seeing the same goat in different places, goats that vanish
  * as you drive over the edge of the map, or a goat that bolts from a vehicle, stands in its way,
  * shoves it off a ledge or flashes at one parked beside it.
@@ -22,10 +22,11 @@ import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type Heading 
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
-import { GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { GOAT_LOWEST, GOAT_SPACING, MOUNTAIN_GOAT, planGoats, type GoatLedge } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { onZorbPulse } from '../../src/vehicles/zorb'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { ZONE_BANDS } from '../../src/world/terrain/elevationZones'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
@@ -42,8 +43,8 @@ function world(seed: number) {
   return { data, sampler, ground: (x: number, z: number) => sampler.heightAt(x, z), clear: (x: number, z: number, r: number) => !trees.overlaps(x, z, r) }
 }
 
-// The owner's own hillside, one with several carved shelves, and another.
-const SEEDS = [894493, 2024, 4242]
+// The owner's own hillside, one with several carved shelves, and the one where the owner met a herd in a meadow.
+const SEEDS = [894493, 2024, 349433]
 const worlds = new Map<number, ReturnType<typeof world>>()
 beforeAll(() => { for (const seed of SEEDS) worlds.set(seed, world(seed)) }, 120_000)
 afterEach(() => {
@@ -64,6 +65,8 @@ const bellyOf = ({ ...member }: CreaturePlan['groups'][number]['members'][number
 }
 
 const FRAME = 1 / 30
+/** Its coat is deeper than this, metres. What shows is a belly that has gone further into the rock. */
+const SUNK = .025
 const PLAN = CREATURE_PLANS.alpineGoats
 const spot = { x: 0, z: 0, hx: 1, hz: 0 }
 
@@ -114,7 +117,7 @@ function follow(member: CreatureMember, ground: CreatureGround, from: number, to
     }
     for (let i = 0; i < UNDER.length; i++) {
       creatureHip(now, belly, i, hip)
-      if (hip.y < ground(hip.x, hip.z)) throw Error(`Belly in the rock, ${at}`)
+      if (hip.y < ground(hip.x, hip.z) - SUNK) throw Error(`Belly in the rock, ${at}`)
     }
     const swap = old; old = now; now = swap; carried = ahead
   }
@@ -148,8 +151,8 @@ function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGr
 }
 
 describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
-  it('live on steep ground, dry, off the roads, and never two bands in sight at once', () => {
-    const { data, sampler, clear } = worlds.get(seed)!
+  it('live high on the mountain, never in a valley, and never two bands in sight at once', () => {
+    const { data, sampler, ground, clear } = worlds.get(seed)!
     const { homes, plan, sight } = planGoats(data, sampler, TUNING, clear)
     expect(homes.length, 'somebody lives here').toBeGreaterThan(0)
     expect(plan.groups.length).toBe(homes.length)
@@ -160,6 +163,13 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       expect(band.members.length).toBe(shape[g])
       for (const m of band.members) expect(m.spec.scale).toBeLessThanOrEqual(CREATURE_SCALE_MAX)
     }
+    const { summitHeight } = data.layout, high = ZONE_BANDS.treeLimit * summitHeight
+    // Wherever a round takes anybody, not only where it stops.
+    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (const leg of member.legs) {
+      const { x, z, n } = leg.path
+      for (let i = 0; i < n; i++) if (ground(x[i], z[i]) < GOAT_LOWEST * summitHeight - 1) throw Error(`Band ${g} member ${m} is down at ${ground(x[i], z[i]).toFixed(1)} m`)
+    }
+    expect(homes.filter(home => ground(home.x, home.z) > high).length, 'bands above the trees').toBeGreaterThanOrEqual(homes.length / 2)
     for (let a = 0; a < homes.length; a++) for (let b = 0; b < a; b++) {
       const apart = wrapDistance(homes[a].x, homes[a].z, homes[b].x, homes[b].z, data.size)
       expect(apart).toBeGreaterThanOrEqual(GOAT_SPACING)
@@ -177,7 +187,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         (t, out) => creaturePose(plan, g, m, t, ground, out), t => bounding(band, m, t), at => {
           for (const l of lakes) if (wrapDistance(at.x, at.z, l.x, l.z, data.size) < l.radius && ground(at.x, at.z) < l.elevation) throw Error(`In a lake, band ${g} member ${m}`)
         })
-      expect(walked, `band ${g} member ${m} goes somewhere`).toBeGreaterThan(5)
+      expect(walked, `band ${g} member ${m} goes somewhere`).toBeGreaterThan(20)
     }
   }, 60_000)
 
@@ -206,6 +216,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         if (gap < NEAR && stood && step && !step.leg.still && step.leg.move > 0 && step.leg !== trip?.back) throw Error(`Set off ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
         stood = !step
       })
+      for (const { returned } of made) expect(Number.isFinite(returned.x + returned.z + returned.hx + returned.hz), `${label}, comes back to somewhere`).toBe(true)
       for (const { home, far } of made) expect(Math.hypot(far.x - home.x, far.z - home.z), `${label}, metres it went on the vehicle's account`).toBeLessThan(.3)
     }
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
@@ -273,7 +284,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         expect.soft(through, `${label}, off its line`).toBeGreaterThan(1.1)
         expect.soft(onward, `${label}, metres on ahead of it`).toBeLessThan(.1)
         expect.soft(fastest, `${label}, m/s on foot`).toBeLessThan(2.05)
-        expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(-.02)
+        expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(-SUNK)
         expect.soft(home, `${label}, back in its place`).toBeLessThan(.02)
         // Unless a driver steers after it until they touch: then it is carried rather than driven over.
         if (speed < 2 && !chasing) expect.soft(lifted, `${label}, carried by one at walking pace`).toBe(false)
@@ -373,6 +384,54 @@ it('are never lifted by a vehicle going past them, at any speed: only by one tha
   }
 })
 
+it('stand still at the edge of a drop for a vehicle that would clear them, whoever steps up beside them', () => {
+  // The inner goat is in the way and makes room toward its neighbour, who is clear of the vehicle with a cliff at its heels.
+  const radius = MOUNTAIN_GOAT.radius, places = [1, 2.2], cliff = 2.7
+  // With a neighbour, and on its own where the vehicle would only brush it.
+  for (const alone of [false, true]) for (const speed of [1, 1.6, 3, 5, 9]) {
+    const at = alone ? [1.9] : places, last = at.length - 1
+    const rides = at.map(newBubbleRide), poses = at.map(() => newCreaturePose(4))
+    let lifted = false, furthest = 0
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const band = at.map((place, i) => ({ x: rides[i].x, z: place + rides[i].z, radius }))
+      for (const [i, place] of at.entries()) {
+        Object.assign(poses[i], { x: 0, z: place })
+        stepBubbleRide(rides[i], poses[i], { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, band, self: i },
+          [{ id: 7, x: speed * (k * FRAME - 12), y: 0, z: 0, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, (_, dz) => place + dz > cliff ? -20 : 0)
+      }
+      lifted ||= rides[last].lift > 0
+      furthest = Math.max(furthest, at[last] + rides[last].z)
+    }
+    const label = `${alone ? 'alone' : 'the outer of two'} at ${speed} m/s`
+    expect(lifted, `lifted, ${label}`).toBe(false)
+    expect(furthest, `metres out, with the drop at ${cliff}, ${label}`).toBeLessThan(cliff - .2)
+  }
+})
+
+it('on a ledge no wider than the vehicle go up the hill, and never set a hoof over the drop', () => {
+  // The vehicle keeps to the middle of three metres of ledge, with rock above it and nothing below.
+  const { radius } = MOUNTAIN_GOAT, edge = -1.5, height = (z: number) => z < edge ? -20 : z > 1.5 ? 1.2 * (z - 1.5) : 0
+  for (const place of [-.6, 0, .6]) for (const speed of [1, 1.6, 3, 5, 9]) {
+    const ride = newBubbleRide(), pose = newCreaturePose(4), label = `a goat ${place} m off the middle, a vehicle at ${speed} m/s`
+    let through = Infinity, outermost = Infinity, side = 0, fastest = 0
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const x = speed * (k * FRAME - 12), was = { x: ride.x, z: ride.z }, afoot = !ride.lift
+      Object.assign(pose, { x: 0, z: place })
+      stepBubbleRide(ride, pose, { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x, y: 0, z: 0, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
+      if (!ride.lift) outermost = Math.min(outermost, place + ride.z)
+      if (afoot && !ride.lift) fastest = Math.max(fastest, Math.hypot(ride.x - was.x, ride.z - was.z) / FRAME)
+      if (Math.abs(x) < 1.8) { through = Math.min(through, Math.abs(place + ride.z)); side = Math.sign(place + ride.z) }
+    }
+    expect(through, `metres off its line, ${label}`).toBeGreaterThan(1.1)
+    expect(outermost, `the furthest out it stood, with the drop at ${edge}, ${label}`).toBeGreaterThan(edge)
+    expect(fastest, `m/s on foot, ${label}`).toBeLessThan(2.05)
+    // One below the middle has time to cross in front of a slow vehicle, and none in front of a quick one.
+    if (place >= 0 || speed <= 1.6) expect(side, `the side it went to, ${label}`).toBe(1)
+    expect(Math.hypot(ride.x, ride.z) + ride.lift, `back in its place, ${label}`).toBeLessThan(.02)
+  }
+})
+
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
   const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
@@ -390,14 +449,17 @@ it('do not crowd together as they step aside', () => {
   expect(closest, 'metres between neighbours').toBeGreaterThan(1.2 * radius)
 })
 
-it('choose a granite shelf over any slope, once a world has them', () => {
-  const { data, sampler, clear } = worlds.get(SEEDS[0])!
+it('choose a granite shelf over any bench as high, and leave one in the valley empty', () => {
+  const { data, sampler, clear } = worlds.get(SEEDS[0])!, { summitHeight } = data.layout
   const plain = planGoats(data, sampler, TUNING, clear)
-  // A shelf where the last band lives by choice of slope alone: it becomes the first pick.
-  const at = plain.homes[plain.homes.length - 1]
-  const shelf: GoatLedge = { x: at.x, z: at.z, length: 40, path: new Float32Array([at.x, at.z, sampler.heightAt(at.x, at.z), 8]), approachStart: 1 }
-  const shelved = planGoats({ ...data, graniteShelves: [shelf] } as TerrainData, sampler, TUNING, clear)
-  expect(shelved.homes[0]).toMatchObject({ x: at.x, z: at.z })
+  const shelfAt = (x: number, z: number): GoatLedge => ({ x, z, length: 40, path: new Float32Array([x, z, sampler.heightAt(x, z), 8]), approachStart: 1 })
+  const shelved = (...graniteShelves: GoatLedge[]) => planGoats({ ...data, graniteShelves } as TerrainData, sampler, TUNING, clear)
+  const at = plain.homes.filter(home => sampler.heightAt(home.x, home.z) > ZONE_BANDS.treeLimit * summitHeight).at(-1)!
+  expect(shelved(shelfAt(at.x, at.z)).homes[0]).toMatchObject({ x: at.x, z: at.z })
+  // Level, open and far below: as good a shelf as any, but for where it is.
+  const pad = data.layout.spawns[0], low = shelfAt(pad.x + 80, pad.z)
+  expect(sampler.heightAt(low.x, low.z)).toBeLessThan(GOAT_LOWEST * summitHeight)
+  expect(shelved(low).homes.some(home => home.x === low.x && home.z === low.z)).toBe(false)
 })
 
 it('one set of bodies stands in for the nearest band, on its ground, across the edge of the map', () => {
