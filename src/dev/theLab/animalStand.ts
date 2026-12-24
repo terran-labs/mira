@@ -24,6 +24,7 @@ import { HeightSampler } from '../../world/terrain/sampler'
 import { seaFrozen, setSeaLeads } from '../../world/terrain/seaIce'
 import { leadEdgeAt } from '../../world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../world/terrain/settings'
+import { studioFloor } from './studio'
 import type { Choice, Model } from './types'
 
 /** What an animal is doing at a moment of the room's clock, and where. An empty `does` is on the way between two things. */
