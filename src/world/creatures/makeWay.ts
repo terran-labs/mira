@@ -31,6 +31,8 @@ const PATIENCE = 30
 const EDGE = 1
 /** The most a way there, and a way back, may cost it (metres, more on a slope): further round than this is no step aside. */
 const WAY_OUT = 30, WAY_BACK = 150
+/** How briskly it may walk back, as a scale on its easy pace, tried in turn: still a walk, a metre and a half a second at unit scale. */
+const BACK = [1, 1.5]
 const LEAST = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].least
 
 /** A vehicle and the way it is going. */
@@ -131,27 +133,34 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   const out = outPath ? legOn(outPath, walk, scale, pace, 0) : nowhere(group, index, home), before = pausing + span(out)
   const given = 'end' in when ? when.end - start : undefined
   const until = 'until' in when ? when.until - start : 0
-  let longest: CreatureVisit | undefined
-  for (const rest of roundRests(group, index, start, 5)) {
-    const latest = Math.min(rest.leave - SETTLED, GOAT_TRIP_MAX)
-    const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / pace
-    if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
-    const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
-    const backPath = there ? undefined : way(far, rest.seat.x, rest.seat.z, WAY_BACK)
-    if (!there && !backPath) continue
-    const back = backPath ? legOn(backPath, walk, scale, pace, 0) : nowhere(group, index, far)
-    const returned = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
-    const face = arriveFacing(back.path, spec, rest.seat, returned)
-    const after = span(back) + (face ? span(face) : 0)
-    // On a sixty-fourth of a second, which a room time holds exactly.
-    const length = given ?? Math.min(Math.floor(64 * latest) / 64, Math.ceil(64 * Math.max(rest.arrive, Math.max(until, before + 2) + after)) / 64)
-    const hold = length - before - after
-    if (length > latest || hold < LEAST) continue
-    const trip = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, back, face, halt, prior }
-    if (given !== undefined || before + hold >= until) return trip
-    if (!longest || hold > longest.hold) longest = trip
+  const rests = roundRests(group, index, start, 5)
+  // Home at an easy walk; only when no seat can be reached in time that way, at a brisker one. A trip rebuilt
+  // from its end comes out at the same pace: had an easier one fitted that end, it would have been chosen.
+  for (const brisk of BACK) {
+    let longest: CreatureVisit | undefined
+    // Brisker by quicker steps, not longer ones, which on a slope would bring its belly down to the rock.
+    const gait = brisk > 1 ? { ...walk, stride: walk.stride / Math.sqrt(brisk) } : walk
+    for (const rest of rests) {
+      const latest = Math.min(rest.leave - SETTLED, GOAT_TRIP_MAX)
+      const beeline = Math.sqrt((far.x - rest.seat.x) ** 2 + (far.z - rest.seat.z) ** 2) / (brisk * pace)
+      if (given === undefined ? latest < Math.max(rest.arrive, before + LEAST + beeline) : given < rest.arrive || given > latest) continue
+      const there = Math.abs(far.x - rest.seat.x) + Math.abs(far.z - rest.seat.z) < 1e-6
+      const backPath = there ? undefined : way(far, rest.seat.x, rest.seat.z, WAY_BACK)
+      if (!there && !backPath) continue
+      const back = backPath ? legOn(backPath, gait, scale, brisk * pace, 0) : nowhere(group, index, far)
+      const returned = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
+      const face = arriveFacing(back.path, spec, rest.seat, returned)
+      const after = span(back) + (face ? span(face) : 0)
+      // On a sixty-fourth of a second, which a room time holds exactly.
+      const length = given ?? Math.min(Math.floor(64 * latest) / 64, Math.ceil(64 * Math.max(rest.arrive, Math.max(until, before + 2) + after)) / 64)
+      const hold = length - before - after
+      if (length > latest || hold < LEAST) continue
+      const trip = { member: index, start, end: start + length, gaze: false, home, far, returned, rejoin: rest.seat, out, hold, back, face, halt, prior }
+      if (given !== undefined || before + hold >= until) return trip
+      if (!longest || hold > longest.hold) longest = trip
+    }
+    if (longest) return longest
   }
-  return longest
 }
 
 /** When a trip stops standing aside and sets off back, in room time. */
