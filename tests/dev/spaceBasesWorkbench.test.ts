@@ -129,6 +129,10 @@ describe('Space Bases on and off & Solar Lab workbench (#665)', () => {
     for (const id of BASE_ARCHETYPE_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     for (const id of DESERT_SANCTUARY_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     expect(SPACE_BASE_DESIGN_IDS).toContain('shard-crown')
+    // Every archetype and every planet's featured design is offered, each once.
+    const designs = new Set<string>([...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, ...Object.values(featured)])
+    expect(SPACE_BASE_DESIGNS).toHaveLength(designs.size)
+    for (const id of designs) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     expect([...SPACE_BASE_VEHICLE_IDS]).toEqual(['buggy', 'omega', 'cyber', 'hovercraft', 'jet', 'rey'])
 
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
