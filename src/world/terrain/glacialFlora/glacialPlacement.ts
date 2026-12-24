@@ -8,7 +8,8 @@ import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
-import type { GlacialSpeciesKind } from './glacialSpecies'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
+import { grow, species, type GlacialSpeciesKind } from './glacialSpecies'
 
 export interface PlacedGlacialPlant {
   x: number
@@ -43,7 +44,14 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
+/** A Glacial plant's room (plantSpace.ts), as GlacialFlora stands it: `girth` sideways, `height` upward. */
+export function glacialPlantStack(p: PlacedGlacialPlant): PlantStack {
+  const id = 'glacial:' + p.kind
+  return plantStack(kindProfile(id, () => grow(p.kind, 0, 802)), id, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.girth, height: p.height })
+}
+
+/** `unfiltered` returns every plant the plan planted, clashes included (the census's "before"). */
+export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?: boolean; space?: PlantSpace } = {}): PlacedGlacialPlant[] {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
 
@@ -257,5 +265,9 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     }
     out.length = GLACIAL_MAX_PLANTS
   }
-  return out
+  if (options.unfiltered) return out
+  // Issue 1016: the plan above is exactly what it always was, its random stream and its thinning
+  // untouched. Only now is a plant that cuts through another kind dropped, the Bristlecones seated
+  // first (the species list's own order); every survivor stands where it stood.
+  return seatInOrder(out, species, p => p.kind, glacialPlantStack, options.space ?? new PlantSpace(size))
 }

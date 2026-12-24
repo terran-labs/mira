@@ -21,7 +21,8 @@ interface Sample {
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
-function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
+/** Exported for plantSpace.ts (issue 1016), which measures each kind's room from its closest level. */
+export function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   const random = rng(seed)
   const pos: number[] = [],

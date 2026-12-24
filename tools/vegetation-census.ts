@@ -10,11 +10,13 @@
  *
  * What it counts today: the kinds that have a room in plantSpace.ts, which are the Tropic canopy
  * (Cathedral Fig, Sunscroll), the grotto mushrooms, the Desert and Volcanic plants and the Mire
- * grove's standing kinds. Not yet: forest trees, Mire succulents, star-blooms, Glacial plants,
- * floating and seabed plants. A planet with none of the counted kinds prints zeros.
+ * grove's standing kinds, the Glacial plants and the Mire's star-blooms. Not counted: forest trees,
+ * floating and seabed plants. The Mire succulents are not counted because the game does not build
+ * them. A planet with none of the counted kinds prints zeros.
  *
- * Mushrooms are filtered against the Tropic canopy only, so a mushroom cutting a Desert, Volcanic
- * or Mire plant shows in the "after" column: that pair is counted here before its filter exists.
+ * Mushrooms yield to the Tropic canopy and the Desert and Glacial plants. They are not yet filtered
+ * against the Volcanic plants or the Mire grove, and star-blooms are not filtered at all, so those
+ * pairs show in the "after" column: counted here before their filter exists.
  *
  * Stop lines, from the lead: a world that loses more than one plant in twelve of any kind, and
  * more than a handful of grottos left with fewer than three mushrooms. Both are flagged in the
@@ -31,6 +33,8 @@ import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { buildDesertFloraLayout, desertPlantStack } from '../src/world/terrain/biomeFlora/desertLayout'
 import { firePlantStack, fireSites } from '../src/world/terrain/fireFlora/layout'
+import { glacialPlantStack, planGlacialFlora } from '../src/world/terrain/glacialFlora/glacialPlacement'
+import { bloomSites, bloomStack } from '../src/world/terrain/starBloom/StarBlooms'
 import { mirePlantStack, mireSites } from '../src/world/terrain/mireFlora/grove'
 import { buildTropicFloraLayout, tropicCanopyProfile, tropicCanopyStack } from '../src/world/terrain/tropicFlora/tropicLayout'
 
@@ -53,7 +57,7 @@ function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
   const canopy = buildTropicFloraLayout(data, sea, 1, false, { unfiltered: !filtered, canopyOnly: true }).canopy
   const sites = buildGrottoLayout(
     data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y, () => sea, (x, z) => height(x, z) < sea, 1, 0, 0.5,
-    filtered ? canopySpace(data, sea) : undefined,
+    filtered ? canopySpace(data, sea, { sampler, liquidTop: () => sea, wet: (x, z) => height(x, z) < sea }) : undefined,
   )
   const plants = canopy.map(tropicCanopyStack)
   for (const site of sites) {
@@ -65,6 +69,9 @@ function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
   for (const site of buildDesertFloraLayout(data, sampler, () => sea, (x, z) => height(x, z) < sea, { unfiltered }).sites) plants.push(desertPlantStack(site))
   for (const site of fireSites(sampler, () => sea, { worldSize: data.size, discs: [], strips: [] }, { unfiltered })) plants.push(firePlantStack(site))
   for (const p of mireSites(sampler, () => sea, sites, { unfiltered })) if (!p.floating) plants.push(mirePlantStack(p))
+  for (const p of planGlacialFlora(sampler, { unfiltered })) plants.push(glacialPlantStack(p))
+  // Counted, never removed yet: star-blooms have no filter.
+  for (const site of bloomSites(sampler, () => sea, sites)) plants.push(bloomStack(site))
   return { plants, grottoSizes: sites.map(site => site.plants.length) }
 }
 

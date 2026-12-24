@@ -862,7 +862,7 @@ export class Grottos implements System {
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
       // The canopy at the settled sea this layout is built for: the same sea gives the same mushrooms.
-      canopySpace(data, Number.isFinite(this.seaQ) ? this.seaQ / 10 : seaLevel()),
+      canopySpace(data, Number.isFinite(this.seaQ) ? this.seaQ / 10 : seaLevel(), { sampler: this.sampler, liquidTop: this.liquidTop, wet: this.wet }),
     )
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)

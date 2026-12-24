@@ -8,11 +8,22 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
+import { kindProfile, plantStack, type PlantStack } from '../plantSpace'
 import { bloomGeometry } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
+
+/**
+ * A star-bloom's room (plantSpace.ts, issue 1016), for the census: blooms are counted against the
+ * Mire's other plants and not yet removed.
+ */
+export function bloomStack(site: { x: number; y: number; z: number; yaw: number; scale: number }): PlantStack {
+  return plantStack(kindProfile('mire:star-bloom', () => bloomGeometry('hero')), 'mire:star-bloom', {
+    x: site.x, y: site.y, z: site.z, yaw: site.yaw, girth: site.scale, height: site.scale,
+  })
+}
 
 /** Visual vegetation only. Reservations are local to this planting and never enter physics. */
 export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
