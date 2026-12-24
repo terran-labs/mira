@@ -342,10 +342,13 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         pts.push(x, z, floor, w / 2); shape.push(u[0], u[1], w / 2, w / 2, 0)
         return { pts, shape, end: 'join' }
       }
-      // Level ground in the first 8 m is the start's own tread or landing (a round's start on the disc a climb
+      // Level ground in the first 24 m is the start's own tread or landing (a round's start on the disc a climb
       // below it left): cross it on the massif's fall. Ending there as flat killed every second-round start.
-      const level = gr.s < 0.05
-      if ((level && along > 8) || (gr.s < T.minFace * 0.5 && along > 8)) return fail('flat')
+      const level = gr.s < 0.05 && along <= 24
+      if (gr.s < 0.05 ? !level : gr.s < T.minFace * 0.5 && along > 8) return fail('flat')
+      // Across level ground the floor is the ground: it is drivable as it lies, and a floor rising at the grade
+      // over it stood 2 m in the air by 10 m and ended the climb.
+      if (level) floor = ground
       if (gr.s > T.maxFace) return fail('sheer')
       if (kept(x, z, w)) return fail('kept')
       const k = cellOf(x, z)
