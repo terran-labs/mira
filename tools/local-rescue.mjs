@@ -13,18 +13,22 @@
 //
 // PUSH never forces, never touches main or a release branch, and sends the commit it inspected, not
 // whatever the branch holds by then. The repository is public, so a branch is HELD, with the reason,
-// when its unpushed commits add pictures, video, sound, models, archives, a file that looks like a
-// secret, a file over 50 MB or anything under .runtime/, or when its name carries no issue number.
+// when its unpushed commits add pictures, video, sound, meshes, archives or any other binary, a file or
+// a message that looks like it holds a secret, a file over 50 MB, more than 20 MB in all or anything
+// under .runtime/, or when its name carries no issue number. It asks origin itself what is there now. A
+// branch that somebody deleted there is held too: that was a decision. What could not be checked or
+// asked is held as well, and a held branch has a `pushCommand` only when nothing but its age or its
+// missing branch name holds it.
 //
 // BACKUP goes to ~/mira-rescue/<date>/<worktree>/ on Nexus and never to GitHub: one tar of the files
 // that are new or changed since the last copy, beside a manifest that says which tar holds every
 // file. It overwrites and deletes nothing there. To restore, check out the manifest's `head`, unpack
 // the tars it names from oldest to newest, then remove the files under `deleted`.
-// Files named like secrets are listed and never opened. A file whose text holds something shaped like
+// Files that git ignores are listed and not copied. Files named like secrets are listed and never opened. A file whose text holds something shaped like
 // a key or token is left out too, and only its name is ever shown.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { getPriority, setPriority } from 'node:os'
 import { basename, dirname, extname, join, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -34,6 +38,7 @@ import { issueOf } from './unshipped-report.mjs'
 const DAYS = 7
 const MB = 1024 * 1024
 const TOO_LARGE = 50 * MB
+const TOO_MUCH = 20 * MB // that one branch adds. Source never comes near it
 const PER_RUN = 200 * MB // of one worktree in one run, newest first. The next run takes the rest
 const AT_ONCE = 4 // git processes side by side
 const OLDEST = 100 // worktrees a quick run reads again although nothing points at them, longest unread first
@@ -41,16 +46,29 @@ const OLDEST = 100 // worktrees a quick run reads again although nothing points 
 const MEDIA = new Set(('.png .jpg .jpeg .webp .gif .avif .heic .tif .tiff .bmp .psd .ico .ppm .rgb .rgba .exr .hdr .ktx2 '
   + '.mp4 .mov .webm .avi .mkv .m4v .h264 .wav .mp3 .m4a .ogg .flac .aac .aif .aiff '
   + '.glb .gltf .fbx .blend .obj .usdz .stl .zip .tgz .tar .gz .bz2 .xz .7z .bundle .pack .dmg .pkg .ipa .apk').split(' '))
+// What a push holds besides: meshes that may be plain text, and data. Any other binary is found by its content.
+const DATA = new Set(('.ply .dae .3ds .usd .usda .usdc .abc .step .stp .iges .igs .x3d .wrl .vox .max .ma .mb .c4d .lwo .skp '
+  + '.bin .pdf .sqlite .sqlite3 .db .wasm .ttf .otf .woff .woff2 .dds .tga .basis .ktx').split(' '))
 const BUILD = new Set(['node_modules', 'dist', '.wrangler', '__pycache__', '.DS_Store', '.vite', 'coverage', 'playwright-report', 'test-results', 'DerivedData'])
 
-const SECRET_FILE = /^\.env(\.|$)|^\.dev\.vars|^creator-links|^\.netrc$|^\.npmrc$|^\.pgpass$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
+const SECRET_FILE = /^\.env|\.env(\.|$)|^\.dev\.vars|^creator-links|^\.(netrc|npmrc|pypirc|pgpass|htpasswd|git-credentials|dockercfg)$|^service[-_]?account.*\.json$|^id_(rsa|dsa|ecdsa|ed25519)|^authkey_|\.(pem|key|p8|p12|pfx|jks|keystore|kdbx|mobileprovision|cer|crt|asc|gpg)$/i
 const SECRET_WORD = new Set(['secret', 'secrets', 'credential', 'credentials', 'token', 'tokens', 'password', 'passwords', 'passwd', 'passphrase', 'apikey', 'apikeys', 'keychain'])
 const KEY_HOLDER = new Set(['', '.txt', '.json', '.yml', '.yaml', '.toml', '.ini', '.cfg', '.conf', '.plist', '.csv', '.log', '.xml'])
 
-// Written so that git grep -P, git grep -E and JavaScript all read it.
-const SECRET_TEXT = 'creator=[A-Za-z0-9_-]{32}|-----BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{60}|sk-(ant|proj)-[A-Za-z0-9_-]{20}|AKIA[0-9A-Z]{16}'
-  + '|xox[baprs]-[A-Za-z0-9-]{20}|AIza[0-9A-Za-z_-]{35}|(TOKEN|SECRET|API_KEY|PASSWORD)["\']? *[:=] *["\']?[A-Za-z0-9_-]{32}'
-export const holdsSecret = (text) => new RegExp(SECRET_TEXT).test(text)
+// Written so that git grep -P, git grep -E and JavaScript all read it, so upper and lower case are spelled out.
+const anyCase = (words) => words.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)
+const NAMED = `(${anyCase('token|secret|api[_-]?key|passw(or)?d|passphrase|credential|private[_-]?key|access[_-]?key')})[A-Za-z0-9_]{0,20}["']?[ \t]*[:=][ \t]*`
+const SECRET_TEXT = [
+  'creator=[A-Za-z0-9_-]{32}', '-----BEGIN [A-Z ]*PRIVATE KEY', 'gh[pousr]_[A-Za-z0-9]{36}', 'github_pat_[A-Za-z0-9_]{60}', 'glpat-[A-Za-z0-9_-]{20}',
+  'sk-(ant|proj)-[A-Za-z0-9_-]{20}', 'sk-[A-Za-z0-9]{32}', '[rs]k_(live|test)_[A-Za-z0-9]{10}', 'whsec_[A-Za-z0-9]{20}', 'npm_[A-Za-z0-9]{30}', 'hf_[A-Za-z0-9]{30}',
+  'AKIA[0-9A-Z]{16}', 'xox[baprs]-[A-Za-z0-9-]{20}', 'AIza[0-9A-Za-z_-]{35}', 'ya29[.][A-Za-z0-9_-]{20}', 'sbp_[a-f0-9]{40}', 'tskey-[a-z]+-[A-Za-z0-9]{10}',
+  'eyJ[A-Za-z0-9_-]{10,}[.][A-Za-z0-9_-]{10,}', // a signed web token
+  '[Bb]earer +[A-Za-z0-9._~+/-]{20}', '://[^ /:@"\']+:[^ /:@"\'$<{]{4,}@', 'hooks[.]slack[.]com/services/T', 'discord(app)?[.]com/api/webhooks/[0-9]',
+  // A name and its value: in quotes, 32 characters or more, or 9 and more with a digit among them. `token = readToken()` is none of these.
+  `${NAMED}["'][^"' $<{}()]{6,}["']`, `${NAMED}[A-Za-z0-9_+/=-]{32}`, `${NAMED}([A-Za-z_+/-]{8,}[0-9]|[A-Za-z_+/-]{0,8}[0-9][A-Za-z0-9_+/-]{7})`,
+].join('|')
+/** A file in UTF-16 has a zero byte beside every letter. */
+export const holdsSecret = (text) => new RegExp(SECRET_TEXT).test(text.replaceAll('\0', ''))
 
 /**
  * Does any part of this path look like a secret? By name alone: the file is never opened. A path that
@@ -84,12 +102,13 @@ export function parseWorktrees(text) {
   }))
 }
 
-/** `git status --porcelain -z --no-renames`: tracked files with edits, deleted ones and files nobody added. */
+/** `git status --porcelain -z --no-renames --ignored`: tracked files with edits, deleted ones, files nobody added and what git ignores. */
 export function parseStatus(text) {
-  const found = { changed: [], deleted: [], untracked: [] }
+  const found = { changed: [], deleted: [], untracked: [], ignored: [] }
   for (const entry of text.split('\0').filter(Boolean)) {
     const code = entry.slice(0, 2), path = entry.slice(3)
     if (code === '??') found.untracked.push(path)
+    else if (code === '!!') found.ignored.push(path)
     else if (code[1] === 'D' || code === 'D ') found.deleted.push(path)
     else found.changed.push(path)
   }
@@ -127,28 +146,42 @@ export function unpushedFrom(tip, commits) {
 }
 
 /**
- * May this branch be pushed? Returns the reason it is held, or null.
- * `adds` are the files of its unpushed commits, `sizes` their bytes by blob, `published` the paths
- * already on the public release line, `remoteTip` the branch of that name on the remote if any, and
- * `follows` whether the local branch only adds commits to it.
+ * Why these unpushed commits may not be published under any name, or null. `adds` are the files they add,
+ * `sizes` their bytes by blob, `published` the paths already on the public release line. `checked` holds
+ * the blobs with a secret in them, the blobs that are text, and whether a message holds a secret. It is
+ * null when the search did not finish.
  */
-export function heldBecause({ branch, lastCommit, adds, sizes, published, remoteTip, follows, secretBlobs = new Set() }, { now, all }) {
+function unfit({ adds, sizes, published, checked }) {
+  if (!checked) return 'its unpushed files could not be checked for secrets'
+  const some = (test, what) => {
+    const paths = [...new Set(adds.filter(test).map((a) => a.path))]
+    return paths.length ? `its unpushed commits add ${what}: ${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}` : null
+  }
+  const typed = (a, set) => set.has(extname(a.path).toLowerCase()), total = [...new Set(adds.map((a) => a.blob))].reduce((n, b) => n + (sizes.get(b) ?? 0), 0)
+  return some((a) => looksSecret(a.path, published.has(a.path)) || checked.secret.has(a.blob), 'what looks like a secret')
+    ?? (checked.message ? 'the message of an unpushed commit holds what looks like a secret' : null)
+    ?? some((a) => a.path.startsWith('.runtime/'), 'private working files')
+    ?? some((a) => typed(a, MEDIA) || typed(a, DATA), 'media, meshes, data or archives')
+    ?? some((a) => !sizes.has(a.blob) || sizes.get(a.blob) > TOO_LARGE, 'a file over 50 MB')
+    ?? some((a) => sizes.get(a.blob) > 0 && !checked.text.has(a.blob), 'binary files')
+    ?? (total > TOO_MUCH ? `its unpushed commits add ${Math.round(total / MB)} MB in all, over ${TOO_MUCH / MB}` : null)
+}
+
+/**
+ * May this branch be pushed? Returns the reason it is held, or null. `origin` is what askOrigin() says, and
+ * `follows` whether the local branch only adds commits to the one there. The rest is for unfit().
+ */
+export function heldBecause({ branch, lastCommit, origin, follows, ...commits }, { now, all }) {
   if (/^(main|master|HEAD)$|^release\//.test(branch)) return 'main and release branches are never pushed by this tool'
-  if (remoteTip && !follows) return `origin has a different ${branch}: compare the two by hand, this tool never forces`
+  if (!origin) return 'origin could not be asked which branches it has and which were deleted there'
+  if (origin.tips.has(branch) && !follows) return `origin has a different ${branch}: compare the two by hand, this tool never forces`
+  if (!origin.tips.has(branch) && origin.deleted.has(branch)) return `${branch} was deleted on origin on ${origin.deleted.get(branch).slice(0, 10)}: ask before bringing it back`
   const issue = issueOf(branch)
   if (!issue || !new RegExp(`(^|\\D)${issue}(\\D|$)`).test(branch)) {
     const [kind, ...rest] = branch.includes('/') ? branch.split('/') : ['fix', branch]
     return `no issue number in the name: git branch -m ${branch} ${kind}/${issue ?? '<issue>'}-${rest.join('-')}`
   }
-  const some = (test, what) => {
-    const paths = [...new Set(adds.filter(test).map((a) => a.path))]
-    return paths.length ? `its unpushed commits add ${what}: ${paths.slice(0, 5).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}` : null
-  }
-  return some((a) => looksSecret(a.path, published.has(a.path)) || secretBlobs.has(a.blob), 'what looks like a secret')
-    ?? some((a) => a.path.startsWith('.runtime/'), 'private working files')
-    ?? some((a) => MEDIA.has(extname(a.path).toLowerCase()), 'media or archives')
-    ?? some((a) => !sizes.has(a.blob) || sizes.get(a.blob) > TOO_LARGE, 'a file over 50 MB')
-    ?? (all || lastCommit > now - DAYS * 86400 ? null : `last commit is over ${DAYS} days old: --all includes it`)
+  return unfit(commits) ?? (all || lastCommit > now - DAYS * 86400 ? null : `last commit is over ${DAYS} days old: --all includes it`)
 }
 
 /** Is this file held on Nexus just as it is now? `archives`, when given, are the tars that are really there. */
@@ -194,17 +227,65 @@ async function pool(items, work) {
   await Promise.all(Array.from({ length: AT_ONCE }, async () => { for (const [i, item] of queue) await work(item, i) }))
 }
 
+/**
+ * One run at a time for one record: two would overwrite each other's index. Returns the process that is
+ * busy, or null when this one may go on. A lock left by a run that was killed is taken over.
+ */
+function busyWith(file) {
+  for (;;) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 })
+      process.on('exit', () => rmSync(file, { force: true }))
+      return null
+    } catch (e) { if (e.code !== 'EEXIST') throw e }
+    try {
+      const pid = Number(readFileSync(file, 'utf8')) || 0
+      if (Date.now() - lstatSync(file).mtimeMs < 3 * 3600_000) { process.kill(pid, 0); return pid }
+    } catch { /* that process is gone */ }
+    rmSync(file, { force: true })
+  }
+}
+
+/**
+ * What origin has now, asked afresh, because git here only remembers the last fetch: the tip of every
+ * branch, and when a branch was deleted there in the last year. Null when a question had no answer.
+ */
+async function askOrigin(main) {
+  const lines = (r) => r.out.split('\n').filter(Boolean).map((l) => l.split('\t')), name = (ref) => ref.replace(/^refs\/heads\//, '')
+  const [there, gone] = await Promise.all([
+    run('git', ['-C', main, 'ls-remote', 'origin', 'refs/heads/*'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }),
+    run('gh', ['api', '--paginate', 'repos/{owner}/{repo}/activity?activity_type=branch_deletion&time_period=year&per_page=100', '--jq', '.[] | [.ref, .timestamp] | @tsv'], { cwd: main }),
+  ])
+  if (there.code || !there.out || gone.code) return null
+  return { tips: new Map(lines(there).map(([tip, ref]) => [name(ref), tip])), deleted: new Map(lines(gone).reverse().map(([ref, at]) => [name(ref), at])) } // newest first, so the last deletion stays
+}
+
+/**
+ * The blobs that git grep finds something in; binary ones are never among them. Throws unless all were
+ * read: a search that was stopped half way must not say "nothing found".
+ */
+async function matching(main, blobs, args) {
+  const found = new Set()
+  for (let i = 0; i < blobs.length; i += 5000) { // more would not fit on one command line
+    const r = await run('git', ['-C', main, 'grep', '-l', '-I', ...args, ...blobs.slice(i, i + 5000)], { limitMs: 180_000 })
+    if (![0, 1].includes(r.code) || r.err) throw new Error(r.err.split('\n')[0] || `git grep ended with ${r.code}`)
+    for (const blob of r.out.split('\n').filter(Boolean)) found.add(blob)
+  }
+  return found
+}
+
 const git = async (cwd, args, more) => {
   // No optional locks: this must never make another builder's git command fail on index.lock.
-  const r = await run('git', ['--no-optional-locks', '-C', cwd, ...args], more)
+  const r = await run('git', ['--no-optional-locks', '-C', cwd, ...args], { limitMs: 300_000, ...more }) // slow, on a Mac that is busy
   if (r.code) throw new Error(`git ${args.find((a) => /^[a-z]+(-[a-z]+)*$/.test(a))} in ${cwd}: ${r.err.split('\n')[0]}`)
   return r.out
 }
 
 /** The uncommitted files of one worktree, sorted into what the backup keeps and what it leaves out. */
 async function readFiles(path, worktrees) {
-  const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all']))
-  const files = [], skipped = { secretLike: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: 0 }
+  const status = parseStatus(await git(path, ['-c', 'core.preloadIndex=false', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--ignored=matching']))
+  // What git ignores is not copied, only named. A folder that is ignored whole is one name.
+  const files = [], skipped = { ignored: status.ignored.filter((p) => !p.startsWith('.runtime/ledger/') && !p.split('/').some((part) => BUILD.has(part))), secretLike: [], tooLarge: [], otherRepositories: [], unreadable: [], evidence: 0, buildOutput: 0 }
   let newest = 0
   for (const [list, known] of [[status.changed, true], [status.untracked, false]]) {
     for (const name of list) {
@@ -226,15 +307,16 @@ async function readFiles(path, worktrees) {
 }
 
 /** Everything the listing knows, from git alone. */
-async function survey(main, only, index) {
+async function survey(main, only, index, save) {
   const listed = parseWorktrees(await git(main, ['worktree', 'list', '--porcelain'])).filter((w) => existsSync(w.path))
   const worktrees = listed.filter((w) => existsSync(join(w.path, '.git')))
   const notWorktrees = listed.filter((w) => !worktrees.includes(w)).map((w) => w.path) // a folder whose .git is gone: nothing to compare it with
   const refs = async (where, strip) => new Map((await git(main, ['for-each-ref', `--format=%(refname:lstrip=${strip})%09%(objectname)`, where])).split('\n').filter(Boolean).map((l) => l.split('\t')))
   const [heads, remote] = [await refs('refs/heads', 2), await refs('refs/remotes/origin', 3)]
   const loose = [...new Set(worktrees.filter((w) => !w.branch && w.head).map((w) => w.head))]
-  const log = await git(main, ['-c', 'core.quotePath=false', 'log', '--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames', '--branches', ...loose, '--not', '--remotes'])
-  const commits = parseCommits(log)
+  const log = (...how) => git(main, ['-c', 'core.quotePath=false', 'log', ...how, '--branches', ...loose, '--not', '--remotes'])
+  const [raw, messages] = await Promise.all([log('--format=%x01%H %ct %P', '--raw', '-c', '--no-abbrev', '--no-renames'), log('--format=%x01%H%n%B')])
+  const commits = parseCommits(raw), telling = new Set(messages.split('\x01').filter(holdsSecret).map((m) => m.split('\n')[0]))
   const blobs = [...new Set([...commits.values()].flatMap((c) => c.adds.map((a) => a.blob)))]
   const sizes = new Map((await git(main, ['cat-file', '--batch-check=%(objectname) %(objectsize)'], { input: blobs.join('\n') + '\n' })).split('\n').filter((l) => /^\w+ \d+$/.test(l)).map((l) => l.split(' ')).map(([b, n]) => [b, Number(n)]))
   const beta = [...remote.keys()].filter((r) => /^release\/beta-\d+$/.test(r)).sort((a, b) => b.split('-')[1] - a.split('-')[1])[0]
@@ -243,23 +325,33 @@ async function survey(main, only, index) {
   const paths = new Set(worktrees.map((w) => w.path + '/')), read = new Map(), problems = []
   const wanted = only ? worktrees.filter((w) => w.path === only || w.branch === only)
     : process.argv.includes('--quick') ? quickList(worktrees, { readAt: index.readAt, held: new Set(index.held), touched: lastTouched(main) }) : worktrees
+  // Kept as it goes, so a run that is stopped does not leave the next one to read everything again.
+  const held = new Set(index.held.filter((p) => paths.has(p + '/'))), keep = () => { index.held = [...held]; save() }
   await pool(wanted, async (w) => {
     const startedAt = Date.now() // before the files are read, so an edit made meanwhile counts as newer than the copy
     try {
       const own = await readFiles(w.path, paths)
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
+      held[own.changed.length || own.untracked.length || own.deleted.length ? 'add' : 'delete'](w.path)
+      if (read.size % 25 === 0) keep()
     } catch (e) { if (existsSync(join(w.path, '.git'))) problems.push(e.message) } // else a builder removed it just now
   })
-  index.held = [...new Set([...index.held.filter((p) => !read.has(p) && paths.has(p + '/')), ...[...read].filter(([, o]) => o.changed.length || o.untracked.length || o.deleted.length).map(([p]) => p)])]
   for (const p of Object.keys(index.readAt)) if (!paths.has(p + '/')) delete index.readAt[p]
+  keep()
 
   // Only the names of blobs that match come back, never their text.
-  const look = (kind) => run('git', ['-C', main, 'grep', '-l', '-I', kind, '-e', SECRET_TEXT, ...blobs], { limitMs: 180_000 })
-  let suspects = blobs.length ? await look('-P') : { code: 0, out: '' } // 6 s against 33 for -E over 3,436 files, but not every git is built with it
-  if (suspects.code > 1) suspects = await look('-E')
-  if (suspects.code > 1) throw new Error(`the unpushed files could not be checked for secrets: ${suspects.err.split('\n')[0]}`)
-  const secretBlobs = new Set(suspects.out.split('\n').filter(Boolean))
+  let secret = null, text = null
+  try {
+    // 6 s against 33 for -E over 3,436 files, but not every git is built with it.
+    const secrets = async () => { try { return await matching(main, blobs, ['-P', '-e', SECRET_TEXT]) } catch { return matching(main, blobs, ['-E', '-e', SECRET_TEXT]) } }
+    ;[secret, text] = await Promise.all([secrets(), matching(main, blobs, ['-e', ''])]) // every file has a line, unless it is binary or empty
+  } catch (e) {
+    secret = null
+    problems.push(`the unpushed files could not be checked for secrets, so every branch is held: ${e.message}`)
+  }
+  const origin = await askOrigin(main) // last, so that it is seconds old when --push begins
+  if (!origin && process.argv.includes('--push')) problems.push('origin could not be asked which branches it has and which were deleted there, so nothing was pushed')
   const options = { now: Date.now() / 1000, all: process.argv.includes('--all') }
   const rows = []
   const places = [...worktrees, ...[...heads].filter(([b]) => !worktrees.some((w) => w.branch === b)).map(([branch, head]) => ({ path: null, branch, head }))]
@@ -269,16 +361,19 @@ async function survey(main, only, index) {
     const own = read.get(path), unpushed = reach.get(branch) ?? unpushedFrom(head, commits)
     if (!unpushed.size && !own?.changed.length && !own?.untracked.length && !own?.deleted.length) continue
     const copy = index.copies[path], still = own?.files.filter((f) => !isHeld(f, copy?.files[f.path])).length ?? 0
+    const checked = secret && text && { secret, text, message: [...unpushed].some((h) => telling.has(h)) }
+    const given = { adds: [...unpushed].flatMap((h) => commits.get(h).adds), sizes, published, checked }
     let held = null, command = null
     if (unpushed.size && branch) {
-      const remoteTip = remote.get(branch)
-      const follows = remoteTip ? (await run('git', ['-C', main, 'merge-base', '--is-ancestor', remoteTip, head])).code === 0 : true
-      held = heldBecause({ branch, lastCommit: commits.get(head).date, adds: [...unpushed].flatMap((h) => commits.get(h).adds), sizes, published, remoteTip, follows, secretBlobs }, options)
-      command = `git push origin ${head}:refs/heads/${branch}`
+      const tip = origin?.tips.get(branch)
+      const follows = tip ? (await run('git', ['-C', main, 'merge-base', '--is-ancestor', tip, head])).code === 0 : true
+      const why = (all) => heldBecause({ branch, lastCommit: commits.get(head).date, origin, follows, ...given }, { ...options, all })
+      held = why(options.all)
+      if (!why(true)) command = `git push origin ${head}:refs/heads/${branch}`
     } else if (unpushed.size) {
       const on = [...reach].find(([, set]) => set.has(head))?.[0]
-      held = on ? `no branch checked out; the local branch ${on} holds the same commits` : 'no branch holds these commits: name one with an issue number, then push it'
-      if (!on) command = `git push origin ${head}:refs/heads/rescue/${basename(path).replace(/[^\w.-]+/g, '-')}-${head.slice(0, 9)}`
+      held = unfit(given) ?? (on ? `no branch checked out; the local branch ${on} holds the same commits` : 'no branch holds these commits: name one with an issue number, then push it')
+      if (!on && !unfit(given)) command = `git push origin ${head}:refs/heads/rescue/${basename(path).replace(/[^\w.-]+/g, '-')}-${head.slice(0, 9)}`
     }
     rows.push({
       path, branch, head, unpushed: unpushed.size, lastCommitAt: unpushed.size ? new Date(commits.get(head).date * 1000).toISOString() : null,
@@ -312,9 +407,10 @@ function sendTar(cwd, names, remote) {
   return new Promise((done) => {
     const hash = createHash('sha256'), said = [], wrong = []
     const tar = spawn('tar', ['--null', '-T', '-', '-czf', '-'], { cwd, env: { ...process.env, COPYFILE_DISABLE: '1' }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const clock = setTimeout(() => { wrong.unshift(Buffer.from('stopped after 15 minutes\n')); tar.kill(); ssh.kill() }, 15 * 60_000) // its own two children
     const ssh = spawn('ssh', [...SSH, `umask 077 && mkdir -p ${dirname(remote)} && cat > ${remote}.part && shasum -a 256 < ${remote}.part`], { stdio: ['pipe', 'pipe', 'pipe'] })
     const codes = {}
-    const end = (who) => (code) => { codes[who] = code ?? 1; if ('tar' in codes && 'ssh' in codes) done({ ok: !codes.tar && !codes.ssh, here: hash.digest('hex'), there: Buffer.concat(said).toString().split(' ')[0], why: Buffer.concat(wrong).toString().trim().split('\n')[0] }) }
+    const end = (who) => (code) => { codes[who] = code ?? 1; if ('tar' in codes && 'ssh' in codes) { clearTimeout(clock); done({ ok: !codes.tar && !codes.ssh, here: hash.digest('hex'), there: Buffer.concat(said).toString().split(' ')[0], why: Buffer.concat(wrong).toString().trim().split('\n')[0] }) } }
     tar.on('error', (e) => wrong.push(Buffer.from(e.message))).on('close', end('tar'))
     ssh.on('error', (e) => wrong.push(Buffer.from(e.message))).on('close', end('ssh'))
     tar.stdout.on('data', (d) => hash.update(d))
@@ -369,8 +465,17 @@ async function main() {
   const file = option('--out') ?? join(folder, 'local-rescue.json'), previous = readRecord(file), at = new Date().toISOString()
   // What this tool remembers between runs: when it read each worktree, which held something, and what Nexus has.
   const indexFile = file.replace(/(\.json)?$/, '-index.json'), index = { readAt: {}, held: [], copies: {}, ...readRecord(indexFile) }
-  const save = () => writeWhole(indexFile, index)
-  const { rows, problems, notWorktrees, total, read } = await survey(main, only, index)
+  const save = () => writeWhole(indexFile, index), busy = busyWith(`${indexFile}.lock`)
+  if (busy) { console.error(`another run, process ${busy}, is at work on this record, so this one did nothing`); process.exitCode = 75; return }
+  let found
+  try { found = await survey(main, only, index, save) } catch (e) {
+    // Say so and keep what is known: no record at all reads as nothing to rescue.
+    writeWhole(file, { version: 1, source: 'local-rescue', goodAt: null, rows: [], ...previous, at, ok: false, problem: e.message })
+    console.error(`PROBLEM  ${e.message}`)
+    process.exitCode = 1
+    return
+  }
+  const { rows, problems, notWorktrees, total, read } = found
   if (flag('--push')) problems.push(...await push(rows, main))
   if (flag('--backup')) problems.push(...await backup(rows, main, index, save))
   save()
@@ -383,18 +488,19 @@ async function main() {
       if (r.files || r.untracked) console.log(`  ${r.files} changed files, ${r.untracked} new, last edit ${r.newestEdit ?? 'unknown'}, ${r.copiedAt ? `copied ${r.copiedAt}` : 'not copied'}`)
       if (r.skipped?.secretLike.length) console.log(`  looks like a secret, not opened and not copied: ${r.skipped.secretLike.join(', ')}`)
       if (r.skipped?.tooLarge.length) console.log(`  over 50 MB, not copied: ${r.skipped.tooLarge.join(', ')}`)
+      if (r.skipped?.ignored.length) console.log(`  ignored by git, not copied: ${r.skipped.ignored.slice(0, 10).join(', ')}${r.skipped.ignored.length > 10 ? ` and ${r.skipped.ignored.length - 10} more` : ''}`)
       if (r.skipped?.otherRepositories.length) console.log(`  another repository, not copied: ${r.skipped.otherRepositories.join(', ')}`)
     }
     console.log('')
   }
   const reasons = {}
-  for (const r of rows) if (r.push === 'held') { const why = r.heldBecause.split(/[:;]/)[0].replace(r.branch, 'branch'); reasons[why] = (reasons[why] ?? 0) + 1 }
+  for (const r of rows) if (r.push === 'held') { const why = r.heldBecause.split(/[:;]/)[0].replace(r.branch, 'branch').replace(/ on \d{4}-\d\d-\d\d$/, ''); reasons[why] = (reasons[why] ?? 0) + 1 }
   console.log(`read the files of ${read} of ${total} worktrees${notWorktrees.length ? `, and ${notWorktrees.length} folders have lost their .git, so nobody can say what changed there: ${notWorktrees.join(', ')}` : ''}`)
   console.log(`commits on no remote: ${rows.filter((r) => r.unpushed).length} branches or worktrees, ${rows.filter((r) => r.push === 'ready').length} ready to push, ${rows.filter((r) => r.push === 'held').length} held`)
   for (const [why, n] of Object.entries(reasons).sort((a, b) => b[1] - a[1])) console.log(`  held ${String(n).padStart(4)}  ${why}`)
   console.log(`uncommitted files: ${rows.filter((r) => r.files || r.untracked).length} worktrees, ${sum((r) => r.files)} changed, ${sum((r) => r.untracked)} new`)
   console.log(`  a backup would keep ${sum((r) => r.own?.files.length ?? 0)} files, ${Math.round(sum((r) => (r.own?.files ?? []).reduce((n, f) => n + f.size, 0)) / MB)} MB`)
-  console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
+  console.log(`  left out: ${sum((r) => r.skipped?.secretLike.length ?? 0)} that look like secrets, ${sum((r) => r.skipped?.tooLarge.length ?? 0)} over 50 MB, ${sum((r) => r.skipped?.evidence ?? 0)} pictures and archives under .runtime, ${sum((r) => r.skipped?.buildOutput ?? 0)} build files, ${sum((r) => r.skipped?.ignored.length ?? 0)} files or folders that git ignores, ${sum((r) => r.skipped?.otherRepositories.length ?? 0)} other repositories`)
   for (const p of problems) console.error(`PROBLEM  ${p}`)
 
   for (const r of rows) delete r.own
