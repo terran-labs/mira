@@ -305,12 +305,14 @@ const NW = [1, 1, 1, 1, SQRT2, SQRT2, SQRT2, SQRT2]
  * cell index, so every engine expands in the same order.
  */
 function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Array; prev: Int32Array } {
-  const size = g.n * g.n
-  const cost = new Float64Array(size).fill(Infinity), prev = new Int32Array(size).fill(-1)
-  const heap: number[] = [from]
+  // The grid's own buffers, cleared: a caller reads the answer before it searches again (#1093).
+  let mine = scratch.get(g)
+  if (!mine) { const size = g.n * g.n; mine = { cost: new Float64Array(size), prev: new Int32Array(size), done: new Uint8Array(size), heap: [] }; scratch.set(g, mine) }
+  const { cost, prev, done, heap } = mine
+  cost.fill(Infinity); prev.fill(-1); done.fill(0)
+  heap.length = 0; heap.push(from)
   const less = (a: number, b: number) => cost[a] < cost[b] || (cost[a] === cost[b] && a < b)
   cost[from] = 0
-  const done = new Uint8Array(size)
   const comfort = need + 1.2
   while (heap.length) {
     const top = heap[0], last = heap.pop() as number
@@ -350,6 +352,31 @@ function search(g: Grid, from: number, need: number, to = -1): { cost: Float64Ar
     }
   }
   return { cost, prev }
+}
+
+/** Each grid's search buffers, kept off the plan so the plan holds only what it says. */
+const scratch = new WeakMap<Grid, { cost: Float64Array; prev: Int32Array; done: Uint8Array; heap: number[] }>()
+
+/**
+ * Every cell a walk from `from` can reach keeping `need` metres of clearance, 1 where it can: the
+ * cells `search` gives a cost, by the same eight steps, without the costs, which nobody asks of
+ * the round's reach. A flood rather than a cheapest-first walk, so many times quicker (#1093).
+ */
+function reachableFrom(g: Grid, from: number, need: number): Uint8Array {
+  const size = g.n * g.n, seen = new Uint8Array(size), queue = new Int32Array(size)
+  seen[from] = 1; queue[0] = from
+  let head = 0, tail = 1
+  while (head < tail) {
+    const top = queue[head++], tx = top % g.n, tz = (top - tx) / g.n
+    for (let ni = 0; ni < 8; ni++) {
+      const x = tx + NDX[ni], z = tz + NDZ[ni]
+      if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
+      const k = z * g.n + x
+      if (seen[k] || g.clearance[k] < need) continue
+      seen[k] = 1; queue[tail++] = k
+    }
+  }
+  return seen
 }
 
 function sight(g: Grid, ax: number, az: number, bx: number, bz: number, need: number): boolean {
@@ -585,12 +612,13 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
   if (from < 0 || goal < 0 || g.clearance[goal] < need) return
   const ds = Math.max(.03, .1 * scale * species.radius / .7), turn = species.turnRadius * scale
+  // The way is the same at every tightness, so it is searched for once (#1093).
+  const points = route(g, from, goal, need, true)
+  if (!points) return
+  points[0] = x; points[1] = z
+  if (points.length < 4) points.push(toX, toZ)
+  points[points.length - 2] = toX; points[points.length - 1] = toZ
   for (const tight of [1, .5, .28]) {
-    const points = route(g, from, goal, need, true)
-    if (!points) return
-    points[0] = x; points[1] = z
-    if (points.length < 4) points.push(toX, toZ)
-    points[points.length - 2] = toX; points[points.length - 1] = toZ
     const path = pursue(g, points, x, z, hx, hz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need)
     if (path) return path
   }
@@ -672,10 +700,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
     return group
   }
   if (home < 0) return stand(-1)
-  const reachable = search(g, home, widest + .1).cost
+  const reachable = reachableFrom(g, home, widest + .1)
   const candidates: number[] = []
   for (let k = 0; k < g.n * g.n; k++) {
-    if (!(reachable[k] < Infinity) || g.clearance[k] < room + .6) continue
+    if (!reachable[k] || g.clearance[k] < room + .6) continue
     // A stop under a tree's skirt looks wrong however clear the trunk is.
     if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy)) continue
     candidates.push(k)
@@ -739,7 +767,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       const x = sx + dx, z = sz + dz
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
-      if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      if (!reachable[k] || g.clearance[k] < radii[m] + .15) continue
       // A follower keeps out from under the trees too, by a little less than the stop itself.
       if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy * .45)) continue
       // Each follower stands further back along the way they came than the one before it,
@@ -850,12 +878,27 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
             face(points)
             path = pursue(g, points, x, z, sx, sz, turn, Math.max(2 * ds, 1.5 * turn), ds, need)
           }
+          // The line to the goal, searched for once for each way of drawing it: the tighter tries walk the same
+          // line, so asking again found the same cells (#1093). A fresh set after the companions' spots are freed.
+          const ways = (): ((taut: boolean) => number[] | undefined) => {
+            const found = new Map<boolean, number[] | undefined>()
+            return taut => {
+              if (!found.has(taut)) {
+                const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+                if (points) {
+                  points[0] = x; points[1] = z
+                  if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
+                }
+                found.set(taut, points)
+              }
+              return found.get(taut)
+            }
+          }
+          const way = ways()
           for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
             if (path) break
-            const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+            const points = way(taut)
             if (!points) break
-            points[0] = x; points[1] = z
-            if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
             face(points)
             path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
             // A line that crosses a ledge is no line: try the next way round.
@@ -867,11 +910,10 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
           // At a tight shore stop, blocking companions' spots can seal the only way out: retry
           // on the real ground rather than dropping the stop.
           if (!path && held.length) {
+            const again = ways()
             for (const [taut, tight] of [[true, 1], [false, 1], [false, .5], [false, .28]] as const) {
-              const points = from < 0 ? undefined : route(g, from, goal, need, taut)
+              const points = again(taut)
               if (!points) break
-              points[0] = x; points[1] = z
-              if (points.length < 4) points.push(cellX(g, goal), cellZ(g, goal))
               face(points)
               path = pursue(g, points, x, z, sx, sz, turn * tight, Math.max(2 * ds, 1.5 * turn * tight), ds, need, m ? 0 : 1)
               if (path && spec.swim === undefined && !even(world, path, spec.maxSlope, radii[m] * .3)) path = undefined

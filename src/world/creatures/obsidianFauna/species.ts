@@ -9,6 +9,7 @@
  */
 import type { CreatureWorld, GroupSpec, LegSpec, SpeciesSpec } from '../plan'
 import { hash2, subSeed } from '../../terrain/noise'
+import { latticeMemo } from '../latticeMemo'
 
 const leg = { hipX: -.02, hipY: .40, upper: .13, lower: .19, cannon: .14, ankle: .03, footX: 0, fore: false }
 export const EMBERLING_LEGS: readonly LegSpec[] = [{ ...leg, hipZ: .055, footZ: .06 }, { ...leg, hipZ: -.055, footZ: -.06 }]
@@ -73,28 +74,16 @@ export function emberWorld(seed: number, ground: Level, liquid: Level, sea: numb
   keepOut?: (x: number, z: number, radius: number) => boolean): CreatureWorld {
   // Lava is asked on a half-metre lattice and remembered: the planner asks about every cell
   // of its grid, and a ring of points round each.
-  const LATTICE = .5
-  const wet = new Map<number, boolean>()
-  const lavaAt = (x: number, z: number): boolean => {
-    const i = Math.round(x / LATTICE), j = Math.round(z / LATTICE)
-    const key = (i + 32768) * 65536 + (j + 32768)
-    let is = wet.get(key)
-    if (is === undefined) {
-      const px = i * LATTICE, pz = j * LATTICE, g = ground(px, pz), l = Math.max(sea, liquid(px, pz))
-      is = !(g > l + LAVA_FREEBOARD)
-      wet.set(key, is)
-    }
-    return is
-  }
+  const lavaAt = latticeMemo(.5, (px, pz) => !(ground(px, pz) > Math.max(sea, liquid(px, pz)) + LAVA_FREEBOARD))
   return {
     seed, ground, water: sea + LAVA_FREEBOARD,
     clear(x, z, radius) {
-      if (keepOut && !keepOut(x, z, radius)) return false
+      // Lava underfoot first: it is remembered, and it turns away most of what is not ground.
       if (lavaAt(x, z)) return false
-      const far = radius + LAVA_MARGIN
-      for (const reach of [far, far * .5]) for (let k = 0; k < 16; k += 2) {
-        if (lavaAt(x + RING[k] * reach, z + RING[k + 1] * reach)) return false
-      }
+      if (keepOut && !keepOut(x, z, radius)) return false
+      const far = radius + LAVA_MARGIN, half = far * .5
+      for (let k = 0; k < 16; k += 2) if (lavaAt(x + RING[k] * far, z + RING[k + 1] * far)) return false
+      for (let k = 0; k < 16; k += 2) if (lavaAt(x + RING[k] * half, z + RING[k + 1] * half)) return false
       return true
     },
   }

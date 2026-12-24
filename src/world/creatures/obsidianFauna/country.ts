@@ -13,6 +13,7 @@
  */
 import type { TerrainData } from '../../terrain/generate'
 import { builtKeepOut } from '../keepOut'
+import { latticeMemo } from '../latticeMemo'
 import type { CreatureGround } from '../pose'
 import { GLASS_GROUND, allObsidianCountry, obsidianCountryAt } from '../regions'
 import { isTortoiseWorld, tortoiseBank, type Point } from '../volcanicFauna/plan'
@@ -70,17 +71,7 @@ export function obsidianCountryOf(data: TerrainData, land: CreatureGround, padKe
   const size = data.size
   // The glass is asked on a metre lattice and remembered: the pack's planner asks about every cell
   // of its grid, and a few points round each.
-  const memo = new Map<number, boolean>()
-  const glassAt = (x: number, z: number): boolean => {
-    const i = Math.round(x / LATTICE), j = Math.round(z / LATTICE)
-    const key = (i + 32768) * 65536 + (j + 32768)
-    let is = memo.get(key)
-    if (is === undefined) {
-      is = obsidianCountryAt(look, i * LATTICE, j * LATTICE, size) > GLASS_GROUND
-      memo.set(key, is)
-    }
-    return is
-  }
+  const glassAt = latticeMemo(LATTICE, (px, pz) => obsidianCountryAt(look, px, pz, size) > GLASS_GROUND)
   // A disc is on the glass when its middle and four points of its rim are.
   const onGlass = (x: number, z: number, r: number): boolean =>
     glassAt(x, z) && glassAt(x + r, z) && glassAt(x - r, z) && glassAt(x, z + r) && glassAt(x, z - r)
