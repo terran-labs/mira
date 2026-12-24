@@ -2027,10 +2027,15 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // A stream is all there within a few centimetres of its edge: clear water shows its stones
       // because it is clear, not because it is missing. Its foam still thins out over the shallows.
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
-      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1)).mul(smoothstep(0.01, 0.12, distance)), running)),
+      .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1)).mul(smoothstep(0.004, 0.07, distance)), running)),
     // A shallow stream bends its stones by the water it has, not by the sea's three metres.
     bendOver: mix(float(REFRACT_DEPTH), float(2), running),
-    sheen: opacity => mirrored.add(glint).min(1.5).mul(opacity.oneMinus()).mul(running),
+    // Where it meets the stones its edge curls up and catches the sky: a thin line, broken by the ripples.
+    sheen: (opacity, under) => {
+      const lip = fpGone.mul(0.25).max(0.012)
+      const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
+      return mirrored.add(glint).min(1.5).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
+    },
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
     bedLight: (point, bedDepth, receiver) => {
       const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())

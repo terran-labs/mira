@@ -248,10 +248,6 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           const wet = smoothstep(0.05, 0.4, depth).mul(float(1).sub(smoothstep(2, 4, depth)))
           colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
         }
-        // Where water meets stone its edge curls up and catches the sky: a thin, broken bright line.
-        const lip = view.pixel.mul(0.6).max(0.012).toVar()
-        const curl = float(1).sub(smoothstep(0, lip, depth.sub(lip).abs())).mul(smoothstep(-0.25, 0.35, speck.add(patches)))
-        colour.addAssign(vec3(0.07, 0.08, 0.085).mul(curl).mul(float(1).sub(smoothstep(0.02, 0.09, view.pixel))))
         out.assign(mix(out, max(colour, 0), weight))
       })
     })

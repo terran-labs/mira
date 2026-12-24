@@ -45,8 +45,9 @@ export function riverFlow(
   If(churn.lessThan(-0.5), () => {
     cover.assign(smoothstep(0, 1.4, edge).mul(smoothstep(0, 0.46, depth)))
   })
-  // `edge` is 1.25 where the channel's own water ends and its skirt starts down into the bank.
-  return vec3(foam, cover, smoothstep(0.6, 1.1, edge))
+  // `edge` falls to 0 where the sheet has gone under the bank. The ground itself cuts the waterline;
+  // this only hides the last of the skirt, should coarse distant ground leave it showing.
+  return vec3(foam, cover, smoothstep(0.05, 0.4, edge))
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

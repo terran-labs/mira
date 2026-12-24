@@ -153,9 +153,10 @@ interface SurfaceOptics {
   bendOver?: N
   /**
    * Light mirrored off the surface that clear water would otherwise lose. A mirror does not fade
-   * with the water under it, but the body's opacity scales everything the material drew.
+   * with the water under it, but the body's opacity scales everything the material drew. `under` is
+   * how many metres below the surface the bed seen there lies.
    */
-  sheen?: (opacity: N) => N
+  sheen?: (opacity: N, under: N) => N
 }
 
 /** Composite over the existing scene copy, after the material's lighting and fog. */
@@ -287,7 +288,7 @@ export function refractThrough(
                   const lit = optics.bedLight ? optics.bedLight(point, depth, receiver) : float(1)
                   const incoming = receiver.mul(optics.absorb(distance)).mul(lit)
                   res.rgb.assign(mix(incoming, res.rgb, opacity))
-                  if (optics.sheen) res.rgb.addAssign(optics.sheen(opacity))
+                  if (optics.sheen) res.rgb.addAssign(optics.sheen(opacity, surfaceWorldY.sub(point.y)))
                 })
               })
               res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), cover))
