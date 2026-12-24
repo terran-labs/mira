@@ -9,6 +9,7 @@ import { isMovingBatchHandle } from '../jetgen/MovingBatch'
 import { arrivalSilhouette, rideAuthoredMaterials } from './arrivalLook'
 import { pickEnergyTint } from './energyTint'
 import { fxLuminousEnergy } from '../../../shared/previewParams'
+import { rememberSettings } from '../../core/rememberedSettings'
 import { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState } from './rideOverlayState'
 
 export { RIDE_HULL_LAYER, resetRideOverlayState, rideOverlayState, type RideOverlayState } from './rideOverlayState'
@@ -33,6 +34,8 @@ export const rideEdgeClear = defineParam<number>({
   id: 'camera.rideEdgeClear', label: 'Ride view: see-through at the edge of the frame (%)', group: 'Camera',
   scope: 'client', default: 10, min: 0, max: 100, step: 1,
 })
+
+rememberSettings([rideCentreClear, rideEdgeClear])
 
 const storageKey = 'mira.camera.rideVehicleVisibility'
 
