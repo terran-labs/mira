@@ -2,6 +2,55 @@ import { describe, expect, it } from 'vitest'
 import { SkinnedMesh, Vector3 } from 'three/webgpu'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { createWaftStudy } from '../../src/world/creatures/waft'
+import { planGarden } from '../../src/world/creatures/waft/route'
+import { createGardener } from '../../src/world/creatures/waft/garden'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
+
+const sites = [{ x: 0, z: 0, style: 0, species: 1, plants: [-3, 3].map((x, i) => ({
+  x, y: .2, z: 0, scale: .49, tone: .5, variant: i, yaw: .9,
+})) }]
+
+it('follows the same two caps for a late joiner and gives room without missing a visit', () => {
+  const plan = () => planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!
+  const route = plan(), guest = plan()
+  const start = 8 - route.group.phase
+  const home = route.at(start, [], 1024).position.clone()
+  const visitor = { id: 2, x: home.x, y: 1, z: home.z }
+  const giving = route.at(start, [visitor], 1024)
+  expect(giving.position.distanceTo(home)).toBeGreaterThan(1)
+  expect(giving.tending).toBe(1)
+  expect(route.at(start, [], 1024).position).toEqual(home)
+  const seen = new Set<number>()
+  for (let t = start; t < start + route.group.cycle; t += .25) {
+    const now = route.at(t, [], 1024)
+    expect(now).toEqual(guest.at(t, [], 1024))
+    expect(now.position.y - 1.6).toBeGreaterThan(.2)
+    for (const [index, cap] of route.caps.entries()) {
+      if (now.tending === 1 && now.position.distanceTo(cap) < 2) seen.add(index)
+    }
+  }
+  expect(seen.size).toBe(2)
+})
+
+it('holds the pose and light through a pause, then removes the gardener with the world', () => {
+  const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
+  const light = new Vector3()
+  const ctx = { data: { seed: 42, size: 1024, settings: { look: LOOK_MIRE } },
+    game, sampler: { heightAt: () => .2 }, liquidHeightAt: () => -.2,
+    garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number) { light.set(x, y, z) } },
+  } as unknown as WorldFaunaContext
+  const resident = createGardener(ctx)
+  const body = scene.getObjectByName('Waft')!
+  const saved = body.position.clone()
+  game.isPaused = true
+  resident.update(220)
+  expect(body.position).toEqual(saved)
+  expect(light).toEqual(saved)
+  resident.dispose()
+  expect(scene.children).toHaveLength(0)
+})
 
 describe('the Waft on the stand', () => {
   it('keeps the same body and working hands as detail changes and releases the mantle', () => {

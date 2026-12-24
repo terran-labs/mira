@@ -37,7 +37,7 @@ export function createRig(seed: number) {
   const face = bone(hem, 'Hood', new V(0, .32, 0))
   const pod = bone(face, 'Husk', new V(0, .46, 0))
   const crown = bone(pod, 'Crown', new V(0, .59, 0))
-  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.213 * s, .154, .411)))
+  const eyes = SIDES.map(s => bone(face, s > 0 ? 'Eye' : 'Far eye', new V(.213 * s, .154, .369)))
   const arms = SIDES.map(side => {
     const points = sleeve(side)
     let parent = hem
@@ -55,7 +55,7 @@ export function createRig(seed: number) {
   root.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
   const phase = ((Math.imul(seed, 73856093) >>> 0) / 4294967296) * 2 * PI
-  const reach = new V()
+  const reach = new V(), rest = new V()
   const gaze = followGaze(undefined, 0, .55, 0)
 
   // Replay the short turn from its start. A jump in the stand's clock has
@@ -67,10 +67,10 @@ export function createRig(seed: number) {
     const bow = .065 + tending * .24
     gaze.eyes = gaze.head = gaze.neck = gaze.chest = 0
     followGaze(gaze, task.look, .57, task.turn)
-    face.rotation.set(bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6))
-    pod.rotation.set(-bow * .32 + .033 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
+    face.rotation.set(.61 * bow + .022 * sin(time), gaze.head * .59, .025 * sin(time * .6))
+    pod.rotation.set(.54 * bow + .041 * sin(time - .65), gaze.neck * .24, .021 * sin(time - .8))
     pod.scale.set(1 + breathe * .032, 1 - breathe * .018, 1 + breathe * .032)
-    crown.rotation.set(-.08 + .05 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
+    crown.rotation.set(.47 * bow + .074 * sin(time - 1.2), gaze.chest * .15, .06 * cos(time - 1.4))
     crown.scale.set(1 + .13 * sin(time - .85), 1 + .04 * breathe, 1 + .13 * sin(time - .85))
     const blink = MathUtils.smoothstep(cos(t * .79 + phase), .994, 1)
     eyes.forEach((eye, i) => {
@@ -79,21 +79,26 @@ export function createRig(seed: number) {
     })
     for (const { chain, side, run } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
-      run[7].position.y = -.19 + .13 * (1 - tending)
+      run[7].position.y = -.19 + .10 * (1 - tending)
       chain.trail(time + side, .26, (a, e) => {
-        e.x = -.17 + .18 * sin(a)
-        e.z = side * (-.21 + .12 * cos(a * .71))
+        e.x = -.48 + .21 * sin(a)
+        e.z = side * (-.57 + .19 * cos(a * .71))
         e.y = .1 * sin(a + side)
       })
+      // Gather the cuffs in front between caps. Both poses reach from the
+      // same rest curve, so seeking in either direction never snaps a joint.
+      const restX = side * (.16 + .035 * sin(time * .82))
+      const restY = -.63 + .085 * cos(time + side)
+      const restZ = .81 + side * .12 + .035 * sin(time * .76)
       if (tending > 0) {
         const brush = side > 0 ? .105 * sin(time * 1.64) : .024 * cos(time)
         reach.copy(cap)
         reach.x += side * .195 + brush
         reach.z += side * .075
-        reach.y += .008 + (side > 0 ? .07 * (.5 + .5 * cos(time * 1.64)) : 0)
-        reach.lerp(chain.end, 1 - tending)
-        chain.reach(reach)
-      }
+        reach.y += .008 + (side > 0 ? .21 * (.5 + .5 * cos(time * 1.64)) : 0)
+        reach.lerp(rest.set(restX, restY, restZ), 1 - tending)
+      } else reach.set(restX, restY, restZ)
+      chain.reach(reach)
     }
     const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
     return .46 + .28 * swell * swell + .24 * tending
