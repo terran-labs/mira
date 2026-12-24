@@ -23,7 +23,7 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     for (const f of files) copyFileSync(join(HERE, '..', f), join(repo, f))
     const fake = (name, body) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
     fake('sysctl', 'echo "{ $(cat "$FAKE_LOAD_FILE" 2>/dev/null || echo "${FAKE_LOAD:-3.0}") 1.0 1.0 }"')
-    const works = 'case "$*" in *--no-walk*) walk=" --no-walk" ;; *) walk= ;; esac; echo "node $(basename "$1")$walk $([ "$(ps -o nice= -p $$)" -ge 19 ] && echo low || echo HIGH)" >> "$FAKE_LOG"'
+    const works = 'case "$*" in *--no-walk*) walk=" --no-walk" ;; *--waiting*) walk=" --waiting" ;; *) walk= ;; esac; echo "node $(basename "$1")$walk $([ "$(ps -o nice= -p $$)" -ge 19 ] && echo low || echo HIGH)" >> "$FAKE_LOG"'
     fake('node', works)
     fake('launchctl', 'echo "launchctl $1" >> "$FAKE_LOG"; [ "$1" != print ]')
     const env = { ...process.env, HOME: home, PATH: bin + delimiter + process.env.PATH, FAKE_LOG: log, FAKE_LOAD_FILE: join(dir, 'load'), MIRA_HEAVY_ROOT: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
@@ -63,11 +63,11 @@ test('a turn reads the worktrees only on a quiet Mac, waits an hour after any at
     assert.match(job(['run']).stdout, /START load 3[\s\S]*worktrees not read: load 40\n.*END rc=0, the page is not due\n$/)
     assert.equal(calls().length, 6)
     fake('sysctl', 'echo "{ ${FAKE_LOAD:-3.0} 1.0 1.0 }"')
-    // A release that begins during a turn: the step that runs ends, the next does not start, and the page is due again.
-    old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `${works}\nprintf '${process.pid}\\ngate\\n' > ${hold}`)
+    // A release that begins during a turn: the step that runs ends, the next does not start, the page says why it is old, and it is due again.
+    writeFileSync(join(out, 'ledger.json'), '{}'); old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `${works}\nprintf '${process.pid}\\ngate\\n' > ${hold}`)
     assert.match(job(['run']).stdout, /WAITS: a release holds this Mac\n$/)
-    assert.deepEqual([calls().slice(6), existsSync(join(out, 'page.tried')), existsSync(join(out, 'job.pid'))], [[collect], false, false])
-    rmSync(hold); writeFileSync(join(out, 'page.tried'), '')
+    assert.deepEqual([calls().slice(6), existsSync(join(out, 'page.tried')), existsSync(join(out, 'job.pid'))], [[collect, 'node lost-work-ledger.mjs --waiting low'], false, false])
+    rmSync(hold); rmSync(join(out, 'ledger.json')); writeFileSync(join(out, 'page.tried'), '')
 
     // Bug: a step that hangs was ended, and the git and gh it had started went on. And a failed turn came back every ten minutes.
     old('page.tried'); utimesSync(join(out, 'worktrees.tried'), new Date(), new Date()); fake('node', `sleep 30 & echo $! > ${grandchild}; wait`)

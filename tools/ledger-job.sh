@@ -15,7 +15,8 @@
 # turn with both, not the first one in a new folder: 137 seconds of processor time in 189, less than one core's
 # worth, with 500 git processes, at most four at once.
 # While a release holds this Mac or waits at its gate, no turn and no further step of one starts: a gate counts
-# two minutes of a low load, and a turn would keep it waiting. The next look is ten minutes later.
+# two minutes of a low load, and a turn would keep it waiting. The page's first line then says what it waits for,
+# and the next look is ten minutes later.
 # A turn looks for a quiet moment every ten minutes, and the page says how old the last reading is, in red past six
 # hours. Two turns never run at once: a lock file holds the process id. A turn that fails is not tried
 # again for an hour, and a step that takes over fifteen minutes is ended with everything it started.
@@ -117,7 +118,13 @@ release_holds() {
   [ -f "$hold" ] && [ $(( $(date +%s) - $(stat -f %m "$hold") )) -lt 10800 ] && ps -p "$(awk '{print $1; exit}' "$hold")" >/dev/null 2>&1
 }
 # What this turn did not finish is due again at once, so the page is not an hour late for a release of ten minutes.
-yield() { if release_holds; then say "WAITS: a release holds this Mac"; rm -f "$paged"; exit 0; fi; }
+yield() {
+  release_holds || return 0
+  say "WAITS: a release holds this Mac"
+  rm -f "$paged"
+  [ ! -f "$DIR/ledger.json" ] || low node "$HERE/lost-work-ledger.mjs" --out "$DIR" --waiting >/dev/null || say "could not write that on the page"
+  exit 0
+}
 
 run() {
   mkdir -p "$DIR" && chmod 700 "$DIR" || exit 1
@@ -127,7 +134,6 @@ run() {
   if quiet && due "$read_trees"; then trees=yes; fi
   if due "$paged"; then page=yes; fi
   if [ $trees = no ] && [ $page = no ]; then exit 0; fi
-  yield
   lock="$DIR/job.pid"
   holder="$(cat "$lock" 2>/dev/null || true)"
   # Only a living ledger job holds the lock: a process id left by a crash may since be anybody's.
@@ -139,11 +145,12 @@ run() {
   trap 'rm -f "$lock"' EXIT
   # launchd is stopping this turn: end the step it is on, by the id kept above, then go.
   trap '[ -z "$step" ] || { kill "$step" 2>/dev/null; wait "$step"; }; say "STOPPED"; exit 143' INT TERM
+  cd "$ROOT" || exit 1
+  yield
   # Keep the log short; launchd appends to it.
   if [ -f "$DIR/job.log" ] && [ "$(wc -l < "$DIR/job.log")" -gt 400 ]; then tail -200 "$DIR/job.log" > "$DIR/job.log.draft" && cat "$DIR/job.log.draft" > "$DIR/job.log"; rm -f "$DIR/job.log.draft"; fi
   say "START load $load"
   [ $page = no ] || touch "$paged"
-  cd "$ROOT" || exit 1
   # No automatic maintenance: in a repository with over a thousand worktrees it would be the heaviest step.
   low git -c maintenance.auto=false -c gc.auto=0 fetch --quiet --prune origin || say "could not fetch; the page says what is missing"
   [ $page = no ] || low node "$HERE/nexus-collector.mjs" --out "$DIR/nexus-collector.json" >/dev/null || say "the Nexus collector failed; the page says how old its record is"

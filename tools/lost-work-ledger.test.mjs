@@ -375,7 +375,13 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     assert.deepEqual(writes(), [])
     assert.equal(refs(), before)
 
+    // A page that is old because a release needed the Mac says so in its first line, with what it said before, until the next one.
+    const html = () => /<h1[^>]*>([^<]*)/.exec(readFileSync(join(out, 'ledger.html'), 'utf8'))[1], said = html()
+    assert.equal((await ledger('--waiting')).status, 0)
+    assert.match(html(), /^Waiting for a release to end, so this is from \w+ \d+, [\d:]+ [AP]M\. New work is stopped: 5 red rows older/)
+    assert.match((await ledger('--triage')).stdout, /^Waiting for a release to end/)
     assert.equal((await ledger('--gate')).status, 3)
+    assert.equal(html(), said)
     await ledger('--label', '--nudge')
     const sent = writes()
     assert.deepEqual(sent.filter((l) => l.startsWith('gh')), ['gh issue edit 11 --add-label built-unshipped'])

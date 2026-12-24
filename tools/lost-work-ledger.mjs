@@ -12,6 +12,8 @@
  *     --no-walk         do not read the worktrees again: keep what the last check found, and say how old it
  *                       is. Reading them is most of a run's work (tools/ledger-job.sh)
  *     --gate            exit 3 when lost work stops new work (ops/PROTOCOL.md)
+ *     --waiting         read nothing new: say in the last page's first line that it waits for a release to end.
+ *                       tools/ledger-job.sh calls it, and the next page no longer says it
  *     --start           write down, once, that the rule starts now, and which work is on one disk only on
  *                       the last page: no row's clock starts before this, and that work does not count for
  *                       48 hours. tools/ledger-job.sh install calls it; a second time it changes nothing
@@ -45,7 +47,7 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, diskKey, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
@@ -384,11 +386,17 @@ async function main(argv) {
   }
   if (flag('--triage')) {
     const last = JSON.parse(readFileSync(dataFile, 'utf8'))
-    console.log(`${last.headline}. Read ${age(Date.now() - time(last.at))} ago.`)
+    console.log(`${firstLine(last)}. Read ${age(Date.now() - time(last.at))} ago.`)
     for (const { thread: t, rows } of last.triage) {
       console.log(`\n${t ? `${t.id.slice(0, 8)}  ${t.title}\n  ${t.status}, last turn ${when(t.last)}, ${t.account.replace(/-account-(\w{8})[\w-]*/, ' $1')}, ${t.model}, ${t.spent ? `OUT OF ${t.spent.toUpperCase()}` : 'has allowance'}` : 'No thread'}: ${rows.length} red`)
       for (const r of rows) console.log(`  ${r.issue ? `#${r.issue}` : '-'}  ${r.kinds.join('+')}  ${r.branch ?? r.key}${r.tip ? ` at ${r.tip}` : ''}`)
     }
+    return 0
+  }
+  if (flag('--waiting')) {
+    const last = { ...JSON.parse(readFileSync(dataFile, 'utf8')), waiting: Date.now() }
+    for (const [file, text] of [[dataFile, JSON.stringify(last, null, 1)], [join(out, 'ledger.html'), page(last)]]) writeWhole(file, text)
+    console.log(firstLine(last))
     return 0
   }
   const startFile = join(out, 'start.json')

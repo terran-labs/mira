@@ -39,6 +39,9 @@ const rowsOf = (b) => `${b.push + b.backup} row${b.push + b.backup > 1 ? 's' : '
 /** What a row for work on this disk goes by. A stash entry's number changes with the next one, so a commit that only a stash or a tag holds goes by itself. */
 export const diskKey = (w) => `disk:${w.ref ? w.head : w.path}`
 
+/** The page's first line. A page that is old because a release needed this Mac says so, or it would look broken. */
+export const firstLine = (d) => (d.waiting ? `Waiting for a release to end, so this is from ${when(Date.parse(d.at))}. ${d.headline}` : d.headline)
+
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
 
