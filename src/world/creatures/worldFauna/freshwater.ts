@@ -253,8 +253,9 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   const eyes = new Sculpt(ctx, root, 'Turtle eyes', true, fixed(root, head))
   const olive = mix(turtleShell, turtleScute, ctx.random() * .43)
   const red = color(0xd24823)
-  const lemon = color(0xffdb72)
-  skin.loft([
+  const straw = color(0xcaa957)
+  const rim = color(0xbfa570)
+  const profile = [
     [-.203, .014, 0, .001, .001], [-.18, .017, 0, .006, .007], [-.158, .02, 0, .009, .012],
     [-.153, .025, 0, .012, .042], [-.145, .03, 0, .018, .063], [-.13, .036, 0, .027, .082],
     [-.114, .041, 0, .035, .097], [-.096, .046, 0, .043, .107],
@@ -269,23 +270,44 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     [.21, .048, 0, .018, .02], [.222, .05, 0, .022, .024],
     [.237, .051, 0, .024, .025], [.251, .051, 0, .022, .023],
     [.264, .05, 0, .016, .018], [.273, .05, 0, .01, .012], [.277, .05, 0, .004, .007],
-  ], (p, top, side) => {
+  ]
+  skin.loft(profile, (p, top, side, along) => {
     if (p.x < -.151) return turtleSkin
     if (p.x > .136) {
       const cheek = smooth(p.x, .191, .22) * (1 - smooth(p.x, .235, .25))
       const stripe = Math.max(1 - smooth(Math.abs(top), .03, .27),
         (1 - smooth(Math.abs(top + .83), .015, .14)) * .84,
         (1 - smooth(Math.abs(top - .48), .035, .19)) * (.54 + .46 * cheek))
-      return mix(turtleSkin, lemon, stripe * smooth(Math.abs(side), .36, .7))
+      const beak = smooth(p.x, .257, .274)
+      const yellow = stripe * smooth(Math.abs(side), .36, .7)
+      return mix(turtleSkin, straw, yellow * (1 - beak) + beak * (.51 - .18 * top))
     }
     if (top < -.53) return mix(turtlePlastron, turtleRim, .45 * smooth(Math.abs(p.z), .04, .11))
-    // Stagger the sutures between the spine and the next row of scutes.
-    const row = Math.floor(Math.abs(p.z) / .043)
-    const seam = Math.abs(Math.cos(54 * p.x + (row % 2) * Math.PI / 2))
-    const plate = mix(olive, turtleScute, smooth(seam, .1, .88) * (.52 + .45 * top))
-    const rim = 1 - smooth(Math.abs(top + .14), .10, .34)
-    const bars = .5 + .5 * Math.cos(2 * Math.PI * (p.x + .015) / .043)
-    return mix(plate, red, rim * (.26 + .74 * smooth(bars, .36, .78)))
+    // Each pair of shell stations spans one marginal plate. Vertebral
+    // plates cover twice the pitch, offset half a plate from the ribs.
+    const station = along * (profile.length - 1)
+    const angle = Math.acos(top)
+    const spineEdge = Math.PI * 2 / 15
+    const marginal = top < .23
+    const period = marginal ? 2 : 4
+    const offset = marginal ? 0 : angle < spineEdge ? 1 : 3
+    const boundary = offset + period * Math.round((station - offset) / period)
+    const distance = Math.abs(station - boundary)
+    // Cluster the adjacent samples beside each seam. The shared coat
+    // shader interpolates across a fine line instead of half a plate.
+    if (marginal) {
+      if (distance > .1 && distance < .9) {
+        const end = boundary + Math.sign(station - boundary)
+        p.x = THREE.MathUtils.lerp(profile[boundary][0], profile[end][0], distance < .5 ? .45 : .55)
+      }
+      if (top < -.24 || top > .13) return rim
+      return distance > .4 ? red : distance < .02 ? rim : olive
+    }
+    if (distance > .01 && distance < .4) p.x = THREE.MathUtils.lerp(p.x, profile[boundary][0], .77)
+    const join = Math.abs(angle - spineEdge)
+    if (join < .09 || distance < .02) return mix(olive, rim, .48)
+    const hue = .25 + .5 * smooth(distance, 0, 1.9)
+    return mix(olive, turtleScute, hue)
   }, { rings: 24, nearRings: 30, steps: 3, fixedUp: [0, 1, 0], sockets: feet.map(f => f.socket) })
   for (const { s, f, x, shoulder, elbow, wrist, socket } of feet) {
     const at = (bone: THREE.Group, x: number, z: number, soft: number): Link =>
@@ -318,8 +340,8 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     eyes.oval([.251, .058, .016 * s], [.0074, .0076, .0115], 0x13130c, 0, 11)
     skin.tube([[.241, .061, .022 * s, .002], [.25, .065, .022 * s, .002],
       [.257, .062, .018 * s, .001]], turtleSkin, 6)
-    skin.tube([[.276, .046, 0, .0004], [.269, .044, .014 * s, .0009],
-      [.251, .046, .023 * s, .0003]], 0x231f12, 6)
+    skin.tube([[.277, .0465, 0, .0009], [.274, .0455, .009 * s, .001],
+      [.265, .044, .017 * s, .0011], [.252, .047, .023 * s, .00035]], 0x231f12, 6)
     eyes.oval([.272, .058, .006 * s], [.002, .0017, .0018], 0x191d12, .2, 7)
   }
   skin.finish()
@@ -341,14 +363,16 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
     head.rotation.y = .27 * glance
     tail.rotation.y = .12 * Math.sin(1.4 * t) * submerged
     const phase = t * (scale < .95 ? 3.04 : 2.69)
-    for (const { shoulder, elbow, wrist, front, s, f } of feet) {
+    shell.rotation.y = -.064 * Math.sin(phase - .47) * submerged
+    // The diagonal pair plants together. Turn each web edge on for recovery.
+    for (const { shoulder, elbow, wrist, s, f } of feet) {
       const sweep = Math.sin(phase) * s * f * submerged
       const recovery = Math.cos(phase) * s * f * submerged
-      shoulder.rotation.y = s * (.45 * sweep - f * .2 * submerged)
+      shoulder.rotation.y = s * (.53 * sweep - f * .2 * submerged)
       shoulder.rotation.x = s * (.21 * submerged + .14 * recovery)
       elbow.rotation.y = s * (.29 * sweep - f * .32 * recovery)
       elbow.rotation.x = s * .13 * recovery
-      wrist.rotation.z = f * (.65 * recovery + .26 * submerged)
+      wrist.rotation.z = f * (.53 * recovery + .22 * submerged)
       wrist.rotation.y = s * .31 * sweep
     }
   }
