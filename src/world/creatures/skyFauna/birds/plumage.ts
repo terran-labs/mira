@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { Sculpt, joint, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { Sculpt, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { grip, restOf, type Hold, type Shares } from '../../worldFauna/skin'
 
 export type Tier = 0 | 1 | 2
 
@@ -14,6 +15,7 @@ export interface Plumage {
   iris: number
   cere: number
   leg: number
+  boots?: boolean
   throat: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
@@ -35,21 +37,32 @@ export interface Plumage {
   split: number
 }
 
-/** Sculpt's automatic distance filter uses absolute radii. A bird needs to
- * retain millimetre-thin wing tips while losing much thicker toes. Author
- * each level explicitly and give the batch one anchor for all three. */
-export function part(ctx: Coat, pivot: T.Group, name: string, draw: (s: Sculpt, tier: Tier) => void,
-  glossy = false, levels = 3) {
-  const anchor = joint(pivot, name)
+/** A distant flight feather can be thinner than a nearby toe. Choose the
+ * sections by silhouette at each distance, then bind all three versions
+ * to the same skeleton. The hold works in units of one bird length. */
+export function part(ctx: Coat, pivot: T.Group, name: string, hold: Hold,
+  draw: (s: Sculpt, tier: Tier) => void, glossy = false, levels = 3) {
+  const { root, bones } = hold
+  const frame = restOf(pivot, root)
   const local = { ...ctx, batch: undefined, mobile: false }
   const geometry = (tier: Tier) => {
-    const s = new Sculpt(local, anchor, name, glossy)
+    const s = new Sculpt(local, pivot, name, glossy)
     draw(s, tier)
     const mesh = s.finish(true) as T.Mesh
-    if (ctx.batch) anchor.remove(mesh)
-    return mesh.geometry
+    pivot.remove(mesh)
+    const g = mesh.geometry
+    const p = new T.Vector3(), shares: Shares = new Map()
+    const slots: number[] = [], weights: number[] = []
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      shares.clear()
+      hold.weigh(p.fromBufferAttribute(g.attributes.position, i).applyMatrix4(frame), 1, shares)
+      grip(shares, bones, slots, weights)
+    }
+    g.setAttribute('skinIndex', new T.Uint16BufferAttribute(slots, 4))
+    g.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
+    return g
   }
-  const near = geometry(0)
-  ctx.batch?.add(anchor, glossy, [near, levels > 1 ? geometry(1) : undefined, levels > 2 ? geometry(2) : undefined])
-  return anchor
+  if (!ctx.batch) throw new Error('A bird needs the wildlife skin batch')
+  ctx.batch.add(pivot, glossy, [geometry(0), levels > 1 ? geometry(1) : undefined, levels > 2 ? geometry(2) : undefined],
+    { root, frame, bones, rests: bones.map(b => restOf(b, root)) })
 }
