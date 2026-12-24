@@ -18,7 +18,9 @@ import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 
-const [out = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
+const [outArg = '/tmp/world-arch-monolith', worldsArg = 'alpine:1,desert:1,archipelago:1', sizesArg = 'desktop,phone', looksArg = '0,1,2'] = process.argv.slice(2)
+// NEXUS_OUT, when set, is where the frames go; pass `-` for the first argument then.
+const out = process.env.NEXUS_OUT || outArg
 const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width: 412, height: 915, scale: 2 } }
 const HOURS = [['day', 14], ['dusk', 18.6]]
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
@@ -26,11 +28,13 @@ const looks = looksArg.split(',').map(Number)
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('monolith-shots: deadline reached, giving up'); stopServer(); process.exit(2) }, 40 * 60 * 1000).unref()
 
+// A runner that already serves the game hands its address in NEXUS_URL: no server is started then.
+const given = process.env.NEXUS_URL
 const port = 5600 + Math.floor(Math.random() * 300)
-const base = `http://127.0.0.1:${port}/`
+const base = given ? (given.endsWith('/') ? given : `${given}/`) : `http://127.0.0.1:${port}/`
 // Vite's own entry, not npx, so the recorded process id is the server itself.
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' })
-const serverPid = server.pid
+const server = given ? null : spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { stdio: 'ignore' })
+const serverPid = server?.pid
 function stopServer() { try { if (serverPid) process.kill(serverPid) } catch { /* already gone */ } }
 for (let i = 0; ; i++) {
   try { if ((await fetch(base)).ok) break } catch { /* not up yet */ }
@@ -128,7 +132,12 @@ const aim = ({ shot, look }) => {
   s.camera.setCinematicPose(new V(c.x, Math.max(floor, site.y + spec.cam[1]), c.z), new V(t.x, site.y + spec.at[1], t.z), spec.fov)
 }
 
-const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+// Chrome: a running one over CHROME_CDP (a DevTools address), else the binary at CHROME_PATH,
+// else the installed Chrome channel.
+const chromeArgs = ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : [])]
+const browser = process.env.CHROME_CDP
+  ? await chromium.connectOverCDP(process.env.CHROME_CDP)
+  : await chromium.launch({ headless: true, args: chromeArgs, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }) })
 const report = []
 const WORLD_LOOK = { volcanic: 0, desert: 1, alpine: 2, archipelago: 3, ice: 4, obsidian: 5, badlands: 6, moon: 7, swamp: 8, ares: 9 }
 const WORLD_NAME = { alpine: 'Velmora', ares: 'Mars', archipelago: 'Ostrathe IV', ice: 'Caldune', swamp: 'Nymara', volcanic: 'Kalraith', moon: 'Selune', desert: 'Zanthe', obsidian: 'Morvane', badlands: 'Torrith' }

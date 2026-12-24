@@ -101,7 +101,7 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
     mesh.visible = level === 0
     group.add(mesh)
     return mesh
-  }) as [THREE.Mesh, THREE.Mesh, THREE.Mesh]
+  }) as unknown as [THREE.Mesh, THREE.Mesh, THREE.Mesh]
 
   let level = 0
   let litBefore = 0, litNow = 0
