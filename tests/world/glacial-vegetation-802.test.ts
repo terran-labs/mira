@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
-import { qualityProfile } from '../../src/core/quality'
+import { presetFor, qualityProfile } from '../../src/core/quality'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -224,9 +224,14 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     camera.lookAt(sample.x, sample.y + 2, sample.z)
     camera.updateMatrixWorld()
 
+    // The grove's budget is its quality level's rows (#864): a phone's at any level, a desktop's by level.
+    const useLevel = (level: 0 | 1 | 2 | 3 | 4 | 5, profile: 'mobile' | 'desktop') => {
+      for (const [id, value] of Object.entries(presetFor(level, profile))) if (id.startsWith('flora.glacial')) params.set(id, value)
+    }
     params.set(qualityProfile.def.id, 1) // Mobile
+    useLevel(5, 'mobile')
     flora.update()
-    const mobileView = glacialFloraViewFor(true, 1, 900)
+    const mobileView = glacialFloraViewFor(1, 900)
     expect(flora.stats.hero).toBeLessThanOrEqual(mobileView.heroCount)
     expect(flora.stats.hero + flora.stats.mid).toBeGreaterThan(0)
     expect(flora.stats.triangles).toBeLessThanOrEqual(70000)
@@ -237,10 +242,30 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     )
 
     params.set(qualityProfile.def.id, 2) // Desktop
+    useLevel(5, 'desktop')
     flora.update()
-    const desktopView = glacialFloraViewFor(false, 3, 1800)
+    const desktopView = glacialFloraViewFor(3, 1800)
     expect(desktopView.heroCount).toBeGreaterThan(mobileView.heroCount)
     expect(flora.stats.hero).toBeLessThanOrEqual(desktopView.heroCount)
+    const top = flora.stats.triangles
+
+    // A level change repacks the meshes the grove already has: none is made, none swaps material,
+    // and no lower level draws more than the one above it.
+    const meshesBefore = flora.group.children.length
+    let above = top
+    for (const level of [4, 3, 2, 1, 0] as const) {
+      useLevel(level, 'desktop')
+      flora.update()
+      const view = glacialFloraViewFor(3, 1800)
+      expect(flora.stats.triangles, `level ${level}`).toBeLessThanOrEqual(view.triangleBudget)
+      expect(flora.stats.triangles, `level ${level}`).toBeLessThanOrEqual(above)
+      expect(flora.stats.hero, `level ${level}`).toBeLessThanOrEqual(view.heroCount)
+      expect(flora.stats.mid, `level ${level}`).toBeLessThanOrEqual(view.midCount)
+      above = flora.stats.triangles
+    }
+    expect(flora.group.children.length).toBe(meshesBefore)
+    for (const m of instanced) expect(m.material).toBe(flora.sharedMaterial)
+    useLevel(5, 'desktop')
 
     const assets = [
       ...instanced,

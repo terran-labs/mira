@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { defineParam } from '../../../../shared/params'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
@@ -36,14 +37,46 @@ function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   return geo
 }
 
-export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDistance: number) {
+/*
+ * What the grove may draw, by quality level (#864). The numbers each level uses are its rows in
+ * PRESET_TABLE and the phone's in MOBILE_PRESET_OVERRIDES (src/core/quality.ts); the defaults here
+ * are the desktop grove from High up. Before these, one phone-or-not switch chose the whole budget,
+ * so a desktop at its lowest level drew the same 440,000 triangles as at its highest.
+ */
+export const glacialHeroReach = defineParam({
+  id: 'flora.glacialHeroReach', label: 'Full detail glacial plants out to, metres', group: 'Graphics', scope: 'client',
+  default: 36, min: 0, max: 60, step: 1,
+})
+export const glacialHeroCount = defineParam({
+  id: 'flora.glacialHeroCount', label: 'Full detail glacial plants at most', group: 'Graphics', scope: 'client',
+  default: 12, min: 0, max: 24, step: 1,
+})
+export const glacialMidReach = defineParam({
+  id: 'flora.glacialMidReach', label: 'Mid detail glacial plants out to, metres', group: 'Graphics', scope: 'client',
+  default: 105, min: 0, max: 200, step: 5,
+})
+export const glacialMidCount = defineParam({
+  id: 'flora.glacialMidCount', label: 'Mid detail glacial plants at most', group: 'Graphics', scope: 'client',
+  default: 48, min: 0, max: 96, step: 1,
+})
+export const glacialFarReach = defineParam({
+  id: 'flora.glacialFarReach', label: 'Glacial plants drawn out to, metres', group: 'Graphics', scope: 'client',
+  default: 360, min: 60, max: 600, step: 4,
+})
+export const glacialTriangles = defineParam({
+  id: 'flora.glacialTriangles', label: 'Glacial plant triangles at most', group: 'Graphics', scope: 'client',
+  default: 440000, min: 20000, max: 800000, step: 4000,
+})
+
+/** The grove's view at the current quality level: three discrete meshes a species, handed over by distance and count. */
+export function glacialFloraViewFor(shadowLevel: number, drawDistance: number) {
   return {
-    heroReach: mobile ? 21 : 36,
-    heroCount: mobile ? 2 : 12,
-    midReach: mobile ? 60 : 105,
-    midCount: mobile ? 6 : 48,
-    far: Math.min(drawDistance, mobile ? 184 : 360),
-    triangleBudget: mobile ? 68000 : 440000,
+    heroReach: glacialHeroReach.value,
+    heroCount: Math.round(glacialHeroCount.value),
+    midReach: glacialMidReach.value,
+    midCount: Math.round(glacialMidCount.value),
+    far: Math.min(drawDistance, glacialFarReach.value),
+    triangleBudget: glacialTriangles.value,
     shadows: shadowLevel > 0,
   }
 }
@@ -88,7 +121,7 @@ export class GlacialFlora implements System {
   private readonly sphere = new THREE.Sphere()
 
   private lastShadow = -1
-  private lastMobile: boolean | null = null
+  private lastBudget = ''
   private dirty = true
 
   readonly stats = {
@@ -361,12 +394,14 @@ export class GlacialFlora implements System {
       return mesh
     }
 
-    const max = glacialFloraViewFor(false, 1, Infinity)
+    // Room for the most any level or the owner's sliders can ask for, so a level change never
+    // makes a mesh: it only repacks these.
+    const maxHero = glacialHeroCount.def.max!, maxMid = glacialMidCount.def.max!
     variants.forEach((v, i) => {
       const n = counts[i]
       this.batches.push([
-        make(v.hero, Math.min(n, max.heroCount), v.kind + ' hero', true),
-        make(v.mid, Math.min(n, max.midCount), v.kind + ' mid', true),
+        make(v.hero, Math.min(n, maxHero), v.kind + ' hero', true),
+        make(v.mid, Math.min(n, maxMid), v.kind + ' mid', true),
         make(v.far, n, v.kind + ' far', false),
       ])
     })
@@ -459,12 +494,14 @@ export class GlacialFlora implements System {
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
     const cam = this.camera.position
-    const mobile = resolvedQualityProfile() === 'mobile',
-      shadowLevel = shadowQuality.value
+    const shadowLevel = shadowQuality.value
+    const view = glacialFloraViewFor(shadowLevel, this.drawDistance)
+    // A quality level change moves these numbers; the grove then repacks the meshes it already has.
+    const budget = `${view.heroReach}/${view.heroCount}/${view.midReach}/${view.midCount}/${view.far}/${view.triangleBudget}`
     this.camera.updateMatrixWorld()
     if (
       !this.dirty &&
-      mobile === this.lastMobile &&
+      budget === this.lastBudget &&
       shadowLevel === this.lastShadow &&
       this.lastPose.equals(this.camera.matrixWorld) &&
       this.lastProjection.equals(this.camera.projectionMatrix)
@@ -474,8 +511,7 @@ export class GlacialFlora implements System {
     this.lastPose.copy(this.camera.matrixWorld)
     this.lastProjection.copy(this.camera.projectionMatrix)
     this.lastShadow = shadowLevel
-    this.lastMobile = mobile
-    const view = glacialFloraViewFor(mobile, shadowLevel, this.drawDistance)
+    this.lastBudget = budget
     const size = this.worldSize,
       half = size / 2,
       reach = view.far

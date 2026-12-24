@@ -319,6 +319,15 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
   'trees.coniferDeepCrowns': [true, true, true, true, true, true],
   'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
+  // Glacial grove (#864): full detail plants nearest the camera, mid detail out to the mid reach,
+  // the far mesh beyond, all under one triangle ceiling (src/world/terrain/glacialFlora/GlacialFlora.ts).
+  // High and up are the grove as it shipped. Minimal draws what a phone draws.
+  'flora.glacialHeroReach': [21, 26, 31, D, D, D],
+  'flora.glacialHeroCount': [2, 4, 8, D, D, D],
+  'flora.glacialMidReach': [60, 75, 90, D, D, D],
+  'flora.glacialMidCount': [6, 16, 30, D, D, D],
+  'flora.glacialFarReach': [184, 240, 300, D, D, D],
+  'flora.glacialTriangles': [68000, 140000, 260000, D, D, D],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
   'cover.bend': [false, false, true, true, true, true],
   'cover.nightLife': [0, 0, 0.5, 0.75, 1, 1],
@@ -429,6 +438,14 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
   // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
   'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
+  // Glacial grove (#864): a phone draws the grove it always has, at every level. These were the
+  // numbers behind the phone-or-not switch this table replaced.
+  'flora.glacialHeroReach': [21, 21, 21, 21, 21, 21],
+  'flora.glacialHeroCount': [2, 2, 2, 2, 2, 2],
+  'flora.glacialMidReach': [60, 60, 60, 60, 60, 60],
+  'flora.glacialMidCount': [6, 6, 6, 6, 6, 6],
+  'flora.glacialFarReach': [184, 184, 184, 184, 184, 184],
+  'flora.glacialTriangles': [68000, 68000, 68000, 68000, 68000, 68000],
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   // Two baked views per distant conifer pixel on phones: four texture reads instead of six
