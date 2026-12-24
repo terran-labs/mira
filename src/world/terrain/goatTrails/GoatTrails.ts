@@ -11,7 +11,7 @@
  * The material samples no texture (#772): soil, scree and the ragged worn edge are seeded noise.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, float, mix, positionWorld, smoothstep, uniform } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { fastNoise3 } from '../../../core/shaderF16'
