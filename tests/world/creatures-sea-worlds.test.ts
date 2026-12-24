@@ -127,8 +127,8 @@ describe('the Mire sea', () => {
         // Never under the mud, never higher than a hop.
         expect(pose.y).toBeLessThan(sea.sea + HOP_HEIGHT + 0.05)
         expect(pose.y).toBeGreaterThan(sea.sea - 0.5)
-        // A hop is an arc, not a jump cut: the longest hop crosses the group in half a second.
-        if (Number.isFinite(px)) expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz)).toBeLessThan(2)
+        // A hop is an arc, not a jump cut: the longest crosses the group, about two metres, in half a second.
+        if (Number.isFinite(px)) expect(Math.hypot(pose.x - px, pose.y - py, pose.z - pz)).toBeLessThan(0.45)
         px = pose.x; py = pose.y; pz = pose.z
       }
       // Two clients see the same hop.
