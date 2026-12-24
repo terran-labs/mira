@@ -213,6 +213,12 @@ export class BotRenderWarm {
             const ready = await (warm.wait ? warm.wait(body) : body)
             if (!current()) break
             if (!ready) continue
+          } else if (vehicle.mountsUnseen && !vehicle.bodyReady) {
+            // The warm draw must be of the body the bot will wear, not its stand-in (#1025).
+            // A failed load keeps the stand-in, which is then what plays and what is drawn here.
+            const body = vehicle.waitForCoveredBody()
+            await (warm.wait ? warm.wait(body) : body)
+            if (!current()) break
           }
           // When vehicleShading >= 1, distant bots stay on their already-compiled showroom tier,
           // so the plain-paint pose duplicates the near pose and is skipped (#151).

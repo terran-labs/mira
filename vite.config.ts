@@ -254,14 +254,9 @@ export default defineConfig({
           && chunk.moduleIds.every(id => id.replaceAll('\\', '/').includes('/src/dev/'))
           ? 'assets/lab/[name]-[hash].js'
           : 'assets/[name]-[hash].js',
-        // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; Hero Cliff Kits (#762) -> assets/terrain/cliffs/;
-        // biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
+        // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762)
+        // -> assets/terrain/.
         assetFileNames: asset => {
-          const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
-            || asset.names.some(n => /-cliff-/.test(n))
-          if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
-            return 'assets/terrain/cliffs/[name].[hash][extname]'
-          }
           if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
           if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
           return 'assets/[name]-[hash][extname]'

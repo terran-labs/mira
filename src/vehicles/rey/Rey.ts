@@ -26,7 +26,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
-import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type WaterWheel } from '../Vehicle'
+import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type Footfall, type WaterWheel } from '../Vehicle'
 import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
 import { castWheelGround } from '../chassis/WheelContact'
@@ -228,6 +228,9 @@ export class Rey extends Vehicle {
   }
 
   /** Whether Rey's glowing energy hoverboard is currently deployed (manual toggle or auto-landing). */
+  override get footfalls(): number { return this.rig.footfalls }
+  override get lastFootfall(): Footfall { return this.rig.footfall }
+
   get isHoverboarding(): boolean {
     return this.boardActive
   }
