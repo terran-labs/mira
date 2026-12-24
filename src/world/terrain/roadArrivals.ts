@@ -140,6 +140,14 @@ const DLEN = [LS, LS, LS, LS, LS * Math.SQRT2, LS * Math.SQRT2, LS * Math.SQRT2,
 const CUT_DEPTH = 4
 /** How far down a beach the sea may lie from a coast road's end, in lattice steps (80 m). */
 const BEACH_STEPS = 10
+/** The longest stretch of a searched line one chord may replace, in lattice points (about 320 m). */
+const TAUT_SPAN = 40
+/**
+ * Passes of smoothPlan over a line sampled every 4 m. Ten round a corner over about 12 m, which
+ * is what the planner did before lines were pulled taut; sixty round it over about 30 m.
+ */
+const ROUND_TIGHT = 10
+const ROUND_WIDE = 60
 const DOT_END = 0.92
 const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
@@ -414,7 +422,85 @@ export function arrivingApproaches(
   }
 
   /** A road along `line`, pinned to `y0` at its first point (if given) and `y1` at its last, or null if it is not sound. */
-  const build = (line: { x: number; z: number }[], y0: number | undefined, y1: number, arrives: NonNullable<Road['arrives']>): Road | null => {
+  /** Height of the search's ground at a point, between the four lattice points round it. */
+  const groundAt = (h: Float32Array, x: number, z: number): number => {
+    const gx = (x + half) / LS, gz = (z + half) / LS
+    const i = Math.max(0, Math.min(n - 2, Math.floor(gx))), j = Math.max(0, Math.min(n - 2, Math.floor(gz)))
+    const fx = gx - i, fz = gz - j, k = j * n + i
+    return (h[k] * (1 - fx) + h[k + 1] * fx) * (1 - fz) + (h[k + n] * (1 - fx) + h[k + n + 1] * fx) * fz
+  }
+  /**
+   * Whether a road may run straight from `p` to `q`: every 4 m of the chord passes the tests the
+   * search put to each of its steps (open ground, grade, slope across, and in the cuttings round
+   * the depth of cut), and keeps off the roads already laid.
+   */
+  const chordOK = (p: { x: number; z: number }, q: { x: number; z: number }): boolean => {
+    const len = Math.sqrt(sq(q.x - p.x) + sq(q.z - p.z))
+    if (len < 1e-6) return true
+    const h = cutting ? HS : H, gx = cutting ? SGX : GX, gz = cutting ? SGZ : GZ
+    const ex = (q.x - p.x) / len, ez = (q.z - p.z) / len
+    const steps = Math.ceil(len / 4), step = len / steps
+    let before = groundAt(h, p.x, p.z)
+    for (let t = 1; t <= steps; t++) {
+      const x = p.x + ex * step * t, z = p.z + ez * step * t
+      const k = Math.round((z + half) / LS) * n + Math.round((x + half) / LS)
+      if (blocked[k] || nearRoad[k]) return false
+      if (cutting && Math.abs(H[k] - HS[k]) > CUT_DEPTH) return false
+      const here = groundAt(h, x, z)
+      if (Math.abs(here - before) > SEARCH_GRADE * step) return false
+      if (Math.abs(gz[k] * ex - gx[k] * ez) > SEARCH_CROSS) return false
+      before = here
+    }
+    return true
+  }
+  /**
+   * Pull a searched line taut. The search walks a lattice, so across open ground its cheapest
+   * line is a run along one axis, a corner, and a run along the other; a road there should go
+   * the way a road would. Each stretch is replaced by its chord where the chord passes
+   * `chordOK`, the first and last points stay where they are, and a chord over 150 m is given a
+   * bow of a twelfth of its length, to the side that keeps its middle nearer the height of its
+   * ends (the contour), so open ground gets a bend and not a ruled line.
+   */
+  const taut = (line: { x: number; z: number }[]): { x: number; z: number }[] => {
+    const out = [line[0]]
+    let a = 0
+    while (a < line.length - 1) {
+      // Halving the reach keeps the tests few on rough ground, where no long chord will pass.
+      let b = a + 1
+      for (let span = TAUT_SPAN; span > 1; span = span > 3 ? span >> 1 : span - 1) {
+        const far = Math.min(line.length - 1, a + span)
+        if (far > a + 1 && chordOK(line[a], line[far])) { b = far; break }
+      }
+      bow(line[a], line[b], out, 0)
+      out.push(line[b])
+      a = b
+    }
+    return out
+  }
+  /** Push the points of a bow between `p` and `q` (neither end) onto `out`, if the chord is long enough to want one. */
+  const bow = (p: { x: number; z: number }, q: { x: number; z: number }, out: { x: number; z: number }[], depth: number) => {
+    const len = Math.sqrt(sq(q.x - p.x) + sq(q.z - p.z))
+    if (len < 150 || depth > 1) return
+    const mx = (p.x + q.x) / 2, mz = (p.z + q.z) / 2, off = len / 12
+    const px = -(q.z - p.z) / len * off, pz = (q.x - p.x) / len * off
+    const level = (groundAt(H, p.x, p.z) + groundAt(H, q.x, q.z)) / 2
+    const left = { x: mx + px, z: mz + pz }, right = { x: mx - px, z: mz - pz }
+    const leftFirst = Math.abs(groundAt(H, left.x, left.z) - level) <= Math.abs(groundAt(H, right.x, right.z) - level)
+    for (const m of leftFirst ? [left, right] : [right, left]) {
+      if (!chordOK(p, m) || !chordOK(m, q)) continue
+      bow(p, m, out, depth + 1)
+      out.push(m)
+      bow(m, q, out, depth + 1)
+      return
+    }
+  }
+  const build = (searched: { x: number; z: number }[], y0: number | undefined, y1: number, arrives: NonNullable<Road['arrives']>): Road | null => {
+    const line = taut(searched)
+    // Corners rounded to a road's radius, about 30 m, where the rounded line stays on open ground
+    // and passes every check; otherwise the tight rounding the searched line always had.
+    return shape(line, y0, y1, arrives, ROUND_WIDE) ?? shape(line, y0, y1, arrives, ROUND_TIGHT)
+  }
+  const shape = (line: { x: number; z: number }[], y0: number | undefined, y1: number, arrives: NonNullable<Road['arrives']>, passes: number): Road | null => {
     // Resample at the planner's spacing.
     const points: RoadPoint[] = [{ x: line[0].x, y: 0, z: line[0].z }]
     let carry = 0
@@ -430,8 +516,16 @@ export function arrivingApproaches(
     if (sq(last.x - tail.x) + sq(last.z - tail.z) > 1) points.push({ x: tail.x, y: 0, z: tail.z })
     else { last.x = tail.x; last.z = tail.z }
     if (points.length < 30) { why = 'too short'; return null }
-    // The lattice turns in 45 degree steps: round them off, then take the ground's height.
-    smoothPlan(points, s, false, 10)
+    // Round the corners off, then take the ground's height.
+    smoothPlan(points, s, false, passes)
+    if (passes > ROUND_TIGHT) {
+      // The wide rounding moves the line up to a few tens of metres: away from both ends (which
+      // stand on the foot ring or the road they join) it must still be on ground a road may use.
+      for (let t = 15; t < points.length - 15; t++) {
+        const k = Math.round((points[t].z + half) / LS) * n + Math.round((points[t].x + half) / LS)
+        if (blocked[k]) { why = 'the rounded line leaves open ground'; return null }
+      }
+    }
     profile(points, false, y0, y1)
     for (let t = 0; t < points.length; t++) {
       const p = points[t]
