@@ -83,8 +83,13 @@ const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
 const CAMERA_MOST = 400
 /** Metres in front of a surface over which a curtain fades out, and over the sea and under the cloud's top. */
 const CURTAIN_SOFT = 14, CURTAIN_FOOT = 10, CURTAIN_HEAD = 30
-/** After the water and before the see-through parts of vehicles (-1 and up), so glass tints what falls behind it. */
-export const FLAKE_ORDER = -1.4, VEIL_ORDER = -1.5
+/**
+ * After the water, and after the cloud and fog the game lays over the scene partway through (CloudBackdrop.ts
+ * afterWater: whatever is over -1.25 comes later), or cloud behind a flake would cover it. Before the see-through
+ * parts of vehicles (-1 and up), so glass tints what falls behind it. A far flake inside thick cloud is not dimmed
+ * by the cloud in front of it: that is accepted, since the cure is a cloud march in every flake's pixel.
+ */
+export const FLAKE_ORDER = -1.1, VEIL_ORDER = -1.2
 
 /** What the system reads of the sky. */
 export type FallSky = Pick<Environment, 'horizonColor' | 'sunColor' | 'lightDirection'>

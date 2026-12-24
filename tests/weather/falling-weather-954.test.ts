@@ -10,7 +10,7 @@ import { keepFallVoice } from '../../src/audio/fallVoice'
 import { PLANET_LORE } from '../../src/world/planetFacts'
 import { setCopyDeviceForTest } from '../../src/core/midPassCopy'
 import type { Terrain } from '../../src/world/Terrain'
-import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { FALL_OVER_RIVER, WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { type AshField, ashField, ashShare } from '../../src/world/weather/fall/ashFall'
 import { type FallSky, FallingWeather } from '../../src/world/weather/fall/FallingWeather'
@@ -170,6 +170,17 @@ describe('falling weather', () => {
     }
     fall.dispose()
     for (const mesh of meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('draws after the clouds and before a vehicle\'s glass, so cloud behind it cannot cover it', () => {
+    params.set('terrain.look', ALPINE); params.set(weatherFall.def.id, 2)
+    const { fall } = world()
+    expect(fall.meshes).toHaveLength(2)
+    for (const mesh of fall.meshes) {
+      // Cloud and fog go over all that is drawn up to here (CloudBackdrop.ts afterWater); a wing's tint is the first glass, at -1.
+      expect(mesh.renderOrder, mesh.name).toBeGreaterThan(WATER_RENDER_ORDER + FALL_OVER_RIVER)
+      expect(mesh.renderOrder, mesh.name).toBeLessThan(-1)
+    }
   })
 
   it('every preview builds its shaders for WebGPU and WebGL 2', () => {
