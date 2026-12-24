@@ -217,7 +217,7 @@ export class FallingWeather implements System {
       const keep = float(1).toVar()
       If(box.w.greaterThan(0.5), () => {
         const local = inverse.mul(vec4(at, 1)).xyz
-        const q = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
+        const q: N = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
         const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
         keep.assign(smoothstep(0, 0.1, d))
       })
@@ -249,7 +249,7 @@ export class FallingWeather implements System {
     const box = u.fall.y.mul(kind.y.mul(FAR_BOXES - 1).add(1))
     // Where it is: its home in the box, carried by the air, wrapped into the box round the lens.
     const moved = seat.xyz.mul(box).add(vec3(u.carried.x, u.carried.y.mul(kind.z).negate(), u.carried.z))
-    const wander = vec3(sin(time.mul(u.form.w).add(seat.w.mul(43))), 0, sin(time.mul(u.form.w).mul(0.83).add(seat.w.mul(71)))).mul(u.form.z)
+    const wander = vec3(sin(time.mul(u.form.w).add(seat.w.mul(43))) as N, 0, sin(time.mul(u.form.w).mul(0.83).add(seat.w.mul(71))) as N).mul(u.form.z)
     const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).add(wander).toVar()
     const away = max(length(local), 0.001).toVar()
     const at = cameraPosition.add(local).toVar()
@@ -294,7 +294,7 @@ export class FallingWeather implements System {
         alpha.assign(alpha.mul(flash.add(1)).min(1))
       })
       If(kind.w.lessThan(u.shine.z), () => { rgb.addAssign(u.ember.mul(sin(time.mul(1.7).add(seat.w.mul(60))).mul(0.3).add(0.7))) })
-      return vec4(min(rgb, vec3(8)), alpha.min(1))
+      return vec4(min(rgb, vec3(8)) as N, alpha.min(1) as N)
     })().toVarying('vFall') as N
     // A soft round, or drawn out, with no edge.
     const r = length(uv().sub(0.5)).mul(2)
