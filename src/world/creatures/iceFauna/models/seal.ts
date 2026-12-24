@@ -26,18 +26,21 @@ const dapple: Paint = p => {
   p.z *= 1 + .12*weight
   const depth = -y + .031*weight - STAND + .028*z*z
   p.y += weight*(.5*(depth + Math.sqrt(depth*depth + .000064)) - .031)
-  const chin = smooth(-y,-.04,.12)
+  const chin = smooth(-y,0,.12)
   const fold = chin*Math.exp(-(((x-.806-.42*y)/.038)**2))
-  p.y += .033*fold
-  const broad = Math.cos(9.3*x + 1.7*Math.sin(5.1*y + 2*z)) * Math.sin(12*z + 4*y + 1.3*Math.sin(5*x))
-  const fine = Math.cos(20*x + 7*z + 1) * Math.sin(14*y - 19*z)
-  const cloud = .76*broad + .24*fine
-  const belly = smooth(-y,.045,.31)
+  const brow = smooth(y,.01,.19)*Math.exp(-(((x-.805)/.078)**2))
+  p.y += .033*fold + .017*brow
+  p.z *= 1 + .052*brow
+  // Break up the edges of the saddle with light flecks on the back and dark ones on the pale underside.
+  const a = 34*x+9*z+Math.sin(15*y+7*x), b = 32*y-24*z+Math.cos(16*x+9*z)
+  const freckle = Math.sin(a)*Math.cos(b) + .34*Math.sin(1.7*b-.57*a)
+  const belly = smooth(-y,-.02,.27)
   const coat = mix(grey,slate,smooth(y,-.04,.25))
-  const marks = smooth(cloud,-.23,.84)*(1-smooth(x,.63,.96))
+  const marks = smooth(freckle,.36,.79)*(1-smooth(x,.57,.86))
   const cheek = smooth(x,.77,1.14)*(1-smooth(y,.004,.18))
   const orbit = Math.exp(-(((x-1.024)/.068)**2 + ((y-.085)/.055)**2))
-  return mix(coat,silver,belly + marks*.35 + cheek*.71).multiplyScalar(1-.44*fold-.34*orbit)
+  const base = mix(coat,silver,.92*belly + cheek*.71)
+  return mix(base,mix(silver,slate,belly),marks*(.26+.41*belly)).multiplyScalar(1-.44*fold-.34*orbit)
 }
 
 /** Each cross section bends as a whole. Keep its outline and the shares at its centre,
@@ -108,7 +111,7 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   })
   const skin = new Sculpt(ctx,chest,'Silver dapple',false,hide)
   skin.loft(profile.map(([x,y,h,w]) => [x,y,0,h,w]),dapple,{
-    rings:28,nearRings:32,steps:3,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
+    rings:28,nearRings:ctx.mobile ? 26 : 32,steps:3,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
   })
   for (const {s,fore,wrist,hind,elbow,ankle} of fins) {
     skin.over(strand(root,hide,[
@@ -131,14 +134,14 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     },{ rings:16,steps:2,grain:.09,fixedUp:[0,1,0] })
   }
   skin.over(fixed(root,head))
-  skin.oval([1.177,.057,0],[.032,.035,.057],velvet,0,9)
+  skin.oval([1.177,.057,0],[.032,.035,.057],velvet,0,ctx.mobile ? 14 : 10)
   const glass = new Sculpt(ctx,eyes,'Wet eyes',true)
   for (const s of sides) {
-    skin.oval([1.124,.008,s*.045],[.073,.061,.077],0xb8bfb9,0,10)
+    skin.oval([1.124,.008,s*.045],[.073,.061,.077],0xb8bfb9,0,ctx.mobile ? 14 : 11)
     skin.oval([1.201,.069,s*.022],[.008,.016,.01],0x090e17,.32,6,'only')
     // A dark shallow dome sunk into the cheek. The catchlight follows the lid through a blink.
     glass.loft([[-.015,-.003,s*.151,.034],[0,0,s*.168,.042],[.009,.002,s*.179,.031],
-      [.014,.003,s*.185,.006]],0x09121f,{axis:[0,1,0],rings:13,steps:2})
+      [.014,.003,s*.185,.006]],0x09121f,{axis:[0,1,0],rings:13,nearRings:ctx.mobile ? 20 : 15,steps:2})
     glass.oval([.021,.016,s*.179],[.007,.007,.005],0xbfe5ff,0,6)
     skin.loft([[1.033,-.009,s*.15,.002],[1.074,-.031,s*.122,.004],
       [1.12,-.046,s*.10,.005],[1.17,-.049,s*.058,.005],[1.179,-.047,0,.004]],
@@ -174,7 +177,7 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
       rump.rotation.z -= .74*tuck
       const scratch = smooth(p.foreR,.32,.86)*Math.sin(p.scratch)
       glance.spread(-.71*signed(p.headYaw),.35*arch+.83*down-.65*signed(p.headPitch)
-        + .054*scratch + .016*Math.sin(t*1.4),.44*signed(p.headRoll)-.12*scratch)
+        + .054*scratch + .016*(1-unit(arch/.9))*Math.sin(t*1.4),.44*signed(p.headRoll)-.12*scratch)
       eyes.scale.y = 1-.97*unit(p.blink)
       jaw.rotation.z = -.59*unit(p.yawn)
       up.set(0,1,0)

@@ -328,8 +328,10 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     body.act = 'scratch'
   } else if (f < 0.78) {
     // The banana: head and tail up at once, held, let down.
-    const k = (f - 0.6) / 0.18
-    pose.arch = 0.9 * ease(k / 0.25) * ease((1 - k) / 0.25)
+    const stretch = (f - 0.6) * span
+    // The pause at full stretch lasts two and a half seconds even on a long lounging round.
+    const rise = (0.18 * span - 2.5) / 2
+    pose.arch = 0.9 * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
     body.act = 'arch'
   } else if (f < 0.88) {
     const k = (f - 0.78) / 0.1
