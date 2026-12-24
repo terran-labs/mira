@@ -213,9 +213,21 @@ shadow caster above grazing slopes. The visible disc, atmospheric scattering and
 direct lighting follow the astronomical sun (owner decision, 5 December 2026, #353).
 
 A sun that shows keeps its glow. The sun glare (`post.sunGlare`) takes the light round the sun only
-as far as its disc is covered by something that looks solid: terrain, a vehicle, or cloud past the
-thin layers' cap. A low sun seen through a thin veil keeps its disc and glow, and the glare fades in
-smoothly as cover closes over the disc (#495, 10 December 2026; `src/fx/post/sunGlare.ts`).
+as far as its disc is covered by terrain, a vehicle or another solid object. Cloud never adds to it: cloud
+already takes the sun's glow where it covers it, and counting it twice dug a dark well round the sun (`#792`).
+A low sun seen through a thin veil keeps its disc and glow, and the glare fades in smoothly as cover closes
+over the disc (#495, 10 December 2026; `src/fx/post/sunGlare.ts`).
+
+A mountain over a low sun never leaves a dark slab in the sky. The owner, on a peak at dusk (`#823`):
+"large dark bands that look terrible". The lost glare and the ridge's shade (`post.shaftShade`) read the
+same covered sun, so the stronger one counts and they never multiply. The ridge's shade is whole while the
+sun shows in a gap, which keeps its rays bold (`#494`), and eases as land covers the disc
+(`post.shaftShadeCovered`). Both follow the disc over time, so a cliff or a vehicle crossing the sun never
+steps the light of the whole sky: slowly as it is covered (`post.coveredSunEase`), quickly as it comes out
+(`post.coveredSunRelease`), so a sun that shows is not left without its glow. The mountain's own shadow through
+the air keeps most of the sky's light inside it while the sun is low (`sky.shaftSkyFloorLow`), so it reads as
+a soft graded wedge and the rest of the dusk sky stays lit. By day cloud and ridge shafts keep their full
+contrast (`sky.shaftSkyFloor`).
 
 Contact shadows lie on the ground and move with it. Open ground, flat or gently rolling,
 never shadows itself, and no shadow or speckle stays fixed on the screen while the world
