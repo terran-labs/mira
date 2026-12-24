@@ -414,6 +414,8 @@ export interface SweepingArchSpec {
   readonly glowSpine?: boolean
   /** Seat freestanding terrain gateways even when the local terrain is high above the base. */
   readonly terrainFooting?: boolean
+  /** Segments along the arc at the nearest level of detail only, for an arch a player drives under (default 24). */
+  readonly arcSegments?: number
 }
 
 /** Ribbed / faceted Arabian Nights bulbous onion dome with fenestrated drum & lotus finial (#546). */

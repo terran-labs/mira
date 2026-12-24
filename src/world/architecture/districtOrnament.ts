@@ -155,7 +155,7 @@ export function addDistrictLandmark(
       for (const [step, height] of [[-3.3, 12.5], [0, 16], [3.3, 20.5]]) {
         out.push({
           kind: 'arch', x: x + Math.sin(yaw) * step, y, z: z + Math.cos(yaw) * step, yaw,
-          halfSpan: radius + 1.1, height, thickness: 0.9, sweep: 1.4, glowSpine: true,
+          halfSpan: radius + 1.1, height, thickness: 0.9, sweep: 1.4, glowSpine: true, arcSegments: 48,
         })
       }
       out.push({

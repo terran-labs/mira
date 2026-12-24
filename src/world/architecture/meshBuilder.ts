@@ -1454,7 +1454,7 @@ function emitSweepingArch(
   const pt = (lx: number, ly: number, lz: number): V3 => [
     x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY,
   ]
-  const segs = lod === 0 ? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
+  const segs = lod === 0 ? a.arcSegments ?? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
   for (let i = 0; i < segs; i++) {
     const t0 = i / segs, t1 = (i + 1) / segs
     const ang0 = Math.PI * (1 - t0), ang1 = Math.PI * (1 - t1)
