@@ -9,7 +9,7 @@
  * The takes, desktop size, for Alpine into Desert, Alpine into Fire and Desert into the islands:
  *  - drive-<near>-into-<far>-<tier>-<distance>m: the player's own view. The buggy stands at rest on
  *    the approach, facing the opening, and the camera is the game's own chase camera, untouched.
- *    25 m at each tier; 40 m and 12 m live (every tier with --tiers).
+ *    25 m at each tier; 40, 12 and 6 m live (every tier with --tiers).
  *  - game-<far>-from-<near>-25m: the game itself in the far world, its camera where that 25 m live
  *    picture was seen from, carried through the arch. The two are meant to be laid side by side. The
  *    far arch's own opening is left empty, so what shows through it is that world's real ground.
@@ -42,7 +42,7 @@ await mkdir(out, { recursive: true })
 const PAIRS = [{ near: 'alpine', far: 'desert', back: true }, { near: 'alpine', far: 'volcanic' }, { near: 'desert', far: 'archipelago' }].filter(p => !only || only.includes(`${p.near}-into-${p.far}`))
 const TIERS = [[0, 'painted'], [1, 'lowrate'], [2, 'live']]
 const LIVE = TIERS[2]
-const DRIVE = has('--tiers') ? [25, 40, 12].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE]]
+const DRIVE = has('--tiers') ? [25, 40, 12, 6].flatMap(d => TIERS.map(t => [d, t])) : [...TIERS.map(t => [25, t]), [40, LIVE], [12, LIVE], [6, LIVE]]
 const EYE = has('--eye') ? TIERS.flatMap(t => [60, 25, 8].map(d => [d, t])) : []
 const EYE_ABOVE_SILL = 1.6
 const OPENING_HEIGHT = 13 // src/world/arch/contract.ts ARCH_OPENING_HEIGHT

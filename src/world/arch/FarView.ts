@@ -252,6 +252,7 @@ export class FarView {
   /** Which face of the near arch the driver is on, and which one the picture on show was made for. */
   private front = true
   private shownFront = true
+  private sincePaint = Infinity
   /** How much higher the far eye stands over its sill than the near eye over its own, metres. */
   private lift = 0
   /** The near eye at the last update, in the opening's frame, for how old a low rate picture may be. */
@@ -549,7 +550,9 @@ export class FarView {
       if (this.releasing >= 1) { this.releasing = 0; this.fill = 0; this.dissolve = 0 }
     }
     const filling = this.fill > 0
-    const inRange = dist < range && (front > 0 || filling)
+    // Beside the opening and level with the stone's depth, the jamb hides it: nothing to show or draw.
+    const inJamb = !filling && front < 1.5 && Math.abs(dx * near.right[0] + dy * near.right[1] + dz * near.right[2]) > W / 2
+    const inRange = dist < range && (front > 0 || filling) && !inJamb
     mesh.visible = inRange
     mesh.frustumCulled = !filling
     if (!inRange) return
@@ -617,7 +620,6 @@ export class FarView {
     const speed = dt > 0 && Number.isFinite(this.lastEye.x) ? Math.min(60, Math.hypot(a - this.lastEye.x, b - this.lastEye.y, depth - this.lastEye.z) / dt) : 0
     this.lastEye.set(a, b, depth)
     const turned = this.shownFront !== this.front
-    if (turned) this.paintDirty = true
 
     if (this.tier === FAR_VIEW_PAINTED) {
       // What the opening's shader needs to slide the still's ground to this eye. A point y metres
@@ -627,11 +629,14 @@ export class FarView {
       this.uView.value.set(a, held / k, depth)
       const mine = horizonFall(held, radius, sill), painted = horizonFall(FAR_PICTURE_EYE, radius, sill)
       this.uStill.value.set(FAR_PICTURE_EYE / k, mine, painted, painted > 0 ? painted * radius : 1e9)
-      if (this.paintDirty) { this.paint(); this.shownFront = this.front }
+      // An eye resting in the doorway may sway across its plane many times a second: the other side's
+      // picture is painted at once, but not again within half a second.
+      this.sincePaint += dt
+      if (this.paintDirty || (turned && this.sincePaint > 0.5)) { this.paint(); this.shownFront = this.front; this.sincePaint = 0 }
       return
     }
     this.sinceRender += dt
-    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty) return
+    if (this.tier === FAR_VIEW_LOW_RATE && this.sinceRender < FAR_LOW_RATE_INTERVAL && !this.paintDirty && !turned) return
     const cam = this.windowCam
     cam.position.set(0, sill + over, 0).addScaledVector(this.farR, -a).addScaledVector(this.farN, -depth)
     // Looking out along the exit's normal: camera x is n x up (which is -right), y is up, z is -n.
