@@ -1,0 +1,92 @@
+/**
+ * World arch (#993): the far world's graphics pipelines, built while the vehicle is held.
+ *
+ * A pipeline made at a draw is made on the GPU thread, one after another, and nothing is presented
+ * until the last is done: `Game.requestStartupPipelines` records 22 s of it for a first frame on a
+ * phone. A crossing's first real draw of the new world is that same draw, in play. So for the
+ * length of the hold the main scene's requests are made as `CoveredPipelines` makes them at world
+ * entry, with `createRenderPipelineAsync`: the browser builds them beside its GPU thread, in
+ * parallel, and three leaves an object out of the picture until its own is ready. The far view
+ * fills the screen meanwhile and its pipelines exist, so what is left out is not seen, and the
+ * page keeps drawing.
+ *
+ * Unlike entry the world's draws are not held back here: the far view is drawn by one of them.
+ *
+ * `built` says when the vehicle can be let go: the ground is finished and two draws in a row
+ * asked for nothing and waited for nothing. On a round world three culls nothing by the camera
+ * (curve.ts), so those draws have asked for what stands behind the driver too.
+ */
+
+/** Draws in a row, of the finished ground, that must ask for nothing. */
+const QUIET_DRAWS = 2
+
+interface Drawn {
+  object: { isQuadMesh?: boolean } & object
+  scene: object
+  material?: { type?: string }
+}
+type Create = (this: HoldBackend, drawn: Drawn, promises: Promise<unknown>[] | null) => void
+export interface HoldBackend {
+  /** WebGPU. */
+  device?: unknown
+  /** WebGL 2 with KHR_parallel_shader_compile. */
+  parallel?: unknown
+  createRenderPipeline: Create
+}
+
+/** One crossing's requests, from the moment it is made until `stop`. */
+export class HoldPipelines {
+  /** Pipelines the main scene has asked for since the hold began. */
+  asked = 0
+  private active = true
+  private waiting = 0
+  private askedAtLastDraw = 0
+  private drewGround = false
+  private quiet = 0
+  private readonly create: Create
+  private readonly wrapped: Create
+
+  /**
+   * `atOnce` names objects whose pipeline must not wait: the far view's own opening, which has to
+   * be on screen in every frame of the hold.
+   */
+  constructor(private readonly backend: HoldBackend, private readonly scene: object, atOnce: (object: object) => boolean) {
+    this.create = backend.createRenderPipeline
+    const hold = this
+    this.wrapped = function (this: HoldBackend, drawn, promises) {
+      // Full-screen passes and one-shot texture painters need their pixels in the same frame.
+      const ours = hold.active && drawn.scene === hold.scene && drawn.object?.isQuadMesh !== true && !atOnce(drawn.object)
+      if (!ours) return hold.create.call(this, drawn, promises)
+      hold.asked++
+      // On WebGL a wide line is replaced before its program links (`CoveredPipelines.run`).
+      const waits = this.device ? true : !!this.parallel && drawn.material?.type !== 'Line2NodeMaterial'
+      if (promises || !waits) return hold.create.call(this, drawn, promises)
+      const requests: Promise<unknown>[] = []
+      hold.create.call(this, drawn, requests)
+      const done = (): void => { hold.waiting-- }
+      for (const request of requests) { hold.waiting++; request.then(done, done) }
+    }
+    backend.createRenderPipeline = this.wrapped
+  }
+
+  /** Control returned, or the hold was given up. What is still being built goes on by itself. */
+  stop(): void {
+    if (!this.active) return
+    this.active = false
+    // Something else may have wrapped it since: then ours stays in the chain and passes through.
+    if (this.backend.createRenderPipeline === this.wrapped) this.backend.createRenderPipeline = this.create
+  }
+
+  /** Once before each draw of the world. `ground`: the far ground is finished. */
+  beforeDraw(ground: boolean): void {
+    if (!this.active) return
+    // What the draw before this one asked for. It counts only if the ground was finished for it.
+    const quiet = this.drewGround && this.asked === this.askedAtLastDraw && this.waiting === 0
+    this.askedAtLastDraw = this.asked
+    this.drewGround = ground
+    this.quiet = ground && quiet ? this.quiet + 1 : 0
+  }
+
+  /** True once the finished far ground can be drawn with nothing left to build. */
+  get built(): boolean { return this.waiting === 0 && this.quiet >= QUIET_DRAWS }
+}

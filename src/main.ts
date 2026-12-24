@@ -82,8 +82,9 @@ import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
 // World arch (#993): the crossing.
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
+import { archHour } from './world/arch/archClock'
 import { archWorldSettings } from './world/arch/archGround'
-import { ArchTransit } from './world/arch/archTransit'
+import { ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
 import { WorldArch } from './world/arch/WorldArch'
@@ -95,8 +96,9 @@ import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weath
 import { DustDevils } from './world/weather/dustDevils'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
-import { setDayClock } from './world/sky/dayCycle'
+import { dayNow, effectiveDayLength, hourAt, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
+import { sunDayEpoch, sunTimeOfDay } from './world/sky/skyParams'
 import { screenEdgesLine } from './ui/screenEdges'
 import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
@@ -978,12 +980,20 @@ async function main(): Promise<void> {
   // while `world.arch` is off.
   // The private home world left by the arch, remembered across further crossings (archHomeWorld).
   let archHome: ArchDestination | null = null
+  // That world's clock as it was read there: with it the hour in its room is known from anywhere.
+  let archHomeDay: { hour: number; epoch: number; length: number } | null = null
+  /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
+  const archHourNow = (destination: ArchDestination): number =>
+    archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
+      ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
+      : archHour(destination, dayNow())
   const archHomeNow = (): ArchDestination | null =>
     joinedRoom ? archHomeWorld<ArchDestination>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   const worldArchSystem = new WorldArch({
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
+    hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
   })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
@@ -1008,6 +1018,9 @@ async function main(): Promise<void> {
    */
   const archFresh = (destination: ArchDestination): boolean => destination.recipe === 'alpine'
   let archStagedBefore: boolean | undefined
+  // A staged rebuild does a few milliseconds of work a frame, to keep the lobby smooth over it.
+  // Under a held crossing the picture stands still and the time is the driver's.
+  const archPace = terrain as typeof terrain & { stagedBudgetMs?: number | undefined }
   archTransit = new ArchTransit({
     now: () => performance.now(),
     vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
@@ -1030,18 +1043,21 @@ async function main(): Promise<void> {
       if (!joined || !sessionNetwork || !room) return false
       const nameSeed = canonicalNameSeed(destination.recipe)
       const { spaceBases } = archWorldSettings(destination)
+      const timeOfDay = archHourNow(destination)
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announcePose()
       // Before the room and the world change: the seed this room truly holds.
       archHome = archHomeNow()
+      if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room
       lobbyAddress.showPlay(joinedRoom)
       // The rebuild runs in slices with worker heights while the far view covers it.
       archStagedBefore = terrain.staged === true
       terrain.staged = true
+      archPace.stagedBudgetMs = ARCH_HOLD_SLICE_MS
       sessionNetwork.switchRoom(room, () => {
-        applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination) })
+        applyPlanet(destination.recipe, destination.seed, { nameSeed, source: 'preset', resetWorld: true, fresh: archFresh(destination), timeOfDay })
         params.set(worldSpaceBases.def.id, spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')
@@ -1050,6 +1066,7 @@ async function main(): Promise<void> {
       return true
     },
     groundReady: () => terrain.ready !== false,
+    drawn: () => worldArchSystem.farDrawn,
     roomReady: () => sessionNetwork?.connected === true,
     arrivalSite: () => ({
       pose: (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.()?.pose ?? null,
@@ -1061,6 +1078,7 @@ async function main(): Promise<void> {
       worldArchSystem.fill(on, destination, front)
       if (on || archStagedBefore === undefined) return
       terrain.staged = archStagedBefore
+      archPace.stagedBudgetMs = undefined
       archStagedBefore = undefined
     },
     onArrive: rotation => {

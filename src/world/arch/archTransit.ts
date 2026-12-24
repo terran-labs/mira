@@ -4,10 +4,11 @@
  * A vehicle drives through the opening. Its motion is captured in the arch's frame, the vehicle
  * is held (nothing moves it, and nothing about it is reset: its toggles, modes and Zorb stay as
  * they are), the room and the world change by the same path a change of public world takes, and
- * when the far world's ground and its arch exist the vehicle is put at the far arch with the
- * motion it brought, the camera snaps and the player has control again. There is no tunnel and
- * no effect: the far view fills the screen as the vehicle passes the frame, and the time the
- * vehicle is held is the whole cost, recorded in `lastHold` with its parts.
+ * when the far world's ground and its arch exist, and all it takes to draw them (holdPipelines.ts),
+ * the vehicle is put at the far arch with the motion it brought, the camera snaps and the player
+ * has control again. There is no tunnel and no effect: the far view fills the screen as the
+ * vehicle passes the frame, and the time the vehicle is held is the whole cost, recorded in
+ * `lastHold` with its parts.
  *
  * Every wait has a limit and a safe end, so a player is never left held:
  * - The arch is shut while the destination room cannot be reached: a vehicle that drives
@@ -39,6 +40,8 @@ import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose,
 export const ARCH_ROOM_WAIT_MS = 2500
 /** The longest a vehicle is ever held, ms. Past it the vehicle is released wherever it can be. */
 export const ARCH_HOLD_LIMIT_MS = 12000
+/** How long a slice of the ground's rebuild may take in each frame of a hold, ms (`ProceduralTerrain.stagedBudgetMs`). */
+export const ARCH_HOLD_SLICE_MS = 32
 /** No second crossing for this long after one ends, ms: an arrival sits on the far arch's plane. */
 export const ARCH_COOLDOWN_MS = 900
 
@@ -87,8 +90,10 @@ export interface ArchTransitHooks {
   open(destination: ArchDestination): boolean
   /** Change room and world to the destination. False if it was refused: nothing has changed. */
   begin(destination: ArchDestination): boolean
-  /** True once the far ground is completely built and drawn. */
+  /** True once the far ground is completely built. */
   groundReady(): boolean
+  /** True once the finished far ground can be drawn with nothing left to build for it. Absent: at once. */
+  drawn?(): boolean
   /** True once the far room has welcomed the player. */
   roomReady(): boolean
   /** The far world's arch and ground. Called only after the far ground has been swapped in. */
@@ -118,12 +123,20 @@ export interface ArchHoldReport {
   destination: ArchDestination
   /** The far ground's heights and collider were swapped in. */
   groundSwapped?: number
-  /** The far ground was fully built and drawn. */
+  /** The far ground was fully built. */
   groundReady?: number
+  /** Every graphics pipeline of the finished far ground existed. */
+  drawn?: number
   /** The far room welcomed the player. */
   roomReady?: number
   /** Control returned: the whole hold. */
   released: number
+  /** `performance.now()` at the crossing: the zero of the times above. */
+  startedAt: number
+  /** How many times the ground was swapped: 2 when the far room answered with a world of its own. */
+  swaps: number
+  /** The longest the page went without a frame or a physics step while the vehicle was held, ms, and when it began. */
+  stall: { ms: number; at: number }
   how: 'arch' | 'pad' | 'limit'
   /** True when the destination had been prepared before the crossing. */
   prepared: boolean
@@ -145,8 +158,12 @@ interface Crossing {
   /** The side the vehicle went in by, as it was before the step that took it through the plane. */
   readonly front: boolean
   swappedAt: number
+  swaps: number
   groundAt: number
+  drawnAt: number
   roomAt: number
+  lookedAt: number
+  stall: { ms: number; at: number }
   /** Set when the net client has asked whether this entry came by the arch. */
   claimed: boolean
   /** Where the far view's picture was drawn from at the crossing. */
@@ -242,6 +259,7 @@ export class ArchTransit {
     const c = this.crossing
     if (!c || !alive(c.vehicle)) return
     if (!c.swappedAt) c.swappedAt = this.hooks.now()
+    c.swaps++
     this.place(c, false)
   }
 
@@ -299,7 +317,7 @@ export class ArchTransit {
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
     let picture: PortalPose | null = null
     try { picture = this.hooks.pictureSite?.() ?? null } catch { /* report only */ }
-    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, groundAt: 0, roomAt: 0, claimed: false, picture }
+    this.crossing = { destination, carry, vehicle, bodyType, startedAt: now, prepared, front, swappedAt: 0, swaps: 0, groundAt: 0, drawnAt: 0, roomAt: 0, lookedAt: now, stall: { ms: 0, at: 0 }, claimed: false, picture }
     this.preparedFor = null
     this.hasPrev = false
     this.stepper?.reset()
@@ -316,13 +334,20 @@ export class ArchTransit {
     const now = this.hooks.now()
     if (!alive(c.vehicle)) { this.crossing = null; return }
     const elapsed = now - c.startedAt
+    if (now - c.lookedAt > c.stall.ms) c.stall = { ms: now - c.lookedAt, at: c.lookedAt - c.startedAt }
+    c.lookedAt = now
     if (c.swappedAt) {
-      if (!c.groundAt && this.hooks.groundReady()) c.groundAt = now
+      const ground = this.hooks.groundReady()
+      const drawn = ground && (this.hooks.drawn?.() ?? true)
+      if (!c.groundAt && ground) c.groundAt = now
+      // A second rebuild has its own to build: the time kept is the last.
+      if (!drawn) c.drawnAt = 0
+      else if (!c.drawnAt) c.drawnAt = now
       if (!c.roomAt && this.hooks.roomReady()) c.roomAt = now
       // The room may answer with a world of its own, which rebuilds the ground again: wait for
       // both, but for the room only so long.
       const roomDone = c.roomAt > 0 || (c.groundAt > 0 && now - c.groundAt >= ARCH_ROOM_WAIT_MS)
-      if (c.groundAt && roomDone && this.hooks.groundReady()) { this.finish(c, this.place(c, true) ? 'arch' : 'pad'); return }
+      if (drawn && roomDone) { this.finish(c, this.place(c, true) ? 'arch' : 'pad'); return }
     }
     if (elapsed >= ARCH_HOLD_LIMIT_MS) {
       // Out of time. With ground under it the arch arrival still holds; otherwise the pad.
@@ -392,8 +417,12 @@ export class ArchTransit {
       destination: c.destination,
       groundSwapped: since(c.swappedAt),
       groundReady: since(c.groundAt),
+      drawn: since(c.drawnAt),
       roomReady: since(c.roomAt),
       released: now - c.startedAt,
+      startedAt: c.startedAt,
+      swaps: c.swaps,
+      stall: c.stall,
       how,
       prepared: c.prepared,
       ...(c.pictureOffset ? { pictureOffset: c.pictureOffset } : {}),

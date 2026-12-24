@@ -4,22 +4,26 @@
  * A player would hit each of these as a bug: a vehicle that drives at the opening from either side
  * and is not taken, one taken for hitting a leg, one that comes out going back the way it came, an
  * arrival with a non-finite pose, a changed speed or a place under the far ground or inside a leg, a vehicle
- * left held when the far world cannot be reached, a vehicle moved when it did not cross, and a
- * group of friends sent to different rooms. Nothing here pins a tuned number.
+ * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
+ * into a page still frozen on the new world's shaders, daylight in the opening and night behind it,
+ * and a group of friends sent to different rooms. Nothing here pins a tuned number.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
   ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
+import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { archFacePose, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
+import { sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 /** An arch at the origin facing +Z: a driver approaches from +Z heading -Z. */
@@ -404,6 +408,22 @@ describe('the sequence', () => {
     expect(state.lin.length()).toBeCloseTo(24, 6)
   })
 
+  it('holds the vehicle until the far world can be drawn, not only until its ground is built', () => {
+    // Let go sooner, the driver sits in a frozen page while the new world's shaders are built.
+    let drawn = false
+    const { state, transit, step } = rig({ drawn: () => drawn })
+    step(); step()
+    state.swapped = true
+    transit.onGround()
+    state.groundReady = state.roomReady = true
+    step()
+    expect(transit.arriving).toBe(true)
+    drawn = true
+    step()
+    expect(transit.arriving).toBe(false)
+    expect(transit.lastHold?.how).toBe('arch')
+  })
+
   it('seats at the pad, released, when the far world has no arch', () => {
     const { state, transit, step } = rig()
     state.farArch = null
@@ -430,6 +450,80 @@ describe('the sequence', () => {
       expect(state.type).toBe(DYNAMIC)
       expect(transit.lastHold?.how).toBe('limit')
       expect(swapped ? state.arrived : state.padSeats).toBe(1)
+    }
+  })
+})
+
+describe('the far world\'s pipelines', () => {
+  /** A renderer's backend that notes how each pipeline was asked for, and lets the test finish them. */
+  function rig() {
+    const scene = {}, opening = {}
+    const calls: { waits: boolean }[] = []
+    const finish: (() => void)[] = []
+    const backend: HoldBackend = {
+      device: {},
+      createRenderPipeline(_drawn, promises) {
+        calls.push({ waits: promises !== null })
+        promises?.push(new Promise<void>(resolve => finish.push(resolve)))
+      },
+    }
+    const before = backend.createRenderPipeline
+    const hold = new HoldPipelines(backend, scene, object => object === opening)
+    const ask = (object: object = {}, of: object = scene) => backend.createRenderPipeline({ object, scene: of }, null)
+    return { scene, opening, calls, finish, backend, before, hold, ask }
+  }
+
+  it('are not reported built while one is still being made or asked for', async () => {
+    const { hold, ask, finish } = rig()
+    // Before the ground is finished quiet draws prove nothing.
+    for (let i = 0; i < 5; i++) hold.beforeDraw(false)
+    expect(hold.built).toBe(false)
+    hold.beforeDraw(true)
+    ask()
+    for (let i = 0; i < 5; i++) hold.beforeDraw(true)
+    expect(hold.built).toBe(false)
+    finish.splice(0).forEach(done => done())
+    await Promise.resolve(); await Promise.resolve()
+    hold.beforeDraw(true)
+    // The draw that shows it for the first time asks for one more.
+    ask()
+    finish.splice(0).forEach(done => done())
+    await Promise.resolve(); await Promise.resolve()
+    hold.beforeDraw(true)
+    expect(hold.built).toBe(false)
+    for (let i = 0; i < 3; i++) hold.beforeDraw(true)
+    expect(hold.built).toBe(true)
+  })
+
+  it('wait for nothing the player must see at once, and leave the renderer as it was', () => {
+    const { hold, ask, calls, opening, backend, before } = rig()
+    ask()
+    expect(calls.pop()!.waits).toBe(true)
+    // The opening that covers the screen, a full-screen pass, and another scene's one-shot painting.
+    ask(opening); ask({ isQuadMesh: true }); ask({}, {})
+    expect(calls.map(c => c.waits)).toEqual([false, false, false])
+    hold.stop()
+    expect(backend.createRenderPipeline).toBe(before)
+    ask()
+    expect(calls.pop()!.waits).toBe(false)
+  })
+})
+
+describe('the hour on the far side', () => {
+  it('is the hour the driver then finds there, in a room nobody is in', () => {
+    // Otherwise the opening shows daylight and the vehicle comes out at night.
+    const before = params.snapshot('world')
+    const now = 1_700_000_123
+    try {
+      for (const destination of [...archDestinations('ice'), ...archDestinations('alpine')]) {
+        const hour = archHour(destination, now)
+        applyPlanet(destination.recipe, destination.seed, { nameSeed: 0, source: 'preset', resetWorld: true, fresh: destination.recipe === 'alpine', timeOfDay: hour })
+        expect(sunTimeOfDay.value, destination.recipe).toBeCloseTo(hour, 1)
+        const sun = archSun(destination, hour, [300, 0, -200])
+        expect(Math.hypot(...sun)).toBeCloseTo(1, 6)
+      }
+    } finally {
+      params.applySnapshot(before, 'preset')
     }
   })
 })

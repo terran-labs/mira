@@ -17,7 +17,8 @@
  * Nothing is built in view when the world is entered with the setting already on: the stone's
  * one material and the far view's pipelines are made here at the build and warmed by the game's
  * covered precompile (`precompileMeshes`). The material and the far view are kept across a
- * rebuild and across a crossing, so arriving on another world compiles nothing.
+ * rebuild and across a crossing, so the arch compiles nothing on arriving at another world. What
+ * that world itself needs is built while the far view fills the screen (holdPipelines.ts).
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
@@ -29,10 +30,12 @@ import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
 import type { Terrain } from '../Terrain'
 import { FarView } from './FarView'
+import { archSun } from './archClock'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
 import { ARCH_OPENING_HEIGHT, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { type HoldBackend, HoldPipelines } from './holdPipelines'
 import { archDestinations, archLook, worldArch } from './params'
 
 /** Seconds the sign's light takes to cross from one glyph to the next. */
@@ -41,6 +44,10 @@ const GLYPH_BLEND_SECONDS = 0.35
 const FILL_SECONDS = 0.18
 /** Seconds the full-screen far view takes to dissolve into the real far world after a crossing. */
 const RELEASE_SECONDS = 0.6
+/** Seconds between looks at the far world's clock while its opening is on screen. */
+const SUN_LOOK_SECONDS = 0.25
+/** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
+const SUN_STEP = Math.cos(2 * Math.PI / 180)
 
 export interface WorldArchOptions {
   game: Game
@@ -49,6 +56,8 @@ export interface WorldArchOptions {
   world(): { recipe: string; name: string; seed: number }
   /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
   home?(): ArchDestination | null
+  /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
+  hour?(destination: ArchDestination): number
   /** Warm a destination's room and ground (the crossing's `prepare`). */
   prepare?(destination: ArchDestination): void
 }
@@ -87,6 +96,12 @@ export class WorldArch implements System {
   private handingBack = false
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
   private readonly lock = new THREE.Matrix4()
+  /** The far world's pipelines, while the vehicle is held. */
+  private hold: HoldPipelines | null = null
+  /** The far sun the picture was last drawn with, and the far site it was found for. */
+  private farSun: readonly [number, number, number] | null = null
+  private farSunSite: ArchSite | null = null
+  private sunLook = 0
   private readonly farSites = new Map<string, ArchSite>()
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
@@ -178,8 +193,13 @@ export class WorldArch implements System {
         this.lock.copy(this.game.camera.matrixWorldInverse).multiply(this.poseMatrix(pose, this.m4))
       }
       if (destination && this.view) this.view.prepare()
+      this.hold?.stop()
+      const opening = this.view?.apertureMesh
+      this.hold = new HoldPipelines(this.game.renderer.backend as unknown as HoldBackend, this.game.scene, object => object === opening)
       return
     }
+    this.hold?.stop()
+    this.hold = null
     this.filling = false
     this.awaitingGround = false
     this.fillLevel = 0
@@ -188,6 +208,13 @@ export class WorldArch implements System {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
     }
+  }
+
+  /** False while the held vehicle's new world still has graphics pipelines to build. */
+  get farDrawn(): boolean { return this.hold?.built ?? true }
+
+  prepareWorldDraw(): void {
+    this.hold?.beforeDraw(this.terrain.ready !== false)
   }
 
   update(dt: number): void {
@@ -221,12 +248,36 @@ export class WorldArch implements System {
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.
       view.update(camera, this.lockedPose(), step)
+      // The dissolve ended in that update, which leaves the opening whole and still riding with
+      // the camera: it would be drawn in front of the vehicle for one frame.
+      if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
       return
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
-    if (this.face) view.update(camera, this.face, step)
-    else view.apertureMesh.visible = false
+    if (this.face) {
+      view.update(camera, this.face, step)
+      if (view.apertureMesh.visible) this.followSun(step)
+    } else view.apertureMesh.visible = false
+  }
+
+  /**
+   * Light the picture by the far world's own clock, seen from where its arch stands: a day passes
+   * in minutes, so the hour a recipe opens at is soon not the hour a driver would come out to.
+   */
+  private followSun(step: number): void {
+    const view = this.view, destination = this.destination(), site = view?.farSite
+    // Before the far world is ready there is no place to see its sun from.
+    if (!view || !destination || !site || !this.options.hour) return
+    this.sunLook -= step
+    const moved = site !== this.farSunSite
+    if (!moved && this.sunLook > 0) return
+    this.sunLook = SUN_LOOK_SECONDS
+    const sun = archSun(destination, this.options.hour(destination), site.pose.p), was = this.farSun
+    if (!moved && was && sun[0] * was[0] + sun[1] * was[1] + sun[2] * was[2] > SUN_STEP) return
+    this.farSun = sun
+    this.farSunSite = site
+    view.setSun(sun)
   }
 
   /** For the game's covered precompile: the stone at each detail level, and the opening. */
@@ -295,6 +346,8 @@ export class WorldArch implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.hold?.stop()
+    this.hold = null
     for (const off of this.unsubscribe) off()
     this.unsubscribe.length = 0
     this.removeArch()
@@ -400,6 +453,7 @@ export class WorldArch implements System {
   private removeShared(): void {
     this.view?.dispose()
     this.view = null
+    this.farSun = this.farSunSite = null
     this.material?.material.dispose()
     this.material = null
     this.destinations = []

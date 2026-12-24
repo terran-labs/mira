@@ -28,7 +28,7 @@ for pair in "alpine:volcanic:Alpine-to-Fire" "desert:archipelago:Desert-to-Tropi
   echo "LOAD before $name: ${load:-unknown}"
   NEXUS_URL="$ARCH_URL" ARCH_FROM="$from" ARCH_TO="$to" ARCH_ENTER_LIMIT_S=420 limit 900 node tools/dev/world-arch/first-drive.mjs "$out/$name" >"$out/$name.log" 2>&1
   run=$?
-  grep -E "^(FAILED|ROOM|WORLD|SEATED|FROM|HOLD|SPEED|PREPARE|PICTURE|DROVE|STUCK|NO ARCH)" "$out/$name.log"
+  grep -E "^(FAILED|ROOM|WORLD|SEATED|FROM|HOLD|AFTER-PART|SPEED|LANDING|KEY|SUN|QUALITY|PICTURE|DROVE|STUCK|NO ARCH)" "$out/$name.log"
   if [ "$run" -eq 0 ]; then echo "PASS $name"; else tail -8 "$out/$name.log"; echo "FAIL $name (exit $run)"; status=1; fi
   if [ -n "$load" ] && [ "$(echo "$load > $cores" | bc 2>/dev/null)" = 1 ]; then echo "NOT A MEASUREMENT $name: load $load is above $cores cores"; fi
 done

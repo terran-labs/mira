@@ -1,0 +1,138 @@
+/**
+ * World arch (#993): what the scripts here measure inside the page.
+ *
+ * `installProbe` goes in before the page loads (`addInitScript`) and notes every graphics pipeline
+ * and shader module asked of the browser, and two heartbeats: a timer and an animation frame. The
+ * two tell a blocked page from a blocked graphics process: when the page itself is busy both stop,
+ * and when only frames stop the page is free and waits for the graphics process.
+ *
+ * Every time is the page's real `performance.now`, also while the game's film capture runs.
+ */
+
+/** Runs in the page before anything of ours. */
+export function installProbe() {
+  if (window.__archProbe) return
+  const now = performance.now.bind(performance)
+  const probe = (window.__archProbe = { now, pipelines: [], modules: [], timerGaps: [], frameGaps: [], frames: [], room: [], keys: [] })
+  const wrap = (name, kind, list) => {
+    const proto = window.GPUDevice?.prototype, was = proto?.[name]
+    if (!was) return
+    proto[name] = function (descriptor) {
+      const at = now(), made = was.call(this, descriptor)
+      const record = { kind, label: String(descriptor?.label ?? ''), at, call: now() - at, wait: null }
+      list.push(record)
+      if (made && typeof made.then === 'function') made.then(() => { record.wait = now() - at }, () => { record.wait = now() - at; record.failed = true })
+      return made
+    }
+  }
+  wrap('createRenderPipeline', 'sync', probe.pipelines)
+  wrap('createRenderPipelineAsync', 'async', probe.pipelines)
+  wrap('createComputePipeline', 'sync compute', probe.pipelines)
+  wrap('createComputePipelineAsync', 'async compute', probe.pipelines)
+  wrap('createShaderModule', 'module', probe.modules)
+  let beat = now()
+  setInterval(() => {
+    const t = now()
+    if (t - beat > 75) probe.timerGaps.push({ at: beat, ms: t - beat })
+    beat = t
+    const net = window.miraNet ?? window.miraChat?.net
+    const said = net ? `${net.room}|${net.connected === true}` : ''
+    if (said !== (probe.room.at(-1)?.said ?? '')) probe.room.push({ at: t, said, connected: net?.connected === true })
+  }, 25)
+  let frame = now()
+  const onFrame = () => {
+    const t = now()
+    if (t - frame > 75) probe.frameGaps.push({ at: frame, ms: t - frame })
+    frame = t
+    probe.frames.push(t)
+    if (probe.frames.length > 40000) probe.frames.splice(0, 20000)
+    requestAnimationFrame(onFrame)
+  }
+  requestAnimationFrame(onFrame)
+}
+
+/**
+ * Runs in the page: note every world whose heights are asked for, stored and taken, by its whole
+ * key (seed and settings). Returns false when the terrain keeps no such store.
+ */
+export function watchHeights() {
+  const terrain = window.mira.terrain, store = terrain.prepared, probe = window.__archProbe
+  if (!(store instanceof Map) || !probe) return false
+  const note = (what, key) => probe.keys.push({ at: probe.now(), what, key: String(key), held: window.mira.archTransit?.arriving === true })
+  const set = store.set.bind(store), remove = store.delete.bind(store), prepare = terrain.prepare.bind(terrain)
+  store.set = (key, value) => { note('stored', key); return set(key, value) }
+  store.delete = key => { note('taken', key); return remove(key) }
+  // What is in the store already was paid for before anyone watched.
+  for (const key of store.keys()) note('stored', key)
+  terrain.prepare = (seed, settings) => { if (settings) note('asked', `${seed | 0}:${JSON.stringify(settings)}`); return prepare(seed, settings) }
+  return true
+}
+
+/** Runs in the page: everything the probe knows of the time between two moments of its clock. */
+export function between({ from, to }) {
+  const probe = window.__archProbe, inside = r => r.at >= from && r.at < to
+  const overlap = list => list.map(g => ({ at: Math.max(g.at, from) - from, ms: Math.min(g.at + g.ms, to) - Math.max(g.at, from) })).filter(g => g.ms > 0)
+  return {
+    pipelines: probe.pipelines.filter(inside).map(r => ({ ...r, at: r.at - from })),
+    modules: probe.modules.filter(inside).map(r => ({ ...r, at: r.at - from })),
+    timerGaps: overlap(probe.timerGaps), frameGaps: overlap(probe.frameGaps),
+    frames: probe.frames.filter(t => t >= from && t < to).length,
+    room: probe.room.filter(inside).map(r => ({ ...r, at: r.at - from })),
+    terrain: performance.getEntriesByType('measure').filter(m => m.name.startsWith('mira:terrain ') && m.startTime + m.duration >= from && m.startTime < to)
+      .map(m => ({ name: m.name.slice('mira:terrain '.length), at: m.startTime - from, ms: m.duration })),
+  }
+}
+
+/** A short name for a key: FNV-1a over all of it. */
+export function hashOf(text) {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) }
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+/** The settings two keys do not share, as `name a -> b`. */
+export function keyDifference(a, b) {
+  const split = key => { const i = key.indexOf(':'); return { seed: key.slice(0, i), ...JSON.parse(key.slice(i + 1)) } }
+  const x = split(a), y = split(b)
+  const differ = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter(k => x[k] !== y[k]).map(k => `${k} ${x[k]} -> ${y[k]}`)
+  return differ.length ? differ : ['only the order of the settings']
+}
+
+/**
+ * Whether the rebuild of a crossing took the heights paid for on the approach. It did only if the
+ * very key it built from had been stored before the crossing began.
+ */
+export function heightsVerdict(keys, crossedAt, seed) {
+  const mine = keys.filter(k => k.key.startsWith(`${seed | 0}:`))
+  const built = mine.find(k => k.at >= crossedAt && (k.what === 'taken' || k.what === 'asked'))?.key ?? null
+  const paid = mine.filter(k => k.what === 'asked' && k.at < crossedAt).at(-1)?.key ?? null
+  const storedAt = built ? mine.find(k => k.what === 'stored' && k.key === built)?.at ?? null : null
+  return {
+    paid: paid && hashOf(paid), built: built && hashOf(built), used: built === null ? null : storedAt !== null && storedAt < crossedAt,
+    storedBefore: storedAt === null ? null : crossedAt - storedAt, differ: paid && built && paid !== built ? keyDifference(paid, built) : [],
+  }
+}
+
+const ms = v => `${Math.round(v)} ms`
+const sum = list => list.reduce((a, b) => a + b, 0)
+/** `renderPipeline_Rock_812` is one of many of `Rock`. */
+const family = label => label.replace(/^renderPipeline_/, '').replace(/^computePipeline_/, '').replace(/[_\s]?\d+$/, '') || '(no name)'
+
+/** The parts of a stretch of time as lines to print, each beginning with `name`. */
+export function describeParts(name, parts, length) {
+  const lines = []
+  const longest = list => list.reduce((a, b) => (b.ms > a.ms ? b : a), { ms: 0, at: 0 })
+  const page = longest(parts.timerGaps), frame = longest(parts.frameGaps)
+  lines.push(`${name} page: blocked ${ms(sum(parts.timerGaps.map(g => g.ms)))} of ${ms(length)}, longest ${ms(page.ms)} from ${ms(page.at)}`)
+  lines.push(`${name} frames: ${parts.frames} drawn, longest gap ${ms(frame.ms)} from ${ms(frame.at)}${frame.ms > 250 && frame.ms > page.ms * 1.5 ? ' WHILE THE PAGE WAS FREE: it waited for the graphics process' : ''}`)
+  const sync = parts.pipelines.filter(p => p.kind.startsWith('sync')), async = parts.pipelines.filter(p => p.kind.startsWith('async'))
+  const last = async.reduce((a, p) => Math.max(a, p.wait === null ? Infinity : p.at + p.wait), 0)
+  lines.push(`${name} pipelines: ${async.length} beside the frame${async.length ? `, longest ${ms(Math.max(...async.map(p => p.wait ?? 0)))}, the last ready ${last === Infinity ? 'after the end' : `at ${ms(last)}`}` : ''}; ${sync.length} in the frame (${ms(sum(sync.map(p => p.call)))} in the call); ${parts.modules.length} shader modules (${ms(sum(parts.modules.map(p => p.call)))})`)
+  const kinds = new Map()
+  for (const p of parts.pipelines) { const key = `${family(p.label)}${p.kind.startsWith('sync') ? ' (in the frame)' : ''}`; kinds.set(key, (kinds.get(key) ?? 0) + 1) }
+  if (kinds.size) lines.push(`${name} pipelines by name: ${[...kinds].sort((a, b) => b[1] - a[1]).slice(0, 24).map(([k, n]) => `${k} ${n}`).join(', ')}`)
+  if (parts.terrain.length) lines.push(`${name} ground (${parts.terrain.filter(t => t.name === 'collider').length} rebuilt): ${parts.terrain.map(t => `${t.name} ${ms(t.ms)} at ${ms(Math.max(0, t.at))}`).join(', ')}`)
+  const joined = parts.room.find(r => r.connected)
+  lines.push(`${name} room: ${joined ? `welcomed at ${ms(joined.at)}` : 'no welcome seen'}`)
+  return lines
+}
