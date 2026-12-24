@@ -477,6 +477,28 @@ export function nearestLead(plan: LeadPlan, x: number, z: number, reach: number,
 }
 
 /**
+ * Whether any open water of the plan passes `seen`, which is given the centre and radius of a circle holding
+ * one capsule of it, ragged edge included. Each lead is taken whole at its image nearest (x, z), the one the
+ * ice is cut at (seaIce.ts updateSeaLeadSlots). The water is drawn only then (#1019): drawn unseen, it still
+ * has the picture behind it copied every frame.
+ */
+export function leadInSight(plan: LeadPlan, x: number, z: number, seen: (cx: number, cz: number, radius: number) => boolean): boolean {
+  const { caps, shapes, size } = plan, pad = RAGGED_AMP * plan.ragged + 1
+  for (let s = 0; s + 1 < shapes.length; s++) {
+    const a = shapes[s], b = shapes[s + 1]
+    let sx = 0, sz = 0
+    for (let k = a * 5; k < b * 5; k += 5) { sx += caps[k] + caps[k + 2]; sz += caps[k + 1] + caps[k + 3] }
+    const n = 2 * (b - a)
+    const ox = size > 0 ? size * Math.round((x - sx / n) / size) : 0, oz = size > 0 ? size * Math.round((z - sz / n) / size) : 0
+    for (let k = a * 5; k < b * 5; k += 5) {
+      const half = 0.5 * Math.hypot(caps[k + 2] - caps[k], caps[k + 3] - caps[k + 1])
+      if (seen((caps[k] + caps[k + 2]) / 2 + ox, (caps[k + 1] + caps[k + 3]) / 2 + oz, half + caps[k + 4] + pad)) return true
+    }
+  }
+  return false
+}
+
+/**
  * Metres inside open water at least `depth` deep at (x, z): positive inside, negative outside, never
  * changing faster than a metre per metre. The shelving ice (2.6 m down per `shelf` metres, starting
  * one grid cell inside the edge) is what makes the edge shallow; planning keeps the bed at least

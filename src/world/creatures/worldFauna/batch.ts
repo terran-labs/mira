@@ -96,6 +96,15 @@ function merge(parts: Part[], glossy: boolean, level: number): THREE.BufferGeome
   return merged
 }
 
+/**
+ * A hidden animal's skeleton stays as it is: three works out every bone's place in the world on every frame,
+ * hidden or not, and a world holds far more animals than are in view (#1019). Its root moves when it is shown
+ * again, which brings every bone with it before that frame is drawn.
+ */
+function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
+  if (this.visible) THREE.Object3D.prototype.updateMatrixWorld.call(this, force)
+}
+
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
@@ -127,6 +136,7 @@ export class FaunaBatch {
     let maxBones = 0
     for (const parts of byRoot.values()) if (parts.length > maxBones) maxBones = parts.length
     for (const [root, parts] of byRoot) {
+      root.updateMatrixWorld = shownMatrixWorld
       // The parts' own nodes are the bones. Vertices are sculpted in each part's frame, so a
       // bone's world matrix is all a vertex needs: no bind pose to undo.
       const bones = parts.map(part => part.anchor) as unknown as THREE.Bone[]
@@ -228,7 +238,7 @@ export class FaunaBatch {
 
     for (let pIdx = 0; pIdx < poseList.length; pIdx++) {
       poseList[pIdx]()
-      root.updateMatrixWorld(true)
+      THREE.Object3D.prototype.updateMatrixWorld.call(root, true) // shown or not
       invRoot.copy(root.matrixWorld).invert()
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1

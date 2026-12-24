@@ -35,7 +35,7 @@ import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createLeadWallMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadOpen, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
-import { WALL_RANGE, wallTileImage, type ShelfTile } from './seaLeads'
+import { leadInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore, iceShoreAttribute } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
@@ -578,7 +578,7 @@ export class Volcanics implements System {
   private leadClip: Clipmap | null = null
   private leadShelf: { mesh: THREE.Mesh; tile: ShelfTile }[] = []
   /** The ice walls at the leads' edges, one mesh per tile, and their shared material (#892). */
-  private leadWalls: { mesh: THREE.Mesh; cx: number; cz: number }[] = []
+  private leadWalls: { mesh: THREE.Mesh; tile: WallTile; radius: number }[] = []
   private leadWallMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
@@ -751,12 +751,10 @@ export class Volcanics implements System {
     }
     if (this.bankRocks) yield* this.bankRocks.precompileMeshes()
     if (this.bankEmbers) yield* this.bankEmbers.precompileMeshes()
-    // Open leads (#892): their water's pipeline and the shelf, prepared under the cover, never in view.
-    if (this.leadClip) { const first = this.leadClip.group.children[0]; if (first instanceof THREE.Mesh) yield first }
-    // One tile of each prepares the material every tile shares; it is shown only for the build.
-    for (const tile of [this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) {
-      if (tile) { const was = tile.visible; tile.visible = true; yield tile; tile.visible = was }
-    }
+    // Open leads (#892): their water, one shelf tile and one wall tile, which share their materials with the rest.
+    // They are hidden unless a lead is in sight. The covered draw shows them itself, and it comes after this list
+    // is read, so nothing here may show them only for the moment they are handed over (#1019).
+    for (const mesh of [this.leadClip?.group.children[0], this.leadShelf[0]?.mesh, this.leadWalls[0]?.mesh]) if (mesh) yield mesh as THREE.Mesh
   }
 
   prepareClimb(): void {
@@ -1447,17 +1445,7 @@ export class Volcanics implements System {
       const outer = this.clip.update(camX, camZ, level, this.minGroundInSquare)
       syncStaticMeshPosition(this.apron!, outer.x, level, outer.z)
     }
-    if (this.leadClip) this.leadClip.update(camX, camZ, level, this.minGroundInSquare)
-    // The shelf and the walls are cut at the level the leads were planned for; while the sea glides they go with it.
-    const curve = this.leadShelf.length ? horizonState().invR : 0, img = this.wallImage, lift = level - (currentSeaLeads()?.sea ?? level)
-    for (const { mesh, tile } of this.leadShelf) {
-      wallTileImage(tile, camX, camZ, size, Infinity, img)
-      const x = tile.cx + img.ox, z = tile.cz + img.oz
-      mesh.visible = !overHorizon(x, z, tile.radius, level) &&
-        !(hasFwd && behindView(x - camX, z - camZ, tile.radius, level - camY, tile.bottom + lift - camY, fx, fy, fz, curve))
-      if (mesh.visible && (mesh.position.x !== img.ox || mesh.position.y !== lift || mesh.position.z !== img.oz)) syncStaticMeshPosition(mesh, img.ox, lift, img.oz)
-    }
-    this.placeLeadWalls(camX, camZ, size, lift)
+    this.placeLeads(camX, camY, camZ, level, size, hasFwd, fx, fy, fz)
     if (!samePos || !sameFwd) {
       const invSize = 1 / size
       const invR = horizonState().invR
@@ -1587,7 +1575,8 @@ export class Volcanics implements System {
         mesh.receiveShadow = true
         mesh.visible = false
         markStaticCurveTree(mesh)
-        this.leadWalls.push({ mesh, cx: t.cx, cz: t.cz })
+        const ball = g.boundingSphere!
+        this.leadWalls.push({ mesh, tile: t, radius: Math.hypot(ball.center.x - t.cx, ball.center.z - t.cz) + ball.radius })
         this.group.add(mesh)
       }
     }
@@ -1604,15 +1593,35 @@ export class Volcanics implements System {
     this.leadWalls.length = 0
   }
 
-  /** Draw each wall tile within range at its image nearest the camera, and hide the rest. */
-  private placeLeadWalls(camX: number, camZ: number, size: number, lift: number): void {
-    if (!this.leadWalls.length) return
-    const range = WALL_RANGE[resolvedQualityProfile()], img = this.wallImage
-    for (const w of this.leadWalls) {
-      const shown = wallTileImage(w, camX, camZ, size, range, img)
-      w.mesh.visible = shown
-      if (shown && (w.mesh.position.x !== img.ox || w.mesh.position.y !== lift || w.mesh.position.z !== img.oz)) syncStaticMeshPosition(w.mesh, img.ox, lift, img.oz)
+  /**
+   * Show the open leads' water, shelf and walls where the camera can see them, each at its image nearest the
+   * camera (#892). What is past the horizon or behind the camera is hidden (#1019): the water has the picture
+   * behind it copied in every frame it is drawn, over solid ice with no lead in sight too.
+   */
+  private placeLeads(camX: number, camY: number, camZ: number, level: number, size: number, hasFwd: boolean, fx: number, fy: number, fz: number): void {
+    const plan = currentSeaLeads()
+    if (!this.leadClip || !plan) return
+    // The shelf and the walls are cut at the level the leads were planned for; while the sea glides they go with it.
+    // Their highest point is the walls' lip, just above the sea; the walls' foot is no deeper than a metre.
+    const curve = horizonState().invR, lift = level - plan.sea, top = level + WALL_LIP_MAX, img = this.wallImage
+    const inSight = (x: number, z: number, radius: number, bottom: number): boolean => !overHorizon(x, z, radius, top) &&
+      !(hasFwd && behindView(x - camX, z - camZ, radius, top - camY, bottom - camY, fx, fy, fz, curve))
+    const water = leadInSight(plan, camX, camZ, (x, z, radius) => inSight(x, z, radius, level))
+    this.leadClip.group.visible = water
+    if (water) this.leadClip.update(camX, camZ, level, this.minGroundInSquare)
+    for (const { mesh, tile } of this.leadShelf) {
+      wallTileImage(tile, camX, camZ, size, Infinity, img)
+      this.showLeadTile(mesh, inSight(tile.cx + img.ox, tile.cz + img.oz, tile.radius, tile.bottom + lift), img, lift)
     }
+    const range = WALL_RANGE[resolvedQualityProfile()]
+    for (const { mesh, tile, radius } of this.leadWalls) {
+      this.showLeadTile(mesh, wallTileImage(tile, camX, camZ, size, range, img) && inSight(tile.cx + img.ox, tile.cz + img.oz, radius, level - 1), img, lift)
+    }
+  }
+
+  private showLeadTile(mesh: THREE.Mesh, shown: boolean, at: { ox: number; oz: number }, lift: number): void {
+    mesh.visible = shown
+    if (shown && (mesh.position.x !== at.ox || mesh.position.y !== lift || mesh.position.z !== at.oz)) syncStaticMeshPosition(mesh, at.ox, lift, at.oz)
   }
 
   /** The sea's material for the current sliders. */
