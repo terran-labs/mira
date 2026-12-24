@@ -43,7 +43,11 @@ export type DesertSanctuaryId =
   | 'oasis-colonnade-bridge'
   | 'star-pavilion-biosphere'
 
+/** The featured base of Mars (aresRailhead.ts). Kept out of BASE_ARCHETYPE_IDS so no other planet draws it. */
+export type AresBaseId = 'ares-railhead'
+
 export type SpaceBaseArchetypeId = BaseArchetypeId | DesertSanctuaryId
+  | AresBaseId
 
 export const BASE_ARCHETYPE_IDS: readonly BaseArchetypeId[] = [
   'mire-spire-atrium',
@@ -57,6 +61,8 @@ export const DESERT_SANCTUARY_IDS: readonly DesertSanctuaryId[] = [
   'oasis-colonnade-bridge',
   'star-pavilion-biosphere',
 ] as const
+
+export const ARES_BASE_IDS: readonly AresBaseId[] = ['ares-railhead'] as const
 
 export interface ArchPalette {
   readonly id: string

@@ -13,5 +13,5 @@ export const featured: Readonly<Record<RecipeId, FeaturedDesign>> = {
   swamp: 'mire-spire-atrium',
   obsidian: 'geodesic-overpass',
   badlands: 'pavilion-hangar',
-  ares: 'pavilion-hangar',
+  ares: 'ares-railhead',
 }

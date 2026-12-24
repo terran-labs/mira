@@ -24,6 +24,7 @@ const SHAPES: Record<DistrictStyle, DistrictShape> = {
   'celestial-onion-citadel': { form: 'oval', reach: 44, spread: 49, lift: 8, satellites: [1] },
   'oasis-colonnade-bridge': { form: 'crescent', reach: 57, spread: 24, lift: 5, satellites: [-1, 1] },
   'star-pavilion-biosphere': { form: 'fold', reach: 53, spread: 28, lift: 6.2, satellites: [1] },
+  'ares-railhead': { form: 'crescent', reach: 44, spread: 33, lift: 6.4, satellites: [1] },
 }
 
 const HALF_WIDTH = 5.8
