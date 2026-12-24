@@ -15,9 +15,10 @@
  * stack of discs: beds must run across a rock, never round it.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
- * the pipeline, the levels of detail and the contact table. Which pieces get it is a world setting,
- * `terrain.meadowKnobs`: an old world keeps the shell and seat it had, so nothing a player can hit
- * moves; a fresh world gets the knob, its seat and the scree at its foot.
+ * the pipeline, the levels of detail and the contact table. Every Alpine world with lakes
+ * throughout (revision 2 and later, bands.ts) gets it, a saved or shared one too: there is no
+ * setting and no old seat (the owner, 24 December 2026, #1054: better terrain reaches every
+ * world). Where a wall took the anchor it stays a wall.
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
@@ -50,8 +51,6 @@ export const WEATHERED_TINT = [0.6, 0.62, 0.65] as const
 export const WALL_LAP = 10
 /** The same for a knob, whose whole height is less than a wall's lap. */
 export const KNOB_LAP = 1.1
-/** The same for a meadow outcrop an old world still draws with the wall shell. */
-export const LEGACY_MEADOW_LAP = 2.2
 
 const SEED = 1033
 const TAU = Math.PI * 2

@@ -8,7 +8,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { ROAD_SHOULDER } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
-import { LEGACY_MEADOW_LAP, seatKnob } from './meadow'
+import { seatKnob } from './meadow'
 
 interface Site {
   x: number
@@ -174,18 +174,14 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     // A solitary extrusion reads as a pillar. Give a nearby contour the slot.
     if (out.length === start + 1) out.pop()
   }
-  // Meadow outcrops (#1033): the hillside anchors no wall took. A world with terrain.meadowKnobs
-  // seats each as a bedrock knob. An older world keeps the wall shell on the seat it always had, so
-  // its collision is unchanged, and is only told apart for shading (`lap`).
-  const knobs = Number(data.settings.meadowKnobs ?? 0) > 0.5
+  // Meadow outcrops (#1033): the hillside anchors no wall took, each seated as a bedrock knob. Every
+  // world composed here (Alpine with lakes throughout, revision 2 and later) gets the knob, old
+  // links and saves too (the owner, 24 December 2026, #1054: better terrain reaches every world),
+  // so there is no setting and no old seat to keep. The revision 1 basin world returned above.
   for (const it of anchors) {
     if (out.length >= MAX_PIECES) break
     if (it.archetype < 2 || out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) continue
-    if (knobs) out.push(seatKnob(sampler, it))
-    else {
-      seat(it)
-      out[out.length - 1].lap = LEGACY_MEADOW_LAP
-    }
+    out.push(seatKnob(sampler, it))
   }
   return out
 }

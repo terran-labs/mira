@@ -137,3 +137,33 @@ describe('Alpine lake cover by height zone', () => {
     }
   }, 60_000)
 })
+
+describe('ferns by the Alpine lake (#1007)', () => {
+  const previous = params.snapshot('world')
+  afterEach(() => params.applySnapshot(previous, 'preset'))
+
+  // The bank and the waterline layer drew one fern shape, which held both layers' plant count and
+  // plants: each time one was written the other's ferns vanished, or its old ones came back, so
+  // dark ferns flashed in the meadow while driving.
+  it.each([true, false])('stay as their own layer planted them when another layer is written (one draw: %s)', (merge) => {
+    applyPlanet('alpine', 894493, { fresh: true })
+    const data = generateTerrain(894493, currentTerrainSettings())
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(-181, 25.5, -730)
+    const cover = new GroundCover(new THREE.Scene(), new HeightSampler(data), camera, () => 1, null, undefined, merge)
+    try {
+      cover.sliceMs = Infinity
+      cover.update()
+      interface BatchView { drawn: number; originArr: Float32Array; mesh: THREE.Mesh }
+      const layers = (cover as unknown as { layers: { name: string; allBatches: BatchView[]; refreshDrawn(x: number, z: number): void }[] }).layers
+      expect(layers.map((l) => l.name)).toEqual(expect.arrayContaining(['under', 'edge']))
+      for (const layer of layers) {
+        layer.refreshDrawn(camera.position.x, camera.position.z)
+        const drawn = layer.allBatches.map((b) => b.drawn)
+        for (const other of layers) if (other !== layer) other.refreshDrawn(camera.position.x, camera.position.z)
+        expect(layer.allBatches.map((b) => b.drawn), layer.name).toEqual(drawn)
+        for (const b of layer.allBatches) expect(b.mesh.geometry.getAttribute('aOrigin').array === b.originArr, layer.name).toBe(true)
+      }
+    } finally { cover.dispose() }
+  })
+})
