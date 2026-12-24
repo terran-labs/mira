@@ -13,7 +13,8 @@
  *  5. B leaves voice: B's connection closes and its mic stops; A drops B's subscription
  *  6. A leaves: A's connection closes
  * With --apart, between 4 and 5 (earshot, #856): B sets the shortest voice range, A is placed
- * beyond it and the room stops sending A to B; A comes back and delivery resumes. This places a
+ * beyond it and the room stops sending A to B; B drops its socket, returns, and A is still not
+ * sent; A comes back and delivery resumes. This places a
  * vehicle, so it is a by-hand check on a private room, never part of a release gate.
  * With --relay both pages use ?voicerelay=1 and the selected ICE pair must be a TURN relay.
  * Prints byte counts per direction; no SDP, address or credential is printed.
@@ -159,6 +160,15 @@ try {
     check(gone && aSends > 1000, `A ${far} m away with B's range at ${range} m: the room stops sending A to B (B subscriptions ${subs}) while A still sends ${aSends.toFixed(0)} B/s`)
     const roster = await b.evaluate(() => window.miraNet.voice.members.size)
     check(roster === 1, `B still lists A in voice while out of earshot: roster ${roster}`)
+    // The listener's socket drops and voice returns by itself (#853). The new session starts at
+    // the widest range until the listener's own range arrives again, so the far speaker may be
+    // sent for a moment; it must fall away once the room has the range and both positions.
+    await b.evaluate(() => { window.__oldVoice = window.miraNet.voice.session; window.miraNet.conn.ws?.close() })
+    const rejoined = await b.waitForFunction(() => { const s = window.miraNet.voice.session; return !!s && s !== window.__oldVoice && s.state.status === 'live' }, null, { timeout: 40000 }).then(() => true, () => false)
+    check(rejoined, 'B dropped its socket and voice came back on a new session with nobody tapping')
+    await wait(4000)
+    const stillGone = rejoined && await until(async () => await rate(b, 'bytesReceived') < 200, 5)
+    check(stillGone, `after B's return the far speaker is still not delivered: B's range reached the room again`)
     await place(20)
     check(await until(async () => await rate(b, 'bytesReceived') > 1000, 6), 'A back beside B: delivery resumes')
   }
