@@ -109,3 +109,10 @@ it('forwards the UFO studies\' own selectors and nothing else', () => {
   expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
   expect(route('forge=ufo+studies&u.at=12.5&u.scale=1.235e%2B4')).toEqual({ section: 'ufo studies', 'u.at': '12.5', 'u.scale': '1.235e+4' })
 })
+
+it('opens one animal at the pose, detail, shapes and light asked for', () => {
+  expect(route('forge=creatures&item=goat-billy&pose=looking-about&detail=far&shapes=phone&light=night&room=secret')).toEqual({
+    section: 'creatures', item: 'goat-billy', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night',
+  })
+  expect(route('forge=creatures&item=goat-billy&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'creatures', item: 'goat-billy' })
+})

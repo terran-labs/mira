@@ -17,6 +17,8 @@ interface Tile {
   floor?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
   last: number
   underwater: boolean
+  /** Set the lamps and the background for the time of day the model is showing. */
+  light(): void
 }
 
 export class Stage {
@@ -93,7 +95,8 @@ export class Stage {
     return this.renderer.dispose()
   }
 
-  async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]) {
+  /** Show an exhibit in each of these looks. Answers with its models once they stand, or nothing if another was asked for meanwhile. */
+  async show(exhibit: Exhibit, looks: readonly { look: number; label: string }[]): Promise<readonly Model[] | undefined> {
     const version = ++this.version
     this.clear()
     this.grid.classList.toggle('single', looks.length === 1)
@@ -114,13 +117,22 @@ export class Stage {
       const scene = new THREE.Scene()
       const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
-      const underwater = (exhibit.category === 'Creatures' && !nightGlade) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
+      const underwater = (exhibit.category === 'Creatures' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
       scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
         .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
-      if (nightGlade || (underwater && model.daylight !== undefined && model.daylight < .1)) scene.background.set(0x0a1418)
+      const day = scene.background.clone(), dark = () => nightGlade || ((underwater || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)
       scene.fog = new THREE.FogExp2(scene.background, .001)
-      scene.add(model.object, new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15))
+      const sky = new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15)
+      scene.add(model.object, sky)
       const key = new THREE.DirectionalLight(0xffedcf, 2.7)
+      const light = () => {
+        const night = dark(), background = scene.background as THREE.Color
+        if (night) background.set(0x0a1418); else background.copy(day)
+        ;(scene.fog as THREE.FogExp2).color.copy(background)
+        // Dry animals have only the studio's lamps to be seen by; at night those go down to moonlight.
+        if (model.dry) { sky.intensity = night ? .3 : 2.15; key.intensity = night ? .45 : 2.7; key.color.set(night ? 0xa9c4e8 : 0xffedcf) }
+      }
+      light()
       key.position.set(-4, 7, 3)
       scene.add(key)
       const box = exhibit.category === 'Vegetation' ? new THREE.Box3().setFromObject(model.object) : visibleBounds(model.object)
@@ -137,7 +149,7 @@ export class Stage {
         box.setFromCenterAndSize(centre, new THREE.Vector3(1.4, 1.4, 1.4).multiplyScalar(radius))
       }
       key.position.multiplyScalar(radius)
-      if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
+      if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles' || model.dry) {
         key.castShadow = true
         Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, far: radius * 14 })
         key.shadow.normalBias = radius * .001
@@ -151,7 +163,7 @@ export class Stage {
       figure.append(canvas, caption)
       this.grid.append(figure)
       const surface = canvas.getContext('2d', { alpha: false })!
-      const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, last: 0 }
+      const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, light, last: 0 }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
         const floor = new THREE.Mesh(new THREE.PlaneGeometry(radius * 120, radius * 120),
           new THREE.MeshStandardMaterial({color: new THREE.Color(0xe8d7b7), roughness: .48}))
@@ -170,10 +182,8 @@ export class Stage {
     for (const x of [framing.min.x, framing.max.x])
       for (const y of [framing.min.y, framing.max.y])
         for (const z of [framing.min.z, framing.max.z]) this.corners.push(new THREE.Vector3(x, y, z).sub(target))
-    for (const tile of this.tiles) {
-      tile.centre.copy(target)
-
-    }
+    for (const tile of this.tiles) tile.centre.copy(target)
+    return this.tiles.map(tile => tile.model)
   }
 
   private draw() {
@@ -204,9 +214,12 @@ export class Stage {
     const rawDt = tile.last ? (now - tile.last) / 1000 : 0
     tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
     tile.last = now
+    tile.light()
     cameraInWater.value = Number(tile.underwater)
     liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)
+    // A model that jumps to something else dissolves into it: the new picture goes over the old one a little at a time.
+    tile.surface.globalAlpha = 1 - .85 * (tile.model.fade ?? 0)
     tile.surface.drawImage(backing, 0, 0)
     if (!canvas.dataset.drawn) {
       canvas.dataset.drawn = 'true'

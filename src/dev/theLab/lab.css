@@ -122,6 +122,7 @@ select,summary,.bench input[type=number],.bench button {
 }
 option { color:#29251e;background:#faf5e9 }
 .check { display:flex;align-items:center;gap:6px;min-height:34px;font-size:.87rem }
+#choices { display:contents }
 input { accent-color:#ad874c }
 details { margin-left:auto;position:relative }
 #parameters,.bench,.view-bar,.flight-help,figcaption {
