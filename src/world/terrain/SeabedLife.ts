@@ -3128,6 +3128,15 @@ export class SeabedLife implements System {
     }
   }
 
+  /**
+   * The vents as they are or will be: planned now, layout only and nothing drawn, when the deferred
+   * build has not run yet. For a visit that starts above one (`?meet=`, #1065) and asks before then.
+   */
+  ventSites(): readonly ThermalVent[] {
+    if (this.built || this.disposed) return this.sites
+    return buildSeabedLifeLayout(this.sampler.data, seaLevel(), worldSeaKind.value as number, seaFrozen(), true).vents
+  }
+
   /** Overlap the deferred seabed layout, base geometry, and patch builds with entry shader compilation (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     if (this.built) return
