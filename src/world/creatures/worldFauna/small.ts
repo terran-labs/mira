@@ -190,7 +190,7 @@ function hide(b: Bones): Hold {
  * the same vertical slice. Follow the stations round the fold. The sculpt
  * samples the paint and then the hold at each point on that ring. */
 function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
-  thigh: number, shin: number, length: number, width: number, rings: number) {
+  thigh: number, shin: number, length: number, width: number, rings: number, compact = false) {
   const { spec, upper, lower, cannon, foot, knee, ankle, socket } = leg
   const { hipX, hipY, hipZ, footX, footZ, fore } = spec
   const heel = spec.ankle
@@ -215,6 +215,7 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
     [footX + length * .72, heel * .72, footZ, heel * .72, width * .94],
     [footX + length, heel * .45, footZ, heel * .24, width * .36],
   ]
+  const order = compact ? [0,2,3,5,7,8,9,11,12] : sections.map((_,i) => i)
   let ring = 0
   const hold: Hold = {
     root: b.root, bones: [upper, lower, cannon, foot],
@@ -226,8 +227,9 @@ function paw(skin: Sculpt, b: Bones, leg: Bones['legs'][number], coat: Paint,
       if (heel > 0) shares.set(foot, amount * heel)
     },
   }
-  skin.over(hold).limb(socket, sections, (p, h, f, t) => {
-    ring = t * (sections.length - 1)
+  skin.over(hold).limb(socket, order.map(i => sections[i]), (p, h, f, t) => {
+    const a = t * (order.length - 1), i = Math.min(order.length - 2, Math.floor(a))
+    ring = order[i] + (a - i) * (order[i+1] - order[i])
     return coat(p, h, f, t)
   }, { rings: 10, nearRings: rings, steps: 2, axis: [0, 0, 1], grain: 3 })
 }
@@ -477,88 +479,106 @@ export function beaver(ctx: Coat, root: THREE.Group) {
   }
 }
 
-/** A chipmunk on four jointed legs: low and level to scurry, upright on its haunches to nibble. */
+/** Five lines run over the back. The cream lines around the eyes are
+ * interrupted by the swollen cheek, which can carry a mouthful on one side. */
 export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
-  const trunk = joint(root,'Chipmunk trunk',0,hipHeight)
-  const torso = joint(trunk,'Chipmunk torso',0,-hipHeight)
-  const body = new Sculpt(ctx,torso,'Chipmunk')
-  // Five dark dorsal stripes frame four pale stripes from rump to shoulder.
-  const stripes: Paint = (p,h,f,t) => {
-    const pattern = .5+.5*Math.cos(14.5*Math.acos(Math.max(-1,Math.min(1,h))))
-    const back = mix(ivory,dark,smooth(pattern,.28,.68))
-    const flank = mix(ivory,cinnamon,smooth(h,-.48,.15))
-    return mix(flank,back,smooth(h,.53,.72)*smooth(t,.05,.27)*(1-smooth(t,.78,.96)))
+  const b = skeleton(root, legs, hipHeight, {
+    spine: [[-.04,.045],[-.012,.056],[.012,.052],[.03,.058],[.045,.067],[.06,.074]],
+    tail: [[-.074,.048],[-.109,.066],[-.143,.111]],
+    eye: [.081,.082,.028,.0067], nose: [.119,.066], ears: [.056,.1,.018],
+    fold: [.7,.35],
+  })
+  const holes = sockets(b)
+  const skin = new Sculpt(ctx,root,'Chipmunk',false,hide(b))
+  const russet = color(0xb16532), cream = color(0xe2bd87)
+  const coat: Paint = (p,h) => {
+    const flank = mix(ivory,russet,smooth(h,-.84,-.18))
+    if (p.x < .046) {
+      const winding = .056*Math.sin(91*p.x)
+      const band = Math.acos(THREE.MathUtils.clamp(h,-1,1))
+      const line = .5+.5*Math.cos(10*band+winding)
+      const strength = smooth(p.x,-.075,-.047)*(1-smooth(p.x,.018,.045))*smooth(h,.09,.31)
+      return mix(flank,mix(cream,dark,line),strength)
+    }
+    const d = p.y-.082+.18*(p.x-.078)+.0007*Math.cos(224*p.x)
+    const side = smooth(Math.abs(p.z),.007,.017)*(1-smooth(p.x,.099,.118))
+    const blaze = 1-smooth(Math.abs(Math.abs(d)-.011),.002,.007)
+    return mix(mix(flank,ivory,.89*side*blaze),dark,side*(1-smooth(Math.abs(d),.003,.008)))
   }
-  body.loft([[-.075,.042,0,.012,.012],[-.066,.05,0,.03,.029],[-.038,.054,0,.036,.033],
-    [-.004,.053,0,.032,.03],[.028,.056,0,.027,.025],[.05,.064,0,.019,.019]],
-    stripes,{rings:36,steps:4,coat:.005,grain:3})
-  for (const s of sides) body.oval([-.045,.046,.02*s],[.03,.024,.014],cinnamon,.1,11)
-  body.finish()
-  const tail = joint(torso,'Brush',-.07,.05)
-  const brush = new Sculpt(ctx,tail,'Chipmunk tail')
-  brush.loft([[0,0,0,.008],[-.03,.008,0,.012],[-.058,.026,0,.017],[-.08,.055,0,.019],
-    [-.094,.088,0,.017],[-.098,.11,0,.01],[-.094,.12,0,.001]],
-    (p,h,f,t)=>mix(mix(chestnut,straw,.73*Math.abs(f)),ivory,smooth(t,.78,1)),
-    {rings:18,steps:4,coat:.012,direction:1,grain:3})
-  brush.finish()
-  const face = joint(torso,'Chipmunk head',.066,.072)
-  const mask = new Sculpt(ctx,face,'Striped cheeks')
-  const wet = new Sculpt(ctx,face,'Chipmunk eyes',true)
-  // Fade the stripes through the same hairs as the cheek. Vary the width at
-  // the ear, eye and nose so the pale stripe breaks around the eye socket.
-  const cheek = (p: THREE.Vector3, h: number) => {
-    const center = .007-.19*p.x-.002*Math.cos(97*p.x)
-    const d = p.y-center+.00085*Math.sin(460*p.x+230*p.z)
-    const fade = smooth(p.x,-.028,-.009)*(1-smooth(p.x,.025,.049))*smooth(Math.abs(p.z),.008,.017)
-    const brow = mix(cinnamon,ivory,.87*(1-smooth(h,-.9,-.4)))
-    const undercoat = mix(brow,dark,.56*smooth(h,.36,1))
-    const cream = 1-smooth(Math.abs(Math.abs(d)-.011),.0018,.0065)
-    const black = 1-smooth(Math.abs(d),.003,.008)
-    return mix(mix(undercoat,ivory,fade*.8*cream),dark,fade*black)
+  // 40 sides near, 20 on a phone and at middle. Every dark centre and
+  // every light centre lands on a vertex at each of those resolutions.
+  skin.loft([[-.075,.048,0,.014,.012],[-.062,.05,0,.031,.028],[-.039,.055,0,.037,.034],
+    [-.004,.052,0,.033,.03],[.024,.054,0,.029,.026],[.042,.062,0,.026,.023],
+    [.057,.072,0,.032,.028],[.076,.076,0,.034,.031],[.092,.075,0,.027,.028],
+    [.109,.067,0,.016,.017],[.119,.066,0,.006,.008]],coat,
+    { rings: 33, nearRings: ctx.mobile ? 29 : 40, steps: 3, sockets: holes.all, fixedUp: [0,1,0], grain: 5 })
+  for (const leg of b.legs) {
+    const fur: Paint = (_p,_h,_f,t) => mix(russet,cream,smooth(t,.28,.86))
+    if (leg.spec.fore) paw(skin,b,leg,fur,.0115,.0056,.015,.006,8,true)
+    else paw(skin,b,leg,fur,.021,.009,.034,.008,9,true)
   }
-  mask.loft([[-.033,0,0,.014],[-.013,.007,0,.033,.032],[.01,.006,0,.031,.03],
-    [.035,-.003,0,.021,.021],[.057,-.009,0,.009,.01]],cheek,
-    {rings:42,steps:6,coat:.0035,grain:3})
-  for (const s of sides) {
-    mask.oval([-.016,.031,.02*s],[.011,.016,.007],chestnut,.12,11)
-    mask.oval([-.013,.033,.023*s],[.007,.011,.005],0x4e2d20,.09,8)
-  }
-  eyes(mask,wet,.013,.009,.0265,.0064,0x63422f)
-  wet.oval([.057,-.008,0],[.004,.003,.006],0x3e2a23,0,9)
-  whiskers(mask,.044,-.009,.015,.032,false)
-  mask.finish()
-  wet.finish()
-  const leg: Paint = (p,h,f,t) => mix(cinnamon,straw,t*.72)
-  // The paws carry a stub up the short cannon, so the cannon needs no part of its own.
-  const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Chipmunk foreleg' : 'Chipmunk hind leg', spec.fore ? {
-    lower: [[0,.006,0,.008],[0,-.016,0,.006],[0,-.032,0,.005],[0,-.036,0,.004]],
-    paw: paw => paw.loft([[0,.018,0,.004],[0,.006,0,.005],[.008,.003,0,.005,.006],[.014,.002,0,.002,.003]],straw,{rings:7,steps:2}),
-    paint: leg,
-  } : {
-    lower: [[0,.008,0,.012,.01],[0,-.02,0,.008],[0,-.038,0,.005],[0,-.042,0,.004]],
-    paw: paw => paw.loft([[0,.023,0,.005],[0,.006,0,.007],[.012,.004,0,.006,.008],[.026,.003,0,.004,.006],[.032,.002,0,.001,.002]],straw,{rings:7,steps:2}),
-    paint: leg,
-  }))
-  const rig: CreatureRig = { root, trunk, legs: joints, fold: [.7,.35] }
-  return {
-    rig,
-    // Bolt upright to nibble or look, paws up at the mouth.
-    posture(pose, member, look) {
-      const sit = Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)
-      sitUp(pose,member,1.2*sit,sit,[.075,.06])
+  const cheeks = sides.map((s,i) => {
+    const ear = b.ears[i]
+    skin.over(fixed(root,ear)).limb(holes.ears[i], [[.056,.1,.019*s,.007,.009],[.054,.109,.023*s,.006,.0115],
+      [.052,.118,.024*s,.004,.008],[.052,.121,.025*s,.001,.002]],
+      (_p,h,f,t) => mix(chestnut,cream,.85*smooth(Math.abs(f)+.55*t,.72,1.24)+.13*h),{rings:9,steps:2})
+    const cheek = joint(b.head, 'Cheek pouch', .024,-.011,.022*s)
+    skin.over(fixed(root,cheek)).loft([[.066,.066,s*.017,.008,.008],[.079,.062,s*.022,.014,.011],
+      [.094,.062,s*.02,.012,.009],[.104,.063,s*.012,.005,.004]],
+      (_p,h) => mix(ivory,russet,.82*smooth(h,-.68,.55)),{rings:10,steps:2,near:true})
+    return cheek
+  })
+  skin.over(tailSkin(b)).limb(holes.tail,[[-.077,.048,0,.01],[-.1,.056,0,.013],[-.126,.078,0,.017],
+    [-.147,.111,0,.02],[-.153,.14,0,.016],[-.15,.16,0,.008],[-.144,.168,0,.001]],
+    (_p,h,f,t) => mix(mix(chestnut,straw,.73*Math.abs(f)+.12*h),ivory,smooth(t,.78,1)),
+    {rings:10,nearRings:15,steps:3,grain:4})
+  muzzle(ctx,skin,b,holes.eyes,cream,.005,ivory,.034)
+  const average = mix(cream,dark,.5)
+  skin.finish(true,groom(ctx,{
+    hairs:[1330,760,120,0], root:.76, tip:1.22, length:.005,
+    thick: p => p.x < -.075 ? 8 : p.x < .04 && p.y > .025 ? 1 : 0,
+    lie(p,n,random,along) {
+      const tail = p.x < -.075
+      along.set(-.63,tail ? .82 : -.15,n.z*.4).normalize()
+      return (tail ? .011 : .004)*(.72+.48*random())
     },
-    animate(t, look) {
-      const { feed, alert, turn, pace } = look
-      const play = (look.play ?? 0)*(1-pace)
-      const nibble = feed*(1-alert)*smooth(Math.sin(t*.97),-.3,.5)
-      face.rotation.z = -.12*(1-pace) - nibble*(.48 + .053*Math.sin(t*24)) + alert*.24 + .08*play*Math.sin(t*6.5)
-      face.rotation.y = .45*Math.sin(t*1.3)*(1-nibble)*(1-alert)*(1-pace) + turn*alert
-      face.rotation.x = .2*play*Math.sin(t*3.4)
-      // Streamed out behind at a run, flicking at every stop and wagging playfully at a visitor.
-      const flick = Math.max(0,Math.sin(t*2.1))**15*(1-pace)
-      tail.rotation.z = -.55*pace + .1*pace*Math.sin(2*Math.PI*look.stride)
-      tail.rotation.y = .52*play*Math.sin(t*9.2)
-      tail.rotation.x = .16*Math.sin(.82*t)*(1-pace) + .53*flick - .62*alert*(1-pace)
+    under(p,_uv,n,c,level) {
+      // At far the samples no longer resolve alternating stripes. Preserve
+      // the mean over the back and keep the russet sides and pale underside.
+      if (level !== 2 || p.x < -.072 || p.x > .042 || p.y < .053) return
+      const t = smooth(n.y,.06,.39)
+      c.x += t*(average.r*1.34-c.x)
+      c.y += t*(average.g*1.34-c.y)
+      c.z += t*(average.b*1.34-c.z)
+    },
+  }))
+  return {
+    rig:b.rig,
+    posture(pose,member,look) {
+      const sit = Math.max(look.feed,look.alert,look.play ?? 0)*(1-look.rest)*(1-look.pace)
+      sitUp(pose,member,1.08*sit,sit,[.077,.055])
+    },
+    animate(t,look) {
+      const {feed,alert,pace,turn,gaze,stride} = look
+      const sit = Math.max(feed,alert,look.play ?? 0)*(1-look.rest)*(1-pace)
+      const eat = feed*(1-alert)*(1-pace)
+      const bite = eat*(.5+.5*Math.sin(t*24)) * smooth(Math.sin(t*1.8),-.68,.28)
+      const glance = .4+.6*alert
+      const gather = spring(b,t,look)
+      b.neck.spread(.38*(gaze?.neck ?? turn)*glance,-.35*sit-.21*eat+.13*gather)
+      b.head.rotation.set(.09*alert*Math.sin(3.3*t),.5*turn*glance,-.5*sit-.3*eat-.06*bite,'YZX')
+      cheeks.forEach((cheek,i) => {
+        const full = eat*(.52+.47*Math.sin(t*2.7+sides[i]*Math.PI*.5))
+        cheek.scale.set(1,1+.27*full,1+.43*full)
+        b.ears[i].rotation.z = .51*pace+.18*Math.max(0,Math.sin(2.7*t+i))**14
+      })
+      senses(b,t,.65*Math.sin(t*26),bite,gaze?.eyes ?? turn)
+      b.brush.trail(t,.052,(at,out) => {
+        const flick = Math.max(0,Math.sin(at*2.1))**15*(1-pace)
+        out.z = .86*pace-.31*sit+.14*pace*Math.sin(tau*stride-35*(t-at))
+        out.y = .42*Math.sin(at*4.6)*sit+.61*flick
+        out.x = .23*flick-.22*alert
+      })
     },
   }
 }
