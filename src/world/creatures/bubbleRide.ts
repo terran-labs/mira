@@ -192,7 +192,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
       const cx = delta(at.x, v.x), cz = delta(at.z, v.z), room = v.hull + .95 * goat.radius, from = Math.atan2(ride.z - cz, ride.x - cx)
       // Not the way round that begins over the edge it stands at.
       const rx = ride.x - cx, rz = ride.z - cz, off = Math.max(.01, Math.hypot(rx, rz)), edge = poorFooting(ride.x, ride.z)
-      const brink = (x: number, z: number) => { const s = .1 * Math.sign((z - cz) * rx - (x - cx) * rz) / off; return !edge && poorFooting(ride.x - rz * s, ride.z + rx * s) }
+      const brink = (x: number, z: number) => { const on = (z - cz) * rx - (x - cx) * rz, s = .1 * Math.sign(on) / off; return !edge && Math.abs(on) > .01 && poorFooting(ride.x - rz * s, ride.z + rx * s) }
       for (let k = 0; k < 16; k++) {
         const x = cx + room * Math.cos(from + k * Math.PI / 8), z = cz + room * Math.sin(from + k * Math.PI / 8)
         if (taken(x, z) || poorFooting(x, z) || Math.hypot(x, z) > 2 * STRAY) continue
@@ -331,9 +331,10 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const staying = !pushed && (wait || ride.rest < (ride.round && at.speed > STROLL ? 0 : LINGER))
   if (staying) { tx = ride.x; tz = ride.z }
   // Nor does its bubble take it home into a vehicle that has stopped there: it is set down on the nearest free footing.
+  let leaving = false
   if (!pushed && !staying && ride.carried && taken(0, 0)) {
     const free = taken(ride.x, ride.z) || poorFooting(ride.x, ride.z) ? outside(() => false) : undefined
-    tx = free?.x ?? ride.x; tz = free?.z ?? ride.z
+    tx = free?.x ?? ride.x; tz = free?.z ?? ride.z; leaving = free !== undefined
   }
   // The bubble lets go as soon as the goat can manage by itself. It has it over any ground it could not stand
   // on, there and back, and until it is down. Its own place it chose for itself.
@@ -341,7 +342,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const away = Math.hypot(ride.x, ride.z) > .3, homeward = !pushed && !staying && !taken(0, 0)
   // One that has just parked beside it may be nearer than that: it was set down by the side of it, not outside the circle about it.
   const beside = homeward || ride.round ? undefined : ride.id
-  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && (ride.idle < ALOFT || homeward) && (spread(ride.x, ride.z) > SETTLES || taken(ride.x, ride.z, beside)))))
+  ride.carried = late || (ride.carried && (ride.idle < HOLD || ride.y > floor(ride.x, ride.z) + .05 || (away && (ride.idle < ALOFT || homeward || leaving) && (spread(ride.x, ride.z) > SETTLES || taken(ride.x, ride.z, beside)))))
     || (goat.field && away && poorFooting(ride.x, ride.z))
   const wasUp = ride.lift > 0, wasX = ride.x, wasZ = ride.z, back = (seeks || (!pushed && !staying)) && !ride.carried
   let gx = tx - wasX, gz = tz - wasZ, gap = Math.hypot(gx, gz)
@@ -362,16 +363,21 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const c = Math.cos(ride.turn), s = Math.sin(ride.turn), facing = ((at.hx * c - at.hz * s) * gx + (at.hx * s + at.hz * c) * gz) / Math.max(.001, gap)
   let speed = !pushed ? BACK * goat.pace * Math.sqrt(goat.scale) : ride.carried ? Math.min(top, Math.max(pace, 1.5 * gap / Math.max(.12, soonest))) : going
   if (!ride.carried && at.speed < STILL * goat.scale && facing < .7) speed = Math.min(speed, Math.max(EDGES * Math.sqrt(goat.scale), pushed ? 1.1 * gap / Math.max(.05, due) : 0))
-  // Its bubble rises with the rock under it: at a step in that it goes slower, sooner than shoot up it.
+  // Its bubble rises with the rock under it: at a step in that it goes slower, sooner than shoot up it, but never too slow to be clear in time.
   if (pushed && ride.carried) for (let k = 0; k < 6; k++) {
     const go = Math.min(1, speed * dt / Math.max(.001, gap))
     if (floor(wasX + gx * go, wasZ + gz * go) - (wasUp ? ride.y : rise(wasX, wasZ)) <= CLIMB * dt) break
-    speed *= .7
+    speed = Math.max(speed * .7, Math.min(speed, gap / Math.max(.05, soonest)))
   }
   const reach = speed * dt
   if (gap <= reach) { ride.x += gx; ride.z += gz } else { ride.x += gx / gap * reach; ride.z += gz / gap * reach }
   // With its place taken there is nowhere to get to: it goes as far as there is ground, and stands there.
-  if (back && taken(0, 0) && poorFooting(ride.x, ride.z) && !poorFooting(wasX, wasZ)) { ride.x = wasX; ride.z = wasZ }
+  // Nor does the way round one lead into another.
+  const deeper = (v: Rammer) => {
+    const rx = delta(v.x, at.x), rz = delta(v.z, at.z), far = Math.hypot(rx + ride.x, rz + ride.z)
+    return Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5 && far < v.hull + .5 * goat.radius && far < Math.hypot(rx + wasX, rz + wasZ) - 1e-4
+  }
+  if (back && ((taken(0, 0) && poorFooting(ride.x, ride.z) && !poorFooting(wasX, wasZ)) || vehicles.some(deeper))) { ride.x = wasX; ride.z = wasZ }
   // One walking where there is no footing to go round by, and about to walk into a parked vehicle, has its bubble there as before a driven one.
   if (goat.field && !ride.carried && at.speed > STROLL && vehicles.some(v => Math.hypot(v.vx, v.vz) < goat.least && Math.abs(v.y - at.y) <= 2.5
     && Math.hypot(delta(v.x, at.x) + ride.x, delta(v.z, at.z) + ride.z) < v.hull - TOUCH)) { ride.carried = true; ride.idle = 0 }

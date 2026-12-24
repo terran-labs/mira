@@ -783,11 +783,12 @@ it('do not float home into a vehicle that has stopped where they stood', () => {
 })
 
 it('do not squeeze between two vehicles parked side by side, nor tread on the spot there', () => {
-  for (const scale of [1, .5]) for (const hull of [2, 3.6]) for (const apart of [1, 1.8, 2.2, 2.6]) for (const turned of [false, true]) for (const aside of [0, .4]) {
-    const own = hull + 1.5, ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: own, z: aside, hx: 1, hz: 0 }), parked = [-1, 1].map((s, i) => ({ id: 7 + i, x: 0, y: 0, z: s * apart * hull / 2, vx: 0, vz: 0, hull }))
+  for (const scale of [1, .5]) for (const hull of [2, 3.6]) for (const apart of [1, 1.8, 2.2, 2.6]) for (const turned of [false, true]) for (const [from, to] of [[0, .2], [-1, 4]]) {
+    // Straight through between them, and over to one side: which of them it comes to first is not to matter.
+    const own = 1.5 * hull + 1, start = from * hull / 2, aside = to * hull / 2, ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: own, z: aside, hx: 1, hz: 0 }), parked = [-1, 1].map((s, i) => ({ id: 7 + i, x: 0, y: 0, z: s * apart * hull / 2, vx: 0, vz: 0, hull }))
     if (turned) parked.reverse()
-    Object.assign(ride, { x: -2 * own, px: own, pz: aside })
-    for (const hoof of ride.hooves) hoof.x = ride.x
+    Object.assign(ride, { x: -2 * own, z: start - aside, px: own, pz: aside })
+    for (const hoof of ride.hooves) Object.assign(hoof, { x: ride.x, z: ride.z })
     let nearest = Infinity, trod = 0, x = 0, z = 0
     for (let k = 0; k < 50 / FRAME; k++) {
       const was = { x: ride.x, z: ride.z }

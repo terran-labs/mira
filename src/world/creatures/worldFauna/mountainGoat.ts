@@ -33,7 +33,7 @@ const BUILDS: Readonly<Record<GoatKind, GoatBuild>> = {
 
 // Cream, not white: under a blue sky a whiter coat has no shape left at a few metres. The shaded wool
 // underneath and down the legs is painted, since the sky fills in what shadow there is.
-const wool = color(0xe0cda6), warm = color(0xab8a58), ivory = color(0xece0c2), umber = color(0x7d6648)
+const wool = color(0xe4d8bd), warm = color(0xae926a), ivory = color(0xf0e9d8), umber = color(0x7d6a50)
 const black = color(0x1c1917), slate = color(0x4a4340), inner = color(0xb99a86)
 
 /** Wool, warmer and darker down the flank and underneath, and palest along the back. */
