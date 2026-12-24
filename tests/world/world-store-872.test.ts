@@ -12,6 +12,9 @@
  *  - a miss paying to read the whole kept world (11 to 14 MB) before it is refused;
  *  - the first world of a visit, which asks for the ground only (#866), missing a copy kept
  *    with far chunks, paying to read those chunks, or getting ground that differs from a build;
+ *  - a kept world coming back without the forest's side lists (#917): without the tree plan,
+ *    rocks and animals are placed by the culled forest and move; without the original slots,
+ *    every tree is replanted with a different look;
  *  - two requests for different worlds overlapping, so that one is answered with its own
  *    ground and the other world's far chunks: distant terrain that does not match the ground;
  *  - a database that cannot be opened (private browsing, blocked storage) being asked again,
@@ -23,10 +26,11 @@
  * put(). The real database is exercised in a browser by the reload probe on the issue.
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { type TerrainSettings, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildWorld, builtWorldTransfers } from '../../src/world/terrain/builtWorld'
+import { forestOccupancy, plannedTrees } from '../../src/world/terrain/forest'
 import { levelsDownTo } from '../../src/world/terrain/rtin/rtinMesh'
 import {
   type BuiltWorld, type WorldBackend, type WorldMeta, generationFingerprint, indexedDbBackend, keptWorldMatches,
@@ -172,6 +176,34 @@ describe('remember the last world (#872)', () => {
     expect(restored).not.toBeNull()
     expect(differences(restored, reference)).toEqual([])
   })
+
+  it('a restored world keeps its tree plan and original slots, so nothing placed by the forest moves (#917)', async () => {
+    // An Alpine world that had trees on cliff faces (tests/world/trees-on-cliffs-917.test.ts), so
+    // it carries both optional lists. Ground only, as the first world of a visit is asked for.
+    expect(applyWorldLink('alpine.4242~terrain.alpineRevision=2')).toBeTruthy()
+    const settings = { ...currentTerrainSettings() }
+    const id = worldIdentity(4242, settings)
+    const backend = memoryBackend()
+    const first = buildWorld(4242, settings)
+    expect(await rememberBuiltWorld(backend, 'gen-a', id, undefined, first)).toBe(true)
+    // The buffers leave for the page, the plan and the slots among them.
+    structuredClone(first, { transfer: builtWorldTransfers(first) })
+    expect(first.data.treePlan?.byteLength).toBe(0)
+    expect(first.data.treeOriginalSlots?.byteLength).toBe(0)
+
+    const restored = (await restoreWorld(backend, 'gen-a', id, undefined))!
+    const fresh = buildWorld(4242, settings)
+    expect(fresh.data.treePlan?.length, 'this world had trees on faces').toBeGreaterThan(fresh.data.trees.length)
+    expect(fresh.data.treeOriginalSlots?.length).toBeGreaterThan(0)
+    expect(restored.data.trees).toEqual(fresh.data.trees)
+    expect(restored.data.treePlan).toEqual(fresh.data.treePlan)
+    expect(restored.data.treeOriginalSlots).toEqual(fresh.data.treeOriginalSlots)
+    // What the planners read: the planned trees and the ground they occupy.
+    expect(plannedTrees(restored.data)).toEqual(plannedTrees(fresh.data))
+    expect(forestOccupancy(restored.data)).toEqual(forestOccupancy(fresh.data))
+    // And every other field of the world, optional ones included.
+    expect(differences(world(restored), world(fresh))).toEqual([])
+  }, 60_000)
 
   it("never mixes one world's ground with another world's far chunks when requests overlap", async () => {
     // Small stand-ins: what is held here is the store's bookkeeping, not world generation.
