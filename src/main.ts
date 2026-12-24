@@ -129,24 +129,30 @@ async function main(): Promise<void> {
   // A creator's first hello admits the world. Its sealed seed pair is already in the play URL.
   // Other exact links can be bare, stale, or edited. Ask the directory for the pinned pair.
   if (createdPublicRoom(room) && !publicWorldClaim(room)) {
+    // A link that names its world does not wait long on the directory: the world can be built
+    // from the link, and the room connects behind the player, who drives meanwhile (#1008).
+    // A reload of a world the player made lands here whenever the room service is away.
+    const namesWorld = query.has('world')
     try {
-      publicWorld = await lookupPublicWorld(room)
+      publicWorld = await lookupPublicWorld(room, namesWorld ? AbortSignal.timeout(3000) : undefined)
     } catch (error) {
       const retired = error instanceof PublicWorldError && error.code === 'unavailable'
-      showStartFailure({
-        kind: 'failed',
-        text: retired ? 'This public world is no longer available.' : 'This public world could not be reached.',
-        steps: [],
-        reload: !retired,
-        details: '',
-      })
-      if (retired) {
-        const link = document.createElement('a')
-        link.href = returnLobbyURL().href
-        link.textContent = 'Return to the lobby'
-        document.getElementById('fatal')?.append(link)
+      if (retired || !namesWorld) {
+        showStartFailure({
+          kind: 'failed',
+          text: retired ? 'This public world is no longer available.' : 'This public world could not be reached.',
+          steps: [],
+          reload: !retired,
+          details: '',
+        })
+        if (retired) {
+          const link = document.createElement('a')
+          link.href = returnLobbyURL().href
+          link.textContent = 'Return to the lobby'
+          document.getElementById('fatal')?.append(link)
+        }
+        return
       }
-      return
     }
   }
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
@@ -645,7 +651,13 @@ async function main(): Promise<void> {
   /** Where the location switch's changes go: the room joined now (set in join). */
   let shareTo: ((on: boolean) => void) | null = null
   let sessionResume: ResumeSession | undefined
-  const join = (entry?: { timeOfDay?: number; automatic?: boolean }) => {
+  /**
+   * The private room of a world New World for me opened for the player alone because the room
+   * service could not be asked in time (#1008). While it is the room in play, a claim that lands
+   * later moves the session into its public room (shell.onShareNewWorld).
+   */
+  let ownNewWorld: string | undefined
+  const join = (entry?: { timeOfDay?: number; automatic?: boolean; ownWorld?: boolean }) => {
     // Launch analytics: how this page ran, measured from the first entry into a world.
     if (!perfFrom) { perfFrom = { at: performance.now(), level: levelNumber(qualityLevel.value) }; installPerfReporting(() => perfFacts(game, perfFrom!.level, (performance.now() - perfFrom!.at) / 1000), () => (performance.now() - perfFrom!.at) / 1000) }
     // Also restore after returning from an already joined galaxy menu.
@@ -670,7 +682,10 @@ async function main(): Promise<void> {
     const created = createdPublicRoom(playRoom)
     const claiming = created && !joined && Boolean(publicWorldClaim(playRoom))
     const createdCode = created && !joined ? twinWorldCode(created.recipeId, worldSeed.value, worldNameSeed.value) : undefined
-    lobbyAddress.showPlay(playRoom, newParallelAlpine ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
+    // A world opened alone carries its own code, so a reload finds the same world with no room to ask.
+    const ownWorld = !joined && entry?.ownWorld === true && !created
+    lobbyAddress.showPlay(playRoom, newParallelAlpine || ownWorld ? encodeWorld() : claiming && createdCode ? freshAlpineWorldCode(createdCode) : createdCode)
+    if (ownWorld) ownNewWorld = playRoom
     if (joined) return
     const player = slot.current
     const pendingResume = entry?.automatic ? saved : null
@@ -768,6 +783,11 @@ async function main(): Promise<void> {
           const actions = [{ label: 'Return to the lobby', run: () => location.replace(returnLobbyURL().href) }]
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
+      },
+      // A claim that expired on the way: the world stays the player's own, as it was.
+      onShareRefused: room => {
+        joinedRoom = room
+        lobbyAddress.showPlay(room, encodeWorld())
       },
       onWelcome: () => {
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
@@ -954,6 +974,35 @@ async function main(): Promise<void> {
       if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
     sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
+    return true
+  }
+  // New World for me from inside a public world, with the room service slow or away (#1008):
+  // the same switch, into a private room of the suggested world, which needs nobody's answer.
+  shell.onSwitchOwnWorld = (recipe, timeOfDay, room, world): boolean => {
+    if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
+    ufoSession?.cancel()
+    joinedRoom = ownNewWorld = room
+    sessionNetwork.switchRoom(room, () => {
+      applyPlanet(recipe, world.seed, {
+        nameSeed: world.nameSeed, source: 'preset', fresh: true, resetWorld: true,
+        ...(timeOfDay !== undefined ? { timeOfDay } : {}),
+      })
+    })
+    lobbyAddress.showPlay(room, encodeWorld())
+    sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
+    return true
+  }
+  shell.newWorldStillAlone = () => Boolean(sessionNetwork && ownNewWorld !== undefined && joinedRoom === ownNewWorld
+    && sessionNetwork.room === ownNewWorld && sessionNetwork.inWorld && !sessionNetwork.hasCompany)
+  // The claim landed behind a player already driving: the world under their wheels becomes the
+  // public one. Same seed and name, so nothing is rebuilt, reloaded or moved.
+  shell.onShareNewWorld = (recipe, world): boolean => {
+    const address = publicRoomAddress(world.room)
+    if (!sessionNetwork || !address || !shell.newWorldStillAlone?.() || createdPublicRoom(address)?.recipeId !== recipe
+        || currentPlanet().id !== recipe || worldSeed.value !== world.seed || worldNameSeed.value !== world.nameSeed) return false
+    joinedRoom = address
+    lobbyAddress.showPlay(address, freshAlpineWorldCode(twinWorldCode(recipe, world.seed, world.nameSeed)))
+    sessionNetwork.shareInto(address)
     return true
   }
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).

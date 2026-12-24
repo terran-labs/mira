@@ -224,6 +224,8 @@ export interface NetContext {
   voicePanelsOpen?(): boolean
   /** Visible notice when a full room falls back to local play. */
   onJoinStatus?(message: string): void
+  /** A room this session tried to move its own world into refused it; play continues in `room`. */
+  onShareRefused?(room: string): void
   /** Each welcome into the room (first entry and every rejoin). */
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
@@ -1020,8 +1022,10 @@ export class NetClient implements System {
    * Switch to another room in place (e.g. leaving Volcanic for Alpine via the galaxy lobby).
    * Closes the current socket cleanly, tears down per-room state, runs `beforeOpen` so world
    * parameters apply before the new hello without leaking to the old room, and connects.
+   * `keepPlace`: the world is the one already under the wheels, so the welcome seats nobody.
    */
-  switchRoom(nextRoom: string, beforeOpen?: () => void): void {
+  switchRoom(nextRoom: string, beforeOpen?: () => void, keepPlace = false): void {
+    this.sharingFrom = null
     this.closeRoom()
     this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
@@ -1068,8 +1072,33 @@ export class NetClient implements System {
     this.assignedRoom = this.loadAssignedSeat(nextRoom)
     this.uiDirty = true
     this.resetLocalMatchState(true)
+    if (keepPlace) this.arrivalSpawnNeeded = false
     beforeOpen?.()
     this.conn.open()
+  }
+
+  /** The room to fall back to while a move of this world into a public room is unanswered. */
+  private sharingFrom: string | null = null
+
+  /**
+   * Carry the world being driven into `publicRoom`, which a claim just reserved for it (#1008):
+   * no reload, no rebuild and no move of the vehicle. Should that room refuse (a claim that
+   * expired on the way), play returns to the room it came from, again without moving anyone.
+   */
+  shareInto(publicRoom: string): void {
+    const from = this.ctx.room
+    this.switchRoom(publicRoom, undefined, true)
+    this.sharingFrom = from
+  }
+
+  /** People other than this player in the room now. */
+  get hasCompany(): boolean {
+    return this.connected && this.humanCount() > 1
+  }
+
+  /** Still in the world: not left for the lobby, and not stopped by a refusal. */
+  get inWorld(): boolean {
+    return !this.outsideWorld && !this.localAfterFull
   }
 
   private publicSeatKey(room: string): string {
@@ -2942,6 +2971,7 @@ export class NetClient implements System {
           }
           clearPublicWorldClaim(room)
         }
+        this.sharingFrom = null
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
@@ -3523,6 +3553,13 @@ export class NetClient implements System {
   }
 
   private stopExactJoin(status: string): void {
+    const back = this.sharingFrom
+    if (back) {
+      // Sharing is a courtesy that failed, never a reason to stop the player or tell them off.
+      this.switchRoom(back, undefined, true)
+      this.ctx.onShareRefused?.(back)
+      return
+    }
     this.conn.close()
     this.assignedRoom = null
     try { this.onDisconnect(false) } finally { this.stoppedHere(status) }

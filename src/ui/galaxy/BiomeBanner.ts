@@ -35,6 +35,8 @@ interface RoomControl {
 }
 
 const REFRESH_MS = 20_000
+/** The first quiet retry after a list request fails; each further failure doubles it, up to REFRESH_MS. */
+const RETRY_MS = 2500
 const MIN_SCROLL_REFRESH_MS = 1000
 const REVEAL_POSITION = '--biome-hologram-position'
 const REVEAL_FRAME = '--biome-hologram-frame'
@@ -127,7 +129,12 @@ export class BiomeBanner {
   private cursor: string | null = null
   private extended = false
   private hasPage = false
-  private failed = false
+  /**
+   * List requests failed in a row. The list is a courtesy (#1008): a failure keeps whatever is
+   * shown, says nothing, offers no button and is retried by the card itself.
+   */
+  private failures = 0
+  private retryCursor: string | null = null
   private nextFocus?: string
 
   constructor(host: HTMLElement, signal: AbortSignal, private readonly options: BiomeBannerOptions) {
@@ -488,7 +495,9 @@ export class BiomeBanner {
     this.roomObserver.disconnect()
     this.controls.clear()
     this.cursor = null
-    this.extended = this.hasPage = this.failed = false
+    this.extended = this.hasPage = false
+    this.failures = 0
+    this.retryCursor = null
     this.nextFocus = undefined
     this.list.replaceChildren()
     this.clearEntryNotice()
@@ -504,7 +513,6 @@ export class BiomeBanner {
     this.refresh = undefined
     this.cancelAvailability()
     const request = this.request = new AbortController()
-    this.failed = false
     this.queueRender()
     let append = cursor !== null
     let priorRooms: string[] = []
@@ -526,13 +534,14 @@ export class BiomeBanner {
       this.cursor = page.nextCursor
       this.extended = append
       this.hasPage = true
+      this.failures = 0
       // Only a complete first page can establish a biome-wide empty directory.
       if (!append && page.total === 0 && page.rows.length === 0 && page.nextCursor === null) {
         this.emptyUntil = page.generatedAt + page.ttlMs
         this.emptyExpiry = setTimeout(() => this.clearEmptyHint(), Math.max(0, this.emptyUntil - Date.now()))
       }
     } catch {
-      if (request === this.request) this.failed = true
+      if (request === this.request) { this.failures++; this.retryCursor = cursor }
     } finally {
       if (request === this.request) {
         this.request = undefined
@@ -552,14 +561,17 @@ export class BiomeBanner {
 
   private scheduleRefresh(): void {
     if (this.refresh !== undefined || !this.open || document.hidden) return
+    const wait = this.failures ? Math.min(REFRESH_MS, RETRY_MS * 2 ** (this.failures - 1)) : REFRESH_MS
     this.refresh = setTimeout(() => {
       this.refresh = undefined
+      // The request that failed is asked again, while its cursor is still the list's own.
+      if (this.failures) void this.load(this.retryCursor !== null && this.retryCursor === this.cursor ? this.cursor : null)
       // Keep the cursor and loaded rows while the player reads the extended list.
-      if (this.extended) {
+      else if (this.extended) {
         void this.refreshAvailability()
         this.scheduleRefresh()
       } else void this.load(null)
-    }, REFRESH_MS)
+    }, wait)
   }
 
   private focusedRoom(): string | undefined {
@@ -690,11 +702,11 @@ export class BiomeBanner {
     const hasRows = this.rows.length > 0
     this.emptyHint.hidden = hasRows || Date.now() >= this.emptyUntil
     this.worldsTitle.hidden = !hasRows
-    this.scroller.hidden = !hasRows && this.cursor === null && !this.failed
-    this.more.hidden = this.cursor === null && !this.failed
-    this.more.textContent = this.failed ? 'Try again' : this.request ? 'Loading worlds…' : 'More worlds'
+    this.scroller.hidden = !hasRows && this.cursor === null
+    this.more.hidden = this.cursor === null
+    this.more.textContent = this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
-    this.status.textContent = this.failed ? 'Could not refresh public worlds.' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
+    this.status.textContent = !this.hasPage && (this.request || this.failures) ? 'Finding public worlds…' : ''
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
     if (anchor && anchorItem) {
       scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta

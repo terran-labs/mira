@@ -57,8 +57,9 @@ import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
-import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
-import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
+import { lookupPublicWorld } from '../net/publicWorlds'
+import { proposeNewWorld, suggestionTaken, type ClaimedPublicWorld, type createNewWorldForMe, type DriveAlone, type NewWorldProposal } from './galaxy/newWorldForMe'
+import { parallelRoomName } from '../net/parallel'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
@@ -372,7 +373,7 @@ export interface CinematicCamera {
 }
 export class Shell implements System {
   readonly element = document.createElement('div')
-  onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
+  onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean; ownWorld?: boolean }) => void
   hasWorldToResume = false
   selectedFreshAlpine = false
   private alpineSwitchRoom?: string
@@ -381,6 +382,12 @@ export class Shell implements System {
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
+  /** From inside a public world: switch into a private room of a newly suggested world (#1008). */
+  onSwitchOwnWorld?: (recipeId: RecipeId, timeOfDay: number | undefined, room: string, world: { seed: number; nameSeed: number }) => boolean
+  /** The world opened alone is still the one in play, with nobody else in it yet. */
+  newWorldStillAlone?: () => boolean
+  /** Move the world opened alone into the public room its claim reserved. False when it no longer applies. */
+  onShareNewWorld?: (recipeId: RecipeId, world: ClaimedPublicWorld) => boolean
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
   private twinChooserWorld?: string
@@ -3712,9 +3719,12 @@ export class Shell implements System {
       const request = this.biomeEntryPending = new AbortController()
       try {
         preset = await lookupPublicWorld(address, request.signal)
-      } catch {
+      } catch (error) {
         if (!request.signal.aborted && this.selectedBiome === selected && this.biomeBanner.open) {
-          const message = 'That public planet is no longer available. Try refreshing the list.'
+          // Gone, or only out of reach: say which. The list refreshes by itself either way.
+          const message = (error as { code?: unknown } | null)?.code === 'unavailable'
+            ? 'That public planet is no longer available.'
+            : 'That public planet cannot be reached right now.'
           if (!this.biomeBanner.showEntryNotice(row.room, message)) this.say(message)
         }
         return false
@@ -3742,9 +3752,23 @@ export class Shell implements System {
     return true
   }
 
-  private async enterClaimedPublicWorld(recipe: RecipeId, world: ClaimedPublicWorld): Promise<boolean> {
+  private enterClaimedPublicWorld(recipe: RecipeId, world: ClaimedPublicWorld): Promise<boolean> {
     const address = publicRoomAddress(world.room)
-    if (!address || createdPublicRoom(address)?.recipeId !== recipe || this.dropping || this.savedEntering) return false
+    if (!address || createdPublicRoom(address)?.recipeId !== recipe) return Promise.resolve(false)
+    return this.enterNewWorld(recipe, world, address, false)
+  }
+
+  /**
+   * New World for me with the room service slow, refusing or unreachable (#1008): the suggested
+   * world opens at once in a private room of its own, which needs nobody's answer. The claim is
+   * retried behind the player (newWorldForMe.ts) and the world turns public when it lands.
+   */
+  private enterOwnNewWorld(recipe: RecipeId, world: { seed: number; nameSeed: number }): Promise<boolean> {
+    return this.enterNewWorld(recipe, world, parallelRoomName(), true)
+  }
+
+  private async enterNewWorld(recipe: RecipeId, world: { seed: number; nameSeed: number }, address: string, own: boolean): Promise<boolean> {
+    if (this.dropping || this.savedEntering) return false
     const timeOfDay = this.lobbySolarHour(recipe)
     const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (!this.started) {
@@ -3756,14 +3780,16 @@ export class Shell implements System {
     let entered = false
     const join = () => {
       if (this.started) {
-        entered = this.onSwitchPublicWorld?.(recipe, timeOfDay, address, world) === true
+        entered = (own
+          ? this.onSwitchOwnWorld?.(recipe, timeOfDay, address, world)
+          : this.onSwitchPublicWorld?.(recipe, timeOfDay, address, world)) === true
         if (!entered) this.say('This session cannot switch public planets.')
         return entered
       }
       this.roomInput.value = address
       applyPlanet(recipe, world.seed, { nameSeed: world.nameSeed, timeOfDay, source: 'preset', fresh: true })
       this.begin()
-      this.onPlay?.({ timeOfDay })
+      this.onPlay?.({ timeOfDay, ...(own ? { ownWorld: true } : {}) })
       entered = true
       return true
     }
@@ -4211,28 +4237,46 @@ export class Shell implements System {
           !this.onNewWorldForMe || this.openingPublicWorld || this.biomeEntryPending) return
         const stillSelected = () => this.selectedBiome === selected && banner.open && this.publicDirectoryVisible()
         this.unlockAudio()
-        const open = () => {
+        // New World for me always opens a world (#1008). A suggestion the room service says is
+        // taken is redrawn and asked again by the game; anything else that is not a prompt yes
+        // sends the player in alone, with the world shared as soon as a claim lands.
+        const open = (redraws = 0) => {
           if (!stillSelected() || !this.onNewWorldForMe || this.openingPublicWorld) return
           this.openingPublicWorld = true
-          void this.onNewWorldForMe(recipe, selected.proposal, stillSelected,
-            world => this.enterClaimedPublicWorld(recipe, world)).catch(error => {
+          const proposal = selected.proposal
+          let again = false
+          const alone: DriveAlone = {
+            enter: async () => {
+              const entered = await this.enterOwnNewWorld(recipe, proposal)
+              if (entered) this.showRoomNotice('This world is yours alone for now. It opens to others as soon as the room answers.', [])
+              return entered
+            },
+            share: world => {
+              if (this.onShareNewWorld?.(recipe, world)) this.showRoomNotice('This world is now public. Others can find it and join.', [])
+            },
+            wanted: () => this.newWorldStillAlone?.() === true,
+          }
+          void this.onNewWorldForMe(recipe, proposal, stillSelected,
+            world => this.enterClaimedPublicWorld(recipe, world), alone).catch(error => {
             if (!stillSelected()) return
-            if (error instanceof PublicWorldError && (error.code === 'proposal-conflict' || error.code === 'attempt-mismatch')) {
-              const preview = worlds.find(world => world.id === recipe)
-              if (preview) {
-                selected.proposal = proposeNewWorld(preview, undefined, undefined, selected.proposal)
-                banner.show(recipe, undefined, selected.proposal.name)
-                this.refreshOpenBiomeBanner?.()
-                this.say('That suggestion is already in use. A new one is ready.')
-                return
-              }
+            const preview = worlds.find(world => world.id === recipe)
+            if (suggestionTaken(error) && preview && redraws < 3) {
+              selected.proposal = proposeNewWorld(preview, undefined, undefined, proposal)
+              banner.show(recipe, undefined, selected.proposal.name)
+              this.refreshOpenBiomeBanner?.()
+              again = true
+              return
             }
-            this.say(error instanceof PublicWorldError && error.code === 'capacity'
-              ? 'This biome has no room for a new public world right now.'
-              : 'The new public world could not open. Try again.')
-          }).finally(() => { this.openingPublicWorld = false })
+            // Out of redraws, or an error nobody planned for: the player still drives.
+            return alone.enter().then(() => {})
+          }).catch(error => { console.error('Mira: New World for me failed to open a world', error) })
+            .finally(() => {
+              this.openingPublicWorld = false
+              if (again) open(redraws + 1)
+            })
         }
-        if (!this.deferEntry?.(open)) open()
+        const start = () => open()
+        if (!this.deferEntry?.(start)) start()
       },
       close: () => {
         this.biomeEntryPending?.abort()

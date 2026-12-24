@@ -68,8 +68,6 @@ function validSeed(value: unknown, max: number): value is number {
 
 /** The caller keeps the same attempt for retries of this exact proposal. */
 export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorldSeeds, attempt: string): Promise<PublicWorldReservation> {
-  const storage = sessionStore()
-  if (!storage) throw new PublicWorldError('storage')
   const body = await publicWorldRequest('/public-worlds', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -81,13 +79,13 @@ export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorl
       !Number.isFinite(expiresAt) || !Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > MAX_CLAIM_TTL_MS) {
     throw new PublicWorldError('request-failed')
   }
-  try {
-    // A page navigation or vehicle reload can occur before the creator's first hello.
-    // Use a duration because the phone and server clocks can disagree. The server still enforces expiry.
-    storage.setItem(CLAIM_KEY, JSON.stringify({ room: world.room, attempt, expiresAt: Date.now() + ttlMs }))
-  } catch {
-    throw new PublicWorldError('storage')
-  }
+  // A page navigation or vehicle reload can occur before the creator's first hello.
+  // Use a duration because the phone and server clocks can disagree. The server still enforces expiry.
+  const claim = { room: world.room, attempt, expiresAt: Date.now() + ttlMs }
+  // Blocked storage costs the claim its life across a reload, never the world (#1008): this
+  // page's own hello still carries the proof from memory.
+  memoryClaim = claim
+  try { sessionStore()?.setItem(CLAIM_KEY, JSON.stringify(claim)) } catch { /* Memory holds it for this page. */ }
   return { ...world, expiresAt, ttlMs }
 }
 
@@ -103,8 +101,15 @@ interface StoredClaim {
   expiresAt?: number
 }
 
+/** This page's latest claim, for a browser whose session storage is blocked or full. */
+let memoryClaim: StoredClaim | null = null
+
 function storedClaim(storage: Storage | null): StoredClaim | null {
-  try { return JSON.parse(storage?.getItem(CLAIM_KEY) ?? 'null') as StoredClaim | null } catch { return null }
+  try {
+    const stored = JSON.parse(storage?.getItem(CLAIM_KEY) ?? 'null') as StoredClaim | null
+    if (stored) return stored
+  } catch { /* Fall through to this page's memory. */ }
+  return memoryClaim
 }
 
 /** Send the proof only in the matching generated world's hello. */
@@ -118,5 +123,6 @@ export function publicWorldClaim(room: string): string | undefined {
 export function clearPublicWorldClaim(room: string): void {
   const storage = sessionStore()
   if (storedClaim(storage)?.room !== room) return
+  if (memoryClaim?.room === room) memoryClaim = null
   try { storage?.removeItem(CLAIM_KEY) } catch { /* Expiry still limits reuse. */ }
 }
