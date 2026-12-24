@@ -23,7 +23,7 @@ const src = readFileSync(resolve(import.meta.dirname, '../../src/fx/post/PostCha
 
 describe('the cloud round a sun hidden in solid cloud (#792)', () => {
   it('the glare answers to the depth over the disc, never to cloud', () => {
-    expect(src).toMatch(/const glareRaw = u\.glare\.mul\(float\(1\)\.sub\(sunDepthSeen\)\)/)
+    expect(src).toMatch(/const discSeen = sunDepthSeen\.toVar\(\)\s*const glareRaw = u\.glare\.mul\(float\(1\)\.sub\(discSeen\)\)/)
     expect(src).toMatch(/const sunDepthSeen = sunSeenTex\.sample\(vec2\(SUN_PROBE_DEPTH_U, 0\.5\)\)\.r/)
     // The probe's second texel is the depth's reading alone: the cloud enters only the first.
     const probe = src.slice(src.indexOf('const sunSeen = Fn('), src.indexOf('const sunSeenTex: N = rtt(sunSeen(), 2, 1'))
