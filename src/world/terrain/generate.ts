@@ -44,6 +44,7 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass, graniteShelvesPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
+import type { GraniteFissure } from './alpineGeo/fissures'
 import { type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
@@ -347,6 +348,8 @@ export interface TerrainData {
   graniteShelves?: GraniteShelf[]
   /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
   graniteShelfClear?: Uint8Array
+  /** Walk-in clefts behind the shelves and joint gullies down the hillsides (#820, alpineGeo/fissures.ts). */
+  graniteFissures?: { clefts: GraniteFissure[]; gullies: GraniteFissure[] }
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).

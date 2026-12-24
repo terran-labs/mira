@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineFissures, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -207,6 +207,7 @@ export interface TerrainSettings {
   alpineGeomorph?: number
   /** 1: drivable granite shelves on the ordinary hillsides (#820, alpineGeo/shelves.ts). */
   alpineShelves?: number
+  alpineFissures?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -274,6 +275,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineRevision: alpineRevisionParam,
   alpineGeomorph,
   alpineShelves,
+  alpineFissures,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -354,6 +356,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineRevision: alpineRevisionParam.def.default,
     alpineGeomorph: alpineGeomorph.def.default,
     alpineShelves: alpineShelves.def.default,
+    alpineFissures: alpineFissures.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -401,6 +404,7 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineRevision: alpineRevisionParam.value,
     alpineGeomorph: alpineGeomorph.value,
     alpineShelves: alpineShelves.value,
+    alpineFissures: alpineFissures.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,

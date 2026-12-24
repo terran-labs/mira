@@ -2,6 +2,7 @@ import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE } from '../settings'
 import { alpineGeomorph } from './geomorph'
 import { carveGraniteShelves, ROAD_ENVELOPE } from './shelves'
+import { carveGraniteFissures, FISSURES } from './fissures'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -29,7 +30,8 @@ const SHELF_PAD_CLEAR = 90
  * Granite shelves (#820), the last pass to carve the ground, just before the forest: roads, rivers,
  * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
  * keep clear of all of them. Fresh Alpine worlds only (terrain.alpineShelves, stamped at creation),
- * so a saved world keeps its ground.
+ * so a saved world keeps its ground. The clefts and gullies (terrain.alpineFissures) follow in the
+ * same pass, on the ground the shelves left, sharing its keep-outs.
  *
  * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
  * 2026 on the M5 (Apple M5 Max, Node 24, shared and busy at the time): 22 to 34 ms per world across
@@ -40,7 +42,9 @@ export const graniteShelvesPass: TerrainPass = {
   name: 'graniteShelves',
   run(data) {
     const s = data.settings
-    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2 || s.alpineShelves !== 1) return
+    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2) return
+    const shelvesOn = s.alpineShelves === 1, fissuresOn = s.alpineFissures === 1
+    if (!shelvesOn && !fissuresOn) return
     const { volcano } = data.layout
     const keep = [
       { x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 },
@@ -48,15 +52,33 @@ export const graniteShelvesPass: TerrainPass = {
     ]
     // Built only when a site passes the slope and bed test: most of the pass's cost, and worlds with
     // no candidate pay none of it.
+    let prepared: { roadClear: Float32Array; protect: Uint8Array; water: Uint8Array } | undefined
     const prepare = () => {
-      // True distance to every road out to 40 m: data.roadDist reads a sentinel past 21.5 m.
+      if (prepared) return prepared
+      // True distance to every road out to 40 m (data.roadDist reads a sentinel past 21.5 m), and
+      // far enough for a gully's trough beside its road margin.
       const n = data.resolution
-      const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, ROAD_ENVELOPE + 16)
-      return { roadClear, ...shelfKeepOuts(data) }
+      const cap = Math.max(ROAD_ENVELOPE + 16, FISSURES.roadClear + FISSURES.gullyHalf + 4)
+      const roadClear = alpineRoadClearance(data, { firstX: 1, lastX: n - 2, firstZ: 1, lastZ: n - 2 }, cap)
+      return (prepared = { roadClear, ...shelfKeepOuts(data) })
     }
-    const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads: data.layout.spawns, timings: data.timings })
-    data.graniteShelves = shelves
-    data.graniteShelfClear = clear
+    if (shelvesOn) {
+      const { shelves, clear } = carveGraniteShelves(data, { seed: data.seed, keep, prepare, pads: data.layout.spawns, timings: data.timings })
+      data.graniteShelves = shelves
+      data.graniteShelfClear = clear
+    }
+    // Clefts behind the shelves and gullies down the hillsides (#820), on the ground the shelves left.
+    if (fissuresOn) {
+      const p = prepare()
+      const fissures = carveGraniteFissures(data, {
+        seed: data.seed, shelves: data.graniteShelves ?? [], shelfClear: data.graniteShelfClear,
+        roadClear: p.roadClear, protect: p.protect, water: p.water, keep, timings: data.timings,
+      })
+      const clear = data.graniteShelfClear ?? new Uint8Array(fissures.clear.length)
+      for (let k = 0; k < clear.length; k++) if (fissures.clear[k]) clear[k] = 1
+      data.graniteShelfClear = clear
+      data.graniteFissures = { clefts: fissures.clefts, gullies: fissures.gullies }
+    }
   },
 }
 

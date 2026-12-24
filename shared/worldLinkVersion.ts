@@ -51,6 +51,8 @@ export const ALPINE_SHELVES_LINK_VERSION = 1
 export const LINK_VERSIONS: readonly LinkVersionRow[] = [
   // #820: drivable granite shelves on the ordinary Alpine hillside, fresh Sierra worlds only.
   { version: ALPINE_SHELVES_LINK_VERSION, id: 'terrain.alpineShelves', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
+  // #820: clefts and gullies, shipping with the shelves under the same number (one version for #820's ground).
+  { version: ALPINE_SHELVES_LINK_VERSION, id: 'terrain.alpineFissures', value: 1, legacy: 0, recipes: ['alpine'], sierra: true },
 ]
 
 /** The newest link version (0 while no row exists). */

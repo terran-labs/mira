@@ -11,6 +11,8 @@ export const ALPINE_SIERRA_SETTINGS: Readonly<Record<string, number>> = Object.f
   'terrain.alpineGeomorph': 1,
   // #820: drivable granite shelves on the ordinary hillsides, fresh worlds only.
   'terrain.alpineShelves': 1,
+  // #820: walk-in clefts behind the shelves and joint gullies down the hillsides, fresh worlds only.
+  'terrain.alpineFissures': 1,
   'terrain.treeCover': 0.7,
   'terrain.nightLife': 0,
   'world.grottos': 0,
