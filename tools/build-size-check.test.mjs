@@ -3,7 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { LIMITS, checkBuildSize, formatReport } from './build-size-check.mjs'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { LIMITS, checkBuildSize, formatReport, limitsTable, statedSize } from './build-size-check.mjs'
 
 function makeDist(files) {
   const dir = mkdtempSync(join(tmpdir(), 'mira-build-size-'))
@@ -268,6 +270,50 @@ describe('build-size-check (#476)', () => {
       assert.ok(res.violations.some(v => v.includes('total deployed gzip size')))
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+// The bug this catches: an agent file or the standard states a limit the gate does not enforce, so a
+// reader plans to a number that is wrong. On 24 December 2026 the gate printed 23.50 and 10.50 MiB
+// while a copy of AGENTS.md still said 21.0 and 8.2.
+describe('the stated limits are the enforced ones', () => {
+  const root = join(fileURLToPath(import.meta.url), '..', '..')
+  const text = rel => readFileSync(join(root, rel), 'utf8')
+  const s = key => statedSize(LIMITS[key])
+
+  it('every limit has a row in the table the standard carries', () => {
+    const table = limitsTable()
+    for (const key of Object.keys(LIMITS)) assert.ok(table.includes(`\`LIMITS.${key}\``), `no row for ${key}`)
+    assert.match(table, /\| Everything deployed, raw \| `<= 23\.5 MiB` \|/)
+    assert.match(table, /`\.mp4`, `\.mov`, `\.webm`, `\.avi`, `\.gif`\) \| `0` \|/)
+    assert.throws(() => limitsTable({ maxNewThingBytes: 1 }), /no entry in LIMIT_LABELS/)
+    assert.ok(text('docs/PERFORMANCE-STANDARDS.md').includes(table), 'the standard does not carry the current table: run node tools/living-docs.mjs sync')
+  })
+
+  it('the agent files state each limit as the gate enforces it', () => {
+    const stated = {
+      'AGENTS.md': [
+        `\`<= ${s('maxTotalRawBytes')}\` raw / \`<= ${s('maxTotalGzipBytes')}\` gzip`,
+        '`0` videos',
+        `\`<= ${s('maxImageBytes')}\`/image`,
+        `\`<= ${s('maxVehicleGlbBytes')}\`/file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`,
+        `\`<= ${s('maxTerrainKtx2MobileBytes')}\` mobile / \`<= ${s('maxTerrainKtx2DesktopBytes')}\` desktop, \`<= ${s('maxTotalTerrainKtx2Bytes')}\` total`,
+      ],
+      'src/vehicles/AGENTS.md': [`\`<= ${s('maxVehicleGlbBytes')}\` raw per file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`],
+      'src/world/AGENTS.md': [`(\`<= ${s('maxTerrainKtx2MobileBytes')}\`) vs desktop \`1024\` (\`<= ${s('maxTerrainKtx2DesktopBytes')}\`)`],
+    }
+    for (const [rel, phrases] of Object.entries(stated)) {
+      for (const phrase of phrases) assert.ok(text(rel).includes(phrase), `${rel} does not say: ${phrase}`)
+    }
+  })
+
+  it('no document states a different total', () => {
+    const totals = { raw: s('maxTotalRawBytes'), gzip: s('maxTotalGzipBytes') }
+    for (const rel of ['AGENTS.md', 'docs/PERFORMANCE-STANDARDS.md', 'ops/RELEASE.md', 'ops/RELEASE-PERFORMANCE.md', 'README.md', '.claude/skills/mira-performance/SKILL.md']) {
+      for (const [, size, kind] of text(rel).matchAll(/<= ?([\d.]+ MiB)`? (raw|gzip)\b/g)) {
+        assert.equal(size, totals[kind], `${rel} states a ${kind} total of ${size}; the gate enforces ${totals[kind]}`)
+      }
     }
   })
 })

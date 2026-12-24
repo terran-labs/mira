@@ -5,15 +5,20 @@
  * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
- *   2. Total deployed size exceeds MAX_TOTAL_RAW_BYTES or MAX_TOTAL_GZIP_BYTES.
+ *   2. Total deployed size exceeds `maxTotalRawBytes` or `maxTotalGzipBytes`.
  *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
- *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes` (250 KiB), or all vehicle GLBs
- *      together exceed `maxTotalVehicleGlbBytes` (1.2 MiB).
+ *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes`, or all vehicle GLBs together
+ *      exceed `maxTotalVehicleGlbBytes`.
  *   4. Any stray, unhashed, or malformed `.ktx2` ships, any mobile (<= 512 px) terrain KTX2
- *      pack exceeds `maxTerrainKtx2MobileBytes` (600 KiB), any desktop (<= 1024 px) terrain
- *      KTX2 pack exceeds `maxTerrainKtx2DesktopBytes` (1.5 MiB), or all terrain KTX2 packs
- *      together exceed `maxTotalTerrainKtx2Bytes` (2.5 MiB).
- *   5. Any share card exceeds MAX_SHARE_CARD_BYTES or any other image exceeds MAX_IMAGE_BYTES.
+ *      pack exceeds `maxTerrainKtx2MobileBytes`, any desktop (<= 1024 px) terrain KTX2 pack
+ *      exceeds `maxTerrainKtx2DesktopBytes`, or all terrain KTX2 packs together exceed
+ *      `maxTotalTerrainKtx2Bytes`.
+ *   5. Any share card exceeds `maxShareCardBytes` or any other image exceeds `maxImageBytes`.
+ *
+ * LIMITS below is the one place the numbers live. `limitsTable()` prints them, and
+ * `node tools/living-docs.mjs sync` copies that table into docs/PERFORMANCE-STANDARDS.md.
+ * AGENTS.md and the area agent files state them by hand; tools/build-size-check.test.mjs fails
+ * when one of those differs from LIMITS. Change a number here, then run sync and that test.
  *
  * Usage:
  *   node tools/build-size-check.mjs [distDir]
@@ -36,7 +41,8 @@ export const KTX2_RE = /\.ktx2$/i
 export const SHARE_CARD_RE = /^brand\/share-[0-9a-f]{8}\.png$/
 
 export const LIMITS = {
-  // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom (#762).
+  // Base 21.0 MiB raw / 8.2 MiB gzip (#476) + 2.5 MiB raw / 2.3 MiB gzip terrain KTX2 & Basis transcoder headroom
+  // (#762, raised in f05390542 on 20 December 2026). Whether to tighten them again is the owner's question on #1000.
   maxTotalRawBytes: Math.round(23.5 * MiB),
   maxTotalGzipBytes: Math.round(10.5 * MiB),
   maxShareCardBytes: 320 * KiB,
@@ -49,6 +55,48 @@ export const LIMITS = {
   maxTerrainCliffGlbBytes: 100 * KiB,
   maxTerrainCliffKtx2Bytes: 600 * KiB,
   maxTotalTerrainCliffKitBytes: 750 * KiB,
+}
+
+/** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */
+const LIMIT_LABELS = {
+  maxTotalRawBytes: 'Everything deployed, raw',
+  maxTotalGzipBytes: 'Everything deployed, gzip',
+  maxShareCardBytes: 'The generated share card',
+  maxImageBytes: 'Any other image',
+  maxVehicleGlbBytes: 'One vehicle GLB under `assets/vehicles/`',
+  maxTotalVehicleGlbBytes: 'All vehicle GLBs together',
+  maxTerrainKtx2MobileBytes: 'One mobile (512 px) terrain KTX2 pack',
+  maxTerrainKtx2DesktopBytes: 'One desktop (1024 px) terrain KTX2 pack',
+  maxTotalTerrainKtx2Bytes: 'All terrain KTX2 packs together',
+  maxTerrainCliffGlbBytes: 'One terrain cliff GLB',
+  maxTerrainCliffKtx2Bytes: 'The terrain cliff KTX2',
+  maxTotalTerrainCliffKitBytes: 'The terrain cliff kit together',
+}
+
+/** A size the way the documents state it: `23.5 MiB`, `250 KiB`. */
+export function statedSize(bytes) {
+  return bytes >= MiB ? `${+(bytes / MiB).toFixed(2)} MiB` : `${+(bytes / KiB).toFixed(1)} KiB`
+}
+
+/**
+ * Every limit this gate enforces, as the table the performance standard carries. The two rows of
+ * zero are rules without a number in LIMITS: no video or animation binary, and no GLB that is not
+ * a checked vehicle or cliff mesh.
+ */
+export function limitsTable(limits = LIMITS) {
+  const videos = /\(([^)]*)\)/.exec(VIDEO_RE.source)[1].split('|').map(ext => `\`.${ext}\``).join(', ')
+  const sizes = Object.keys(limits).map(key => {
+    if (!LIMIT_LABELS[key]) throw new Error(`LIMITS.${key} has no entry in LIMIT_LABELS, so the documents would not state it`)
+    return `| ${LIMIT_LABELS[key]} | \`<= ${statedSize(limits[key])}\` | \`LIMITS.${key}\` |`
+  })
+  return [
+    '| In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |',
+    '|---|---|---|',
+    ...sizes.slice(0, 2),
+    `| Video and animation binaries (${videos}) | \`0\` | \`VIDEO_RE\` |`,
+    '| Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |',
+    ...sizes.slice(2),
+  ].join('\n')
 }
 
 function walk(dir, out = []) {
