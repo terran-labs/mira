@@ -4,7 +4,7 @@
  * world as the single call (a phone with no worker must see the same place), the far ground is the
  * destination's own ground, and a phone never gets a tier that redraws every frame.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -15,6 +15,9 @@ import { FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, fa
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { wrapCoord } from '../../shared/wrap'
+
+// Each far world also generates the destination's full ground to find its arch site: seconds, not milliseconds, on a busy machine.
+vi.setConfig({ testTimeout: 180_000 })
 
 const DESTINATIONS = ['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp']
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
@@ -85,17 +88,17 @@ describe('world arch far world', () => {
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
   })
 
-  it('looks out from the arch site it finds on its own ground, above that ground and its sea', () => {
+  it('looks out from the world\'s own arch site, above its sea', () => {
     const lines: string[] = []
     for (const recipe of DESTINATIONS) {
       const dest = { recipe, seed: 7 }
       const w = buildFarWorld(dest)
       const [x, y, z] = w.site.pose.p
       expect(allFinite([x, y, z, ...w.site.pose.n, w.site.groundY])).toBe(true)
-      // A viewpoint under the far ground or its sea would fill the opening with the inside of a hill.
-      expect(y).toBeGreaterThan(farHeightAt(w, x, z))
+      // A viewpoint under the far sea would fill the opening with its underside. (Where the coarse ground
+      // stands above the true site, FarView lifts the viewpoint clear of it.)
       if (w.liquid.kind !== 'none') expect(y).toBeGreaterThan(w.liquid.level)
-      // For the report, not asserted: how far the coarse site lands from the one found on the full ground.
+      // For the report, not asserted: how far the far view's site lands from the one the world itself finds.
       const r = planetById(recipe)!
       const full = generateTerrain(dest.seed, settingsForRecipe(r))
       const real = archSite(archGroundOf(full, { level: Number(r.values['world.lavaAltitude'] ?? 0), frozen: r.values['world.seaKind'] !== 0 && r.values['world.seaFrozen'] === true }), recipe, dest.seed)
@@ -103,7 +106,7 @@ describe('world arch far world', () => {
       const turn = Math.acos(Math.max(-1, Math.min(1, real.pose.n[0] * w.site.pose.n[0] + real.pose.n[2] * w.site.pose.n[2]))) * 180 / Math.PI
       lines.push(`${recipe} ${Math.hypot(dx, dz).toFixed(1)} m, ${(real.pose.p[1] - y).toFixed(1)} m up, turned ${turn.toFixed(0)} deg`)
     }
-    console.log('FAR-SITE coarse against full ground, seed 7: ' + lines.join('; '))
+    console.log('FAR-SITE far view against the world\'s own site, seed 7: ' + lines.join('; '))
   }, 120_000)
 
   it('falls back to a known world for a recipe it does not know, instead of an empty opening', () => {

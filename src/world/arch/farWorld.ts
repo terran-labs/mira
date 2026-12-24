@@ -109,8 +109,9 @@ export interface FarWorld {
     clouds: number
   }
   /**
-   * Where this world's arch stands, found on this coarse copy by the same search the world itself
-   * uses (`archLayout.ts`). The real site is found on the full ground and may differ by some metres.
+   * Where this world's arch stands, found by the same search the world itself uses (`archLayout.ts`)
+   * on the same full resolution ground, so it is the world's own site. Only when the caller names
+   * the centre (it already knows the site) is the search run on this coarse copy instead.
    */
   site: ArchSite
   /** The finer ground round the far arch (or round the centre asked for). */
@@ -234,6 +235,29 @@ function stamp(grid: Float32Array, n: number, size: number, x: number, z: number
 }
 
 /**
+ * A world's ground, one terrain pass to a step. generateTerrain runs its passes in one call: to
+ * yield between them it is given one pass that only notes the settings the passes are meant to
+ * see, and the world's own passes are run here. `resolution` absent: the world's own, 4 m cells.
+ */
+function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForRecipe>, resolution: number | undefined, timings: Record<string, number>, prefix: string): Generator<string, TerrainData, void> {
+  let t = now()
+  let generationDry = settings.dry
+  const note: TerrainPass = { name: 'note', run: d => { generationDry = d.settings.dry } }
+  const data: TerrainData = generateTerrain(seed, settings, resolution === undefined ? { passes: [note] } : { resolution, passes: [note] })
+  data.settings.dry = generationDry
+  timings[prefix + 'layout'] = now() - t
+  yield prefix + 'layout'
+  for (const pass of passesForWorld(data)) {
+    t = now()
+    pass.run(data)
+    timings[prefix + pass.name] = now() - t
+    yield prefix + pass.name
+  }
+  data.settings.dry = settings.dry
+  return data
+}
+
+/**
  * The far world in steps. Each `next()` does one terrain pass or one band of rows and yields a
  * label, so a caller with no worker can spend a frame's spare milliseconds on it; the last returns
  * the world. `hour` sets the destination's time of day (absent: the hour its recipe opens at).
@@ -244,25 +268,24 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   let t = now()
   const recipe = farRecipe(dest)
   const settings = settingsForRecipe(recipe)
-  // generateTerrain runs its passes in one call. To yield between them, give it one pass that only
-  // notes the settings the passes are meant to see, then run the world's own passes here.
-  let generationDry = settings.dry
-  const note: TerrainPass = { name: 'note', run: d => { generationDry = d.settings.dry } }
-  const data: TerrainData = generateTerrain(dest.seed, settings, { resolution, passes: [note] })
-  data.settings.dry = generationDry
-  timings.layout = now() - t
-  yield 'layout'
-  for (const pass of passesForWorld(data)) {
-    t = now()
-    pass.run(data)
-    timings[pass.name] = now() - t
-    yield pass.name
-  }
-  data.settings.dry = settings.dry
+  const data = yield* terrainSteps(dest.seed, settings, resolution, timings, '')
 
-  t = now()
-  const site = archSite(archGroundOf(data, { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }), recipe.id, dest.seed)
-  timings.site = now() - t
+  // Where the far arch stands. The search wants the ground the world itself is built on: on the
+  // 129 cell copy it landed up to 125 m off and 61 degrees round. So unless the caller already
+  // knows the site (`centre`), the world's full ground is generated here too, searched, and let go.
+  // The copy is only for drawing.
+  const sea = { level: num(recipe, 'world.lavaAltitude', 0), frozen: recipe.values['world.seaKind'] !== 0 && recipe.values['world.seaFrozen'] === true }
+  let site: ArchSite
+  if (centre) {
+    t = now()
+    site = archSite(archGroundOf(data, sea), recipe.id, dest.seed)
+    timings.site = now() - t
+  } else {
+    const full = yield* terrainSteps(dest.seed, settings, undefined, timings, 'full.')
+    t = now()
+    site = archSite(archGroundOf(full, sea), recipe.id, dest.seed)
+    timings.site = now() - t
+  }
   yield 'site'
 
   // The finer ring: the analytic height field (the shape pass's own function) on a 4 m lattice.
