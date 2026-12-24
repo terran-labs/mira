@@ -37,7 +37,6 @@ const FOV = Number(flag('fov', '77'))
 /** What is switched for each held frame at the owner's pose. Every id is restored after its frame. */
 const HOLDS = {
   asplayed: {},
-  'shadows-off': { 'gfx.shadowQuality': 0 },
   'aerial-off': { 'weather.aerial': 0 },
   'banks-off': { 'weather.fogBanks': 0 },
   'density-off': { 'weather.hazeDensity': 0 },
@@ -49,6 +48,7 @@ const PROBES = {
   'solid': 'no alpha test, no coverage, no opacity node: every fragment solid',
   'no-fog': 'the scene fog is not applied to this material',
   'no-map': 'no atlas texture: vertex colour only',
+  'no-bump': 'no bark bump: the geometry normal, as on a phone',
 }
 /** Metres the camera has moved along the ground toward the far group, keeping its height over the ground. */
 const WALK = [15, 30, 45, 60, 75]
@@ -89,12 +89,13 @@ const helpers = () => {
     let material = null
     s.game.scene.traverse(o => { if (o.material?.name === 'Tropic canopy flora') material = o.material })
     if (!material) return false
-    const kept = (window.probeKept ??= { alphaToCoverage: material.alphaToCoverage, alphaTest: material.alphaTest, opacityNode: material.opacityNode, fog: material.fog, map: material.map })
+    const kept = (window.probeKept ??= { alphaToCoverage: material.alphaToCoverage, alphaTest: material.alphaTest, opacityNode: material.opacityNode, fog: material.fog, map: material.map, normalNode: material.normalNode })
     Object.assign(material, kept)
     if (name === 'coverage-off') material.alphaToCoverage = false
     if (name === 'solid') Object.assign(material, { alphaToCoverage: false, alphaTest: 0, opacityNode: null })
     if (name === 'no-fog') material.fog = false
     if (name === 'no-map') material.map = null
+    if (name === 'no-bump') material.normalNode = null
     material.needsUpdate = true
     return true
   }
@@ -186,7 +187,7 @@ try {
     // Probes of the fig's own material at the held pose (--probe): which part of it turns far bark
     // grey. Each one is undone before the next. These rebuild the material, which a capture may do.
     if (flags.includes('--probe')) {
-      for (const name of Object.keys(PROBES)) {
+      for (const name of Object.keys(PROBES).filter(n => !flag('only', '') || flag('only', '').split(',').includes(n))) {
         const found = await page.evaluate(name => window.probeFlora(name), name)
         await ticks(page, 150)
         await shot(`probe-${name}`, EYE, { probe: name, found })
