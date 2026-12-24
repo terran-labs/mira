@@ -24,9 +24,9 @@ grep -E "^(FAIL|RETRY|NET SMOKE)" "$out/net-smoke.log"
 if grep -q "^NET SMOKE OK" "$out/net-smoke.log"; then echo "PASS two-player smoke"; else tail -15 "$out/net-smoke.log"; echo "FAIL two-player smoke"; status=1; fi
 
 echo "== arch pass: two players in a private room, one crosses"
-NEXUS_URL="$ARCH_URL" ARCH_WITNESS=1 ARCH_FROM=alpine limit 600 node tools/dev/world-arch/first-drive.mjs "$out/arch-pass" >"$out/arch-pass.log" 2>&1
+NEXUS_URL="$ARCH_URL" ARCH_WITNESS=1 ARCH_FROM=alpine ARCH_ENTER_LIMIT_S=420 limit 900 node tools/dev/world-arch/first-drive.mjs "$out/arch-pass" >"$out/arch-pass.log" 2>&1
 pass=$?
-grep -E "^(PASS|FAIL|FAILED|ROOM|WORLD|SEATED|FROM|DROVE|STUCK|NO ARCH)" "$out/arch-pass.log"
+grep -E "^(PASS|FAIL|FAILED|ROOM|WORLD|SEATED|FROM|DROVE|STUCK|NO ARCH|NOT IN PLAY|ARRIVAL HELD|SEAT UNDONE)" "$out/arch-pass.log"
 if [ "$pass" -eq 0 ]; then echo "PASS arch pass"; else tail -8 "$out/arch-pass.log"; echo "FAIL arch pass (exit $pass)"; status=1; fi
 
 echo "== room smoke exit $status, output in $out"

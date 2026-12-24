@@ -46,7 +46,9 @@ const out = path.resolve(process.env.NEXUS_OUT ?? process.argv[2] ?? 'first-driv
 const port = 5600 + Math.floor(Math.random() * 300)
 await mkdir(out, { recursive: true })
 
-const ENTER_LIMIT_MS = 120000
+// A production build on a busy machine compiles its pipelines in the lobby for minutes (the Mac
+// arch pass of 24 December 2026 was still there at 120 s, load 33): ARCH_ENTER_LIMIT_S raises it.
+const ENTER_LIMIT_MS = (Number(process.env.ARCH_ENTER_LIMIT_S) || 120) * 1000
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
 const PICTURE_WAIT_MS = 25000
@@ -142,7 +144,13 @@ try {
   page.on('console', m => { if (m.type() === 'error') result.errors.push(`console: ${m.text()}`) })
 
   await page.goto(`${base}/?${query}`, { timeout: 60000 })
-  await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.archTransit && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
+  try {
+    await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && !!window.mira.archTransit && !!window.mira.player, null, { timeout: ENTER_LIMIT_MS })
+  } catch {
+    // Which of the four was false, so a slow entry is told from a missing handle.
+    const at = await page.evaluate(() => ({ mira: !!window.mira, playing: window.mira?.shell?.playing ?? null, transitioning: window.mira?.shell?.transitioning ?? null, archTransit: !!window.mira?.archTransit, player: !!window.mira?.player, status: document.querySelector('[role=status]')?.textContent?.trim().slice(0, 80) ?? null })).catch(e => ({ page: String(e) }))
+    throw new Error(`NOT IN PLAY ${ENTER_LIMIT_MS / 1000} s after the page opened: ${JSON.stringify(at)}`)
+  }
   // The interface is not part of these frames: only the game's canvas is drawn. The rule goes
   // into every open shadow root too, and what is still showing is counted before any frame.
   const HIDE = '*:not(html):not(body):not(canvas) { visibility: hidden !important } canvas { visibility: visible !important }'
@@ -259,8 +267,16 @@ try {
     // 1 when the nose points into the opening, -1 when it points away.
     return -(fx * n[0] + fz * n[2])
   })
+  // The game's arrival effect holds a landing vehicle on its pad and puts it back there every
+  // frame (first drive four, 24 December 2026: seated 70 m out, found on the pad). Wait it out.
+  try {
+    await page.waitForFunction(() => window.mira.terrain.ready !== false && !window.mira.materialize.isMaterializing(window.mira.player) && window.mira.player.object.visible === true, null, { timeout: 60000 })
+  } catch {
+    throw new Error('ARRIVAL HELD the vehicle on its pad for 60 s after entry: the test cannot seat it')
+  }
   result.seated = await seat(0)
   let rest = await settle()
+  if (!(Math.abs(rest.front - SEAT_FRONT_M) < 8 && Math.abs(rest.side) < 3)) throw new Error(`SEAT UNDONE: asked for ${SEAT_FRONT_M} m in front on the line, came to rest ${rest.front?.toFixed(1)} m in front and ${rest.side?.toFixed(1)} m off it: something moved the vehicle after the test placed it`)
   let nose = await facing()
   if (nose < 0) {
     // The heading convention was the other way round: turn the vehicle about and settle again.
