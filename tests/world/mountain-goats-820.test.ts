@@ -926,16 +926,16 @@ it('choose a granite shelf over any bench as high, and leave one in the valley e
 })
 
 it('live on both of two benches they can bound between, and on neither where the benches are grassy alps', () => {
-  const { data, clear } = worlds.get(SEEDS[0])!, { cell, size, resolution: n } = data, RISE = 8, STEEP = .35, top = RISE / STEEP
+  const { data, clear } = worlds.get(SEEDS[0])!, { cell, size, resolution: n } = data, RISE = 8, STEEP = .35, top = RISE / STEEP, WIDE = 45
   // Two level treads high up, one above the other with a way up between, where a ledge was cut. The way is as steep
   // as may be: over a sharper lip than this a goat's belly would meet the rock, and none goes there (plan.ts, MAX_CREST).
   const site = data.goatLedges!.reduce((best, l) => l.y > best.y ? l : best), heights = data.heights.slice(), base = data.layout.summitHeight * .8
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const across = wrapDelta(site.x, i * cell - size / 2, size), along = wrapDelta(site.z, j * cell - size / 2, size)
-    if (Math.max(Math.abs(across), Math.abs(along)) < 60) heights[j * n + i] = base + Math.min(RISE, Math.max(0, across * STEEP))
+    if (Math.hypot(across - top / 2, along) < WIDE) heights[j * n + i] = base + Math.min(RISE, Math.max(0, across * STEEP))
   }
   const benched = (alp: boolean) => {
-    const patch = (across: number, y: number) => ({ x: site.x + across, z: site.z, y, area: 5600, minWidth: 24, drivable: false, band: 5, alp })
+    const patch = (across: number, y: number) => ({ x: site.x + across, z: site.z, y, area: (2 * WIDE) ** 2, minWidth: 24, drivable: false, band: 5, alp })
     const link = { a: 0, b: 1, ax: site.x - 4, az: site.z, bx: site.x + top + 4, bz: site.z, walk: true as const, bound: true, drive: false }
     const built = { ...data, heights, graniteShelves: [], goatLedges: [], benchPatches: [patch(-8, base), patch(top + 8, base + RISE)], benchLinks: [link] }
     return { ...planGoats(built, new HeightSampler(built), TUNING, clear), benches: built.benchPatches, link }
@@ -948,7 +948,8 @@ it('live on both of two benches they can bound between, and on neither where the
   expect(high, 'stops at the top of it').toBeGreaterThan(0)
   expect(low + high, `of ${stops.length} stops`).toBeGreaterThan(stops.length / 2)
   const alps = benched(true)
-  expect(alps.homes.some(home => alps.benches.some(bench => wrapDistance(bench.x, bench.z, home.x, home.z, size) < 36)), 'a herd at home in a meadow').toBe(false)
+  // Nor on a level spot of its own anywhere on that ground, which is all meadow then.
+  expect(alps.homes.some(home => wrapDistance(site.x + top / 2, site.z, home.x, home.z, size) < WIDE), 'a herd at home in a meadow').toBe(false)
 })
 
 it('one set of bodies stands in for the nearest band, on its ground, across the edge of the map', () => {
