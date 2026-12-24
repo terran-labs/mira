@@ -223,8 +223,8 @@ export class ReyFootGait {
     // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
     swing.phase = 0.5
     swing.beginSwing(true)
-    // Re-phased here, so set what stepFoot would have: the swinging boot will land, the other has.
-    swing.swung = true; support.swung = false
+    // Re-phased here: a flag left from before the re-phase would count a boot that has not swung.
+    swing.swung = false; support.swung = false
     const neutral = this.soleOffset(swing, rotation).add(root)
     swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
     swing.takeoffFront = span * 0.5
