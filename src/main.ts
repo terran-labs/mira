@@ -81,7 +81,7 @@ import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { createTerrain } from './world'
 // World arch (#993): the crossing.
-import { archDestinationRoom, inArchDoorway } from './world/arch/archCrossing'
+import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
 import { ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { worldArch } from './world/arch/params'
@@ -977,9 +977,14 @@ async function main(): Promise<void> {
   // ---- World arch (#993): the crossing. Everything below to the matching end mark. ----
   // The arch itself: the monolith, its far view and which world it shows. It builds nothing
   // while `world.arch` is off.
+  // The private home world left by the arch, remembered across further crossings (archHomeWorld).
+  let archHome: ArchDestination | null = null
+  const archHomeNow = (): ArchDestination | null =>
+    joinedRoom ? archHomeWorld(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value }, archHome) : null
   const worldArchSystem = new WorldArch({
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
+    home: archHomeNow,
     prepare: destination => archTransit?.prepare(destination),
   })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
@@ -1041,6 +1046,8 @@ async function main(): Promise<void> {
       ufoSession?.cancel()
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announcePose()
+      // Before the room and the world change: the seed this room truly holds.
+      archHome = archHomeNow()
       joinedRoom = room
       lobbyAddress.showPlay(joinedRoom)
       // The rebuild runs in slices with worker heights while the far view covers it.

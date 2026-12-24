@@ -31,6 +31,7 @@ import {
   ARCH_OPENING_WIDTH,
   archOpeningOutlineTop,
   type ArchCarry,
+  type ArchDestination,
   type ArchStepPlate,
   type PortalPose,
   type Vec3Tuple,
@@ -323,4 +324,29 @@ export function archDestinationRoom(
   if (home === null) return null
   if (dest === home) return { room: group, shared: 'private' }
   return { room: `${group.slice(0, ARCH_GROUP_CHARS)}__${home}${dest}`, shared: 'private' }
+}
+
+/**
+ * The home world of the group a private room belongs to, as known in `room`: what
+ * `archDestinations` takes as `home`, so the way back shows and prepares the world the home room
+ * really holds, whose seed is its own and not the public one of its kind.
+ *
+ * `world` is the world the page is on now, read from the registry once the room has answered,
+ * never from the link. `known` is what the last call returned. In the home room itself the home
+ * is the world held now; in a room reached by the arch it is what was known on leaving home, kept
+ * across further crossings; in a public room there is none.
+ *
+ * Known gaps, on #993: a home that differs from its recipe in settings as well as seed still
+ * shows a slightly wrong picture from the far side, as only the seed is carried. And the home is
+ * held in memory: after a reload on a far world it is not known, and the way back shows the
+ * public seed until the player has been home again. The room joined is the right one either way.
+ */
+export function archHomeWorld(room: string, world: ArchDestination, known: ArchDestination | null): ArchDestination | null {
+  const origin = canonicalRoom(room)
+  if (isDefaultRoom(origin) || exactPublicBase(origin)) return null
+  const reached = ARCH_ROOM_RE.exec(origin)
+  if (reached && Number.parseInt(reached[2], 36) < RECIPE_IDS.length && Number.parseInt(reached[3], 36) < RECIPE_IDS.length) {
+    return known && recipeCode(known.recipe) === reached[2] && Number.isFinite(known.seed) ? known : null
+  }
+  return recipeCode(world.recipe) !== null && Number.isFinite(world.seed) ? { recipe: world.recipe, seed: world.seed } : null
 }

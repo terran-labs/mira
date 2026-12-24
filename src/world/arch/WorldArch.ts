@@ -46,6 +46,8 @@ export interface WorldArchOptions {
   terrain: Terrain
   /** The world the player is on now: its recipe id, its name and its seed. */
   world(): { recipe: string; name: string; seed: number }
+  /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
+  home?(): ArchDestination | null
   /** Warm a destination's room and ground (the crossing's `prepare`). */
   prepare?(destination: ArchDestination): void
 }
@@ -276,7 +278,8 @@ export class WorldArch implements System {
     }
     const world = this.options.world()
     this.here = world.recipe
-    this.destinations = archDestinations(world.recipe)
+    // The way back to a private home shows that home's own world.
+    this.destinations = archDestinations(world.recipe, this.options.home?.() ?? null)
     const back = this.cameFrom ? this.destinations.findIndex(d => d.recipe === this.cameFrom) : -1
     if (back >= 0) this.shown = back
     this.cameFrom = null

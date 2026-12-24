@@ -10,10 +10,11 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archReach, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
+  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
 import { ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { archDestinations } from '../../src/world/arch/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 
 /** An arch at the origin facing +Z: a driver approaches from +Z heading -Z. */
@@ -187,6 +188,22 @@ describe('the room an arch leads to', () => {
           expect(archDestinationRoom(there, via, to)!.room).toBe(out.room)
         }
       }
+    }
+  })
+  it('names the private home world\'s own seed on the way back, and no home from a public room', () => {
+    const home = { recipe: 'alpine', seed: 424242 }
+    const leaving = archHomeWorld('friday-night', home, null)
+    expect(leaving).toEqual(home)
+    const ice = archDestinationRoom('friday-night', 'alpine', 'ice')!.room
+    const onIce = archHomeWorld(ice, { recipe: 'ice', seed: 7 }, leaving)
+    expect(archDestinations('ice', onIce).find(d => d.recipe === 'alpine')!.seed).toBe(424242)
+    // Kept across a further crossing.
+    const desert = archDestinationRoom(ice, 'ice', 'desert')!.room
+    expect(archHomeWorld(desert, { recipe: 'desert', seed: 9 }, onIce)).toEqual(home)
+    // A home remembered from another group's kind is not this room's.
+    expect(archHomeWorld(ice, { recipe: 'ice', seed: 7 }, { recipe: 'desert', seed: 5 })).toBeNull()
+    for (const room of ['lobby', 'public-alpine', 'public-alpine#3']) {
+      expect(archHomeWorld(room, home, leaving)).toBeNull()
     }
   })
   it('leads nowhere for a world it does not know', () => {
