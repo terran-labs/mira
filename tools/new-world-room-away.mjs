@@ -1,6 +1,8 @@
 // A real drive of #1008: New World for Me with the room service away, then back.
 //
-//   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/new-world-room-away.mjs <folder for frames>
+//   /Users/vtn/dev/Syn3h/tools/heavy.sh node tools/new-world-room-away.mjs <folder for frames> [desktop|phone]
+//
+// Name one size to run it alone: the two share nothing and can run side by side.
 //
 // It starts its own dev server with no room service behind it, opens a biome card, presses New
 // World for Me and requires a playable world. Then it starts the room service and requires the
@@ -17,6 +19,8 @@ import { chromium } from 'playwright-core'
 
 const root = resolve(import.meta.dirname, '..')
 const out = resolve(process.argv[2] ?? join(tmpdir(), 'mira-1008-frames'))
+const only = process.argv[3]
+assert.ok(!only || only === 'desktop' || only === 'phone', `unknown size: ${only}`)
 mkdirSync(out, { recursive: true })
 const freePort = () => new Promise((done, fail) => {
   const s = createServer(); s.on('error', fail)
@@ -31,7 +35,7 @@ function start(name, command, argv, env) {
   const child = spawn(command, argv, { cwd: root, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
   child.stdout.on('data', d => log.push(d)); child.stderr.on('data', d => log.push(d))
   started.set(name, { child, log })
-  child.on('exit', () => { writeFileSync(join(out, `${name}.log`), Buffer.concat(log)) })
+  child.on('exit', () => { writeFileSync(join(out, `${only ? `${only}-` : ''}${name}.log`), Buffer.concat(log)) })
   return child
 }
 async function stop(name) {
@@ -76,7 +80,7 @@ try {
     { name: 'desktop', context: { viewport: { width: 1440, height: 900 } } },
     { name: 'phone', context: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } },
   ]
-  for (const view of views) {
+  for (const view of views.filter(view => !only || view.name === only)) {
     await stop('room') // each size starts with the room service away
     const context = await browser.newContext({ ...view.context, reducedMotion: 'reduce' })
     const page = await context.newPage()
@@ -112,7 +116,7 @@ try {
     await page.waitForSelector('.biome-banner:not([hidden]) .biome-banner-new', { timeout: 30_000 })
     // Long enough for the list request to fail and be retried at least once.
     await page.locator('.biome-banner:not([hidden])').first().screenshot({ path: join(out, `${view.name}-0-card-first-moment.png`) })
-    await sleep(6000)
+    await sleep(4000)
     const card = await page.evaluate(() => {
       const banner = document.querySelector('.biome-banner:not([hidden])')
       const button = banner.querySelector('.biome-banner-new')
