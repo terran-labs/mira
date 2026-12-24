@@ -18,6 +18,21 @@ import type { WorldTheme } from './score/WorldThemes'
 export const ALL = -1
 /** Beat, scale degree above the tonic (0 is the tonic, 7 an octave up), length in beats, and which bot. */
 export type HornNote = readonly [beat: number, degree: number, length: number, part: number]
+/**
+ * A gap the band leaves for whoever is listening to fill on their own horn. The melody stops, and
+ * each honk is the next note of it. Nobody has to: the band waits a little and finishes alone.
+ */
+export interface HornGap {
+  /** The notes their honks land on, in turn, as scale degrees. */
+  readonly degrees: readonly number[]
+  /** The beat from which a honk is one of those notes, and the beat on which the band gives up waiting. */
+  readonly from: number
+  readonly until: number
+  /** The band's own ending, counted from when it comes in. A note already honked is left out. */
+  readonly own: readonly HornNote[]
+  /** What it plays back once every note is filled, counted the same way. */
+  readonly cheer: readonly HornNote[]
+}
 export interface HornTune {
   readonly title: string
   /** Seconds a beat lasts when there is no music to keep time with. */
@@ -25,6 +40,7 @@ export interface HornTune {
   /** Only in these months, 1 to 12, on the host's calendar. */
   readonly months?: readonly number[]
   readonly notes: readonly HornNote[]
+  readonly gap?: HornGap
 }
 
 /** Notes in a row, one after the next from `at`: degrees with their lengths in beats. */
@@ -35,8 +51,10 @@ function line(at: number, part: number, ...notes: readonly (readonly [degree: nu
 
 const SHAVE: HornTune = {
   title: 'Shave and a Haircut', beat: .5,
-  // One bot calls; everyone answers with the two bits.
-  notes: [...line(0, 0, [0, 1], [-3, .5], [-3, .5], [-2, 1], [-3, 1]), ...line(5, ALL, [-1, 1], [0, 1])],
+  // One bot calls and stops, as anyone who knows the joke would. The two bits are yours; two
+  // beats after they were due, everyone answers for you.
+  notes: line(0, 0, [0, 1], [-3, .5], [-3, .5], [-2, 1], [-3, 1]),
+  gap: { degrees: [-1, 0], from: 3.5, until: 7, own: line(0, ALL, [-1, 1], [0, 1]), cheer: line(0, ALL, [0, .5], [2, .5], [4, 1]) },
 }
 /** By index, which is what travels: add at the end, never reorder. Index 0 is the world's own theme. */
 export const HORN_TUNES: readonly (HornTune | null)[] = [
@@ -144,9 +162,15 @@ export function replyLift(first: number, own: number): number {
   return Math.min(REPLY, Math.max(1, loud(first) / REPLY / loud(own)))
 }
 
+/** After one honk of two, how many beats the band waits for the next before playing it. */
+const NEXT_HONK = 2
+
 /** Times one tune, a sixteenth at a time. It keeps no clock of its own: the music's steps drive it. */
 export class HornBandPlayer {
   private tune: HornTune | null = null
+  /** What is being played: the tune's notes, then its ending, whose beats count from `from`. */
+  private notes: readonly HornNote[] = []
+  private from = 0
   private players: readonly HornPlayer[] = []
   private startAt = 0
   private perBeat = 0
@@ -155,6 +179,11 @@ export class HornBandPlayer {
   /** When the last step it was given ends and how long it was: where a clock of our own carries on from. */
   private until = 0
   private seconds = 0
+  /** The gap in the tune: when it opens on the audio clock, the honks it has had, the last one, and whether the band has moved on. */
+  private opens = Infinity
+  private honks = 0
+  private honkedAt = 0
+  private closed = false
 
   get playing(): boolean { return this.tune !== null }
   /** The first bot in line, who leads. */
@@ -162,11 +191,37 @@ export class HornBandPlayer {
 
   start(tune: HornTune | null, players: readonly HornPlayer[], startAt: number): void {
     if (!tune || !players.length || !Number.isFinite(startAt)) return
-    this.tune = tune; this.players = players; this.startAt = startAt
-    this.perBeat = this.count = this.next = this.until = this.seconds = 0
+    this.tune = tune; this.notes = tune.notes; this.players = players; this.startAt = startAt
+    this.perBeat = this.count = this.next = this.until = this.seconds = this.from = this.honks = 0
+    this.opens = Infinity; this.closed = false
   }
 
   stop(): void { this.tune = null; this.players = [] }
+
+  /**
+   * Somebody honks at `now` on the audio clock. If the band has left that note to them, the
+   * degree it lands on. `early` is how far ahead of the gap still counts, in seconds.
+   */
+  honk(now: number, early = 0): number | undefined {
+    const gap = this.tune?.gap
+    if (!gap || this.closed || this.honks >= gap.degrees.length || !(now + early >= this.opens)) return undefined
+    this.honkedAt = now
+    return gap.degrees[this.honks++]
+  }
+
+  /**
+   * The notes are done. With no gap, or once it has been dealt with, so is the tune. Otherwise the
+   * band comes in on the first whole beat after the honks have all been made, or after waiting long enough.
+   */
+  private atEnd(time: number): void {
+    const gap = this.tune?.gap, beat = this.perBeat * this.seconds, filled = gap !== undefined && this.honks >= gap.degrees.length
+    if (!gap || this.closed) { this.stop(); return }
+    if (this.count % this.perBeat !== 0) return
+    if (filled ? time < this.honkedAt + beat * .75 : this.honks ? time < this.honkedAt + beat * NEXT_HONK : this.count < gap.until * this.perBeat) return
+    this.closed = true; this.next = 0
+    this.notes = filled ? gap.cheer : gap.own.slice(this.honks)
+    this.from = this.count / this.perBeat - this.notes[0][0]
+  }
 
   /** One sixteenth of the music, `seconds` long from `time`; `position` counts them from a bar line. */
   step(time: number, seconds: number, position: number, sound: HornSound): void {
@@ -177,9 +232,10 @@ export class HornBandPlayer {
       // Wait for the half bar, so the tune falls in with the music.
       if (time < this.startAt || position % 8 !== 0) return
       this.perBeat = stepsPerBeat(tune, seconds)
+      if (tune.gap) this.opens = time + tune.gap.from * this.perBeat * seconds
     }
-    while (this.next < tune.notes.length && tune.notes[this.next][0] * this.perBeat <= this.count) {
-      const [, degree, length, part] = tune.notes[this.next++]
+    while (this.next < this.notes.length && (this.from + this.notes[this.next][0]) * this.perBeat <= this.count) {
+      const [, degree, length, part] = this.notes[this.next++]
       const hold = Math.min(HOLD_MAX, Math.max(NOTE_GAP, length * this.perBeat * seconds * .8)), n = this.players.length
       if (part !== ALL) sound(this.players[part % n], degree, degree + 2, time, hold, true)
       // Together, three horns share the chord on this note: its lower two notes, its upper two, and its outer two.
@@ -189,7 +245,7 @@ export class HornBandPlayer {
       }
     }
     this.count++
-    if (this.next >= tune.notes.length) this.stop()
+    if (this.next >= this.notes.length) this.atEnd(this.until)
   }
 
   /**

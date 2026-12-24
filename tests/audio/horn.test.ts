@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
 import { HORN_HZ } from '../../src/audio/Cues'
+import { HornBandPlayer, hornTune } from '../../src/audio/hornTunes'
 import { HORN_LEAST_HOLD, HORN_LETTING_GO, HORN_LONGEST } from '../../src/audio/HornVoice'
 import { muted } from '../../src/audio/params'
 import { Score } from '../../src/audio/score/Score'
@@ -63,6 +64,24 @@ describe('horn', () => {
     expect(left()).toBeLessThan(TOOT)
     pass(TOOT)
     expect(audio.heldHorns.size).toBe(0); expect(audio.cueStops.size).toBe(0)
+  })
+  // Bug caught: the "two bits" honked beside the bots landing on the plain horn's note (#1023), or a
+  // horn far down the road changing its tune.
+  it('plays the note the bots left you when you are beside them, and its own note otherwise', () => {
+    for (const [metres, own] of [[20, false], [200, true]] as const) {
+      const { audio, notes, pass } = fixture(null)
+      const tunes = audio.tunes = new HornBandPlayer()
+      audio.score = undefined
+      tunes.start(hornTune(1, null), [() => ({ x: metres, y: 0, z: 0 })], 0)
+      for (let i = 0; i < 16; i++) tunes.step(8 + i / 8, 1 / 8, i, () => {})
+      audio.hornDown(); pass(.3)
+      const first = notes[0].hz
+      audio.hornUp(); audio.hornDown()
+      expect(first === HORN_HZ).toBe(own)
+      expect(notes[2].hz).toBe(HORN_HZ)
+      if (!own) expect(first).toBeLessThan(HORN_HZ)
+      vi.restoreAllMocks()
+    }
   })
   // Bug caught: a quick tap cut to a click.
   it('gives a tap a whole toot', () => {

@@ -1,7 +1,7 @@
 /** Bots' horn tunes (#1023): the scores, and keeping time with the music. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GameAudio } from '../../src/audio'
-import { HORN_TUNES, HornBandPlayer, hornTune, NOTE_GAP, pickHornTune, stepsPerBeat, type HornSound } from '../../src/audio/hornTunes'
+import { HORN_TUNES, HornBandPlayer, hornTune, NOTE_GAP, pickHornTune, stepsPerBeat, type HornNote, type HornSound, type HornTune } from '../../src/audio/hornTunes'
 import { botTunes } from '../../src/audio/params'
 import { TUNE_BAND_MAX, TUNE_ROOM_GAP } from '../../shared/botTune'
 import { SOUNDSCAPE_CATALOG, type SoundscapeTarget } from '../../src/audio/score/soundscapes'
@@ -14,13 +14,21 @@ const heard = [
   ...HORN_TUNES.flatMap(tune => tune ? [{ tune, bpms: [58, 75, 88, 110, 130] }] : []),
 ]
 const seat = (i: number) => () => ({ x: i, y: 0, z: 0 })
-function perform(index: number, bots: number, bpm: number, theme = themes[0]) {
+/** Everything the band plays when nobody joins in. */
+const alone = (tune: HornTune): HornNote[] => [...tune.notes, ...(tune.gap?.own ?? []).map(([beat, ...note]): HornNote => [tune.gap!.until + beat, ...note])]
+/** `honks` are when somebody nearby presses their horn, on the same clock as the notes; the degrees they were given come back. */
+function perform(index: number, bots: number, bpm: number, theme = themes[0], honks: number[] = []) {
   const player = new HornBandPlayer(), notes: { bot: number; degree: number; upper: number; time: number; seconds: number }[] = []
   const sound: HornSound = (p, degree, upper, time, seconds) => notes.push({ bot: p()!.x, degree, upper, time, seconds })
   player.start(hornTune(index, theme), Array.from({ length: bots }, (_, i) => seat(i)), 0.4)
   const step = 15 / bpm
-  for (let i = 3; player.playing && i < 2000; i++) player.step(i * step, step, i % 16, sound)
-  return { notes, done: !player.playing, step }
+  const waiting = [...honks], given: (number | undefined)[] = []
+  // The music writes its notes a third of a second before they are heard, and a honk comes when it is heard.
+  for (let i = 3; player.playing && i < 2000; i++) {
+    while (waiting.length && waiting[0] <= i * step - .35) given.push(player.honk(waiting.shift()!))
+    player.step(i * step, step, i % 16, sound)
+  }
+  return { notes, given, done: !player.playing, step }
 }
 
 afterEach(() => { botTunes.value = botTunes.def.default })
@@ -29,7 +37,7 @@ describe('horn tunes', () => {
   // Bug caught: a melody whose notes smear into one long honk, or one that drones on, at some world's tempo.
   it('keeps every note apart and is over before the room would allow another', () => {
     for (const { tune, bpms } of heard) for (const bpm of bpms) {
-      const step = 15 / bpm, n = stepsPerBeat(tune, step), at = tune.notes.map(note => note[0] * n)
+      const step = 15 / bpm, n = stepsPerBeat(tune, step), at = alone(tune).map(note => note[0] * n)
       expect(at.every(Number.isInteger), tune.title).toBe(true)
       for (let i = 1; i < at.length; i++) expect((at[i] - at[i - 1]) * step, `${tune.title} at ${bpm}`).toBeGreaterThanOrEqual(NOTE_GAP - 1e-9)
       expect(at[at.length - 1] * step, `${tune.title} at ${bpm}`).toBeLessThan(TUNE_ROOM_GAP - 1)
@@ -49,7 +57,7 @@ describe('horn tunes', () => {
     for (let index = 0; index < HORN_TUNES.length; index++) for (let bots = 1; bots <= TUNE_BAND_MAX; bots++) {
       const { notes, done } = perform(index, bots, 88)
       expect(done).toBe(true)
-      expect(new Set(notes.map(n => n.time)).size).toBe(hornTune(index, themes[0])!.notes.length)
+      expect(new Set(notes.map(n => n.time)).size).toBe(alone(hornTune(index, themes[0])!).length)
       if (bots > 1) expect(new Set(notes.map(n => n.bot)).size).toBeGreaterThan(1)
       for (const n of notes) expect(n.upper).toBeGreaterThan(n.degree)
     }
@@ -60,6 +68,33 @@ describe('horn tunes', () => {
     const { notes, step } = perform(2, 2, 88)
     expect(notes[0].time).toBeGreaterThanOrEqual(0.4)
     expect(Math.round(notes[0].time / step) % 8).toBe(0)
+  })
+
+  // The bots stop before the "two bits" of Shave and a Haircut and leave them to the player (#1023).
+  it('gives a player the two bits, and answers them', () => {
+    const [shave, , , , cut] = perform(1, 3, 88).notes, beat = (cut.time - shave.time) / 3
+    const { notes, given, done } = perform(1, 3, 88, themes[0], [cut.time + 2 * beat, cut.time + 3 * beat])
+    expect(given).toEqual([-1, 0])
+    const answer = notes.filter(n => n.time > cut.time)
+    // Bug caught: the band playing the player's notes over them, or never noticing.
+    expect(Math.min(...answer.map(n => n.time))).toBeGreaterThan(cut.time + 3 * beat)
+    expect(answer[0].degree).toBe(0)
+    expect(done).toBe(true)
+  })
+  // Bug caught: a tune left hanging for ever, waiting for somebody who never honks, or honks only once.
+  it('finishes by itself for whoever does not join in, or gives up half way', () => {
+    const last = (r: ReturnType<typeof perform>) => new Set(r.notes.filter(n => n.time > r.notes[4].time).map(n => n.time)).size
+    const quiet = perform(1, 3, 88), cut = quiet.notes[4].time, half = perform(1, 3, 88, themes[0], [cut + .7])
+    expect(quiet.done).toBe(true); expect(last(quiet)).toBe(2)
+    expect(half.given).toEqual([-1]); expect(half.done).toBe(true); expect(last(half)).toBe(1)
+  })
+  // Bug caught: your ordinary horn changing its note because some bots were in the middle of a tune.
+  it('leaves a honk alone before the gap, after it, and in every other tune', () => {
+    const [shave, , , , cut] = perform(1, 3, 88).notes, beat = (cut.time - shave.time) / 3
+    expect(perform(1, 3, 88, themes[0], [cut.time - beat, cut.time + 4.1 * beat]).given).toEqual([undefined, undefined])
+    for (let index = 0; index < HORN_TUNES.length; index++) if (index !== 1) {
+      expect(perform(index, 3, 88, themes[0], [1, 2, 3, 4, 5, 6]).given.every(d => d === undefined)).toBe(true)
+    }
   })
 
   it('does not repeat itself, and keeps Jingle Bells for December', () => {

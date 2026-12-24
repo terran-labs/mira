@@ -37,6 +37,8 @@ interface HeldHorn {
   minor: boolean
   /** Which part of the chord it takes (`convoyHorn`). */
   part: number
+  /** The note of the bots' tune it has filled in, as a scale degree: then it keeps to that and no chord. */
+  degree?: number
   /** Where it is, for another player's. */
   at?: () => Position | undefined
   node: AudioNode
@@ -62,6 +64,10 @@ const TUNE_LEVEL = .8
 const TUNE_SOLO_LEVEL = 1.13
 /** Metres past which a bot tune's horn is too faint to be worth making. */
 const TUNE_REACH = 250
+/** Metres from the first bot within which a honk can fill the gap it left in a tune: as near as they play to anybody. */
+const TUNE_JOIN = 80
+/** Seconds early another player's honk may be and still fill it: their music, and so their bots, may be that far ahead of ours. */
+const TUNE_EARLY = 1
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -1392,9 +1398,14 @@ export class GameAudio implements System {
     o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
-  /** Metres from the listener to the nearest image of `at`. */
-  private distanceTo(at: Position): number {
-    const size = this.worldSize(), here = this.position
+  /** A horn sounded at `at`: the note of the bots' tune it fills in, if they are close by and have left it one. */
+  private tuneHonk(at: Position, early: number): number | undefined {
+    const first = this.tunes?.first?.()
+    return first && finitePos(first) && this.distanceTo(first, at) < TUNE_JOIN ? this.tunes.honk(this.context!.currentTime, early) : undefined
+  }
+  /** Metres from the listener, or from `here`, to the nearest image of `at`. */
+  private distanceTo(at: Position, here: Position = this.position): number {
+    const size = this.worldSize()
     return Math.hypot((size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, at.y - here.y, (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z)
   }
   /** With no music, G major: the pitch the plain horn has then. */
@@ -1440,7 +1451,9 @@ export class GameAudio implements System {
     const route = this.cueRoute('horn', position, at !== undefined)
     if (!route) return
     const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }
+    horn.degree = this.tuneHonk(position ?? this.position, at ? TUNE_EARLY : 0)
     const note: CueOptions = convoyHorn(horn.part, horn.root, horn.minor, {})
+    if (horn.degree !== undefined) { note.hz = this.tuneHz(horn.degree); note.ratio = this.tuneHz(horn.degree + 2) / note.hz }
     note.level = hornLevel.value
     const stop = () => horn.voice.stop()
     horn.voice = new HornVoice(this.context!, route.node, note, longest, () => {
@@ -1458,6 +1471,7 @@ export class GameAudio implements System {
         if (!at) { horn.voice.release(); continue }
         this.placePanner(horn.node, at)
       }
+      if (horn.degree !== undefined) continue
       const root = this.score?.hornHz ?? horn.sent, minor = this.score?.hornMinor === true
       if (root === horn.root && minor === horn.minor) continue
       horn.root = root; horn.minor = minor

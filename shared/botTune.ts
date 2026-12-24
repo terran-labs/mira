@@ -1,6 +1,7 @@
 /**
  * Bots play a tune on their horns together (issue 1023), agreed by the room so everyone hears
- * the same bots start the same tune at the same moment.
+ * the same bots play the same tune. Each client starts it on the next half bar of its own music,
+ * so players hear it up to about a second apart.
  *
  * One small message starts a whole tune. The host, which drives the bots, names the tune and
  * who plays, first in line first; the room checks that and relays it to everyone, the host
