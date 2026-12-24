@@ -991,9 +991,12 @@ export class ChaseCamera implements System {
       if (editable(event.target) || this.game.input.suspended || this.game.input.typing || event.ctrlKey || event.metaKey) return
       this.keys.add(event.code)
       if (event.code === 'KeyC' && !event.repeat) {
-        // Release old driving keys before entering roam, then capture its controls below.
-        for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
         const nextMode = nextCameraMode(camMode.value)
+        // Release old driving keys before entering roam, then capture its controls below. In every
+        // other mode the same keys still drive, so a held one stays held (#951).
+        if (nextMode === CAMERA_MODE.roam) {
+          for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ShiftLeft']) window.dispatchEvent(new KeyboardEvent('keyup', { code }))
+        }
         params.set(camMode.def.id, nextMode); event.preventDefault()
         if (this.director.active) this.yieldDirector(nextMode !== CAMERA_MODE.ride)
       }
