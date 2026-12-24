@@ -14,7 +14,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, attribute, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
+  Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
 } from 'three/tsl'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import RAPIER from '@dimforge/rapier3d-compat'
@@ -35,6 +35,8 @@ import {
 } from './marsRegolith'
 import { MARS_ROCK_SKIRT_DEPTH, type MarsRock, plantMarsRocks } from './marsRockLayout'
 import { buildWindRock } from './marsRockShapes'
+import { dressWindRock, marsRockGround } from './marsRockSurface'
+import { terrainBlendWidth } from './material'
 import type { HeightSampler } from './sampler'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from './caves/cavernLayout'
@@ -84,6 +86,17 @@ fn marsRockSurfaceF16(broad : f32, micro : f32, ny : f32, strata : f32) -> vec4<
   return vec4<f32>(vec3<f32>(col), f32(rough));
 }
 `)
+
+/** Whether either kind shows one of the new looks: both then share their surface. */
+const windCut = (): boolean => marsSlabVariant.value > 0 || marsVentifactVariant.value > 0
+
+/** `g` with one block's `marsGround` beside it: the vertices and the index stay shared. */
+function grounded(g: THREE.BufferGeometry, ground: THREE.InstancedBufferAttribute): THREE.BufferGeometry {
+  const own = new THREE.BufferGeometry().setIndex(g.index)
+  for (const [name, a] of Object.entries(g.attributes)) own.setAttribute(name, a)
+  own.boundingSphere = g.boundingSphere
+  return own.setAttribute('marsGround', ground)
+}
 
 /** Read the selected pair once when the instanced geometry is built. */
 export function buildMarsRockGeometry(variant: 0 | 1, detail: 1 | 3): THREE.BufferGeometry {
@@ -526,6 +539,8 @@ export class MarsRocks implements System {
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera,
     private readonly streamColliders = false,
+    /** Whether the ground's snow is drawn with half-float noise, so the ice on a rock matches it. */
+    private readonly snowF16: () => boolean = () => false,
   ) {
     this.group.name = 'mars-basalt-rocks'
     freezeMatrix(this.group)
@@ -546,6 +561,11 @@ export class MarsRocks implements System {
     mat.name = 'Mars basalt float rocks'
     if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(mat, 0.84)
+    if (windCut()) {
+      dressWindRock(mat)
+      applyCurve(mat)
+      return mat
+    }
     const p = positionWorld as N
     const nW = normalWorld as N
     const camDist = p.sub(cameraPosition).length().toVarying('vMarsRockDist')
@@ -565,15 +585,13 @@ export class MarsRocks implements System {
     // Subtle sedimentary mineral lamination across dark basaltic boulders.
     const strata = (fastNoise3(vec3(p.x.mul(0.55), p.y.mul(2.8), p.z.mul(0.55)).add(13.7)) as N).mul(0.5).add(0.5).toVar()
 
-    // Reduce dust on exposed flutes and crests. Shelter in pits and on the
-    // lee slope survives even when the placement stretches a rock very wide.
-    const wear = attribute('marsWear', 'vec2') as N
-    const exposure = wear.x.mul(micro.sub(0.5).mul(0.48).add(1))
-    const dustSlope = nW.y.sub(exposure)
+    // Fractured dark charcoal-brown basalt on wind-scoured steep & lower facets (sun-polished sheen).
+    // Iron-oxide ochre dust mantle accumulated on upward-facing facets (`normalWorld.y > 0.28`).
+    // Dust-mantled tops stay chalky matte (~0.93); fractured basalt sides glint crisply (~0.52..0.58).
     const surf = Fn((_: unknown[], builder: N) => {
       if (useShaderF16(builder)) {
         enableF16(builder)
-        return marsRockSurfaceF16({ broad, micro, ny: dustSlope, strata })
+        return marsRockSurfaceF16({ broad, micro, ny: nW.y, strata })
       }
       const darkBasalt = mix(
         color(0x231c1b),
@@ -581,7 +599,7 @@ export class MarsRocks implements System {
         broad.mul(0.58).add(micro.mul(0.27)).add(strata.mul(0.15)),
       )
       const ironBand = mix(darkBasalt, color(MARS_COLORS.hematiteBed), nodeSmoothstep(float(0.52), float(0.88), strata).mul(0.34))
-      const dustMask = nodeSmoothstep(float(0.28), float(0.76), dustSlope.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
+      const dustMask = nodeSmoothstep(float(0.28), float(0.76), nW.y.add(broad.sub(0.5).mul(0.26)).add(micro.sub(0.5).mul(0.14))).toVar()
       const ochreDust = mix(color(0x9a522e), color(MARS_COLORS.ochreCrest), broad.mul(0.55).add(0.28))
       const c = mix(ironBand, ochreDust, dustMask.mul(0.86))
       const r = mix(
@@ -591,14 +609,8 @@ export class MarsRocks implements System {
       ).clamp(0.50, 0.96)
       return (c as N).xyz.toVec4(r)
     })().toVar()
-    // A little windblown sand at the seated foot, including on ice. Break
-    // the drift along the windward face so it cannot outline the whole rock.
-    const foot = wear.y.add(micro.sub(0.5).mul(0.08)).add(broad.sub(0.5).mul(0.10))
-    const drift = nodeSmoothstep(float(0.14), float(0.22), foot)
-      .mul(float(1).sub(nodeSmoothstep(float(0.24), float(0.34), foot)))
-      .mul(float(1).sub(nodeSmoothstep(float(0.18), float(0.65), wear.x))).mul(0.58).toVar()
-    const col = mix(surf.xyz, color(0xb9895c), drift)
-    const rough = mix(surf.w, float(MARS_DUST_ROUGHNESS), drift)
+    const col = surf.xyz
+    const rough = surf.w
 
     // Close-up basalt fracture & vesicular pitting bump normal (fades cleanly by 60 m).
     const bumpH = Fn(() => {
@@ -712,6 +724,7 @@ export class MarsRocks implements System {
     const e = new THREE.Euler()
     const v = new THREE.Vector3()
     const sc = new THREE.Vector3()
+    const groundOf = windCut() ? marsRockGround(data, this.sampler, terrainBlendWidth.value, this.snowF16()) : null
 
     for (const { bx, bz, v0, v1 } of byBlock.values()) {
       const cx = (bx + 0.5) * ROCK_BLOCK
@@ -724,7 +737,10 @@ export class MarsRocks implements System {
       const variants: readonly [0 | 1, MarsRock[]][] = [[0, v0], [1, v1]]
       for (const [vi, list] of variants) {
         if (!list.length) continue
-        const fine = new THREE.InstancedMesh(fineGeos[vi], material, list.length)
+        // The block's own view of the shared mesh, so each rock can carry the ground it stands on.
+        const ground = groundOf ? new THREE.InstancedBufferAttribute(new Float32Array(list.length * 4), 4) : null
+        const shape = (g: THREE.BufferGeometry) => ground ? grounded(g, ground) : g
+        const fine = new THREE.InstancedMesh(shape(fineGeos[vi]), material, list.length)
         let low = Infinity
         let high = -Infinity
         for (let i = 0; i < list.length; i++) {
@@ -733,11 +749,16 @@ export class MarsRocks implements System {
           q.setFromEuler(e)
           m.compose(v.set(r.x - cx, r.y, r.z - cz), q, sc.set(r.sx, r.sy, r.sz))
           fine.setMatrixAt(i, m)
+          if (ground && groundOf) {
+            // Block coordinates: the block moves whole when the world wraps.
+            const g = groundOf(r)
+            ground.setXYZW(i, g.y - g.gx * (r.x - cx) - g.gz * (r.z - cz), g.gx, g.gz, g.ice)
+          }
           if (r.y < low) low = r.y
           if (r.y + r.sy > high) high = r.y + r.sy
         }
         fine.instanceMatrix.needsUpdate = true
-        const coarse = new THREE.InstancedMesh(coarseGeos[vi], material, list.length)
+        const coarse = new THREE.InstancedMesh(shape(coarseGeos[vi]), material, list.length)
         coarse.instanceMatrix = fine.instanceMatrix
 
         const halfR = ROCK_BLOCK * 0.78
@@ -1020,8 +1041,11 @@ export class MarsRocks implements System {
     for (let i = 0; i < this.blocks.length; i++) {
       const b = this.blocks[i]
       this.group.remove(b.group)
-      for (const m of b.fine) { m.dispose(); retire(m) }
-      for (const m of b.coarse) { m.dispose(); retire(m) }
+      for (const m of [...b.fine, ...b.coarse]) {
+        m.dispose()
+        if (m.geometry.hasAttribute('marsGround')) m.geometry.dispose()
+        retire(m)
+      }
     }
     this.blocks = []
     this.shoreBoulders?.clear()
