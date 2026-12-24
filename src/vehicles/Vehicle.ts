@@ -34,7 +34,7 @@ import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } fro
 import type { Terrain } from '../world/Terrain'
 import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
-import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
+import { detailDistances, detailLevel, shadowFar, type VehicleDetail } from './skins/mergeStatic'
 import type { VehicleKind } from './index'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
 
@@ -1358,6 +1358,7 @@ export abstract class Vehicle implements System {
       if(!this.zorb.active)return
       this.zorbShield=acquireZorbShield(this.game.scene)
     }
+    this.zorbShield.setDetail(detailLevel(distance, !this.isLocal, this.zorbShield.detail))
     const cheap=levelNumber(graphicsLevel.value)===0||(!this.isLocal&&distance>ZORB_CHEAP_DISTANCE)
     if(!this.zorbShield.update(dt,this.zorb,this.object,this.energyTint(),cheap)){
       releaseZorbShield(this.zorbShield);this.zorbShield=null

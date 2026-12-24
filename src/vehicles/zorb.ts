@@ -75,6 +75,22 @@ import { fastNoise3 } from '../core/shaderF16'
 // Game/Settings.js 80-83 and 733-780. ramoSpheres defaults to 0 there (shields off) and the
 // "RORBs Enabled" toggle sets it to .5; zorb mode is per player here, so .5 is the default.
 export const zorbSize = defineParam({ id: 'zorb.size', label: 'Ball size', group: 'Zorb', scope: 'world', default: 0.5, min: 0.001, max: 1, step: 0.001 })
+
+export const zorbField = defineParam<number>({
+  id: 'zorb.field', label: 'Shield field', group: 'Zorb', scope: 'client',
+  default: 0, min: 0, max: 3, step: 1, choices: [0, 1, 2, 3],
+})
+const study = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('study1065')
+if (study && /^[0-3]$/.test(study)) zorbField.value = Number(study)
+
+// Phase weights for plasma, latitude and two crossed lobes. A unit direction
+// avoids UV seams at the poles. All four looks use the same noise and pipeline.
+const fields = [
+  new THREE.Vector4(10, 0, 0, 0),
+  new THREE.Vector4(2.8, 12, 3, 0),
+  new THREE.Vector4(4, 0, 19, -8),
+  new THREE.Vector4(2, -5, 0, 27),
+]
 /** 0 disables zorbing, as the "XORBs Available" toggle did (Messaging.js 67). */
 export const zorbSpeed = defineParam({ id: 'zorb.speed', label: 'Roll speed (m/s²)', group: 'Zorb', scope: 'world', default: 7, min: 0, max: 14, step: 0.1 })
 export const zorbAgility = defineParam({ id: 'zorb.agility', label: 'Sideways agility (m/s²)', group: 'Zorb', scope: 'world', default: 0, min: -7, max: 7, step: 0.1 })
@@ -1332,6 +1348,7 @@ export interface ShieldData {
   morphDetail?: number
   /** 1 for Minimal or distant (>120 m) shields that skip plasma noise; 0 for full plasma marble. */
   cheap?: number
+  field?: number
 }
 const shieldData = (object: THREE.Object3D | null | undefined): ShieldData | undefined =>
   object?.userData.zorbShield as ShieldData | undefined
@@ -1433,11 +1450,12 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   })
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
+  const field = uniform(fields[0]).onObjectUpdate(({ object }) => fields[shieldData(object)?.field ?? 0] ?? fields[0])
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
   const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * morphLightSeen(object, camera))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
-  // Shared per-vertex noise varying on the 64x32 unit sphere:
+  // Shared per-vertex noise varying on each unit sphere:
   //  - morph (`isMorph = 1`): `.x` holds slow drifting wisp noise (freq 2.3), skipping domain warp.
   //  - full shield (`isMorph = 0, isCheap = 0`): `.xyz` holds domain warp (freq 1.92), halving
   //    fragment 3D Perlin noise cost (3 vs 6) and skipping morph wisp noise.
@@ -1641,7 +1659,11 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             // drifts slowly, so the pattern swirls rather than just sliding.
             const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
             const n = fastFractal3(p.add(vZorbAux.mul(1.3)), 3, 2, 0.5).toVar()
-            const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
+            // Bend the existing plasma ridges into belts, crossing currents or
+            // fans. The default weights preserve the original marble.
+            const phase = n.mul(field.x).add(dir.y.mul(field.y))
+              .add(dir.x.mul(dir.z.mul(field.z).add(dir.y.mul(field.w))))
+            const base = float(1).sub(abs(sin(phase))).toVar()
             const ridge = base.pow(5).toVar()
             // Inside each ridge, a hair of hotter light (#825).
             const marble = ridge.mul(0.62).add(ridge.pow(4).mul(0.7)).add(n.mul(0.13).add(0.14))
@@ -1687,17 +1709,20 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
 
 let shared: {
   shield: THREE.MeshBasicNodeMaterial
-  geometry: THREE.SphereGeometry
+  wildlife?: THREE.SphereGeometry
+  levels: readonly THREE.SphereGeometry[]
   users: number
 } | null = null
 
-function acquireShared() {
+function acquireShared(): NonNullable<typeof shared> {
   shared ??= {
     // One unified material for shield (full/cheap), morph (all 3 styles), and both water halves:
     // which half a draw is comes from its mesh (waterHalfWeight 'auto'), and morph vs shield and
     // cheap vs full are per-object uniforms, so every mode shares one shader and one pipeline.
     shield: shieldMaterial('auto'),
-    geometry: new THREE.SphereGeometry(1, 64, 32),
+    // Even during a fold at the waterline there can be at most four draws:
+    // the shell and the fold on each side. Their combined cost fits one body.
+    levels: [new THREE.SphereGeometry(1, 60, 26), new THREE.SphereGeometry(1, 26, 13), new THREE.SphereGeometry(1, 12, 6)],
     users: 0,
   }
   shared.users++
@@ -1706,13 +1731,17 @@ function acquireShared() {
 
 function releaseShared(): void {
   if (!shared || --shared.users > 0) return
-  shared.shield.dispose(); shared.geometry.dispose()
+  shared.shield.dispose()
+  shared.wildlife?.dispose()
+  for (const g of shared.levels) g.dispose()
   shared = null
 }
 
 /** Shared warmed Zorb shield material and unit sphere geometry, for planetary wildlife shields. */
 export function acquireZorbShieldShared(): { shield: THREE.MeshBasicNodeMaterial; geometry: THREE.SphereGeometry } {
-  return acquireShared()
+  const assets = acquireShared()
+  const geometry = assets.wildlife ??= new THREE.SphereGeometry(1, 64, 32)
+  return { shield: assets.shield, geometry }
 }
 
 /** Release a lease obtained from `acquireZorbShieldShared`. */
@@ -1776,7 +1805,7 @@ export function warmZorbShields(game: Game): System {
   }
   const prepare = (index?: number): THREE.Mesh[] => {
     if (!materials) return []
-    const { geometry, shield } = materials
+    const { levels, shield } = materials
     // One unified pipeline covers shield (full/cheap), morph (all 3 styles), and both water halves.
     if (index !== undefined && index !== 0) return []
     const forward = game.camera.getWorldDirection(tmpV)
@@ -1786,7 +1815,7 @@ export function warmZorbShields(game: Game): System {
       idle.prepareForWarm(game.scene, game.camera, forward)
       return [idle.mesh]
     }
-    const mesh = fallbackMeshes[0] ??= new THREE.Mesh(geometry, shield)
+    const mesh = fallbackMeshes[0] ??= new THREE.Mesh(levels[0], shield)
     mesh.material = shield
     mesh.renderOrder = 2
     mesh.frustumCulled = false
@@ -1874,6 +1903,9 @@ export class ZorbShield implements ShieldData {
   readonly tetherDir = new THREE.Vector3(0, 1, 0)
   /** Current cheap-mode flag (1 for Minimal or distant remote shields, 0 for full plasma marble). */
   cheap = 0
+  field = zorbField.value
+  private level: 0 | 1 | 2 = 0
+  get detail(): 0 | 1 | 2 { return this.level }
   /** A hop's swell, as a fraction of the radius, easing back to 0. */
   swell = 0
   /** The springy lock's wobble, as a fraction of the radius, and its rate: a damped spring set ringing at the lock. */
@@ -1888,16 +1920,16 @@ export class ZorbShield implements ShieldData {
   private disposed = false
 
   constructor(private readonly scene: THREE.Object3D) {
-    this.mesh = new THREE.Mesh(this.materials.geometry, this.materials.shield)
+    this.mesh = new THREE.Mesh(this.materials.levels[0], this.materials.shield)
     this.mesh.name = 'zorb-shield'
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
     this.mesh.renderOrder = 2
     this.mesh.userData.zorbShield = this
-    this.beyond = new THREE.Mesh(this.materials.geometry, this.materials.shield)
+    this.beyond = new THREE.Mesh(this.materials.levels[0], this.materials.shield)
     this.beyond.userData.zorbShield = this
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2, 8)
-    this.morph = new THREE.Mesh(this.materials.geometry, this.materials.shield)
+    this.morph = new THREE.Mesh(this.materials.levels[0], this.materials.shield)
     this.morph.name = 'zorb-morph'
     this.morph.castShadow = false
     this.morph.receiveShadow = false
@@ -1905,12 +1937,20 @@ export class ZorbShield implements ShieldData {
     this.morph.visible = false
     this.morph.userData.zorbShield = this
     this.morph.userData.zorbMorph = true
-    this.morphBeyond = new THREE.Mesh(this.materials.geometry, this.materials.shield)
+    this.morphBeyond = new THREE.Mesh(this.materials.levels[0], this.materials.shield)
     this.morphBeyond.userData.zorbShield = this
     this.morphBeyond.userData.zorbMorph = true
     this.detachMorphHalf = attachWaterHalf(this.morph, this.morphBeyond, 2, 8)
     this.mesh.add(this.morph)
     scene.add(this.mesh)
+  }
+
+  /** Swap the whole shell at once. Neither the water split nor the fold can lag a frame. */
+  setDetail(level: 0 | 1 | 2): void {
+    if (this.level === level) return
+    this.level = level
+    const sphere = this.materials.levels[level]
+    this.mesh.geometry = this.beyond.geometry = this.morph.geometry = this.morphBeyond.geometry = sphere
   }
 
   /**
@@ -2026,6 +2066,7 @@ export class ZorbShield implements ShieldData {
       this.tint.set(accent)
     }
     this.cheap = cheap ? 1 : 0
+    this.field = zorbField.value
     // The shield mesh keeps world rotation identity, so its child takes the vehicle's whole.
     const morphVisible = fast && this.light > 0.01
     this.morph.visible = morphVisible
@@ -2055,6 +2096,8 @@ export class ZorbShield implements ShieldData {
 
   /** Reset simulation state and park off-scene so pooled shields incur zero idle draws. */
   resetForPool(): void {
+    this.setDetail(0)
+    this.field = zorbField.value
     this.fold = 0
     this.morphLight = 0
     this.morphStyle = 1
