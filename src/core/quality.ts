@@ -97,7 +97,7 @@ export const LEVELS: readonly LevelBudget[] = [
  * clearcoat vehicles, water detail, and ground cover.
  */
 export const MOBILE_LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'base' },
   { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 0.9, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -178,6 +178,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
   // near lake pixel, so High and up only. The phone path never draws them.
   'water.lakeStreaks': [0, 0, 0, D, D, D],
+  // River bed stones (#816, water/riverBed.ts): how many sizes are drawn near the camera. Phones up to
+  // High read one drawn texture of all three instead.
+  'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
@@ -253,6 +256,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
   'post.taauScale': [D, D, D, D, 1, 1],
+  // The upscaler on a level that draws no effects: phones only, below (#1041).
+  'post.upscaleAlone': [false, false, false, false, false, false],
   'post.ao': off4,
   // Screen-space contact shadows disabled across all tiers (#672: doubled over CSM under tires on slopes).
   'post.contact': [0, 0, 0, 0, 0, 0],
@@ -383,8 +388,13 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // Minimal has the chain on a phone, for its upscaler (#1041).
+  'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
   'post.taauScale': [0.65, 0.7, 0.75, 0.85, 0.85, 0.9],
+  // Minimal and Low draw no effects, and used to ignore the row above and shade the whole canvas:
+  // on a Pixel 11 Pro a chosen Low cost 2.4 ms more than Medium (#1041).
+  'post.upscaleAlone': [true, true, false, false, false, false],
   'post.ao': [0, 0, 0, 0, 0, D],
   'post.contact': [0, 0, 0, 0, 0, D],
   'post.clouds': [0, 0, 0, 0, D, D],
@@ -1145,8 +1155,10 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
     this.postHeldOff = false; this.heldTerrainRadius = null
-    // On a hot phone, also release any resolution boost above 1.0 so the lower level starts cool.
-    const mapped = this.mobile && this.resolution === null && from.pixelRatio > 1 ? { ...from, pixelRatio: 1 } : from
+    // On a hot phone, also release any resolution boost: the lower level starts no sharper than its
+    // own starting ratio (#1041; a boosted Medium used to arrive at Low at 1.0, not 0.85).
+    const start = startRatio(this.level, this.devicePixelRatio, this.resolution, this.ratioCap())
+    const mapped = this.mobile && this.resolution === null && from.pixelRatio > start ? { ...from, pixelRatio: start } : from
     this.rung = this.mapRung(mapped)
     return this.change('thermal')
   }
@@ -1925,9 +1937,38 @@ export class QualityController implements QualitySource {
   /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void, rollbackShading?: () => void) => void = (_label, apply) => apply()
 
+  /** Counts the player's level choices, so a late fallback never replaces a newer one. */
+  private levelChoices = 0
+  /** The change that puts a level back, known by itself: one the shell drops leaves nothing set. */
+  private levelReturn: (() => void) | null = null
+  /**
+   * Remember the level a covered change is about to replace. The returned function puts it back with
+   * its pin and the player's own settings, and says whether there was a level to put back: nothing
+   * automatic may change the level a player chose, pin Auto or clear their settings (#931).
+   * `change` is what is about to be applied.
+   */
+  holdLevel(change: () => void): () => boolean {
+    // It is itself such a return: if that runs out of time too, it ends there.
+    if (change === this.levelReturn) return () => false
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices
+    return () => {
+      if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
+      this.manualChange(level, this.levelReturn = () => {
+        if (this.disposed || this.levelChoices !== choices) return
+        this.governor.reset(level, 'manual')
+        this.governor.levelPinned = levelPinned
+        this.overrides = { ...overrides }
+        this.lastReason = 'manual'
+        this.reapply = true
+        this.apply('governor', true) // not 'player', which clears the settings just put back
+      })
+      return true
+    }
+  }
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
     if (this.disposed) return
+    this.levelChoices++
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return
@@ -2374,8 +2415,9 @@ export class QualityController implements QualitySource {
     const postOnVal = Boolean(this.overrides['post.on'] ?? preset['post.on'] ?? params.get('post.on')?.value)
     const aaModeVal = Number(params.get('post.aaMode')?.value ?? 0)
     const taauPresetVal = Boolean(params.get('post.taauPreset')?.value ?? true)
+    const upscaleAlone = Boolean(this.overrides['post.upscaleAlone'] ?? preset['post.upscaleAlone'] ?? false)
     const levelEffects = budget.postTier === 'lite' || budget.postTier === 'full'
-    const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && levelEffects))
+    const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && (levelEffects || upscaleAlone)))
     g.setTaauAuto(taauActive && !('post.taauScale' in this.overrides), by === 'start')
     const s = g.settings
     this.appliedLevel = level
