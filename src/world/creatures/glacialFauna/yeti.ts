@@ -337,7 +337,17 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   lid.finish(true)
   skin.finish(true)
   wet.finish(true)
-  glass.finish(true)
+  glass.finish(true, (surface, level) => {
+    if (level !== 1) return
+    // The middle loft skips the ring through the near glint. Carry it on
+    // the nearest upper iris vertex in each eye, clear of the pupil.
+    const { position, color } = surface.attributes
+    for (let i = 0; i < position.count; i++) {
+      const z = position.getZ(i)
+      if (position.getX(i) > .038 && Math.hypot(position.getY(i) / e - .52,
+        (z - Math.sign(z) * .143) / e - .38) < .13) color.setXYZ(i, sky.r, sky.g, sky.b)
+    }
+  })
 }
 
 /** No world required. Use a batch to share one skeleton between the three skins. */
