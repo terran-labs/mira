@@ -42,8 +42,9 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   const tufts = new Sculpt(ctx,ears,'Rounded ears')
   for (const s of sides) {
     // The cheek is .085 wide here and furred: an eye centred inside it showed as a speck, or
-    // not at all from the side. It now sits on the cheek, a little larger.
-    gaze.oval([0,0,s*.088],[.017,.013,.012],0x090e18,.15,9)
+    // not at all from the side. It now sits on the cheek, a little larger. From thirty metres,
+    // where the far level starts, it is about a pixel on a phone.
+    gaze.oval([0,0,s*.088],[.017,.013,.012],0x090e18,.15,9,true)
     gaze.oval([.005,.004,s*.0985],[.003,.003,.002],0xebfeff,0,5)
     tufts.loft([[0,-.039,s*.067,.033,.031],[.002,.009,s*.076,.031,.028],
       [.002,.038,s*.081,.012,.012]],
