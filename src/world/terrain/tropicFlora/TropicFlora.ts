@@ -270,6 +270,7 @@ export class TropicFlora implements System {
             scale: site.scale,
             radius: 4.6 * site.scale,
             shape: sunscrollShape,
+            hard: tropicHardShape(0),
             tilt: item.tilt,
           })
         }

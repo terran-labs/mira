@@ -155,3 +155,38 @@ export function hardFootprint(shape: HardShape, girth: number, scale: number, wi
   }
   return reach
 }
+
+/**
+ * A standing plant's body: the capsules of its trunk and stems, which lean together on one spring
+ * along the mushrooms' curve, and its roots, which stay planted.
+ */
+export interface StandContact {
+  /** Trunk and stems, in the plant's frame at rest. */
+  capsules: HardCapsule[]
+  /** Roots, in the plant's frame. Never posed. */
+  roots: HardCapsule[]
+  /** Metres from root to top as planted. */
+  height: number
+  /** Metres up the main trunk the bend curve runs; above it everything rides the curve's tangent. */
+  neck: number
+  /** Radians: the most it leans. */
+  sway: number
+  /** Inertia against a push, as a mushroom's (`mushroomResistance`): 1 for a slight plant, more with size. */
+  resistance: number
+}
+
+/** A standing plant's body from its recorded shape and how it is planted. */
+export function standContact(shape: HardShape, girth: number, scale: number, yaw: number, contact: VegContact): StandContact {
+  const trunk = mainTrunk(shape)
+  const neck = Math.max(0.5, (trunk ? trunk.points[trunk.points.length - 3] : shape.height) * scale)
+  // As a chain's (plantChain.ts): a grown 3.6 m mushroom resists 2.5, growing as the square of
+  // size; a trunk slighter than a cubic metre for each metre of height gives a little more.
+  const volume = Math.PI * contact.bumperRadius * contact.bumperRadius * contact.height
+  const resistance = Math.pow(Math.max(0.5, 2.5 * (contact.height / 3.6) ** 2
+    * Math.min(1, Math.sqrt(volume / Math.max(0.1, contact.height)))), 0.85)
+  return {
+    capsules: hardCapsules(shape, girth, scale, yaw, ['trunk', 'stem']),
+    roots: hardCapsules(shape, girth, scale, yaw, ['root']),
+    height: contact.height, neck, sway: Math.max(1e-3, contact.sway), resistance,
+  }
+}

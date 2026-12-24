@@ -68,6 +68,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 3.4 * p.scale,
         shape: fernShape,
+        hard: fireHardShape('fern'),
         tilt: entry.tilt,
       })
     } else if (p.kind === 'cycad') {
@@ -80,6 +81,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 2.2 * p.scale,
         shape: cycadShape,
+        hard: fireHardShape('cycad'),
         tilt: entry.tilt,
       })
     } else {

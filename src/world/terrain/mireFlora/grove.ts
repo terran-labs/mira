@@ -16,7 +16,7 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
-import { grow, species, type Kind, type Tier } from './flora'
+import { grow, mireHardShape, species, type Kind, type Tier } from './flora'
 import { paintVeins, surface } from './surface'
 
 export type Water = (x: number, z: number) => number
@@ -134,6 +134,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       scale: p.scale,
       radius,
       shape,
+      hard: mireHardShape(p.kind),
       soft: floating,
       softBend: floating ? 0.42 : undefined,
       wake: radius + 14,

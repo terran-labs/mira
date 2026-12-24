@@ -14,7 +14,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
 import type { HardShape } from './hardParts'
-import { type HardCapsule, hardCapsules, hardFootprint } from './vegetationContact'
+import { type HardCapsule, hardCapsules, hardFootprint, standContact, vegetationContact } from './vegetationContact'
 
 const TRUNK_CELL = 32
 const TRUNK_WAKE = 65
@@ -80,6 +80,11 @@ export interface SpringPlantSite {
   softBend?: number
   /** Optional override for SpringFlora wake distance (m). */
   wake?: number
+  /**
+   * The trunks, stems and roots its generator draws (issue 1011). With it, a plant that is solid and
+   * taller than a vehicle stands on capsules along its trunk and never folds; any other keeps its chain.
+   */
+  hard?: HardShape
   /** Live root-pivot tilt updated in place by SpringFlora (identity at rest). */
   tilt: THREE.Quaternion
 }
@@ -153,6 +158,7 @@ export class AstraFloraPhysics {
   private lastZ = NaN
   private springs?: SpringFlora
   private springCount = 0
+  private standing = 0
 
   constructor(
     private readonly world: RAPIER.World | undefined,
@@ -174,6 +180,11 @@ export class AstraFloraPhysics {
 
   get springPlantCount(): number {
     return this.springCount
+  }
+
+  /** How many of its spring plants stand (solid, taller than a vehicle) instead of folding. */
+  get standingPlantCount(): number {
+    return this.standing
   }
 
   private cellKey(cx: number, cz: number): number {
@@ -217,6 +228,10 @@ export class AstraFloraPhysics {
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
+      // Thickness and height decide, never the kind (vegetationContact.ts).
+      const contact = s.hard && !s.soft ? vegetationContact(s.hard, s.girth, s.scale) : undefined
+      const stand = contact?.cls === 'standing' ? standContact(s.hard!, s.girth, s.scale, s.yaw, contact) : undefined
+      if (stand) this.standing++
       if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
@@ -229,6 +244,7 @@ export class AstraFloraPhysics {
         yaw: s.yaw,
         radius: s.radius,
         chain,
+        stand,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,
         shapes: () => [],
@@ -437,6 +453,7 @@ export class AstraFloraPhysics {
     this.springs?.dispose()
     this.springs = undefined
     this.springCount = 0
+    this.standing = 0
   }
 
   dispose(): void {

@@ -223,6 +223,7 @@ export class BiomeFloraSystem implements System {
           scale: s.height,
           radius: 2.2 * s.girth,
           shape: emberShape,
+          hard: desertHardShape('Ember Harp'),
           tilt: forest.tilts[i],
         })
       } else if (s.species === 'Dawnwheel' && dawnShape) {
