@@ -3,8 +3,9 @@
  *
  * One instanced draw and no uploads in play, as the motes under water are (water/motes.ts). Each flake
  * has a fixed place in a box of the world that repeats round the lens, so it stays put as you move and
- * the air is full from the first frame: nothing has to fall in from above before a film can start. Two
- * boxes, one inside the other, put some flakes close enough to see singly and the rest out to 18 m.
+ * the air is full from the first frame: nothing has to fall in from above before a film can start. Three
+ * boxes, each twice the last, put some flakes close enough to see singly and the rest out to 40 m. They are
+ * centred ahead of the lens, so half of what is drawn is in view, and turning the lens moves no flake.
  * Previews 2 and 3 add a second draw, a few wide soft curtains 25 to 70 m off, which is what makes a far
  * valley side go dim. They are drawn only where they can have a soft edge against what they meet and leave
  * the picture behind them alone (`curtains`, below): phones, Safari and WebGL 2 have flakes and no curtains.
@@ -45,12 +46,12 @@ import type { TerrainData } from '../../terrain/generate'
 import { terrainLook } from '../../terrain/settings'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { waterFieldParams } from '../../water/localSurface'
-import { type CockpitVolume, type CutoutSubject, cockpitVolumeOf } from '../../water/vehicleCutout'
+import { type CockpitVolume, type CutoutSubject, cockpitDistance, cockpitVolumeOf } from '../../water/vehicleCutout'
 import { FIELD_DRY, FIELD_SEA_OFFSET, waterFieldTex } from '../waterLevelMap'
 import { prevailingWindBaseHeading, prevailingWindHeading, prevailingWindStrength, weatherTime } from '../wind'
 import { type WeatherState, activeWeather, emptyWeather } from '../weatherState'
 import { type AshField, ashField, ashShare } from './ashFall'
-import { FAR_BOXES, GRADES, type Squalls, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from './fallMath'
+import { AHEAD, GRADES, LAYERS, type Squalls, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from './fallMath'
 import { fallNow } from './fallNow'
 import { type FallLook, type FallPlace, fallAmount, fallLookFor } from './looks'
 import {
@@ -60,12 +61,19 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
 
-/** Share of the flakes that keep to the near box. */
-const NEAR_SHARE = 0.45
 /** Smallest a flake is drawn, as an angle: about a pixel. A smaller one is drawn this wide and dimmed for it. */
-const PIXEL = 0.0014
+const PIXEL = 0.0016
 /** Longest streak, metres. */
-const STREAK_MOST = 1.6
+const STREAK_MOST = 0.9
+/** Metres from the lens over which a flake comes to show: one closer would be a blot. */
+const LENS_CLEAR = [0.8, 2.6] as const
+/**
+ * From the driver's seat, how far under level what falls begins to be lost behind the nose, and is gone, as a slope
+ * in the vehicle's own frame. The body is drawn see-through from there (rideVisibility.ts), so depth cannot hide
+ * what falls beyond it, and a streak running on below the glass reads as rain in the cabin. The buggy's nose fills
+ * from 11 to 20 degrees under level, straight ahead and at the frame's edge alike.
+ */
+const NOSE = [0.19, 0.3] as const
 /** Metres over the water in which a streak fades out, so its end is no hard line, and a height under any world's water. */
 const WATER_SOFT = 0.06, NO_WATER = -1e4
 /** Seconds the fall takes to follow the weather, and the camera's speed to settle. */
@@ -74,7 +82,8 @@ const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
 const CAMERA_MOST = 400
 /** Metres in front of a surface over which a curtain fades out, and over the sea and under the cloud's base. */
 const CURTAIN_SOFT = 14, CURTAIN_FOOT = 10, CURTAIN_HEAD = 30
-export const FLAKE_ORDER = 5, VEIL_ORDER = 4
+/** After the water and before the see-through parts of vehicles (-1 and up), so glass tints what falls behind it. */
+export const FLAKE_ORDER = -1.4, VEIL_ORDER = -1.5
 
 /** What the system reads of the sky. */
 export type FallSky = Pick<Environment, 'horizonColor' | 'sunColor' | 'lightDirection'>
@@ -83,8 +92,8 @@ type FallGame = Pick<Game, 'scene' | 'camera'> & { backend?: Game['backend']; qu
 /** Added to the preview's number in what is built (`FallingWeather.built`) when the curtains are there too. */
 const WITH_CURTAINS = 10
 
-/** A quad drawn many times. `kind`: rank, layer, speed grade, and one number of its own. */
-function instances(count: number, seedFrom: number, layers: boolean): THREE.InstancedBufferGeometry {
+/** A quad drawn many times. `kind`: rank, which box (a share, set against the look's), speed grade, and one number of its own. */
+function instances(count: number, seedFrom: number): THREE.InstancedBufferGeometry {
   const plane = new THREE.PlaneGeometry(1, 1)
   const g = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
   plane.dispose()
@@ -95,7 +104,7 @@ function instances(count: number, seedFrom: number, layers: boolean): THREE.Inst
     for (let k = 0; k < 4; k++) place[i * 4 + k] = next()
     // Ranked evenly, so a light fall is fewer flakes all through the air, whatever the count drawn.
     kind[i * 4] = (i * 0.61803398875) % 1
-    kind[i * 4 + 1] = layers && next() >= NEAR_SHARE ? 1 : 0
+    kind[i * 4 + 1] = next()
     kind[i * 4 + 2] = (2 + Math.min(GRADES - 1, Math.floor(next() * GRADES))) / GRADES
     kind[i * 4 + 3] = next()
   }
@@ -126,6 +135,7 @@ export class FallingWeather implements System {
   private readonly cavern: CavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 }
   private readonly squalls: Squalls = { ax: 0, az: 0, bx: 0, bz: 0, phaseA: 0, phaseB: 0 }
   private readonly inverse = new THREE.Matrix4()
+  private readonly eye = new THREE.Vector3()
   private readonly dryBox = new THREE.Vector4()
   private readonly dryOffset = new THREE.Vector4()
   private readonly u = {
@@ -136,6 +146,10 @@ export class FallingWeather implements System {
     flow: uniform(new THREE.Vector4()),
     /** Diameter, how much it varies, sideways wander, its rate. */
     form: uniform(new THREE.Vector4(0.02, 1, 0.3, 1)),
+    /** Share in the nearest box and in the nearest two, and how far a flake narrows as it turns over. */
+    spread: uniform(new THREE.Vector3(1, 1, 0)),
+    /** Where the boxes are centred from the lens, as a share of their edge. */
+    ahead: uniform(new THREE.Vector3()),
     /** Seconds of streak, glint, share that glow, and brightness toward the light. */
     shine: uniform(new THREE.Vector4()),
     colour: uniform(new THREE.Vector3(1, 1, 1)),
@@ -152,7 +166,9 @@ export class FallingWeather implements System {
     /** The curtains' lean: which way they fall, a unit vector. */
     lean: uniform(new THREE.Vector3(0, -1, 0)),
   }
-  private readonly dry: { inverse: N; box: N; offset: N }
+  /** The lens in the vehicle's own frame, and 1 while it is in the closed cockpit. */
+  private readonly drySeat = new THREE.Vector4()
+  private readonly dry: { inverse: N; box: N; offset: N; seat: N }
 
   constructor(
     private readonly game: FallGame,
@@ -163,9 +179,10 @@ export class FallingWeather implements System {
     private readonly weather: () => Pick<WeatherState, 'at'> | null = activeWeather,
   ) {
     for (const node of Object.values(this.u)) (node as N).setGroup(renderGroup)
-    // Read as the frame is drawn, after the vehicle has moved: a frame late, a fast cockpit lets flakes in.
-    const live = (value: THREE.Matrix4 | THREE.Vector4): N => (uniform(value as THREE.Vector4) as N).setGroup(renderGroup).onRenderUpdate(() => { this.refreshCockpit() })
-    this.dry = { inverse: live(this.inverse), box: live(this.dryBox), offset: live(this.dryOffset) }
+    const held = (value: THREE.Matrix4 | THREE.Vector4): N => (uniform(value as THREE.Vector4) as N).setGroup(renderGroup)
+    this.dry = { inverse: held(this.inverse), box: held(this.dryBox), offset: held(this.dryOffset), seat: held(this.drySeat) }
+    // Read as the frame is drawn, after the vehicle has moved: a frame late, a fast cockpit lets flakes in. Once, for all four.
+    this.dry.inverse.onRenderUpdate(() => { this.refreshCockpit() })
     this.adopt()
   }
 
@@ -209,10 +226,10 @@ export class FallingWeather implements System {
     fallNow.built = step > 0
     if (step <= 0) return
     if (!this.flakes) {
-      this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
+      this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 16000, seed), this.flakeMaterial(step), FLAKE_ORDER)
       this.started = false
     }
-    if (wanted >= WITH_CURTAINS) this.veils ??= this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
+    if (wanted >= WITH_CURTAINS) this.veils ??= this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1), this.veilMaterial(step), VEIL_ORDER)
   }
 
   /** A climbed level that draws what the one before did not: built now, under the climb's own cover. */
@@ -267,17 +284,20 @@ export class FallingWeather implements System {
 
   /**
    * 1 outside the driven vehicle's closed cockpit, 0 in it (vehicleCutout.ts cockpitDistance, which keeps to
-   * liquid). `local` is a place in the vehicle's own frame. Asked of the pixel and never of the flake: at speed
-   * a streak is up to 1.6 m long, and one centred outside the glass would be seen inside the car.
+   * liquid), and with the lens in it, 0 for what is seen through the nose (NOSE). `local` is a place in the
+   * vehicle's own frame. Asked of the pixel and never of the flake: at speed a streak is up to 0.9 m long, and
+   * one centred outside the glass would be seen inside the car.
    */
   private outsideCockpit(local: N): N {
-    const { box, offset } = this.dry
+    const { box, offset, seat } = this.dry
     return Fn(() => {
       const keep = float(1).toVar()
       If(box.w.greaterThan(0.5), () => {
         const q: N = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
         const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
         keep.assign(smoothstep(0, 0.1, d))
+        const down = seat.y.sub(local.y).div(max(length(local.xz.sub(seat.xz)), 0.01))
+        keep.mulAssign(float(1).sub(smoothstep(NOSE[0], NOSE[1], down).mul(seat.w)))
       })
       return keep
     })()
@@ -326,18 +346,21 @@ export class FallingWeather implements System {
   private flakeMaterial(step: number): THREE.MeshBasicNodeMaterial {
     const u = this.u as Record<string, N>
     const seat = attribute('fallPlace', 'vec4') as N, kind = attribute('fallKind', 'vec4') as N
-    const box = u.fall.y.mul(kind.y.mul(FAR_BOXES - 1).add(1))
-    // Where it is: its home in the box, carried by the air, wrapped into the box round the lens.
+    const scale = select(kind.y.lessThan(u.spread.x), float(LAYERS[0]), select(kind.y.lessThan(u.spread.y), float(LAYERS[1]), float(LAYERS[2])))
+    const box = u.fall.y.mul(scale).toVar()
+    // Where it is: its home in the box, carried by the air, wrapped into the box ahead of the lens.
     const moved = seat.xyz.mul(box).add(vec3(u.carried.x, u.carried.y.mul(kind.z).negate(), u.carried.z))
     const wander = vec3(sin(time.mul(u.form.w).add(seat.w.mul(43))) as N, 0, sin(time.mul(u.form.w).mul(0.83).add(seat.w.mul(71))) as N).mul(u.form.z)
-    const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).add(wander).toVar()
+    const within = fract(moved.sub(cameraPosition).div(box).sub(u.ahead)).sub(0.5).toVar()
+    const local = within.add(u.ahead).mul(box).add(wander).toVar()
     const away = max(length(local), 0.001).toVar()
     const at = cameraPosition.add(local).toVar()
     const water = this.waterUnder(at.xz, float(NO_WATER)).toVar()
     // How much of it shows: gone before the box's edge and at the lens, and only its share of a light fall.
     const show = Fn(() => {
       const out = float(0).toVar()
-      const edge = smoothstep(0.5, 1.3, away).mul(float(1).sub(smoothstep(box.mul(0.34), box.mul(0.5), away))).toVar()
+      const side = abs(within).toVar()
+      const edge = smoothstep(LENS_CLEAR[0], LENS_CLEAR[1], away).mul(float(1).sub(smoothstep(0.4, 0.5, max(side.x, max(side.y, side.z))))).toVar()
       If(edge.greaterThan(0.001), () => {
         const amount = this.amountAt(at, step).mul(1.12).toVar()
         const ranked = smoothstep(kind.x, kind.x.add(0.12), amount)
@@ -346,9 +369,12 @@ export class FallingWeather implements System {
       })
       return out
     })().toVar()
-    // Its own size, or a pixel with the light spread over it, and the streak its motion past the lens draws.
-    const own = u.form.x.mul(kind.w.mul(u.form.y).add(1))
+    // Its own size, or a pixel with the light spread over it, narrower as it turns over, and the streak its motion past
+    // the lens draws.
+    const own = u.form.x.mul(kind.w.mul(u.form.y).add(1)).toVar()
     const wide = max(own, away.mul(PIXEL)).toVar()
+    const turned = float(1).sub(u.spread.z.mul(float(1).sub(abs(sin(time.mul(u.form.w).mul(1.7).add(seat.w.mul(97))) as N)))).toVar()
+    const slim = max(own.mul(turned), away.mul(PIXEL))
     const past = vec3(u.flow.x, u.flow.y.sub(u.flow.w.mul(kind.z)), u.flow.z).toVar()
     const pace = max(length(past), 0.0001).toVar()
     const path = past.div(pace)
@@ -362,30 +388,33 @@ export class FallingWeather implements System {
     const drawn = step01(0.002, show)
     const corner = positionGeometry as N
     const spot = at
-      .add(side.mul(corner.x.mul(wide).mul(2)).mul(drawn))
+      .add(side.mul(corner.x.mul(slim).mul(2)).mul(drawn))
       .add(along.mul(corner.y.mul(wide.mul(2).add(run))).mul(drawn)).toVar()
     material.positionNode = spot
     // Even across the quad, so what reaches the pixel is its own exact place in the vehicle's frame, with no matrix sum
     // there, and its own height over the water.
     const there = vec4(this.dry.inverse.mul(vec4(spot, 1)).xyz, spot.y.sub(water)).toVarying('vFallThere') as N
-    const colour = Fn(() => {
+    const solid = show.mul(u.fall.z).mul(own.div(wide)).mul(wide.div(wide.add(run)).sqrt().sqrt())
+    // `show` stays out of the Fn: three writes a Fn's inputs out again, and that would read the water twice.
+    const shine = Fn(() => {
       const light = this.lit(toLens.negate()).toVar()
-      const rgb = u.colour.mul(light).toVar()
-      const alpha = show.mul(u.fall.z).mul(own.div(wide)).mul(wide.div(wide.add(run)).sqrt().sqrt()).toVar()
+      const rgb = u.colour.mul(light).mul(turned.mul(0.5).add(0.5)).toVar()
+      const more = float(1).toVar()
       If(u.shine.y.greaterThan(0), () => {
         // A flash as a flat crystal turns through the light: brief, and never two in step.
         const turn = max(sin(time.mul(seat.w.mul(2.6).add(1.7)).add(kind.w.mul(97))), 0).toVar()
         const t2 = turn.mul(turn), t4 = t2.mul(t2).toVar(), flash = t4.mul(t4).mul(t4).mul(u.shine.y).toVar()
         rgb.addAssign(light.mul(flash))
-        alpha.assign(alpha.mul(flash.add(1)).min(1))
+        more.addAssign(flash)
       })
       If(kind.w.lessThan(u.shine.z), () => { rgb.addAssign(u.ember.mul(sin(time.mul(1.7).add(seat.w.mul(60))).mul(0.3).add(0.7))) })
-      return vec4(min(rgb, vec3(8)) as N, alpha.min(1) as N)
-    })().toVarying('vFall') as N
-    // A soft round, or drawn out, with no edge.
-    const r = length(uv().sub(0.5)).mul(2)
+      return vec4(min(rgb, vec3(8)) as N, more as N)
+    })().toVar()
+    const colour = vec4(shine.xyz, solid.mul(shine.w).min(1)).toVarying('vFall') as N
+    // A soft round, or drawn out: thickest in the middle, and nothing by the edge of its quad.
+    const from = uv().sub(0.5).mul(2).toVar(), body = max(float(1).sub(dot(from, from)), 0).toVar()
     material.colorNode = colour.xyz
-    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r))).mul(this.outsideCockpit(there.xyz)).mul(smoothstep(0, WATER_SOFT, there.w))
+    material.opacityNode = colour.w.mul(body.mul(body).mul(body)).mul(this.outsideCockpit(there.xyz)).mul(smoothstep(0, WATER_SOFT, there.w))
     return material
   }
 
@@ -413,7 +442,7 @@ export class FallingWeather implements System {
     keepVelocity(material)
     const upright = u.lean.mul(corner.y.mul(seat.w.mul(16).add(36))).toVar()
     material.positionNode = at
-      .add(side.mul(corner.x.mul(kind.w.mul(16).add(30))).mul(drawn))
+      .add(side.mul(corner.x.mul(kind.w.mul(28).add(56))).mul(drawn))
       .sub(upright.mul(drawn))
     const colour = vec4(u.colour.mul(this.lit(toLens.negate())), show).toVarying('vCurtain') as N
     // Two numbers of its own, then how far this part of it is over the sea and under the base.
@@ -424,7 +453,8 @@ export class FallingWeather implements System {
     material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2).toVar()
       const out = float(0).toVar()
-      const body = float(1).sub(smoothstep(0.15, 1, length(q)))
+      // Wide, faint and with no bright middle: one that is narrower or stronger reads as a pale column standing in the sky.
+      const body = float(1).sub(smoothstep(0, 1, length(q)))
         .mul(smoothstep(0, CURTAIN_FOOT, own.z)).mul(smoothstep(-CURTAIN_HEAD / 3, CURTAIN_HEAD, own.w)).toVar()
       // Long soft wisps down the fall that bend and part: two waves across it, the wider one bent along its length.
       If(body.greaterThan(0.002), () => {
@@ -432,7 +462,7 @@ export class FallingWeather implements System {
         const wisps = sin(q.x.mul(6.5).add(own.y.mul(40)).add(bend)).add(sin(q.x.mul(15).sub(q.y.mul(1.7)).add(own.x.mul(90)).add(time.mul(0.45))).mul(0.55))
         // No line where it meets a hillside: it thins to nothing as it comes up to one.
         const edge = softParticleDepthFactor(float(CURTAIN_SOFT), { depthTex: depth, nearFade: false, minRange: 1, maxRange: CURTAIN_SOFT, includeDepthRead: true })
-        out.assign(body.mul(mix(0.35, 1, smoothstep(-0.7, 1.4, wisps))).mul(edge).mul(colour.w))
+        out.assign(body.mul(mix(0.6, 1, smoothstep(-0.7, 1.4, wisps))).mul(edge).mul(colour.w))
       })
       return out
     })()
@@ -442,7 +472,7 @@ export class FallingWeather implements System {
   private refreshCockpit(): void {
     const vehicle = this.vehicle()
     const volume: CockpitVolume | null = !vehicle ? null : typeof vehicle.cockpitCutout === 'function' ? vehicle.cockpitCutout() : cockpitVolumeOf(vehicle.kind)
-    this.dryBox.w = 0
+    this.dryBox.w = this.drySeat.w = 0
     if (!vehicle || !volume) return
     this.inverse.copy(vehicle.object.matrixWorld).invert()
     let sum = 0
@@ -450,6 +480,10 @@ export class FallingWeather implements System {
     if (!Number.isFinite(sum) || sum === 0) return
     this.dryBox.set(volume.half[0], volume.half[1], volume.half[2], 1)
     this.dryOffset.set(volume.centre[0], volume.centre[1], volume.centre[2], volume.radius)
+    const eye = this.eye.setFromMatrixPosition(this.game.camera.matrixWorld).applyMatrix4(this.inverse)
+    // A hand's breadth more than the volume, which sits inside the glass.
+    const seated = cockpitDistance(eye.x, eye.y, eye.z, volume) < 0.1
+    this.drySeat.set(eye.x, eye.y, eye.z, seated ? 1 : 0)
   }
 
   // ---------------------------------------------------------------------------------------
@@ -532,6 +566,8 @@ export class FallingWeather implements System {
   private write(look: FallLook, box: number, floor: number, base: number): void {
     const u = this.u, sky = this.sky.horizonColor, sun = this.sky.sunColor, light = this.sky.lightDirection
     u.fall.value.set(this.amount, box, look.opacity * fallOpacity.value, look.veil * fallVeilOpacity.value)
+    this.game.camera.getWorldDirection(u.ahead.value).multiplyScalar(AHEAD)
+    u.spread.value.set(look.layers[0], look.layers[1], look.tumble)
     u.form.value.set(look.size * fallSize.value, look.vary, look.flutter, look.flutterRate)
     u.shine.value.set(look.exposure * fallStreak.value, look.glint, look.embers, look.forward)
     u.colour.value.set(...look.colour)

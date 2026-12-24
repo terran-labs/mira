@@ -39,7 +39,11 @@ export interface FallLook {
   /** Metres it wanders to each side, and how fast. */
   flutter: number
   flutterRate: number
-  /** Seconds of its own motion each one is drawn along: a streak at speed, a dot at rest. */
+  /** How far it narrows and dims as it turns over, 0 for a drop. */
+  tumble: number
+  /** Share of them in the nearest of the three boxes (fallMath.ts LAYERS), and in the nearest two. */
+  layers: readonly [number, number]
+  /** Seconds of its own motion each one is drawn along: a streak at speed, a dot at rest. A sixtieth is a film camera's. */
   exposure: number
   colour: readonly [number, number, number]
   opacity: number
@@ -62,37 +66,37 @@ export interface FallLook {
 export const FALL_LOOKS: Readonly<Partial<Record<RecipeId, FallLook>>> = {
   // "Snowfall, Heavy above the tree line."
   alpine: {
-    source: 'cloud', speed: 1.35, drift: 1, size: 0.021, vary: 0.9, flutter: 0.3, flutterRate: 1.1, exposure: 0.022,
-    colour: [0.95, 0.97, 1], opacity: 0.92, sky: 0.95, sun: 0.16, forward: 0.8, glint: 0.12, embers: 0, emberColour: [0, 0, 0],
-    low: 0.45, veil: 0.16,
+    source: 'cloud', speed: 1.35, drift: 1, size: 0.011, vary: 1.1, flutter: 0.3, flutterRate: 1.1, tumble: 0.5, layers: [0.3, 0.7], exposure: 0.005,
+    colour: [0.95, 0.97, 1], opacity: 1, sky: 0.88, sun: 0.04, forward: 0.8, glint: 0.12, embers: 0, emberColour: [0, 0, 0],
+    low: 0.45, veil: 0.1,
     sound: { wash: 0.16, washHz: 620, washQ: 0.45, grains: 0.02, grainsHz: 3200, grainsQ: 1.2 },
   },
   // "Warm rain, Brief, most afternoons."
   archipelago: {
-    source: 'cloud', speed: 8.6, drift: 0.85, size: 0.0055, vary: 0.6, flutter: 0, flutterRate: 0, exposure: 0.034,
-    colour: [0.86, 0.94, 0.98], opacity: 0.42, sky: 1.05, sun: 0.1, forward: 1.6, glint: 0, embers: 0, emberColour: [0, 0, 0],
-    low: 1, veil: 0.13,
+    source: 'cloud', speed: 8.6, drift: 0.85, size: 0.003, vary: 0.6, flutter: 0, flutterRate: 0, tumble: 0, layers: [0.55, 1], exposure: 1 / 60,
+    colour: [0.86, 0.94, 0.98], opacity: 0.85, sky: 0.85, sun: 0.02, forward: 2, glint: 0, embers: 0, emberColour: [0, 0, 0],
+    low: 1, veil: 0.08,
     sound: { wash: 0.6, washHz: 2600, washQ: 0.35, grains: 0.42, grainsHz: 1900, grainsQ: 2.2 },
   },
   // "Ashfall, Grey, warm and constant."
   volcanic: {
-    source: 'vents', speed: 0.55, drift: 0.9, size: 0.024, vary: 1.1, flutter: 0.42, flutterRate: 0.7, exposure: 0.02,
-    colour: [0.3, 0.285, 0.275], opacity: 0.8, sky: 0.7, sun: 0.12, forward: 0.4, glint: 0, embers: 0.05, emberColour: [3.2, 0.85, 0.16],
-    low: 1, veil: 0.1,
+    source: 'vents', speed: 0.55, drift: 0.9, size: 0.012, vary: 1.3, flutter: 0.42, flutterRate: 0.7, tumble: 0.6, layers: [0.3, 0.7], exposure: 0.005,
+    colour: [0.3, 0.285, 0.275], opacity: 0.9, sky: 0.7, sun: 0.04, forward: 0.4, glint: 0, embers: 0.05, emberColour: [3.2, 0.85, 0.16],
+    low: 1, veil: 0.06,
     sound: { wash: 0.09, washHz: 1500, washQ: 0.6, grains: 0.05, grainsHz: 4200, grainsQ: 3 },
   },
   // "Diamond dust, Ice crystals from a clear sky."
   ice: {
-    source: 'clear', speed: 0.28, drift: 0.8, size: 0.0065, vary: 0.8, flutter: 0.22, flutterRate: 0.8, exposure: 0.016,
-    colour: [0.86, 0.94, 1], opacity: 0.5, sky: 0.8, sun: 0.2, forward: 1.2, glint: 2.4, embers: 0, emberColour: [0, 0, 0],
+    source: 'clear', speed: 0.28, drift: 0.8, size: 0.005, vary: 0.8, flutter: 0.22, flutterRate: 0.8, tumble: 0.3, layers: [0.5, 1], exposure: 0.005,
+    colour: [0.86, 0.94, 1], opacity: 0.6, sky: 0.8, sun: 0.1, forward: 1.2, glint: 2.4, embers: 0, emberColour: [0, 0, 0],
     low: 1, veil: 0,
     sound: { wash: 0, washHz: 3000, washQ: 0.6, grains: 0.11, grainsHz: 6200, grainsQ: 14 },
   },
   // "Glass rain, Fine, sharp and rare."
   obsidian: {
-    source: 'cloud', speed: 7.2, drift: 0.7, size: 0.004, vary: 0.7, flutter: 0, flutterRate: 0, exposure: 0.026,
-    colour: [0.95, 0.72, 0.9], opacity: 0.5, sky: 0.7, sun: 0.25, forward: 1.4, glint: 1.6, embers: 0, emberColour: [0, 0, 0],
-    low: 1, veil: 0.05,
+    source: 'cloud', speed: 7.2, drift: 0.7, size: 0.003, vary: 0.7, flutter: 0, flutterRate: 0, tumble: 0, layers: [0.55, 1], exposure: 1 / 60,
+    colour: [0.95, 0.72, 0.9], opacity: 0.8, sky: 0.7, sun: 0.06, forward: 1.4, glint: 1.6, embers: 0, emberColour: [0, 0, 0],
+    low: 1, veil: 0.03,
     sound: { wash: 0.14, washHz: 5200, washQ: 0.7, grains: 0.34, grainsHz: 5400, grainsQ: 12 },
   },
 }

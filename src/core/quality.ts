@@ -339,7 +339,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Snow, rain and ash round the camera (src/world/weather/fall/, issue 954), read only with weather.fall
   // on. Flakes are small and many; the far curtains are few and wide, so they are the dearer half.
   // None at Minimal and Low.
-  'weather.fallCount': [0, 0, 900, 2200, 4200, D],
+  'weather.fallCount': [0, 0, 2000, 5000, 9000, D],
   'weather.fallVeils': [0, 0, 0, 8, 14, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.

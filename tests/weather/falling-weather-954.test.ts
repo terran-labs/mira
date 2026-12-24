@@ -14,7 +14,7 @@ import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { type AshField, ashField, ashShare } from '../../src/world/weather/fall/ashFall'
 import { type FallSky, FallingWeather } from '../../src/world/weather/fall/FallingWeather'
-import { CARRY_TALL, CARRY_WIDE, FAR_BOXES, GRADES, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from '../../src/world/weather/fall/fallMath'
+import { CARRY_TALL, CARRY_WIDE, GRADES, LAYERS, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from '../../src/world/weather/fall/fallMath'
 import { FALL_LOOKS, type FallPlace, fallAmount, fallLookFor } from '../../src/world/weather/fall/looks'
 import { fallNow } from '../../src/world/weather/fall/fallNow'
 import { fallCount, fallHold, fallVeils, weatherFall } from '../../src/world/weather/fall/params'
@@ -237,6 +237,19 @@ describe('falling weather', () => {
     inside.refreshCockpit()
     expect(inside.dryBox.w).toBe(1)
   })
+
+  it('knows the driver\'s seat from a lens outside, where the see-through nose hides nothing', () => {
+    params.set('terrain.look', ALPINE); params.set(weatherFall.def.id, 1)
+    const { camera, fall } = world({ vehicle: { kind: 'buggy', object: { matrixWorld: new THREE.Matrix4().makeTranslation(5, 1, 5) } } })
+    const seen = fall as unknown as { refreshCockpit(): void; drySeat: THREE.Vector4 }
+    // The driver's eye is 0.94 m over the buggy's origin (vehicleCutout.ts).
+    for (const [y, z, seated] of [[1.94, 5, 1], [3.5, 12, 0]] as const) {
+      camera.position.set(5, y, z)
+      camera.updateMatrixWorld()
+      seen.refreshCockpit()
+      expect(seen.drySeat.w, `lens at ${y}, ${z}`).toBe(seated)
+    }
+  })
 })
 
 describe('what falls where', () => {
@@ -310,7 +323,7 @@ describe('where the flakes are', () => {
   it('stay put as the camera crosses the seam of the world', () => {
     for (const wrap of [500, 1024, 2048, 4096]) {
       const box = fittedBox(wrap)
-      for (const boxes of [1, FAR_BOXES, VEIL_WIDE]) {
+      for (const boxes of [...LAYERS, VEIL_WIDE]) {
         expect(apart(place(0.37, 5.1, wrap / 2, boxes * box), place(0.37, 5.1, -wrap / 2, boxes * box))).toBeLessThan(1e-6)
       }
     }
@@ -318,10 +331,10 @@ describe('where the flakes are', () => {
 
   it('do not jump when the carried distance starts again', () => {
     const box = fittedBox(2048)
-    for (const boxes of [1, FAR_BOXES, VEIL_WIDE]) {
+    for (const boxes of [...LAYERS, VEIL_WIDE]) {
       expect(apart(place(0.2, 0, 3, boxes * box), place(0.2, CARRY_WIDE * box, 3, boxes * box))).toBeLessThan(1e-6)
     }
-    for (let grade = 2; grade < 2 + GRADES; grade++) for (const boxes of [1, FAR_BOXES]) {
+    for (let grade = 2; grade < 2 + GRADES; grade++) for (const boxes of LAYERS) {
       expect(apart(place(0.2, 0, 3, boxes * box), place(0.2, -CARRY_TALL * box * grade / GRADES, 3, boxes * box))).toBeLessThan(1e-6)
     }
     // The curtains sink at a third.

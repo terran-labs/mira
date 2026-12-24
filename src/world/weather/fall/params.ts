@@ -15,7 +15,7 @@ export const weatherFall = defineParam<number>({
 
 /** How many are drawn, and how many far curtains. Each quality level sets them (PRESET_TABLE); the defaults are Ultra's. */
 export const fallCount = defineParam<number>({
-  id: 'weather.fallCount', label: 'Falling weather: flakes drawn', group, scope, default: 6500, min: 0, max: 8000, step: 100,
+  id: 'weather.fallCount', label: 'Falling weather: flakes drawn', group, scope, default: 14000, min: 0, max: 16000, step: 100,
 })
 export const fallVeils = defineParam<number>({
   id: 'weather.fallVeils', label: 'Falling weather: far curtains drawn', group, scope, default: 24, min: 0, max: 32, step: 1,

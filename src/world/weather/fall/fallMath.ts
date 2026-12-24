@@ -5,12 +5,19 @@
 
 /** Edge of the near box of flakes round the camera, metres, before it is fitted to the world. */
 export const NEAR_BOX = 12
-/** The far box and the curtains' box, in near boxes. The curtains' is this wide and VEIL_TALL tall. */
-export const FAR_BOXES = 3, VEIL_WIDE = 12, VEIL_TALL = 4
+/** The three boxes of flakes, each round the last, in near boxes. */
+export const LAYERS = [1, 2, 4] as const
+/** The curtains' box, in near boxes: this wide and VEIL_TALL tall. */
+export const VEIL_WIDE = 12, VEIL_TALL = 4
+/**
+ * How far ahead of the lens each box is centred, as a share of its edge along the way it looks. Centred on
+ * the lens, nine flakes in ten were behind or beside it; so, half of them are in view.
+ */
+export const AHEAD = 0.38
 /** Flakes fall at two thirds, one or four thirds of the look's speed. */
 export const GRADES = 3
 /** What the carried distances repeat over, in near boxes: every box, at every grade, a whole number of times. */
-export const CARRY_WIDE = VEIL_WIDE, CARRY_TALL = GRADES * FAR_BOXES * VEIL_TALL
+export const CARRY_WIDE = VEIL_WIDE, CARRY_TALL = GRADES * VEIL_TALL
 /** Metres a second a squall travels down the wind. */
 export const SQUALL_SPEED = 9
 
