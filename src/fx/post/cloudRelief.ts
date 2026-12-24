@@ -58,17 +58,22 @@ export function solidShare(density: number): number {
  * rises about 0.1 in 7 m, so by arithmetic the deepest creases go 10 to 30 m into a thick cloud and 3 to 10 at its top.
  */
 export const DOME_CUT = 3, DOME_TOP = 0.42, LUMP_CUT = 3.5, LUMP_TOP = 0.41, ROOM = 1.03
-/** What a cell channel is flattened to as a march step outgrows it: its middle value, which is not cut. */
+/** What a cell channel is flattened to as a pixel or a step outgrows it: its middle value, which is not cut. */
 export const CELL_MIDDLE = 0.48
 /** The two finer cell sizes (60 m and 30 m) in a lump. */
 export const LUMP_WEIGHTS = [0.6, 0.4] as const
 /**
- * How fast each cell size (120, 60 and 30 m) goes flat as a march step outgrows it, per unit of the march's blur,
- * which is 0 up to a 30 m step and 0.2 at 110 m: gone by steps of 110, 57 and 43 m. Lumps, the shade in folds and
- * the lumps the sun taps see all fade by this together. Detail a step can miss crawls as the camera turns, and
- * stable beats detailed. The heads themselves are as large as the shape's own and stay with it.
+ * How fast each cell size (120, 60 and 30 m) goes flat as a pixel of the march outgrows it, per unit of blur, which
+ * is 0 up to a pixel 4 m across and 0.2 at 16 m: gone by pixels of 16, 8 and 6 m. Lumps, the shade in folds and the
+ * lumps the sun taps see all fade by this together: detail finer than a pixel shimmers, and stable beats detailed.
+ * The heads themselves are as large as the shape's own and stay with it.
+ *
+ * A march step takes STEP_FADE of what it takes from a wisp (nothing up to 30 m, 0.2 of blur at 110 m). At the whole of
+ * it, the 16 steps of High lost every 60 m lump from cloud lower than about 30 degrees. At none of it a model of the
+ * march over Alpine (#954, 24 December 2026) had brightness flicker 30 to 42 percent more at 12 steps and 10 to 33 at
+ * 16; at half, up to about 10 percent more, for less crawl as the view turns and more relief.
  */
-export const CELL_FADE = [5, 15, 30] as const
+export const CELL_FADE = [5, 15, 30] as const, STEP_FADE = 0.5
 
 /** The arithmetic a formula shared with the shader is written in: `T` is a number, or a shader node in cloudStrata.ts. */
 export interface Arithmetic<T> { of(v: number): T; add(a: T, b: T): T; sub(a: T, b: T): T; mul(a: T, b: T): T; max(a: T, b: T): T }
