@@ -16,9 +16,14 @@
  * field holds the bore below and the test reads the cavern's roof instead; those points are
  * left out here and counted.
  *
- * One line a world, one line under it for each road over the rule, then a table.
+ * Under each road over the rule, a second line: the surface height at the two points of its
+ * steepest pair after each pass that moved either. The world is built a second time for that,
+ * so the pass that broke the grade is named and not guessed at.
+ *
+ * One line a world, two under it for each road over the rule, then a table.
  *
  *   npx tsx tools/road-collider-grades.ts                      the massif routes test's 13 worlds, its settings
+ *   npx tsx tools/road-collider-grades.ts --world desert,ares     those of the 13 only
  *   npx tsx tools/road-collider-grades.ts --as planet --only badlands --seeds 1,7,17
  *                                                              as the game sets a planet up (applyPlanet)
  *   npx tsx tools/road-collider-grades.ts --as planet --all --seeds 1,17
@@ -30,7 +35,7 @@ import { params } from '../shared/params'
 import { PLANETS } from '../src/world/planetRecipes'
 import { applyPlanet } from '../src/world/planets'
 import { settingsForRecipe } from '../src/world/planetMap'
-import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
+import { defaultPasses, generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { distanceToPolyline } from '../src/world/terrain/raster'
 import type { Road } from '../src/world/terrain/roads'
 import { HeightSampler } from '../src/world/terrain/sampler'
@@ -58,7 +63,9 @@ function routesCases(): Case[] {
       return s
     },
   })
-  return [...PLANETS.map(p => of(p.id, 417)), of('archipelago', 19, 1024), of('alpine', 19, 1024), of('alpine', 373048)]
+  const all = [...PLANETS.map(p => of(p.id, 417)), of('archipelago', 19, 1024), of('alpine', 19, 1024), of('alpine', 373048)]
+  const pick = arg('--world')?.split(',')
+  return pick ? all.filter(c => pick.some(name => c.name.startsWith(name))) : all
 }
 
 function planetCases(): Case[] {
@@ -113,12 +120,34 @@ function standing(data: TerrainData, road: Road, x: number, z: number): string {
     const d = Math.hypot(x - a.x, z - a.z)
     if (d < 60) out.push(`a ${a.kind} ${d.toFixed(0)} m off`)
   }
+  const others: [string, readonly { x: number; z: number }[] | undefined][] = [
+    ['an arch', data.arches], ['a spring cave', data.caves], ['a space base', data.spaceBases],
+  ]
+  for (const [name, list] of others) for (const o of list ?? []) {
+    const d = Math.hypot(x - o.x, z - o.z)
+    if (d < 80) out.push(`${name} ${d.toFixed(0)} m off`)
+  }
+  for (const c of data.caverns ?? []) {
+    const d = Math.hypot(x - c.centreX, z - c.centreZ)
+    if (d < 120) out.push(`a cavern's centre ${d.toFixed(0)} m off`)
+  }
+  for (const river of data.lava.rivers) {
+    const d = distanceToPolyline(river.points, false, x, z)
+    if (d < 40) out.push(`a river's line ${d.toFixed(0)} m off`)
+  }
+  for (const pool of data.lava.pools) {
+    const d = Math.hypot(x - pool.x, z - pool.z) - pool.radius
+    if (d < 30) out.push(`a pool's edge ${d.toFixed(0)} m off`)
+  }
   return out.join('; ') || 'nothing else near'
 }
 
 const table: Record<string, string | number>[] = []
 for (const c of mode === 'planet' ? planetCases() : routesCases()) {
-  const data = generateTerrain(c.seed, c.settings(), c.size ? { size: c.size } : {})
+  const settings = c.settings()
+  const data = generateTerrain(c.seed, settings, c.size ? { size: c.size } : {})
+  /** The two points of each over the rule road's steepest pair, and the line they are printed under. */
+  const spots: { line: number; ax: number; az: number; bx: number; bz: number }[] = []
   const sampler = new HeightSampler(data)
   const caverns = data.caverns ?? []
   const overCavern = (x: number, z: number) => {
@@ -158,8 +187,31 @@ for (const c of mode === 'planet' ? planetCases() : routesCases()) {
       + ` at x ${Math.round((a.x + b.x) / 2)} z ${Math.round((a.z + b.z) / 2)}; planned there ${deg(planned)} deg, the road's steepest planned ${deg(plannedWorst)} deg;`
       + ` surface off the plan by ${(h[at - 2] - a.y).toFixed(1)} m and ${(h[at] - b.y).toFixed(1)} m;`
       + (windows ? ` ${windows} pairs over the rule, points ${first} to ${last};` : '')
-      + ` ${standing(data, road, (a.x + b.x) / 2, (a.z + b.z) / 2)}`)
+      + ` ${standing(data, road, (a.x + b.x) / 2, (a.z + b.z) / 2)}`
+      + (road.fords.length ? `; the road has ${road.fords.length} ford${road.fords.length > 1 ? 's' : ''}, points ${road.fords.map(f => `${f.start} to ${f.end}`).join(', ')}` : ''))
+    if (worst >= CAP) spots.push({ line: lines.length - 1, ax: a.x, az: a.z, bx: b.x, bz: b.z })
   })
+  if (spots.length && !flag('--no-trace')) {
+    // The world again, reading the two points after every pass.
+    const seen: string[][] = spots.map(() => [])
+    const before: string[] = spots.map(() => '')
+    generateTerrain(c.seed, settings, {
+      ...(c.size ? { size: c.size } : {}),
+      passes: defaultPasses().map(pass => ({
+        name: pass.name,
+        run(d: TerrainData) {
+          pass.run(d)
+          const now = new HeightSampler(d)
+          spots.forEach((spot, i) => {
+            const pair = `${now.heightAt(spot.ax, spot.az).toFixed(1)} and ${now.heightAt(spot.bx, spot.bz).toFixed(1)}`
+            if (pair !== before[i]) { seen[i].push(`${pass.name} ${pair}`); before[i] = pair }
+          })
+        },
+      })),
+    })
+    // Last first, so the lines stay under their roads as they are put in.
+    for (let i = spots.length - 1; i >= 0; i--) lines.splice(spots[i].line + 1, 0, `      surface at those two points after each pass that moved it: ${seen[i].join('; ')}`)
+  }
   const kindsLine = [...byKind.entries()].map(([k, n]) => `${k} ${n}`).join(', ')
   console.log(`${c.name} | ${data.roads.length} roads: ${kindsLine || 'none'} | over 15 degrees: ${over}${skipped ? ` | ${skipped} pairs over a cavern left out` : ''}`)
   for (const line of lines) console.log(line)
