@@ -333,6 +333,23 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
   })
 })
 
+it('do not crowd together as they step aside', () => {
+  // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
+  const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
+  let closest = Infinity
+  for (let k = 0; k < 8 / FRAME; k++) {
+    const band = places.map((place, i) => ({ x: rides[i].x, z: place + rides[i].z, radius }))
+    for (const [i, place] of places.entries()) {
+      Object.assign(poses[i], { x: 0, z: place })
+      stepBubbleRide(rides[i], poses[i], { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, band, self: i },
+        [{ id: 7, x: 3 * (k * FRAME - 5), y: 0, z: 0, vx: 3, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
+    }
+    for (let i = 1; i < places.length; i++) closest = Math.min(closest, band[i].z - band[i - 1].z)
+  }
+  expect(rides[0].z, 'the one in the way moved').toBeGreaterThan(.5)
+  expect(closest, 'metres between neighbours').toBeGreaterThan(1.2 * radius)
+})
+
 it('choose a granite shelf over any slope, once a world has them', () => {
   const { data, sampler, clear } = worlds.get(SEEDS[0])!
   const plain = planGoats(data, sampler, TUNING, clear)

@@ -83,11 +83,10 @@ export const VISIT_STILL_SPEED = 3
 /** A vehicle within ASIDE_NEAR metres of a standing animal, at ASIDE_SPEED m/s or more, is made room for. */
 export const ASIDE_NEAR = 7, ASIDE_SPEED = 5
 /**
- * Goats are asked to move by where a vehicle is going, so they notice it from further off the faster it
- * comes: up to GOAT_ASIDE_MAX metres plus GOAT_AHEAD_MAX seconds of its travel, and never beyond
- * GOAT_ASIDE_FAR. They then walk no further than GOAT_ASIDE_WALK to be off its line: enough for a kid or
- * a billy in the middle of the path of an open Zorb, and a pace or two more to find a free spot. The
- * planner, the room and every client that builds the trip all hold to it.
+ * A goat stands still for a vehicle that will be near it within a few seconds, so its trip may begin with
+ * the vehicle further off the faster it comes: up to GOAT_ASIDE_MAX metres plus GOAT_AHEAD_MAX seconds of
+ * its travel, and never beyond GOAT_ASIDE_FAR. The spot it stands on is within GOAT_ASIDE_WALK of where it
+ * pulled up. The planner, the room and every client that builds the trip all hold to it.
  */
 export const GOAT_ASIDE_MAX = 10, GOAT_AHEAD_MAX = 9, GOAT_ASIDE_FAR = 60, GOAT_ASIDE_WALK = 11
 /** A step aside walks ASIDE_WALK + ASIDE_WALK_PER_SCALE x the animal's scale metres. */

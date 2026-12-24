@@ -42,7 +42,10 @@ export interface Rider {
   least: number
   /** Whether it has a field to lift it. */
   field: boolean
+  /** Its band where they stand now, itself among them at `self`. */
+  band?: readonly Companion[]; self?: number
 }
+export interface Companion { x: number; z: number; radius: number }
 export interface Rammer { id: number; x: number; y: number; z: number; vx: number; vz: number; hull: number }
 
 /** The furthest off that a vehicle can be when a goat begins to step aside, metres. */
@@ -57,6 +60,8 @@ const STEP = .18, RISE = .1
 const OUT = 9, HOLD = .5
 /** How high it floats, metres, and how fast it goes up over ground that rises under it, and comes down into a drop, metres a second. */
 const LIFT = .3, CLIMB = 6, SINK = 1.2
+/** How close two of them stand side by side, as a share of the room their bodies take. */
+const ABREAST = .9
 /** A vehicle's half width, as a share of the radius of its hull. */
 const FLANK = .75
 /** Ground this much higher or lower, metres, is a side to avoid; and the steepest, rise over run, a goat steps onto. */
@@ -105,9 +110,16 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     // From where the goat is now, not where it lives: a driver may be following it.
     const dx = delta(v.x, at.x) + ride.x, dz = delta(v.z, at.z) + ride.z
     const hx = stopped ? ride.hx : v.vx / speed, hz = stopped ? ride.hz : v.vz / speed
-    const long = v.hull + goat.radius, wide = FLANK * v.hull + goat.radius, lead = Math.min(FURTHEST, Math.max(.6, speed * goat.ahead))
+    const long = v.hull + goat.radius, lead = Math.min(FURTHEST, Math.max(.6, speed * goat.ahead))
     const along = dx * hx + dz * hz, beside = hx * dz - hz * dx
     if (along < -long || along > long + lead) continue
+    // Room beside the vehicle, and for whoever of the band stands between: two abreast do not step to one spot.
+    let wide = FLANK * v.hull + goat.radius
+    for (const [i, c] of (goat.band ?? []).entries()) {
+      if (i === goat.self) continue
+      const cx = delta(v.x, c.x), cz = delta(v.z, c.z), room = goat.radius + c.radius, inside = hx * cz - hz * cx
+      if (inside * beside > 0 && Math.abs(inside) < Math.abs(beside) && Math.abs(cx * hx + cz * hz - along) < .8 * room) wide += ABREAST * room
+    }
     if (Math.abs(beside) > wide - .02) {
       // Clear. It does not walk back into the way of one it has made room for until that has gone.
       wait ||= mine && Math.abs(beside) < 2 * wide

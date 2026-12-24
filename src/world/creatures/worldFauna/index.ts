@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide, type BubbleRide, type Rammer } from '../bubbleRide'
+import { applyBubbleRide, newBubbleRide, stepBubbleRide, type BubbleRide, type Companion, type Rammer } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -703,6 +703,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const passing = { x: 0, z: 0, vx: 0, vz: 0 }
   /** The vehicles as a goat's bubble needs them, gathered once a frame while goats are near. */
   let rammers: Rammer[] = []
+  /** And where the band stands, as last drawn. */
+  let companions: Companion[] = []
   const shieldActor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounceOut = createShieldBounce()
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
@@ -1042,7 +1044,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       if (of.sidesteps) {
         const ride = deer.ride ??= newBubbleRide(), { species, scale } = member.spec
         dodging = stepBubbleRide(ride,pose,{
-          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0,
+          radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
       }
@@ -1125,6 +1127,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const going = calm.get(v.id)
         return { id: v.id, x: v.x, y: v.y, z: v.z, vx: v.vx ?? going?.vx ?? 0, vz: v.vz ?? going?.vz ?? 0, hull: v.hull || (v.radius ?? SHIELD_DEFAULT_VEHICLE_RADIUS) }
       })
+      companions = flock.map(({ pose, member: { spec } }) => ({ x: pose.x, z: pose.z, radius: spec.species.radius*spec.scale }))
       stepHerd(goatHerd); goatBatch.sync()
     }
     if (!group.visible) return
