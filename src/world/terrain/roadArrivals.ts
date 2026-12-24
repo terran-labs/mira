@@ -60,6 +60,8 @@ export interface RoadTurnout {
   y: number
   z: number
   radius: number
+  /** Cut into a hillside: the ground round it is battered back to it, not blended over a shoulder. */
+  bench?: boolean
 }
 
 /**
@@ -71,8 +73,14 @@ export interface RoadSummit {
   y: number
   z: number
   radius: number
-  /** Where it stands: at the spur's end, back along the spur, or at the landing with no spur laid. */
-  where: 'end' | 'spur' | 'landing'
+  /**
+   * Where it stands: at the spur's end, back along the spur, or at the landing with no spur laid,
+   * there on level ground or on a bench cut into the mountainside.
+   */
+  where: 'end' | 'spur' | 'landing' | 'bench'
+  /** A bench: the height of the cut face behind it and the depth of fill at its outer edge, metres. */
+  face?: number
+  fill?: number
   /** The cut and fill it takes to level, metres: highest less lowest natural ground under the disc. */
   relief: number
   /** The widest unbroken share of the circumference from which the ground falls away, 0 to 1. */
@@ -194,6 +202,43 @@ export const SUMMIT_RELIEF = 6
 const SUMMIT_ARC_LEAST = 24
 /** Bearings the ground round a summit turnout is read on, and how many in a row make a view. */
 const SUMMIT_BEARINGS = 24
+/**
+ * Level a bench and lay its faces back. Inside the disc the ground is the bench. Beyond a 2 m
+ * verge the ground may stand no higher than a face rising at BENCH_BATTER from the verge, and no
+ * lower than a bank falling at BENCH_BANK from it: ground already between the two is left alone,
+ * so the faces run out into the mountain where they meet it and nothing is cut to a slot.
+ */
+function gradeBench(data: TerrainData, t: RoadTurnout): void {
+  const { heights, roadDist, resolution: n, cell: c } = data
+  const half = data.size / 2
+  const verge = t.radius + 2
+  const reach = verge + Math.max(BENCH_FACE / BENCH_BATTER, BENCH_FILL / (BENCH_BANK - 0.6)) + c
+  const i0 = Math.max(0, Math.floor((t.x - reach + half) / c)), i1 = Math.min(n - 1, Math.ceil((t.x + reach + half) / c))
+  const j0 = Math.max(0, Math.floor((t.z - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((t.z + reach + half) / c))
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const d = Math.sqrt(sq(i * c - half - t.x) + sq(j * c - half - t.z))
+    if (d >= reach) continue
+    const k = j * n + i
+    const out = Math.max(0, d - verge)
+    // A road already graded here (the climb running in) keeps its own height outside the disc.
+    if (d > t.radius && roadDist[k] <= ROAD_FLAT_HALF) continue
+    const high = t.y + out * BENCH_BATTER, low = t.y - out * BENCH_BANK
+    if (heights[k] > high) heights[k] = high
+    else if (heights[k] < low) heights[k] = low
+    const asRoad = Math.max(0, d - (t.radius - ROAD_FLAT_HALF))
+    if (d <= t.radius && asRoad < roadDist[k]) roadDist[k] = asRoad
+  }
+}
+
+/**
+ * A bench at the summit landing. Its cut face lies back no steeper than BENCH_BATTER (rise over
+ * run, about 50 degrees) and is refused over BENCH_FACE metres high; its fill lies at BENCH_BANK
+ * (about 38 degrees, the banks of the climb) and is refused over BENCH_FILL metres deep.
+ */
+const BENCH_BATTER = 1.19
+const BENCH_BANK = 0.78
+const BENCH_FACE = 14
+const BENCH_FILL = 4
 /** The share of the circumference that must be open, unbroken, for a summit place to have a view. */
 export const SUMMIT_VIEW = 0.25
 /** A meadow: this share of the lattice within MEADOW_REACH steps is gentle ground the road reaches. */
@@ -238,6 +283,7 @@ export function gradeTurnouts(data: TerrainData): void {
   const { heights, roadDist, resolution: n, cell: c } = data
   const half = data.size / 2
   for (const t of data.roadTurnouts ?? []) {
+    if (t.bench) { gradeBench(data, t); continue }
     const reach = t.radius + ROAD_SHOULDER
     const i0 = Math.max(0, Math.floor((t.x - reach + half) / c)), i1 = Math.min(n - 1, Math.ceil((t.x + reach + half) / c))
     const j0 = Math.max(0, Math.floor((t.z - reach + half) / c)), j1 = Math.min(n - 1, Math.ceil((t.z + reach + half) / c))
@@ -254,7 +300,7 @@ export function gradeTurnouts(data: TerrainData): void {
 }
 
 /** What the ground makes of a disc: its mean height, its relief, and how much of the horizon is open. */
-function readDisc(heightAt: (x: number, z: number) => number, x: number, z: number, radius: number, inner = 1): { y: number; relief: number; view: number } {
+function readDisc(heightAt: (x: number, z: number) => number, x: number, z: number, radius: number, inner = 1, level?: number): { y: number; relief: number; view: number; low: number; high: number } {
   // Bearings by repeated rotation through 15 degrees: no trigonometry at run time.
   const C15 = 0.9659258262890683, S15 = 0.25881904510252074
   let sum = heightAt(x, z), low = sum, high = sum, count = 1
@@ -272,7 +318,7 @@ function readDisc(heightAt: (x: number, z: number) => number, x: number, z: numb
     bz = bx * S15 + bz * C15
     bx = nx
   }
-  const y = sum / count
+  const y = level ?? sum / count
   // The widest unbroken run of bearings on which the ground beyond the edge lies below the disc.
   let run = 0, widest = 0
   for (let d = 0; d < 2 * SUMMIT_BEARINGS && widest < SUMMIT_BEARINGS; d++) {
@@ -280,7 +326,7 @@ function readDisc(heightAt: (x: number, z: number) => number, x: number, z: numb
     run = beyond[2 * k] < y - 1 && beyond[2 * k + 1] < y - 1 ? run + 1 : 0
     if (run > widest) widest = run
   }
-  return { y, relief: high - low, view: Math.min(1, widest / SUMMIT_BEARINGS) }
+  return { y, relief: high - low, view: Math.min(1, widest / SUMMIT_BEARINGS), low, high }
 }
 
 /**
@@ -316,12 +362,15 @@ export function summitHeld(data: TerrainData, heightAt: (x: number, z: number) =
  *   landing  at the landing itself, where the climb tops out, at the climb's own height. The spur
  *            is then not laid at all: a road that climbs to a level place with a view and stops
  *            has arrived (the lead, 24 December 2026, after 89 of 120 worlds had no level ground
- *            anywhere along the spur).
+ *            anywhere along the spur);
+ *   bench    still at the landing, where the ground there is not level either: a 12 m bench cut
+ *            into the mountainside, turned into the hill until its fill is small, its cut face
+ *            laid back and bounded (BENCH_FACE), and nowhere near enough the crater to breach it.
  *
  * `spur` holds the natural ground heights from the landing out. Returned: the spur points to lay
  * (none when the place is the landing) and the level their end is pinned to. Where even the
- * landing fails, nothing is returned to lay in its place: the caller lays the spur as it always
- * was, and data.roadSummit and data.roadRefusals say which check the landing failed.
+ * bench is refused, nothing is returned to lay in its place: the caller lays the spur as it always
+ * was, and data.roadSummit and data.roadRefusals say what the bench overran.
  */
 export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoint[], climb: Road): { points: RoadPoint[]; endY?: number } {
   const v = data.layout.volcano
@@ -331,7 +380,8 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
   for (let i = 1; i < n; i++) arc[i] = arc[i - 1] + Math.sqrt(sq(spur[i].x - spur[i - 1].x) + sq(spur[i].z - spur[i - 1].z))
   interface Spot { x: number; y: number; z: number; radius: number; relief: number; view: number; index: number; why?: string }
   const read = (x: number, z: number, radius: number, index: number): Spot => {
-    const spot: Spot = { x, z, radius, index, ...readDisc(heightAt, x, z, radius) }
+    const { y, relief, view } = readDisc(heightAt, x, z, radius)
+    const spot: Spot = { x, y, z, radius, relief, view, index }
     const offCrater = Math.sqrt(sq(x - v.x) + sq(z - v.z)) - v.calderaRadius
     let offClimb = Infinity
     for (const p of climb.points) offClimb = Math.min(offClimb, sq(p.x - x) + sq(p.z - z))
@@ -342,7 +392,6 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
     else if (Math.abs(spot.y - startY) > MAX_GRADE * 0.8 * arc[index]) spot.why = 'too steep to reach'
     return spot
   }
-  const better = (a: Spot, b: Spot | null) => !b || a.relief < b.relief || (a.relief === b.relief && a.view > b.view)
   const lay = (spot: Spot, where: RoadSummit['where']) => {
     data.roadSummit = { x: spot.x, y: spot.y, z: spot.z, radius: spot.radius, relief: spot.relief, view: spot.view, where, cut: arc[n - 1] - arc[spot.index] }
     ;(data.roadTurnouts ??= []).push({ x: spot.x, y: spot.y, z: spot.z, radius: spot.radius })
@@ -366,27 +415,65 @@ export function summitTurnout(data: TerrainData, s: HeightSampler, spur: RoadPoi
       return { points: spur.slice(0, i + 1), endY: spot.y }
     }
   }
-  // The landing. The disc stands just beyond the top of the climb, along the way the spur sets
-  // out, so the climb runs into its edge and is not levelled; its height is the climb's own.
-  const failed: Spot[] = []
-  for (const radius of [TURNOUT_RADIUS, SUMMIT_RADIUS_LEAST]) {
-    let i = 0
-    while (i < n - 1 && arc[i] < radius - 6) i++
-    const spot: Spot = { x: spur[i].x, z: spur[i].z, radius, index: n - 1, ...readDisc(heightAt, spur[i].x, spur[i].z, radius) }
-    // Levelled at the climb's height, not the ground's mean, so the worst cut or fill grows by
-    // however far the two stand apart.
-    spot.relief += Math.abs(spot.y - startY)
-    spot.y = startY
-    if (spot.relief > SUMMIT_RELIEF) spot.why = 'no level ground'
-    else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
-    if (!spot.why) {
-      lay(spot, 'landing')
+  // The landing, the last resort and the common one: where the climb tops out, at the climb's own
+  // height, with no spur laid. The disc stands just beyond the climb's last point so the climb
+  // runs into its edge and is not levelled.
+  const landing = spur[0]
+  let i = 0
+  while (i < n - 1 && arc[i] < 8) i++
+  const tl = Math.sqrt(sq(spur[i].x - landing.x) + sq(spur[i].z - landing.z)) || 1
+  const tx = (spur[i].x - landing.x) / tl, tz = (spur[i].z - landing.z) / tl
+  // Where level ground is to be had, a level place of full size.
+  {
+    const radius = TURNOUT_RADIUS
+    const x = landing.x + tx * (radius - 6), z = landing.z + tz * (radius - 6)
+    const disc = readDisc(heightAt, x, z, radius, 1, startY)
+    const relief = Math.max(disc.high - startY, 0) + Math.max(startY - disc.low, 0)
+    if (relief <= SUMMIT_RELIEF && disc.view >= SUMMIT_VIEW) {
+      lay({ x, y: startY, z, radius, relief, view: disc.view, index: n - 1 }, 'landing')
       return { points: [] }
     }
-    failed.push(spot)
   }
-  const spot = failed.sort((a, b) => (better(a, b) ? -1 : 1))[0]
-  data.roadSummit = { x: spot.x, y: spot.y, z: spot.z, radius: spot.radius, relief: spot.relief, view: spot.view, where: 'landing', cut: 0, refused: spot.why }
+  // Otherwise a bench cut into the mountainside (the lead, 24 December 2026: a bench with a face
+  // behind it and the world falling away in front is what a summit car park is). Uphill, by the
+  // fall of the natural ground across the landing.
+  const radius = SUMMIT_RADIUS_LEAST
+  let gx = heightAt(landing.x + 8, landing.z) - heightAt(landing.x - 8, landing.z)
+  let gz = heightAt(landing.x, landing.z + 8) - heightAt(landing.x, landing.z - 8)
+  const gl = Math.sqrt(gx * gx + gz * gz) || 1
+  gx /= gl; gz /= gl
+  interface Bench { x: number; z: number; face: number; fill: number; view: number; why?: string }
+  let bench: Bench | null = null, least: Bench | null = null
+  // From straight ahead of the climb, turning by steps into the hill until the fill is small: on
+  // a steep face fill is a tongue in the air, and cut is rock.
+  for (const lean of [0, 0.35, 0.7, 1.2, 2, 4, Infinity]) {
+    let ux = lean === Infinity ? gx : tx + gx * lean, uz = lean === Infinity ? gz : tz + gz * lean
+    const ul = Math.sqrt(ux * ux + uz * uz) || 1
+    ux /= ul; uz /= ul
+    const x = landing.x + ux * (radius - 4), z = landing.z + uz * (radius - 4)
+    const disc = readDisc(heightAt, x, z, radius, 1, startY)
+    const spot: Bench = { x, z, face: Math.max(0, disc.high - startY), fill: Math.max(0, startY - disc.low), view: disc.view }
+    // The cut face lies back at BENCH_BATTER beyond a 2 m verge. None of it may reach the crater:
+    // a face cut through the lip lets the lake or the lava out.
+    const footprint = radius + 2 + spot.face / BENCH_BATTER
+    if (Math.sqrt(sq(x - v.x) + sq(z - v.z)) - footprint < v.calderaRadius + 2) spot.why = 'the cut would breach the crater lip'
+    else if (spot.fill > BENCH_FILL) spot.why = `fill over ${BENCH_FILL} m`
+    else if (spot.face > BENCH_FACE) spot.why = `cut face over ${BENCH_FACE} m`
+    else if (spot.view < SUMMIT_VIEW) spot.why = 'no view'
+    if (!spot.why) { bench = spot; break }
+    // What a refusal reports: the candidate that came nearest, by how far it overran.
+    const over = (c: Bench) => Math.max(0, c.fill - BENCH_FILL) + Math.max(0, c.face - BENCH_FACE) + (c.why === 'the cut would breach the crater lip' ? 100 : 0)
+    if (!least || over(spot) < over(least)) least = spot
+  }
+  const spot = (bench ?? least)!
+  data.roadSummit = {
+    x: spot.x, y: startY, z: spot.z, radius, relief: spot.face + spot.fill, view: spot.view, where: 'bench', cut: 0,
+    face: spot.face, fill: spot.fill, ...(spot.why ? { refused: spot.why } : {}),
+  }
+  if (bench) {
+    ;(data.roadTurnouts ??= []).push({ x: bench.x, y: startY, z: bench.z, radius, bench: true })
+    return { points: [] }
+  }
   ;(data.roadRefusals ??= []).push({ index: 0, reachable: 0, furthest: 0, why: `summit landing: ${spot.why}` })
   return { points: spur }
 }
