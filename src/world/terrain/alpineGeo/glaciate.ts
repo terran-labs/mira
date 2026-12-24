@@ -155,7 +155,8 @@ export function glaciate(
       const invRef = 1 / P.fluxRef
       for (let k = 0; k < count; k++) {
         const qn = Q[k] * invRef
-        if (qn > 0.002) {
+        // Ice enough to flow: a snow patch on an open slope is not a glacier and wears nothing.
+        if (qn > 0.08) {
           const root = Math.sqrt(qn > 1.7 ? 1.7 : qn)
           level[k] = bed[k] + stage.thickness * root
           slide[k] = root > 1 ? 1 : root

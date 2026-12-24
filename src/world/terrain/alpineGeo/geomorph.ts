@@ -113,6 +113,15 @@ export const GEOMORPH = {
   /** How far loose rock's angle of repose is eased at the foot of a range (0 none): soil-mantled
    * footslopes lie gentler than the rock above, so flanks sweep up concave. */
   footEase: 0,
+  /** The glaciated range's profile in from the valley floor: run (m) and grade of the footslope,
+   * the trough wall and the shoulder, then the grade of the summit rock above it. */
+  footRun: 90,
+  footGrade: 0.16,
+  wallRun: 90,
+  wallGrade: 0.62,
+  shoulderRun: 110,
+  shoulderGrade: 0.08,
+  peakGrade: 0.6,
   /** How far ridges are rounded before the ice comes (0 none): the old rolling upland that cirques
    * then bite into, leaving gentle shoulders and high ground between sharp headwalls. */
   upland: 0,
@@ -143,14 +152,14 @@ export const GLACIATED = {
   upland: 0.7,
   upliftRadius: 96,
   footprintReach: 56,
-  upliftShare: 0.5,
-  upliftGain: 1.6,
-  erodibility: 0.006,
-  channelArea: 6000,
+  upliftShare: 0.3,
+  upliftGain: 1.0,
+  erodibility: 0.004,
+  channelArea: 14000,
   glacial: 0,
-  steps32: 36,
-  steps16: 12,
-  steps8: 3,
+  steps32: 18,
+  steps16: 8,
+  steps8: 2,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -1045,11 +1054,80 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   for (let k = 0; k < fineCount; k++) inside[k] = excess[k] > 8 ? 1 : 0
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
   if (T.glaciate) {
-    // Broad massifs: middling uplift is raised toward the tops, so a range is a body with valleys
-    // cut into it, not a crowd of separate points.
+    // The #807 uplift rises to full height across the crag mask's edge, a few tens of metres, so a
+    // range is born as a wall whatever erodes it afterwards (measured: 31 to 35 degrees at every
+    // height with scree, gullies and ice all switched off). A glaciated range has a profile instead:
+    // a gentle footslope, the trough wall, a shoulder (the alp) where the older, wider valley floor
+    // was, then the summit rock. The uplift is that profile, read by distance in from the valley
+    // floor, so a wide massif carries a high peak and a narrow one is a foothill. Where the shoulder
+    // lies, how wide it is and how fast the distance runs all drift across the world, and rivers
+    // and ice then cut through it, so it is never a ring of terraces round a hill.
+    const mass = blur(inside, fineN, 4, 2)
+    const dist = new Float64Array(fineCount)
+    const FAR = 1e9
+    for (let k = 0; k < fineCount; k++) dist[k] = mass[k] > 0.5 ? FAR : 0
+    const dD = fineCell * SQRT2
+    const nM1 = fineN - 1
+    // Chamfer distance, forward then back, twice so it settles across the tile's wrap.
+    for (let round = 0; round < 2; round++) {
+      for (let j = 0; j < fineN; j++) {
+        const row = j * fineN, up = (j === 0 ? nM1 : j - 1) * fineN
+        for (let i = 0; i < fineN; i++) {
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let d = dist[row + i]
+          let c = dist[row + l] + fineCell; if (c < d) d = c
+          c = dist[up + i] + fineCell; if (c < d) d = c
+          c = dist[up + l] + dD; if (c < d) d = c
+          c = dist[up + r] + dD; if (c < d) d = c
+          dist[row + i] = d
+        }
+      }
+      for (let j = nM1; j >= 0; j--) {
+        const row = j * fineN, dn = (j === nM1 ? 0 : j + 1) * fineN
+        for (let i = nM1; i >= 0; i--) {
+          const l = i === 0 ? nM1 : i - 1, r = i === nM1 ? 0 : i + 1
+          let d = dist[row + i]
+          let c = dist[row + r] + fineCell; if (c < d) d = c
+          c = dist[dn + i] + fineCell; if (c < d) d = c
+          c = dist[dn + l] + dD; if (c < d) d = c
+          c = dist[dn + r] + dD; if (c < d) d = c
+          dist[row + i] = d
+        }
+      }
+    }
+    const pSeed = subSeed(options.seed, 1009)
+    let topProfile = 0
+    for (let j = 0; j < fineN; j++) {
+      const zN = (j * fineCell) / size
+      for (let i = 0; i < fineN; i++) {
+        const k = j * fineN + i
+        if (!(dist[k] > 0) || dist[k] >= FAR) { target[k] = 0; continue }
+        const xN = (i * fineCell) / size
+        const run = 0.8 + 0.4 * pperlin(xN * 3, zN * 3, pSeed, 3, 3)
+        const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
+        const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
+        const d = dist[k] * run
+        const a = T.footRun
+        const b = a + T.wallRun * (1 + 0.35 * tall)
+        const c = b + T.shoulderRun * (1 + 0.7 * wide)
+        let p = d < a ? d * T.footGrade : a * T.footGrade
+        if (d > a) p += ((d < b ? d : b) - a) * T.wallGrade
+        if (d > b) p += ((d < c ? d : c) - b) * T.shoulderGrade
+        if (d > c) p += (d - c) * T.peakGrade
+        target[k] = p
+        if (p > topProfile) topProfile = p
+      }
+    }
+    // The widest massif's peak stands at the summit height. A world of narrow massifs is not
+    // stretched far to reach it: its mountains are lower instead of steeper.
+    const fit = topProfile > 1 ? clamp(T.summit / topProfile, 0.3, 1.2) : 1
+    const shaped = blur(target, fineN, 2, 2)
     for (let k = 0; k < fineCount; k++) {
-      const u = broad[k] / topBroad
-      target[k] = T.summit * (u + T.massive * (u * (2 - u) - u)) * smoothstep(0.04, 0.5, footprint[k])
+      // Above the summit height the profile bends over into a rounded top.
+      let t = shaped[k] * fit
+      const over = t - 0.8 * T.summit
+      if (over > 0) t = 0.8 * T.summit + over / (1 + over / (0.25 * T.summit))
+      target[k] = t
     }
   } else {
     for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
@@ -1202,7 +1280,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     if (d > topNew) topNew = d
   }
   const restore = topNew <= 1 ? 1
-    : T.glaciate ? clamp(T.summit / topNew, 0.6, 1.8)
+    : T.glaciate ? clamp(T.summit / topNew, 0.6, 1.25)
     : Math.min(T.restoreCap, topSource * 0.97 / topNew)
 
   // 5. Back to the 4 m grid.
