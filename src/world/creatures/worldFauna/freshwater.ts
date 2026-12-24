@@ -378,115 +378,152 @@ export function pondTurtle(ctx: Coat, root: THREE.Group, scale = 1): (t: number,
   }
 }
 
-/**
- * Common Diving Loon (~7 bones: checkered body, curved neck/head + dagger bill, ruby eyes,
- * 2 sleek wings, 2 rear webbed feet).
- * Local +X forward, +Y up, +Z right; origin sits at waterline belly height.
- */
+/** Breeding common loon. The hull sits low and the shoulders are high.
+ * Both webbed feet work behind the centre of buoyancy, well aft of the wings. */
 export function divingLoon(ctx: Coat, root: THREE.Group): (t: number, look: FreshwaterLook) => void {
-  const bodyPivot = joint(root, 'Loon body')
-
-  // Streamlined boat-shaped loon body with iconic geometric white-on-black checkered back.
-  const body = new Sculpt(ctx, bodyPivot, 'Loon body')
-  body.loft([
-    [-0.36, 0.03, 0, 0.018, 0.036],
-    [-0.26, 0.05, 0, 0.068, 0.095],
-    [-0.08, 0.07, 0, 0.105, 0.140],
-    [0.10, 0.075, 0, 0.108, 0.136],
-    [0.24, 0.085, 0, 0.082, 0.095],
-    [0.32, 0.105, 0, 0.050, 0.056],
-  ], (p, top, flank) => {
-    if (top < -0.25) return loonBelly
-    // Crisp white rectangular checkerboard rows across the upper mantle & scapulars!
-    const onBack = smooth(top, -0.02, 0.28) * (1 - smooth(p.x, 0.19, 0.27)) * smooth(p.x, -0.29, -0.19)
-    const row = Math.sin(p.x * 52) > -0.05
-    const col = Math.cos(flank * 16) > -0.05
-    const checker = onBack > 0.2 && row && col ? onBack : 0
-    return mix(loonBlack, loonWhite, checker * 0.96)
-  }, { rings: 14, steps: 2, grain: 2.0 })
-  body.finish()
-
-  // Graceful neck + dark emerald head + crisp white ribbed necklace collar + black dagger bill.
-  const neckPivot = joint(bodyPivot, 'Loon neck', 0.27, 0.10, 0)
-  const head = new Sculpt(ctx, neckPivot, 'Loon head and neck')
-  const wet = new Sculpt(ctx, neckPivot, 'Loon eyes and bill', true)
-  head.loft([
-    [-0.02, -0.02, 0, 0.044, 0.046],
-    [0.02, 0.055, 0, 0.036, 0.038],
-    [0.035, 0.135, 0, 0.033, 0.035],
-    [0.045, 0.205, 0, 0.038, 0.040],
-    [0.075, 0.232, 0, 0.044, 0.042],
-    [0.120, 0.228, 0, 0.032, 0.030],
-    [0.145, 0.222, 0, 0.016, 0.016],
-  ], (p, _top, flank) => {
-    // Crisp white vertical-striped collar band mid-neck (the unmistakable Common Loon necklace).
-    const inCollar = p.y > 0.085 && p.y < 0.145 && Math.abs(flank) > 0.18
-    const stripe = inCollar && Math.sin(flank * 28) > -0.15
-    if (stripe) return loonWhite
-    return mix(loonBlack, loonGreen, smooth(p.y, 0.14, 0.23))
-  }, { rings: 12, steps: 2, grain: 2.5 })
-  // Sleek tapered dark dagger bill.
-  wet.loft([
-    [0.135, 0.224, 0, 0.014, 0.012],
-    [0.190, 0.220, 0, 0.008, 0.007],
-    [0.242, 0.216, 0, 0.002, 0.002],
-  ], 0x1b2024, { rings: 7, steps: 1 })
-  // Iconic ruby-crimson glossy eyes!
-  for (const s of sides) {
-    wet.oval([0.106, 0.234, s * 0.034], [0.009, 0.009, 0.007], loonCrimson, 0, 7)
-    wet.oval([0.110, 0.235, s * 0.038], [0.004, 0.004, 0.003], 0x0b0b0c, 0, 5)
-  }
-  head.finish()
-  wet.finish()
-
-  // Two sleek tucked wings (press tighter against flanks during underwater dives).
+  const hull = joint(root, 'Loon keel')
+  const tail = joint(hull, 'Tail fan', -.231, .067)
+  const breast = joint(hull, 'Breast', .111, .09)
+  const neck = joint(breast, 'Neck root', .094, .036)
+  const throat = joint(neck, 'Collar', .032, .072)
+  const nape = joint(throat, 'Nape', .014, .069)
+  const head = joint(nape, 'Loon head', .035, .046)
+  const back = strand(root, tail, [cut(hull, -.231, .067, .065), cut(breast, .111, .09, .075)])
+  const collar: Socket = { at: new V(.21, .15, 0), way: new V(.55, .84, 0), along: .064, across: .066 }
   const wings = sides.map(s => {
-    const w = joint(bodyPivot, `Loon wing ${s > 0 ? 'R' : 'L'}`, 0.04, 0.08, s * 0.125)
-    const sc = new Sculpt(ctx, w, 'Loon wing')
-    sc.loft([
-      [-0.30, -0.01, 0, 0.016, 0.012],
-      [-0.12, 0.008, s * 0.015, 0.046, 0.022],
-      [0.08, 0.005, s * 0.010, 0.044, 0.020],
-      [0.18, -0.005, 0, 0.020, 0.010],
-    ], (p, top) => {
-      const spot = top > -0.1 && Math.sin(p.x * 52) > 0.35 && Math.cos(p.y * 85) > 0.1
-      return spot ? loonWhite : loonBlack
-    }, { rings: 8, steps: 1 })
-    sc.finish()
-    return { w, s }
+    const socket: Socket = { at: new V(.133, .106, s * .119), way: new V(0, .23, s), along: .06, across: .042 }
+    const wing = joint(breast, 'Folded wing', .022, .016, s * .118)
+    const primaries = joint(wing, 'Primaries', -.219, -.012, -.01 * s)
+    return { s, socket, wing, primaries }
   })
-
-  // Rear-set webbed feet (powerful underwater propulsion, tucked near tail).
   const feet = sides.map(s => {
-    const f = joint(bodyPivot, `Loon foot ${s > 0 ? 'R' : 'L'}`, -0.27, 0.005, s * 0.075)
-    const sc = new Sculpt(ctx, f, 'Loon webbed foot')
-    sc.loft([
-      [0.01, 0.01, 0, 0.012, 0.012],
-      [-0.06, -0.035, s * 0.010, 0.010, 0.022],
-      [-0.12, -0.055, s * 0.015, 0.007, 0.044],
-    ], 0x222628, { rings: 6, steps: 1 })
-    sc.finish()
-    return { f, s }
+    const socket: Socket = { at: new V(-.19, .012, .076 * s), way: new V(-.56, -.71, s), along: .033, across: .028 }
+    const hip = joint(hull, 'Loon hip', -.184, .034, .069 * s)
+    const ankle = joint(hip, 'Hock', -.06, -.047, .023 * s)
+    const web = joint(ankle, 'Loon web', -.049, -.031, .013 * s)
+    return { s, socket, hip, ankle, web }
   })
+  const feathers = new Sculpt(ctx, root, 'Loon plumage', false, back)
+  const wet = new Sculpt(ctx, root, 'Loon bill and eyes', true, fixed(root, head))
+  const sheen = mix(loonBlack, loonGreen, .48 + .35 * ctx.random())
+  const mantle = mix(loonBlack, sheen, .22)
+  const spot = (x: number, row: number) => {
+    // An odd number of half-stations per check keeps the far mesh from
+    // sampling only the white centres or only the spaces between them.
+    const u = (x + .25) / .0775 + .5 * row
+    return 1 - smooth(Math.abs(u - Math.round(u)), .15, .31)
+  }
+  feathers.loft([
+    [-.377, .064, 0, .002, .012], [-.354, .062, 0, .012, .037], [-.303, .061, 0, .026, .061],
+    [-.265, .057, 0, .045, .078], [-.228, .056, 0, .064, .091], [-.197, .058, 0, .076, .103],
+    [-.166, .06, 0, .086, .117], [-.135, .062, 0, .093, .127], [-.104, .064, 0, .099, .134],
+    [-.073, .066, 0, .103, .14], [-.042, .068, 0, .106, .143], [-.011, .07, 0, .108, .144],
+    [.02, .071, 0, .109, .143], [.051, .072, 0, .109, .142], [.082, .073, 0, .107, .139],
+    [.113, .075, 0, .104, .134], [.144, .076, 0, .1, .126], [.175, .078, 0, .094, .117],
+    [.206, .081, 0, .084, .103], [.235, .084, 0, .072, .083], [.26, .088, 0, .05, .056],
+    [.274, .092, 0, .022, .024], [.276, .093, 0, .004, .007],
+  ], (p, top, side) => {
+    const bib = smooth(p.x, .128, .241)
+    const white = 1 - smooth(top, -.31 + bib * .85, -.12 + bib * .86)
+    if (white > 0) return mix(mantle, loonBelly, white)
+    if (p.x < -.267 || p.x > .16 || top < .14) return mantle
+    const row = Math.round(Math.abs(side) * 5)
+    return mix(mantle, loonWhite, spot(p.x, row) * (row % 2 ? .44 : .87))
+  }, { rings: 24, nearRings: 32, steps: 3, fixedUp: [0, 1, 0], sockets: [collar, ...wings.map(w => w.socket), ...feet.map(f => f.socket)] })
+
+  feathers.over(strand(root, breast, [cut(neck, .205, .126, .055, .39, 1),
+    cut(throat, .237, .198, .048, .15, 1), cut(nape, .251, .267, .041, .3, 1),
+    cut(head, .286, .313, .04, 1, .56)]))
+  feathers.limb(collar, [
+    [.223, .16, 0, .061, .065], [.229, .176, 0, .055, .057], [.236, .195, 0, .049, .051],
+    [.241, .207, 0, .046, .048], [.244, .218, 0, .043, .046], [.246, .235, 0, .041, .043],
+    [.248, .249, 0, .04, .042], [.251, .266, 0, .04, .042], [.256, .284, 0, .042, .045],
+    [.268, .302, 0, .046, .049], [.285, .315, 0, .051, .052], [.306, .321, 0, .053, .054],
+    [.327, .323, 0, .05, .052], [.347, .323, 0, .043, .046], [.367, .321, 0, .03, .032],
+    [.384, .321, 0, .016, .017], [.39, .321, 0, .009, .01],
+  ], (p, top, side) => {
+    const ink = mix(loonBlack, sheen, smooth(p.y, .16, .31))
+    const band = p.y - .015 * top
+    if (band > .193 && band < .242 && Math.abs(side) > .28) {
+      const ribs = Math.cos(20 * Math.acos(top))
+      return mix(ink, loonWhite, smooth(ribs, -.33, .49))
+    }
+    return mix(ink, loonBelly, smooth(p.x, .225, .277) * (1 - smooth(p.y, .157, .186)))
+  }, { rings: 22, nearRings: 32, steps: 2 })
+  feathers.over(fixed(root, head))
+  for (const s of sides) {
+    wet.oval([.336, .335, s * .046], [.012, .0115, .009], loonCrimson, 0, 13)
+    wet.oval([.337, .335, s * .051], [.0067, .0069, .005], 0x0b0b0c, 0, 10)
+    feathers.tube([[.321, .34, s * .049, .003], [.335, .346, s * .047, .003],
+      [.348, .341, s * .042, .0015]], sheen, 6)
+  }
+  const ridge = color(0x40494b)
+  wet.loft([[.364, .321, 0, .019, .019], [.385, .321, 0, .017, .016],
+    [.409, .321, 0, .013, .013], [.445, .321, 0, .009, .01],
+    [.49, .321, 0, .005, .006], [.527, .321, 0, .0008, .001]],
+  (_p, top) => mix(loonBlack, ridge, smooth(top, .47, .98)), { rings: 12, nearRings: 16, steps: 2 })
+
+  for (const { s, socket, wing, primaries } of wings) {
+    feathers.over(strand(root, wing, [cut(primaries, -.086, 0, .086, -1, 0)]))
+    feathers.limb(socket, [
+      [.15, .105, .118 * s, .032, .016], [.122, .104, .13 * s, .044, .021],
+      [.091, .102, .135 * s, .049, .023], [.06, .102, .137 * s, .053, .024],
+      [.029, .102, .137 * s, .054, .025], [-.002, .101, .137 * s, .054, .025],
+      [-.033, .1, .135 * s, .053, .025], [-.064, .099, .131 * s, .052, .025],
+      [-.095, .096, .125 * s, .051, .024], [-.126, .092, .116 * s, .048, .024],
+      [-.157, .087, .106 * s, .044, .024], [-.188, .082, .096 * s, .04, .023],
+      [-.219, .079, .081 * s, .036, .021], [-.25, .078, .066 * s, .029, .019],
+      [-.286, .077, .047 * s, .017, .016], [-.327, .072, .025 * s, .004, .006],
+    ], (p, top) => {
+      if (p.x < -.25 || top < -.72) return loonBlack
+      const row = Math.round((top + 1) * 2.5)
+      return mix(mantle, loonWhite, spot(p.x, row) * (row % 2 ? .94 : .06))
+    }, { rings: 17, nearRings: 22, steps: 2, fixedUp: [0, 1, 0] })
+  }
+  for (const { s, socket, hip, ankle, web } of feet) {
+    feathers.over(strand(root, hull, [cut(hip, -.19, .02, .03, -.5, -1),
+      cut(ankle, -.244, -.013, .025, -1, -.45), cut(web, -.293, -.044, .022, -1, -.16)]))
+    feathers.limb(socket, [
+      [-.207, .005, .081 * s, .022, .021], [-.232, -.007, .09 * s, .017, .016],
+      [-.253, -.02, .096 * s, .013, .011], [-.285, -.041, .102 * s, .009, .008],
+      [-.306, -.047, .11 * s, .007, .012], [-.335, -.051, .115 * s, .005, .031],
+      [-.374, -.056, .123 * s, .003, .042], [-.385, -.057, .125 * s, .002, .029],
+    ], 0x383f40, { rings: 10, nearRings: 12, steps: 2 })
+    feathers.over(fixed(root, web))
+    for (const digit of [-1, 0, 1]) {
+      feathers.tube([[-.301, -.043, s * .109, .005], [-.347, -.049, s * (.118 + digit * .032), .0035],
+        [-.393 + digit * digit * .008, -.057, s * (.124 + digit * .043), .0014]], 0x292f2b, 6)
+    }
+  }
+  feathers.finish()
+  wet.finish()
+  neck.rotation.order = 'YXZ'
 
   return (t, look) => {
-    // When underwater, stretch neck sleekly forward into a torpedo silhouette!
-    // When peering (`look.play > 0` on surface), dip bill gently into water to scout the lake floor!
-    const peerDip = look.play * (1 - look.submerged)
-    const torpedo = look.submerged
-    neckPivot.rotation.z = -0.92 * torpedo - 0.58 * peerDip + 0.04 * Math.sin(t * 1.3) * (1 - torpedo)
-    neckPivot.rotation.y = (look.turn * 0.5 + 0.22 * Math.sin(t * 0.65)) * (1 - torpedo) * (1 - peerDip)
-
-    for (const { w, s } of wings) {
-      // Press sleekly flat while diving; slight relaxed breathing rise on surface.
-      w.rotation.x = s * (0.08 * (1 - torpedo) - 0.10 * torpedo)
-      w.rotation.z = -0.06 * torpedo
+    const dive = look.submerged
+    const peer = look.play * (1 - dive)
+    const surface = (1 - dive) * (1 - peer)
+    const breath = .033 * Math.sin(t * 1.27) * surface
+    neck.rotation.y = (.58 * look.turn + .17 * Math.sin(t * .64)) * surface
+    neck.rotation.z = -.87 * peer - .95 * dive + breath
+    throat.rotation.z = -.52 * peer - .62 * dive + breath * .5
+    nape.rotation.z = .15 * peer + .31 * dive
+    // Counter the entire bend at the skull. Only the peer tips the bill.
+    head.rotation.z = -1.07 * peer - neck.rotation.z - throat.rotation.z - nape.rotation.z
+    tail.rotation.z = -.086 * dive - .039 * Math.sin(t * 1.27)
+    for (const { s, wing, primaries } of wings) {
+      wing.rotation.x = s * (.078 * dive + breath * .55)
+      primaries.rotation.y = -.05 * s * dive
     }
-    const kickFreq = 2.4 + 4.2 * torpedo
-    for (const { f, s } of feet) {
-      const stroke = Math.sin(t * kickFreq + (s > 0 ? 0 : Math.PI))
-      f.rotation.z = -0.25 - 0.35 * torpedo + stroke * (0.28 + 0.45 * torpedo)
-      f.rotation.y = s * (0.15 + 0.20 * stroke * torpedo)
+    const stretch = smooth(Math.sin(t * .46 - 2.62), .74, .98) * surface
+    for (const { s, hip, ankle, web } of feet) {
+      const lift = s > 0 ? stretch : 0
+      const stroke = s * (.19 * Math.sin(t * 2.28) * (1 - dive) + .61 * Math.sin(t * 5.36) * dive)
+      hip.rotation.z = -.16 - .89 * lift + .47 * stroke * (1 - lift)
+      hip.rotation.y = s * (.12 + .42 * lift + .16 * stroke)
+      ankle.rotation.z = -.23 * dive - .5 * lift + .67 * stroke * (1 - lift)
+      web.rotation.x = s * (.34 * stroke + .37 * lift * Math.sin(t * 6.21))
+      web.rotation.z = .11 - .25 * stroke + .23 * lift
     }
   }
 }
