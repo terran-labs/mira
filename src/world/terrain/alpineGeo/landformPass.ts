@@ -71,6 +71,8 @@ export function glaciatedTuning(s: RangeSettings) {
     // More rock: the faces begin further out on the massif, and more of their foot is cut into cirques.
     alpShare: 0.62 - 0.3 * rock,
     cirque: 0.25 + 0.65 * rock,
+    // And the valley's walls stand taller.
+    trough: 20 + 48 * rock,
   }
 }
 

@@ -140,6 +140,17 @@ export const GEOMORPH = {
   headwallLift: 0.5,
   /** How deep the couloirs between a face's ribs are cut, as a share of the face (0 a plain roof). */
   arete: 0,
+  /**
+   * The trough wall (m, 0 none): a glacier leaves a valley with a flat floor and rock walls, and the
+   * alp is the shoulder on top of them. Without it the range was a grass ramp from the floor to
+   * rock half a massif away, and from the valley the convex shoulder hid every face: the player
+   * stood on the pad and saw trees. The wall stands troughGrade steep (tangent) on the share of
+   * the range's edge that is not a gap (troughGaps, 0 walled all round to 1 none), and the gaps
+   * between are the ramps a Buggy climbs to the shelf.
+   */
+  trough: 0,
+  troughGrade: 1.6,
+  troughGaps: 0.4,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -193,6 +204,7 @@ export const GLACIATED = {
   bench: 1,
   alpShare: 0.5,
   arete: 0.3,
+  trough: 44,
   screeTalus: 0.7,
   cliffTalus: 2.2,
   bandHeight: 52,
@@ -1241,6 +1253,28 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const ramp = smoothstep(-0.25, 0.2, tall)
         let y = alp * (stepped + (along - stepped) * ramp)
         if (t > t3) y += 0.35 * alp * (t - t3) / (1 - t3)
+        // The trough wall: from a scree foot a little way in, up to the shelf in one face. Its
+        // height and where it starts vary along the range, so it is buttresses and bays and not an
+        // offset of the valley's edge, and where the gaps are the plain ramp above stands.
+        let wallRock = 0
+        if (T.trough > 0) {
+          const gap = pperlin(xN * 6, zN * 6, pSeed + 11, 6, 6) + 0.35 * pperlin(xN * 17, zN * 17, pSeed + 12, 17, 17)
+          const walled = smoothstep(T.troughGaps - 0.5, T.troughGaps - 0.32, gap)
+          if (walled > 0) {
+            const bay = pperlin(xN * 19, zN * 19, pSeed + 13, 19, 19)
+            let high = T.trough * (0.8 + 0.4 * tall) * (0.85 + 0.3 * bay)
+            if (high > 0.5 * wHere) high = 0.5 * wHere
+            const foot = 14 + 16 * bay
+            const up = (t * wHere - foot) * T.troughGrade / high
+            const s = up <= 0 ? 0 : up >= 1 ? 1 : up
+            const wall = high * s
+            if (wall > y) {
+              y += (wall - y) * walled
+              // Rock from just above the foot to the lip; the foot itself is left to settle as scree.
+              wallRock = walled * (s < 1 ? smoothstep(0.08, 0.3, s) : 1 - smoothstep(0, 16, t * wHere - foot - high / T.troughGrade))
+            }
+          }
+        }
         // The rock. It is a roof over the core of the massif: height by the distance in past the
         // alp's inner edge, so the crest runs along the massif's middle line and every flank is a
         // face that stands on open alp. An earlier draw placed rock where the crag world's blurred
@@ -1257,7 +1291,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           }
           // How tall this massif's peak stands: the summit height, less on some massifs than others,
           // and never more than its core's width lets a face carry.
-          let peak = (T.summit - alp) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
+          let peak = (T.summit - (y > alp ? y : alp)) * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
           const most = T.wallGrade * (1 - t3) * wHere
           if (peak > most) peak = most
           const a = T.headwallShare, b = T.headwallLift
@@ -1268,7 +1302,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           if (u > 0.02 && u < 0.14) headSite[k] = 1
         }
         target[k] = y
-        zoneT[k] = 1 + q
+        zoneT[k] = 1 + (q > 0.2 * wallRock ? q : 0.2 * wallRock)
       }
     }
     // Smooth the drawn profile's seams, but not the rock's relief: the higher on a peak, the less.
