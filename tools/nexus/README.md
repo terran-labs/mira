@@ -160,16 +160,16 @@ taken above the core count reads UNMEASURED as before. Held by `tests/gate.sh`.
 ## The fast lane: short runs do not wait for the cores
 
 A `run` that asks for 900 s or less (`--limit`, and 900 is what it gets without one) may start while the gate
-holds the line for busy cores, one at a time, in its order in the line. It waits only for the load to be at
-or below 64 and for no frame cost run to have its turn. `list` ends with a line on the lane: how many run in
+holds the line for busy cores, two at a time, in its order in the line. It waits only for the load to be at
+or below 64, at or below 32 for the second of the two, and for no frame cost run to have its turn. `list` ends with a line on the lane: how many run in
 it, how many wait for it and how long the oldest has waited.
 
 The lane holds each run to 300 s. One that is still going then is stopped and goes back to its place in the
 ordinary line, with the limit it asked for, and does not enter again. Its test runs use four workers, so a
-run in the lane takes about two cores. Give a long simulation `--limit 1500` and it never enters.
+run in the lane takes about two cores, at the lowest priority there is. Give a long simulation `--limit 1500` and it never enters.
 
 **Join your checks with `&&` in one job**, as long as the whole stays under 300 s. Each job sets up its own
-worktree, and the lane takes one job at a time, so eight checks sent as eight jobs wait in line eight times:
+worktree, and the lane takes two jobs at a time, so eight checks sent as eight jobs wait in line eight times:
 
     add run <commit> 954-checks -- 'npx tsc --noEmit && npx vitest run tests/a.test.ts tests/b.test.ts'
 

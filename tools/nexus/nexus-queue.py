@@ -57,7 +57,7 @@ holds the line and since when. The fast lane is the other exception: a `run`
 that asks for 900 s or less (--limit, default 900) may start while the cores are busy, as long as the load is at or
 below its limit and no cost run is waiting for the box. There it is held to 300 s, and one that needs longer goes
 back to its place in the line. Join your checks with && in one job, as long as the whole stays under 300 s: each job
-sets up its own worktree, and the lane takes one job at a time.
+sets up its own worktree, and the lane takes two jobs at a time.
 One file per job moves through ~/mira-queue/waiting, running and done. The result of job X is
 ~/mira-queue/results/X.txt (the last lines) and X.tgz (everything it kept, for one transfer to the host)."""
 import fcntl, json, os, re, shutil, signal, subprocess, sys, tarfile, time
@@ -98,7 +98,11 @@ BESIDE_FILM = 2  # captures beside a film
 # none took over 300 s, so that is who may enter. The lane holds each to FAST_LIMIT_S itself: one that is still
 # going then goes back to its place in the ordinary line, with its own limit, and does not enter again.
 # It keeps to the load limit below, gives way to a frame cost run, and its test runs use four workers.
-FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 1)
+# Two at once since the evening of 24 December 2026: in the half hour from 15:00 that day 100 short runs came, the one
+# slot was busy 96 percent of the time and took 47 of them, and 31 waited. The second one starts only while the load is
+# at or below the number of cores: above that the machine has more to do than it can, and it is not ours alone.
+FAST_SLOTS = int(os.environ.get('NEXUS_FAST_SLOTS') or 2)
+FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 DAY_S = 24 * 3600
@@ -1103,7 +1107,7 @@ def work(hours, memory):
             # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
             if not cost_next and 'cost' not in kinds and load_now() <= LOAD_LIMIT:
                 for job in line:
-                    if kinds.count('fast') >= FAST_SLOTS or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
+                    if kinds.count('fast') >= (FAST_SLOTS if load_now() <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)) or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
                         break
                     if may_be_fast(job):
                         start(job, accept, kinds, fresh, fast=True)
