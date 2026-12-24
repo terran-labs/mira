@@ -14,6 +14,7 @@ import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params, voiceDuckHold } from '../../shared/params'
 import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason } from '../../shared/voice'
+import { voiceRange } from '../../shared/params'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -158,6 +159,9 @@ export class VoiceControl {
   private lastKey = -1
   private lastRosterKey: string | null = null
   private sentMutes = ''
+  /** The voice range the room last heard from this listener, and when it may hear the next (#856). */
+  private sentRange = NaN
+  private rangeAt = 0
   private readonly onVoiceChange?: () => void
   private readonly unsubscribe: () => void
   private readonly pageExit = () => this.stop(true, 'page')
@@ -375,6 +379,24 @@ export class VoiceControl {
     this.readLevels(performance.now())
     const key = (this.host.isHost() ? 1 : 0) | (voiceOn.value ? 2 : 0) | (driving ? 4 : 0) | (this.host.panelsOpen?.() === true ? 8 : 0)
     if (key !== this.lastKey) this.render()
+    this.sendRange()
+  }
+
+  /**
+   * Tell the room how far this listener hears Nearby speakers, so it stops sending the ones
+   * beyond (#856). Only to a room that said it takes the message, on a change, at most once a
+   * second while the slider moves.
+   */
+  private sendRange(): void {
+    const session = this.session
+    if (!session || session.state.status !== 'live' || !session.earshot) { this.sentRange = NaN; return }
+    const metres = voiceRange.value
+    if (metres === this.sentRange || !Number.isFinite(metres)) return
+    const now = performance.now()
+    if (now < this.rangeAt) return
+    this.sentRange = metres
+    this.rangeAt = now + 1_000
+    this.host.send({ type: 'voice-range', m: metres })
   }
 
   /** Start again when the player's choice stands and the room and world are back; a few tries, then stop asking. */

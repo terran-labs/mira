@@ -2,7 +2,7 @@
  * Two-player room voice through the real SFU, end to end. Needs a server whose Worker has the
  * four VOICE_* values (wrangler dev with a gitignored .dev.vars, or the staging Worker):
  *
- *   node tools/voice-smoke.mjs http://127.0.0.1:8799/ [--relay]
+ *   node tools/voice-smoke.mjs http://127.0.0.1:8799/ [--relay] [--apart]
  *
  * Two headless Chromes with a fake microphone (a tone) join one fresh room with no voice switch.
  * Checks, in order, each printed as one VOICE line:
@@ -12,6 +12,10 @@
  *  4. B mutes A for itself (the per-player mute): A's speech stops being delivered to B
  *  5. B leaves voice: B's connection closes and its mic stops; A drops B's subscription
  *  6. A leaves: A's connection closes
+ * With --apart, between 4 and 5 (earshot, #856): B sets the shortest voice range, A is placed
+ * beyond it and the room stops sending A to B; B drops its socket, returns, and A is still not
+ * sent; A comes back and delivery resumes. This places a
+ * vehicle, so it is a by-hand check on a private room, never part of a release gate.
  * With --relay both pages use ?voicerelay=1 and the selected ICE pair must be a TURN relay.
  * Gives up after four minutes, so a page that stops answering cannot hold up a release.
  * Prints byte counts per direction; no SDP, address or credential is printed.
@@ -23,6 +27,7 @@ import { browserEnv } from './lib/safe-env.mjs'
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8799/'
 const relay = process.argv.includes('--relay')
+const apart = process.argv.includes('--apart')
 const room = `voice${Date.now()}-${randomBytes(4).toString('hex')}`
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const failures = []
@@ -135,6 +140,44 @@ try {
   const aStillSends = await rate(a, 'bytesSent')
   check(afterMute < 200, `B's per-player mute of A stops delivery: B receives ${afterMute.toFixed(0)} B/s while A sends ${aStillSends.toFixed(0)} B/s`)
   await b.evaluate((id) => window.miraNet.chat.mute(id, false), aId)
+
+  if (apart) {
+    // Earshot (#856). Thresholds come from the registry and shared/voice.ts through the page,
+    // so retuning the range or its margins moves this step with them.
+    const until = async (fn, seconds) => { for (let i = 0; i < seconds; i++) { if (await fn()) return true } return false }
+    const earshot = await b.evaluate(() => window.miraNet.voice.session?.earshot === true)
+    check(earshot, 'the room says it applies earshot to this session')
+    check(await until(async () => await rate(b, 'bytesReceived') > 1000, 5), 'B hears A again after lifting its own mute, before the players part')
+    const range = await b.evaluate(() => { const r = window.mira.params.get('audio.voiceRange'); window.mira.params.set('audio.voiceRange', r.def.min); return r.def.min })
+    // Place A beyond B's range plus the drop margin (shared/voice.ts VOICE_EARSHOT_DROP_M, 260 m)
+    // yet inside half of the smallest world tile (512 m), since the room measures round the wrap.
+    const place = async (metres) => a.evaluate(({ metres, bPos }) => {
+      const t = window.mira.terrain, x = bPos[0] + metres, z = bPos[2]
+      const y = t.heightAt(x, z) + 1.5
+      const s = t.spawnPoint(0)
+      s.position.set(x, y, z)
+      window.mira.player.teleport(s.position, 0)
+    }, { metres, bPos: await b.evaluate(() => { const t = window.mira.player.body.translation(); return [t.x, t.y, t.z] }) })
+    const far = range + 340
+    await place(far)
+    const gone = await until(async () => await rate(b, 'bytesReceived') < 200, 5)
+    const aSends = await rate(a, 'bytesSent')
+    const subs = await b.evaluate(() => window.miraNet.voice.session?.mids?.size ?? -1)
+    check(gone && aSends > 1000, `A ${far} m away with B's range at ${range} m: the room stops sending A to B (B subscriptions ${subs}) while A still sends ${aSends.toFixed(0)} B/s`)
+    const roster = await b.evaluate(() => window.miraNet.voice.members.size)
+    check(roster === 1, `B still lists A in voice while out of earshot: roster ${roster}`)
+    // The listener's socket drops and voice returns by itself (#853). The new session starts at
+    // the widest range until the listener's own range arrives again, so the far speaker may be
+    // sent for a moment; it must fall away once the room has the range and both positions.
+    await b.evaluate(() => { window.__oldVoice = window.miraNet.voice.session; window.miraNet.conn.ws?.close() })
+    const rejoined = await b.waitForFunction(() => { const s = window.miraNet.voice.session; return !!s && s !== window.__oldVoice && s.state.status === 'live' }, null, { timeout: 40000 }).then(() => true, () => false)
+    check(rejoined, 'B dropped its socket and voice came back on a new session with nobody tapping')
+    await wait(4000)
+    const stillGone = rejoined && await until(async () => await rate(b, 'bytesReceived') < 200, 5)
+    check(stillGone, `after B's return the far speaker is still not delivered: B's range reached the room again`)
+    await place(20)
+    check(await until(async () => await rate(b, 'bytesReceived') > 1000, 6), 'A back beside B: delivery resumes')
+  }
 
   await click(b, 'Turn voice off')
   await wait(2000)

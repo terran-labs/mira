@@ -11,12 +11,45 @@
  * Voice is off by default: nothing asks for the microphone or makes a peer connection until
  * the player turns voice on.
  */
+import { voiceRange } from './params'
 export { voiceOn } from './params'
 
 /** Pilot cap: voice participants at once in one room (speakers and listeners). */
 export const VOICE_PARTICIPANTS = 8
 
 export type VoiceChannel = 'spatial' | 'global'
+
+/**
+ * Earshot (#856). The room forwards a Nearby speaker to a listener only inside that listener's
+ * voice range plus a margin; beyond it the listener would play them at zero. A subscription
+ * starts inside range + VOICE_EARSHOT_ADD_M and ends beyond range + VOICE_EARSHOT_DROP_M, so a
+ * player driving along the edge does not flap. A speaker on Everyone always reaches everyone,
+ * and a position the room does not know counts as in earshot.
+ */
+export const VOICE_EARSHOT_ADD_M = 60
+export const VOICE_EARSHOT_DROP_M = 260
+/**
+ * The room changes its mind about a pair for distance at most once in this long, in either
+ * direction: a speaker dropped from a listener is not added again within it, and one just added
+ * is not dropped within it. A drop and an add are each a relay call and a renegotiation on the
+ * listener's browser, so a client that reports positions or ranges either side of the edge on
+ * alternate sweeps, or flips between Nearby and Everyone while far away, would otherwise cost
+ * every listener one of each per second. The cost to honest players is a fast jet that leaves a
+ * listener's earshot and turns straight back: it can pass silent for up to this long, which is
+ * why the dwell is short. A ground vehicle cannot cross the band between the two thresholds and
+ * back this fast. A speaker on Everyone is still added at once.
+ */
+export const VOICE_EARSHOT_DWELL_MS = 4_000
+/** The room looks again at who is in earshot at most this often, as players move. */
+export const VOICE_EARSHOT_SWEEP_MS = 1_000
+/** The widest range a listener may ask for: the top of the client's own slider. Used until the listener says otherwise. */
+export const VOICE_RANGE_MAX_M = voiceRange.def.max ?? 1600
+
+/** A listener's voice range in metres as the room accepts it: finite, clamped to the slider's bounds. */
+export function cleanVoiceRange(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null
+  return Math.min(VOICE_RANGE_MAX_M, Math.max(voiceRange.def.min ?? 0, value))
+}
 
 export const DEFAULT_VOICE_CHANNEL: VoiceChannel = 'spatial'
 
