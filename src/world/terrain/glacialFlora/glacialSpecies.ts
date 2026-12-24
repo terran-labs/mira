@@ -20,7 +20,8 @@ interface Sample {
 }
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
-function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
+// `coarse` keeps every part of the tier and halves the steps across each surface.
+function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, coarse = false) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   const random = rng(seed)
   const pos: number[] = [],
@@ -29,6 +30,11 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     tissue: number[] = [],
     index: number[] = []
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample) {
+    if (coarse) {
+      // Three sides is the least that closes a tube.
+      nx = nx > 2 ? Math.max(3, Math.ceil(nx / 2)) : 1
+      ny = Math.ceil(ny / 2)
+    }
     for (let j = 0; j <= ny; j++)
       for (let i = 0; i <= nx; i++) {
         const u = i / nx,
@@ -252,7 +258,8 @@ export function buildGlacialVariants() {
   return species.map((kind) => {
     const hero = grow(kind, 0, 802),
       mid = grow(kind, 1, 802),
-      far = grow(kind, 2, 802)
+      far = grow(kind, 2, 802),
+      cast = grow(kind, 1, 802, true)
     const box = hero.boundingBox!.clone().union(mid.boundingBox!).union(far.boundingBox!)
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(
@@ -260,7 +267,7 @@ export function buildGlacialVariants() {
       (box.max.y - box.min.y) / 2,
       Math.max(-box.min.z, box.max.z),
     )
-    return { kind, hero, mid, far, centerY, radius }
+    return { kind, hero, mid, far, cast, centerY, radius }
   })
 }
 export type BuiltGlacialVariant = ReturnType<typeof buildGlacialVariants>[number]

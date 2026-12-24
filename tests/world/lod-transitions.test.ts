@@ -128,6 +128,12 @@ describe('level of detail transitions (#1015)', () => {
     expect(lodViewFactor(110)).toBeGreaterThan(1)
   })
 
+  it('never lets the drawn level cast the shadow', () => {
+    // A shadow thrown by whichever level is drawn moves when the level does: the dark patch
+    // of ground that came and went under trees in #1007.
+    for (const kind of lodKinds()) expect(kind.shadow, kind.id).not.toBe('level')
+  })
+
   it('splits the screen between the two levels with no pixel kept twice or dropped', () => {
     // The shader keeps an arriving pixel where threshold < f, a leaving one where threshold >= -f - 1.
     for (const mix of [0, 0.25, 0.5, 0.99]) {

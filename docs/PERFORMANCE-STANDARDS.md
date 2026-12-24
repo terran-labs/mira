@@ -117,6 +117,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 1 | 2 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 3 |
+| `light.plantShadowReach` | 60 | 60 | 60 | 70 | 100 | 130 |
 | `gfx.vehicleShading` | 0 | 0 | 1 | 2 | 3 | 3 |
 | `gfx.glassBlur` | false | false | false | default | default | default |
 | `vehicle.detailNear` | 30 | 30 | 45 | 70 | 90 | 110 |
@@ -420,6 +421,36 @@ Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
 2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
+
+**Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
+cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the
+sun's shadow cameras draw, one draw a shape in each shadow map. A plant is given to the maps while it stands within the reach and
+its shadow can land in view. The casters are built with the covered entry. Each kind keeps its shadows whole at least as far
+as its drawn plants did: conifers 35, 58 or 82 m by shadow level, older Alpine patches and bank willows 50, 74 or
+98 m, Tropic trees 90 m times the level's detail less 14, ferns 95 m, glacial plants 105 m (60 m on phones) and
+desert plants 142 m (17 m on phones). The last quarter of the reach dissolves. A kind casts one
+light shape at every distance, so no shadow changes shape as a player drives up: conifers their crown with each bent
+foliage card laid flat, about 60 per cent of a fir's triangles; glacial plants every part of the mid shape at half the
+steps, 29 to 44 per cent. Phones cast the far shape of glacial and desert plants, and no Tropic plants or ferns. Counted at six places a world, looking 24
+ways (script count of what is handed to each shadow map, 24 December 2026), mean and most triangles:
+
+| World | Device and level | Before | Now |
+|---|---|---|---|
+| Alpine | desktop High | 129,075 (256,484) | 81,748 (251,027) |
+| Alpine | desktop Cinematic | 164,703 (330,003) | 116,763 (325,576) |
+| Alpine | desktop Ultra | 201,734 (363,616) | 146,522 (358,148) |
+| Alpine | phone Medium and High | 129,075 (256,484) | 58,022 (174,905) |
+| Alpine | phone Cinematic and Ultra | 166,636 (330,003) | 91,408 (273,174) |
+| Tropic | desktop Medium | 69,777 (124,542) | 53,837 (144,868) |
+| Tropic | desktop High | 84,953 (172,882) | 72,583 (186,700) |
+| Tropic | desktop Cinematic | 95,498 (183,336) | 82,537 (198,660) |
+| Tropic | desktop Ultra | 95,498 (183,336) | 106,529 (248,690) |
+| Glacial | desktop High | 114,686 (290,370) | 50,802 (169,806) |
+| Glacial | phone, every level | 29,992 (47,354) | 14,301 (71,610) |
+| Desert | desktop High | 52,731 (138,844) | 37,014 (94,672) |
+| Desert | phone Medium and High | 17,651 (46,780) | 4,880 (10,232) |
+
+The other worlds have no plants that cast. Frame cost has not been measured on any device.
 
 **Mars pebbles (issue 486 Phase 2, 9 December 2026; `terrain.marsPebbles`, graduated to default 9 December 2026; `src/world/terrain/MarsPebbles.ts`).** Two draws on Mars only: a near shape of 80
 triangles for cells within 16 m and a far shape of 20 out to the reach; one geometry each blends

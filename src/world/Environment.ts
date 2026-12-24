@@ -26,6 +26,7 @@ import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
+import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
@@ -69,7 +70,7 @@ import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
+import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor, lowestHeight, setWorldLowest } from './curve'
@@ -599,6 +600,8 @@ export function createEnvironment(
     cascadeCount = cascades
     const activeShadowFar = effectiveShadowFar(SHADOW_FAR)
     light.castShadow = true
+    // Plants' own casters (terrain/plantShadows.ts). Before the cascades are made: each copies this camera.
+    light.shadow.camera.layers.enable(PLANT_SHADOW_LAYER)
     light.shadow.camera.near = 1
     light.shadow.camera.far = Math.max(3000, activeShadowFar + 1200)
     // Bias is in normalised depth over the 3 km shadow range, so this is about 6 cm.
@@ -1480,6 +1483,7 @@ export function createEnvironment(
         MOON_TINT[2] * k + starlight, THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
     }
+    shadowLight.copy(light.position).normalize()
     light.color.copy(sunColor)
     light.intensity = 1
     light.target.position.set(0, 0, 0)

@@ -280,7 +280,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
     sys.update(-1)
     expect(daylight.value).toBe(.123)
     const disposed = vi.fn()
-    const owned = [mat, resources.atlas.atlas, ...meshes, ...meshes.map(m => m.geometry)]
+    const owned = [...new Set([mat, resources.atlas.atlas, ...meshes, ...meshes.map(m => m.geometry)])]
     mat.addEventListener('dispose', disposed)
     resources.atlas.atlas.addEventListener('dispose', disposed)
     for (const mesh of meshes) {
@@ -309,7 +309,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
       expect(stats.hero).toBeLessThanOrEqual(6)
       expect(stats.drawCalls).toBeLessThanOrEqual(12)
       expect(stats.triangles).toBeLessThanOrEqual(68000)
-      const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible)
+      const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible && !m.castShadow)
       expect(draws).toHaveLength(stats.drawCalls)
       expect(draws.reduce((sum, m) => sum + m.count * m.geometry.index!.count / 3, 0)).toBe(stats.triangles)
     }
@@ -356,7 +356,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
       sys.prepareCoveredDraw()
       expect(sys.atlasInfo?.width).toBe(512)
       const warmMeshes = [...sys.precompileMeshes()] as THREE.InstancedMesh[]
-      expect(warmMeshes.length).toBeGreaterThanOrEqual(2)
+      expect(warmMeshes.length).toBeGreaterThanOrEqual(1)
       for (const m of warmMeshes) {
         expect(m.count).toBe(1)
         expect(m.material).toBe(sys.materialHandle)

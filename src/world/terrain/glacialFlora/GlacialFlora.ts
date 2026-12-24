@@ -5,7 +5,6 @@ import type { RAPIER } from '../../../core/physics'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { applyCurve } from '../../curve'
-import { shadowQuality } from '../../sky/skyParams'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -14,10 +13,11 @@ import {
   type SpringPlantSite,
 } from '../astraFloraPhysics'
 import { stationaryHistory } from '../chainSlots'
+import { PlantShadows } from '../plantShadows'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { createGlacialFloraMaterial } from './glacialMaterial'
+import { createGlacialFloraMaterial, GLACIAL_SHADOWS } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -36,7 +36,7 @@ function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   return geo
 }
 
-export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDistance: number) {
+export function glacialFloraViewFor(mobile: boolean, drawDistance: number) {
   return {
     heroReach: mobile ? 21 : 36,
     heroCount: mobile ? 2 : 12,
@@ -44,12 +44,13 @@ export function glacialFloraViewFor(mobile: boolean, shadowLevel: number, drawDi
     midCount: mobile ? 6 : 48,
     far: Math.min(drawDistance, mobile ? 184 : 360),
     triangleBudget: mobile ? 68000 : 440000,
-    shadows: shadowLevel > 0,
   }
 }
 export class GlacialFlora implements System {
   readonly group = new THREE.Group()
   private readonly warmGroup = new THREE.Group()
+  /** One mid shape for each plant at every distance. */
+  private readonly shadows = new PlantShadows(this.group, GLACIAL_SHADOWS)
   private readonly physics: AstraFloraPhysics
   private rendererFn: (() => THREE.WebGPURenderer | null | undefined) | null = null
   private drawDistance = 1400
@@ -87,7 +88,6 @@ export class GlacialFlora implements System {
   private readonly c = new THREE.Color()
   private readonly sphere = new THREE.Sphere()
 
-  private lastShadow = -1
   private lastMobile: boolean | null = null
   private dirty = true
 
@@ -214,6 +214,7 @@ export class GlacialFlora implements System {
     this.warmList.length = 0
     this.warmGeo?.dispose()
     this.warmGeo = null
+    this.shadows.clear()
     for (const mesh of this.group.children) (mesh as THREE.InstancedMesh).dispose()
     this.group.clear()
     this.batches.length = this.order.length = 0
@@ -225,6 +226,7 @@ export class GlacialFlora implements System {
       for (const v of this.variants ?? []) {
         v.hero.dispose()
         v.mid.dispose()
+        v.cast.dispose()
         v.far.dispose()
       }
       this.skin?.material.dispose()
@@ -286,6 +288,9 @@ export class GlacialFlora implements System {
     const sunroseShape = cachedAstraChainShape('glacial:sunrose', variants[1].mid)
     const chimesShape = cachedAstraChainShape('glacial:chimes', variants[2].mid)
     this.tilts = new Array(count)
+    // One light shape casts at every distance, with every part of the mid one; phones cast the far shape.
+    const phone = resolvedQualityProfile() === 'mobile'
+    for (const v of variants) this.shadows.kind(v.kind, phone ? v.far : v.cast, material)
 
     for (let i = 0; i < count; i++) {
       const p = this.placed[i],
@@ -293,6 +298,7 @@ export class GlacialFlora implements System {
       const tilt = new THREE.Quaternion()
       this.tilts[i] = tilt
       counts[variant]++
+      this.shadows.plant(variant, p.x, p.y, p.z, p.yaw, p.girth, p.height, tilt)
       this.data.set([p.x, p.y, p.z, p.yaw, p.girth, p.height, p.tint, variant], i * STRIDE)
       const key = this.cellKey(
         Math.floor((p.x + data.size / 2) / CELL),
@@ -339,20 +345,19 @@ export class GlacialFlora implements System {
         })
       }
     }
+    this.shadows.ready(data.size)
     this.physics.setSites(data.size, trunks, springs)
 
     const make = (
       geometry: THREE.BufferGeometry,
       capacity: number,
       name: string,
-      shadow: boolean,
     ): THREE.InstancedMesh => {
       const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, capacity))
       mesh.name = name
       mesh.count = 0
       mesh.visible = false
       mesh.frustumCulled = false
-      mesh.castShadow = shadow
       mesh.receiveShadow = true
       mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
@@ -361,13 +366,13 @@ export class GlacialFlora implements System {
       return mesh
     }
 
-    const max = glacialFloraViewFor(false, 1, Infinity)
+    const max = glacialFloraViewFor(false, Infinity)
     variants.forEach((v, i) => {
       const n = counts[i]
       this.batches.push([
-        make(v.hero, Math.min(n, max.heroCount), v.kind + ' hero', true),
-        make(v.mid, Math.min(n, max.midCount), v.kind + ' mid', true),
-        make(v.far, n, v.kind + ' far', false),
+        make(v.hero, Math.min(n, max.heroCount), v.kind + ' hero'),
+        make(v.mid, Math.min(n, max.midCount), v.kind + ' mid'),
+        make(v.far, n, v.kind + ' far'),
       ])
     })
     this.group.updateMatrixWorld(true)
@@ -413,7 +418,7 @@ export class GlacialFlora implements System {
     const variants = this.variants ?? buildGlacialVariants()
     await yieldFrame('Glacial flora')
     if (rev !== this.revision || this.disposed || this.stats.active) {
-      if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
+      if (!this.variants) for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose(); v.cast.dispose() }
       return
     }
     this.plant(placed, variants)
@@ -423,19 +428,16 @@ export class GlacialFlora implements System {
     if (!this.sharedMaterial || !this.canActivate()) return
     if (!this.warmList.length) {
       const geo = this.variants ? this.variants[0].mid : (this.warmGeo ??= makeGlacialWarmGeometry())
-      for (const shadow of [true, false]) {
-        const mesh = new THREE.InstancedMesh(geo, this.sharedMaterial, 1)
-        mesh.name = 'Glacial flora warm-up'
-        mesh.visible = false
-        mesh.frustumCulled = false
-        mesh.castShadow = shadow
-        mesh.receiveShadow = true
-        mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
-        mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
-        mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
-        this.warmGroup.add(mesh)
-        this.warmList.push(mesh)
-      }
+      const mesh = new THREE.InstancedMesh(geo, this.sharedMaterial, 1)
+      mesh.name = 'Glacial flora warm-up'
+      mesh.visible = false
+      mesh.frustumCulled = false
+      mesh.castShadow = mesh.receiveShadow = true
+      mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
+      mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
+      mesh.instanceColor!.setUsage(THREE.StreamDrawUsage)
+      this.warmGroup.add(mesh)
+      this.warmList.push(mesh)
     }
     for (const mesh of this.warmList) {
       this.camera.getWorldDirection(this.p).multiplyScalar(4).add(this.camera.position)
@@ -443,6 +445,7 @@ export class GlacialFlora implements System {
       mesh.instanceMatrix.needsUpdate = true
       yield mesh
     }
+    yield* this.shadows.warm(this.camera)
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -459,13 +462,12 @@ export class GlacialFlora implements System {
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
     const cam = this.camera.position
-    const mobile = resolvedQualityProfile() === 'mobile',
-      shadowLevel = shadowQuality.value
+    const mobile = resolvedQualityProfile() === 'mobile'
     this.camera.updateMatrixWorld()
+    this.shadows.update(this.camera, true, this.dirty)
     if (
       !this.dirty &&
       mobile === this.lastMobile &&
-      shadowLevel === this.lastShadow &&
       this.lastPose.equals(this.camera.matrixWorld) &&
       this.lastProjection.equals(this.camera.projectionMatrix)
     )
@@ -473,9 +475,8 @@ export class GlacialFlora implements System {
     this.dirty = false
     this.lastPose.copy(this.camera.matrixWorld)
     this.lastProjection.copy(this.camera.projectionMatrix)
-    this.lastShadow = shadowLevel
     this.lastMobile = mobile
-    const view = glacialFloraViewFor(mobile, shadowLevel, this.drawDistance)
+    const view = glacialFloraViewFor(mobile, this.drawDistance)
     const size = this.worldSize,
       half = size / 2,
       reach = view.far
@@ -570,9 +571,8 @@ export class GlacialFlora implements System {
       mesh.setMatrixAt(slot, this.m)
     }
     for (const row of this.batches)
-      for (const [tier, mesh] of row.entries()) {
+      for (const mesh of row) {
         mesh.visible = mesh.count > 0
-        mesh.castShadow = view.shadows && tier < 2
         if (!mesh.visible) continue
         stats.drawCalls++
         mesh.instanceMatrix.clearUpdateRanges()

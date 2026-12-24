@@ -8,12 +8,14 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
+import { shadowQuality } from '../../sky/skyParams'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4
@@ -27,12 +29,9 @@ export const BARK_RELIEF = 4
  */
 export const CONIFER_FADE = {
   near: uniform(1e9), band: uniform(15), detailNear: uniform(0), detailBand: uniform(12),
-  /**
-   * The main camera's position and where mesh shadows end. In the shadow pass
-   * `cameraPosition` is the light's camera, so the shadow dissolve measures from this.
-   */
-  eye: uniform(new THREE.Vector3()), shadowFar: uniform(1e9), shadowBand: uniform(12),
 }
+/** Whole to 35, 58 and 82 m at the three shadow levels, as the drawn trees' shadows were. */
+export const CONIFER_SHADOWS = new PlantShadowReach(() => [0, 35, 58, 82][shadowQuality.value] ?? 82)
 /** 1 while drawing a forest's detail layer (per object, no pipeline of its own). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
@@ -75,11 +74,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
     material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
-    // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
-    // in the shadow map so the ground's shadow thins out instead of switching off a tree.
-    const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))
-    const shadowOut = fromEye.sub(CONIFER_FADE.shadowFar.sub(CONIFER_FADE.shadowBand)).div(CONIFER_FADE.shadowBand).clamp()
-    material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
+    material.maskShadowNode = plantShadowMask(CONIFER_SHADOWS)
   } else {
     material.opacityNode = coverage
   }

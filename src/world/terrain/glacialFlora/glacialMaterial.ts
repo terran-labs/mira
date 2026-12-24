@@ -12,6 +12,12 @@ import {
   uniform,
   vec3,
 } from 'three/tsl'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
+
+/** Whole to 105 m, 60 m on phones, as the drawn plants' shadows were. */
+export const GLACIAL_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 60 : 105)
+
 // Wrap light around the thin margins and shade a luminous core behind the
 // vessels. Keeping depth writes avoids sorting overlapping transparent instances.
 export function createGlacialFloraMaterial(atlas: T.Texture) {
@@ -50,5 +56,6 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
     .mul(pulse)
     .mul(mix(0.53, 1.32, dusk))
     .add(scatter.mul(mix(0.79, 0.48, dusk)))
+  material.maskShadowNode = plantShadowMask(GLACIAL_SHADOWS)
   return { material, seconds, dusk }
 }
