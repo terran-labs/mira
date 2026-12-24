@@ -1042,7 +1042,7 @@ export class Volcanics implements System {
         if (data.settings.springRevision === 1 && outlet?.springSurvey) {
           mesh.userData.iceOutlet = new THREE.Vector4(outlet.x, outlet.z, outlet.dirX, outlet.dirZ)
           mesh.userData.iceBounds = new THREE.Vector4(-outlet.apron, outlet.length + outlet.chamberLong,
-            outlet.chamberWide + Math.abs(outlet.bend), 0)
+            outlet.chamberWide + Math.abs(outlet.bend), outlet.portal)
         }
       }
       if (water) this.addMesh(water, material, worldUv, spacing, order, hot)
