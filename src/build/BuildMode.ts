@@ -24,6 +24,7 @@ import * as THREE from 'three/webgpu'
 import { isEditableTarget } from '../core/Input'
 import { ARCH_PALETTES } from '../world/architecture/grammar'
 import type { SpaceBasePlacement } from '../world/architecture/spaceBaseLayout'
+import type { BaseArrivalCue } from '../world/architecture/SpaceBaseSystem'
 import { MAX_BRUSH, MAX_STAMPS, MIN_BRUSH, SCULPT, type SculptKind, type SculptStamp } from '../world/terrain/sculpt'
 import { landFor, saveLand } from './landStore'
 import { scatterFor, saveScatter } from './scatterStore'
@@ -52,7 +53,8 @@ export interface BuildHost {
   /** True while the player is in a world and no menu is open. */
   playing(): boolean
   touch(): boolean
-  setPlayerBases(placements: readonly SpaceBasePlacement[]): void
+  /** `arrive` marks the piece the player has just placed, so only it builds itself in. */
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
@@ -226,8 +228,8 @@ export class BuildMode {
     this.apply(false)
   }
 
-  private apply(store = true): void {
-    this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [])
+  private apply(store = true, arrive?: BaseArrivalCue): void {
+    this.host.setPlayerBases(this.solo ? this.cache.placements(this.save, this.world()) : [], arrive)
     this.gates = this.solo ? gatesOf(this.save.pieces) : []
     this.course.reset()
     this.course.best = this.bestTime()
@@ -240,10 +242,10 @@ export class BuildMode {
     this.renderState()
   }
 
-  private commit(next: BuildSave): void {
+  private commit(next: BuildSave, arrive?: BaseArrivalCue): void {
     this.remember()
     this.save = next
-    this.apply()
+    this.apply(true, arrive)
     // Painted trees keep off built pieces (scatter.ts KeepOut): regenerate so they step aside.
     this.keepPaintedTreesOff()
   }
@@ -640,7 +642,9 @@ export class BuildMode {
     this.spanStart = null
     this.shownShape = ''
     this.host.setPreview(null)
-    this.commit({ v: 1, n: this.save.n + 1, pieces: [...this.save.pieces, piece] })
+    // Only this path names an arrival: a load, undo, redo, erase or rebuild shows pieces as built.
+    const arrive = { ...pieceCenter(piece), y: Math.min(piece.y, piece.y2 ?? piece.y), radius: pieceRadius(piece) }
+    this.commit({ v: 1, n: this.save.n + 1, pieces: [...this.save.pieces, piece] }, arrive)
     // The next whole base is a different one, so a row of them is not a row of copies.
     if (this.kind.form === 'base') this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
