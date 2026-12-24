@@ -46,7 +46,7 @@ export function riverFlow(
     cover.assign(smoothstep(0, 1.4, edge).mul(smoothstep(0, 0.46, depth)))
   })
   // `edge` is 1.25 where the channel's own water ends and its skirt starts down into the bank.
-  return vec3(foam, cover, smoothstep(0.85, 1.25, edge))
+  return vec3(foam, cover, smoothstep(0.6, 1.1, edge))
 }
 
 export function aerationLight(foam: Scalar, current: Scalar, daylight: Scalar): Node<'vec3'> {

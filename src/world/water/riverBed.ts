@@ -182,7 +182,12 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
     const bed: Node = mix(mix(field.element(id), field.element(id.add(1)), frac.x),
       mix(field.element(id.add(N)), field.element(id.add(N + 1)), frac.x), frac.y).toVar()
     If(bed.x.greaterThan(-RIVER_MARGIN - 0.5), () => {
-      const depth = bed.y.sub(p.y).toVar()
+      // The sheet is not flat to its edge: it rolls down over the outer half of the channel and dives
+      // into the bank beyond it (surface.ts buildRiverSurface). Shade the stones by the water drawn.
+      const nominal = bed.y.sub(p.y).toVar()
+      const roll = float(0.52).sub(bed.x.div(bed.w.max(0.5))).div(0.52).clamp(0, 1).toVar()
+      const depth = mix(max(nominal.sub(roll.mul(roll).mul(bed.w).mul(0.18)), nominal.min(0.08)), float(-0.35),
+        bed.x.negate().div(1.25).clamp(0, 1)).toVar()
       const drift = fastNoise3(vec3(p.xz.mul(0.55), 3)).toVar()
       const speck = fastNoise3(vec3(p.xz.mul(17), 8)).toVar()
       // A ragged edge, so the gravel gives way to turf in tongues instead of along a drawn line.
@@ -244,9 +249,9 @@ export function shadeRiverBed(p: Node, out: Node, view: BedView): void {
           colour.mulAssign(causticWeb(p.xz.mul(dappleScale), seaNoiseTime).mul(wet).mul(sunny).mul(dapple).mul(view.dapple).mul(1.65).add(1))
         }
         // Where water meets stone its edge curls up and catches the sky: a thin, broken bright line.
-        const lip = view.pixel.mul(0.35).max(0.008).toVar()
+        const lip = view.pixel.mul(0.6).max(0.012).toVar()
         const curl = float(1).sub(smoothstep(0, lip, depth.sub(lip).abs())).mul(smoothstep(-0.25, 0.35, speck.add(patches)))
-        colour.addAssign(vec3(0.17, 0.19, 0.2).mul(curl).mul(float(1).sub(smoothstep(0.02, 0.09, view.pixel))))
+        colour.addAssign(vec3(0.07, 0.08, 0.085).mul(curl).mul(float(1).sub(smoothstep(0.02, 0.09, view.pixel))))
         out.assign(mix(out, max(colour, 0), weight))
       })
     })

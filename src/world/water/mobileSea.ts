@@ -574,6 +574,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           rzR.addAssign(chop.mul(rxR).mul(1.6))
           rxR.addAssign(chop.mul(0.75))
         })
+        // Up close, fine facets break the sun's glint into small ones.
+        const fine = resolved(0.16).mul(0.4).toConst()
+        const fold = q.xy.mul(vec2(17, 13)).add(vec2(rzR, rxR).mul(8)).add(q.z.mul(3)).toConst()
+        rxR.addAssign(sin(fold.x).mul(fine))
+        rzR.addAssign(sin(fold.y).mul(fine))
       })
       riverRipple.assign(rxR)
       const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).mul(nearR).mul(riverChop.mul(0.65).add(0.35)).toConst()
@@ -701,17 +706,16 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
         }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y)
-        // Haze takes a far hill toward the sky behind it and never past it: on a stream's facets that
-        // excess showed as white bars.
-        const hill = land.rgb.mul(envIntensityU).toConst()
-        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(mix(hill, hill.min(envSpec), waterModeU.y)))
+        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()
       const f2 = f1.mul(f1).toConst()
       const f90 = max(float(1).sub(reflectionRough), float(0.04))
       const fresnel = (calm
-        ? calm.fresnel(lakeNormal.dot(viewDir), depth, f90)
+        // A stream's facet tilted past the eye is hidden behind the one in front, and a ray it would
+        // send down meets water or bank: neither is a full mirror of the horizon.
+        ? calm.fresnel(lakeNormal.dot(viewDir).max(stream.mul(0.2)), depth.add(stream), f90).mul(mix(float(1), smoothstep(-0.12, 0.2, rawReflect.y), stream))
         : float(0.04).add(f90.sub(0.04).mul(f2.mul(f2).mul(f1)))).toConst()
 
       // Direct sun diffuse + analytic GGX specular + sun-path shimmer + low-sun crest SSS.

@@ -1421,7 +1421,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     const out = vec4(0, 0, 0, windDetail.w).toVar()
     If(uIsRiver, () => {
       const rxR = float(0).toVar(), rzR = float(0).toVar()
-      const chopX = float(0).toVar(), chopZ = float(0).toVar()
+      const chopX = float(0).toVar(), chopZ = float(0).toVar(), keep = float(0).toVar()
       const active = float(1).sub(settle).mul(near)
       If(active.greaterThan(0.001), () => {
         // A spatially varying speed multiplied by clock time shears the UVs without limit.
@@ -1431,7 +1431,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))))
         // Broad swells alone mirror the bank and the sky as smooth blots, like oil. A stream over
         // stones is mostly short chop, so the broad swell stays low and carries it.
-        const keep = resolved(0.55)
+        keep.assign(resolved(0.55))
         If(keep.greaterThan(0.01), () => {
           const chop = vec3(riverUv.x.mul(2.7), riverUv.y.sub(time.mul(2.2)).mul(1.9), drift.mul(2.6).add(4)).toVar()
           chopX.assign(waterNoise3DFn(chop).mul(keep))
@@ -1440,10 +1440,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       })
       const rippleGain = float(0.18).add(steep.min(1.2).mul(0.38)).mul(float(1).sub(settle)).toVar()
       const sMag = rippleGain.mul(near).toVar()
-      const wKeep = resolved(2.5).toVar()
+      // Far off, where the chop is too fine to draw, it blurs the mirror instead, and the swell
+      // left over calms: alone it would flip whole patches between sky and hillside.
+      const wKeep = resolved(2.5).mul(keep.mul(0.55).add(0.45)).toVar()
       out.x.assign(rxR.mul(0.5).mul(wKeep).add(chopX.mul(0.8)).mul(sMag))
       out.y.assign(rzR.mul(0.5).mul(wKeep).add(chopZ.mul(0.8)).mul(sMag))
-      out.z.assign(sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))))
+      out.z.assign(sMag.mul(sMag).mul(0.5).mul(float(2).sub(wKeep.mul(wKeep)).sub(keep.mul(keep))))
       out.w.assign(mix(rxR, windDetail.w, settle))
     })
     return out
@@ -2026,7 +2028,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // The depth receiver is the rendered rock, including coarse terrain and outcrops.
       .mul(mix(riverFade, mix(shoreFoamState.w, riverFade, foam.clamp(0, 1)).mul(smoothstep(0.01, 0.12, distance)), running)),
     // A shallow stream bends its stones by the water it has, not by the sea's three metres.
-    bendOver: mix(float(REFRACT_DEPTH), float(1.1), running),
+    bendOver: mix(float(REFRACT_DEPTH), float(2), running),
     sheen: opacity => mirrored.add(glint).min(1.5).mul(opacity.oneMinus()).mul(running),
     // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
     bedLight: (point, bedDepth, receiver) => {
