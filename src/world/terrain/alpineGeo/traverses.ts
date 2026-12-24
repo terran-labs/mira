@@ -428,7 +428,11 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const shift = Math.max(0, best.pts[p + 3] - T.lip) + (hin - hout) / 2
       path[p] += ux * shift; path[p + 1] += uz * shift; path[p + 3] = (hin + hout) / 2
     }
-    traverses.push({ path, x0: s.x, z0: s.z, x: wrapD(cx), z: wrapD(cz), y: best.pts[best.pts.length - 2], end: best.end })
+    // The route's box may start off the world's edge: move the whole line by whole worlds so it starts inside
+    // it and stays continuous (wrapping each point would draw a seam across the world).
+    const ox0 = wrapD(path[0]) - path[0], oz0 = wrapD(path[1]) - path[1]
+    for (let p = 0; p < path.length; p += 4) { path[p] += ox0; path[p + 1] += oz0 }
+    traverses.push({ path, x0: wrapD(s.x), z0: wrapD(s.z), x: wrapD(cx), z: wrapD(cz), y: best.pts[best.pts.length - 2], end: best.end })
   }
   if (traverses.length === placedBefore) break
   }
