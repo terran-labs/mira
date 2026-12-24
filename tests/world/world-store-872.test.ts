@@ -173,7 +173,7 @@ describe('remember the last world (#872)', () => {
     expect(differences(restored, reference)).toEqual([])
   })
 
-  it('never mixes one world's ground with another world's far chunks when requests overlap', async () => {
+  it("never mixes one world's ground with another world's far chunks when requests overlap", async () => {
     // Small stand-ins: what is held here is the store's bookkeeping, not world generation.
     const stand = (name: number) => ({
       data: { heights: new Float32Array([name]) }, seam: 0, ms: 0, realHoles: null,
