@@ -19,8 +19,8 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   const skull = joint(nape, 'Skull', .11 + .07 * stoop, .13 * tall - .04 * stoop + .20 * (size - 1))
   skull.scale.setScalar(size)
   const jaw = joint(skull, 'Jaw', .15, -.07)
-  const lids = joint(skull, 'Upper lids', .284, .006)
-  const gaze = joint(skull, 'Gaze', .315, .004)
+  const lids = joint(skull, 'Upper lids', .278, .006)
+  const gaze = joint(skull, 'Gaze', .286, .004)
   const seat = joint(chest, 'Shoulder seat', -.18, .36 * tall)
   const spine = new Chain([lumbar, ribs, chest], neck, [.38, .41, .41], [.35, .4, .25])
   const cervical = new Chain([neck, nape], skull, [.47, .55], [.4, .6])
@@ -41,7 +41,7 @@ export function yetiSkeleton(root: THREE.Group, legs: readonly LegSpec[], hip: n
   const arms = sides.map(s => {
     const side = s > 0 ? 'Right ' : 'Left '
     const clavicle = joint(chest, side + 'collar', .02, .12 * tall, s * .15 * width)
-    const upper = joint(clavicle, side + 'arm', -.02, .02 * tall, s * .42 * width)
+    const upper = joint(clavicle, side + 'arm', -.02, .02 * tall, s * .47 * width)
     const lower = joint(upper, side + 'forearm', 0, -spec.upper)
     const foot = joint(lower, side + 'palm', 0, -spec.lower)
     const thumb = joint(foot, side + 'thumb', .04 * arm, -.08 * arm, -s * .09 * arm)
