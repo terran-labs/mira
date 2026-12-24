@@ -26,6 +26,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/f
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree, overHorizon } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import type { TerrainData } from '../../terrain/generate'
@@ -70,6 +71,8 @@ export const PENGUIN_LEVELS = [9, 30, 150] as const
 export const SEAL_LEVELS = [14, 46, 220] as const
 export const FOX_LEVELS = [9, 30, 140] as const
 export const NARWHAL_LEVELS = [16, 50, 240] as const
+/** Room round an animal's middle, sideways and up, before the planet's curve is taken to hide it, metres: more than any of them measures. */
+const HORIZON_ROOM = 3
 /** How close and how slow a person must be before an animal takes an interest. */
 const CURIOUS_RANGE = 14
 const CURIOUS_SPEED = 1.6
@@ -176,6 +179,9 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), furred))).flat()
   smoothBatch.build(group, skin.fur, skin.polished, !mobile)
   furBatch.build(group, fur.fur, skin.polished, !mobile)
+  // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
+  for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
+  markStaticCurveTree(group)
 
   // Force fields, as the other families keep them.
   const fieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
@@ -269,7 +275,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     a.z = b.z + Math.round((eye.z - b.z) / size) * size
     const dx = a.x - eye.x, dy = b.y - eye.y, dz = a.z - eye.z
     const d2 = dx * dx + dy * dy + dz * dz
-    a.root.visible = d2 < (levels[2] * reach) ** 2
+    // Out of range, or down behind the planet's curve: from a driver's seat that is most of them past about 100 m.
+    a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
     if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
