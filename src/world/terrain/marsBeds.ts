@@ -105,10 +105,7 @@ export function marsBeds(lod: OutcropArchetype): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
   g.setAttribute('cliffCavity', new THREE.Float32BufferAttribute(cavity, 3))
-  // The engine fills these four instance attributes together during compaction.
-  for (const [name, size] of [['cliffTile', 3], ['cliffDip', 2], ['cliffMorph', 4], ['cliffGround', 4]] as const) {
-    g.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(MARS_SITE_LIMIT * size), size))
-  }
+  g.setAttribute('cliffDip', new THREE.InstancedBufferAttribute(new Float32Array(MARS_SITE_LIMIT * 2), 2))
   g.setIndex(indices)
   g.computeVertexNormals()
   return g

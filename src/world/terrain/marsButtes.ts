@@ -78,7 +78,7 @@ function plant(data: TerrainData, sampler: HeightSampler) {
     const y = Math.min(centre, footMinY + 0.025 * sy)
     sites.push({ x, y, z, sx, sy, sz, radius, yaw, pitch: 0, roll: 0,
       archetype: yardang ? 2 : kind === 1 ? 1 : 0, solid: true, footMinY, footMaxY,
-      dipCorrection: sy * dip, ground: new THREE.Vector4(),
+      dipCorrection: sy * dip,
       skirtBottomY: y + MARS_SKIRT * sy, topY: y + sy * 1.22 })
   }
   return sites
@@ -92,8 +92,7 @@ function createMaterial(mobile: boolean) {
   const bed = attribute('cliffCavity', 'vec3')
   const dip = attribute('cliffDip', 'vec2')
   material.positionNode = positionLocal.add(vec3(0, dip.x.mul(bed.y), 0))
-  const tile = attribute('cliffTile', 'vec3')
-  const p = shadeAt(positionWorld).sub(vec3(tile.x, 0, tile.y))
+  const p = shadeAt(positionWorld)
   const grain = fastFractalNoise3(p.mul(2.1), mobile ? 1 : 3, 2.13, 0.56).toVar()
   const wash = fastNoise3(p.mul(vec3(0.41, 0.07, 0.41))).toVar()
   // Long beds run through ribs and reappear on the opposite face. A thin
