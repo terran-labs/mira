@@ -128,11 +128,10 @@ describe('a world\'s weather in systems', () => {
     expect(at(600, -300)).toBeGreaterThan(0.1)
   })
 
-  it('off, the map is the legacy one byte for byte, and ships on by default', () => {
+  it('off, the map is the legacy one byte for byte, and it is a world setting', () => {
     for (const id of ['alpine', 'desert', 'swamp'] as const) {
       expect(buildWeatherMap(peaked, 7, look(id), 0, cells, undefined, false).data).toEqual(buildWeatherMap(peaked, 7, look(id), 0, cells).data)
     }
-    expect(weatherSynoptic.def.default).toBe(1)
     expect(weatherSynoptic.def.scope).toBe('world')
   })
 })

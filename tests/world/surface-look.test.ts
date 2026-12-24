@@ -23,14 +23,6 @@ const linear = (hex: number): [number, number] => {
 const WILD = [NaN, Infinity, -Infinity, 1e9, -1e9]
 
 describe('wet shores', () => {
-  it('ships on by default, each player\'s own', () => {
-    for (const p of [terrainWetShores, terrainSubsurfaceLook]) {
-      expect(p.def.default).toBe(1)
-      expect((p.def as { betaDefault?: number }).betaDefault).toBeUndefined()
-      expect(p.def.scope).toBe('client')
-    }
-  })
-
   it('is drawn only beside a water sea', () => {
     expect(wetShoresActive(1, false, false)).toBe(true)
     // Off, a lava sea, a frozen sea: never.

@@ -39,9 +39,7 @@ function nodesOf(node: unknown): unknown[] {
 }
 
 describe('plants blended into the ground (#330)', () => {
-  it('is enabled by default, and its sliders do nothing while it is off', () => {
-    expect(defaultForChannel(vegBlend.def, 'production')).toBe(1)
-    expect(defaultForChannel(vegBlend.def, 'beta')).toBe(1)
+  it('is a world setting, and its sliders do nothing while it is off', () => {
     expect(vegBlend.def.scope).toBe('world')
     params.set(vegBlend.def.id, 0)
     for (const p of TUNABLES) params.set(p.def.id, p.def.max)

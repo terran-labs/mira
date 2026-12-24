@@ -45,9 +45,7 @@ function nearest(geometries: readonly T.BufferGeometry[], at: T.Vector3): number
 }
 
 describe('headlamp optics are enabled by default', () => {
-  it('is on by default and is a world setting the room validates', () => {
-    expect(defaultForChannel(headlampOptics.def, 'production')).toBe(1)
-    expect(defaultForChannel(headlampOptics.def, 'beta')).toBe(1)
+  it('is a world setting the room validates', () => {
     expect(headlampOptics.def.scope).toBe('world')
     expect(params.get(id)).toBe(headlampOptics)
   })

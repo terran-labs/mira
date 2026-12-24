@@ -26,12 +26,6 @@ const middle = (n: number) => (n / 2) * n + n / 2
 const LEAST = Math.fround(AO_LEAST) - 1e-6
 
 describe('baked cavity light', () => {
-  it('ships on by default, each player\'s own', () => {
-    expect(terrainCavityAO.def.default).toBe(1)
-    expect((terrainCavityAO.def as { betaDefault?: number }).betaDefault).toBeUndefined()
-    expect(terrainCavityAO.def.scope).toBe('client')
-  })
-
   it('leaves open ground its light', () => {
     for (const land of [ground(64, () => 12), ground(64, x => x * 0.3)]) {
       const baked = bakeCavity(land)

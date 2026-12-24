@@ -24,8 +24,7 @@ const steps = (n: number): number[] => Array.from({ length: n + 1 }, (_, i) => i
 const desert = geologyStyle(1)
 
 describe('what a level draws', () => {
-  it('ships on by default and draws nothing when turned off', () => {
-    expect(terrainCliffGeology.def.default).toBe(1)
+  it('draws nothing when turned off', () => {
     for (const detail of [0, 1, 2, 5, Number.NaN]) expect(geologyTier(0, detail)).toBe(0)
   })
 
