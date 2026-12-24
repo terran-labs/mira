@@ -48,7 +48,7 @@ Applies to every coordinator, builder, and reviewer across every issue, pull req
 
 ## 3. Unshipped-work tracking
 
-Git and GitHub issues are the sole record of built work (never chat history or memory). Every remote branch not merged to `main` must sit in exactly one state visible on its issue:
+Git and GitHub issues are the sole record of built work (never chat history or memory). The yardstick is the trunk (the newest `release/beta-N` branch) and the live beta, never `main`, which moves only at a production promote: on 23 December 2026, 1,114 branches were "not on `main`" and 98 were unshipped. Every remote branch ahead of the trunk must sit in exactly one state visible on its issue:
 
 1. **On the next beta train:** labelled `ready-to-merge`, accepted tip named.
 2. **Being worked or reviewed:** live worker named on the coordinator's checklist.
@@ -56,9 +56,15 @@ Git and GitHub issues are the sole record of built work (never chat history or m
 4. **Unfinished and parked:** labelled `built-unshipped`, with a comment listing what remains.
 5. **Dropped or superseded:** noted on the issue and branch deleted.
 
+A branch whose tip is in the live beta is **shipped**: the work is done and the branch is deleted.
+
 Operating rules:
 - **Builders:** push work branches the day they are created, name them with their issue number (`fix/586-polar-marker`), label tested revisions `built-unshipped`, remove `factory:ready`, and message the coordinator with the tip.
-- **Coordinator sweeps:** run `node tools/unshipped-report.mjs` at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
+- **One collector branch per fanned-out issue:** when an issue is cut into slices, the first assignment names its lead as editor and collector. Slices merge into the issue's one branch before review, and that branch is what is labelled, reviewed, illustrated and accepted. More than three branches ahead of the trunk on one issue is a pile, and the sweep names it.
+- **A sweep files one issue and numbers its branches from it.** No audit or cleanup pass pushes a branch without an issue number.
+- **A preview, scratch or tmp branch is never the only home of work.** Every commit on one also lives on its issue's branch. The sweep names any that hold a commit found nowhere else.
+- **Delete on ship:** after a beta is verified live, the release operator runs `node tools/prune-shipped-branches.mjs --delete --beta <version>` from the main checkout. It deletes only branches whose tips are ancestors of that beta, refuses any with unsaved work in a worktree, and records each name and sha. Release pins: the newest twenty and production's stay.
+- **Coordinator sweeps:** run `node tools/unshipped-report.mjs --check` (it exits 1 while a branch ahead of the trunk has no issue number or no state label) at session start, every handoff, and before every beta train; run the copy on the newest `release/beta-N` branch, because the main checkout's copy is only as new as the last production release (from the repository: `git show origin/release/beta-N:tools/unshipped-report.mjs > /tmp/unshipped-report.mjs`, then `node /tmp/unshipped-report.mjs`); resolve any unaccounted branch before pulling new backlog and log the sweep count in the journal.
 - **Handoffs rebuild from the record:** list every unmerged branch and open issue with a branch and reconcile the checklist before reporting status.
 - **Stopped workers leave a trail:** record on each issue what was pushed, what was not, and where uncommitted work lives the same day.
 - **Reviews have an owner and a day:** review offered tips in the same session or put them on the checklist with a named owner. Accepted branches ride the next train; missing two trains is a fault to explain on the issue.

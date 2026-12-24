@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareBetaVersion, isBetaLedgerRef, issueOf, parseLatestBetaRow, pickLatestLiveBeta, stateOf } from './unshipped-report.mjs'
+import { compareBetaVersion, isBetaLedgerRef, issueOf, parseLatestBetaRow, pickLatestLiveBeta, piles, stateOf } from './unshipped-report.mjs'
 
 const open = (...labels) => ({ state: 'OPEN', labels })
 const closed = (...labels) => ({ state: 'CLOSED', labels })
@@ -118,6 +118,60 @@ test('work merged for the next beta is accounted for but not called live', () =>
     assert.deepEqual(state('feat/12-just-cut'), { state: 'ON BETA v26.12.2308', tracked: true })
     assert.deepEqual(state('fix/13-next'), { state: 'ON release/beta-3527, NOT LIVE YET', tracked: true })
     assert.deepEqual(state('fix/14-unmerged'), { state: 'OPEN, NO STATE LABEL', tracked: false })
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+// Bug (23 December 2026): issue 863 had 19 unshipped branches and nothing said so.
+test('an issue with a pile of branches ahead of the trunk is named, shipped ones not counted', () => {
+  const row = (issue, extra = {}) => ({ issue, beta: null, next: null, ...extra })
+  const rows = [...Array(5).fill(row(863)), ...Array(4).fill(row(542)), ...Array(3).fill(row(820)), ...Array(9).fill(row(747, { beta: 'v26.12.2312' })), row(null)]
+  assert.deepEqual(piles(rows), [{ issue: 863, count: 5 }, { issue: 542, count: 4 }])
+})
+
+// Bug (23 December 2026): measured against main the sweep showed 1,114 unmerged branches when 98 were
+// unshipped; shipped branches were never listed for deletion; a preview branch was the only place 34
+// branches met; and a sweep with unaccounted branches still exited 0.
+test('the sweep measures against the trunk, lists shipped branches, names a preview that holds work, and fails only on unaccounted branches', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-unshipped-'))
+  try {
+    const bin = join(dir, 'bin'), repo = join(dir, 'repo')
+    mkdirSync(bin); mkdirSync(join(repo, 'release-notes'), { recursive: true })
+    const issue = (number, label) => ({ number, state: 'OPEN', title: '', labels: [{ name: label }] })
+    const gh = (...issues) => writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify(issues)}'\n`, { mode: 0o755 })
+    const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
+    const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
+    const commit = (file, text) => { writeFileSync(join(repo, file), text); git('add', '-A'); git('commit', '-qm', file); return git('rev-parse', 'HEAD') }
+    const remote = (branch, at) => git('update-ref', `refs/remotes/origin/${branch}`, at)
+    git('init', '-q')
+    remote('main', commit('game', 'base'))
+    const shipped = commit('live', 'in the beta'); remote('fix/11-live', shipped)
+    remote('release/beta-3531', commit('release-notes/betas.tsv', `v26.12.2312\ttag\t${shipped}\t2026-12-23 20:34 PST\n`))
+    const slices = ['a', 'b', 'c', 'd'].map((s) => { const at = commit(`slice-${s}`, s); remote(`feat/20-${s}`, at); return at })
+    remote('fix/14-unlabelled', commit('later', 'no state label'))
+    git('checkout', '-q', slices[0])
+    remote('preview/1223-everything', commit('only-here', 'a commit on no other branch'))
+    const report = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), ...args], { cwd: repo, env, encoding: 'utf8' })
+
+    gh(issue(11, 'graphics'), issue(14, 'graphics'), issue(20, 'built-unshipped'))
+    const sweep = report('--check')
+    assert.match(sweep.stdout, /origin\/main is 2 commits behind release\/beta-3531/)
+    assert.match(sweep.stdout, /1 shipped branches are still on the remote/)
+    assert.match(sweep.stdout, /one collector branch each: #20 \(4\)/)
+    assert.match(sweep.stdout, /preview\/1223-everything is not a home for work: it joins 1 unshipped branch \(feat\/20-a\) and holds 1 commit found on no other branch\./)
+    assert.equal(sweep.status, 1)
+    assert.match(sweep.stderr, /FAILED, 2 branches ahead of the trunk with no issue number or no state label: /)
+    assert.match(sweep.stderr, /fix\/14-unlabelled/)
+    assert.match(sweep.stderr, /preview\/1223-everything/)
+    assert.doesNotMatch(sweep.stderr, /feat\/20-|fix\/11-live/)
+    assert.equal(report('--shipped').stdout, `fix/11-live\t${shipped}\n`)
+
+    // Labelled, and the preview reduced to a view of other branches: the sweep passes, shipped pile and all.
+    gh(issue(11, 'graphics'), issue(14, 'built-unshipped'), issue(20, 'built-unshipped'))
+    remote('preview/1223-everything', slices[1])
+    const clean = report('--check')
+    assert.equal(clean.status, 0, clean.stderr)
+    assert.match(clean.stdout, /1 shipped branches are still on the remote/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 

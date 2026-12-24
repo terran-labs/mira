@@ -8,6 +8,14 @@
 //   node tools/unshipped-report.mjs --untracked only branches not accounted for by beta or an open-issue state label
 //   node tools/unshipped-report.mjs --all      include branches already cleanly in the live beta and non-main lanes
 //   node tools/unshipped-report.mjs --json     machine-readable
+//   node tools/unshipped-report.mjs --check    exit 1 when a branch ahead of the trunk is unaccounted for
+//   node tools/unshipped-report.mjs --shipped  name and full sha of every shipped branch still on the remote
+//
+// The yardstick is the trunk (the newest release branch) and the live beta, never main: main moves
+// only at a production promote, so against main every branch shipped since then looks unshipped
+// (1,114 "unmerged" on 23 December 2026 were 98 unshipped). The summary prints main's distance on
+// its own line. A shipped branch is one whose tip is an ancestor of the live beta; those are done
+// and are listed for deletion by tools/prune-shipped-branches.mjs.
 //
 // A branch is accounted for when its issue is open and carries one of TRACKED_LABELS, or when it is
 // already in the live beta: since v26.12.1200 every beta ships from a release branch and main moves
@@ -201,6 +209,26 @@ export function issueOf(branch) {
   return match ? Number(match[1]) : null
 }
 
+/** True for lanes that never merge to main as they stand (film, release pins, studies, issue media). */
+export function isLaneRef(branch) {
+  return NOT_FOR_MAIN.test(branch.startsWith('origin/') ? branch : `origin/${branch}`)
+}
+
+/**
+ * Issues with more than `limit` branches ahead of the trunk, largest first: `[{ issue, count }]`.
+ * A pile is where work gets lost (issue 863 had 19 unshipped branches on 23 December 2026 and the
+ * only place they met was a preview branch). Pure, for the test.
+ */
+export function piles(rows, limit = 3) {
+  const counts = new Map()
+  for (const r of rows) {
+    if (r.beta || r.next || r.issue === null) continue
+    counts.set(r.issue, (counts.get(r.issue) ?? 0) + 1)
+  }
+  return [...counts].filter(([, count]) => count > limit).map(([issue, count]) => ({ issue, count }))
+    .sort((a, b) => b.count - a.count || a.issue - b.issue)
+}
+
 // By real path: a copy run from /tmp, a link on macOS, once printed nothing and exited 0, a clean sweep (#832).
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) main()
 
@@ -218,11 +246,11 @@ try {
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',
-  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(subject)',
+  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(objectname)\t%(subject)',
   'refs/remotes/origin',
 ]).trim().split('\n').filter(Boolean).map((line) => {
-  const [branch, tip, date, subject] = line.split('\t')
-  return { branch, tip, date, subject }
+  const [branch, tip, date, sha, subject] = line.split('\t')
+  return { branch, tip, date, sha, subject }
 }).filter((r) => r.branch !== 'origin/HEAD' && (args.has('--all') || !NOT_FOR_MAIN.test(r.branch)))
 
 // One request for every issue, open and closed, instead of one per branch.
@@ -261,9 +289,11 @@ function holds(target) {
   try {
     for (const ref of run('git', ['for-each-ref', '--merged', target, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n')) merged.add(ref)
   } catch { /* fall through to the patch check */ }
+  // 'ancestor' is proof that deleting the branch loses nothing; 'patch' (same changes, other
+  // commits) accounts for the work but is never grounds to delete.
   return ({ branch, tip }) => {
-    if (merged.has(branch)) return true
-    try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+    if (merged.has(branch)) return 'ancestor'
+    try { return run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) ? null : 'patch' } catch { return null }
   }
 }
 const isLive = holds(liveTarget)
@@ -273,11 +303,14 @@ const rows = refs.map((r) => {
   const number = issueOf(r.branch)
   const issue = number === null ? null : issues.get(number) ?? null
   const labels = issue ? issue.labels.map((l) => l.name) : []
-  const beta = isLive(r) ? liveBeta.version : null
+  const live = isLive(r)
+  const beta = live ? liveBeta.version : null
   const next = !beta && isOnRelease(r) ? releaseRef.replace(/^origin\//, '') : null
+  // Shipped and finished with: the tip itself is in the live beta, and it is a work branch.
+  const shipped = live === 'ancestor' && !NOT_FOR_MAIN.test(r.branch) && r.branch !== 'origin/main'
   const ahead = beta || next ? 0 : Number(run('git', ['rev-list', '--count', `${baseRef}..${r.branch}`]).trim())
   const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0, next)
-  return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
+  return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, shipped, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))
 
 // Default view omits branches already cleanly in the live beta (still surfacing stale
@@ -288,7 +321,28 @@ const shown = args.has('--untracked')
   : args.has('--all')
     ? rows
     : rows.filter((r) => !isCleanOnBeta(r))
-if (args.has('--json')) {
+// Ahead of the trunk: in neither the live beta nor the release branch. This is the unshipped set.
+const aheadRows = rows.filter((r) => !r.beta && !r.next)
+// Branches that join other branches for a look (a preview, a scratch stack) are not a home for
+// work: say what each one holds, and whether it has commits found on no other branch.
+const COLLECTOR = /^origin\/(?:preview|scratch|tmp|integration)\//
+const collectors = aheadRows.filter((r) => COLLECTOR.test(r.branch)).map((r) => {
+  const inside = new Set(run('git', ['for-each-ref', '--merged', r.sha, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n'))
+  const holds = aheadRows.filter((o) => o.branch !== r.branch && inside.has(o.branch) && !COLLECTOR.test(o.branch)).map((o) => o.branch.replace(/^origin\//, ''))
+  const others = aheadRows.filter((o) => o.branch !== r.branch && !COLLECTOR.test(o.branch)).map((o) => o.sha)
+  const own = Number(run('git', ['rev-list', '--count', '--no-merges', r.sha, '--not', baseRef, ...others]).trim())
+  return { branch: r.branch.replace(/^origin\//, ''), holds, own }
+})
+// The sweep fails on these only: a branch ahead of the trunk with no issue or no state. Shipped
+// branches still on the remote are counted, never failed on, or the sweep would be red every day.
+// A collector with no commits of its own is a view of other branches, and they are checked themselves.
+const views = new Set(collectors.filter((c) => !c.own).map((c) => `origin/${c.branch}`))
+const unaccounted = aheadRows.filter((r) => !r.tracked && !views.has(r.branch))
+const shippedRows = rows.filter((r) => r.shipped)
+
+if (args.has('--shipped')) {
+  for (const r of shippedRows) console.log(`${r.branch.replace(/^origin\//, '')}\t${r.sha}`)
+} else if (args.has('--json')) {
   console.log(JSON.stringify(shown, null, 2))
 } else {
   for (const r of shown) {
@@ -301,5 +355,20 @@ if (args.has('--json')) {
   const aheadOfBeta = rows.length - onBeta - onNext
   const hiddenBeta = !args.has('--all') && !args.has('--untracked') ? rows.filter(isCleanOnBeta).length : 0
   console.log(`\n${rows.length} unmerged from origin/main; ${onBeta} in the live beta ${liveBeta ? `${liveBeta.version} (${liveBeta.ref.replace(/^origin\//, '')})` : '(none found)'}${hiddenBeta ? ` (${hiddenBeta} cleanly on beta hidden; pass --all to list)` : ''};${onNext ? ` ${onNext} merged to ${releaseRef.replace(/^origin\//, '')}, not live yet;` : ''} ${aheadOfBeta} on neither; ${untracked} not accounted for by the beta or a state label (${TRACKED_LABELS.join(', ')}) on an open issue.`)
+  if (baseRef !== 'origin/main') {
+    const behind = run('git', ['rev-list', '--count', `origin/main..${baseRef}`]).trim()
+    console.log(`origin/main is ${behind} commits behind ${baseRef.replace(/^origin\//, '')}: it moves only at a production promote, so nothing here is measured against it.`)
+  }
+  console.log(`${shippedRows.length} shipped branches are still on the remote (tips in the live beta): node tools/prune-shipped-branches.mjs lists them.`)
+  const heaps = piles(rows)
+  if (heaps.length) console.log(`Issues with more than 3 branches ahead of the trunk, which need one collector branch each: ${heaps.map((p) => `#${p.issue} (${p.count})`).join(', ')}`)
+  for (const c of collectors) {
+    if (!c.holds.length && !c.own) continue
+    console.log(`${c.branch} is not a home for work: it joins ${c.holds.length} unshipped branch${c.holds.length === 1 ? '' : 'es'}${c.holds.length ? ` (${c.holds.join(', ')})` : ''}${c.own ? ` and holds ${c.own} commit${c.own === 1 ? '' : 's'} found on no other branch` : ''}.`)
+  }
+}
+if (args.has('--check') && unaccounted.length) {
+  console.error(`unshipped-report: FAILED, ${unaccounted.length} branch${unaccounted.length === 1 ? '' : 'es'} ahead of the trunk with no issue number or no state label: ${unaccounted.map((r) => r.branch.replace(/^origin\//, '')).join(', ')}`)
+  process.exit(1)
 }
 }
