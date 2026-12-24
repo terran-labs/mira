@@ -89,6 +89,9 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
     id: 'tropic',
     layers: ['pale-limestone', 'dark-shore-rock', 'beach-sand', 'leaf-litter'],
     world: { look: 3 },
+    // With this pack the ground samples 17 textures at Desktop Ultra, the whole #772 budget
+    // (tests/world/terrain-pbr-762.test.ts prints the count). The next sampled texture added to
+    // this biome's ground has to replace one.
     ground: {
       kind: 'layered',
       look: {
