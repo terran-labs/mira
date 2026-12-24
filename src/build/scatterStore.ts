@@ -45,7 +45,28 @@ export function keepOutFor(key: string): readonly KeepOut[] {
   try { raw = JSON.parse(localStorage.getItem(BUILD_STORE + key) ?? 'null') } catch { raw = null }
   const out: KeepOut[] = []
   for (const piece of parseSave(raw).pieces) { const f = pieceFootprint(piece); if (f && f.r > 0) out.push(f) }
+  // The player's own vehicle (#542 review, finding 4e): no painted trunk is planted on it or within
+  // reach of it. Read live from the game; absent before the first world has a vehicle.
+  const v = vehicleAt()
+  if (v) out.push({ x: v.x, z: v.z, x2: v.x, z2: v.z, r: VEHICLE_REACH })
   return out
+}
+
+/** Room round the player's vehicle a painted tree keeps clear of, m: its half length and a turn's swing. */
+export const VEHICLE_REACH = 7
+/** Snapped to this many metres, so a vehicle settling on its suspension does not regenerate the world. */
+const VEHICLE_SNAP = 2
+let vehicleSource: () => { x: number; z: number } | null = () => {
+  try {
+    const p = (globalThis as { mira?: { player?: { body?: { translation(): { x: number; z: number } } } } }).mira?.player?.body?.translation()
+    return p && Number.isFinite(p.x) && Number.isFinite(p.z) ? p : null
+  } catch { return null }
+}
+/** For tests: where the vehicle is. */
+export function setVehicleSource(read: () => { x: number; z: number } | null): void { vehicleSource = read }
+function vehicleAt(): { x: number; z: number } | null {
+  const v = vehicleSource()
+  return v ? { x: Math.round(v.x / VEHICLE_SNAP) * VEHICLE_SNAP, z: Math.round(v.z / VEHICLE_SNAP) * VEHICLE_SNAP } : null
 }
 /** BuildMode.ts STORE: where a world's built pieces are kept. */
 const BUILD_STORE = 'mira.build.v1:'
