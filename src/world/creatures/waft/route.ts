@@ -79,7 +79,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   // The usual step distance, shortened to an arc around the work, so both
   // hands can carry on. Always take the same side even for a centred visitor.
   const far = asideTarget(group, 0, seat, a.x - hz, a.z + hx)!
-  const arc = Math.min(1.52, .48 * hypot(far[0] - a.x, far[1] - a.z))
+  const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const position = new Vector3(), cap = new Vector3()
   const result = { position, cap, yaw: 0, tending: 0, look: 0, turn: 0 }
   const kind = grottoSpeciesFor(site.species, look)
@@ -100,7 +100,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
-    const back = .83 + .28 * sin(Math.PI * u)
+    const back = .76 + .28 * sin(Math.PI * u)
     const x = seat.x - back * hx, z = seat.z - back * hz
     let aside = 0
     for (const v of visitors) {
@@ -116,7 +116,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
       const clear = hypot(p.x - px, p.z - pz) - radius
       if (clear < 3) floor = Math.max(floor, top + 1.74 - 12 * smoothstep(clear, 1, 3))
     }
-    position.set(px, Math.max(floor, summit + 1.86 - .62 * tending + .038 * sin(t * .84 + group.phase)), pz)
+    position.set(px, Math.max(floor, summit + 1.68 - .62 * tending + .038 * sin(t * .84 + group.phase)), pz)
     cap.set(0, summit - position.y, back)
     result.yaw = yaw
     result.tending = tending
