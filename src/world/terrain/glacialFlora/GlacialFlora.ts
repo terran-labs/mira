@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { glacialGroves } from '../../../../shared/previewParams'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
@@ -17,7 +18,7 @@ import { stationaryHistory } from '../chainSlots'
 import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas'
-import { createGlacialFloraMaterial } from './glacialMaterial'
+import { applyGlacialLight, createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
 
@@ -29,9 +30,10 @@ function makeGlacialWarmGeometry(): THREE.BufferGeometry {
   geo.setIndex([0, 1, 2])
   geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3))
   geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
-  geo.setAttribute('pigment', new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3))
+  // Four wide like the plants' own (glacialSpecies.ts), or the warmed pipeline is not theirs.
+  geo.setAttribute('pigment', new THREE.Float32BufferAttribute([1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0], 4))
   geo.setAttribute('tissue', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0], 4))
-  geo.setAttribute('glow', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  geo.setAttribute('glow', new THREE.Float32BufferAttribute([0, 0, 0, 0.25, 0, 0, 0, 0.25, 0, 0, 0, 0.25], 4))
   geo.computeBoundingSphere()
   return geo
 }
@@ -70,6 +72,8 @@ export class GlacialFlora implements System {
   private readonly lastProjection = new THREE.Matrix4()
   private dusk = 0
   private placed: PlacedGlacialPlant[] = []
+  /** `flora.glacialGroves` as the standing plants were planned (#1056). A change plans them again. */
+  private plannedGroves = glacialGroves.value
   private tilts: THREE.Quaternion[] = []
   private data = new Float32Array(0)
   private dist = new Float32Array(0)
@@ -254,6 +258,7 @@ export class GlacialFlora implements System {
     if (!this.skin) {
       this.skin = createGlacialFloraMaterial(this.atlas.texture)
       this.skin.dusk.value = this.dusk
+      applyGlacialLight(this.skin)
       const mat = this.skin.material
       if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'fx'
       usePlantIrradiance(mat)
@@ -265,6 +270,7 @@ export class GlacialFlora implements System {
   private plant(prebuiltPlaced?: PlacedGlacialPlant[], prebuiltVariants?: BuiltGlacialVariant[]): void {
     this.pending = false
     const data = this.sampler.data
+    this.plannedGroves = glacialGroves.value
     this.placed = prebuiltPlaced ?? planGlacialFlora(this.sampler)
     if (!this.placed.length) {
       this.clearInstances(true)
@@ -455,9 +461,12 @@ export class GlacialFlora implements System {
       if (this.stats.active || this.skin) this.rebuild()
       return
     }
+    // The room, or the owner's switch, changed how the plants are laid out: plan them again.
+    if (this.stats.active && this.plannedGroves !== glacialGroves.value) this.rebuild()
     if (this.pending) this.plant()
     if (!this.skin || !this.variants) return
     if (dt > 0) this.skin.seconds.value += dt
+    applyGlacialLight(this.skin)
     const cam = this.camera.position
     const mobile = resolvedQualityProfile() === 'mobile',
       shadowLevel = shadowQuality.value

@@ -1,3 +1,4 @@
+import { glacialGroves } from '../../../../shared/previewParams'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
@@ -7,6 +8,7 @@ import { lavaSurfaceAt } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
+import { GroveSpacing, grovePoints, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
 import type { HeightSampler } from '../sampler'
 import type { GlacialSpeciesKind } from './glacialSpecies'
 
@@ -34,6 +36,36 @@ export const GLACIAL_SPACE_BASE_MARGIN = 12
 export const GLACIAL_RIVER_MARGIN = 3.5
 
 const unit = (h: number) => (h >>> 0) / 4294967296
+
+/**
+ * The grove plan's numbers (#1056, `flora.glacialGroves`). A grove's heart is chosen from the
+ * ground (groves.ts); these say how many groves a world holds and how crowded one is.
+ */
+export const GLACIAL_GROVE = {
+  /** One grove at most in each cell of this side, metres. */
+  spacing: 110,
+  /** The share of cells that may hold a grove. The rest are open ice. */
+  share: 0.5,
+  minRadius: 16,
+  maxRadius: 46,
+  /** Places a cell tries for its heart. */
+  tries: 5,
+  /** The least ground a grove settles for (see `suit` below). */
+  floor: 0.28,
+  /** Places tried for plants in the poorest and the best grove of full radius. */
+  sparse: 36,
+  crowded: 110,
+  /** Old trees stand inside this share of the radius; flowers begin beyond `feet`. */
+  heart: 0.26,
+  feet: 0.3,
+  /** One lone plant at most in each cell of this side, in this share of the cells. */
+  lonerSpacing: 72,
+  lonerShare: 0.1,
+  /** How far from a river's or a lake's edge its bank still draws a grove, metres. */
+  bank: 26,
+  /** How far a grove's heart looks for the glacier's edge, metres. */
+  margin: 20,
+} as const
 
 export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
   return data.settings.look === LOOK_GLACIAL
@@ -149,9 +181,128 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   }
   const reachSq = (data.layout.islandRadius * 1.28) ** 2
 
+  // Groves (#1056): the two grid passes below stand down and the plants gather instead.
+  const groves = glacialGroves.value >= 0.5
+  if (groves) {
+    const G = GLACIAL_GROVE
+    const groveSeed = subSeed(seed, 0x67726f76) // 'grov'
+    const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
+    const windX = data.layout.windX,
+      windZ = data.layout.windZ
+    const habitat: Habitat = { slope: 0, hollow: 0, lee: 0, bench: 0 }
+    const lakes: { x: number; z: number; r: number }[] = []
+    if (data.lava.lake) lakes.push({ x: data.lava.lake.x, z: data.lava.lake.z, r: data.lava.lake.radius + 5 })
+    for (const p of data.lava.pools) lakes.push({ x: p.x, z: p.z, r: p.radius + 5 })
+    for (const lake of data.inlandLakes ?? []) lakes.push({ x: lake.x, z: lake.z, r: lake.radius + 5 })
+    // 0 to 1: how close a place is to a river's or a lake's edge, outside its keep-out.
+    const bankAt = (x: number, z: number): number => {
+      let best = 0
+      for (let i = 0; i < rivers.length; i++) {
+        const clear = rivers[i].width * 0.5 + GLACIAL_RIVER_MARGIN
+        const d = distanceToPolylineCapped(rivers[i].points, false, x, z, clear + G.bank) - clear
+        if (d >= 0 && d < G.bank && 1 - d / G.bank > best) best = 1 - d / G.bank
+      }
+      for (let i = 0; i < lakes.length; i++) {
+        const dx = wrapDelta(x, lakes[i].x, size)
+        const dz = wrapDelta(z, lakes[i].z, size)
+        const d = Math.sqrt(dx * dx + dz * dz) - lakes[i].r
+        if (d >= 0 && d < G.bank && 1 - d / G.bank > best) best = 1 - d / G.bank
+      }
+      return best
+    }
+    // 0 to 1: the glacier's edge within reach, where ice meets rock and the ice cracks.
+    const marginAt = (x: number, z: number): number => {
+      let lo = sampleGlacialField(x, z, size, phases)
+      let hi = lo
+      for (let i = 0; i < 4; i++) {
+        const v = sampleGlacialField(x + (i === 0 ? G.margin : i === 1 ? -G.margin : 0), z + (i === 2 ? G.margin : i === 3 ? -G.margin : 0), size, phases)
+        if (v < lo) lo = v
+        if (v > hi) hi = v
+      }
+      return hi - lo
+    }
+    // How much the ground invites a grove's heart: a lee side, a hollow, a bench under a ridge,
+    // a bank, the glacier's edge. Level open ice with none of them scores under the floor.
+    const suit = (x: number, z: number): number => {
+      if (x * x + z * z > reachSq) return 0
+      const y = sampler.heightAt(x, z)
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > flowerCeiling) return 0
+      groundHabitat(heightAt, x, z, 14, windX, windZ, habitat)
+      if (habitat.slope > 0.45 || isExcluded(x, z, y)) return 0
+      const hollow = habitat.hollow <= 0 ? 0 : habitat.hollow >= 2.5 ? 1 : habitat.hollow / 2.5
+      const lee = habitat.lee > 0 ? habitat.lee : 0
+      const worth = 0.12 + 0.3 * lee + 0.3 * hollow + 0.3 * habitat.bench + 0.4 * bankAt(x, z) + 0.22 * marginAt(x, z)
+      return worth * (1 - habitat.slope / 0.45)
+    }
+    const spacing = new GroveSpacing(size)
+    const tree = (x: number, z: number, scale: number, roll: number): boolean => {
+      const y = sampler.heightAt(x, z)
+      if (x * x + z * z > reachSq || y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + 0.6 || y > bristleCeiling) return false
+      // Bristlecones belong to the rock. On the glacier itself fewer take.
+      const ice = sampleGlacialField(x, z, size, phases)
+      if (ice > 0.56 && unit(hash2(roll, 11, groveSeed)) > 0.4) return false
+      if (sampler.normalAt(x, z, n).y < 0.72 || isExcluded(x, z, y)) return false
+      const girth = scale * lerp(0.88, 1.14, unit(hash2(roll, 12, groveSeed)))
+      if (!spacing.fits(x, z, 2.4 * girth)) return false
+      spacing.add(x, z, 2.4 * girth)
+      const yaw = unit(hash2(roll, 13, groveSeed)) * Math.PI * 2
+      out.push({ x, y: y - 0.35 * scale, z, yaw, girth, height: scale, tint: lerp(0.9, 1.08, unit(hash2(roll, 14, groveSeed))), kind: 'bristlecone' })
+      return true
+    }
+    const flower = (x: number, z: number, roll: number): boolean => {
+      const y = sampler.heightAt(x, z)
+      if (x * x + z * z > reachSq || y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling) return false
+      const bell = unit(hash2(roll, 21, groveSeed)) < 0.42
+      // Sunroses belong to the ice. On bare rock fewer open.
+      const ice = sampleGlacialField(x, z, size, phases)
+      if (!bell && ice < 0.18 && unit(hash2(roll, 22, groveSeed)) > 0.5) return false
+      if (sampler.normalAt(x, z, n).y < (bell ? 0.82 : 0.78) || isExcluded(x, z, y)) return false
+      const grown = unit(hash2(roll, 23, groveSeed))
+      const scale = bell ? 0.73 + 0.47 * grown : lerp(0.8, 1.38, grown)
+      const girth = bell ? scale : scale * lerp(0.92, 1.12, unit(hash2(roll, 24, groveSeed)))
+      const room = bell ? 1.1 * scale : 1.7 * girth
+      if (!spacing.fits(x, z, room)) return false
+      spacing.add(x, z, room)
+      const yaw = unit(hash2(roll, 25, groveSeed)) * Math.PI * 2
+      const tint = bell ? 0.91 + 0.17 * unit(hash2(roll, 26, groveSeed)) : lerp(0.92, 1.08, unit(hash2(roll, 26, groveSeed)))
+      out.push({ x, y: y - (bell ? 0.13 : 0.1) * scale, z, yaw, girth, height: scale, tint, kind: bell ? 'chimes' : 'sunrose' })
+      return true
+    }
+    const plant = (p: GrovePoint): void => {
+      const pick = unit(hash2(p.roll, 31, groveSeed))
+      if (p.rim < G.heart) {
+        // The heart: the grove's old trees, the largest nearest the middle.
+        tree(p.x, p.z, lerp(1.34, 1.02, p.rim / G.heart) * lerp(0.94, 1.04, unit(hash2(p.roll, 32, groveSeed))), p.roll)
+        return
+      }
+      // Most of a grove stands inside six tenths of its radius: the rim is reached by then.
+      const out01 = Math.min(1, (p.rim - G.heart) / (0.62 - G.heart))
+      // Flowers and chimes gather at the grove's feet and along its sunny edge. North is -z.
+      const sunny = 0.5 + (0.5 * p.oz) / p.rim
+      const flowers = p.rim < G.feet ? 0 : (0.35 + 0.65 * sunny) * (0.4 + 0.6 * out01)
+      if (pick < flowers) flower(p.x, p.z, p.roll)
+      // Younger and smaller trees toward the rim, and fewer of them.
+      else if (pick > 1 - lerp(0.6, 0.1, out01)) tree(p.x, p.z, lerp(1.0, 0.62, out01) * lerp(0.92, 1.08, unit(hash2(p.roll, 32, groveSeed))), p.roll)
+    }
+    const sites = planGroves({ size, seed: groveSeed, spacing: G.spacing, minRadius: G.minRadius, maxRadius: G.maxRadius, share: G.share, tries: G.tries, suit, floor: G.floor })
+    for (const site of sites) {
+      // A grove's population follows its ground and its area.
+      const tries = Math.round(lerp(G.sparse, G.crowded, site.vigor) * (site.radius / G.maxRadius) * (0.4 + (0.6 * site.radius) / G.maxRadius))
+      const points = grovePoints(site, { size, seed: groveSeed, tries, core: 0.35 })
+      // Old trees take their room first, then the young, then the flowers at their feet.
+      for (const p of points) if (p.rim < G.heart) plant(p)
+      for (const p of points) if (p.rim >= G.heart) plant(p)
+    }
+    // A few stand alone on the open ice: a small tree, or a flower.
+    for (const p of planLoners({ size, seed: groveSeed + 1, spacing: G.lonerSpacing, share: G.lonerShare })) {
+      if (unit(hash2(p.roll, 41, groveSeed)) < 0.6) tree(p.x, p.z, lerp(0.66, 1.05, unit(hash2(p.roll, 42, groveSeed))), p.roll)
+      else flower(p.x, p.z, p.roll)
+    }
+  }
+
   // Pass 1: Sweeping non-collider drivable Frost Bristlecone stands (12 m jittered grid)
   const treeSpacing = 12
-  const treeCells = Math.floor(size / treeSpacing)
+  const treeCells = groves ? 0 : Math.floor(size / treeSpacing)
   for (let cz = 0; cz < treeCells; cz++) {
     for (let cx = 0; cx < treeCells; cx++) {
       const h = hash2(cx, cz, seed)
@@ -200,7 +351,7 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
 
   // Pass 2: Cryo-Sunrose colonies along glacial shelves, ice margins & sheltered ledges (11 m grid)
   const flowerSpacing = 11
-  const flowerCells = Math.floor(size / flowerSpacing)
+  const flowerCells = groves ? 0 : Math.floor(size / flowerSpacing)
   for (let cz = 0; cz < flowerCells; cz++) {
     for (let cx = 0; cx < flowerCells; cx++) {
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
