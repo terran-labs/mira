@@ -5,6 +5,10 @@ import type { BirdPose } from './types'
 import { part, type Plumage } from './plumage'
 
 const leading = .157
+/** How far a wing sheet runs past its joint under its neighbour, in stations along the wing, near and middle levels. */
+const WING_LAP = .05
+/** The length of the rounded lobe that ends a sheet at a joint (less than the lap, so full chords overlap), and its chord there. */
+const WING_LOBE = .03, WING_LOBE_CHORD = .45
 const stations = [0, .25, .55]
 
 export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
@@ -30,10 +34,25 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
       const rows = tier === 2 ? (hand ? 3 : 1) : tier === 1 ? (segment ? 4 : 3) : (segment ? 6 : 4)
       const sections = []
       const centers: number[] = []
+      // Where two sheets meet, at the elbow and the wrist, each ends in a rounded lobe that lies
+      // under its neighbour's full chord, so a half-open wing reads as one wing. Square ends showed
+      // as steps there. The lobe is the sheet's last span drawn short: no rows are added. Below a
+      // pixel at the far level, where the ends stay as they were.
+      const lobed = tier < 2
+      const lobeIn = lobed && segment > 0, lobeOut = lobed && !hand
+      const from = start - (lobeIn ? WING_LAP : .036)
+      const to = (farHand ? 1 : end) + (hand ? 0 : lobeOut ? WING_LAP : .036)
+      const first = from + (lobeIn ? WING_LOBE : 0), last = to - (lobeOut ? WING_LOBE : 0)
+      const inner = rows - (lobeIn ? 1 : 0) - (lobeOut ? 1 : 0)
+      const knots: number[] = []
+      if (lobeIn) knots.push(from)
+      for (let i = 0; i <= inner; i++) knots.push(first + (last - first) * i / inner)
+      if (lobeOut) knots.push(to)
       for (let i = 0; i <= rows; i++) {
-        const f = i / rows
+        const at = knots[i]
+        const f = (at - from) / (to - from)
         const arch = 4 * f * (1 - f)
-        const at = start - .036 + f * ((farHand ? 1 : end) - start + (hand ? .036 : .072))
+        const lobe = (lobeIn && i === 0) || (lobeOut && i === rows)
         const u = Math.min(1, Math.max(0, (at - start) / (end - start)))
         let a = front + (nextFront - front) * u
         let b = trailing(u)
@@ -49,9 +68,9 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
           a = plum.tips[1][0]
           b = plum.tips[plum.tips.length - 2][0]
         }
-        const h = (.042 - .035 * at) * (hand && i === rows ? .25 : 1)
+        const h = (.042 - .035 * at) * (hand && i === rows ? .25 : lobe ? .4 : 1)
         centers.push((a + b) * .5 - leading)
-        sections.push([0, 0, span * (at - start), h, (a - b) * .5])
+        sections.push([0, 0, span * (at - start), h, (a - b) * (lobe ? .5 * WING_LOBE_CHORD : .5)])
       }
 
       // Work in parallel chord planes. Sculpt samples the surface point before
