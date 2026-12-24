@@ -1915,7 +1915,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const inner = model.indirect.bind(model), finish = model.finish.bind(model)
       model.finish = (b: THREE.NodeBuilder) => {
         finish(b)
-        if (refractInGraph) mirrored.assign((b.lightsNode as unknown as { totalSpecularNode: N }).totalSpecularNode)
+        // The render's lightsNode is absent from three's TS declarations (see wetSurface.ts).
+        if (refractInGraph) mirrored.assign((b as unknown as { lightsNode: { totalSpecularNode: N } }).lightsNode.totalSpecularNode)
       }
       model.indirect = (b: THREE.NodeBuilder) => {
         inner(b)
