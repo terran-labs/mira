@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Coat, Paint } from './sculpt'
-import type { LegSpec } from '../plan'
+import type { GaitSpec, LegSpec } from '../plan'
 import type { CreatureRig, LegJoints } from '../rig'
 import { Sculpt, joint, sides, color, mix, smooth } from './sculpt'
 
@@ -138,6 +138,17 @@ export interface DeerLook {
   stride: number
   /** Playful curiosity while greeting a patient visitor (head tilt, wag, eager spring), 0 to 1. */
   play?: number
+  /** How much of `feed` is drinking, and how high the water stands where it drinks. The rest is grazing. */
+  drink?: number
+  waterY?: number
+  /** The gait it is moving in, when it moves. */
+  gait?: GaitSpec
+  /**
+   * Seconds since it arrived where it stands and until it steps off, by the room clock. Both are 0 while it walks
+   * and all through a visit; while it turns round to leave, `until` is 0.
+   */
+  since?: number
+  until?: number
 }
 
 /** A deer built to be driven by `creatures/rig.ts`. `root` is posed by the rig, never frozen. */

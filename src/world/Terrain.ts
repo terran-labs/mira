@@ -155,8 +155,11 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
-  /** A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). */
-  meetStart?(animal: string): MeetStart | undefined
+  /**
+   * A start on open ground beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts).
+   * For an animal of the water it is on the water, and only for a vehicle that `floats`.
+   */
+  meetStart?(animal: string, floats?: boolean): MeetStart | undefined
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
    * none. Vehicles use it for buoyancy.
