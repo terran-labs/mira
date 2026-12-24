@@ -91,6 +91,14 @@ export const PAINTED_TAPS_1: readonly (readonly [number, number])[] = [[0.35, 0.
  * much over, the tap is shaded as the march's sun tap shades a billow's core. A number to tune from frames.
  */
 export const PAINTED_BODY_SPAN = 0.3
+/**
+ * Look 1 under a low sun. The depth above stands for cloud overhead, which is what is in a high sun's way.
+ * A low sun comes in from the side, where a cumulus is a short way through: the march's own sun tap leaves the
+ * cloud there and finds little, and its clouds stay cream. So the shade keeps this share of itself with the sun
+ * on the horizon, and all of it from PAINTED_HIGH_SUN (the sine of the sun's height) up. Numbers to tune from frames.
+ */
+export const PAINTED_LOW_SUN_SHADE = 0.2
+export const PAINTED_HIGH_SUN = 0.6
 export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.45], [0.58, 0.55]]
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
@@ -754,7 +762,9 @@ export function createPaintedDeck(): PaintedDeck {
         const sunSingle = glowSun.mul(octavePhase(1).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
         const bleed = deckSun.mul(BASE_BLEED * SUN_GAIN).toVar()
         const hasSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
-        return { deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
+        // Look 1 alone: how much of its shade a sun this low leaves (PAINTED_LOW_SUN_SHADE).
+        const sideLit: N = look === 1 ? smoothstep(0.05, PAINTED_HIGH_SUN, abs(deckDir.y)).mul(1 - PAINTED_LOW_SUN_SHADE).add(PAINTED_LOW_SUN_SHADE).toVar() : float(1)
+        return { sideLit, deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
         })()
 
         const tapCount = taps.length
@@ -781,7 +791,7 @@ export function createPaintedDeck(): PaintedDeck {
               const stretch = rSpan.mul(share).mul(thickness).div(upright)
               const alpha = float(1).sub(exp(rho.mul(stretch).mul(-EXTINCTION))).toVar()
               if (L) {
-              const { backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun } = L
+              const { sideLit, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun } = L
               // SLOT(954, slice D): how solid this tap is comes from the density above. When cloudRelief.ts exports the
               // march's body function, `rho` and the base shade below take it from there; nothing else here changes.
               const lower = float(1).sub(within).toVar()
@@ -801,9 +811,10 @@ export function createPaintedDeck(): PaintedDeck {
                 // Look 1: no tap. The depth toward the sun is this tap's own density, by how deep in the billow it
                 // stands, through the same light step and gains as the march's sun tap (lightK carries the sun's
                 // height). An edge stays sunlit, a core takes the march's shaded tint, and everything after this
-                // line is the march's own light. TODO(954, merge): SHADOW_GAIN and the rest come from cloudStrata.ts
+                // line is the march's own light. A low sun lights a cumulus from the side, so it keeps only a share of
+                // this shade (sideLit). TODO(954, merge): SHADOW_GAIN and the rest come from cloudStrata.ts
                 // once slice D exports them; until then the mirrored constants above and their drift test.
-                else if (depth) tau.assign(rho.mul(clamp(depth.mul(1 / PAINTED_BODY_SPAN), 0, 1)).mul(PAINTED_SUN_TAP[1]).mul(lightK))
+                else if (depth) tau.assign(rho.mul(clamp(depth.mul(1 / PAINTED_BODY_SPAN), 0, 1)).mul(PAINTED_SUN_TAP[1]).mul(lightK).mul(sideLit))
                 if (useF16) {
                   const step = (paintedDirectF16({
                     tauIn: tau, rhoIn: rho, lowerIn: lower, powderIn: powderShare, backlitIn: backlit,
