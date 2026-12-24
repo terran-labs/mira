@@ -1850,10 +1850,11 @@ function swampLayers(): LayerSpec[] {
       n: 176, spacing: 0.8, shade: true, region: false, shoreMargin: wetland ? MIRE_SEDGE_FROM : undefined, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
-        // Wetland: the mud by the water lies open and the sedge closes up as the bank climbs, in drifts.
+        // Wetland: sedge stands down to the water in some stretches and leaves the mud bare in the
+        // others, then closes up as the bank climbs.
         if (wetland && c.flow > 0.3) {
-          const flats = smooth(0.3, 0.85, c.flow)
-          const drift = smooth(MIRE_SEDGE_FROM, 2.2, c.y - seaLevel()) * (0.3 + 0.7 * smooth(0.42, 0.6, c.patch))
+          const flats = smooth(0.3, 0.85, c.flow), rise = c.y - seaLevel()
+          const drift = Math.max(smooth(1.4, 2.8, rise), smooth(MIRE_SEDGE_FROM, 0.7, rise) * smooth(0.5, 0.57, c.patch))
           if (unit(h, 14) > 1 - flats * (1 - drift)) return
         }
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1895,7 +1896,7 @@ function swampLayers(): LayerSpec[] {
 }
 
 /** How far above the water the first tufts of sedge stand on the Mire's mud with the wetland look on (m). */
-const MIRE_SEDGE_FROM = 0.75
+const MIRE_SEDGE_FROM = 0.3
 
 /** How far below the water a Mire reed bed roots, and how far up the bank it thins out and ends (m). */
 export const MIRE_REED_BAND = { wade: 0.3, full: 0.35, top: 0.9 } as const
@@ -1919,14 +1920,14 @@ function mireReedBeds(): LayerSpec {
       const rise = c.y - seaLevel()
       if (rise > MIRE_REED_BAND.top) return
       // The pocket noise (some eighteen metres across) gathers the reeds into stands.
-      const stand = smooth(0.62, 0.66, c.pocket)
+      const stand = smooth(0.48, 0.54, c.pocket)
       if (!(stand > 0)) return
       const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
       // A ragged rim: at a stand's edge only some cells hold a tussock.
       if (unit(h, 22) > 0.97 * band * (0.25 + 0.75 * stand)) return
       // Heights are shares of the reed height. Most of a stand is well under it; in its heart one
       // tussock in six stands nearly at it, and all are shorter up the bank.
-      const core = smooth(0.64, 0.76, c.pocket)
+      const core = smooth(0.5, 0.66, c.pocket)
       const tall = core > 0.25 && unit(h, 19) < 0.17
       const share = (tall ? 0.97 : 0.56 + 0.14 * unit(h, 2) + 0.1 * core) * (0.7 + 0.3 * band)
       // The cover presses every plant under its cap along a tanh curve, so ask for the inverse.

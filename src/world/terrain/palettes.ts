@@ -141,17 +141,14 @@ export const LOOK_MIRE = 8
 /**
  * The Mire's wetland ground (#919, terrain.mireWetland). While the look is on, `groundDark`,
  * `groundLight` and `shore` replace the same entries of palette 8: the soil turns a drier olive
- * and the bed and flats a dark silt. The rest draws the shore in steps. `wet` is the dark mud from
- * the waterline to `wetFull` metres above it, gone by `wetTop`; it is given before the shared wet
- * darkening (surfaceLook.ts). `crust` is the pale drying mud above it and `tide` what is left of
- * the crust where it is still damp. `damp` multiplies the hollows between the crust far off, and
- * `turf` the ground that shows as turf there up close. The mud's reds are strong because the
- * Mire's light is green: they come out as brown, not as red.
+ * and the bed a dark silt. `crust`, `mud` and `turf` are the linear colours of the shore's three
+ * zones (mireZones.ts). `mud` is given before the shared wet darkening (surfaceLook.ts), which
+ * leaves it near 0.059, 0.034, 0.019. The Mire's shaded light returns about twice as much green
+ * as red, so both muds carry more red than mud has: brown in clear light, olive brown in the haze.
  */
 export const MIRE_WETLAND = {
   groundDark: 0x4e4a24, groundLight: 0x8e7c3e, shore: 0x3a3020,
-  wet: [0.21, 0.1, 0.068], wetFull: 0.25, wetTop: 1.1,
-  damp: [0.5, 0.5, 0.5], turf: [0.6, 0.86, 0.5], crust: [0.74, 0.33, 0.2], tide: [0.42, 0.38, 0.36],
+  crust: [0.45, 0.257, 0.155], mud: [0.142, 0.092, 0.058], turf: [0.1, 0.095, 0.03],
 } as const
 
 export function paletteFor(look: number): Palette {
