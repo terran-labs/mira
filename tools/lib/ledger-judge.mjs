@@ -237,11 +237,11 @@ export function judge(record, overrides = {}) {
   for (const h of (record.hidden ?? []).filter((x) => x.verdict === 'open')) {
     const { branch, issue } = h, on = record.branches?.find((b) => b.branch === `origin/${branch}`), tip = h.tip?.slice(0, 9) ?? null
     add({ key: `hidden:${h.job}`, issue, title: on?.title ?? record.branches?.find((b) => issue && b.issue === issue)?.title ?? '', branch, tip, at: h.endedAt, since: h.endedAt, level: 'red', who: attention({ issue, branch }, h.endedAt).who,
-      reasons: [{ kind: 'hidden-failure', text: `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
+      reasons: [{ kind: 'hidden-failure', text: h.failedChecks?.length ? `Reported pass, a check failed, and nobody has said it is fixed: ${h.failedChecks.join('; ')}.` : `Reported pass, test failed, no later pass${h.files.length ? `: ${h.files.join(', ')}` : h.failedFiles ? `: ${h.failedFiles} files, their names cut off` : ''}.` }],
       notes: [`Nexus job ${h.job}${h.name ? ` (${h.name})` : ''}: ${h.text}`, on && on.sha !== h.tip && `The branch has moved on to ${on.tip}, and no pass of these files is on record there.`,
         h.mayBeMeant && `It may have been meant to fail: "${h.mayBeMeant}". That is for a person to say.`,
         h.tests === null && 'It ran a script, which may have tested another commit than its own.'].filter(Boolean),
-      next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."` })
+      next: `Run ${h.files.length > 1 ? 'them' : 'it'} again on the branch's tip. ${h.failedChecks?.length ? `No test run can clear this one. When it has passed, or if it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "passed ..."` : `If it was no fault: node tools/lost-work-ledger.mjs --answer ${h.job} "proof ..."`}` })
   }
 
   const order = { red: 0, watch: 1, owner: 2, ok: 3, parked: 4, done: 5 }

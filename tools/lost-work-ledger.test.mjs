@@ -184,6 +184,11 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   assert.equal(verdict([meant], { settled: { [failed.job]: 'real: it failed for another reason' } }), 'open')
   assert.equal(verdict([failed], { settled: { [failed.job]: 'proof of the old code' } }), 'settled')
   assert.deepEqual(hiddenFailures([{ ...failed, rc: 1 }], { proves: () => true }), [])
+  // A browser check that failed: no suite proves it fixed, and only somebody's word clears it. A typecheck is proved by a typecheck.
+  const check = { ...failed, failedTests: [], failedChecks: ['FAIL the lobby opened black'] }
+  assert.deepEqual([verdict([check, pass({ passedTests: ['*'] })]), verdict([{ ...check, meantToFail: 'WANT_FAIL=1' }]), verdict([check], { settled: { [failed.job]: 'passed: seen in the browser' } })], ['open', 'open', 'settled'])
+  assert.match(judge(record({ hidden: hiddenFailures([check], { proves: () => true }) })).rows[0].reasons[0].text, /a check failed, and nobody has said it is fixed: FAIL the lobby opened black/)
+  assert.deepEqual([[FILE], ['typecheck'], ['*']].map((passedTests) => verdict([{ ...failed, failedTests: ['typecheck'] }, pass({ passedTests })])), ['open', 'passed', 'passed'])
   // A thread working on it does not make it green, and words that may excuse it are shown, not believed.
   const { rows, stopped } = judge(record({ hidden: hiddenFailures([{ ...failed, branch: 'feat/1004-daylight', mayBeMeant: 'without the fix' }], { proves: () => true }), threads: [thread({ title: '#1004 x', status: 'running' })], branches: [branch({ branch: 'origin/feat/1004-daylight', sha: failed.tip, tip: 'ccccccccc', issue: 1004 })] }))
   const row = rows.find((r) => r.key.startsWith('hidden:'))

@@ -136,8 +136,8 @@ function accept(cwd, name, tip, unchecked) {
     try { hidden = hiddenIn(cwd, sha, branch) } catch (error) { return refuse(`could not check Nexus for hidden test failures (${firstLine(error)}). Try again, or accept without the check: --unchecked "<why>"`) }
     for (const r of hidden.beta) console.log(`Not held against this branch, it is on the beta already: ${r.job} on ${r.tip.slice(0, 9)}, ${r.text}`)
     if (hidden.mine.length) {
-      for (const r of hidden.mine) console.error(`accepted: Nexus job ${r.job} on ${r.tip?.slice(0, 9)}${r.branch ? ` (${r.branch})` : ''} reported a pass, a test failed, and no pass inside ${sha.slice(0, 9)} covers it: ${r.files.join(', ') || r.text}`)
-      return refuse(`run ${hidden.mine.length > 1 ? 'them' : 'it'} again on the branch, or say why it was no fault:\n${hidden.mine.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.job} "no fault ..."`).join('\n')}`)
+      for (const r of hidden.mine) console.error(`accepted: Nexus job ${r.job} on ${r.tip?.slice(0, 9)}${r.branch ? ` (${r.branch})` : ''} reported a pass, ${r.failedChecks?.length ? `a check failed, and nobody has said it is fixed: ${r.failedChecks.join('; ')}` : `a test failed, and no pass inside ${sha.slice(0, 9)} covers it: ${r.files.join(', ') || r.text}`}`)
+      return refuse(`run ${hidden.mine.length > 1 ? 'them' : 'it'} again on the branch, or say why it was no fault (for a check that is not a test, also when it has passed):\n${hidden.mine.map((r) => `  node tools/lost-work-ledger.mjs --answer ${r.job} "no fault ..."`).join('\n')}`)
     }
     said = 'No hidden test failure in it, by the Nexus queue just now.'
   }

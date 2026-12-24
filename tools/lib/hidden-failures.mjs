@@ -20,7 +20,8 @@ const at = (iso) => (typeof iso === 'number' ? iso : Date.parse(iso ?? '') || nu
  * Each hidden failure among `jobs` comes back as 'meant' (its own words say so), 'passed' (a later pass
  * covers every failed file), 'settled' (somebody wrote down what it was) or 'open'. What a job proves is
  * `passedTests`, which tools/nexus-collector.mjs takes from its log. Its name and its command prove
- * nothing: a run may skip most of a file it names.
+ * nothing: a run may skip most of a file it names. A failure that is not a test (`failedChecks`: a browser
+ * check, a probe, a refused receipt) is one no test run can prove fixed, so only a person's word clears it.
  * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate
  * @param proves (failed, pass) whether that pass was made on a commit that speaks for the failed one
  */
@@ -30,10 +31,10 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
   const passes = jobs.filter((j) => j.state === 'passed' && j.passedTests?.length)
   return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
     // No list means nobody knows which files failed: then all the command names must pass, or everything.
-    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job]
+    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job], check = j.failedChecks?.length > 0
     // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
-    const by = passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
-    const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said ? 'meant' : by.length ? 'passed' : 'open'
+    const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
+    const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length ? 'passed' : 'open'
     return { ...j, files, by, verdict }
   })
 }
