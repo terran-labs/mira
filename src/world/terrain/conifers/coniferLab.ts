@@ -17,6 +17,7 @@ import { alderShrub, alderTree, willowShrub } from './broadleafTree'
 import { krummholzMat } from './krummholz'
 import { riparianTree } from './riparianTree'
 import { redwoodTree } from '../redwoods/redwoodTree'
+import { redwoodStump } from '../redwoods/redwoodStump'
 import { redwoodLog } from '../redwoods/redwoodLog'
 import { largeFern } from '../redwoods/largeFern'
 import { DEFAULT_REDWOOD_LOOK } from '../redwoods/redwoodLook'
@@ -111,24 +112,27 @@ async function main() {
   // Riparian trees (Track 1): ?form=aspen|cottonwood|willowTree.
   const riparian = shrub === 'aspen' || shrub === 'cottonwood' || shrub === 'willowTree' ? (shrub === 'willowTree' ? 'willow' : shrub) : null
   // ?form=redwood&age=giant&seed=18&look=cinnamon&view=whole|bark|up|far
-  // ?form=log or ?form=fern&view=near|mid|far
+  // ?form=log, ?form=stump&view=near|far|family or ?form=fern&view=near|mid|far
   const age = q.get('age'), style = q.get('look')
   const look = style === 'ancient' || style === 'coastal' || style === 'cinnamon' ? style : DEFAULT_REDWOOD_LOOK
   const tree = shrub === 'redwood'
   const log = shrub === 'log'
+  const stump = shrub === 'stump'
   const fern = shrub === 'fern'
-  const model = (level: 'hero' | 'mid' | 'detail' | 'far') => log ? redwoodLog(seed, level === 'far' ? 'mid' : level, look)
+  const woody = tree || log || stump
+  const model = (level: 'hero' | 'mid' | 'detail' | 'far') => stump ? redwoodStump(seed, level === 'hero' ? 'near' : 'far', look)
+    : log ? redwoodLog(seed, level === 'far' ? 'mid' : level, look)
     : redwoodTree(age === 'old' || age === 'young' ? age : 'giant', seed, level, look)
-  const spec = tree || log || fern ? { height: tree ? 62 : log ? 4 : 1.5 } : riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
+  const spec = woody || fern ? { height: tree ? 62 : log || stump ? 4 : 1.5 } : riparian ? { height: riparian === 'willow' ? 10 : 16 } : shrub === 'willow' ? { height: 1.65 } : shrub === 'alder' || shrub === 'alderShrub' ? { height: 8.2 } : shrub === 'krumMat' ? { height: 2.7 } : coniferSpec(form, STEM[form], 6 / 1.15)
   const t1 = performance.now()
-  const skeleton = tree || log || fern || riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
-  const hero = fern ? largeFern(seed, 'near', look) : tree || log ? model('hero') : riparian ? riparianTree(riparian, seed, 6 / 1.15) : shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
+  const skeleton = woody || fern || riparian || shrub === 'willow' || shrub === 'alder' || shrub === 'alderShrub' || shrub === 'krumMat' ? { boughs: [] } : growConifer(spec as ReturnType<typeof coniferSpec>, seed)
+  const hero = fern ? largeFern(seed, 'near', look) : woody ? model('hero') : riparian ? riparianTree(riparian, seed, 6 / 1.15) : shrub === 'willow' ? willowShrub(seed, 1.65, 2.2 / 1.15)
     : shrub === 'alder' ? alderTree(seed, 'hero', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? alderShrub(seed, 7.4, 6 / 1.15)
         : shrub === 'krumMat' ? krummholzMat(seed, 'hero', { height: 2.4, lean: 0.65 }, 6 / 1.15)
           : coniferGeometry(skeleton as ReturnType<typeof growConifer>, 'hero')
   const t2 = performance.now()
-  const mid = fern ? largeFern(seed, 'mid', look) : tree || log ? model('mid') : riparian || shrub === 'willow' ? hero
+  const mid = fern ? largeFern(seed, 'mid', look) : woody ? model('mid') : riparian || shrub === 'willow' ? hero
     : shrub === 'alder' ? alderTree(seed, 'mid', { height: 3.4, radius: 0.45, tip: 0.3 }, 6 / 1.15, stems)
       : shrub === 'alderShrub' ? hero
         : shrub === 'krumMat' ? krummholzMat(seed, 'base', { height: 2.4, lean: 0.65 }, 6 / 1.15)
@@ -137,7 +141,7 @@ async function main() {
   const tris = (g: THREE.BufferGeometry) => (g.index?.count ?? g.getAttribute('position').count) / 3
   const t4 = performance.now()
   const frame = Number(q.get('frame') ?? (tree ? q.get('views') === '2' ? 64 : 80 : 96))
-  const atlasI = fern ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
+  const atlasI = fern || stump ? null : bakeImpostors(renderer, [tree || log ? mid : hero], atlas, frame)
   const bakeMs = performance.now() - t4
   // The game's full set: every variant into one atlas, as covered entry does it.
   let allBakeMs = -1
@@ -153,7 +157,7 @@ async function main() {
   if (impostorMesh) impostorMesh.frustumCulled = false
   const impostorAt = (x: number, z: number, yaw = 0, s = 1) => {
     const k = impostors.instanceCount++
-    ;(impostors.getAttribute('tree') as THREE.InstancedBufferAttribute).setXYZW(k, x, (tree || log ? 0 : -0.4) * s, z, yaw)
+    ;(impostors.getAttribute('tree') as THREE.InstancedBufferAttribute).setXYZW(k, x, (woody ? 0 : -0.4) * s, z, yaw)
     ;(impostors.getAttribute('form') as THREE.InstancedBufferAttribute).setXYZW(k, s, s, 0, 1)
   }
   const useImpostors = q.get('far') !== 'mid'
@@ -179,7 +183,7 @@ async function main() {
   const place = (geometry: THREE.BufferGeometry, x: number, z: number, yaw = 0, s = 1) => {
     if (detail && geometry === hero) {
       const extra = new THREE.Mesh(detail, material)
-      extra.position.set(x, (tree || log ? 0 : -0.4) * s, z)
+      extra.position.set(x, (woody ? 0 : -0.4) * s, z)
       extra.rotation.y = yaw
       extra.scale.setScalar(s)
       extra.castShadow = extra.receiveShadow = true
@@ -187,7 +191,7 @@ async function main() {
       geometry = mid
     }
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.position.set(x, (tree || log ? 0 : -0.4) * s, z)
+    mesh.position.set(x, (woody ? 0 : -0.4) * s, z)
     mesh.rotation.y = yaw
     mesh.scale.setScalar(s)
     mesh.castShadow = mesh.receiveShadow = true
@@ -237,10 +241,27 @@ async function main() {
     camera.lookAt(0, bed ? 0.46 : 0.52, 0)
     shadowSpan = bed ? 10 : 3
     sun.shadow.normalBias = 0.003
+  } else if (stump) {
+    if (view === 'family') {
+      for (let i = -1; i <= 1; i++) place(redwoodStump(seed + i, 'near', look), i * 6.3, 0)
+      camera.position.set(0, 6.5, Math.max(13, 20 / camera.aspect))
+    } else {
+      place(view === 'far' ? mid : hero, 0, 0)
+      camera.position.set(2.6, 4.6, 6.2)
+    }
+    camera.lookAt(0, 1.52, 0)
+    shadowSpan = 12
+    sun.shadow.normalBias = 0.012
   } else if (log) {
     place(hero, 0, 0)
     camera.position.set(-11, 4, Math.max(14, 17 / camera.aspect))
     camera.lookAt(-1, 1.3, 0)
+  } else if (tree && view === 'grain') {
+    const distance = Number(q.get('distance') ?? 20)
+    place(distance > 12 ? mid : hero, 0, 0)
+    camera.position.set(0, 1.6, distance)
+    camera.lookAt(0, Math.min(21, 1.6 + 0.31 * distance), 0)
+    shadowSpan = Math.max(12, distance)
   } else if (tree && (view === 'bark' || view === 'near' || view === 'up')) {
     place(hero, 0, 0)
     camera.position.set(0.65, 1.6, view === 'up' ? 3.5 : 6)
@@ -356,7 +377,7 @@ async function main() {
     hemi.intensity = 0.57
   }
   camera.updateProjectionMatrix()
-  const focus = view === 'far' ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
+  const focus = view === 'far' && !stump ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
   sun.position.copy(focus).addScaledVector(sunDir, 200)
   sun.target.position.copy(focus)
   const cam = sun.shadow.camera as THREE.OrthographicCamera

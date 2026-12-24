@@ -59,11 +59,11 @@ function trunk(seed: number, young: boolean, broken: boolean) {
 
 function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook, far: boolean) {
   const bands = far ? [[-1, 0, 2.5, 8, 18, 30, 44, 53, tree.top]] : [
-    [-1.3, 0], [0, 0.35, 0.7, 1, 1.6], [1.6, 2.5, 3, 3.3, 3.7, 4.5],
-    [4.5, 5.8, 7], [7, 8.5, 11], [11, 16], [16, 22], [22, 30], [30, 37], [37, 44], [44, 50], [50, 56], [56, tree.top],
+    [-1.3, 0, 0.35, 0.7, 1, 1.6, 2.5, 3, 3.3, 3.7, 4.5, 5.8, 7, 8.5],
+    [8.5, 11, 16, 22], [22, 30, 37], [37, 44, 50], [50, 56, tree.top],
   ]
-  const sectors = far ? 1 : tree.young ? 6 : 12
-  const steps = far ? 8 : 4
+  const sectors = far ? 1 : tree.young ? 3 : 6
+  const steps = 8
   // Split only at tile seams. Compute the same smooth normal on either side.
   for (const heights of bands) for (let sector = 0; sector < sectors; sector++) {
     const first = out.position.length / 3
@@ -77,10 +77,19 @@ function column(out: MeshOut, tree: ReturnType<typeof trunk>, look: RedwoodLook,
       const fire = Math.cos(a - tree.phase - 1.8 + 0.05 * Math.sin(2 * y))
       const char = y < 4.5 ? smooth(0.925 + 0.014 * Math.max(0, y), 1, fire) * (1 - smooth(2.4, 4.5, y)) : 0
       const tint = barkTint(look, a, y, Math.sin(a + tree.phase))
-      const v = (y - heights[0]) / (heights[heights.length - 1] - heights[0])
+      // Keep each ridge aligned through the join, but stretch it differently
+      // around the stem. Both offsets vanish at the tile boundaries.
+      const t = (y - heights[0]) / (heights[heights.length - 1] - heights[0])
+      const s = j / steps
+      const u = s + 0.065 * Math.sin(s * Math.PI) * Math.sin(a * 3 + tree.phase)
+      const v = t + 0.21 * Math.sin(t * Math.PI) * Math.sin(a * 4 + tree.phase)
+      const weather = 0.5 + 0.5 * Math.cos(a - tree.phase)
+      tint[0] *= 1 - 0.26 * weather
+      tint[1] *= 1 + 0.13 * weather
+      tint[2] *= 1 + 0.4 * weather
       const shadow = 1 - 0.42 * smooth(-0.45, 0.05, fold) * (1 - smooth(3, 8, y))
       const shade = shadow * (1 - char * 0.94) * (0.46 + 0.54 * smooth(-0.4, 1.5, y))
-      out.vertex(p, normal, shade, tint, barkUV('redwood', j / steps, v), 0)
+      out.vertex(p, normal, shade, tint, barkUV('redwood', u, v), 0)
       if (j && row) {
         const k = first + row * (steps + 1) + j
         out.quad(k - steps - 2, k - 1, k, k - steps - 1)

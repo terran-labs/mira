@@ -48,6 +48,9 @@ const BARK: Record<BarkTile, Rect> = {
 }
 /** Texels kept clear around every spray so bilinear taps at the card edge see nothing. */
 const GUTTER = 6
+// Redwood trunks remain large on screen even when the fine grain has
+// shrunk to a few texels. Keep their filtered edges inside the bark.
+const REDWOOD_GUTTER = 20
 
 /** Atlas UV for a point on a spray card: u from root to tip, v across (0.5 is the axis). */
 export function sprayUV(tile: SprayTile, u: number, v: number): [number, number] {
@@ -62,8 +65,10 @@ export function barkUV(tile: BarkTile, u: number, v: number): [number, number] {
   const r = BARK[tile]
   // Four texels clear of the tile's top and bottom: at a distance, mip sampling at a tile edge
   // otherwise blends in the pale tile below, a light ring where a tall trunk restarts its bark.
-  const x = r.x + 1 + u * (r.w - 2)
-  const y = r.y + 4 + v * (r.h - 8)
+  const gx = tile === 'redwood' ? REDWOOD_GUTTER : 1
+  const gy = tile === 'redwood' ? REDWOOD_GUTTER : 4
+  const x = r.x + gx + u * (r.w - 2 * gx)
+  const y = r.y + gy + v * (r.h - 2 * gy)
   return [x / ATLAS_W, y / ATLAS_H]
 }
 
@@ -219,19 +224,23 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
 // on either side so a mip crossing a sector still sees bark.
 function drawRedwoodBark(c: Canvas, tile: Rect): void {
   const w = tile.w * c.res, h = tile.h * c.res
-  const heart = srgb(0x53372e), crest = srgb(0xa6785e), grey = srgb(0x938981)
+  const heart = srgb(0x402722), crest = srgb(0xa67962), grey = srgb(0x968c81)
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const u = 1 + (x / c.res - 1) / (tile.w - 2)
-    const v = 1 + (y / c.res - 4) / (tile.h - 8)
-    const drift = pperlin(u * 6, v * 3, 1044, 6, 3) * 0.05
-    const fibre = u + drift + 0.009 * pperlin(u * 27, v * 9, 1045, 27, 9)
-    const valley = Math.abs(Math.sin(Math.PI * 8 * fibre))
-    const split = pperlin(fibre * 61, v * 7, 1046, 61, 7)
-    const grain = pperlin(fibre * 115, v * 29, 1047, 115, 29)
-    const silver = smoothstep01(-0.19, 0.46, pperlin(fibre * 13, v * 3, 1048, 13, 3))
-    const col = mix(heart, mix(crest, grey, silver), smoothstep01(0.06, 0.92, valley + 0.42 * split))
+    const u = ((x + 0.5) / c.res - REDWOOD_GUTTER) / (tile.w - 2 * REDWOOD_GUTTER)
+    const v = ((y + 0.5) / c.res - REDWOOD_GUTTER) / (tile.h - 2 * REDWOOD_GUTTER)
+    // Long sheets of bark split around one another. Pull the finer strands
+    // along the same curves, so a dark fissure survives when grain mips out.
+    const drift = 0.046 * pperlin(u * 5, v * 2, 1044, 5, 2)
+    const fibre = u + drift + 0.008 * pperlin(u * 18, v * 5, 1045, 18, 5)
+    const furrow = pperlin(fibre * 12, v * 2, 1046, 12, 2)
+    const fork = pperlin(fibre * 26, v * 4, 1047, 26, 4)
+    const grain = pperlin(fibre * 94, v * 21, 1048, 94, 21)
+    const split = Math.abs(Math.sin(Math.PI * 11 * fibre + 0.8 * fork))
+    const silver = smoothstep01(-0.12, 0.55, pperlin(fibre * 7, v * 2, 1049, 7, 2))
+    const ridge = smoothstep01(-0.04, 0.87, split + 0.45 * furrow + 0.12 * fork)
+    const col = mix(heart, mix(crest, grey, silver), ridge)
     const i = (tile.y * c.res + y) * c.W + tile.x * c.res + x
-    const shade = 0.94 + 0.23 * split + 0.44 * grain
+    const shade = 0.97 + 0.17 * fork + 0.33 * grain
     c.r[i] = col[0] * shade; c.g[i] = col[1] * shade; c.b[i] = col[2] * shade; c.a[i] = 1
   }
 }
