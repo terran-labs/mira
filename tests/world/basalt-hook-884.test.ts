@@ -79,7 +79,9 @@ describe('the basalt columns switch (#884)', () => {
         const on = buildStages(mesh, T.WGSLNodeBuilder)
         expect(on.fragment).not.toBe(off.fragment)
         expect(shaderScopeErrors(on.vertex, on.fragment, 'wgsl')).toEqual([])
-        console.log(`basalt tier ${tier}: ground fragment ${off.fragment.length} to ${on.fragment.length}, +${on.fragment.length - off.fragment.length}`)
+        const flow = /fn (\w+)\s*\(\s*p\s*:\s*vec3<f32>,\s*n\s*:\s*vec3<f32>,\s*state/.exec(on.fragment)?.[1]
+        const calls = flow ? on.fragment.split(`${flow}(`).length - 1 + on.fragment.split(`${flow} (`).length - 1 - 1 : -1
+        console.log(`basalt tier ${tier}: ground fragment ${off.fragment.length} to ${on.fragment.length}, +${on.fragment.length - off.fragment.length}, columns called ${calls} time(s)`)
       } finally { geo.dispose(); ground.dispose() }
     })
   }

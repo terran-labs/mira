@@ -2423,24 +2423,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
      * to mid-bed where the parting has healed, so no dark line runs on. Without the breakup, the bed's own coordinate.
      */
     const footX: GroundNode = state ? mix(float(0.5), bed.x.fract(), state.w) : bed.x
-    // Basalt columns (issue 884). Colour and roughness share one node and the normal has the other, each worked out
-    // once per pixel, and only in a massive bed that shows. Its own branch holds no derivative: the pixel's span comes in.
-    const basaltAt = (read: (rock: ReturnType<typeof basaltFlow>) => GroundNode, plain: GroundNode): GroundNode => Fn(() => {
-      const out = vec3(plain).toVar()
+    // Basalt columns (issue 884), worked out once per pixel for the colour, the roughness and the normal together, and
+    // only in a massive bed that shows. The branch holds no derivative: the pixel's span comes in from outside it.
+    /** (share of the colour taken away, slope along world x, slope along world z, added roughness). Null where compiled out. */
+    const basalt: GroundNode | null = state && basaltOn ? Fn(() => {
+      const out = vec4(0).toVar()
       const bedIn = vec4(bed).toVar(), stateIn = vec4(state).toVar(), foot = worldFoot.toVar(), up = vec3(surfaceNormal).normalize().toVar()
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002).and(stateIn.y.greaterThan(0.5)), () => {
-        out.assign(read(basaltFlow({
+        out.assign(basaltFlow({
           bed: bedIn.x, packageIndex: stateIn.x, massive: stateIn.y, thickness: stateIn.z,
           position: p, normal: up, color: vec3(1), roughness: float(0.5), mobile: leanMobile, foot,
-        })))
+        }).packed)
       })
       return out
-    })().toVar()
-    /** `shade`: (times the colour, added to the roughness); `tilt`: added to the normal, on the world's axes. Null where compiled out. */
-    const basalt = state && basaltOn ? {
-      shade: basaltAt(rock => vec3(rock.color.x, rock.roughness.sub(0.5), 0), vec3(1, 0, 0)),
-      tilt: basaltAt(rock => rock.tilt, vec3(0)),
-    } : null
+    })().toVar() : null
     // `state` and `joint` are null where the breakup is compiled out, and `joint` below the full geology tier too.
     return { bed, mark, share, ledge, state, joint, footX, basalt }
   }
@@ -2810,7 +2806,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             out.mulAssign(float(1).add(grainVal.mul(GRAIN_ALBEDO).mul(float(1).sub(paved))))
           })
         }
-        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec3(curGeo.basalt.shade).toVar() : null
+        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec4(curGeo.basalt).toVar() : null
         If(share.greaterThan(0.002), () => {
           out.assign(Fn((_: unknown[], builder: GroundNode) => {
             if (useShaderF16(builder)) {
@@ -2834,7 +2830,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const pale = mix(stone, vec3(lum), 0.6).mul(vec3(1.5, 1.46, 1.3))
             return mix(out, mix(lit, pale, mark.w.mul(seen)), share)
           })())
-          if (basalt) out.mulAssign(mix(float(1), basalt.x, share))
+          if (basalt) out.mulAssign(float(1).sub(basalt.x.mul(share)))
         })
       }
       if (withMars) {
@@ -3424,7 +3420,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             out.addAssign(grainStep)
           })
         }
-        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec3(curGeo.basalt.shade).toVar() : null
+        const share = float(curGeo.share).toVar(), basalt = curGeo.basalt ? vec4(curGeo.basalt).toVar() : null
         If(share.greaterThan(0.002), () => {
           // Hard beds a little polished, partings and dust rough, patina glossier, the grain breaking it up.
           const mark = vec4(curGeo.mark).toVar()
@@ -3438,7 +3434,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const rock: GroundNode = float(0.86).sub(curGeo.bed.w.mul(0.14)).sub(patina.mul(0.14)).add(mark.z.mul(0.1)).add(mark.w.mul(0.1)).add(grainMix.mul(GRAIN_ROUGHNESS * 0.5)).clamp(ROUGHNESS_MIN, ROUGHNESS_MAX)
             out.assign(mix(out, rock.sub(gloss), share))
           }
-          if (basalt) out.addAssign(basalt.y.mul(share))
+          if (basalt) out.addAssign(basalt.w.mul(share))
         })
         out.assign(out.clamp(0.08, 1))
       })
@@ -3622,7 +3618,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     // Basalt columns lean the light by their own faces, no screen derivatives (issue 884).
     if (withGeo && curGeo.basalt) {
-      const lean = vec3(curGeo.basalt.tilt).mul(curGeo.share).mul(bedRelief).toVar()
+      const faces = vec4(curGeo.basalt).toVar(), up = vec3(surfaceNormal).normalize().toVar()
+      const slope = vec3(faces.y, 0, faces.z)
+      const lean = slope.sub(up.mul(up.dot(slope))).mul(curGeo.share).mul(bedRelief).toVar()
       out.assign(out.add(cameraViewMatrix.mul(vec4(lean, 0)).xyz).normalize())
     }
     if (pbrAlpine) {
