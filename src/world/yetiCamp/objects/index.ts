@@ -3,7 +3,8 @@ import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { shelter, windbreak } from './shelter'
 import { sled } from './sled'
-import { Camp, cos, PI, sin } from './surface'
+import { sightStones, type Sunset } from './stones'
+import { Camp, PI } from './surface'
 import { dryingRack, visitorSign, type VisitorGlyph } from './textiles'
 
 interface CampOptions {
@@ -11,27 +12,10 @@ interface CampOptions {
   mobile: boolean
   ground: Ground
   glyph: VisitorGlyph
+  sunset?: Sunset
 }
 
-/** The gap between two upright erratics frames a sliver of sky from the fire. */
-function sightStones(c: Camp) {
-  const slate = new THREE.Color(0x57565b), worn = new THREE.Color(0xb5afa1)
-  for (const side of [-1, 1]) {
-    const x = 4.35 + side * .55, z = -6.56 + side * .36
-    const phase = c.phase + side
-    const cleft = (u: number, v: number) => Math.exp(-((v - .58 + .083 * sin(2 * PI * u + phase)) ** 2) * 380)
-    c.frame.panel(c.steps(6, 9, 12, 18), c.steps(4, 6, 9, 14), (u, v) => {
-      const a = 2 * PI * u, b = -.82 + v * 2.34
-      const grain = .086 * sin(3 * a + 4 * v + phase) + .054 * cos(7 * a - 9 * v)
-      const r = cos(b) * (.48 - .105 * v + grain - .047 * cleft(u, v))
-      const h = .43 + (.98 - .16 * side) * sin(b) + .075 * sin(2 * a + phase) * cos(b)
-      return c.foot(x + r * cos(a) + .12 * side * v, z + .76 * r * sin(a), h)
-    }, (u, v) => slate.clone().lerp(worn, .16 + .43 * v + .09 * sin(12 * PI * u + phase + v))
-      .multiplyScalar((.68 + .4 * v) * (1 - .35 * cleft(u, v))), true)
-  }
-}
-
-export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) {
+export function createCampObjects({ seed, mobile, ground, glyph, sunset }: CampOptions) {
   const root = new THREE.Group()
   root.name = 'Yeti camp objects'
   const phase = 2 * PI * randomStream(seed)()
@@ -48,7 +32,7 @@ export function createCampObjects({ seed, mobile, ground, glyph }: CampOptions) 
     sled(c, false)
     sled(c, true)
     visitorSign(c, visitor)
-    sightStones(c)
+    sightStones(c, sunset)
     const meshes = [new THREE.Mesh(c.frame.geometry(), timber), new THREE.Mesh(c.wool.geometry(), wool)]
     for (const mesh of meshes) {
       mesh.name = `Yeti camp ${mesh.material === wool ? 'wool' : 'frame'} ${detail}`

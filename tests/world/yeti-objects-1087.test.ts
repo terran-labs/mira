@@ -1,8 +1,11 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it, vi } from 'vitest'
 import { createCampObjects } from '../../src/world/yetiCamp/objects'
+import { sightStones } from '../../src/world/yetiCamp/objects/stones'
+import { Camp } from '../../src/world/yetiCamp/objects/surface'
 
 const seed = 526290
+const glacialSunset = { x: 2 / Math.sqrt(5), z: 1 / Math.sqrt(5) }
 // A rolling slope rising across the gathering. Using a single hearth height strands the downhill feet.
 const ground = (x: number, z: number) => .14 * x - .08 * z + .09 * Math.sin(1.2 * z + x)
 const glyph = (_meaning: 'visitor', _seed: number) => [
@@ -26,16 +29,30 @@ const patches = {
   rightStone: (x: number, z: number) => x > 4.35 && z < -5,
 }
 
+// From the fire the equinox ray passes between the sleds and the visitor sign.
+const glacialPatches = {
+  ...patches,
+  sign: (x: number, z: number) => patches.sign(x, z) && x < 6.4,
+  leftStone: (x: number, z: number) => x > 6.4 && z > 1.1 && 2 * z > x,
+  rightStone: (x: number, z: number) => x > 6.4 && z > 1.1 && 2 * z < x,
+}
+
 describe('Yeti camp objects', () => {
-  it.each([true, false])('keeps the approach and seats clear and rests on the slope at every detail (mobile %s)', mobile => {
+  it.each([
+    { mobile: true, sunset: glacialSunset },
+    { mobile: false, sunset: glacialSunset },
+    { mobile: true, sunset: undefined },
+    { mobile: false, sunset: undefined },
+  ])('keeps the approach and seats clear and rests on the slope at every detail (%o)', ({ mobile, sunset }) => {
     const visitor = vi.fn(glyph)
-    const camp = createCampObjects({ seed, ground, mobile, glyph: visitor })
+    const camp = createCampObjects({ seed, ground, mobile, glyph: visitor, sunset })
     expect(visitor).toHaveBeenCalledWith('visitor', seed)
     const materials = new Set<THREE.Material>()
     let previous = 0
     for (const level of [0, 1, 2] as const) {
       camp.update(14, .4, level, 1)
-      const parts = Object.entries(patches).map(([name, contains]) => ({ name, contains, low: Infinity, high: -Infinity }))
+      const parts = Object.entries(sunset ? glacialPatches : patches)
+        .map(([name, contains]) => ({ name, contains, low: Infinity, high: -Infinity }))
       let vertices = 0, triangles = 0, draws = 0
       camp.root.traverseVisible(mesh => {
         if (!(mesh instanceof THREE.Mesh)) return
@@ -61,13 +78,59 @@ describe('Yeti camp objects', () => {
         expect(low, name).toBeLessThanOrEqual(0)
         expect(high, name).toBeGreaterThan(0)
       }
-      console.info('Yeti camp objects', { mobile, level, vertices, triangles, draws })
+      console.info('Yeti camp objects', { mobile, sunset, level, vertices, triangles, draws })
       expect(triangles).toBeGreaterThan(previous)
       previous = triangles
       expect(draws).toBe(2)
       expect(materials.size).toBe(2)
     }
     camp.dispose()
+  })
+
+  it('keeps both grooves level and facing sunset even when the direct bearing is blocked', () => {
+    const bearings = Array.from({ length: 48 }, (_, i) => i * Math.PI / 24)
+    const glacial = Math.atan2(glacialSunset.z, glacialSunset.x)
+    bearings.push(glacial, Math.PI - glacial)
+    const details = [[0, false], [1, false], [2, true], [2, false]] as const
+    for (const angle of bearings) for (const [level, mobile] of details) {
+      const dx = Math.cos(angle), dz = Math.sin(angle)
+      const c = new Camp(ground, level, mobile, 7 * angle)
+      sightStones(c, { x: dx, z: dz })
+      const g = c.frame.geometry()
+      const p = g.getAttribute('position'), color = g.getAttribute('color')
+      // The first quad connects two successive rings. Read the cut from the
+      // two lowest points of each rim, independent of the detail level.
+      const stride = g.index!.getX(2), count = p.count / 2
+      let left = -Infinity, right = Infinity
+      for (const start of [0, count]) {
+        let low = Infinity
+        for (let i = start; i < start + count; i++) {
+          const x = p.getX(i), z = p.getZ(i), r = Math.hypot(x, z)
+          const clear = (x > 3 && z < -3.9) || (x > 6.4 && z > 1.1) || (x < -4 && z > 2.2)
+          if (!clear || r < 5.6 || r > 9.5 || z > 4.9) throw Error(`Stone in furniture or path at ${x}, ${z}`)
+          low = Math.min(low, p.getY(i) - ground(x, z))
+          const across = x * dz - z * dx
+          if (start === 0) left = Math.max(left, across)
+          else right = Math.min(right, across)
+        }
+        expect(low).toBeLessThanOrEqual(0)
+        const rim = Array.from({ length: stride }, (_, i) => start + count - stride + i)
+        const ends = rim.sort((a, b) => p.getY(a) - p.getY(b)).slice(0, 2)
+        const warmth = (i: number) => color.getX(i) - color.getZ(i)
+        const [front, back] = ends.sort((a, b) => warmth(b) - warmth(a))
+        expect(warmth(front)).toBeGreaterThan(warmth(back))
+        const groove = new THREE.Vector3().fromBufferAttribute(p, front)
+          .sub(new THREE.Vector3().fromBufferAttribute(p, back)).normalize()
+        expect(groove.y).toBeCloseTo(0)
+        expect(groove.x * dx + groove.z * dz).toBeCloseTo(1, 5)
+      }
+      expect(left).toBeLessThan(right)
+      if (angle === glacial) {
+        expect(left).toBeLessThan(0)
+        expect(right).toBeGreaterThan(0)
+      }
+      g.dispose()
+    }
   })
 
   it('reuses the prepared meshes across switches and releases the hidden ones too', () => {
