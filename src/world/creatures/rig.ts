@@ -257,8 +257,8 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
 
 const above = new THREE.Matrix4(), local = new THREE.Matrix4()
 
-/** Whether an animal's legs hang from joints of its body, and have to wait for them. */
-const inChain = (rig: CreatureRig) => rig.legs.length > 0 && rig.legs[0].upper.parent !== rig.root
+/** Whether a leg hangs from a joint of the body, and has to wait for it. */
+const waits = (leg: LegJoints, rig: CreatureRig) => leg.upper.parent !== rig.root
 
 /** A bone's place was worked out in the animal's frame. Put it there from whatever joint the bone hangs from. */
 function hang(node: THREE.Object3D, root: THREE.Object3D): void {
@@ -288,7 +288,7 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
   rig.root.rotation.y = pose.yaw
   rig.trunk.rotation.set(pose.roll, 0, pose.pitch)
   standsOn(rig.root, pose)
-  if (!inChain(rig)) solveLegs(rig, member, pose)
+  solveLegs(rig, member, pose, false)
 }
 
 /**
@@ -297,17 +297,18 @@ export function applyCreaturePose(rig: CreatureRig, member: CreatureMember, pose
  * the body until every leg reaches from the trunk's own pivots, so let a hip wander a few centimetres, not more.
  */
 export function applyCreatureLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose): void {
-  if (inChain(rig)) solveLegs(rig, member, pose)
+  solveLegs(rig, member, pose, true)
 }
 
-function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose): void {
+function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose, chain: boolean): void {
   const species = member.spec.species, scale = member.spec.scale
   if (!(scale > 0) || !Number.isFinite(scale)) return
-  const inv = 1 / scale, chain = inChain(rig)
+  const inv = 1 / scale
   // Far off, a hoof is a pixel or two.
   const tread = rig.root.userData.level === 2 ? undefined : rig.tread
   for (let i = 0; i < rig.legs.length; i++) {
     const spec = species.legs[i], foot = pose.feet[i], leg = rig.legs[i]
+    if (waits(leg, rig) !== chain) continue
     // Everything below is in the root's frame at unit scale.
     creatureHip(pose, member, i, world)
     let dx = world.x - pose.x, dz = world.z - pose.z
