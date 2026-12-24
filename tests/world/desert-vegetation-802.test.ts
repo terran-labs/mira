@@ -272,7 +272,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     // Solid Sunvault trunk capsules stream within 65 m and stay bounded (#710).
     expect(sys.colliderCount()).toBeGreaterThan(0)
     expect(sys.colliderCount()).toBeLessThan(sys.layout().sites.length)
-    expect(world.colliders.len()).toBe(count + sys.colliderCount())
+    // A tree holds a chain of capsules up its trunk and one chain per root (#1011): none leak outside the system's own count.
+    expect(world.colliders.len()).toBe(count + sys.activeColliderCount())
     const resources = sys['resources']!
     const daylight = resources.surface.daylight
     daylight.value = .123
