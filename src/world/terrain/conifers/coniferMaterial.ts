@@ -14,6 +14,7 @@ import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { ditherThreshold } from './coniferImpostor'
+import { applyPlantWind } from '../plantWind'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4
@@ -84,6 +85,8 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     material.opacityNode = coverage
   }
   useFoliageLighting(material, attribute('leaf', 'float'))
+  // The trunk sways a little in the room's wind and the spray tips more (#864).
+  applyPlantWind(material, { leaf: attribute('leaf', 'float') })
   return material
 }
 

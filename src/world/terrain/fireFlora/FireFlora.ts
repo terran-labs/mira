@@ -19,6 +19,7 @@ import { usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, fireSurface } from './surface'
+import { PLANT_FLEX } from '../plantWind'
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
@@ -129,6 +130,7 @@ export function createFireFlora(
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
+      mesh.userData.windFlex = PLANT_FLEX[kind]
       mesh.frustumCulled = false
       mesh.visible = false
       mesh.receiveShadow = true

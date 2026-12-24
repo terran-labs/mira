@@ -1,5 +1,6 @@
 import { paintedTexture } from './mips'
 import * as T from 'three/webgpu'
+import { applyPlantWind } from '../plantWind'
 import {
   attribute,
   bumpMap,
@@ -218,5 +219,6 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const heat = warmth.mul(pulse).mul(dusk.mul(2.6).add(1.2)).mul(tex.r.mul(0.8).add(0.2))
   material.emissiveNode = scatter.add(vec3(1, 0.28, 0.026).mul(heat))
   if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
+  applyPlantWind(material, { leaf })
   return { material, clock, dusk }
 }

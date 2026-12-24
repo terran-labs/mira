@@ -79,7 +79,7 @@ import type { HeightSampler } from './sampler'
 // the server can set it without loading this file.
 import { paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
-import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
+import { gustPhase, resetPlantWind, stepPlantWind, windAmp, windDir } from './plantWind'
 import { storminess } from '../weather/params'
 import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackFootNode, type Footprint } from './swish'
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
@@ -522,9 +522,7 @@ const invHermite = (x: GroundNode, e1: number | GroundNode, invSpan: number | Gr
  * and its strength as 0.35 in a calm to 1.6 in a gale), so gusts cross a meadow the way
  * the clouds and the sea are going. `gustPhase` advances faster in a stronger wind.
  */
-const windDir = uniform(new THREE.Vector2(0.86, 0.51)).setGroup(renderGroup)
-const windAmp = uniform(1).setGroup(renderGroup)
-const gustPhase = uniform(0).setGroup(renderGroup)
+// Shared with the large plants (plantWind.ts), which sway in the same gust front.
 
 /** Turns plant colours round the colour wheel (terrain.floraHue). */
 const hueTurn = uniform(new THREE.Matrix3()).setGroup(renderGroup)
@@ -2837,7 +2835,7 @@ export class GroundCover implements System {
    */
   private readonly stopCaptureReset = onCaptureClock(on => {
     if (!on) return
-    gustPhase.value = 0
+    resetPlantWind()
     this.clock = 0
     while (this.trail.length) this.trailPool.push(this.trail.pop()!)
     this.trailOf = null
@@ -4011,15 +4009,15 @@ export class GroundCover implements System {
       || (this.plantedSierraSea !== undefined && this.plantedSierraSea !== worldLavaAltitude.value && seaSettled())
   }
 
-  private lastHeading = NaN
-  private lastCosH = 1
-  private lastSinH = 0
+  private windStrength = 0
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false }
 
   update(dt = 1 / 60): void {
     if (this.disposed) return
+    // The room's wind, for the cover and for the large plants (plantWind.ts): still while paused.
+    this.windStrength = stepPlantWind(Number.isFinite(dt) && dt > 0 ? dt : 0).strength
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
     if (thinStart.value !== start) { thinStart.value = start; thinSpan.value = 0.95 - start }
     this.updateLayers(Number.isFinite(dt) && dt > 0 ? dt : 0)
@@ -4052,17 +4050,8 @@ export class GroundCover implements System {
       hueMatrix(hue, hueTurn.value)
     }
     // The room's wind: its heading, and its strength from a calm to a gale.
-    const heading = prevailingWindHeading(), strength = prevailingWindStrength()
-    if (heading !== this.lastHeading) {
-      this.lastHeading = heading
-      this.lastCosH = Math.cos(heading)
-      this.lastSinH = Math.sin(heading)
-      windDir.value.set(this.lastCosH, this.lastSinH)
-    }
-    const cosH = this.lastCosH, sinH = this.lastSinH
-    windAmp.value = 0.35 + 1.25 * strength
-    // Kept within a turn so the shader's sine stays exact however long the game runs.
-    gustPhase.value = (gustPhase.value + dt * (0.9 + 1.4 * strength)) % (Math.PI * 2)
+    // Stepped in update(), before anything here can return early: the large plants need it on bare ground too.
+    const cosH = windDir.value.x, sinH = windDir.value.y, strength = this.windStrength
     this.clock += dt
     if (this.budget.bend) this.press(dt)
     // Night life: out from dusk, fewer in a strong wind or a storm, and parting round

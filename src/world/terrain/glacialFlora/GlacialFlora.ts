@@ -20,6 +20,7 @@ import { createGlacialFloraAtlas, type GlacialAtlasResult } from './glacialAtlas
 import { createGlacialFloraMaterial } from './glacialMaterial'
 import { isGlacialWorld, planGlacialFlora, type PlacedGlacialPlant } from './glacialPlacement'
 import { species, buildGlacialVariants, type BuiltGlacialVariant } from './glacialSpecies'
+import { windFlexOf } from '../plantWind'
 
 const CELL = 32
 const STRIDE = 8
@@ -349,6 +350,7 @@ export class GlacialFlora implements System {
     ): THREE.InstancedMesh => {
       const mesh = new THREE.InstancedMesh(geometry, material, Math.max(1, capacity))
       mesh.name = name
+      mesh.userData.windFlex = windFlexOf(name)
       mesh.count = 0
       mesh.visible = false
       mesh.frustumCulled = false

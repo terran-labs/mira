@@ -299,3 +299,54 @@ it('keeps bushes passable with spring physics off and removes their colliders wh
     world.free()
   }
 })
+
+// The large plants' wind (#864, terrain/plantWind.ts). A root that moved would tear a plant off the
+// ground, a non-finite sway would throw its vertices away, and a wind that ran while paused would
+// move a still (#796).
+it('wind never moves a plant at its root, and stays finite at its strongest', async () => {
+  const { PLANT_FLEX, plantSway } = await import('../../src/world/terrain/plantWind')
+  const flexes = [0, ...Object.values(PLANT_FLEX), 3], out = { x: 0, y: 0, z: 0 }
+  // The strongest the registry allows: a gale (1.6) at flora.windStrength 3.
+  const amp = 1.6 * 3
+  for (const flex of flexes) for (let k = 0; k < 40; k++) {
+    const phase = k * 0.31, clock = k * 3.7, rx = k * 97.3 - 1900, rz = 1300 - k * 61.1
+    for (const leaf of [0, 1]) {
+      plantSway(0, 0, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+      expect(Math.hypot(out.x, out.y, out.z)).toBe(0)
+      // A branch tip at ground level is still rooted.
+      plantSway(0, 6, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+      expect(Math.hypot(out.x, out.y, out.z)).toBe(0)
+      for (const h of [0.5, 4, 20, 60]) for (const reach of [0, 1, 8]) {
+        plantSway(h, reach, leaf, flex, amp, 0.6, 0.8, rx, rz, phase, clock, out)
+        expect(Number.isFinite(out.x + out.y + out.z)).toBe(true)
+        // It sways; it does not fold: never further than its own height.
+        expect(Math.hypot(out.x, out.y, out.z)).toBeLessThan(h)
+      }
+    }
+  }
+})
+
+it('wind holds still while the game is paused', async () => {
+  const { plantWindState, stepPlantWind } = await import('../../src/world/terrain/plantWind')
+  stepPlantWind(1 / 60)
+  stepPlantWind(1 / 60)
+  const before = plantWindState()
+  for (let i = 0; i < 30; i++) stepPlantWind(0)
+  expect(plantWindState()).toEqual(before)
+  stepPlantWind(1 / 60)
+  expect(Number.isFinite(plantWindState().gustPhase + plantWindState().swingClock)).toBe(true)
+})
+
+it('every large plant material sways, once, and the planet curve keeps the sway', async () => {
+  const { applyPlantWind } = await import('../../src/world/terrain/plantWind')
+  const { applyCurve } = await import('../../src/world/curve')
+  const material = new THREE.MeshStandardNodeMaterial() as THREE.MeshStandardNodeMaterial & { setupPositionView: unknown; windSwayed?: boolean }
+  applyPlantWind(material)
+  const swayed = material.setupPositionView
+  applyPlantWind(material)
+  expect(material.setupPositionView).toBe(swayed)
+  applyCurve(material, 'instance')
+  // The curve wraps the sway instead of replacing it.
+  expect(material.setupPositionView).not.toBe(swayed)
+  expect(material.windSwayed).toBe(true)
+})

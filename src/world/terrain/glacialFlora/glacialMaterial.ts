@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { applyPlantWind } from '../plantWind'
 import {
   attribute,
   float,
@@ -50,5 +51,6 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
     .mul(pulse)
     .mul(mix(0.53, 1.32, dusk))
     .add(scatter.mul(mix(0.79, 0.48, dusk)))
+  applyPlantWind(material, { leaf })
   return { material, seconds, dusk }
 }

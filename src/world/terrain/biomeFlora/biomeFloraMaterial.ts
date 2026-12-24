@@ -3,6 +3,7 @@ import { attribute, float, normalView, positionViewDirection, texture, uniform, 
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
 import { usePlantIrradiance } from '../vegBlend'
+import { applyPlantWind } from '../plantWind'
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)
@@ -22,6 +23,7 @@ export function desertSurface(atlas: T.Texture, mobile: boolean) {
   if (mobile) mat.userData.leanFog = 'fx'
   usePlantIrradiance(mat)
   Object.assign(mat, { stationaryPositionHistory: stationaryHistory() })
+  applyPlantWind(mat)
   applyCurve(mat, 'instance')
   return { mat, daylight }
 }

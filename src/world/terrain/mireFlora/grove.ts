@@ -18,6 +18,7 @@ import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind, type Tier } from './flora'
 import { paintVeins, surface } from './surface'
+import { PLANT_FLEX } from '../plantWind'
 
 export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number }
@@ -94,6 +95,7 @@ function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
   const geo = grow(kind, tier, 802)
   const mesh = new T.InstancedMesh(geo, material, capacity)
   mesh.name = 'Mire flora ' + kind + ' ' + ['hero', 'mid', 'far'][tier]
+  mesh.userData.windFlex = PLANT_FLEX[kind]
   mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
   mesh.frustumCulled = false
   mesh.receiveShadow = true

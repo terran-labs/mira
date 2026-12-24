@@ -629,8 +629,10 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
   // material never share a pipeline) and survives the classic-to-node material copy.
   m.curved = true
   m.curveBatch = batch
+  // A hook already on the material (the plants' wind sway, terrain/plantWind.ts) runs first.
+  const before = Object.prototype.hasOwnProperty.call(m, 'setupPositionView') ? m.setupPositionView : undefined
   m.setupPositionView = function curvedPositionView(this: Hooked, builder: unknown) {
-    const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
+    const base = (before ?? Object.getPrototypeOf(this).setupPositionView).call(this, builder)
     if (this.isSpriteNodeMaterial) {
       // Sprites return a vec4 in view space; the quad is built round the centre.
       // Add the drop directly instead of calling base.toVar(): a top-level VarNode created in

@@ -3,6 +3,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import type { DesertFloraSite } from './desertLayout'
 import { grow, species, type Tier } from './desertSpecies'
+import { windFlexOf } from '../plantWind'
 
 const tiers = ['hero', 'mid', 'far'] as const
 
@@ -29,6 +30,7 @@ export function buildDesertVariants(): DesertVariant[] {
 function batch(geometry: T.BufferGeometry, material: T.Material, count: number, name: string) {
   const mesh = new T.InstancedMesh(geometry, material, count)
   mesh.name = name
+  mesh.userData.windFlex = windFlexOf(name)
   mesh.frustumCulled = false
   mesh.receiveShadow = true
   mesh.visible = false
