@@ -24,7 +24,7 @@ const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
 const open: FallPlace = { rain: 1, cover: 0.9, base: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
 
 const made: FallingWeather[] = []
-function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown } = {}) {
+function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown; backend?: 'webgpu' | 'webgl' } = {}) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   camera.position.set(10, 40, -20)
   const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 0, liquidHeightAt: () => options.liquid ?? -Infinity } as unknown as Terrain
@@ -32,7 +32,7 @@ function world(options: { prepare?: (label: string, apply: () => void) => void; 
     clouds: { coverage: 0.6, density: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, atmosphere: 1, worldSize: 2048 },
     horizonColor: new THREE.Color(0.4, 0.5, 0.6), sunColor: new THREE.Color(3, 3, 3), lightDirection: new THREE.Vector3(0, 1, 0),
   } as unknown as FallSky
-  const game = { scene, camera, ...options.prepare ? { quality: { preparePostChange: options.prepare } } : {} }
+  const game = { scene, camera, backend: options.backend ?? 'webgpu', ...options.prepare ? { quality: { preparePostChange: options.prepare } } : {} }
   const fall = new FallingWeather(game as never, terrain, sky, () => (options.vehicle ?? null) as never)
   made.push(fall)
   return { scene, camera, fall }
@@ -138,12 +138,14 @@ describe('falling weather', () => {
     }
   })
 
-  it('draws no curtain where it could only end in a hard line', () => {
+  it('draws no curtain where it would end in a hard line or leave the view behind it unsmoothed', () => {
     params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 3)
     // A phone makes no copy of the scene's depth to fade against.
     setCopyDeviceForTest({ webkit: false, touch: true })
     expect(world().fall.meshes.map(m => m.name)).toEqual(['falling-flakes'])
     setCopyDeviceForTest({ webkit: false, touch: false })
+    // WebGL 2 cannot leave the motion of what is behind a curtain alone.
+    expect(world({ backend: 'webgl' }).fall.meshes.map(m => m.name)).toEqual(['falling-flakes'])
     const { fall } = world(), curtains = fall.meshes[1]
     fall.update(1 / 60)
     expect(curtains.visible).toBe(true)

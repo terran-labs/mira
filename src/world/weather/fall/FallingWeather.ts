@@ -6,13 +6,13 @@
  * the air is full from the first frame: nothing has to fall in from above before a film can start. Two
  * boxes, one inside the other, put some flakes close enough to see singly and the rest out to 18 m.
  * Previews 2 and 3 add a second draw, a few wide soft curtains 25 to 70 m off, which is what makes a far
- * valley side go dim. They are drawn only where they can be given a soft edge against what they meet: a
- * device that makes no copy of the scene's depth (phones, Safari) has flakes and no curtains.
+ * valley side go dim. They are drawn only where they can have a soft edge against what they meet and leave
+ * the picture behind them alone (`curtains`, below): phones, Safari and WebGL 2 have flakes and no curtains.
  *
  * What the temporal pass does with them: a flake is small and its vertices are placed by its shader, so it
  * rejects the picture's history as every particle does (CurvedVelocity) and cannot smear. A curtain covers
  * a third of the screen, and doing the same there would leave the whole valley behind it unsmoothed, so it
- * leaves the motion of what is behind it alone (keepVelocity).
+ * leaves the motion of what is behind it alone (keepVelocity), which only WebGPU can do.
  *
  * What falls is a row of looks.ts. The numbers that differ between worlds are uniforms, so every world
  * draws with the same two shaders and a change of planet builds nothing.
@@ -72,7 +72,7 @@ export const FLAKE_ORDER = 5, VEIL_ORDER = 4
 
 /** What the system reads of the sky. */
 export type FallSky = Pick<Environment, 'clouds' | 'horizonColor' | 'sunColor' | 'lightDirection'>
-type FallGame = Pick<Game, 'scene' | 'camera'> & { quality?: Pick<Game['quality'], 'preparePostChange'> }
+type FallGame = Pick<Game, 'scene' | 'camera'> & { backend?: Game['backend']; quality?: Pick<Game['quality'], 'preparePostChange'> }
 
 /** A quad drawn many times. `kind`: rank, layer, speed grade, and one number of its own. */
 function instances(count: number, seedFrom: number, layers: boolean): THREE.InstancedBufferGeometry {
@@ -165,6 +165,9 @@ export class FallingWeather implements System {
   // Built only when asked for
   // ---------------------------------------------------------------------------------------
 
+  /** Whether this page can draw a curtain. The quality table has a column for phones and none for Safari or WebGL 2. */
+  private get curtains(): boolean { return this.game.backend !== 'webgl' && midPassCopyAllowed() }
+
   private build(step: number): void {
     this.clear()
     this.step = step
@@ -172,7 +175,7 @@ export class FallingWeather implements System {
     if (step <= 0) return
     const seed = (worldSeed.value | 0) * 7919 + 977
     this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
-    if (step >= 2 && midPassCopyAllowed()) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
+    if (step >= 2 && this.curtains) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
     this.started = false
   }
 
@@ -431,7 +434,7 @@ export class FallingWeather implements System {
     this.flakes.visible = true
     if (this.veils) {
       // With soft particles switched off there is no soft edge, so there are no curtains.
-      const veils = look.veil > 0 && midPassCopyAllowed() && softParticlesActiveNow() ? Math.min(fallVeils.def.max ?? 0, Math.round(fallVeils.value)) : 0
+      const veils = look.veil > 0 && this.curtains && softParticlesActiveNow() ? Math.min(fallVeils.def.max ?? 0, Math.round(fallVeils.value)) : 0
       this.veils.geometry.instanceCount = Math.max(1, veils)
       this.veils.visible = veils > 0
     }
