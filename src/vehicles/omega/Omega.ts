@@ -71,6 +71,7 @@ import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { setTyreBumpScale } from '../skins/showroom'
 import { detailLevel, registerVehicleDetail } from '../skins/mergeStatic'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
+import { LampWelcome } from '../effects/lampWelcome'
 import { rideAuthoredMaterials } from '../effects/arrivalLook'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
@@ -335,6 +336,8 @@ export class Omega extends Vehicle {
   /** The other builds' running gear: never shown in play, there so every look is compiled before it can be needed. */
   private readonly spares: OmegaWheels[] = []
   private level: 0 | 1 | 2 = 0
+  /** The lamp welcome sweep when a person takes this truck (#923). */
+  readonly lampWelcome = new LampWelcome()
   private lastBrakes: boolean | null = null
   private lastHeadOn: boolean | null = null
   private lastHeadLevel = NaN
@@ -1308,9 +1311,11 @@ export class Omega extends Vehicle {
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
     const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
-    if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
+    // The welcome sweep writes every frame while it plays, and once more, plainly, as it ends.
+    const welcome = this.lampWelcome.step(dt)
+    if (welcome || brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
       this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night; this.lastHeadDrl = drl
-      this.craft.setLights(brakes, headOn, night, headLevel)
+      this.craft.setLights(brakes, headOn, night, headLevel, this.lampWelcome.active ? this.lampWelcome : undefined)
     }
   }
 

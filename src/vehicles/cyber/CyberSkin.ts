@@ -25,6 +25,7 @@ import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
 import { params } from '../../../shared/params'
 import { headlightDrl } from '../effects/headlights'
+import type { LampGains } from '../effects/lampWelcome'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import type { CyberThrusterMode } from './Cyber'
@@ -385,6 +386,8 @@ export class CyberSkin implements BuggySkin {
   private lastHeadNight = NaN
   private lastHeadDrl = NaN
   private lastTail = -1
+  /** The last setLights carried welcome sweep gains, so the next one rewrites every lamp. */
+  private lampGained = false
   private readonly lastBodyColor = RAW_STAINLESS.clone()
   private hasBodyColor = false
   private readonly unlistenWrap = params.onChange(id => {
@@ -1072,12 +1075,19 @@ export class CyberSkin implements BuggySkin {
     [this.trim, this.trim.color.clone()], [this.seat, this.seat.color.clone()], [this.trimLight, this.trimLight.color.clone()],
   ])
 
-  setLights(braking: boolean, headlights = false, night = 1, fade?: number): void {
+  /**
+   * `gains` is the welcome sweep (#923, effects/lampWelcome.ts): a multiplier on each lamp group's
+   * colour while it plays. A call with gains, and the first one after, write every lamp afresh, so
+   * the state after a sweep is the normal one and nothing of the sweep is left in the colours.
+   */
+  setLights(braking: boolean, headlights = false, night = 1, fade?: number, gains?: LampGains): void {
     const safeNight = Number.isFinite(night) ? Math.max(0, Math.min(1, night)) : 1
     const safeFade = fade !== undefined && Number.isFinite(fade) ? Math.max(0, Math.min(1, fade)) : safeNight
     const drlParam = Math.max(0, headlightDrl.value)
     const dark = Math.max(safeNight, safeFade)
-    if (headlights !== this.lastHead || dark !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
+    const rewrite = gains !== undefined || this.lampGained
+    this.lampGained = gains !== undefined
+    if (rewrite || headlights !== this.lastHead || dark !== this.lastHeadNight || drlParam !== this.lastHeadDrl) {
       this.lastHead = headlights
       this.lastHeadNight = dark
       this.lastHeadDrl = drlParam
@@ -1088,10 +1098,15 @@ export class CyberSkin implements BuggySkin {
     const mode = braking ? 2 : headlights ? 1 : 0
     const tailDark = Math.round(Math.max(0, Math.min(1, dark)) * 100)
     const tailKey = mode * 1000 + tailDark
-    if (tailKey !== this.lastTail) {
+    if (rewrite || tailKey !== this.lastTail) {
       this.lastTail = tailKey
       this.tail.emissive.set(0xff1608).multiplyScalar(braking ? 16.0 : headlights ? 6.8 * (0.3 + 0.7 * dark) : 0.4)
       this.amber.emissive.set(0xff7808).multiplyScalar(headlights ? 1.0 * (0.35 + 0.65 * dark) : 0)
+    }
+    if (gains) {
+      this.head.emissive.multiplyScalar(gains.front)
+      this.tail.emissive.multiplyScalar(gains.rear)
+      this.amber.emissive.multiplyScalar(gains.marker)
     }
   }
 

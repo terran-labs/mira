@@ -16,6 +16,7 @@ import type { Terrain } from '../../world/Terrain'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { headlightDrl, sampleBodyHeadlight } from '../effects/headlights'
+import { LampWelcome } from '../effects/lampWelcome'
 import { registerVehicleConfigs, resolveVehicleConfig } from '../configs'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
@@ -478,6 +479,8 @@ export class Cyber extends Vehicle {
   private skinReady = false
   private disposed = false
   private lastHeadOn: boolean | null = null
+  /** The lamp welcome sweep when a person takes this truck (#923). */
+  readonly lampWelcome = new LampWelcome()
   private lastBrakes: boolean | null = null
   private lastNight = NaN
   private lastHeadLevel = NaN
@@ -1537,9 +1540,11 @@ export class Cyber extends Vehicle {
       const night = headlightLevel(this.game.scene)
       const drl = headlightDrl.value
       const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
-      if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
+      // The welcome sweep writes every frame while it plays, and once more, plainly, as it ends.
+      const welcome = this.lampWelcome.step(dt)
+      if (welcome || brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
         this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night; this.lastHeadDrl = drl
-        skin.setLights(brakes, headOn, night, headLevel)
+        skin.setLights(brakes, headOn, night, headLevel, this.lampWelcome.active ? this.lampWelcome : undefined)
       }
       skin.setThrusters(this.thrusterActive, this.thrusterMode, this.input.x, this.input.y, dt, this.terrain)
       const deploy = this.solarDeploy(dt)
