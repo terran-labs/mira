@@ -183,22 +183,25 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
   const w = v - cascade
   if (w < walkBack) {
     // Each sets off from where its slide stopped, in file order, and they stop in line at home.
+    // Until its turn it stands at its slide's end shaking off the snow; walking, it starts from that
+    // spot and eases into the file over its first few metres, so nothing jumps.
     const lead = w * PENGUIN_WALK - member.gap
+    const y0 = slideStop(file, m, spotA)
+    routeAt(file.back, 0, at)
+    const offX = spotA.x - at.x, offZ = spotA.z - at.z
     if (lead < 0) {
-      const k = ease((lead + member.gap) / member.gap || 0)
-      const y0 = slideStop(file, m, spotA)
-      routeAt(file.back, 0, at)
-      body.x = spotA.x + (at.x - spotA.x) * k; body.z = spotA.z + (at.z - spotA.z) * k; ground()
-      body.yaw = turnTo(y0, yawOf(at.hx, at.hz), k)
-      pose.gait = k > 0 && k < 1 ? 1 : 0
-      pose.stride = lead / (0.16 * s)
-      // Shaking off the snow before it goes.
-      pose.flipperSpread = 0.5 + 0.4 * Math.max(0, Math.sin(t * 7 + member.phase)) * (1 - k)
+      body.x = spotA.x; body.z = spotA.z; ground()
+      body.yaw = y0
+      pose.flipperSpread = 0.5 + 0.4 * Math.max(0, Math.sin(t * 7 + member.phase))
       body.act = 'wait'
       return
     }
     const end = Math.max(0, file.back.length - member.gap)
-    waddle(file.back, Math.min(lead, end), 'file')
+    const dist = Math.min(lead, end)
+    waddle(file.back, dist, 'file')
+    const keep = 1 - ease(dist / 4)
+    body.x += offX * keep; body.z += offZ * keep; ground()
+    body.yaw = turnTo(body.yaw, y0, keep)
     if (lead >= end) { pose.gait = 0; body.act = 'wait' }
     return
   }
