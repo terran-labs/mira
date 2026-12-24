@@ -81,6 +81,14 @@ export function swimWave(body: Swimmer, phase: number, effort: number, bank: num
 function along(body: Swimmer, x: number, amount: number, shares: Shares) {
   const { spine, stations } = body
   const end = stations.length - 1
+  // Carry the skull and the trailing edge rigidly past the last joint.
+  // A short fade avoids pulling the eye or tusk out of the skin.
+  if (x >= stations[0]) {
+    const neck = (1 - smooth(x,stations[0],stations[0]+.06))/6
+    shares.set(spine[0],amount*(1-neck))
+    if (neck) shares.set(spine[1],amount*neck)
+    return
+  }
   let i = 0
   while (i < end - 1 && stations[i + 1] > x) i++
   const u = THREE.MathUtils.clamp((stations[i] - x) / (stations[i] - stations[i + 1]), 0, 1)
@@ -107,8 +115,12 @@ function section(rows: number[][], at: number) {
 
 type Detail = [around: number, steps: number, spans: number]
 interface SwimOptions {
+  /** Tilt cross sections to follow a curved centreline, e.g. the grazer's lower lip. */
+  pitch?: (x: number, y: number) => number
   flank?: (x: number) => number
   detail?: [Detail, Detail, Detail]
+  /** Local movement within the continuous surface, such as a beluga's melon. */
+  flex?: { bone: THREE.Group, weight: (x: number, y: number, z: number) => number }
 }
 
 export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Paint, fins: Fin[], options: SwimOptions = {}) {
@@ -116,6 +128,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
   const detail: Detail[] = options.detail ?? [ctx.mobile ? [24,2,8] : [32,3,11], [20,1,7], [12,1,4]]
   const { root } = body
   const bones = [...body.spine]
+  if (options.flex) bones.push(options.flex.bone)
   for (const fin of fins) if (fin.arm && fin.tip) bones.push(fin.arm, fin.tip)
   const build = (around: number, steps: number, spans: number) => {
     const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
@@ -130,6 +143,10 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         if (wing < 1) along(body, x, 1 - wing, shares)
         shares.set(fin.arm, wing * (1 - tip))
         shares.set(fin.tip, wing * tip)
+      } else if (options.flex && !fin) {
+        const weight = options.flex.weight(x,y,z)
+        if (weight > 0) shares.set(options.flex.bone,weight)
+        if (weight < 1) along(body,x,1-weight,shares)
       } else along(body, x, 1, shares)
       grip(shares, bones, slots, weights)
       return id
@@ -169,7 +186,8 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
         angle = fin.angle + b*Math.sqrt(1-a*a*.5)*spread
       }
       const top = Math.cos(angle), side = Math.sin(angle)
-      p.set(x,y + h*top,w*side)
+      const pitch = options.pitch?.(x,y) ?? 0
+      p.set(x - Math.sin(pitch)*h*top,y + Math.cos(pitch)*h*top,w*side)
       return ids[k] = point(p.x,p.y,p.z,paint(p,top,side,i/count))
     }
     const holes = fins.map(fin => {
@@ -240,7 +258,7 @@ export function swimBody(ctx: Coat, body: Swimmer, profile: Section[], paint: Pa
     return g
   }
   if (!ctx.batch) throw new Error('A swimming skin needs a fauna batch')
-  const levels = detail.map(([around,steps,spans]) => build(around,steps,spans))
+  const levels = ctx.batch.worn ? [] : detail.map(([around,steps,spans]) => build(around,steps,spans))
   ctx.batch.add(root, false, levels, { root, frame: new THREE.Matrix4(), bones, rests: bones.map(b => restOf(b,root)) })
   return root
 }

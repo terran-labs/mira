@@ -80,6 +80,7 @@ function sample(mobile: boolean) {
 
 it.each([
   ['Spinner', false], ['Spinner', true], ['Green turtle', false], ['Green turtle', true],
+  ['Sand grazer', false], ['Sand grazer', true],
 ] as const)('keeps the %s skinned, smooth and within budget (mobile %s)', (animal, mobile) => {
   const root = new THREE.Group(), top = new THREE.Group()
   top.add(root)
@@ -96,10 +97,17 @@ it.each([
   const coat = { mobile, palette, batch, random: randomStream(1) }
   const spinner = animal === 'Spinner'
   if (spinner) dolphinSkin(coat,dolphinJoints(root))
-  else turtleSkin(coat,turtleJoints(root))
+  else if (animal === 'Green turtle') turtleSkin(coat,turtleJoints(root))
+  else {
+    const j = sandGrazerJoints(root,.55)
+    expect(j.lip.parent).toBe(j.head)
+    expect(j.spine.at(-1)!.parent).toBe(j.spine.at(-2))
+    sandGrazerSkin(coat,j)
+  }
   batch.build(top, palette.fur, palette.polished, !mobile)
   console.info(animal, batch.triangles)
-  const limits = [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
+  const limits = animal === 'Sand grazer' ? [mobile ? 5000 : 9000,4000,1200]
+    : [mobile ? 5000 : spinner ? 9000 : 8000, 3000, spinner ? 1200 : 900]
   batch.triangles.forEach((n, i) => {
     expect(n).toBeGreaterThan(0)
     expect(n).toBeLessThanOrEqual(limits[i])
@@ -279,16 +287,6 @@ it('keeps every garden eel bend anchored at the burrow', () => {
     mesh.dispose()
   }
   console.info('Garden eel', totals)
-})
-
-it.each([false,true])('keeps the grazing lip on the head and the paddle on the tail (mobile %s)', mobile => {
-  const ctx = sample(mobile)
-  const j = sandGrazerJoints(new THREE.Group(), .55)
-  expect(j.lip.parent).toBe(j.head)
-  expect(j.fluke.parent).toBe(j.tail2)
-  check('Sand grazer',ctx.batch,j,sandGrazerSkin(ctx,j),
-    ['chest','head','lip','tail1','tail2','fluke','flipperL','flipperR'],[9000,4000,1200])
-  ctx.palette.dispose()
 })
 
 it.each([false,true])('carries both outer ray panels with their inner hinges (mobile %s)', mobile => {
