@@ -33,6 +33,15 @@ function planFor(seed: number) {
 }
 
 describe('lead walls', () => {
+  it.each(SEEDS)('seed %i: every face of the lip looks up, so none is lit as if from below', seed => {
+    // The bug: a beige patch in the white lip wherever one length of it was wound the other way.
+    for (const { positions: p, indices } of planFor(seed).tiles) for (let t = 0; t < indices.length; t += 12) {
+      const [a, b, c] = [indices[t] * 3, indices[t + 1] * 3, indices[t + 2] * 3]
+      const up = (p[b + 2] - p[a + 2]) * (p[c] - p[a]) - (p[b] - p[a]) * (p[c + 2] - p[a + 2])
+      expect(up).toBeGreaterThanOrEqual(0)
+    }
+  })
+
   it.each(SEEDS)('seed %i: the lip stands on the drawn edge, under budget from anywhere by a lead', seed => {
     const { data, sea, plan, tiles } = planFor(seed)
     expect(tiles.length).toBeGreaterThan(0)

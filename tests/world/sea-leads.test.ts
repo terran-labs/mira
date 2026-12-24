@@ -212,6 +212,33 @@ describe('what is drawn open is what the physics calls water', () => {
     expect(floor).toBeGreaterThan(0)
   })
 
+  it.each(SEEDS)('seed %i: wherever the ice is cut away and there is ice underfoot, that ice is drawn', seed => {
+    // The bug: a dark sawtooth of deep water along every edge, up to a grid cell wide, that a buggy drove across.
+    const { data, sea } = glacial(seed)
+    const plan = planLeads(data, sea, options()), tops = iceTopGrid(data, plan), shelf = shelfGeometry(data, plan, tops)!
+    const n = data.resolution, half = data.size / 2, drawn = new Uint8Array(n * n)
+    for (let t = 0; t < shelf.indices.length; t += 6) {
+      // The first corner of each cell's first triangle is the cell's own corner (00).
+      const v = shelf.indices[t] * 3
+      drawn[Math.round((shelf.positions[v + 2] + half) / data.cell) * n + Math.round((shelf.positions[v] + half) / data.cell)] = 1
+    }
+    let beside = 0
+    for (let c = 0; c < plan.count; c++) for (let k = 0; k < 64; k++) {
+      // Out from the capsule's middle and ends, to just inside the drawn edge.
+      const [ax, az, bx, bz, r] = plan.caps.subarray(c * 5, c * 5 + 5), along = (k % 3) / 2, turn = k * 2.399963
+      const ox = ax + (bx - ax) * along, oz = az + (bz - az) * along
+      let reach = 0
+      while (reach < r + 8 && leadEdgeAt(plan, ox + Math.cos(turn) * (reach + 0.5), oz + Math.sin(turn) * (reach + 0.5)) < 0) reach += 0.5
+      const x = ox + Math.cos(turn) * reach, z = oz + Math.sin(turn) * reach
+      const wrap = (v: number) => v - data.size * Math.floor((v + half) / data.size)
+      const ix = Math.floor((wrap(x) + half) / data.cell), iz = Math.floor((wrap(z) + half) / data.cell)
+      if (ix > n - 2 || iz > n - 2 || leadEdgeAt(plan, x, z) >= 0) continue
+      expect(drawn[iz * n + ix], `${x.toFixed(1)}, ${z.toFixed(1)}`).toBe(1)
+      beside++
+    }
+    expect(beside).toBeGreaterThan(100)
+  })
+
   it('with no leads planned, nothing is cut and there is no shelf', () => {
     const { data, sea } = glacial(373048)
     const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0, great: 0, basins: 0 })
