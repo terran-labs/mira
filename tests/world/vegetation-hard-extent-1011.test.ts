@@ -10,10 +10,10 @@
  *
  * Each kind is planted twice, the two ways the game plants a plant: as a streamed static tree and
  * as a spring plant. A box hull is driven at walking pace at its trunk and at every root a vehicle
- * can reach, then driven back out.
+ * can reach, then driven back out. The fall of a real vehicle onto a root, and whether one is
+ * thrown, is tests/vehicles2/vegetation-contact-1011.test.ts.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
-import * as THREE from 'three/webgpu'
 import { initPhysics, RAPIER, groups, GROUP_ALL, GROUP_VEHICLE } from '../../src/core/physics'
 import { mainTrunk } from '../../src/world/terrain/hardParts'
 import { vegBumperHeight, vegRootFloor, vegRootReach, vegStandTilt, vegetationContact } from '../../src/world/terrain/vegetationContact'
@@ -25,42 +25,42 @@ beforeAll(initPhysics)
 const DT = 1 / 60
 /** Walking pace, metres a second. */
 const PACE = 1.5
-/** The box hull: half width, half height, half length. It spans a bumper's height. */
-const HULL = { x: 0.9, y: 0.45, z: 1.6 }
+/** The box hull: half length (along x, its drive line), half height, half width. It spans a bumper's height. */
+const HULL = { x: 1.6, y: 0.45, z: 0.9 }
 
-function hull(world: RAPIER.World, x: number, y: number, z: number, heading: number) {
+/**
+ * The hull runs on a rail along x: a driver holding the line. Left free it slides round a trunk,
+ * which is right in the game and proves nothing here. The real vehicles in
+ * tests/vehicles2/vegetation-contact-1011.test.ts are free to slide, climb and be thrown.
+ */
+function hull(world: RAPIER.World, x: number, y: number, z: number) {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, z)
-    .setRotation(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
-    .setGravityScale(0).setAngularDamping(6).setCcdEnabled(true))
+    .setGravityScale(0).lockRotations().enabledTranslations(true, false, false).setCcdEnabled(true))
   world.createCollider(RAPIER.ColliderDesc.cuboid(HULL.x, HULL.y, HULL.z).setDensity(40)
     .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL)), body)
   return body
 }
 
 /**
- * Drive the hull from `reach` metres out along the level line through (tx, tz) for `seconds`, by a
- * motor that only ever asks for walking pace. Returns how far its nose got along that line (0 at
- * the target), the fastest it went, and the most the plant leaned.
+ * Drive the hull along +x toward `tx` for `seconds`, by a motor that only ever asks for walking
+ * pace. Returns how far its nose got (0 at the target), the fastest it went, and the most the
+ * plant leaned.
  */
-function drive(world: RAPIER.World, planted: Planted, body: RAPIER.RigidBody, dirX: number, dirZ: number, tx: number, tz: number, seconds: number, sign: 1 | -1) {
-  let nose = -Infinity, fastest = 0, lean = 0, rise = 0
+function drive(world: RAPIER.World, planted: Planted, body: RAPIER.RigidBody, tx: number, seconds: number, sign: 1 | -1) {
+  let nose = -Infinity, fastest = 0, lean = 0
   const mass = body.mass()
   for (let i = 0; i < seconds / DT; i++) {
-    const v = body.linvel()
-    const along = v.x * dirX + v.z * dirZ
     // A motor, not a teleport: it closes a share of the gap to walking pace each step.
-    const push = (sign * PACE - along) * 0.25 * mass
-    body.applyImpulse({ x: dirX * push, y: 0, z: dirZ * push }, true)
+    body.applyImpulse({ x: (sign * PACE - body.linvel().x) * 0.25 * mass, y: 0, z: 0 }, true)
     planted.step(body, DT)
     world.step()
     const p = body.translation(), u = body.linvel()
     expect(Number.isFinite(p.x + p.y + p.z + u.x + u.y + u.z)).toBe(true)
-    nose = Math.max(nose, (p.x - tx) * dirX + (p.z - tz) * dirZ + HULL.z)
+    nose = Math.max(nose, p.x - tx + HULL.x)
     fastest = Math.max(fastest, Math.hypot(u.x, u.y, u.z))
-    rise = Math.max(rise, Math.abs(u.y))
     lean = Math.max(lean, leanOf(planted.tilt))
   }
-  return { nose, fastest, lean, rise }
+  return { nose, fastest, lean }
 }
 
 describe('every plant kind stops a vehicle over its visible hard extent (#1011)', () => {
@@ -89,27 +89,28 @@ describe('every plant kind stops a vehicle over its visible hard extent (#1011)'
         for (const target of targets) {
           const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
           world.timestep = DT
-          const planted = plant(world, shape, how)
-          // Along the line from outside the plant through the target, toward the plant's axis.
+          // The plant is turned so the target lies on the hull's line, on the side it comes from.
           const d = Math.hypot(target.x, target.z)
-          const dirX = d > 0.2 ? -target.x / d : 1, dirZ = d > 0.2 ? -target.z / d : 0
-          const start = target.r + HULL.z + 2.5
-          const body = hull(world, target.x - dirX * start, y, target.z - dirZ * start, Math.atan2(-dirX, -dirZ))
-          const inward = drive(world, planted, body, dirX, dirZ, target.x, target.z, 6, 1)
+          const yaw = d > 0.2 ? Math.atan2(-target.z, -target.x) : 0
+          const tx = d > 0.2 ? -d : target.x, tz = d > 0.2 ? 0 : target.z
+          const planted = plant(world, shape, how, 0, 0, yaw)
+          const start = target.r + HULL.x + 2.5
+          const body = hull(world, tx - start, y, tz)
+          const inward = drive(world, planted, body, tx, 6, 1)
           // Its nose never gets inside the drawn surface. The slack is a contact skin and the lean it is allowed.
           const give = contact.cls === 'standing' && how === 'spring' ? Math.sin(contact.sway) * y : 0
-          expect(inward.nose, `${target.what}: nose passed the drawn surface`).toBeLessThanOrEqual(-target.r + 0.12 + give + 0.25 * target.r)
-          // A plant never adds speed: the motor asks for walking pace and nothing sends it faster or upward.
+          // A low plant on a spring is allowed to lie down under a hull, as the mushrooms do: it is held to the rest only.
+          const stops = how === 'static' || contact.cls === 'standing'
+          if (stops) expect(inward.nose, `${target.what}: nose passed the drawn surface`).toBeLessThanOrEqual(-target.r + 0.12 + give + 0.25 * target.r)
+          // A plant never adds speed: the motor asks for walking pace and nothing sends it faster.
           expect(inward.fastest, `${target.what}: sped up on contact`).toBeLessThanOrEqual(PACE * 2)
-          expect(inward.rise, `${target.what}: thrown upward`).toBeLessThanOrEqual(PACE)
           if (contact.cls === 'standing') {
             expect(inward.lean, `${target.what}: a standing plant folded`).toBeLessThanOrEqual(vegStandTilt.value + 0.02)
           }
           // It can always back out: reversing takes it back to where it started.
-          drive(world, planted, body, dirX, dirZ, target.x, target.z, 6, -1)
-          const p = body.translation()
-          const back = (p.x - target.x) * dirX + (p.z - target.z) * dirZ
-          expect(back, `${target.what}: trapped`).toBeLessThanOrEqual(-start + 1)
+          const outward = drive(world, planted, body, tx, 6, -1)
+          expect(outward.fastest, `${target.what}: thrown back`).toBeLessThanOrEqual(PACE * 2)
+          expect(body.translation().x - tx, `${target.what}: trapped`).toBeLessThanOrEqual(-start + 1)
           planted.physics.dispose()
           world.free()
         }

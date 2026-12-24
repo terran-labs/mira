@@ -42,15 +42,15 @@ export interface Planted {
   step(body: RAPIER.RigidBody, dt: number): void
 }
 
-/** Plant `shape` at (x, 0, z) at unit scale, as a streamed static tree or as a spring plant. */
-export function plant(world: RAPIER.World, shape: HardShape, how: 'static' | 'spring', x = 0, z = 0): Planted {
+/** Plant `shape` at (x, 0, z) at unit scale, turned by `yaw`, as a streamed static tree or as a spring plant. */
+export function plant(world: RAPIER.World, shape: HardShape, how: 'static' | 'spring', x = 0, z = 0, yaw = 0): Planted {
   const physics = new AstraFloraPhysics(world, RIG_WORLD)
   const tilt = new THREE.Quaternion()
   if (how === 'static') {
-    physics.setSites(RIG_WORLD, [{ x, y: 0, z, radius: 0.1, height: shape.height, hard: { shape, girth: 1, scale: 1, yaw: 0 } }], [])
+    physics.setSites(RIG_WORLD, [{ x, y: 0, z, radius: 0.1, height: shape.height, hard: { shape, girth: 1, scale: 1, yaw } }], [])
     return { physics, tilt, step: body => { const p = body.translation(); physics.syncColliders(p.x, p.z) } }
   }
-  physics.setSites(RIG_WORLD, [], [{ x, y: 0, z, yaw: 0, girth: 1, scale: 1, radius: shape.height, shape: columnChain(shape), hard: shape, tilt }])
+  physics.setSites(RIG_WORLD, [], [{ x, y: 0, z, yaw, girth: 1, scale: 1, radius: shape.height, shape: columnChain(shape), hard: shape, tilt }])
   return { physics, tilt, step: (body, dt) => physics.stepSprings(body, dt) }
 }
 

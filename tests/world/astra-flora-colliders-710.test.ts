@@ -112,7 +112,7 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     world.free()
   })
 
-  it('Mire: mega-succulent spires/crowns/lanterns and floating pads register on SpringFlora and respond without leaks', () => {
+  it('Mire: mega-succulent spires/crowns/lanterns register on SpringFlora and respond without leaks', () => {
     applyPlanet('swamp', 9)
     snapSeaLevel()
     const data = sharedTerrain(9, currentTerrainSettings())
@@ -122,7 +122,8 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     const grove = createGrove(scene, sampler, () => 0, [], () => 0, world)
     expect(grove).not.toBeNull()
     try {
-      expect(grove!.springPlantCount).toBe(grove!.sites.length)
+      // Floating pads slide on the water (issue 1011); every plant on land is on a spring.
+      expect(grove!.springPlantCount).toBe(grove!.sites.filter(s => !s.floating).length)
       expect(grove!.floraSprings).toBeDefined()
       const landPlant = grove!.sites.find(s => !s.floating)
       expect(landPlant).toBeDefined()

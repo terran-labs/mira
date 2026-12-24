@@ -55,7 +55,9 @@ interface Run {
   start: THREE.Vector3
   /** Where it was when the throttle closed. */
   ahead: THREE.Vector3
+  /** The fastest it went over the ground, metres a second, and the moment it did. */
   fastest: number
+  fastestAt: string
   highest: number
   /** The furthest it got from where it began to reverse. */
   retreat: number
@@ -79,7 +81,7 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
   const t0 = vehicle.body.translation()
   const start = new THREE.Vector3(t0.x, t0.y, t0.z)
   const placed = place?.(h.world, start)
-  const out: Run = { start, ahead: start.clone(), fastest: 0, highest: start.y, retreat: 0, lean: 0, inside: 0, vehicle }
+  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, retreat: 0, lean: 0, inside: 0, vehicle }
   const turn = new THREE.Vector3()
 
   const phase = (seconds: number, throttle: number, each?: (p: { x: number; y: number; z: number }) => void) => {
@@ -89,7 +91,9 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
       h.step(vehicle)
       const p = vehicle.body.translation(), v = vehicle.body.linvel(), q = vehicle.body.rotation()
       expect(Number.isFinite(p.x + p.y + p.z + v.x + v.y + v.z + q.x + q.y + q.z + q.w), `${kind}: a non-finite pose`).toBe(true)
-      out.fastest = Math.max(out.fastest, Math.hypot(v.x, v.y, v.z))
+      // Speed over the ground. A fall off a root is its own weight at work, and `highest` bounds the climb.
+      const pace = Math.hypot(v.x, v.z)
+      if (pace > out.fastest) { out.fastest = pace; out.fastestAt = `${pace.toFixed(2)} m/s over the ground, ${v.y.toFixed(2)} m/s up, at height ${p.y.toFixed(2)} m` }
       out.highest = Math.max(out.highest, p.y)
       if (placed) {
         out.lean = Math.max(out.lean, leanOf(placed.planted.tilt))
@@ -129,7 +133,7 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
   })
 
   for (const subject of plants) {
-    it.each(KINDS)(`%s driven at ${subject.id} (${subject.how}): stopped by it, not thrown, and backs away`, (kind, ctx) => {
+    for (const kind of KINDS) it(`${kind} driven at ${subject.id} (${subject.how}): stopped by it, not thrown, and backs away`, (ctx) => {
       const free = run(kind)
       const line = free.ahead.clone().sub(free.start).setY(0)
       const reach = line.length()
@@ -158,7 +162,7 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
         // Stopped or turned aside: its centre never sat inside a trunk or a root.
         expect(met.inside, `${target.what}: drove through a hard part`).toBeLessThanOrEqual(0.25)
         // No energy from a plant: no faster than the open run, and no higher than its own speed could carry it.
-        expect(met.fastest, `${target.what}: sped up on contact`).toBeLessThanOrEqual(free.fastest + 1)
+        expect(met.fastest, `${target.what}: sped up on contact (${met.fastestAt}; open ground ${free.fastestAt})`).toBeLessThanOrEqual(free.fastest + 1)
         expect(met.highest, `${target.what}: thrown upward`).toBeLessThanOrEqual(free.highest + (free.fastest * free.fastest) / (2 * GRAVITY) + 0.5)
         if (subject.how === 'spring') expect(met.lean, `${target.what}: a standing plant folded`).toBeLessThanOrEqual(vegStandTilt.value + 0.02)
         // It can always back away: reversing moves it, as it does on open ground.
