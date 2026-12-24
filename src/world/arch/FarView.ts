@@ -252,8 +252,8 @@ export class FarView {
   private gradeTone = -1
   private plainAt = NaN
   private plainNow = false
-  private farKind = 0
-  private farLook = -1
+  private gradeKind = 0
+  private gradeLook = -1
   /** The painted tier's two stills from the far arch: 120 degrees across, and 40. */
   private wide: THREE.RenderTarget | null = null
   private long: THREE.RenderTarget | null = null
@@ -1002,7 +1002,7 @@ export class FarView {
    */
   private matchGrades(): void {
     const plain = this.plain(), [here, there] = this.gradeNow, tone = frameTone()
-    frameGrade(plain, here); worldGrade(this.farKind, this.farLook, plain, there)
+    frameGrade(plain, here); worldGrade(this.gradeKind, this.gradeLook, plain, there)
     if (tone === this.gradeTone && sameGrade(here, this.gradeHere) && sameGrade(there, this.gradeThere)) return
     this.gradeTone = tone
     copyGrade(here, this.gradeHere); copyGrade(there, this.gradeThere)
@@ -1030,7 +1030,7 @@ export class FarView {
     this.uFogToward.value.fromArray(sky.fog.toward); this.uFogAway.value.fromArray(sky.fog.away); this.uFogSide.value.fromArray(sky.fog.side)
     const recipe = this.dest ? farRecipe(this.dest) : null
     this.farRadius = recipe ? farPlanetRadius(recipe) : Infinity
-    this.farKind = Number(recipe?.values['terrain.kind'] ?? 0); this.farLook = Number(recipe?.values['terrain.look'] ?? -1)
+    this.gradeKind = Number(recipe?.values['terrain.kind'] ?? 0); this.gradeLook = Number(recipe?.values['terrain.look'] ?? -1)
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
     this.uRadius.value = round ? this.farRadius : 1e9
     this.uInvR.value = round ? 1 / this.farRadius : 0
@@ -1533,7 +1533,7 @@ export class FarView {
     const shown = vec4(far).toVar(), light = decodeFar(shown.rgb).toVar()
     // The game's own stars (`AlienSkyMesh.ts`), set here at the screen's sharpness wherever the far sky
     // is open and dark enough. The light so far is exposed as the far world's, and so are they.
-    const toStars = this.uStarTurn.mul(sight).toVar(), stepX = dFdx(toStars).toVar(), stepY = dFdy(toStars).toVar()
+    const toStars = vec3(this.uStarTurn.mul(sight)).toVar(), stepX = dFdx(toStars).toVar(), stepY = dFdy(toStars).toVar()
     If(this.uStars.x.greaterThan(0), () => {
       const dark = float(1).sub(smoothstep(0.015, 0.335, dot(light, vec3(0.2126, 0.7152, 0.0722)).div(max(this.uExpose, 1e-4))))
       const gain = this.uStars.x.mul(shown.a).mul(dark).toVar()

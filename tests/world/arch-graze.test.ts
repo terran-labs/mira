@@ -84,7 +84,7 @@ it.each([0, 1, 2] as const)('glances off the foot of the ring, goes through or s
   expect(faults, faults.join('\n')).toEqual([])
 }, 30_000)
 
-it.each([['buggy', 'Buggy'], ['tank', 'Tank']] as const)('drives out of the far ring at the height it drove in at (%s)', kind => {
+it.each(['buggy', 'cyber'] as const)('drives out of the far ring at the height it drove in at (%s)', kind => {
   // The game's own clearance is more than these two ride at. Set down by it, they dropped 21 cm.
   const h = harness(9.81, false)
   const farTurn = 2.1, farDeck = 7
