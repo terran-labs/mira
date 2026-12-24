@@ -13,7 +13,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { leadEdgeAt, planLeads } from '../../src/world/terrain/seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { CROSS_MAX_OPEN, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { newBody, newPenguinPose } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -50,6 +50,8 @@ describe('penguins cross the leads', () => {
     const { world, leads, sea, sampler } = glacial(seed)
     const crossings = planLeadCrossings(world, leads)
     expect(crossings.length).toBeGreaterThan(0)
+    // Files cross ordinary leads only: never one wider than about 40 m of open water.
+    for (const cr of crossings) expect(2 * (cr.r - leads.shelf)).toBeLessThanOrEqual(CROSS_MAX_OPEN)
     const acts = new Set<string>()
     for (const cr of crossings) walk(cr, world, (_m, _t, b) => {
       acts.add(b.act)

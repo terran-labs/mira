@@ -4,8 +4,8 @@
  * porpoises across and hops out onto the ice on the far side, walks to a home there and mills about.
  * The next half of the cycle brings it back the other way.
  *
- * Planned from the lead plan (terrain/seaLeads.ts) by query: any lead or pool wide enough to swim
- * across, so longer and wider leads (#1019 giant cracks) are simply more places to cross. Planning
+ * Planned from the lead plan (terrain/seaLeads.ts) by query: any ordinary lead or pool between
+ * CROSS_MIN_OPEN and CROSS_MAX_OPEN across. Great leads and floe basins are never crossed. Planning
  * uses integer hashing and + - * / sqrt only; trigonometry is kept to the pose below.
  *
  * Acts, for the cast's report and captures: 'file' (walking), 'queue' (at the edge), 'enter' (the
@@ -13,7 +13,7 @@
  * There is no fear state because none exists.
  */
 import { hash2, subSeed } from '../../terrain/noise'
-import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { LEAD_KIND, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import type { PenguinPose } from './models/types'
 import { PENGUIN_GAP, PENGUIN_WALK, type IceWorld, type PenguinMember } from './plan'
 import type { IceBody } from './pose'
@@ -23,6 +23,12 @@ import { leadDepthAt } from './narwhals'
 export const PENGUIN_SWIM = 2.1
 /** Narrowest open water (metres across the open part) a file will cross. */
 export const CROSS_MIN_OPEN = 5
+/**
+ * Widest open water a file will cross, metres: a lead about 40 m across or less. Great leads and
+ * floe basins are left out by kind as well, whatever their width there (#1019): the files cross
+ * ordinary leads and pools, and the big open water belongs to the narwhals.
+ */
+export const CROSS_MAX_OPEN = 40
 /** How many crossings a world plans, and how far a file's home sits back from the edge. */
 export const LEAD_FILES = 2
 const HOME_BACK = 16
@@ -47,13 +53,17 @@ export function planLeadCrossings(world: IceWorld, leads: LeadPlan | null): Lead
   if (!leads || !leads.count) return out
   const seed = subSeed(world.seed, 0x1019)
   const caps = leads.caps
+  // The kind of the shape each capsule belongs to.
+  const kindOf = new Uint8Array(leads.count)
+  for (let sh = 0; sh + 1 < leads.shapes.length; sh++) for (let c = leads.shapes[sh]; c < leads.shapes[sh + 1]; c++) kindOf[c] = leads.kinds[sh]
   // Candidate capsules in a hashed order; a crossing at the capsule's middle, square to it.
   const order = Array.from({ length: leads.count }, (_, i) => i).sort((a, b) => hash2(a, 1, seed) - hash2(b, 1, seed) || a - b)
   for (const c of order) {
     if (out.length >= LEAD_FILES) break
     const k = c * 5
     const r = caps[k + 4], open = r - leads.shelf
-    if (open * 2 < CROSS_MIN_OPEN) continue
+    if (open * 2 < CROSS_MIN_OPEN || open * 2 > CROSS_MAX_OPEN) continue
+    if (kindOf[c] === LEAD_KIND.great || kindOf[c] === LEAD_KIND.basin) continue
     const mx = (caps[k] + caps[k + 2]) / 2, mz = (caps[k + 1] + caps[k + 3]) / 2
     let ux = caps[k + 2] - caps[k], uz = caps[k + 3] - caps[k + 1]
     const l = Math.sqrt(ux * ux + uz * uz)
