@@ -141,6 +141,13 @@ export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
 
 export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+/**
+ * Issue 824: how long a frame may take before the picture's history (clouds, fog, anti-aliasing) is thrown away
+ * as if the camera had jumped. A long frame is not a jump: the view is checked for one on its own (40 m or
+ * about 50 degrees in a frame), and a tab that was hidden clears history when it returns. At 0.25 s, as before,
+ * every hitch in play (a shader built at a quality step, a busy phone) blinks the whole sky for a few frames.
+ */
+export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longest frame that keeps picture history (s)', group: g, scope: c, default: 0.25, min: 0.25, max: 4, step: 0.25 })
 export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 14, min: 2, max: 60, step: 1 })
 
 export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
