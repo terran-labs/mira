@@ -23,6 +23,7 @@
  */
 import { hash2, subSeed } from '../../terrain/noise'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { strokePhase } from '../seaFauna/swimBody'
 import type { WhalePose } from './models/types'
 import type { IceWorld } from './plan'
 import type { IceBody } from './pose'
@@ -213,6 +214,8 @@ function lineAt(pod: NarwhalPod, s: number, out: { x: number; z: number; hx: num
 const segA = { x: 1, z: 0 }, segB = { x: 1, z: 0 }
 
 const scratch = { x: 0, z: 0, hx: 1, hz: 0 }
+const ahead = { ...scratch }
+const signedTurn = (cross: number) => Math.max(-1,Math.min(1,3*cross))
 
 /**
  * Where a member travels at loop distance `s`: out along the right lane, an easy half loop at the far
@@ -295,8 +298,13 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
   let y = pod.sea - cruise
   let pitch = 0
   body.act = 'travel'
-  pose.stroke = 1 - 0.8 * resting
-  pose.strokePhase = ms / 2.2 * Math.PI * 2
+  pose.stroke = 1 - .85*resting
+  // Distance stops during a greeting and wraps at home. The stroke keeps
+  // its own continuous time, even as the pod slows to tread water.
+  pose.strokePhase = strokePhase(t,NARWHAL_SPEED / (2.2*Math.sqrt(member.scale)),member.breathPhase)
+  loopAt(pod,ms+1,member.lane,ahead)
+  pose.bend = signedTurn(here.hx*ahead.hz-here.hz*ahead.hx)*(1-resting)
+  body.roll = pose.bend*.32
   // Breathing on its own rhythm while travelling: rise head first, tusk out, a blow, sink away.
   const b = wrap(t + member.breathPhase, member.breathEvery)
   if (b < 7) {
@@ -321,7 +329,6 @@ export function narwhalAt(pod: NarwhalPod, m: number, plan: LeadPlan, world: Ice
     const upright = member.calf ? 0.9 : 1.15
     pitch = pitch + (upright - pitch) * resting
     y = y + (pod.sea - 1.0 * member.scale - y) * resting
-    pose.stroke = 0.15
     body.act = 'rest'
     // Two adults drift to face each other across the middle, close enough that their raised tusks
     // cross at one point a metre above the water, hold, part and drift back: a slow greeting.
