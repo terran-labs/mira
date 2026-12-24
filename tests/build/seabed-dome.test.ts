@@ -207,20 +207,33 @@ describe('a vehicle driven into the glass backs off it under its own power', () 
     face(v, 1, 0)
     h.step(v, 50)
     const input = (h.game as unknown as { input: Input }).input
+    // Above the floor a vehicle is in the dome's air, and must never be past the glass. Below it, it
+    // has gone down the moonpool, the way out (a long reverse can carry a sinker there).
+    let escaped = ''
+    const watch = (phase: string) => {
+      const p = v.body.translation()
+      if (!escaped && p.y > FLOOR - 0.5 && Math.hypot(p.x, p.y - FLOOR, p.z) > SEABED.domeR + 0.5) {
+        escaped = `${phase} at (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`
+      }
+    }
     input.state.y = 1
-    h.step(v, 250)
+    for (let i = 0; i < 250; i++) { h.step(v, 1); watch('pressing') }
     const pressed = v.body.translation().x
     input.state.y = -1
-    h.step(v, 250)
+    let backed = 0
+    for (let i = 0; i < 250; i++) {
+      h.step(v, 1); watch('reversing')
+      backed = Math.max(backed, pressed - v.body.translation().x)
+    }
     input.state.y = 0
-    const back = v.body.translation()
+    const end = v.body.translation()
     h.world.free()
-    expect([back.x, back.y, back.z].every(Number.isFinite)).toBe(true)
-    // Every vehicle is still inside the glass. One that can be here (it sinks or dives: the swap
-    // refuses the rest) has also backed away from where it pressed.
-    expect(Math.hypot(back.x, back.z), `pressed at x ${pressed.toFixed(2)}, ended at x ${back.x.toFixed(2)}`).toBeLessThan(SEABED.domeR)
+    expect([end.x, end.y, end.z].every(Number.isFinite)).toBe(true)
+    // Every vehicle stays on the dome's side of the glass. One that can be here (it sinks or dives:
+    // the swap refuses the rest) also backs away from where it pressed.
+    expect(escaped, 'outside the glass above the floor').toBe('')
     if (canLeaveAirPocket(canonicalVehicleKind(kind))) {
-      expect(pressed - back.x, `pressed at x ${pressed.toFixed(2)}, backed to ${back.x.toFixed(2)}`).toBeGreaterThan(1.5)
+      expect(backed, `pressed at x ${pressed.toFixed(2)}`).toBeGreaterThan(1.5)
     }
   }, 30_000)
 })
@@ -241,21 +254,26 @@ describe('the dome\'s glass holds a body on the side it came from', () => {
     attachSpaceBaseCollider(world, built, { x: 0, y: 0, z: 0 }, 0)
     // A vehicle-sized box at mid height on the glass, held against it for five seconds.
     const y = FLOOR + 6
-    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(startX, y, 0).setCcdEnabled(true))
+    // Held at its height and upright, so it meets the glass head on and cannot ride up over the dome.
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(startX, y, 0)
+      .setCcdEnabled(true).enabledTranslations(true, false, true).lockRotations())
     world.createCollider(RAPIER.ColliderDesc.cuboid(1.2, 0.6, 0.9).setDensity(300), body)
     const glassAt = Math.sqrt(SEABED.domeR ** 2 - (y - FLOOR) ** 2)
     const inside = startX < glassAt
-    let crossed = false
+    // The glass is facets inside the sphere (inset under 0.7 m at their middles) and the box is
+    // 1.2 m to its face: a centre this far past the sphere is through the glass, not against it.
+    const through = (r: number) => inside ? r > SEABED.domeR + 0.5 : r < SEABED.domeR - 1.5
+    let crossed = ''
     for (let i = 0; i < 300; i++) {
       const v = body.linvel()
-      body.setLinvel({ x: speed, y: v.y, z: v.z }, true)
+      body.setLinvel({ x: speed, y: 0, z: v.z }, true)
       world.step()
       const p = body.translation()
-      if ((Math.hypot(p.x, p.y - FLOOR, p.z) < SEABED.domeR) !== inside) crossed = true
+      if (!crossed && through(Math.hypot(p.x, p.y - FLOOR, p.z))) crossed = `step ${i} at x ${p.x.toFixed(2)}`
     }
     const p = body.translation()
     world.free()
     expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
-    expect(crossed, `glass at x ${glassAt.toFixed(2)}, ended at x ${p.x.toFixed(2)}`).toBe(false)
+    expect(crossed, `glass at x ${glassAt.toFixed(2)}, ended at x ${p.x.toFixed(2)}`).toBe('')
   })
 })
