@@ -6,7 +6,7 @@
  *
  * The room server's message is stood in for by the event the client raises on receiving it
  * (`mira:off-release`, src/net/index.ts), so no second deployment is needed. Each size takes the
- * lobby with the notice, then a world with the panels open, where the notice is a chip.
+ * lobby with the notice, then a world, where the notice is a toast with a Reload button (#902).
  */
 import { chromium } from 'playwright-core'
 import { mkdir } from 'node:fs/promises'
@@ -49,10 +49,12 @@ try {
     await page.waitForTimeout(2000)
     await noDevTools(page)
     await apart(page)
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(1500)
-    const chip = await page.locator('.rail-update').isVisible().catch(() => false)
-    console.log(`${size.name} in play: chip visible ${chip}`)
+    // In a world the notice is a toast that fades, with the one tap back to the room (#902).
+    await page.waitForSelector('.toast-stack .toast-action', { timeout: 10000 })
+    await page.waitForTimeout(600)
+    const said = await page.locator('.toast-stack').innerText()
+    console.log(`${size.name} in play: ${JSON.stringify(said)}`)
+    if (!/other rooms/.test(said) || !/Reload/.test(said)) { failed = true; console.log(`${size.name}: the world was not told`) }
     await page.screenshot({ path: `${out}/notice-play-${size.name}.png` })
     await context.close()
   }

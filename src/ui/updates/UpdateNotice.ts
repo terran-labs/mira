@@ -22,8 +22,13 @@ export class UpdateNotice {
   private readonly chipVersionEl: HTMLElement
   /** The newer version, '' for a dev rebuild with no version, null before anything is found. */
   version: string | null = null
-  /** `place` positions the banner; it runs whenever the banner appears. */
-  constructor(private readonly signal: AbortSignal, private readonly place: () => void = () => {}, reload = () => location.reload()) {
+  /**
+   * `place` positions the banner; it runs whenever the banner appears. `onApart` hears that the
+   * room server seated this build apart (#902), with the current release and this page's pin if
+   * it has one, so the shell can say it once in a world, where the banner is not shown.
+   */
+  constructor(private readonly signal: AbortSignal, private readonly place: () => void = () => {}, reload = () => location.reload(),
+    onApart: (current: string, pinned: string | null) => void = () => {}) {
     // The house card face and buttons (glass.css .liquid-glass), not the build pill's outline (the
     // owner, 26 November 2026: "Remove the border. Use normal card styling").
     this.banner.className = 'build-banner update-banner liquid-glass'
@@ -34,9 +39,13 @@ export class UpdateNotice {
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!
     const update = () => {
-      if (!this.version) reload()
+      // Seated apart: go straight back to the room (a reload resumes it, src/core/resume.ts),
+      // not to the Updates page. A pinned page leaves its pin, or a reload changes nothing.
+      if (this.pinned) leavePin()
+      else if (!this.version || this.apart) reload()
       else reloadForUpdate(reload)
     }
+    this.reloadEl = this.banner.querySelector<HTMLElement>('.update-reload')!
     this.banner.querySelector('.update-reload')!.addEventListener('click', update, { signal })
     this.banner.querySelector('.update-dismiss')!.addEventListener('click', () => this.dismiss(), { signal })
     this.chip.type = 'button'; this.chip.className = 'rail-update liquid-glass'; this.chip.hidden = true
@@ -50,8 +59,10 @@ export class UpdateNotice {
     // comes back for this, because the player may be waiting for a friend who cannot arrive.
     window.addEventListener('mira:off-release', event => {
       const current = (event as CustomEvent<{ current?: unknown }>).detail?.current
-      if (typeof current !== 'string' || !current || pinnedVersion()) return
+      if (typeof current !== 'string' || !current) return
       this.apart = true
+      this.pinned = pinnedVersion()
+      onApart(current, this.pinned)
       try { sessionStorage.removeItem(DISMISSED) } catch { /* Nothing was stored. */ }
       void this.show(current)
     }, { signal })
@@ -59,8 +70,13 @@ export class UpdateNotice {
 
   /** True once the server has said this build plays apart from the current release. */
   private apart = false
+  /** The version this page is pinned to with ?v=, once it has been seated apart (#902). */
+  private pinned: string | null = null
+  private readonly reloadEl: HTMLElement
   /** What playing on an older build costs, in the place of the release's summary. */
   static readonly APART = 'Players on the new version are in other rooms.'
+  /** The same, for a page that a reload would not update: it names the release to open. */
+  static apartPinned(current: string): string { return `Players on v${current} are in other rooms.` }
 
   /** Show the notice for `version`. Public so a check can drive it without a live site. */
   async show(version: string): Promise<void> {
@@ -70,10 +86,12 @@ export class UpdateNotice {
     if (dismissed === version) return
     // On a phone the label is read but not shown: the line is the version and its controls.
     const versionText = version ? `v${version}` : ''
-    this.labelEl.textContent = version ? 'Update available · ' : 'New build available'
-    this.versionEl.textContent = versionText
+    this.labelEl.textContent = this.pinned ? 'This page is pinned to ' : version ? 'Update available · ' : 'New build available'
+    this.versionEl.textContent = this.pinned ? `v${this.pinned}` : versionText
     this.chipVersionEl.textContent = versionText
-    this.summaryEl.textContent = this.apart ? UpdateNotice.APART : ''
+    this.summaryEl.textContent = this.apart ? apartText(version, this.pinned) : ''
+    const action = this.pinned ? `Open ${versionText}` : 'Reload'
+    if (this.reloadEl.textContent !== action) this.reloadEl.textContent = action
     this.banner.setAttribute('data-apart', String(this.apart))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
@@ -91,3 +109,15 @@ export class UpdateNotice {
     try { if (this.version) sessionStorage.setItem(DISMISSED, this.version) } catch { /* Hidden for this page only. */ }
   }
 }
+
+function apartText(current: string, pinned: string | null): string {
+  return pinned ? UpdateNotice.apartPinned(current) : UpdateNotice.APART
+}
+
+/** This address without its ?v= pin: the release being served, in the same room. */
+export function unpinnedHref(href: string): string {
+  const url = new URL(href)
+  url.searchParams.delete('v')
+  return url.href
+}
+function leavePin(): void { location.assign(unpinnedHref(location.href)) }

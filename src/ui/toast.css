@@ -118,3 +118,18 @@
     transition: none;
   }
 }
+
+/* A toast's one action (#902): the only part of the stack that takes a tap. */
+.toast-stack .toast-action {
+  pointer-events: auto;
+  margin: 0 0 0 4px;
+  padding: 3px 12px;
+  border: 1px solid rgb(255 255 255 / .55);
+  border-radius: 999px;
+  background: rgb(255 255 255 / .1);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.toast-stack .toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
+

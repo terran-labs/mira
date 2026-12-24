@@ -120,7 +120,7 @@ import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
-import { UpdateNotice } from './updates/UpdateNotice'
+import { UpdateNotice, unpinnedHref } from './updates/UpdateNotice'
 import { hasPendingUpdateReload, rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
@@ -1098,7 +1098,8 @@ export class Shell implements System {
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
     this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
-    this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
+    this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() }, undefined,
+      (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() })
     if (import.meta.env.DEV) {
       let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
       // Capture before the lobby closes its biome card when the document becomes hidden.
@@ -2416,6 +2417,7 @@ export class Shell implements System {
     this.game.input.suspended = false; this.touch.enabled = true; this.audio.enabled = true; this.audio.setLobbyVisible(false); this.paramPanel?.hide()
     this.element.classList.add('is-playing')
     this.element.querySelector<HTMLElement>('.shell-hud')!.hidden = false
+    this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
   }
@@ -3461,6 +3463,28 @@ export class Shell implements System {
       if (event.shiftKey && (document.activeElement === first || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); last?.focus() }
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
+  }
+  /** Set when the room server seated this build apart from the current release (#836). */
+  private apartFrom: { current: string; pinned: string | null } | null = null
+  private apartSaid = false
+  /**
+   * In a world the update banner is not shown, so a player who followed an invitation on an
+   * older build would wait in an empty room with no word why (#902). Said once per page, as a
+   * toast that fades: it covers nothing for long and moves nothing. Its button is the one tap
+   * back to the friend: a reload resumes this room on the current release.
+   */
+  private sayApart(): void {
+    const apart = this.apartFrom
+    if (!apart || this.apartSaid || !this.toastStack) return
+    this.apartSaid = true
+    const text = apart.pinned
+      ? `This page is pinned to v${apart.pinned}. ${UpdateNotice.apartPinned(apart.current)}`
+      : `${UpdateNotice.APART.replace('the new version', `v${apart.current}`)}`
+    const button = document.createElement('button')
+    button.type = 'button'; button.className = 'toast-action'
+    button.textContent = apart.pinned ? `Open v${apart.current}` : 'Reload'
+    button.addEventListener('click', () => { if (apart.pinned) location.assign(unpinnedHref(location.href)); else location.reload() })
+    this.toastStack.show(text, { key: 'apart', durationMs: 14_000, nodes: [document.createTextNode(text + ' '), button] })
   }
   private toast(text: string, options?: ToastOptions): void {
     if (!this.toastStack) return
