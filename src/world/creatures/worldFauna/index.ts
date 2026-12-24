@@ -14,7 +14,7 @@ import { followGaze, type Gaze } from '../gaze'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Place, type Rammer, wayAhead } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_ASIDE_MAX } from '../../../../shared/creatureEvents'
+import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   SHIELD_DEFAULT_VEHICLE_RADIUS, absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -1600,12 +1600,10 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   update(0)
   // The lead goat of the first band (every band is planned the same way, and the first is as good
   // as any) and the doe that leads the valley's herd.
-  // A goat makes room for a vehicle within GOAT_ASIDE_MAX of it, so it is met from just outside that.
-  const whereabouts = (animal: string, t: number): Whereabouts | undefined => {
-    if (animal === 'deer') return planWhereabouts(plan, 0, 0, t, land)
-    const goat = animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
-    return goat && { ...goat, keep: GOAT_ASIDE_MAX + 1 }
-  }
+  // A goat stands where it is while a parked vehicle is near; only one that is moving has it step
+  // aside. So it is met as near as a deer is.
+  const whereabouts = (animal: string, t: number): Whereabouts | undefined =>
+    animal === 'deer' ? planWhereabouts(plan, 0, 0, t, land) : animal === 'goat' ? planWhereabouts(bands?.plan, 0, 0, t, land) : undefined
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, goats: () => bands, whereabouts, freshwater }
 }
 

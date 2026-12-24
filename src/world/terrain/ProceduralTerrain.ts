@@ -2286,6 +2286,25 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
 
+  /**
+   * False where anything solid this terrain keeps a list of stands within `r` of the place: what
+   * the animals plan round, every colliding stem at the girth of its collider, and the piers of
+   * arches, caves and buildings. The animals' own list gives a tree the radius of a sapling: a
+   * start two metres clear by it stood inside the flared foot of a Glacial ice tree, and the
+   * buggy was thrown out of it at 11 m/s (the preview integrator's trace, 24 December 2026).
+   */
+  private startClear = (x: number, z: number, r: number): boolean => {
+    if (this.faunaClear?.(x, z, r) === false) return false
+    const size = this.wrapSize
+    const within = (ox: number, oz: number, radius: number) =>
+      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
+    let open = true
+    this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
+    if (!open) return false
+    for (const o of this.staticObstacles()) if (!o.airOnly && within(o.x, o.z, o.radius)) return false
+    return true
+  }
+
   /** What the start searches ask of this world: its own answers, nothing kept. */
   private meetGround(): MeetGround {
     const up = new THREE.Vector3()
@@ -2294,7 +2313,7 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava',
       upAt: (x, z) => this.normalAt(x, z, up).y,
-      clear: this.faunaClear,
+      clear: this.startClear,
       size: this.wrapSize,
     }
   }

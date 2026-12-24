@@ -1121,6 +1121,14 @@ export class ChaseCamera implements System {
   }
 
   /**
+   * Snap the view to look along a heading (radians about +Y, 0 facing -Z, as a spawn heading),
+   * whichever way the target has come to face: for a start chosen for what is in front of it (#1065).
+   */
+  snapAlong(heading: number): void {
+    if (Number.isFinite(heading)) this.snapBehind(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), heading))
+  }
+
+  /**
    * Move the roam camera from a touch stick (build mode on a phone, #542): `x` right, `y` forward,
    * each -1 to 1, held until changed; 0, 0 stops it. Only the roam camera reads it.
    */
