@@ -1,6 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import { archRng, type ArchPalette, type DomeSpec, type SpaceBasePlan } from './grammar'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
+import { railheadDetail } from './aresRailhead'
 
 type Point = [number, number, number]
 type Builder = Parameters<BaseDetail>[0]
@@ -58,6 +59,13 @@ const gardens: Partial<Record<RecipeId, Garden>> = {
     palette: { shell: '#f2f0e9', deck: '#bcbfc7', trim: '#343448', accent: '#cb9349', glow: '#ffe3a3', glass: '#8f9bdf' },
     bays: 4, twist: 0.34,
     profile: t => [1 - 0.89 * t ** 2, 0.04 + 1.42 * t, 0.11 + 0.32 * t ** 3],
+  },
+  ares: {
+    name: 'Dust Devil Vanes',
+    palette: { shell: '#e9dccb', deck: '#c9b8a4', trim: '#5a2f24', accent: '#c2603a', glow: '#8fd4ff', glass: '#7fd0d8' },
+    bays: 8, twist: 1.55,
+    // Narrow blades wind up to a point well above the glass, as a dust devil does.
+    profile: (t, s, i) => [1 - 0.66 * t ** 1.6, 0.04 + t * (2.18 + 0.22 * (i % 2)) - 0.08 * Math.abs(s) * t, 0.36 - 0.27 * t],
   },
   swamp: {
     name: 'Lantern Fen',
@@ -244,6 +252,7 @@ export function gardenDesign(biome: RecipeId, source: SpaceBasePlan) {
   if (!garden) return { plan: source }
   const plan = { ...source, palette: { ...source.palette, ...garden.palette } }
   const detail: BaseDetail = (m, base, lod) => {
+    if (biome === 'ares') railheadDetail(m, base, lod)
     for (const d of base.primitives) {
       // Mire's beacons stand outside the rail. Fork their footings back
       // into the ring fascia without putting a column in the ramp below.

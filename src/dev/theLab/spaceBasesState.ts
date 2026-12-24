@@ -79,6 +79,13 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     defaultBiome: 'desert',
     summary: 'Gilded star pavilion joined by railed skybridges to twin oasis biosphere greenhouse domes.',
   },
+  {
+    id: 'ares-railhead',
+    label: 'Ares Railhead',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'ares',
+    summary: 'One long causeway climbing through launch hoops to a railed lookout, with a mast and a greenhouse.',
+  },
 ] as const
 
 export interface SpaceBaseVehicleOption {
