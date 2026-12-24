@@ -76,10 +76,9 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))
       const snow: GroundNode = smoothstep(-1, 2, p.y.sub(summit.mul(line)).add(macro.mul(8)).add(drift.mul(9)))
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
-      // The screen derivatives below are constant over each two by two pixel block, so a crack only a
-      // few pixels wide lit up as a staircase (#844). Its depth goes before that; its dark line stays.
-      const seamDepth = float(0.073).mul(float(1).sub(smoothstep(0.01, 0.03, footprint)))
-      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).sub(seam.mul(seamDepth))
+      // Cracks are drawn, not cut. Lit from screen derivatives, which are constant over each two by two
+      // pixel block, a cut crack broke into a staircase far off and dark blotches close up (#844).
+      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071))
         .mul(float(1).sub(snow.mul(0.84)))
       result.assign(vec4(mix(rock, color(0xeef2f6), float(snow)), float(relief)))
     })
