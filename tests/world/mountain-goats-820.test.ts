@@ -18,7 +18,7 @@ import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '..
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type Heading } from '../../src/world/creatures/bubbleRide'
+import { applyBubbleRide, comingWalk, newBubbleRide, stepBubbleRide, turnRate, type Heading } from '../../src/world/creatures/bubbleRide'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
@@ -497,6 +497,51 @@ it('walk round a vehicle that is parked on their way, and never through it', () 
   }
 })
 
+it('come by a vehicle parked on a ledge too narrow for both on the uphill side, whichever side they walk, and never out over the drop', () => {
+  // Five and six metres of ledge, with rock above and nothing below; and the same with a drop on either hand, where the brink is as far as they go.
+  const hull = 2.2
+  for (const width of [5, 6]) for (const rock of [true, false]) for (const scale of [1, .55]) for (const place of [-1.6, -.8, -.3, 0, .3, .8, 1.6]) for (const speed of [.5, 1.6]) {
+    const edge = width / 2, height = (z: number) => z < -edge ? -20 : z > edge ? rock ? 1.2 * (z - edge) : -20 : 0
+    const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { hx: 1, hz: 0 }), radius = MOUNTAIN_GOAT.radius * scale
+    const label = `a goat of ${scale}, ${place} m off the middle at ${speed} m/s, ${width} m of ledge ${rock ? 'under rock' : 'on a ridge'}`
+    let nearest = Infinity, outermost = Infinity, lowest = Infinity
+    for (let k = 0; k < (34 / speed + 8) / FRAME; k++) {
+      Object.assign(pose, { x: speed * k * FRAME - 26, z: place, speed })
+      stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true },
+        [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
+      nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, place + ride.z))
+      outermost = Math.min(outermost, edge + place + ride.z, rock ? Infinity : edge - place - ride.z)
+      lowest = Math.min(lowest, ride.y)
+    }
+    expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull - .3)
+    expect(outermost, `metres inside the brink, ${label}`).toBeGreaterThan(0)
+    expect(lowest, `metres below its ledge, ${label}`).toBeGreaterThan(-.05)
+    expect(Math.hypot(ride.x, ride.z) + ride.lift, `back on its own way, ${label}`).toBeLessThan(.02)
+  }
+})
+
+it('standing by a parked vehicle, walk round it when they set off toward it, on their own feet', () => {
+  const hull = 2.2, turn = Math.PI / 5, setsOff = 12
+  for (const scale of [1, .55]) for (const from of [2.3, 3, 4.5]) for (const place of [-1, 0, .6]) for (const speed of [.6, 1, 1.6]) for (let way = 0; way < 2; way++) {
+    const ride = newBubbleRide(), pose = newCreaturePose(4), radius = MOUNTAIN_GOAT.radius * scale, label = `a goat of ${scale}, ${from} m short of it and ${place} m off the middle, at ${speed} m/s`
+    // Past it to the far side and on, along a line that does not follow either axis.
+    const hx = Math.cos(way * turn), hz = Math.sin(way * turn), gone = (t: number) => { const s = Math.max(0, t - setsOff); return -from + speed * (s < 1 ? s * s / 2 : s - .5) }
+    const seat = (t: number) => ({ x: hx * gone(t) - hz * place, z: hz * gone(t) + hx * place })
+    let nearest = Infinity, highest = 0
+    for (let k = 0; k < (setsOff + 10 / speed + 8) / FRAME; k++) {
+      const t = k * FRAME, along = gone(t)
+      Object.assign(pose, seat(t), { hx, hz, speed: (along - gone(t - FRAME)) / FRAME })
+      stepBubbleRide(ride, pose, { radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, next: comingWalk(ahead => seat(t + ahead), (a, b) => b - a) },
+        [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
+      nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, pose.z + ride.z))
+      highest = Math.max(highest, ride.lift)
+    }
+    expect(highest, `metres off the ground, ${label}`).toBe(0)
+    expect(nearest, `metres from its middle, ${label}`).toBeGreaterThan(hull - .1)
+    expect(Math.hypot(ride.x, ride.z), `back on its own way, ${label}`).toBeLessThan(.02)
+  }
+})
+
 it('do not crowd together as they step aside', () => {
   // Three abreast, the vehicle's line through the first: all to one side, and still abreast.
   const radius = MOUNTAIN_GOAT.radius, places = [.2, 1.5, 2.6], rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
@@ -607,6 +652,21 @@ function buggyAmongGoats() {
       while (creatureStanding(plan, 0, m, clock + 1, seat) < 6) clock += 1
       // Too far off for the kid to come and look at.
       camera.position.set(seat.x, ground(seat.x, seat.z) + 12, seat.z + 30)
+    },
+    /** Eight seconds before this goat sets off over even ground: where a vehicle parked in its way would be, and the way it will go. */
+    inTheWay(m: number): { x: number; z: number; hx: number; hz: number } | undefined {
+      const soon = newCreaturePose(4), until = clock + 4000
+      for (clock += 200; clock < until; clock += .5) {
+        const left = creatureStanding(plan, 0, m, clock, seat)
+        if (left < 7.5 || left > 8) continue
+        const { x, z } = seat, to = creaturePose(plan, 0, m, clock + left + 4, ground, soon) && soon, way = Math.hypot(to.x - x, to.z - z), hx = (to.x - x) / way, hz = (to.z - z) / way
+        const at = { x: x + 2.5 * hx, z: z + 2.5 * hz, hx, hz }, even = [2, 4, 6].every(r => Array.from({ length: 12 }, (_, k) => k * Math.PI / 6)
+          .every(a => Math.abs(ground(at.x + r * Math.cos(a), at.z + r * Math.sin(a)) - ground(at.x, at.z)) < .4 * r))
+        if (!(way > 3) || !even) continue
+        camera.position.set(x, ground(x, z) + 12, z + 30)
+        return at
+      }
+      return undefined
     },
     /** The same, but to a time this goat is about to set off. */
     leaving(m: number, skip: number) {
@@ -721,6 +781,32 @@ it('flash once at a vehicle that comes to rest against them, and not again while
       expect(flashes, `${name}, eight seconds beside a parked Buggy`).toBeLessThanOrEqual(names.length)
     }
   } finally { off(); fauna.dispose() }
+}, 60_000)
+
+it('walk round a Buggy that has parked right in front of them, and are not picked up by it', () => {
+  const { fauna, buggy, names, goat, drive, inTheWay } = buggyAmongGoats(), { ground } = worlds.get(SEEDS[0])!
+  let tried = 0
+  try {
+    for (const [m, name] of names.entries()) for (let n = 0; n < 4; n++) {
+      const at = inTheWay(m)
+      if (!at) break
+      let nearest = Infinity, highest = 0, past = -Infinity
+      for (let i = 0; i < 20 * 16; i++) {
+        drive(at.x, at.z, 0, 0)
+        const { x, y, z } = goat(name).position
+        const off = Math.hypot(x - buggy.x, z - buggy.z)
+        nearest = Math.min(nearest, off)
+        // Further on, rock too steep for a hoof may lie beside its own way.
+        if (off < 6) highest = Math.max(highest, y - ground(x, z))
+        past = Math.max(past, (x - at.x) * at.hx + (z - at.z) * at.hz)
+      }
+      // One that waited where it was has shown nothing.
+      if (past > -1) tried++
+      expect(highest, `metres ${name} was off the ground`).toBeLessThan(.2)
+      expect(nearest, `metres ${name} was from its middle`).toBeGreaterThan(1.8)
+    }
+    expect(tried, 'walks past a parked Buggy').toBeGreaterThan(2)
+  } finally { fauna.dispose() }
 }, 60_000)
 
 it('all four stand still for a player whose graphics draw only one of them', () => {

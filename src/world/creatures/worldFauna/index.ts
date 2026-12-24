@@ -10,7 +10,7 @@ import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
-import { applyBubbleRide, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Rammer } from '../bubbleRide'
+import { applyBubbleRide, comingWalk, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Rammer, type Walk } from '../bubbleRide'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
@@ -158,6 +158,9 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   aside?: number
   /** Where its field has carried it out of the way of a vehicle, for one that never pushes. */
   ride?: BubbleRide
+  /** The walk it has before it, with a vehicle parked near, and when it last looked. */
+  coming?: Walk
+  looked?: number
   /** How far down its head is, eased, for one that may be asked to move in the middle of a mouthful. */
   feed?: number
   /** 0 to 1: how far a goat making way has turned its mind from whoever is near. */
@@ -702,6 +705,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   const alone = [self]
   const standing = { x: 0, z: 0, hx: 1, hz: 0 }
   const passing = { x: 0, z: 0, vx: 0, vz: 0 }
+  const soon = newCreaturePose(4)
   /** The vehicles as a goat's bubble needs them, gathered once a frame while goats are near. */
   let rammers: Rammer[] = [], headings = new Map<number, Heading>()
   /** And where the band stands, as last drawn. */
@@ -1044,7 +1048,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let dodging = false
       if (of.sidesteps) {
         const ride = deer.ride ??= newBubbleRide(), { species, scale } = member.spec
+        // With one parked near it knows which way it goes next, and is out of its way before it sets off. A few times a second will do.
+        if (!rammers.some(v => Math.hypot(v.vx,v.vz) < goatHeed.value && distW(pose.x,pose.z,v.x,v.z) < FURTHEST)) deer.coming = deer.looked = undefined
+        else if (!(Math.abs(shown-(deer.looked ?? NaN)) < .25)) {
+          deer.looked = shown
+          deer.coming = comingWalk(ahead => {
+            if (!deer.trip || visitPose(plan.groups[group],deer.trip,shown+ahead,land,soon) < 0) creaturePose(plan,group,index,shown+ahead,land,soon)
+            return soon
+          },dxW)
+        }
         dodging = stepBubbleRide(ride,pose,{
+          next: deer.coming,
           radius: species.radius*scale, scale, ahead: goatAhead.value*PROMPT[index], pace: goatPace.value, least: goatHeed.value, field: faunaShield.value > 0, band: companions, self: index,
         },rammers,paused || frozen ? 0 : dt,dxW,(dx,dz) => land(pose.x+dx,pose.z+dz)-land(pose.x,pose.z))
         if (dodging) applyBubbleRide(ride,member,land,pose)
