@@ -888,7 +888,7 @@ export class ProceduralTerrain implements Terrain {
     this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
     const plan = this.leadPlan, tops = this.iceTops
-    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null)
+    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null, plan)
     this.liquidCacheCount = 0
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
