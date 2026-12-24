@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../../src/fx/post/cloudHandover'
-import { postCloudHandover, postClouds } from '../../src/fx/post/params'
+import { postClouds } from '../../src/fx/post/params'
 
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
 // see as one: a pass switched off while it still shows,
 // the march shown before it has drawn a frame, and a slow frame at the step carrying the fade across.
-const seconds = postCloudHandover.def.default as number
+// The fade length these run at. The setting's own default is 0, today's one-frame swap, while it is a preview.
+const seconds = 0.6
 const live = (h: CloudHandover, wanted: boolean, dt = 1 / 60, able = true) => ({ ...h.step({ wanted, able, dt, seconds, snap: false }) })
 const settle = (h: CloudHandover, wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds, snap: true }) })
 
 describe('cloud handover between the dome and the march (#954)', () => {
-  it('fades by default, so a level step is not a one-frame swap', () => {
-    expect(seconds).toBeGreaterThan(0)
-  })
-
   it('keeps the march drawn until its share is gone', () => {
     const h = new CloudHandover()
     expect(settle(h, true)).toMatchObject({ draw: true, share: 1 })
