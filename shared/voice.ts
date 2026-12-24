@@ -29,13 +29,17 @@ export type VoiceChannel = 'spatial' | 'global'
 export const VOICE_EARSHOT_ADD_M = 60
 export const VOICE_EARSHOT_DROP_M = 260
 /**
- * After the room drops a speaker from a listener for distance, it does not add that pair again
- * for this long. A drop and an add are each a relay call and a renegotiation on the listener's
- * browser, so a client that reports positions (or ranges) either side of the edge on alternate
- * sweeps would otherwise cost every listener one of each per second. Nobody driving crosses the
- * 200 m band between the two thresholds and back this fast, so it costs honest players nothing.
+ * The room changes its mind about a pair for distance at most once in this long, in either
+ * direction: a speaker dropped from a listener is not added again within it, and one just added
+ * is not dropped within it. A drop and an add are each a relay call and a renegotiation on the
+ * listener's browser, so a client that reports positions or ranges either side of the edge on
+ * alternate sweeps, or flips between Nearby and Everyone while far away, would otherwise cost
+ * every listener one of each per second. The cost to honest players is a fast jet that leaves a
+ * listener's earshot and turns straight back: it can pass silent for up to this long, which is
+ * why the dwell is short. A ground vehicle cannot cross the band between the two thresholds and
+ * back this fast. A speaker on Everyone is still added at once.
  */
-export const VOICE_EARSHOT_DWELL_MS = 8_000
+export const VOICE_EARSHOT_DWELL_MS = 4_000
 /** The room looks again at who is in earshot at most this often, as players move. */
 export const VOICE_EARSHOT_SWEEP_MS = 1_000
 /** The widest range a listener may ask for: the top of the client's own slider. Used until the listener says otherwise. */

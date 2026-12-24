@@ -70,7 +70,7 @@ interface Member {
   /** Takes subscription offers: published, or a listener with a session. */
   ready: boolean
   /** Subscriptions, by speaker id: the mid on this session and the speaker's generation. */
-  subs: Map<number, { mid: string; gen: number }>
+  subs: Map<number, { mid: string; gen: number; at: number }>
   busy: boolean
   awaiting: { resolve(sdp: string): void; reject(error: Error): void } | null
   mutes: Set<number>
@@ -261,8 +261,9 @@ export class RoomVoice {
    * Whether the room forwards this speaker to this listener by distance. Everyone reaches
    * everyone; an unknown position is in earshot, so missing data never silences anyone; and a
    * speaker already being forwarded stays until well past the edge. A pair dropped for distance
-   * is not added again for VOICE_EARSHOT_DWELL_MS, whatever positions or ranges are reported, so
-   * no client can make the room renegotiate a listener's browser every sweep.
+   * is not added again for VOICE_EARSHOT_DWELL_MS, and a pair just added is not dropped for
+   * distance within it, whatever positions, ranges or channels are reported, so no client can
+   * make the room renegotiate a listener's browser every sweep.
    *
    * The distance is the straight line, height included, the short way round the world: the same
    * measure the listener's browser fades the voice by (src/audio/index.ts), so the room never
@@ -272,11 +273,14 @@ export class RoomVoice {
     if (!this.distance || speaker.player.voiceChannel !== 'spatial') return true
     const metres = this.distance(m.player, speaker.player)
     if (metres === null) return true
-    const id = speaker.player.info.id, held = m.subs.has(id)
+    const id = speaker.player.info.id, held = m.subs.get(id)
     const near = metres <= m.range + (held ? VOICE_EARSHOT_DROP_M : VOICE_EARSHOT_ADD_M)
     if (held) {
-      if (!near) m.dwell.set(id, this.now() + VOICE_EARSHOT_DWELL_MS)
-      return near
+      if (near) return true
+      // Just added (in range a moment ago, or on Everyone until now): it stays for the dwell.
+      if (this.now() - held.at < VOICE_EARSHOT_DWELL_MS) return true
+      m.dwell.set(id, this.now() + VOICE_EARSHOT_DWELL_MS)
+      return false
     }
     const until = m.dwell.get(id)
     if (until === undefined) return near
@@ -413,7 +417,7 @@ export class RoomVoice {
     for (const t of result.tracks) {
       const s = bySession.get(t.sessionId)
       if (!s) continue
-      m.subs.set(s.player.info.id, { mid: t.mid, gen: s.gen })
+      m.subs.set(s.player.info.id, { mid: t.mid, gen: s.gen, at: this.now() })
       m.misses.delete(s.player.info.id)
       tracks.push({ mid: t.mid, from: s.player.info.id })
     }
@@ -480,6 +484,7 @@ export class RoomVoice {
     logEvent('voice_leave', { room: this.tag, player: m.player.info.id, why, seconds: Math.round((this.now() - m.joinedAt) / 1000), members: this.members.size })
     for (const other of this.members.values()) {
       other.misses.delete(m.player.info.id)
+      other.dwell.delete(m.player.info.id)
       if (other.sessionId !== null) sendTo(other.peer, { type: 'voice-ready', from: m.player.info.id, enabled: false })
       this.pump(other)
     }

@@ -129,6 +129,7 @@ describe('voice earshot', () => {
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
 
+    f.pass(VOICE_EARSHOT_DWELL_MS) // a pair just added stays for the dwell; this one has been heard for a while
     f.place(b, BEYOND)
     await f.settle([a, b])
     expect(b.hears).toEqual([])
@@ -156,8 +157,8 @@ describe('voice earshot', () => {
     const sweeps = 40
     for (let i = 0; i < sweeps; i++) { f.place(a, i % 2 ? INSIDE : BEYOND); await f.settle([a, b]) }
     const elapsed = sweeps * (VOICE_EARSHOT_SWEEP_MS + 1)
-    // At most one drop and one add per dwell, plus the pair in flight at the start.
-    expect(calls() - before).toBeLessThanOrEqual(2 * Math.ceil(elapsed / VOICE_EARSHOT_DWELL_MS) + 2)
+    // At most one change of mind per dwell, plus one for the pair in flight at the start.
+    expect(calls() - before).toBeLessThanOrEqual(Math.ceil(elapsed / VOICE_EARSHOT_DWELL_MS) + 1)
     // And the honest case still works: once the speaker stays near, the listener hears them again.
     f.pass(VOICE_EARSHOT_DWELL_MS); f.place(a, INSIDE)
     await f.settle([a, b])
@@ -175,7 +176,7 @@ describe('voice earshot', () => {
     const before = calls()
     const MAX = voiceRange.def.max ?? 1600
     for (let i = 0; i < 12; i++) { f.send(b, { type: 'voice-range', m: i % 2 ? MAX : RANGE }); f.place(a, BEYOND); await f.settle([a, b]) }
-    expect(calls() - before).toBeLessThanOrEqual(2 * Math.ceil(12 * (VOICE_EARSHOT_SWEEP_MS + 1) / VOICE_EARSHOT_DWELL_MS) + 2)
+    expect(calls() - before).toBeLessThanOrEqual(Math.ceil(12 * (VOICE_EARSHOT_SWEEP_MS + 1) / VOICE_EARSHOT_DWELL_MS) + 1)
   })
 
   it('a repeated range costs no voice budget, so a real change after many repeats still lands', async () => {
@@ -188,7 +189,7 @@ describe('voice earshot', () => {
     // More repeats of the range the room already holds than the voice budget has tokens (24),
     // inside one second and under the room's cap on messages a second (40), so only the voice
     // budget could stop the change that follows.
-    f.pass(1_001)
+    f.pass(VOICE_EARSHOT_DWELL_MS) // also a fresh second for the room's message cap
     for (let i = 0; i < 30; i++) f.send(b, { type: 'voice-range', m: voiceRange.def.max ?? 1600 })
     f.send(b, { type: 'voice-range', m: RANGE })
     await f.settle([a, b])
@@ -218,17 +219,58 @@ describe('voice earshot', () => {
     const [a, b] = [f.join(), f.join()]
     await f.speak(a); await f.speak(b)
     f.send(b, { type: 'voice-range', m: RANGE })
+    await f.settle([a, b])
+    f.pass(VOICE_EARSHOT_DWELL_MS)
     f.place(a, 0); f.place(b, BEYOND)
     await f.settle([a, b])
     expect(b.hears).toEqual([])
 
     f.send(a, { type: 'voice-channel', channel: 'global' })
     await f.settle([a, b])
-    expect(b.hears).toEqual([a.id])
+    expect(b.hears).toEqual([a.id]) // at once: Everyone never waits for a dwell
 
     f.send(a, { type: 'voice-channel', channel: 'spatial' })
     await f.settle([a, b])
+    expect(b.hears).toEqual([a.id]) // just added: it stays for the dwell
+    f.pass(VOICE_EARSHOT_DWELL_MS)
+    f.place(a, 0)
+    await f.settle([a, b])
     expect(b.hears).toEqual([])
+  })
+
+  it('a far speaker flipping between Everyone and Nearby cannot make the room renegotiate a listener each time', async () => {
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    await f.speak(a); await f.speak(b)
+    f.send(b, { type: 'voice-range', m: RANGE })
+    await f.settle([a, b])
+    f.pass(VOICE_EARSHOT_DWELL_MS)
+    f.place(b, 0); f.place(a, BEYOND)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([])
+    const calls = () => f.sfu.closed.filter(c => c.session === 'session2').length + f.sfu.subscribed.filter(s => s.session === 'session2').length
+    const before = calls()
+    // Twelve flips, a sweep apart. An unlimited room would subscribe or close on every one.
+    for (let i = 0; i < 12; i++) { f.send(a, { type: 'voice-channel', channel: i % 2 ? 'spatial' : 'global' }); f.place(a, BEYOND); await f.settle([a, b]) }
+    expect(calls() - before).toBeLessThanOrEqual(Math.ceil(12 * (VOICE_EARSHOT_SWEEP_MS + 1) / VOICE_EARSHOT_DWELL_MS) + 1)
+  })
+
+  it('forgets its dwell for a speaker who leaves voice, so their return is heard at once', async () => {
+    const f = fixture()
+    const [a, b] = [f.join(), f.join()]
+    await f.speak(a); await f.speak(b)
+    f.send(b, { type: 'voice-range', m: RANGE })
+    await f.settle([a, b])
+    f.pass(VOICE_EARSHOT_DWELL_MS)
+    f.place(b, 0); f.place(a, BEYOND)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([]) // dropped for distance: a dwell is now held against a
+    f.send(a, { type: 'voice-leave' })
+    f.place(a, INSIDE)
+    await f.speak(a)
+    f.place(a, INSIDE)
+    await f.settle([a, b])
+    expect(b.hears).toEqual([a.id])
   })
 
   it('ignores a range that is not a number, and clamps one outside the slider', async () => {
@@ -243,6 +285,7 @@ describe('voice earshot', () => {
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
 
+    f.pass(VOICE_EARSHOT_DWELL_MS)
     f.send(b, { type: 'voice-range', m: -5_000 }) // clamps to the narrowest, never below
     await f.settle([a, b])
     expect(b.hears).toEqual([]) // at the narrowest range the far speaker falls away
