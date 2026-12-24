@@ -1940,7 +1940,12 @@ export class AlienSkyMesh extends Mesh {
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
             }, shell)
-            const alpha = field.opacity.mul(this.cloudVisibility).toVar()
+            // The cloud's own opacity shapes its look; the share it is drawn at only scales how much of it
+            // lands (#954). Shaped from the faded alpha, a cloud fading in was all thin edge, without its
+            // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
+            // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
+            const own = field.opacity
+            const alpha = own.mul(this.cloudVisibility).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2031,18 +2036,18 @@ export class AlienSkyMesh extends Mesh {
               const cloudAirShade = float(1).toVar()
               If(this.cloudGlacialDaylight.greaterThan(0.001), () => {
                 const daylight = (this.cloudGlacialDaylight as N).mul(dayFactor)
-                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, alpha).toVar()
+                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, own).toVar()
                 const fill = daylight.mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
                 const skyLight = dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722))
                 const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(rawSun.mul(SIERRA_CLOUD_FILL.sunlight))
                 // Use the diffuse sky, excluding the solar disc and celestial bodies.
                 const scattered = mix(skyAmbient, cream, body)
                 cloudColor.assign(mix(cloudColor, max(cloudColor, scattered), fill))
-                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, alpha, daylight))
+                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, own, daylight))
                 const look = SIERRA_CLOUD_FILL
                 const white = vec3(...look.cream).mul(max(skyAmbient.r, max(skyAmbient.g, skyAmbient.b)).mul(look.sheetWhiteScale))
                 const whiteShare = (this.cloudGlacialSheets as N).mul(dayFactor)
-                  .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(look.sheetWhiteShare)
+                  .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, own)).mul(look.sheetWhiteShare)
                 cloudColor.assign(mix(cloudColor, max(cloudColor, white), whiteShare))
                 cloudAirShade.subAssign(fill)
               })
