@@ -47,12 +47,12 @@ function leg(ctx: Coat, root: THREE.Group, spec: LegSpec) {
     plumage, { rings: [8,6,4][d], steps: d ? 1 : 2, coat: d ? 0 : .009, direction: 1 })
   })
   sculptPart(ctx, lower, 'Tibia', (s, d) => {
-    s.tube(d === 2 ? [[0,.01,0,.023],[0,-l-.01,0,.014]] :
+    s.tube(d === 2 ? [[0,.01,0,.023],[0,-l*.5,0,.019],[0,-l-.01,0,.014]] :
       [[0,.019,0,.019],[0,-.038,0,.025],[-.003,-l*.74,0,.012],[0,-l-.012,0,.015]],
     scales, [7,5,4][d], d ? 1 : 2)
   })
   sculptPart(ctx, cannon, 'Hock scales', (s, d) => {
-    s.tube(d === 2 ? [[0,.013,0,.014],[0,-c-.01,0,.012]] :
+    s.tube(d === 2 ? [[0,.013,0,.014],[0,-c*.5,0,.012],[0,-c-.01,0,.012]] :
       [[0,.012,0,.012],[0,-.009,0,.015],[0,-c*.66,0,.01],[0,-c-.012,0,.014]],
     scales, [7,5,4][d], d ? 1 : 2)
   })
@@ -101,8 +101,8 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       }
       const tip = variant === 1 ? rose : flame
       if (d) {
-        s.loft([[.018,0,0,.014,.016],[-.083,.003,0,.015,.061],[-.131,.01,0,.006,.037]],
-          (_,h,f,t) => t > .7 ? tip : iris, { rings:d === 2 ? 4 : 8, steps:1 })
+        s.loft([[.018,0,0,.014,.016],[-.058,.002,0,.015,.046],[-.086,.004,0,.015,.061],[-.131,.01,0,.006,.037]],
+          (_,h,f,t) => t > .6 ? tip : iris, { rings:d === 2 ? 4 : 8, steps:1 })
         return
       }
       for (let j = -3; j <= 3; j++) {

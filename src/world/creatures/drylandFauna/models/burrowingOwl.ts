@@ -61,7 +61,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx, root) => {
   },true)
   const tail = sculpt(ctx,body,'tail',(s,t) => {
     s.loft([[0,0,0,.011,.016],...(t === 2 ? [] : [[-.012,-.026,0,.009,.026]]),[-.019,-.049,0,.006,.031],
-      [-.02,-.064,0,.003,.026]],(_,__,___,a) => a>.95 ? cream : a>.69 ? dark : umber,
+      [-.02,-.064,0,.003,.026]],(_,__,___,a) => a>.95 ? cream : a>(t ? .45 : .69) ? dark : umber,
     {rings:[10,6,3][t],steps:t ? 1 : 2})
   })
   tail.position.set(-.024,-.022,0)
@@ -80,8 +80,9 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx, root) => {
         ...(t === 2 ? [] : [[-.023,.003,.061*d,.013,.055]]),[-.023,0,.087*d,.009,.047],
         [-.018,-.002,.099*d,.004,.027]],
       (_,top,side,a) => {
-        const spot = Math.cos(a*25)*Math.cos(side*12)
-        return mix(mix(umber,cream,smooth(-top,.1,.81)),cream,smooth(spot,.36,.71)*.9)
+        // The spots repeat in step with a far wing's few rows, so every row would land on one: give it their mean.
+        const spots = t ? .16 : smooth(Math.cos(a*25)*Math.cos(side*12),.36,.71)*.9
+        return mix(mix(umber,cream,smooth(-top,.1,.81)),cream,spots)
       },{axis:[-d,0,0],rings:[12,6,4][t],steps:t ? 1 : 2})
       if (t) return
       for (let i=0;i<6;i++) {
@@ -96,7 +97,8 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx, root) => {
       s.loft([[-.019,0,0,.009,.044],[-.016,0,.04*d,.01,.051],
         ...(t === 2 ? [] : [[-.018,-.003,.085*d,.008,.042]]),[-.03,-.008,.123*d,.004,.024],
         [-.042,-.013,.144*d,.002,.005]],
-      (_,top,__,a) => mix(mix(umber,dark,smooth(a,.49,.86)),cream,.65*smooth(-top,.23,.8)),
+      // Close up, dark flight feathers lie over this. A far wing has none, so it takes their shade itself.
+      (_,top,__,a) => mix(mix(umber,dark,t ? .25+.75*smooth(a,.3,.7) : smooth(a,.49,.86)),cream,(t ? .3 : .65)*smooth(-top,.23,.8)),
       {axis:[-d,0,0],rings:[11,6,4][t],steps:t ? 1 : 2})
       if (t) return
       for (let i=0;i<7;i++) {
