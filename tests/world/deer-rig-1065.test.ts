@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { placeOf } from '../../src/world/creatures/chain'
 import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
-import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
+import { applyCreatureLegs, applyCreaturePose, solveLimb, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { muleDeer } from '../../src/world/creatures/worldFauna/deer'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -13,7 +14,7 @@ const family = ['doe', 'fawn', 'buck']
 // A seam between two rigid bones can split even when the weights at both ends are legal.
 function checkBends(mesh: THREE.SkinnedMesh) {
   const { skinWeight: weight, skinIndex: index, position } = mesh.geometry.attributes
-  const shared = new Set<string>()
+  const shared = new Set<string>(), shoulder = new Set<string>()
   for (let i = 0; i < position.count; i++) {
     let total = 0
     for (let j = 0; j < 4; j++) {
@@ -21,6 +22,7 @@ function checkBends(mesh: THREE.SkinnedMesh) {
       const w = weight.getComponent(i,j)
       if (!bone || !(w >= 0 && w <= 1)) throw Error(`Invalid influence on ${mesh.name} vertex ${i}`)
       if (w > 0 && w < 1) shared.add(bone.name)
+      if (w > 0 && w < 1 && position.getY(i) > .79) shoulder.add(bone.name)
       total += w
     }
     if (Math.abs(total-1) > 1e-6) throw Error(`Weights sum to ${total} on ${mesh.name}`)
@@ -28,12 +30,23 @@ function checkBends(mesh: THREE.SkinnedMesh) {
   const triangles = mesh.geometry.index!.array
   for (let i = 0; i < triangles.length; i++) {
     const a = triangles[i], b = triangles[i%3 === 2 ? i-2 : i+1]
-    if (weight.getX(a) === 1 && weight.getX(b) === 1 && index.getX(a) !== index.getX(b)) {
-      throw Error(`Rigid edge across a joint on ${mesh.name}`)
+    // Compare by bone. Slots sort by weight independently at each vertex.
+    for (let k = 0; k < 8; k++) {
+      const left = k < 4 ? a : b, right = k < 4 ? b : a
+      const bone = index.getComponent(left,k%4)
+      const here = weight.getComponent(left,k%4)
+      if (here <= .85) continue
+      let there = 0
+      for (let j = 0; j < 4; j++) {
+        if (index.getComponent(right,j) === bone) there += weight.getComponent(right,j)
+      }
+      if (here-there > .85) throw Error(`Skin breaks across ${mesh.skeleton.bones[bone].name} on ${mesh.name}`)
     }
   }
   if (mesh.name.includes('near coat')) {
     for (const bone of mesh.skeleton.bones) {
+      // The first ring of a leg alone cannot move the hide above its socket.
+      if (/blade|upper arm|thigh/.test(bone.name)) expect(shoulder.has(bone.name), bone.name).toBe(true)
       if (/Pelvis|Loin|Chest|neck|Neck|Poll|blade|upper arm|thigh|forearm|gaskin|cannon/.test(bone.name)) {
         expect(shared.has(bone.name), bone.name).toBe(true)
       }
@@ -41,10 +54,10 @@ function checkBends(mesh: THREE.SkinnedMesh) {
   }
 }
 
-it.each([false,true])('keeps the buck connected over planted feet and drinks from elevated water, mobile %s', mobile => {
-  const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
-  try {
-    for (const kind of ['buck']) {
+it.each(family.flatMap(kind => [false,true].map(mobile => ({kind,mobile}))))(
+  '$kind stays connected over planted feet and drinks from elevated water, mobile $mobile', ({kind,mobile}) => {
+    const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
+    try {
       const spec = SIERRA_DEER_FAMILY.members[family.indexOf(kind)]
       const member = { spec, legs: [], seed: 7, x: 0, z: 0, hx: 1, hz: 0 }
       const root = joint(top,kind)
@@ -59,6 +72,7 @@ it.each([false,true])('keeps the buck connected over planted feet and drinks fro
         o instanceof THREE.SkinnedMesh && o.name.startsWith(kind + ','))
       expect(meshes.length).toBeGreaterThan(0)
       meshes.forEach(checkBends)
+      expect(meshes[0].skeleton.bones.length).toBeLessThanOrEqual(32)
       const at = newCreaturePose(4), point = new THREE.Vector3()
       const sample = (feed: number, stride: number) => {
         standPose(member,member,ground,at)
@@ -95,11 +109,63 @@ it.each([false,true])('keeps the buck connected over planted feet and drinks fro
       bank = false
       slope = .23
       for (const stride of [.1,.5,.85]) sample(0,stride)
+      sample(0,0)
+      // A planted hoof must not make its hock jump when a reach takes
+      // over the same goal on a slope.
+      for (const [i,leg] of rig.legs.entries()) {
+        const limb = spec.species.legs[i], turn = new THREE.Quaternion()
+        const wrist = new THREE.Vector3(), at = new THREE.Vector3()
+        placeOf(leg.cannon,root,wrist)
+        placeOf(leg.foot,root,at,turn)
+        solveLimb(leg,root,limb,{ at, turn, pole:new THREE.Vector3(limb.fore ? -1 : 1,0,0) })
+        placeOf(leg.cannon,root,point)
+        expect(point.distanceTo(wrist)).toBeLessThan(.0005)
+      }
       slope = 0
       expect(sample(1,0).distanceTo(grazing)).toBeLessThan(1e-7)
+      // Look straight at the outside of the right eye. The frontmost
+      // surface over the pupil changes from cornea to lid during a blink.
+      const face = root.getObjectByName('Poll')!
+      const gaze = root.getObjectByName('Gaze')!
+      const pupil = new THREE.Vector3(), hit = new THREE.Vector3()
+      const ray = new THREE.Ray(new THREE.Vector3(),new THREE.Vector3(0,0,-1))
+      const corners = [new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()]
+      const visible = (time: number) => {
+        animate(time,{feed:0, alert:0, turn:0, pace:0, rest:0, stride:0})
+        top.updateMatrixWorld(true)
+        const local = face.matrixWorld.clone().invert()
+        pupil.setFromMatrixPosition(gaze.matrixWorld).applyMatrix4(local)
+        ray.origin.copy(pupil).z = 1
+        let surface = '', z = -Infinity
+        for (const mesh of meshes) {
+          if (!mesh.name.includes('near ')) continue
+          const place = skinPlacer(mesh,local), indices = mesh.geometry.index!.array
+          for (let i = 0; i < indices.length; i += 3) {
+            for (let j = 0; j < 3; j++) place(indices[i+j],corners[j])
+            if (ray.intersectTriangle(corners[0],corners[1],corners[2],false,hit) && hit.z > z) {
+              surface = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(indices[i])].name
+              z = hit.z
+            }
+          }
+        }
+        return surface
+      }
+      expect(visible(2.7)).toBe('Gaze')
+      expect(visible(0)).toBe('Eyelids')
+      expect(gaze.scale.toArray()).toEqual([1,1,1])
+      // Touchdown and liftoff for each foreleg, including the opposite
+      // phases of the walk and trot. A blade leaning backwards causes a shelf.
+      for (const gait of [spec.species.walk,spec.species.fast]) {
+        for (const [i,leg] of rig.legs.entries()) {
+          if (!spec.species.legs[i].fore) continue
+          for (const part of [0,gait.duty]) {
+            animate(2.7,{feed:0, alert:0, turn:0, pace:1, rest:0, gait, stride:gait.phases[i]+part})
+            expect(leg.upper.parent!.rotation.z * (part ? -1 : 1)).toBeGreaterThan(0)
+          }
+        }
+      }
+    } finally {
+      batch.dispose()
+      palette.dispose()
     }
-  } finally {
-    batch.dispose()
-    palette.dispose()
-  }
-})
+  })
