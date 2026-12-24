@@ -257,4 +257,48 @@ describe('easing at the first thermal step', () => {
     expect(g.noteThermal(THERMAL_EARLY_AT)).toBeNull()
     expect(g.level).toBe(1)
   }))
+
+  const drawn = (g: QualityGovernor) => { const s = g.settings; return [s.pixelRatio, s.post, s.taauScale ?? 0, s.terrainRadius ?? 0] }
+  const noMoreThan = (now: number[], held: number[]) => now.every((v, i) => v <= held[i])
+
+  // The bug: with post effects already held off, the next place on the ladder draws the same, so
+  // the experiment recorded a shed and the phone drew exactly what it drew before.
+  it('sheds something real when post effects are already held off', () => on(() => {
+    const g = new QualityGovernor({ level: 3, devicePixelRatio: 2, maxRatio: 1.5 })
+    g.setPostActive(true)
+    ;(g as unknown as { postHeldOff: boolean }).postHeldOff = true
+    const before = drawn(g)
+    expect(g.noteThermal(THERMAL_EARLY_AT)?.reason).toBe('thermal')
+    const after = drawn(g)
+    expect(after).not.toEqual(before)
+    expect(noMoreThan(after, before)).toBe(true)
+  }))
+
+  // The bug: the hold was a place on the ladder, and the ladder is rebuilt when post effects
+  // start or the screen changes, so a warm phone climbed back past the step it had shed.
+  it('still holds after the ladder is rebuilt under it', () => on(() => {
+    for (const rebuild of [(g: QualityGovernor) => g.setPostActive(true), (g: QualityGovernor) => g.setDevicePixelRatio(3), (g: QualityGovernor) => g.setResolution(0.75)]) {
+      const g = new QualityGovernor({ level: 2, devicePixelRatio: 2, maxRatio: 1.5 })
+      g.noteThermal(THERMAL_EARLY_AT)
+      rebuild(g)
+      const held = drawn(g)
+      for (let i = 0; i < 6000; i++) g.sample(10, true)
+      expect(noMoreThan(drawn(g), held)).toBe(true)
+      expect(g.level).toBe(2)
+    }
+  }))
+
+  // The bug: after slow frames shed further, a recovery that jumps several steps at once landed
+  // past the held step, because only the place it started from was checked.
+  it('recovers from a further shed only as far as the held step, on every level', () => on(() => {
+    for (const level of [1, 2, 3, 4, 5] as QualityLevel[]) for (const post of [false, true]) {
+      const g = new QualityGovernor({ level, devicePixelRatio: 2.625, maxRatio: 2.625, levelPinned: true, taauAuto: true, terrainAuto: true })
+      if (post) g.setPostActive(true)
+      if (!g.noteThermal(THERMAL_EARLY_AT)) continue
+      const held = drawn(g)
+      for (let i = 0; i < 3000; i++) g.sample(60, true)
+      for (let i = 0; i < 30000; i++) { g.sample(8, true); if (!noMoreThan(drawn(g), held)) break }
+      expect(noMoreThan(drawn(g), held), `level ${level}, post ${post}`).toBe(true)
+    }
+  }))
 })
