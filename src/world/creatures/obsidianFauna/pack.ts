@@ -185,6 +185,9 @@ export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number,
     }
     const beat = Math.sin(safe * .7 + own)
     look.tilt = standing * visiting * .5 * beat * beat * beat
+    // A short chirp now and then while it stands looking, each on its own beat.
+    const call = mod(safe + own * 1.9, 3.7)
+    look.jaw = standing * visiting * ease(call / .08) * ease((.3 - call) / .12) * .6
   }
 
   // Lookout: periscopes, and the shared tilt.

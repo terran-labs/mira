@@ -411,7 +411,10 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     for (let i = 0; i < animals.length; i++) {
       const animal = animals[i], { member, root, pose, frame, look } = animal
       if (!packNear) { root.visible = false; hideShield(animal); animal.eased = false; continue }
-      emberlingPose(pack, i, shown, land, pose, frame, gazing ? gaze : undefined, animal.trip)
+      // The late one has not noticed the visitor yet: until its own walk begins it is still
+      // looking at whatever it was looking at, while the other four are already on their way.
+      const oblivious = i === EMBERLING_LATE && animal.trip !== undefined && shown < animal.trip.start
+      emberlingPose(pack, i, shown, land, pose, frame, gazing && !oblivious ? gaze : undefined, animal.trip)
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range * reach) ** 2
       root.userData.level = distance > (mid * reach) ** 2 || !close && distance > (near * reach) ** 2 ? 2
