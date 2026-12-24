@@ -286,6 +286,8 @@ test('work older than a week when the page began is listed and counted, and coun
   // Notes in a place the rescue never opens do not undo the backup of the rest, and the row still says that they are not in it.
   const noted = judge(record({ worktrees: [tree({ bundled: 'commits bundled Dec 24, 3:00 PM', untracked: 4, places: [{ place: '/wt/12/.runtime', files: 4 }] })] }))
   assert.deepEqual([noted.older.safe, noted.rows[0].reasons[0].text, noted.rows[0].notes], [1, 'Backed up, undecided: 2 commits on no remote branch, commits bundled Dec 24, 3:00 PM.', ['4 files in .runtime, never opened and never copied.']])
+  // Nothing is left here but such notes: what was copied before says nothing about them.
+  assert.match(judge(record({ worktrees: [tree({ unpushed: 0, untracked: 4, copied: 'copied Dec 24, 3:00 PM', backedUp: 'copied Dec 24, 3:00 PM', places: [{ place: '/wt/11/.runtime', files: 4 }] })] })).rows[0].reasons[0].text, /^On this disk only: 4 /)
   const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, stoppers: [], headline: '', rows, older })
   assert.ok(html.indexOf('3 worktrees and branches nobody has touched for over a week') < html.indexOf('<article')); assert.match(html, /1 are backed up. 2 are on this Mac only/)
   // Newer work is as red with a bundle as without one: somebody still has to push it or drop it.
@@ -546,6 +548,12 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     collected(); assert.equal(await hidden(), 0); assert.equal(await hidden(), 0)
     const cut = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'cut from it'), asked = (within) => readHidden(repo, out, { within }).rows.map((h) => h.verdict)
     assert.deepEqual([asked(null), asked(cut), asked(amended)], [['passed'], ['open'], ['passed']])
+    // Bug: a production release put such commits on main, and failures that had been cleared came back.
+    const ground = git('rev-parse', 'origin/main'), main = (tip) => git('push', '-q', '--force', 'origin', `${tip}:refs/heads/main`)
+    const shipped = (tip) => { main(tip); try { return asked(null) } finally { main(ground) } }
+    // The branch shipped with its fix. Then the failing commit itself, which that pass says nothing about. Then with a pass that holds it.
+    assert.deepEqual([shipped(amended), shipped(cut)], [['passed'], ['open']])
+    collected({ ...pass(cut), job: '1224-130000-run-ccccccccc' }); assert.deepEqual(shipped(cut), ['passed'])
     // An open failure stays however old it is. Only one that a pass has cleared is let go, after 60 days.
     const kept = (days, ...passes) => {
       const folder = join(out, `aged-${days}`); mkdirSync(folder)

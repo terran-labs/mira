@@ -32,6 +32,8 @@ test('a job with no usable result is lost, never passed', () => {
   assert.equal(stateOf(job('a', { rc: 'replaced' }), []), 'replaced')
   // Bug: a job the queue had skipped, because its branch had moved on, read as a failed test.
   assert.equal(stateOf(job('a', { rc: 'stale' }), ['NEXUS SKIPPED stale a: fix/1008-x has moved on']), 'replaced')
+  // Bug: a job its own thread had withdrawn was shown as lost, for that thread to look at.
+  assert.equal(stateOf(job('a', { rc: 'dropped' }), ['NEXUS DROPPED a']), 'replaced')
   assert.equal(stateOf(job('a', { rc: 'a word nobody knows yet' }), ['x']), 'lost')
   // Bug: a job whose result file was gone read as passed.
   assert.equal(rowOf(job('a', { lines: [] })).state, 'lost')

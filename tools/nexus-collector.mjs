@@ -54,7 +54,8 @@ const checkFailed = (l) => CHECK_FAILED.test(l) && !FAILED_FILE.test(l) && !TYPE
  */
 export function stateOf(job, lines) {
   if (job.folder !== 'done') return job.folder
-  if (job.rc === 'replaced' || job.rc === 'stale') return 'replaced' // stale: skipped, because its branch has moved on
+  // Nobody has to look at these: a newer job took its place, its branch has moved on, or somebody withdrew it.
+  if (['replaced', 'stale', 'dropped'].includes(job.rc)) return 'replaced'
   if (job.unmeasured || (typeof job.rc === 'string' && job.rc !== 'time limit')) return 'lost' // interrupted, unmeasured, or a word the queue learnt later
   if (job.rc !== 0) return 'failed'
   if (!lines.length) return 'lost' // it ended 0 and nobody can say what it found

@@ -42,8 +42,10 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
 }
 
 /**
- * The commit graph above origin/main, read once: asking git about each pair of commits took minutes.
- * contains(b, a): b holds a. knows(c): c is here and not on main. released(c): c is on main or on a train,
+ * The commit graph, read once: asking git about each pair of commits took minutes. It is the whole graph.
+ * When it stopped at origin/main, every production release brought back failures that had been cleared: their
+ * commits were on main by then, and nothing could be seen to contain them.
+ * contains(b, a): b holds a. here(c): this checkout has c. released(c): c is on main or on a train,
  * the ground under many branches and no one branch's own work. branchOf(c, issue): the work branch on
  * origin that holds c, by its tip if one does, else the one for that issue, else the only one.
  * ranOn(c, name): a run on c was a run of that branch: c is its tip, or no other branch holds c.
@@ -53,11 +55,9 @@ export function commitGraph(root, commits) {
   const refs = git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin']).split('\n').filter(Boolean).map((l) => l.split(' ')).filter(([, name]) => name !== 'HEAD' && name !== 'main')
   const wanted = [...new Set([...commits.filter(Boolean), ...refs.map(([sha]) => sha)])]
   const here = wanted.length ? git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], wanted.join('\n')).split('\n').filter((l) => l.endsWith(' commit')).map((l) => l.split(' ')[0]) : []
-  const children = new Map(), known = new Set(), present = new Set(here)
-  // Nexus has git 2.39, which takes no option from its input, so main is left out by a name with a ^.
-  if (here.length) for (const line of git(['rev-list', '--parents', '--stdin'], [...here, '^origin/main'].join('\n')).split('\n').filter(Boolean)) {
+  const children = new Map(), present = new Set(here), main = new Set(git(['rev-list', 'origin/main']).split('\n'))
+  if (here.length) for (const line of git(['rev-list', '--parents', '--stdin'], here.join('\n')).split('\n').filter(Boolean)) {
     const [commit, ...parents] = line.split(' ')
-    known.add(commit)
     for (const p of parents) children.has(p) ? children.get(p).push(commit) : children.set(p, [commit])
   }
   const above = new Map()
@@ -71,14 +71,14 @@ export function commitGraph(root, commits) {
   }
   const contains = (b, a) => Boolean(a) && (a === b || holders(a).has(b))
   const trains = refs.filter(([, name]) => name.startsWith('release/')), work = refs.filter(([, name]) => !/^(release|preview)\//.test(name))
-  const released = (c) => present.has(c) && (!known.has(c) || trains.some(([sha]) => contains(sha, c)))
+  const released = (c) => present.has(c) && (main.has(c) || trains.some(([sha]) => contains(sha, c)))
   const holding = (c) => (released(c) ? [] : work.filter(([sha]) => contains(sha, c)))
   const branchOf = (commit, issue) => {
     const on = holding(commit)
     return (on.find(([sha]) => sha === commit) ?? on.find(([, name]) => issue && issueOf(name) === issue) ?? (on.length === 1 ? on[0] : null))?.[1] ?? null
   }
   const ranOn = (commit, branch) => { const on = holding(commit); return on.some(([sha, name]) => name === branch && (sha === commit || on.length === 1)) }
-  return { contains, knows: (c) => known.has(c), released, branchOf, ranOn }
+  return { contains, here: (c) => present.has(c), released, branchOf, ranOn }
 }
 
 /**
@@ -102,9 +102,10 @@ export function readHidden(root, folder, { within = null } = {}) {
     if (within && !graph.contains(within, pass.tip)) return false
     if (graph.contains(pass.tip, failed.tip)) return true
     // The fix may have been folded into the commit that failed. Then the pass was a run of the same branch,
-    // and not of a commit the failed one was built on, which says nothing about it.
+    // and not of a commit the failed one was built on, which says nothing about it. A pass that was once found
+    // to be the branch's own stays that after the branch has shipped, when its commit is the train's too.
     const name = branch(failed)
-    return Boolean(name) && (named(pass) === name || graph.ranOn(pass.tip, name)) && graph.knows(pass.tip) && !graph.contains(failed.tip, pass.tip)
+    return Boolean(name) && (names.get(pass.job) === name || named(pass) === name || graph.ranOn(pass.tip, name)) && graph.here(pass.tip) && !graph.contains(failed.tip, pass.tip)
   }
   const rows = hiddenFailures(jobs, { settled, proves }).map((j) => ({ ...j, branch: branch(j) }))
   return { readAt: usable ? at(record.goodAt) : null, graph, rows, keep: worthKeeping(jobs, rows, graph) }
