@@ -176,7 +176,7 @@ test('a dry run against the discard port is a rehearsal; any other failure in it
   }
   const other = 'FAIL Error: the plaza has no floor'
   assert.deepEqual([row('9', refused, other).meantToFail, row('9', refused, other).failedChecks], [null, [other]])
-  assert.equal(row('9', refused, ...one(1)).meantToFail, null)
+  assert.equal(row('9', refused, ' FAIL  tests/x.test.ts > x', '      Tests  1 failed (1)').meantToFail, null)
   assert.equal(row('9', refused, 'src/a.ts(1,1): error TS2304: no').meantToFail, null)
   assert.equal(rowOf(job('b', { evidence: [[refused]] })).meantToFail, null) // the job itself never said that it aims there
 })
@@ -190,13 +190,13 @@ test('every row carries the fields the ledger clears a failure by, and the recor
 
 // Bug: a first read too long for its time limit was never written down, so every later run began it again.
 test('a read in parts keeps what it has, and is good only at the end', () => {
-  const old = { ...merge(null, { now: T, jobs: [job('a')] }, at(0)), fields: 2 }
+  const now = merge(null, { now: T, jobs: [job('a')] }, at(0)), old = { ...now, fields: 2 }
   const half = merge(old, { now: T + 50, more: true, jobs: [job('b')] }, at(100))
-  assert.deepEqual([half.ok, half.goodAt, half.fields, half.readTo, half.reading, half.rows.length], [false, at(0), 2, T + 50, record.fields, 2])
+  assert.deepEqual([half.ok, half.goodAt, half.fields, half.readTo, half.reading, half.rows.length], [false, at(0), 2, T + 50, now.fields, 2])
   const cut = unreachable(half, 'Nexus could not be read: timed out', at(110))
-  assert.deepEqual([cut.fields, cut.readTo, cut.reading], [2, T + 50, record.fields])
+  assert.deepEqual([cut.fields, cut.readTo, cut.reading], [2, T + 50, now.fields])
   const whole = merge(cut, { now: T + 90, more: false, jobs: [job('c')] }, at(120))
-  assert.deepEqual([whole.ok, whole.goodAt, whole.fields, whole.rows.length], [true, at(120), record.fields, 3])
+  assert.deepEqual([whole.ok, whole.goodAt, whole.fields, whole.rows.length], [true, at(120), now.fields, 3])
 })
 
 // Bug: a program stopped at its time limit gave 1, which is how grep says that it found nothing.
