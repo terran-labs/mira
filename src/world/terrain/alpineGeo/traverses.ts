@@ -97,14 +97,6 @@ export const BENCH_TRAVERSES = {
   /** Pieces this far (m) from every landing are routed first, so climbs open separate places. */
   placeSpacing: 300,
   /**
-   * #1009's places: ground this high over the pad (m) a Buggy reaches, in pieces of at least placeArea (m2).
-   * The first pass keeps a climb only if it opens a new one: it starts below the line and the ground it opens
-   * above the line joins none reached before. Eight climbs on 349433 had opened two places, most of them
-   * starting from a high alp already reached and adding to it.
-   */
-  placeLine: 85,
-  placeArea: 2000,
-  /**
    * Longest move of the search, in cells. Eight neighbours could not climb at all: on a 0.8 face every step but
    * one along the contour rises at 0.57 or more. Moves to every cell up to routeMove away turn in steps of about
    * 11 degrees, enough to climb at routeGrade across a face up to about 1.
@@ -254,8 +246,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   type Box = { i0: number; j0: number; w: number; h: number }
   const inBox = (b: Box, i: number, j: number) => wrapI(i - b.i0) <= b.w && wrapI(j - b.j0) <= b.h
   /** Spread `out` from `seeds` (vertices already set in it) over ground a vehicle holds, inside `box` if given. */
-  /** Flood from `seeds` within the Buggy's climb; the seeds and every cell it reaches are queue[0, return). */
-  const spread = (out: Uint8Array, seeds: ArrayLike<number>, box?: Box): number => {
+  const spread = (out: Uint8Array, seeds: ArrayLike<number>, box?: Box): void => {
     let a = 0, b = 0
     for (let s = 0; s < seeds.length; s++) queue[b++] = seeds[s]
     while (a < b) {
@@ -272,7 +263,6 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
         out[r] = 1; run[r] = onRoad ? run[from] + 1 : 0; queue[b++] = r
       }
     }
-    return b
   }
   const flood = (): Uint8Array => {
     const out = new Uint8Array(n * n), seeds: number[] = []
@@ -373,7 +363,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
   }
   // In rounds: ground a traverse opens holds the next round's starts, so climbs chain up the massif instead of
   // all starting from what the pad reached before any was cut (none then got above about 75 m).
-  const local = new Uint8Array(n * n), fresh = new Uint8Array(n * n), placeY = padY + T.placeLine
+  const local = new Uint8Array(n * n)
   for (let round = 0; round < T.rounds && traverses.length < T.maxTraverses; round++) {
   const placedBefore = traverses.length
   // Each target, biggest first (double above 85 m), routed from the edge of the ground already reached. One
@@ -386,7 +376,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     if (routed.has(goal.id) || reach[goal.k] || (apart && !spaced(goal))) continue
     routed.add(goal.id)
     goalTop = goal.top
-    const best = route(goal, apart)
+    const best = route(goal)
     if (!best) continue
     const s = { x: best.pts[0], z: best.pts[1], y: best.pts[2] }
     high = s.y >= padY + 60
@@ -427,29 +417,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       options.misses?.push({ x: goal.xs[0], z: goal.zs[0], y: goal.y, top: goal.top, area: goal.area, reason: 'unreached', gap: 0, rise: 0, fromX: Math.round(s.x), fromZ: Math.round(s.z) })
       continue
     }
-    const got = spread(reach, opened)
-    if (apart) {
-      // A new place, or the climb waits for the second pass: the ground it opened above the line must be its
-      // own (no neighbour reached before above the line) and at least placeArea.
-      let hi = 0, joined = false
-      for (let q = 0; q < got; q++) fresh[queue[q]] = 1
-      for (let q = 0; q < got && !joined; q++) {
-        const k = queue[q]
-        if (heights[k] <= placeY) continue
-        hi++
-        const i = k % n, j = (k - i) / n
-        for (let dj = -1; dj <= 1 && !joined; dj++) for (let di = -1; di <= 1; di++) {
-          const r = wrapI(j + dj) * n + wrapI(i + di)
-          if (reach[r] && !fresh[r] && heights[r] > placeY) { joined = true; break }
-        }
-      }
-      for (let q = 0; q < got; q++) fresh[queue[q]] = 0
-      if (joined || hi * cell * cell < T.placeArea) {
-        for (let q = 0; q < got; q++) reach[queue[q]] = 0
-        undo(kept0); fail('samePlace'); routed.delete(goal.id)
-        continue
-      }
-    }
+    spread(reach, opened)
     for (const k of kept0.cells) clear[k] = 1
     for (let k = 0; k < best.pts.length; k += 4) taken.push(best.pts[k], best.pts[k + 1])
     // The path as the bench ground reads it: each point's floor as a disc, centred between its bitten
@@ -490,8 +458,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
    * routeFloor, so it rests where the ground eases. The grade is read on the floor's tightest edge through each
    * bend: the roads branch found a 17 degree step on the inside of a curve its centre line held to grade.
    */
-  /** The route to `goal`; `low`: it may not touch ground reached above the place line (a climb to a new place). */
-  function route(goal: Target, low = false): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
+  function route(goal: Target): { pts: number[]; shape: number[]; end: 'landing' | 'join' } | null {
     const ox = goal.xs[0], oz = goal.zs[0]
     let minX = 0, maxX = 0, minZ = 0, maxZ = 0
     for (let q = 0; q < goal.xs.length; q++) {
@@ -517,7 +484,6 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       gk[l] = k; hs[l] = sum / (2 * B + 1)
       const x = (i0 + di) * cell - half, z = (j0 + dj) * cell - half
       if (options.protect?.[k] || options.water?.[k] || kept(x, z, T.minWidth)) bar[l] = 1
-      if (low && reach[k] && heights[k] > placeY) bar[l] = 1
     }
     // Per cell: barred for a tread (reserved, water, kept, a face too steep or a crag off its average).
     const face = new Float32Array(N)
