@@ -19,7 +19,7 @@ export type PathBrushKind = 'road' | 'river'
 const DRAG_STEP = 14
 
 export const PATH_BRUSHES: readonly { readonly path: PathBrushKind; readonly name: string; readonly blurb: string; readonly icon: string }[] = [
-  { path: 'road', name: 'Lay a road', blurb: 'Drag a line, or click point after point. It is graded and paved like the roads already here, and joins them.', icon: 'M7 21L10 3M17 21L14 3M12 5v2M12 11v2M12 17v2' },
+  { path: 'road', name: 'Lay a road', blurb: 'Drag a line, or click point after point. It is graded and paved like the roads already here, joins them, and stops at the shore.', icon: 'M7 21L10 3M17 21L14 3M12 5v2M12 11v2M12 17v2' },
   { path: 'river', name: 'Start a river', blurb: 'Click a source. The water runs downhill by itself to the sea, a lake, or a hollow where it pools.', icon: 'M12 2c2.5 3.5 4 5.6 4 7.5a4 4 0 0 1-8 0C8 7.6 9.5 5.5 12 2zM4 22c3 0 3-3 6-3s3 3 6 3 3-3 4-3' },
 ]
 
@@ -38,8 +38,8 @@ export function pathHint(kind: PathBrushKind, paths: PlayerPaths, drawing: boole
     return { text: `${touch ? 'Tap a source, then press Shape.' : 'Click a source on high ground.'} Gravity picks the course.${lava}`, can: true }
   }
   if (!drawing && paths.r.length >= MAX_ROADS) return { text: 'This world has all the roads it can hold. Undo or clear some.', can: false }
-  if (drawing) return { text: `${touch ? 'Tap, then press Shape,' : 'Click'} to carry the road on. Choose the road brush again to start a new one.`, can: true }
-  return { text: touch ? 'Tap where the road starts, then press Shape. Each tap after carries it on.' : 'Drag a line, or click point after point.', can: true }
+  if (drawing) return { text: `${touch ? 'Tap, then press Shape,' : 'Click'} to carry the road on. It stops at the water's edge. Choose the road brush again to start a new one.`, can: true }
+  return { text: `${touch ? 'Tap where the road starts, then press Shape. Each tap after carries it on.' : 'Drag a line, or click point after point.'} A road stops at the water's edge.`, can: true }
 }
 
 /**

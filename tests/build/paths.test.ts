@@ -14,7 +14,7 @@ import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/wo
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import {
-  MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, parsePaths, pathsKey, riverBankSlope, type PlayerPaths,
+  MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, parsePaths, pathsKey, playerRoad, riverBankSlope, type PlayerPaths,
 } from '../../src/world/terrain/playerPaths'
 
 function synthetic(height: (x: number, z: number) => number, settings: Record<string, number> = {}, n = 257, cell = 4): TerrainData {
@@ -130,12 +130,41 @@ describe('a river finds its own course', () => {
     for (let i = 1; i < river.points.length; i++) expect(river.points[i].y).toBeLessThanOrEqual(river.points[i - 1].y)
   })
 
+  it('runs on across the edge of the tile, as the world itself does', () => {
+    // A valley whose floor lies 100 m past the +x edge, so the river must cross it to get there.
+    const size = 256 * 4, half = size / 2, floor = -half + 100
+    const d = synthetic((x, z) => 20 - 10 * Math.cos((2 * Math.PI * (x - floor)) / size) + Math.abs(z) * 0.01, { landlocked: 1 })
+    const before = d.heights.slice()
+    applyPlayerRivers(d, { v: 1, r: [], s: [[half - 150, 0]] })
+    const river = d.lava.rivers[0]
+    expect(Math.max(...river.points.map(p => p.x))).toBeGreaterThan(half + 40)
+    // Carved on both sides of the seam, and the tile still wraps.
+    const n = d.resolution, row = Math.round(half / d.cell) * n
+    expect(d.heights[row + 5]).toBeLessThan(before[row + 5])
+    expect(d.heights[row + n - 6]).toBeLessThan(before[row + n - 6])
+    expect(periodic(d)).toBe(true)
+    expect(d.heights.every(Number.isFinite)).toBe(true)
+  })
+
   it('pours nothing on a dry planet', () => {
     const d = synthetic((x) => 30 - x * 0.04, { dry: 1 })
     const before = d.heights.slice()
     expect(applyPlayerRivers(d, { v: 1, r: [], s: [[-300, 0]] })).toBe(0)
     expect(d.lava.rivers).toEqual([])
     expect(Array.from(d.heights)).toEqual(Array.from(before))
+  })
+})
+
+describe('a drawn road', () => {
+  it('stops at the shore instead of running underwater', () => {
+    // Ground falling east into the sea at x = 300.
+    const d = synthetic((x) => 12 - x * 0.04)
+    const road = playerRoad(d, [-200, 0, 100, 0, 420, 0])
+    expect(road).not.toBeNull()
+    const last = road!.points[road!.points.length - 1]
+    expect(last.x).toBeLessThan(300)
+    for (const p of road!.points) expect(12 - p.x * 0.04).toBeGreaterThan(0)
+    expect(playerRoad(d, [350, 0, 450, 0])).toBeNull()
   })
 })
 

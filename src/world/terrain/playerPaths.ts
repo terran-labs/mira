@@ -20,7 +20,7 @@ import { defineParam } from '../../../shared/params'
 import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
 import { carveLake } from './inlandLakes'
 import { findDrops, lavaSurfaceAt, type LavaPool, type LavaRiver, type LavaRiverPoint } from './lava'
-import { visitNearPolyline, withinPolyline } from './raster'
+import { withinPolyline } from './raster'
 import { flattenRoads, type Road } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER, ROAD_WIDTH } from './roadConstants'
 import { isLandlocked } from './settings'
@@ -140,6 +140,34 @@ function sealEdges(g: Grid): void {
     g.h[g.m * g.n + i] = g.h[i]
   }
 }
+/**
+ * Visit every grid sample within `radius` of a polyline, wrapping across the tile's edge: the
+ * points keep running past +-size/2 and each sample is visited at its index on this tile (as the
+ * world's own river carve does, lava.ts wrapGridIndex). Indices are in [0, n - 2]; sealEdges
+ * mirrors the closing row and column afterwards.
+ */
+function visitNearWrapped(g: Grid, pts: readonly { x: number; z: number }[], radius: number, visit: (i: number, dist: number, seg: number, t: number) => void): void {
+  const { n, m, cell, half } = g
+  const wrap = (k: number): number => ((k % m) + m) % m
+  for (let s = 0; s + 1 < pts.length; s++) {
+    const a = pts[s], b = pts[s + 1]
+    const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz
+    const x0 = Math.floor((Math.min(a.x, b.x) - radius + half) / cell), x1 = Math.ceil((Math.max(a.x, b.x) + radius + half) / cell)
+    const z0 = Math.floor((Math.min(a.z, b.z) - radius + half) / cell), z1 = Math.ceil((Math.max(a.z, b.z) + radius + half) / cell)
+    for (let iz = z0; iz <= z1; iz++) {
+      const z = -half + iz * cell
+      const row = wrap(iz) * n
+      for (let ix = x0; ix <= x1; ix++) {
+        const x = -half + ix * cell
+        let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+        t = t < 0 ? 0 : t > 1 ? 1 : t
+        const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z)
+        if (d <= radius) visit(row + wrap(ix), d, s, t)
+      }
+    }
+  }
+}
+
 const smooth = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 // ---------------------------------------------------------------------------------------------
@@ -170,8 +198,6 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
   const maxSteps = Math.ceil(tuning.length / STEP)
   // Rivers that existed before this one, to join; never itself.
   const others = lava.rivers.slice()
-  // The bed is carved on this tile, so the course stays clear of its edge and pools before it.
-  const inside = g.half - tuning.half - 48
   for (let step = 0; step <= maxSteps; step++) {
     pts.push({ x, z, g: here })
     if (here <= sea + 0.2) return { points: pts, end: 'sea' }
@@ -213,7 +239,6 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
       }
       if (!found) return { points: pts, end: 'pond' }
     }
-    if (Math.abs(bx) > inside || Math.abs(bz) > inside) return { points: pts, end: 'pond' }
     x = bx; z = bz; here = bh
   }
   return { points: pts, end: 'length' }
@@ -275,7 +300,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   // so there is no wall or step to be trapped behind. Under a road the floor is a ford, no deeper
   // than FORD_DEPTH. The ground is only ever lowered.
   const reach = half + 40
-  visitNearPolyline(data, points, false, reach, (i, d, seg, t) => {
+  visitNearWrapped(g, points, reach, (i, d, seg, t) => {
     const a = points[seg], b = points[seg + 1]
     const s = a.y + (b.y - a.y) * t
     const onRoad = smooth(ROAD_FLAT_HALF + 6, ROAD_FLAT_HALF, data.roadDist[i])
@@ -316,6 +341,13 @@ export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning:
  * heights following the ground but smoothed and held under the world's steepest grade, so
  * flattenRoads lays it as it lays the generated roads (bed, shoulders, paint distance, fords).
  */
+/** How far above standing water the ground must be for a road on it, m. */
+const SHORE_CLEAR = 0.4
+/** The standing water at (x, z) when the roads are laid: the sea, and any lake or pool already made. */
+function waterAt(data: TerrainData, x: number, z: number): number {
+  return lavaSurfaceAt(data.lava, x, z, isLandlocked(data.settings) ? -Infinity : 0)
+}
+
 export function playerRoad(data: TerrainData, line: readonly number[]): Road | null {
   const g = gridOf(data)
   const pts: { x: number; z: number }[] = []
@@ -325,6 +357,14 @@ export function playerRoad(data: TerrainData, line: readonly number[]): Road | n
     for (let k = 0; k < steps; k++) pts.push({ x: ax + (bx - ax) * (k / steps), z: az + (bz - az) * (k / steps) })
   }
   pts.push({ x: line[line.length - 2], z: line[line.length - 1] })
+  // A road does not run underwater: it starts at its first dry point and stops at the shore.
+  const wet = (p: { x: number; z: number }): boolean => groundAt(g, p.x, p.z) < waterAt(data, p.x, p.z) + SHORE_CLEAR
+  const first = pts.findIndex(p => !wet(p))
+  if (first < 0) return null
+  let end = first
+  while (end + 1 < pts.length && !wet(pts[end + 1])) end++
+  pts.splice(end + 1)
+  pts.splice(0, first)
   if (pts.length < 2) return null
   let ys = pts.map(p => groundAt(g, p.x, p.z))
   // Smooth the profile.
