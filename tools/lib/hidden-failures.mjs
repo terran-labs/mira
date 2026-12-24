@@ -54,7 +54,8 @@ export function commitGraph(root, commits) {
   const wanted = [...new Set([...commits.filter(Boolean), ...refs.map(([sha]) => sha)])]
   const here = wanted.length ? git(['cat-file', '--batch-check=%(objectname) %(objecttype)'], wanted.join('\n')).split('\n').filter((l) => l.endsWith(' commit')).map((l) => l.split(' ')[0]) : []
   const children = new Map(), known = new Set(), present = new Set(here)
-  if (here.length) for (const line of git(['rev-list', '--parents', '--stdin'], [...here, '--not', 'origin/main'].join('\n')).split('\n').filter(Boolean)) {
+  // Nexus has git 2.39, which takes no option from its input, so main is left out by a name with a ^.
+  if (here.length) for (const line of git(['rev-list', '--parents', '--stdin'], [...here, '^origin/main'].join('\n')).split('\n').filter(Boolean)) {
     const [commit, ...parents] = line.split(' ')
     known.add(commit)
     for (const p of parents) children.has(p) ? children.get(p).push(commit) : children.set(p, [commit])
