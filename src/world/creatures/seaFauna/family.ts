@@ -26,7 +26,8 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { SwimBody } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
-import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
+import { randomStream, type Coat } from '../worldFauna/sculpt'
+import { seaSkin } from './skin'
 
 export interface SeaFamilyContext { data: TerrainData; game: Game }
 
@@ -190,7 +191,7 @@ export function mountSeaFamily<P>(
   }
   current()
 
-  const palette = materials(mobile)
+  const palette = seaSkin(mobile)
   const batch = new FaunaBatch()
   const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
   const fields = new SeaFields(scene, data.size, mobile)

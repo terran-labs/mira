@@ -41,7 +41,8 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { BowRide, Visit } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimBody, type SwimPose } from '../swim/pose'
 import { FaunaBatch } from '../worldFauna/batch'
-import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
@@ -125,7 +126,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   }
   current()
 
-  const palette = materials(mobile)
+  const palette = seaSkin(mobile)
   const batch = new FaunaBatch()
   const coat: Coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
   // The pod's size is the plan's whatever the sea, so the draw is built once.
