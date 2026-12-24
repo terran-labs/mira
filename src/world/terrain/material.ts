@@ -2947,6 +2947,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .mul(float(fine).mul(0.08).add(0.96)).toVar()
             const soil = mix(color(0x4e4236), color(0x655748), smoothstep(-0.6, 0.6, n2)).toVar()
             const scree = mix(color(0x6a655d), color(0x948e83), smoothstep(-0.4, 0.4, n2.add(float(fine).mul(0.5)))).toVar()
+            // Grit as crisp as the rock beside it (round 5: the soil read as lower resolution than the mountain):
+            // pebbles and dark grains about 20 cm across with hard edges, near the camera only.
+            const grain = float(0).toVar()
+            If(fineFade.greaterThan(0.001), () => { grain.assign(mx_noise_float(pN.mul(5.5).add(7.9)).mul(fineFade)) })
+            const pebbles = smoothstep(0.3, 0.4, grain).toVar()
+            const grains = smoothstep(0.28, 0.38, grain.negate()).toVar()
+            const gritty = (c: GroundNode) => mix(mix(c, c.mul(1.32), pebbles.mul(0.7)), c.mul(0.7), grains.mul(0.6))
+            soil.assign(gritty(soil))
+            scree.assign(gritty(scree))
             // The tread: grit and soil at two scales with soft edges, grass in tufts that thin toward the
             // edges and sit in darker soil, granite slab breaking through in broken patches.
             // The large scale is the ground's own mid noise (about 11 m), so the stage adds no lookup for it.

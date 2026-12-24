@@ -4,6 +4,7 @@ import { alpineGeomorph } from './geomorph'
 import { carveGraniteShelves, GOAT_LEDGES, ROAD_ENVELOPE } from './shelves'
 import { carveGraniteFissures, FISSURES } from './fissures'
 import { dressFissureBeds } from './fissureDressing'
+import { findBenchPatches } from './benchPatches'
 import { visitNearPolyline } from '../raster'
 import type { TerrainData } from '../generate'
 import { alpineReservedSites, alpineRoadClearance } from '../alpineLandform'
@@ -81,6 +82,27 @@ export const graniteFissuresPass: TerrainPass = {
     data.graniteFissures = { clefts: fissures.clefts, gullies: fissures.gullies, bed: fissures.bed }
     // What the bare ground is made of, for the shading and everything else that reads the rock mask.
     dressFissureBeds(data)
+  },
+}
+
+/**
+ * Bench patches (#820, alpineGeo/benchPatches.ts): the level treads and the ramps between them, for the
+ * goats. After the shelves and the fissures, so it reads the ground every carve has left: a tread a cleft
+ * cut in two is two treads. Data only, the ground is unchanged, so any world of this revision (shelves on
+ * or off, any landform) gets its benches listed.
+ */
+export const benchPatchesPass: TerrainPass = {
+  name: 'benchPatches',
+  run(data) {
+    const s = data.settings, pad = data.layout.spawns[0]
+    if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2 || !pad) return
+    const { water } = keptOut.get(data) ?? shelfKeepOuts(data)
+    // No patch on water or a road; roads stay passable to the flood (the pads sit on them).
+    const blocked = water.slice()
+    for (let k = 0; k < blocked.length; k++) if (data.roadDist[k] < ROAD_ENVELOPE) blocked[k] = 1
+    const found = findBenchPatches(data, { pad, blocked, water })
+    data.benchPatches = found.patches
+    data.benchLinks = found.links
   },
 }
 
