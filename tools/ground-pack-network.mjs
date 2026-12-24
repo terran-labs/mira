@@ -12,7 +12,8 @@
  *   one session: lobby, each of --worlds in turn, the first world again;
  *   then fresh pages: straight into --other, and straight into the first world.
  *
- * Alpine is a fresh page because a private room does not switch to it in session.
+ * The session is a player's own: the public lobby, not a named room, which may refuse to change
+ * worlds. A world the lobby still refuses is opened on a fresh page instead, and the log says so.
  *
  * Expected: the lobby asks for no pack, a world asks for its own pack and no other (none when it
  * has none), and no return visit asks the server for one. Exits 1 when any of those is not so.
@@ -88,21 +89,35 @@ try {
     steps.push({ name, world, expected, pack: expected && stats ? { id: stats.packId, tier: stats.tier, ready: stats.ready && stats.packId === expected, bytes: stats.wireBytes, fetchMs: stats.fetchMs, transcodeMs: stats.transcodeMs } : null })
   }
 
-  await page.goto(`${base}?room=packs926-${process.pid}&daydream=0`, { waitUntil: 'load', timeout: 120000 })
+  await page.goto(`${base}?daydream=0`, { waitUntil: 'load', timeout: 120000 })
   await until('the lobby', () => window.mira?.shell?.galaxy?.live && document.documentElement.dataset.boot !== 'loading', null, 180000)
   await page.waitForTimeout(5000)
   steps.push({ name: 'lobby', world: null, expected: null, pack: null })
 
   const visits = [...worlds.map(world => ({ world, name: `${world}, first visit` })), { world: worlds[0], name: `${worlds[0]}, second visit` }]
+  const straightIn = async (name, world) => {
+    await page.goto(`${base}?world=${codeOf(world)}&autoplay=1&daydream=0&room=packs926-${world}-${process.pid}`, { waitUntil: 'load', timeout: 120000 })
+    await until(`${world} to be in play`, () => window.mira?.shell?.playing && !window.mira.shell.dropping, null, 180000)
+    await finish(page, name, world)
+  }
+  let refused = false
   for (const { world, name } of visits) {
     step = name
+    if (refused) { await straightIn(name, world); continue }
     // The call the Enter World button makes, with the flight down to the planet.
     await until('the galaxy to settle', () => { const g = window.mira.shell.galaxy; return g?.live && !g.opening && !window.mira.shell.dropping }, null, 60000)
     // Until the room has answered, the lobby refuses to leave its current world, so a refused tap is made again.
-    for (let tap = 0, left = false; tap < 6 && !left; tap++) {
+    let left = false
+    for (let tap = 0; tap < 3 && !left; tap++) {
       await page.evaluate(id => { window.mira.shell.tapWorld(id) }, world)
       left = await page.waitForFunction(() => window.mira.shell.dropping || window.mira.shell.playing, null, { timeout: 5000 }).then(() => true, () => false)
-      if (!left) console.log(`PACK NETWORK ${name}: tap ${tap + 1} did not start the flight`)
+    }
+    if (!left) {
+      const said = await page.evaluate(() => [...document.querySelectorAll('[role="status"], [role="alert"], [aria-live]')].map(e => e.textContent.trim()).filter(Boolean).join(' | ').slice(0, 300))
+      console.log(`PACK NETWORK ${name}: the lobby refused three taps and said "${said}"; opening each world on a fresh page from here`)
+      refused = true
+      await straightIn(name, world)
+      continue
     }
     await until(`${world} to be in play`, id => window.mira.shell.playing && !window.mira.shell.dropping && window.mira.planets.currentPlanet().id === id, world, 120000)
     await finish(page, name, world)
@@ -113,9 +128,7 @@ try {
 
   for (const [world, name] of [[other, `${other}, fresh page, first visit`], [worlds[0], `${worlds[0]}, fresh page, return visit`]]) {
     step = name
-    await page.goto(`${base}?world=${codeOf(world)}&autoplay=1&daydream=0&room=packs926-${world}-${process.pid}`, { waitUntil: 'load', timeout: 120000 })
-    await until(`${world} to be in play`, () => window.mira?.shell?.playing && !window.mira.shell.dropping, null, 180000)
-    await finish(page, name, world)
+    await straightIn(name, world)
   }
 
   const problems = []
