@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import { newCreaturePose } from '../../src/world/creatures/pose'
+import { newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { GOAT_MEMBERS } from '../../src/world/creatures/worldFauna/goatHabitat'
@@ -46,14 +46,16 @@ function checkSkin(mesh: THREE.SkinnedMesh) {
 describe.each([false, true])('Goat family, mobile %s', mobile => {
   it('bends through the neck and limb roots and keeps the planted soles fixed', () => {
     const palette = materials(mobile), batch = new FaunaBatch(), top = new THREE.Group()
-    const ground = (x: number, z: number) => .12 * x - .16 * z
+    const plane = (x: number, z: number) => .12 * x - .16 * z
+    const descent = (x: number) => -.55 * x
+    let ground = plane
     try {
       const goats = family.map((kind, i) => {
         const spec = GOAT_MEMBERS[i], root = joint(top, kind)
         root.scale.setScalar(spec.scale)
         const member = { spec, legs: [], seed: 37, x: 0, z: 0, hx: 1, hz: 0 }
         const model = mountainGoat({ batch, palette, mobile, random: randomStream(37 + i) },
-          root, kind, spec.species.legs, trunkHeight(member), ground)
+          root, kind, spec.species.legs, trunkHeight(member), (x, z) => ground(x, z))
         return { ...model, member }
       })
       batch.build(top, palette.fur, palette.polished, false)
@@ -64,6 +66,7 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
       const normal = new THREE.Vector3(-ground(1, 0), 1, -ground(0, 1)).normalize()
       const sole = new THREE.Vector3(), vertex = new THREE.Vector3()
       for (const { rig, animate, member } of goats) {
+        ground = plane
         const { scale, species } = member.spec
         const skin = meshes.find(m => m.name === rig.root.name + ', near coat')!
         const rest = skinPlacer(skin, new THREE.Matrix4())
@@ -167,6 +170,29 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
             }
           }
         }
+
+        // At the steepest stop on the route the poll used to hit its limit
+        // and push the nose through the hill. Sample the skin through a bite.
+        ground = descent
+        rig.tread = descent
+        const grazing = newCreaturePose(4)
+        standPose(member, { x: 0, z: 0, hx: 1, hz: 0 }, ground, grazing)
+        settlePose(member, ground, grazing)
+        let lowest = Infinity
+        for (const t of [5, 5.34, 5.68]) {
+          applyCreaturePose(rig, member, grazing)
+          animate(t, { feed: 1, alert: 0, turn: 0, pace: 0, stride: 0, rest: 0 })
+          applyCreatureLegs(rig, member, grazing)
+          top.updateMatrixWorld(true)
+          const draw = skinPlacer(skin, new THREE.Matrix4())
+          for (let i = 0; i < position.count; i++) {
+            if (uses[i] < 2 || !/Poll|Mandible/.test(skin.skeleton.bones[skinIndex.getX(i)].name)) continue
+            draw(i, vertex)
+            lowest = Math.min(lowest, vertex.y - descent(vertex.x))
+          }
+        }
+        expect(Number.isFinite(lowest)).toBe(true)
+        expect(lowest, `${skin.name} grazing downhill`).toBeGreaterThan(-.02)
       }
     } finally {
       batch.dispose()
