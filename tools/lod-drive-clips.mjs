@@ -109,9 +109,17 @@ function aim({ at, back, ahead }) {
       if (d < 40 || d > 260) continue
       if ((dx * fx + dz * fz) / d > Math.cos(14 * Math.PI / 180)) { plants++; nearest = Math.min(nearest, d) }
     }
-    found.push({ heading: +heading.toFixed(4), plants, nearest: +nearest.toFixed(1), ahead: open(fx, fz, ahead), behind: open(-fx, -fz, back) })
+    // Nothing planted on the line itself: a trunk in the way stops the Buggy dead (the first take
+    // of 24 December drove into a tree fern eighteen metres from where it was set down).
+    let clear = Infinity
+    for (const site of s.terrain.tropicFlora.getLayout().canopy) {
+      const dx = site.x - at.x, dz = site.z - at.z, along = dx * fx + dz * fz
+      if (along < -back - 6 || along > ahead + 6) continue
+      clear = Math.min(clear, Math.abs(dx * fz - dz * fx) - 1.2 * site.scale)
+    }
+    found.push({ heading: +heading.toFixed(4), plants, nearest: +nearest.toFixed(1), ahead: open(fx, fz, ahead), behind: open(-fx, -fz, back), clear: +Math.min(99, clear).toFixed(1) })
   }
-  const fit = found.filter((f) => f.ahead >= ahead && f.behind >= back).sort((a, b) => b.plants - a.plants)
+  const fit = found.filter((f) => f.ahead >= ahead && f.behind >= back && f.clear >= 5).sort((a, b) => b.plants - a.plants)
   return { best: fit[0] ?? null, top: found.sort((a, b) => b.plants - a.plants).slice(0, 8), planted: sites.length }
 }
 
@@ -203,7 +211,8 @@ try {
         await page.evaluate(settle, { quiet: 10, max: 60000 })
         const aimed = await page.evaluate(aim, { at: AT, back: SCENE.back + 8, ahead: SCENE.speed * SECONDS + 12 })
         console.log(`${clip}: aim ${JSON.stringify(aimed)}`)
-        const heading = opt('heading') !== undefined ? Number(opt('heading')) : aimed.best?.heading ?? aimed.top[0].heading
+        if (opt('heading') === undefined && !aimed.best) throw new Error('no open, unplanted line toward the plants from here')
+        const heading = opt('heading') !== undefined ? Number(opt('heading')) : aimed.best.heading
         const start = { x: AT.x + Math.sin(heading) * SCENE.back, z: AT.z + Math.cos(heading) * SCENE.back, heading }
         await page.evaluate((r) => window.mira.game.renderer.setPixelRatio(r), size.ratio)
         const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: w * h * 3 + 1024 })
@@ -219,6 +228,9 @@ try {
           const report = { clip, code, profile, backend: r.backend, level: r.level, heading, start, seconds: (Date.now() - t0) / 1000, builtInView: r.built, builtNames: r.names, builtBefore: r.builtBefore,
             at: r.trace[0].at, firstSecond: firstSecond(r.trace), floraFirst: r.trace[0].flora, floraLast: r.trace.filter((x) => x.flora).at(-1).flora, errors: errors.splice(0) }
           console.log(JSON.stringify(report))
+          // The filming rule: already under way on frame 0, at the scene's speed, and not slowing.
+          const [slow] = report.firstSecond.speed, last = r.trace.at(-1).speed
+          if (slow < SCENE.speed * 0.9 || last < SCENE.speed * 0.7) { failed++; console.log(`${clip} REFUSED: ${slow} m/s in the first second and ${last} m/s at the end, the scene asks for ${SCENE.speed}`) }
           await writeFile(join(out, `${clip}.json`), JSON.stringify({ ...report, aimed, trace: r.trace }))
         } finally { ff.stdin.end(); wss.close() }
       } catch (e) { failed++; console.log(`${clip} FAILED ${e.message} ${errors.splice(0).join(' | ')}`) }
