@@ -120,7 +120,7 @@ it.each([['WGSL', WGSLNodeBuilder], ['GLSL', GLSLNodeBuilder]] as const)(
     renderer.hasCompatibility = () => false
     const camera = new PerspectiveCamera(), inputs = sunlight()
     const air = vi.fn(() => float(5))
-    inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade, skyShade: { ceiling: air } as unknown as SkyShade }
+    inputs.source = { ...inputs.source, terrainShade: { ceiling: () => float(5) } as unknown as TerrainShade, skyShade: { ceiling: air, land: () => float(0) } as unknown as SkyShade }
     const fog = new FroxelFogNode(froxelGrid(48)!, camera, undefined, inputs)
     const shaders = (['injectMaterial', 'gatherMaterial'] as const).map(key => {
       const builder = new Builder(new QuadMesh(fog[key]), renderer) as unknown as {

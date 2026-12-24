@@ -88,7 +88,7 @@ export function cascadeLight(
         If(inside, () => {
           // The same lookup three's ShadowNode makes: y flipped, bias toward the light.
           const at = vec2(c.x, c.y.oneMinus()).toVar(), z = reversedDepth ? c.z.sub(slot.bias) : c.z.add(slot.bias)
-          const depth = () => slot.map.load(ivec2(clamp(floor(at.mul(slot.size)), vec2(0), slot.size.sub(1)))).r
+          const depth = () => slot.map.load(ivec2(clamp(floor(at.mul(slot.size)) as N, vec2(0), slot.size.sub(1) as N) as N)).r
           if (webgpu && !hasCompare) {
             const stored = depth().toVar()
             hit.assign(reversedDepth ? step(stored, z) : step(z, stored))
