@@ -197,7 +197,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const spread = float(GLOW_WORM_CORE).div(core).toVar()
           const half = core.mul(u.light.y)
           const local = hit.sub(centre).add(aPos).add(vec3(0, 0.04, 0)).add(side.mul(wander))
-          const stretch = glance.mul(2.2).add(1.25)
+          const stretch = glance.mul(1.2).add(1.1)
           out.xyz.assign(local.add(side.mul(corner.x).add(upward.mul(corner.y).mul(stretch)).mul(half.mul(2))))
           out.w.assign(alive.mul(fresnel).mul(u.extra.z).mul(max(spread.mul(spread), spread.mul(0.45))).div(stretch))
         })
@@ -233,7 +233,9 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const size = u.light.y
           const core = exp(r2.mul(size).mul(size).mul(-1.4))
           const edge = float(1).sub(r2).toVar()
-          const halo = edge.mul(edge).mul(edge).mul(u.light.z)
+          // A reflection keeps its core and a fifth of its halo: thousands of full halos laid on
+          // the water add up to a smear (seen in the first captures).
+          const halo = edge.mul(edge).mul(edge).mul(u.light.z).mul(k.greaterThan(1.5).select(float(0.2), float(1)))
           out.xyz.assign(mix(tint, vec3(1), core.mul(0.45)))
           out.w.assign(core.add(halo).mul(lit).mul(u.light.x))
         })

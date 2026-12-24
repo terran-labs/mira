@@ -26,7 +26,7 @@ import { headlightBrightness, headlightsEnabled } from '../../../../vehicles/eff
 import { markStaticCurveTree } from '../../../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
 import type { HeightSampler } from '../../sampler'
-import type { CavernPlacement } from '../cavernShape'
+import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toWorld, tunnelEndS } from '../cavernShape'
 import {
   GLOW_WORM_LOOKS, GLOW_WORM_REACH, KIND_LIGHT, KIND_MIRROR, KIND_SILK, KIND_WASH,
   applyGlowWormLook, createGlowWormMaterial, glowWormQuad, glowWormUniforms,
@@ -145,7 +145,7 @@ export class CaveGlowWorms implements System {
    * For capture tools: where each built colony's lights are in the world. The middle of the
    * lights, the densest knot of them, how high the roof is there and the water under them.
    */
-  survey(): { cavern: CavernPlacement; lights: number; middle: [number, number, number]; knot: [number, number, number]; water: number | null }[] {
+  survey(): { cavern: CavernPlacement; site: number; lights: number; middle: [number, number, number]; knot: [number, number, number]; water: number | null }[] {
     return [...this.colonies.values()].map(c => {
       const p = c.plan.positions, d = c.plan.data, n = c.count
       const ox = c.group.position.x, oz = c.group.position.z
@@ -165,9 +165,31 @@ export class CaveGlowWorms implements System {
         if (near > bestN) { bestN = near; best = i }
       }
       return {
-        cavern: c.cavern, lights: n, water,
+        cavern: c.cavern, site: this.hosts.indexOf(c.cavern), lights: n, water,
         middle: [ox + mx / n, my / n, oz + mz / n],
         knot: [ox + p[best * 3], p[best * 3 + 1], oz + p[best * 3 + 2]],
+      }
+    })
+  }
+
+  /**
+   * For capture tools: every cavern that can hold a colony, with places to stand taken from the
+   * cave's own shape. Each place is a point on the floor of the passage's centreline.
+   */
+  sites(): { index: number; mid: number[]; back: number[]; door: number[]; mouth: number[]; park: number[]; dir: number[]; height: number; water: number | null }[] {
+    const w = { x: 0, z: 0 }
+    return this.hosts.map((c, index) => {
+      const chamber = hasChamber(c)
+      const deep = c.through && c.exitPortal !== undefined ? (c.portal + c.exitPortal) / 2 : chamber ? chamberCentreS(c) : tunnelEndS(c) - 3
+      const at = (sv: number): number[] => { toWorld(c, sv, centreline(c, sv), w); return [w.x, floorAt(c, sv), w.z] }
+      const mid = at(deep)
+      const level = this.waterAt(mid[0], mid[2])
+      return {
+        index, mid, dir: [c.dirX, c.dirZ],
+        back: at(Math.max(c.portal + 9, deep - (chamber ? c.chamberLong : 6) - 4)),
+        door: at(c.portal + 3), mouth: at(c.portal - 5), park: at(c.portal - 18),
+        height: chamber ? c.chamberHeight : c.tunnelHeight,
+        water: Number.isFinite(level) && level > mid[1] + 0.05 ? level : null,
       }
     })
   }
