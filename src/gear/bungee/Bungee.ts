@@ -814,7 +814,7 @@ export class Bungee implements System {
   update(dt: number, alpha = 1): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     this.alpha = Number.isFinite(alpha) ? Math.max(0, Math.min(1, alpha)) : 1
-    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine
+    const needReticle = this.marker >= 0 && !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && !this.daydreaming()
     if (this.cords.size === 0 && this.loose.length === 0 && !needReticle) {
       if (this.wasDrawing) {
         this.wasDrawing = false
@@ -1654,11 +1654,17 @@ export class Bungee implements System {
     }
   }
 
+  /**
+   * The game is driving this player's vehicle (Daydream sets `autopilot` on it, src/bots/Daydream.ts):
+   * nobody is aiming, so no aim mark is drawn, here as in the HUD (#1084).
+   */
+  private daydreaming(): boolean { return this.hooks.vehicleOf(this.hooks.self())?.object?.userData?.autopilot === true }
+
   /** The landing marker: where the hook would catch, shown while the Bungee is in hand. */
   private drawReticle(camPos: THREE.Vector3): void {
     if (this.marker < 0) return
     const me = this.hooks.vehicleOf(this.hooks.self())
-    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me
+    const show = !this.hooks.control && bungeeAllowed.value && this.hooks.inHand() && !this.mine && me && !me.object.userData?.autopilot
     if (!show) { this.look.showMarker(this.marker, false); return }
     const aim = aimFrom(this.game, me.body, bungeeLength.value, BUNGEE_MUZZLE_UP, BUNGEE_MUZZLE_AHEAD, LIFT, !this.hooks.control, noseWorld(me, this.noseAim))
     if (me.zorbed && me.zorb && me.zorb.radius > 0) {

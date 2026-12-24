@@ -109,21 +109,10 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
   }
 }
 
-/* The Daydream status line on phones (#499): plain text with a soft shadow and no box, anchored at
-   top centre (clear of the planet name, speed, and gear drum, which hide during Daydream).
-   It steps aside while a chat line or a match announcement is on screen. */
+/* While the bots drive (Daydream), the first-run "Drag on the left to drive" hint says less than
+   the Daydreaming line in the corner: it steps aside. (.daydream-pill is Daydream's status line
+   for screen readers, shell.css; shown means Daydream is on.) */
 @media (max-width: 700px), (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
-  html[data-touch-hand] .daydream-pill {
-    top: var(--edge-top, max(24px, env(safe-area-inset-top))); bottom: auto;
-    left: 50%; right: auto; transform: translateX(-50%);
-    width: max-content; max-width: min(440px, calc(100% - 2 * max(var(--edge-left), var(--edge-right)))); padding: 0; text-wrap: balance;
-    border-radius: 0; background: none; -webkit-backdrop-filter: none; backdrop-filter: none;
-    color: var(--s3-ink, #f4f4f4); font: 500 14px/1.35 system-ui, sans-serif; letter-spacing: .03em;
-    text-shadow: var(--float-under, 0 1px 2px rgb(0 0 0 / .85), 0 0 12px rgb(0 0 0 / .6));
-  }
-  html[data-touch-hand] body:has(.chat-strip > .chat-line:not(.is-leaving), .match-announcement:not([hidden])) .daydream-pill { opacity: 0; }
-  /* While the bots drive, the first-run "Drag on the left to drive" hint shares this band and
-     says less than the status line ("Touch any control to take over"): it steps aside. */
   body:has(.daydream-pill:not([hidden])) .touch-controls .touch-stick-hint { opacity: 0; visibility: hidden; }
 }
 @media (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
@@ -136,7 +125,6 @@ html[data-touch-hand="left"] .mira-shell.exploration-ui.has-touch .shell-minimap
     --drive-left-clearance: var(--drive-side-clearance);
     --drive-right-clearance: var(--edge-right);
   }
-  html[data-touch-hand] body:has(.match-hud:not([hidden])) .daydream-pill { opacity: 0; }
 }
 
 /* ---------------------------------------------------------------------------------------

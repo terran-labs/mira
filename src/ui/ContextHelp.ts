@@ -21,6 +21,11 @@
  * key lists first, then prompts, so a prompt is added below what is already shown and nothing on
  * screen moves when it appears. Rows fade in and out where they stand; nothing slides.
  *
+ * Daydream (issue 1084): while the game drives, the gear list above is hidden (#499), so the stack
+ * stands at the top of the corner and holds two lines only: "Esc Unlock controls" while the cursor
+ * is captured, then "Daydreaming" directly under it. It fades there and back with the Daydream
+ * HUD's own timing.
+ *
  * `update()` runs every frame and touches the DOM only when the rows or their anchor change.
  */
 import type { PilotingAction } from './PilotingHints'
@@ -40,6 +45,8 @@ export interface HelpEntry {
   readonly text: string
   readonly learned?: boolean
   readonly action?: HelpAction
+  /** Said to a screen reader by something else (Daydream's status line), so not read here too. */
+  readonly quiet?: boolean
 }
 
 /** What the stack reads about play, each frame. */
@@ -68,6 +75,8 @@ export interface HelpState {
   readonly tipsDisabled?: boolean
   readonly toFly?: boolean
   readonly subMode?: 'dive' | 'sub' | null
+  /** The game is driving for an idle player (Daydream): the corner holds only the way out and the notice. */
+  readonly daydream?: boolean
 }
 
 /** E up and Q down, as Jet.ts JET_LIFT_KEYS (1) sets them; not imported, to keep the jet out of the HUD's bundle. */
@@ -113,6 +122,8 @@ export const JET_TOUCH: readonly { caps: readonly string[]; hover: string; fligh
 export function helpEntries(s: HelpState): HelpEntry[] {
   const out: HelpEntry[] = []
   if (s.locked) out.push({ id: 'unlock', kind: 'keys', priority: 99, caps: CAPS_ESC, text: 'Unlock controls' })
+  // Daydream: nobody is driving, so no key list or prompt applies. The notice is plain words, no cap.
+  if (s.daydream) { out.push({ id: 'daydream', kind: 'keys', priority: 100, caps: CAPS_EMPTY, text: 'Daydreaming', quiet: true }); return out }
   if (s.nearPad && !s.grappleAttached) out.unshift({ id: 'vehicles', kind: 'keys', priority: 30, caps: s.touch ? CAPS_EMPTY : CAPS_V, text: 'Switch vehicle', action: 'vehicles' })
   if (!s.kind || s.tipsDisabled) return out
   const jet = s.kind === 'jet' && !s.zorbed, mode = s.flight ? 'flight' : 'hover'
@@ -182,11 +193,16 @@ function pilotingAction(id: string, flight: boolean): PilotingAction | undefined
   }
 }
 
-/** Where the stack hangs: under the column's rows (desktop, cursor free) or under the gear drum. */
-export type HelpAnchor = 'column' | 'drum'
+/**
+ * Where the stack hangs: under the column's rows (desktop, cursor free), under the gear drum, or at
+ * the top of the corner, where the drum starts, while Daydream hides the drum.
+ */
+export type HelpAnchor = 'column' | 'drum' | 'corner'
 
 /** How long a row takes to fade in or out, and the stack to change anchor, ms (hud-column.css). */
 export const HELP_FADE_MS = 160
+/** The same for a move to or from the corner: the Daydream HUD's fade (hud-column.css, #499). */
+export const DAYDREAM_FADE_MS = 220
 
 function sameCaps(a: readonly string[], b: readonly string[]): boolean {
   if (a === b) return true
@@ -253,7 +269,10 @@ export class ContextHelp {
       // A change of anchor with rows on screen: fade the stack out where it is, then in at the new
       // place, rather than slide it.
       const shown = this.rows.length > 0 && !this.element.hidden
-      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = t + HELP_FADE_MS; this.element.classList.add('is-moving') }
+      // To or from the corner the stack keeps time with the gear list fading beside it.
+      const dreamy = anchor === 'corner' || this.anchor === 'corner'
+      if (this.moveAt === 0) { if (dreamy) this.element.classList.add('is-daydream-fade'); else this.element.classList.remove('is-daydream-fade') }
+      if (this.moveAt === 0 && shown && this.anchor) { this.moveAt = t + (dreamy ? DAYDREAM_FADE_MS : HELP_FADE_MS); this.element.classList.add('is-moving') }
       if (this.moveAt && t < this.moveAt) return
       this.moveAt = 0; this.anchor = anchor; this.element.dataset.anchor = anchor
       // The new place starts from what applies there, without the rows of the old one fading.
@@ -307,6 +326,7 @@ export class ContextHelp {
       el.addEventListener('click', () => { this.act(action); el.blur() })
     }
     el.className = 'hh-row'; el.dataset.id = entry.id; el.dataset.kind = entry.kind
+    if (entry.quiet) el.setAttribute('aria-hidden', 'true')
     this.fill(el, entry)
     if (entry.learned) this.setLearned(el, entry)
     return el
@@ -318,10 +338,13 @@ export class ContextHelp {
   }
 
   private fill(el: HTMLElement, entry: HelpEntry): void {
-    const caps = document.createElement('span'); caps.className = 'hh-caps'
-    caps.append(...entry.caps.map(keycap))
     const text = document.createElement('span'); text.className = 'hh-text'; text.textContent = entry.text
-    el.replaceChildren(caps, text)
+    // A row with no cap is words alone, from the column's left edge (hud-column.css, .is-plain).
+    if (entry.caps.length) {
+      const caps = document.createElement('span'); caps.className = 'hh-caps'
+      caps.append(...entry.caps.map(keycap))
+      el.classList.remove('is-plain'); el.replaceChildren(caps, text)
+    } else { el.classList.add('is-plain'); el.replaceChildren(text) }
     // A prompt's lit node on the column's spine (hud-column.css), as a switch that is on.
     if (entry.kind === 'prompt') { const pip = document.createElement('i'); pip.className = 'hh-pip'; pip.setAttribute('aria-hidden', 'true'); el.append(pip) }
   }

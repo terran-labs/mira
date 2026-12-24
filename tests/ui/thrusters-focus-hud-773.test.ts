@@ -81,9 +81,8 @@ describe('#773 sidebar thruster regen gauge visibility while cursor is locked', 
       ':root .mira-shell.exploration-ui.is-focus:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held))'
     )
     // Contextual help anchored under the drum offsets by --acc-focus-rows so it clears Thrusters.
-    expect(css).toContain(
-      'top: calc(var(--col-acc-top, 96px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px)))'
-    )
+    const drum = /\.hud-help\[data-anchor=drum\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(drum).toContain('var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px))')
     // Scenic Daydream still hides .hud-accessories alongside .gear-selector.
     expect(css).toContain('html:root .mira-shell.exploration-ui.is-daydream .hud-accessories')
   })

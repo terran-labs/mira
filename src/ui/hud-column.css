@@ -364,10 +364,23 @@
 }
 /* No Chat row (desktop): the stack follows the last accessory; touch uses --help-top below. */
 .mira-shell:not(.has-touch) > .hud-chat[hidden] ~ .hud-help { top: calc(var(--col-chat-top, 200px) + var(--col-gap, 8px)); }
-/* Cursor captured: follow the drum and any live-gauge accessory row that stays visible (#773). */
-:root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] { top: calc(var(--col-acc-top, 96px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px))); }
+/* Cursor captured: the stack is the drum's next row, one drum row below its last name (the owner,
+   24 December 2026, #1084: the Esc line "correctly spaced"; it stood a column gap lower, 28 px
+   under a list whose rows step 20). A live-gauge accessory row that stays visible (#773) keeps
+   its own place under the drum, a gap either side, and the stack follows it. */
+:root .mira-shell:not(.has-touch) .hud-help[data-anchor=drum] {
+  top: calc(var(--col-gear-top, 28px) + 3 * var(--col-gear-row, 20px) + min(1, var(--acc-focus-rows, 0)) * var(--col-gap, 8px) + var(--acc-focus-rows, 0) * (var(--col-row, 24px) + var(--col-gap, 8px)));
+}
+/* Daydream (#1084): the drum is hidden (#499, below), so the stack takes the drum's first row, at
+   the top of the corner, and keeps no gap for a list that is not there. Touch: the touch drum's
+   top (gear/gear.css, .gear-selector[data-touch]), never under the top safe area. */
+:root .mira-shell:not(.has-touch) .hud-help[data-anchor=corner] { top: var(--col-gear-top, 28px); }
+.mira-shell.has-touch .hud-help[data-anchor=corner] { top: max(env(safe-area-inset-top), calc(var(--edge-top, 16px) - 3.5px)); }
+@media not ((max-width: 700px) and (orientation: portrait)) { .mira-shell.has-touch .hud-help[data-anchor=corner] { top: max(env(safe-area-inset-top), 30.5px); } }
 .hud-help[hidden] { display: none; }
 .hud-help.is-moving { opacity: 0; }
+/* A move to or from the corner keeps the Daydream HUD's time (ContextHelp.ts, DAYDREAM_FADE_MS). */
+.hud-help.is-daydream-fade { transition: opacity .22s ease-out; }
 :root .mira-shell .hud-help .hh-row {
   position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; white-space: nowrap;
   margin: 0; padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none;
@@ -375,7 +388,10 @@
   -webkit-backdrop-filter: none; backdrop-filter: none; -webkit-tap-highlight-color: transparent;
   animation: hh-in .16s ease-out; transition: opacity .16s ease;
 }
+:root .mira-shell .hud-help.is-daydream-fade .hh-row { animation-duration: .22s; }
 .hud-help .hh-row.is-leaving { opacity: 0; }
+/* A row of words alone (Daydreaming): from the column's left edge, where the caps start. */
+.hud-help .hh-row.is-plain .hh-text { grid-column: 1 / -1; }
 :root .mira-shell .hud-help .hh-row.is-learned { opacity: 0; animation: none; }
 @keyframes hh-in { from { opacity: 0; } }
 .hud-help .hh-caps { display: flex; gap: 3px; }
@@ -397,10 +413,11 @@
    Hidden while the panels are open, which cover or share the drum's corner. */
 .mira-shell.has-touch .hud-help { top: var(--help-top, calc(var(--gear-bottom, 84px) + 10px)); grid-auto-rows: 24px; min-width: 0; }
 /* An upright phone in a match or with control tips open: those take the sky band under the drum,
-   so the stack waits (FLIP and pulsing ZORB still show in the thumb grid). */
+   so the stack waits (FLIP and pulsing ZORB still show in the thumb grid). Not in Daydream, where
+   it stands in the hidden drum's place, above that band. */
 @media (orientation: portrait) {
-  .mira-shell.has-touch.has-match .hud-help,
-  .mira-shell.has-touch:has(> .spawn-help.is-tips:not([hidden])) .hud-help { display: none; }
+  .mira-shell.has-touch.has-match .hud-help:not([data-anchor=corner]),
+  .mira-shell.has-touch:has(> .spawn-help.is-tips:not([hidden])) .hud-help:not([data-anchor=corner]) { display: none; }
 }
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help { left: auto; right: calc(var(--edge-right, 16px) - var(--col-spine, 4px)); padding: 0 var(--col-inset, 24px) 0 0; }
 html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: auto; right: calc(var(--col-spine, 4px) - 3px - var(--col-inset, 24px)); }
@@ -477,11 +494,17 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
 
 /* ---------- Scenic Daydream HUD cleanup (#499) ---------- */
 /* Hide speed/altimeter/planet name/arcs and gear selector while Daydream is active so scenic
-   views stay uncluttered; FocusHud.update keeps running so gauges return fresh on frame 0. */
-.mira-shell.exploration-ui .focus-hud [data-style="0"] {
+   views stay uncluttered; FocusHud.update keeps running so gauges return fresh on frame 0.
+   The centre reticle goes with them (the owner, 24 December 2026, #1084: "Cursor reticle should
+   be invisible when Daydream is active"): nobody is aiming while the game drives. One element for
+   the desktop reticle and the touch one (touch-stick.css shows it while TAG is held), so the rule
+   below is written to outweigh that one; touch keeps its own shorter fade outside Daydream. */
+.mira-shell.exploration-ui .focus-hud [data-style="0"],
+.mira-shell.exploration-ui:not(.has-touch) .focus-hud svg [data-reticle] {
   transition: opacity .22s ease-out, visibility 0s linear 0s;
 }
 .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
+html:root .mira-shell.exploration-ui.is-daydream .focus-hud svg [data-reticle],
 html:root .mira-shell.exploration-ui.is-daydream .gear-selector,
 html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-mode=locked],
 html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch],
@@ -496,7 +519,9 @@ html:root .mira-shell.exploration-ui.is-daydream .gear-selector :is(.gs-drum, bu
 }
 @media (prefers-reduced-motion: reduce) {
   .mira-shell.exploration-ui .focus-hud [data-style="0"],
+  .mira-shell.exploration-ui:not(.has-touch) .focus-hud svg [data-reticle],
   .mira-shell.exploration-ui.is-daydream .focus-hud [data-style="0"],
+  html:root .mira-shell.exploration-ui.is-daydream .focus-hud svg [data-reticle],
   html:root .mira-shell.exploration-ui.is-daydream .gear-selector,
   html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-mode=locked],
   html:root .mira-shell.exploration-ui.is-daydream .gear-selector[data-touch],

@@ -296,7 +296,8 @@ export class Daydream implements System {
   }
 
   private createPill(): HTMLDivElement {
-    // Drawn and placed by .daydream-pill in src/ui/shell.css (desktop) and touch-stick.css (phones).
+    // The screen reader's status line, read and not drawn (.daydream-pill, src/ui/shell.css). What
+    // the player sees is the "Daydreaming" line in the top left corner (src/ui/ContextHelp.ts, #1084).
     const pill = document.createElement('div')
     pill.className = 'daydream-pill'; pill.setAttribute('role', 'status')
     document.body.append(pill)
