@@ -249,9 +249,9 @@ async function open(world, seed, size) {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`console: ${m.text()}`) })
   await page.routeWebSocket(/\/ws/, (socket) => socket.close())
-  // A ?world= link opens the bare recipe exactly. Alpine as a player meets it is a fresh
-  // ?planet=alpine start, which lays the Sierra settings (and its forest) over the recipe.
-  const which = world === 'alpine' ? `planet=alpine&seed=${seed}` : `world=${world}.${seed}`
+  // The ordinary start a new player gets (?planet= with a seed), never a ?world= link: a link
+  // opens the bare recipe at its link version, so Alpine comes without its Sierra forest.
+  const which = `planet=${world}&seed=${seed}`
   await page.goto(`${base}?autoplay=1&vehicle=buggy&${which}&gfx=${phone ? 2 : 4}&daydream=0`)
   await page.waitForFunction(() => window.mira?.game.tick > 10, null, { timeout: 240000 })
   await page.evaluate(helpers)
@@ -292,6 +292,7 @@ async function sheet(world, seed, rows) {
   const cell = (r) => r ? `<figure><img src="${r.path.split('/').pop()}" style="height:${r.size === 'phone' ? 520 : 450}px"><figcaption>${r.shot} · ${r.size} · ${r.drawCalls} draws · ${Math.round(r.triangles / 1000)}k triangles</figcaption></figure>` : '<figure class="none">not taken</figure>'
   const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;padding:18px;background:#14161a;color:#e8e6e1;font:15px/1.3 system-ui}h1{font-size:22px;margin:0 0 12px}.row{display:flex;gap:12px;align-items:flex-end;margin-bottom:14px}figure{margin:0}figcaption{padding:4px 0;color:#b9b6ae}.none{width:240px;height:120px;color:#777}</style>
 <h1>${NAMES[world] ?? world} (${world}), seed ${seed}: vegetation census</h1>
+<p>Entered as an ordinary fresh start (?planet=${world}&amp;seed=${seed}), not a world link.</p>
 ${SHOTS.map((shot) => `<div class="row">${sizes.map((size) => cell(rows.find((r) => r.shot === shot && r.size === size && r.path))).join('')}</div>`).join('\n')}`
   const file = `${out}/sheet-${world}-${seed}.html`, png = `${out}/sheet-${world}-${seed}.png`
   await writeFile(file, html)
