@@ -3,8 +3,8 @@
  *
  * An animal on a two kilometre world is hard to find, and whoever is judging one wants to be
  * standing next to it. The link changes one thing: where the first start of the visit is. In
- * place of the pad the vehicle starts on open ground beside the animal, 20 to 40 m off where the
- * ground allows it, facing it. After
+ * place of the pad the vehicle starts on open ground beside the animal, 8 to 14 m off where the
+ * ground allows it (25 to 35 m from a big swimmer), facing it. After
  * that it does nothing: the game never moves a player for where they are, and a rebuild, another
  * world or a reload without the link behaves as it always has. The animals treat this player as
  * they treat anyone.
@@ -24,6 +24,13 @@ export interface Whereabouts {
   hx: number; hz: number
   /** It lives in the water: the visit starts on the water, in a vehicle that floats. */
   afloat?: boolean
+  /**
+   * The nearest a start should be, metres, when 8 m is too near: just outside the distance at which
+   * the animal steps aside for a vehicle, or the room a big swimmer wants.
+   */
+  keep?: number
+  /** Where the others of its herd are: no start is put within 5 m of one. */
+  herd?: readonly { x: number; z: number }[]
 }
 
 /**
@@ -92,9 +99,15 @@ export function planWhereabouts(plan: CreaturePlan | undefined, group: number, i
   const member = plan?.groups[group]?.members[index]
   if (!plan || !member) return undefined
   const pose = newCreaturePose(member.spec.species.legs.length)
+  const herd: { x: number; z: number }[] = [], members = plan.groups[group].members
+  for (let i = 0; i < members.length; i++) {
+    if (i === index) continue
+    creaturePose(plan, group, i, t, ground, pose)
+    if (Number.isFinite(pose.x) && Number.isFinite(pose.z)) herd.push({ x: pose.x, z: pose.z })
+  }
   creaturePose(plan, group, index, t, ground, pose)
   if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
-  return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz }
+  return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, herd }
 }
 
 /**
@@ -107,10 +120,13 @@ export function poseWhereabouts(pose: { x: number; y: number; z: number; hx?: nu
   return { x: pose.x, y: pose.y, z: pose.z, hx: Number.isFinite(hx) ? hx : 1, hz: Number.isFinite(hz) ? hz : 0 }
 }
 
-/** Where a swimmer is, from the pose its family draws it with: for the families of the water. */
-export function swimWhereabouts(pose: { x: number; y: number; z: number; hx: number; hz: number }): Whereabouts | undefined {
+/**
+ * Where a swimmer is, from the pose its family draws it with: for the families of the water.
+ * A big swimmer is given room (`MEET_SWIMMER`); a small one says how near it may be met.
+ */
+export function swimWhereabouts(pose: { x: number; y: number; z: number; hx: number; hz: number }, keep = MEET_SWIMMER): Whereabouts | undefined {
   if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
-  return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true }
+  return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true, keep }
 }
 
 /** The three searches for a start, in the order they are tried. */
@@ -140,16 +156,28 @@ export interface MeetGround {
 
 /** Why a place is not fit to start on. */
 export type MeetRule = 'outside the world' | 'no ground' | 'lava' | 'a rock or a tree' | 'water' | 'no open water' | 'too steep' | 'a ledge'
+  | 'another of its herd'
 /** Places turned down, counted by the rule that did it. */
 export type MeetTally = Partial<Record<MeetRule, number>>
 
-/** Distances tried, metres: the middle of the wanted 20 to 40 first, then wider, then as far as the last search goes. */
-const NEAR = [30, 26, 34, 22, 38] as const
-const WIDE = [44, 18, 50, 15, 56, 60] as const
+/**
+ * How near a start is wanted, metres: close enough to see the animal's face (the lane lead, 24
+ * December 2026: 20 to 40 m is too far for the owner). A big swimmer is given more room. And how far a start
+ * keeps from every other member of the herd.
+ */
+export const MEET_NEAREST = 8, MEET_SWIMMER = 25, MEET_HERD = 5
+/** The distances of the second search, to 60 m, and of the last, to 130 m. */
+const WIDE = [16, 19, 22, 26, 30, 34, 38, 44, 50, 56, 60] as const
 const FAR = [75, 90, 110, 130] as const
 const AROUND = 16
-/** The nearest and the furthest a start is ever put from the animal, metres. */
-export const MEET_NEAREST = 15, MEET_FURTHEST = 130
+/** The furthest a start is ever put from the animal, metres. */
+export const MEET_FURTHEST = 130
+
+/** The band a start is first looked for in, metres from the animal: 8 to 14, or 25 to 35 for one that wants room. */
+export function meetBand(animal: Pick<Whereabouts, 'keep'>): [number, number] {
+  const from = Math.max(MEET_NEAREST, animal.keep ?? MEET_NEAREST)
+  return [from, from + (from >= 20 ? 10 : 6)]
+}
 /** The least upward part of the normal a start may have, and how far the ground may step within a vehicle's length. */
 export const MEET_LEVEL = .8, MEET_STEP = 1.6
 /**
@@ -218,10 +246,11 @@ export interface MeetFound {
 /**
  * A place to start a visit beside the animal, facing it.
  *
- * Three searches, each wider than the last: 20 to 40 m off on level, open ground; then 15 to
- * 60 m by the same rules; then, out to 130 m, the flattest footing a vehicle can stand on at
- * all, because a goat on a ridge has no level bench near it and the visit should still start
- * on its mountain. Lava, water and the inside of a rock or a tree are refused by all three.
+ * Three searches, each wider than the last: 8 to 14 m off on level, open ground (`meetBand`);
+ * then out to 60 m by the same rules; then, out to 130 m, the flattest footing a vehicle can
+ * stand on at all, because a goat on a ridge has no level bench near it and the visit should
+ * still start on its mountain. Lava, water, the inside of a rock or a tree and a place within
+ * 5 m of another of the herd are refused by all three.
  *
  * An animal of the water is met on the water by a vehicle that `floats`. One that does not
  * float, or finds no open water within 60 m (a narwhal under the sea ice), is offered dry
@@ -236,10 +265,13 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   if (!at) return undefined
   const wanted: MeetTally = {}, last: MeetTally = {}
   const onWater = at.afloat === true && floats
-  const spot = (onWater ? search(at, ground, NEAR, 'near', true, wanted) ?? search(at, ground, WIDE, 'wide', true, wanted) : undefined)
-    ?? search(at, ground, NEAR, 'near', false, onWater ? undefined : wanted)
-    ?? search(at, ground, WIDE, 'wide', false, onWater ? undefined : wanted)
-    ?? search(at, ground, [...NEAR, ...WIDE, ...FAR], 'flattest', false, last)
+  // The middle of the wanted band first; the wider rings never nearer than the band.
+  const [from, to] = meetBand(at), band = to - from
+  const near = [from + band / 2, from + band / 4, from + band * 3 / 4, from, to], wide = WIDE.filter(radius => radius > to)
+  const spot = (onWater ? search(at, ground, near, 'near', true, wanted) ?? search(at, ground, wide, 'wide', true, wanted) : undefined)
+    ?? search(at, ground, near, 'near', false, onWater ? undefined : wanted)
+    ?? search(at, ground, wide, 'wide', false, onWater ? undefined : wanted)
+    ?? search(at, ground, [...near, ...wide, ...FAR], 'flattest', false, last)
   return { animal: at, spot, refused: spot ? wanted : last }
 }
 
@@ -262,6 +294,7 @@ export function meetRefused(refused: MeetTally): string {
 function search(animal: Whereabouts, ground: MeetGround, rings: readonly number[], by: MeetSearch, onWater: boolean,
   tally: MeetTally | undefined): MeetSpot | undefined {
   const facing = Math.atan2(animal.hz, animal.hx), anyFooting = by === 'flattest', size = ground.size
+  const herd = animal.herd ?? [], wantedAt = rings[0]
   let best: MeetSpot | undefined, least = Infinity
   for (const radius of rings) {
     // The far rings are long: twice the places round them, so a bench is not stepped over.
@@ -273,10 +306,17 @@ function search(animal: Whereabouts, ground: MeetGround, rings: readonly number[
       const x = size ? wrapCoord(animal.x + ox, size) : animal.x + ox, z = size ? wrapCoord(animal.z + oz, size) : animal.z + oz
       const y = meetSurface(ground, x, z, onWater, tally, anyFooting)
       if (!Number.isFinite(y)) continue
+      // Not in among the herd: the one asked for is met from outside it.
+      let crowded = false
+      for (let i = 0; i < herd.length && !crowded; i++) {
+        const dx = size ? wrapCoord(herd[i].x - x, size) : herd[i].x - x, dz = size ? wrapCoord(herd[i].z - z, size) : herd[i].z - z
+        crowded = dx * dx + dz * dz < MEET_HERD * MEET_HERD
+      }
+      if (crowded) { refuse(tally, 'another of its herd'); continue }
       const cost = anyFooting
         // Flat first, then near: ten degrees flatter is worth about sixty metres further off.
         ? (1 - ground.upAt(x, z)) * 200 + radius * .2 + Math.abs(turn) * .5
-        : (onWater ? 0 : Math.abs(y - animal.y)) + Math.abs(turn) * 1.5 + Math.abs(radius - NEAR[0]) * .15
+        : (onWater ? 0 : Math.abs(y - animal.y)) + Math.abs(turn) * 1.5 + Math.abs(radius - wantedAt) * .15
       if (cost >= least) continue
       least = cost
       // The heading looks back along the way out, which holds across the world's seam too.
