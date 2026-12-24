@@ -18,6 +18,8 @@ import { SPECIES, TREE_STRIDE } from '../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../src/world/terrain/roadConstants'
 import { LOG_HEADINGS, REDWOOD_LOG, logHeading, FOREST_KIND, PINE_CROWN_RADIUS, REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, forestKindWeights, forestKindsOf, newKindWeights } from '../src/world/terrain/forestKinds'
 import { FERN_STRIDE, GROVE_FERN, groveFernSites } from '../src/world/terrain/groveFernSites'
+import { fernReaches } from '../src/world/terrain/groveFerns'
+import { presetCell, type QualityLevel } from '../src/core/quality'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { sampleGrid } from '../src/world/terrain/surface'
 import { wrapDelta } from '../shared/wrap'
@@ -265,7 +267,24 @@ function stats(data: TerrainData) {
   for (let i = 0; i < fernSites.length; i += FERN_STRIDE) {
     ferns.tip = Math.min(ferns.tip, sampleGrid(data, data.roadDist, fernSites[i], fernSites[i + 2]) - GROVE_FERN.reach * fernSites[i + 3])
   }
-  return { ferns, total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length,
+  // Ferns a player beside each giant has in reach, at the level that draws ferns the least far.
+  let fernReach = Infinity
+  for (const profile of ['desktop', 'mobile'] as const) {
+    for (let level = 0; level <= 5; level++) fernReach = Math.min(fernReach, fernReaches(Number(presetCell('trees.coniferMidReach', level as QualityLevel, profile))).far)
+  }
+  const inReach: number[] = []
+  for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    if (t[i + 4] !== SPECIES.redwood) continue
+    let near = 0
+    for (let f = 0; f < fernSites.length; f += FERN_STRIDE) if (Math.hypot(wrapDelta(t[i], fernSites[f], size), wrapDelta(t[i + 2], fernSites[f + 2], size)) < fernReach) near++
+    inReach.push(near)
+  }
+  inReach.sort((a, b) => a - b)
+  const fernsNear = { reach: fernReach, least: inReach[0] ?? 0, median: inReach[inReach.length >> 1] ?? 0, most: inReach[inReach.length - 1] ?? 0 }
+  let fernWidth = 0
+  for (let i = 0; i < fernSites.length; i += FERN_STRIDE) fernWidth += 2 * GROVE_FERN.reach * fernSites[i + 3]
+  fernWidth /= Math.max(1, ferns.count)
+  return { ferns, fernsNear, fernWidth, total: t.length / TREE_STRIDE, trees, ha: masks.map(ha), planted: ha(all), gap, nearestTree, groves, clones, prospects, parks: (kinds?.parks ?? []).map(p => p.trees ?? 0), pineGap, avenue, verge, logs: kinds?.logs ?? 0, stumps: kinds?.stumps.length ?? 0, woodPines, tally: kinds.tally, cloneSites: kinds.prospects.clones.length,
     firWoods: firWoods.map(wood => ({ x: wood.x, z: wood.z, radius: wood.radius, trees: wood.trees, ha: ha(wood.mask) })), forestHa: ha(forestMask), firErode: kinds.firErode }
 }
 
@@ -285,7 +304,7 @@ for (const seed of seeds) {
   for (let k = 1; k < 7; k++) lines.push(`| ${KIND_NAMES[k]} | ${b.trees[k]} | ${b.ha[k].toFixed(2)} |`)
   lines.push(`| all | ${b.total} | ${b.planted.toFixed(2)}${before ? ` (${((b.planted / before - 1) * 100).toFixed(1)}% on ${before.toFixed(2)} before)` : ''} |`, '')
   lines.push(`Redwood groves ${b.groves.length}: ${b.groves.map(g => `${g.trees} trees at (${g.x}, ${g.z}) r ${g.radius} m, score ${g.score}, ${g.fromPad} m from the pad${g.pad ? ' [pad grove]' : ''}${g.forest ? ' [forest]' : ''}${g.forced ? ' [forced]' : ''}`).join('; ')}.`)
-  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Fallen logs ${b.logs}. Large ferns ${b.ferns.count}, the nearest frond tip ${b.ferns.tip.toFixed(1)} m from a road's centre line, placed in ${b.ferns.ms.toFixed(1)} ms. Grove sites surveyed: ${b.prospects}.`)
+  lines.push(`Nearest redwood trunk to the pad ${b.nearestTree.toFixed(0)} m. Least gap between redwood trunks ${b.gap.toFixed(1)} m. Aspen clones ${b.clones.length} (stems ${b.clones.join(', ')}; of ${b.cloneSites} sites surveyed ${b.tally.clonesAtEdge} lie at a wood's edge, and ${b.tally.aspenStems} stems stood in them). Pine parks ${b.parks.length} (pines ${b.parks.join(', ')}), and ${b.woodPines} pines among the firs and hemlocks, counted with that wood; tightest pair of park pines ${b.pineGap.toFixed(2)} times the sum of their crown radii. Avenue: ${b.avenue} giants with a foot within 12 m of a road's verge, the nearest ${b.verge.toFixed(1)} m off it. Ring stumps ${b.stumps}. Fallen logs ${b.logs}. Large ferns ${b.ferns.count}, ${b.fernWidth.toFixed(2)} m across on average, the nearest frond tip ${b.ferns.tip.toFixed(1)} m from a road's centre line, placed in ${b.ferns.ms.toFixed(1)} ms. Within ${b.fernsNear.reach} m of a giant's foot (the least far any level draws them): ${b.fernsNear.least} at the fewest, ${b.fernsNear.median} at the median, ${b.fernsNear.most} at the most. Grove sites surveyed: ${b.prospects}.`)
   lines.push(`Fir and hemlock woods ${b.firWoods.length}: ${b.firWoods.map(wood => `${wood.trees} trees planting ${wood.ha.toFixed(2)} ha at (${wood.x}, ${wood.z}) r ${wood.radius} m`).join('; ')}. The redwood forest plants ${b.forestHa.toFixed(2)} ha. The copses between are worn back at stand density ${b.firErode.toFixed(3)}.`)
   lines.push(`Whole world build, processor time ${made.totalMs.toFixed(0)} ms; forest pass on the clock ${made.forestMs.toFixed(0)} ms (not a quiet measurement).`, '')
   report.push(lines.join('\n'))

@@ -3,8 +3,9 @@
  *
  * Drawn by proximity like the grass: three forms of one fern (largeFern.ts), the full one a few
  * metres round the camera, a lighter one past it and a silhouette out to the far reach, each one
- * instanced draw. The reaches are shares of the level's tree mesh reach (trees.coniferMidReach), so a
- * level that draws trees as meshes further draws ferns further, with no row of its own. A form fades
+ * instanced draw. The reaches are shares of the level's tree mesh reach (trees.coniferMidReach), each
+ * up to a most, so a level that draws trees as meshes further draws ferns further, with no row of
+ * its own. A form fades
  * in fully before the one inside it fades out, so a fern changing form is never a screen of holes.
  * No shadows of their own (a grove's floor is in its giants' shade), no collider: fronds are pressed
  * down under a hull as the cascade ferns are (landParting.ts).
@@ -70,8 +71,21 @@ function fernGeometry(level: FernLevel): THREE.BufferGeometry {
   return geometry
 }
 
-/** Shares of the tree mesh reach that the full, lighter and silhouette ferns are drawn to. */
-export const FERN_REACH = { near: 0.065, mid: 0.2, far: 0.7 } as const
+/**
+ * Shares of the tree mesh reach that the full, lighter and silhouette ferns are drawn to, and the
+ * most metres of each. A grove's floor is ferns (groveFernSites.ts), so the silhouettes go as far as
+ * the trees stand as meshes: a floor that ended at 29 m on a phone showed bare litter down an avenue.
+ */
+export const FERN_REACH = { near: 0.065, mid: 0.35, far: 1 } as const
+export const FERN_REACH_MOST = { near: 9, mid: 26, far: 90 } as const
+/** How far each form is drawn at a level whose trees stand as meshes out to `treeReach` metres. */
+export function fernReaches(treeReach: number): { near: number; mid: number; far: number } {
+  return {
+    near: Math.min(FERN_REACH_MOST.near, treeReach * FERN_REACH.near),
+    mid: Math.min(FERN_REACH_MOST.mid, treeReach * FERN_REACH.mid),
+    far: Math.min(FERN_REACH_MOST.far, treeReach * FERN_REACH.far),
+  }
+}
 const LEVELS = ['near', 'mid', 'far'] as const
 /** Most ferns drawn at once in each form (a parting key holds 4096 a mesh, landParting.ts). */
 const CAPACITY = [96, 768, 4096] as const
@@ -154,7 +168,7 @@ export class GroveFerns {
     const cam = camera.position, size = this.worldSize, d = this.sites
     const band = Math.min(4, treeReach * 0.03)
     FERN_FADE.band.value = band
-    const near = treeReach * FERN_REACH.near, mid = treeReach * FERN_REACH.mid, far = treeReach * FERN_REACH.far
+    const { near, mid, far } = fernReaches(treeReach)
     // Each form is whole between its two edges; the next one out has risen before this one falls.
     const from = [-1e9, near, mid], to = [near, mid, far - band]
     this.meshes.forEach((mesh, k) => { mesh.userData.fernFrom = from[k]; mesh.userData.fernTo = to[k]; mesh.count = 0 })

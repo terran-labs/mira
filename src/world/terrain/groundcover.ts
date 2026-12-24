@@ -336,8 +336,12 @@ export function zoneCoverField(data: TerrainData, heightAt: (x: number, z: numbe
   return (x, z) => { field(x, z, out); return out.share }
 }
 
-/** Share of the meadow's plants that the deepest shade of a redwood grove leaves out (forest.ts, the floor's `grove`). */
-const GROVE_FLOOR_BARE = 0.94
+/**
+ * Share of the meadow's plants that a redwood grove leaves out, times the grove's shade (forest.ts,
+ * groveShade, the floor's `grove`). Over 1, so the interior holds no meadow grass at all and the
+ * grass comes back across the same edge the ferns and the litter thin over.
+ */
+const GROVE_FLOOR_BARE = 1.15
 
 /** Plants count as near a river, pool or shore within this many metres of its edge. */
 const FLOW_REACH = 35

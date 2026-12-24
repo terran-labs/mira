@@ -1,6 +1,6 @@
 /**
  * Redwood groves on a fresh Alpine world (#1044). What must stay true for a player: the groves are
- * there, with ferns on their floor; nothing that grows or lies in a grove is on a road or a pad; no
+ * there, with ferns on their floor, in sight from beside any giant; nothing that grows or lies in a grove is on a road or a pad; no
  * fern stands inside a trunk; and a vehicle saved where a tree has since been planted is set down
  * beside it, at rest. How many of each is tuning and is reported by tools/forest-kinds-map.ts, not
  * held here.
@@ -12,6 +12,7 @@ import { scenerySpringPhysics } from '../../shared/previewParams'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
+import { presetCell, type QualityLevel } from '../../src/core/quality'
 import { FIXED_DT, createWorld, initPhysics } from '../../src/core/physics'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { headingOf } from '../../src/core/worldEntry'
@@ -25,6 +26,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { LOG_HEADINGS, REDWOOD_FLARE_RADIUS, REDWOOD_LOG, REDWOOD_STUMP, REDWOOD_YOUNG_FOOT_RADIUS, logHeading } from '../../src/world/terrain/forestKinds'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { fernReaches } from '../../src/world/terrain/groveFerns'
 import { FERN_STRIDE, GROVE_FERN, groveFernSites } from '../../src/world/terrain/groveFernSites'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -89,6 +91,28 @@ describe('Redwood groves (#1044)', () => {
         const d = Math.hypot(wrapDelta(t[i], x, data.size), wrapDelta(t[i + 2], z, data.size))
         if (d < foot * t[i + 3]) expect.fail(`fern at ${x.toFixed(1)}, ${z.toFixed(1)} stands inside a trunk`)
       }
+    }
+  })
+
+  // The first film of a grove (24 December 2026) had about one fern in a frame: ferns stood only
+  // against the trunks, and a phone drew them to 29 m. The owner asked for "majestic redwood forests
+  // with large graceful ferns", so a player among the giants with no ferns round them has not been
+  // given the grove. Held from every giant's foot, at the level that draws ferns the least far.
+  it('stands dozens of ferns in sight of a player beside any giant, at every graphics level', () => {
+    const { data, ferns } = world()
+    let reach = Infinity
+    for (const profile of ['desktop', 'mobile'] as const) {
+      for (let level = 0; level <= 5; level++) reach = Math.min(reach, fernReaches(Number(presetCell('trees.coniferMidReach', level as QualityLevel, profile))).far)
+    }
+    expect(reach).toBeGreaterThan(0)
+    const t = data.trees
+    for (let i = 0; i < t.length; i += TREE_STRIDE) {
+      if (t[i + 4] !== SPECIES.redwood) continue
+      let near = 0
+      for (let f = 0; f < ferns.length; f += FERN_STRIDE) {
+        if (Math.hypot(wrapDelta(t[i], ferns[f], data.size), wrapDelta(t[i + 2], ferns[f + 2], data.size)) < reach) near++
+      }
+      expect(near, `ferns within ${reach} m of the giant at ${t[i].toFixed(0)}, ${t[i + 2].toFixed(0)}`).toBeGreaterThanOrEqual(24)
     }
   })
 

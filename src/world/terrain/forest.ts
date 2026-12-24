@@ -186,6 +186,92 @@ export function forestOccupancy(data: TerrainData): SceneryOccupancy {
   return index
 }
 /**
+ * The shade of a redwood grove as one measure (#1044, the Alpine lead 24 December 2026: ferns are
+ * what a grove's floor is made of, on needle litter, with the grass fading out "by the same shade
+ * measure the ferns come in by"). 0 on open ground, 1 through a grove's interior, easing out over
+ * some metres past the crowns of its outermost trunks.
+ *
+ * A crown's own shadow (canopyCover.ts) reaches a few metres from its trunk, so by that measure the
+ * ground midway between two giants 20 m apart is open meadow: lawn between the trunks and a fern
+ * only against a trunk. This one spreads each redwood's shade past its crown and sums it, so the
+ * ground a ring of giants stands round counts as the grove it is. A fallen log and an old stump
+ * count for half a tree: the litter round them is the grove's floor too.
+ */
+export const GROVE_SHADE = {
+  /** Width of one square of the measure, metres. The fern squares are half this (groveFernSites.ts). */
+  cell: 3.6,
+  /** How far past its crown the shade of a giant, a young redwood and a log or stump reaches, metres. */
+  reach: 20, youngReach: 10, relicReach: 16,
+  /** What a young redwood and a log or stump count for against a giant's 1. */
+  young: 0.55, relic: 0.5,
+  /** The summed shade that counts as none, and as the grove's interior. */
+  none: 0.3, full: 1,
+} as const
+
+export interface GroveShade {
+  /** Squares along a side, their width in metres, and the measure in each. */
+  readonly cells: number
+  readonly cell: number
+  readonly field: Float32Array
+  /** The measure at a place, 0..1. */
+  at(x: number, z: number): number
+}
+const groveShades = new WeakMap<Float32Array, GroveShade | null>()
+/**
+ * The grove shade of a world, or null where no redwood stands. Read off the planted trees alone, by
+ * plain arithmetic, so every client and the room's planner agree. Kept per tree list: a world's
+ * trees are fixed.
+ */
+export function groveShade(data: Pick<TerrainData, 'trees' | 'size'>): GroveShade | null {
+  const t = data.trees
+  if (!t?.length) return null
+  const kept = groveShades.get(t)
+  if (kept !== undefined) return kept
+  const size = data.size, half = size * 0.5
+  const cells = Math.max(1, Math.round(size / GROVE_SHADE.cell)), cell = size / cells
+  const wrap = (i: number) => ((i % cells) + cells) % cells
+  let field: Float32Array | null = null
+  for (let i = 0; i < t.length; i += TREE_STRIDE) {
+    const species = t[i + 4]
+    let radius: number, weight: number
+    if (species === SPECIES.redwood) { radius = REDWOOD_CROWN_RADIUS * Math.max(0.3, t[i + 3]) + GROVE_SHADE.reach; weight = 1 }
+    else if (species === SPECIES.redwoodYoung) { radius = REDWOOD_YOUNG_CROWN_RADIUS * Math.max(0.3, t[i + 3]) + GROVE_SHADE.youngReach; weight = GROVE_SHADE.young }
+    else if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) { radius = GROVE_SHADE.relicReach; weight = GROVE_SHADE.relic }
+    else continue
+    field ??= new Float32Array(cells * cells)
+    // Square centres sit at (i + 0.5) * cell.
+    const cx = (t[i] + half) / cell - 0.5, cz = (t[i + 2] + half) / cell - 0.5
+    const reach = Math.ceil(radius / cell), r2 = radius * radius
+    for (let iz = Math.floor(cz) - reach; iz <= Math.floor(cz) + reach + 1; iz++) {
+      for (let ix = Math.floor(cx) - reach; ix <= Math.floor(cx) + reach + 1; ix++) {
+        const dx = (ix - cx) * cell, dz = (iz - cz) * cell
+        const d2 = dx * dx + dz * dz
+        if (d2 >= r2) continue
+        const fall = 1 - d2 / r2
+        field[wrap(iz) * cells + wrap(ix)] += weight * fall * fall
+      }
+    }
+  }
+  if (!field) { groveShades.set(t, null); return null }
+  for (let k = 0; k < field.length; k++) if (field[k] > 0) field[k] = smoothstep(GROVE_SHADE.none, GROVE_SHADE.full, field[k])
+  const values = field
+  const shade: GroveShade = {
+    cells, cell, field: values,
+    at(x: number, z: number): number {
+      if (!Number.isFinite(x) || !Number.isFinite(z)) return 0
+      const fx = (wrapCoord(x, size) + half) / cell - 0.5, fz = (wrapCoord(z, size) + half) / cell - 0.5
+      const ix = Math.floor(fx), iz = Math.floor(fz), ux = fx - ix, uz = fz - iz
+      const x0 = wrap(ix), x1 = wrap(ix + 1), z0 = wrap(iz) * cells, z1 = wrap(iz + 1) * cells
+      const near = values[z0 + x0] + (values[z0 + x1] - values[z0 + x0]) * ux
+      const far = values[z1 + x0] + (values[z1 + x1] - values[z1 + x0]) * ux
+      return near + (far - near) * uz
+    },
+  }
+  groveShades.set(t, shade)
+  return shade
+}
+
+/**
  * A renderer-side view of existing stands. Influence discs live in a separate index
  * from solid scenery occupancy. Lazy samples are shared by all cover layers.
  */
@@ -194,18 +280,16 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
   const sierra = sierraForestActive(data)
   if (!alpineLandscapeEnabled(data) || (!data.trees.length && !sierra)) return undefined
   const trees = new SceneryOccupancy(data.size)
-  // The redwoods alone (#1044): their floor is litter and ferns, not the meadow's grass.
-  const giants = new SceneryOccupancy(data.size)
+  // The redwood groves (#1044): their floor is litter and ferns, not the meadow's grass.
+  const grove = groveShade(data)
   for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
     const species = data.trees[i + 4]
     if (species !== SPECIES.conifer && species !== SPECIES.broadleaf && species < SPECIES.alpineFir) continue
     // A fallen log and an old stump have no crown: they shelter and shade nothing.
     if (species === SPECIES.redwoodLog || species === SPECIES.redwoodStump) continue
-    const redwood = species === SPECIES.redwood || species === SPECIES.redwoodYoung
     const radius = data.trees[i + 3] * (species === SPECIES.redwood ? REDWOOD_CROWN_RADIUS : species === SPECIES.redwoodYoung ? REDWOOD_YOUNG_CROWN_RADIUS
       : species >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
     trees.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 10, category: 'crown' })
-    if (redwood) giants.register({ x: data.trees[i], z: data.trees[i + 2], radius, clearance: 0, category: 'crown' })
   }
   const cells = Math.max(1, Math.round(data.size / 8))
   const spacing = data.size / cells
@@ -233,12 +317,7 @@ export function alpineForestFloorSampler(sampler: HeightSampler) {
     const rock = data.volcanic[row * data.resolution + col]
     const result = { shelter: 0, root: 0, meadow: 0, soil: 0, dry: 0, grove: 0 }
     alpineFloorTerrain(sampler, x, z, rock, sampler.normalAt(x, z, normal).y, line, 1 - open, 1 - rootOpen, result)
-    let groveOpen = 1
-    for (const crown of giants.candidates(x, z)) {
-      const distance = Math.hypot(wrapDelta(x, crown.x, data.size), wrapDelta(z, crown.z, data.size))
-      groveOpen *= 1 - 0.85 * smoothstep(crown.radius, crown.radius * 0.35, distance)
-    }
-    result.grove = 1 - groveOpen
+    result.grove = grove ? grove.at(x, z) : 0
     if (cache.size >= 4096) cache.clear()
     cache.set(key, result)
     return result
