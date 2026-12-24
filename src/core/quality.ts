@@ -344,6 +344,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // World arch (#993, src/world/arch/FarView.ts): how the other world in the opening is produced. 0 painted
+  // once into a cube, 1 a 256 px picture redrawn about ten times a second, 2 a 512 px picture every frame.
+  // Nothing is generated or drawn until a player is near the arch and looking at it.
+  'arch.farView': [0, 0, 1, 1, 2, 2],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -444,6 +448,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
+  'arch.farView': [0, 0, 0, 0, 0, 0],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)

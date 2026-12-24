@@ -1,0 +1,153 @@
+/**
+ * World arch (#993): a bench for the far view alone, served by the dev server at
+ * /src/world/arch/farViewHarness.html. Not part of the game or its build.
+ *
+ * A plain stand-in frame on one world, with the far view of another in its opening. The near
+ * world here is the same coarse copy the far view uses, drawn simply: this page judges the
+ * far view, not the near ground or the monolith. No interface is drawn.
+ *
+ *   ?near=alpine&nearSeed=4&far=desert&farSeed=7&tier=0|1|2&dist=38&side=6&eye=2.4&fill=0
+ *   &change=archipelago:3   after the first world is ready, change destination (to capture the swap)
+ *   &hold=1   never generate the ground: the sky-and-haze view shown before it arrives
+ *   &noworker=1   generate in slices on the main thread   &drive=1   walk the eye in and out
+ *
+ * `window.farViewBench` reports { ready, phase, stats, ms, errors } for a capture script.
+ */
+import * as THREE from 'three/webgpu'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchSite, type FarViewTier } from './contract'
+import { FarView } from './FarView'
+import { buildFarMesh, farMeshIndices } from './farMesh'
+import { buildFarWorld, farHeightAt, type FarWorld } from './farWorld'
+
+const q = new URLSearchParams(location.search)
+const num = (k: string, d: number) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : d }
+const bench = { ready: false, settled: false, stats: {} as Record<string, unknown>, ms: {} as Record<string, number>, errors: [] as string[], targetBytes: 0 }
+;(window as unknown as { farViewBench: typeof bench }).farViewBench = bench
+addEventListener('error', e => bench.errors.push(String(e.message)))
+addEventListener('unhandledrejection', e => bench.errors.push(String(e.reason)))
+
+/** A gentle place above the liquid, about `share` of the way out from the centre, and the way to face from it. */
+function siteOn(w: FarWorld, share: number, faceCentre: boolean): ArchSite {
+  const sea = w.liquid.kind === 'none' ? w.lowest : w.liquid.level
+  let best = { x: 0, z: 0, score: -Infinity }
+  for (let a = 0; a < 96; a++) for (const r of [share * 0.8, share, share * 1.2]) {
+    const ang = (a / 96) * Math.PI * 2, x = Math.cos(ang) * r * w.size / 2, z = Math.sin(ang) * r * w.size / 2
+    const h = farHeightAt(w, x, z), dx = farHeightAt(w, x + 24, z) - farHeightAt(w, x - 24, z), dz = farHeightAt(w, x, z + 24) - farHeightAt(w, x, z - 24)
+    const score = (h > sea + 3 ? 0 : -1000) - Math.abs(dx) - Math.abs(dz) - Math.abs(h - sea - 14) * 0.2
+    if (score > best.score) best = { x, z, score }
+  }
+  const groundY = farHeightAt(w, best.x, best.z)
+  const len = Math.hypot(best.x, best.z) || 1
+  const s = faceCentre ? -1 : 1
+  return { pose: { p: [best.x, groundY + ARCH_OPENING_HEIGHT / 2 + 0.6, best.z], n: [s * best.x / len, 0, s * best.z / len], up: [0, 1, 0] }, groundY, wet: false }
+}
+
+const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: q.has('webgl') })
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+renderer.setSize(innerWidth, innerHeight)
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1
+document.body.append(renderer.domElement)
+await renderer.init()
+
+const nearDest = { recipe: q.get('near') ?? 'alpine', seed: num('nearSeed', 4) }
+const farDest = { recipe: q.get('far') ?? 'desert', seed: num('farSeed', 7) }
+let t = performance.now()
+const near = buildFarWorld(nearDest)
+bench.ms.nearWorld = performance.now() - t
+t = performance.now()
+const farCopy = buildFarWorld(farDest)
+bench.ms.farWorldMainThread = performance.now() - t
+Object.assign(bench.ms, Object.fromEntries(Object.entries(farCopy.timings).map(([k, v]) => ['far.' + k, v])))
+
+// The near arch faces away from its island's centre, so the driver approaches from the shore side;
+// the far arch looks in toward its world's centre, where its mountain stands.
+const nearSite = siteOn(near, num('nearShare', 0.5), false)
+const farSite = siteOn(farCopy, num('farShare', 0.62), true)
+
+const scene = new THREE.Scene()
+const sky = near.sky
+scene.background = new THREE.Color(sky.away[0], sky.away[1], sky.away[2]).multiplyScalar(0.6)
+const sun = new THREE.DirectionalLight(new THREE.Color(sky.sunlight[0], sky.sunlight[1], sky.sunlight[2]), 2.4)
+sun.position.set(sky.sun[0], sky.sun[1], sky.sun[2])
+scene.add(sun, new THREE.HemisphereLight(new THREE.Color(sky.zenith[0], sky.zenith[1], sky.zenith[2]), 0x30281c, 0.9))
+{
+  const mesh = buildFarMesh(near, nearSite.pose.p[0], nearSite.pose.p[2])
+  const colors = new Float32Array(mesh.colors.length / 4 * 3)
+  for (let i = 0; i < colors.length / 3; i++) for (let c = 0; c < 3; c++) colors[i * 3 + c] = Math.pow(mesh.colors[i * 4 + c] / 255, 2.2)
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
+  geo.setAttribute('normal', new THREE.BufferAttribute(mesh.normals, 3))
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geo.setIndex(new THREE.BufferAttribute(farMeshIndices(), 1))
+  const ground = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }))
+  ground.position.set(nearSite.pose.p[0], 0, nearSite.pose.p[2])
+  scene.add(ground)
+  if (near.liquid.kind !== 'none') {
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(20000, 32).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: near.liquid.deep, roughness: 0.25 }))
+    sea.position.y = near.liquid.level
+    scene.add(sea)
+  }
+}
+// A stand-in frame: three dark slabs round the opening's box. The real monolith is another part.
+const frame = new THREE.Group()
+{
+  const stone = new THREE.MeshStandardMaterial({ color: 0x15171c, roughness: 0.55, metalness: 0.2 })
+  const W = ARCH_OPENING_WIDTH, H = ARCH_OPENING_HEIGHT, T = 2.4, D = 3
+  const left = new THREE.Mesh(new THREE.BoxGeometry(T, H + T + 4, D), stone), right = left.clone(), top = new THREE.Mesh(new THREE.BoxGeometry(W + T * 2, T, D), stone)
+  left.position.set(-W / 2 - T / 2, T / 2 - 2, 0); right.position.set(W / 2 + T / 2, T / 2 - 2, 0); top.position.set(0, H / 2 + T / 2, 0)
+  // The opening's arched top: a slab with the arch cut out of it, in front of the view.
+  const shape = new THREE.Shape()
+  shape.moveTo(-W / 2, H / 2 - W / 2); shape.absarc(0, H / 2 - W / 2, W / 2, Math.PI, 0, true); shape.lineTo(W / 2, H / 2); shape.lineTo(-W / 2, H / 2); shape.closePath()
+  const spandrel = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: D, bevelEnabled: false }), stone)
+  spandrel.position.z = -D / 2
+  frame.add(left, right, top, spandrel)
+}
+const p = nearSite.pose.p, n = nearSite.pose.n
+const right = new THREE.Vector3(0, 1, 0).cross(new THREE.Vector3(n[0], n[1], n[2])).normalize()
+frame.position.set(p[0], p[1], p[2])
+frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, new THREE.Vector3(0, 1, 0), new THREE.Vector3(n[0], n[1], n[2])))
+scene.add(frame)
+
+const tier = Math.max(0, Math.min(2, Math.round(num('tier', 2)))) as FarViewTier
+const view = new FarView({ renderer, tier: () => tier, curve: false, worker: !q.has('noworker'), holdGround: q.has('hold') })
+scene.add(view.apertureMesh)
+view.setDestination(farDest, farSite)
+view.warm()
+bench.targetBytes = view.targetBytes
+
+const camera = new THREE.PerspectiveCamera(num('fov', 62), innerWidth / innerHeight, 0.3, 30000)
+const dist = num('dist', 38), side = num('side', 5), eye = num('eye', 2.6)
+const place = (d: number) => {
+  camera.position.set(p[0] + n[0] * d + right.x * side, nearSite.groundY + eye, p[2] + n[2] * d + right.z * side)
+  camera.lookAt(p[0] + right.x * side * 0.3, p[1] - 1.2, p[2] + right.z * side * 0.3)
+  camera.updateMatrixWorld()
+}
+place(dist)
+view.fill = num('fill', 0)
+
+const change = q.get('change')
+let changed = false, readyAt = 0, last = performance.now(), worst = 0, frames = 0
+renderer.setAnimationLoop(() => {
+  const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000)
+  last = now
+  // ?drive=1 walks the eye in toward the frame and back, to judge how the view turns and slides.
+  if (q.has('drive')) place(dist * (0.55 + 0.45 * Math.cos(now * 0.0005)))
+  const t0 = performance.now()
+  view.update(camera, nearSite.pose, dt)
+  renderer.render(scene, camera)
+  if (frames++ > 20) worst = Math.max(worst, performance.now() - t0)
+  bench.stats = { ...view.stats, worstFrameScriptMs: worst }
+  bench.ready = view.ready
+  if (view.ready && !readyAt) readyAt = now
+  if (readyAt && change && !changed && now - readyAt > 2500) {
+    changed = true
+    const [recipe, seed] = change.split(':')
+    const next = { recipe, seed: Number(seed) || 1 }
+    view.setDestination(next, siteOn(buildFarWorld(next), 0.62, true))
+    readyAt = 0
+  }
+  // Settled: the ground has cleared out of the haze and the dim has returned.
+  bench.settled = !!readyAt && now - readyAt > 2500 && (!change || changed)
+})
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() })
