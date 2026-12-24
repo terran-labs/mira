@@ -480,7 +480,7 @@ RELEASE = Path(__file__).with_name('release.sh').resolve()
 
 
 class PhaseTests(HeavyCase):
-    """The hold's phase (tools/ship.sh writes 'gate', release.sh 'running') decides how many
+    """The hold's phase (tools/ship.sh writes 'gate', release.sh the rest) decides how many
     other jobs may start: none at the gate, one while running, none for a hold without one."""
     def setUp(self):
         super().setUp()
@@ -552,12 +552,18 @@ class PhaseTests(HeavyCase):
     def test_a_job_that_wakes_up_is_idle_no_longer(self):
         self.env['MIRA_HEAVY_IDLE_S'] = '2'
         go = self.root / 'go'
-        # The work is in a grandchild with a group of its own, as a capture's browser is.
-        burn = 'while True: pass'
-        self.run_job(f"import subprocess,sys,time; from pathlib import Path\nwhile not Path({str(go)!r}).exists(): time.sleep(.3)\nsubprocess.Popen([sys.executable,'-c',{burn!r}],start_new_session=True).wait(timeout={LONG})")
+        # The work is in a grandchild with a group of its own, as a capture's browser is. Stopping the
+        # job's group misses it, and each run once left a core burning for hours: so it ends itself as
+        # soon as its parent has gone, however the test ends.
+        pid = self.root / 'burner'
+        burn = f'import os,sys; open({str(pid)!r},"w").write(str(os.getpid()))\nwhile os.getppid() == int(sys.argv[1]): pass'
+        job = self.run_job(f"import os,subprocess,sys,time; from pathlib import Path\nwhile not Path({str(go)!r}).exists(): time.sleep(.3)\nsubprocess.Popen([sys.executable,'-c',{burn!r},str(os.getpid())],start_new_session=True).wait(timeout={LONG})")
         self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
         go.touch()
         self.until('the mark gone', lambda: not list(self.slots.glob('slot-*.idle')))
+        self.stop(job)
+        burner = pid.read_text()
+        self.until('the burner ended', lambda: subprocess.run(['ps', '-p', burner], capture_output=True).returncode != 0)
 
     def test_quiet_does_not_wait_for_ever_for_a_stuck_job(self):
         self.env['MIRA_HEAVY_QUIET_WAIT_S'] = '1'
@@ -569,13 +575,14 @@ class PhaseTests(HeavyCase):
         self.assertIsNone(stuck.poll(), 'the running job was left alone')
 
     def take_hold_as_release_sh_does(self):
-        line = next(l for l in RELEASE.read_text().splitlines() if 'heavy.py hold running' in l)
+        line = next(l for l in RELEASE.read_text().splitlines() if 'heavy.py hold gate' in l)
         return subprocess.run(['sh', '-c', line + '\necho $$'], cwd=RELEASE.parent.parent, env=self.env, capture_output=True, text=True)
 
-    def test_release_sh_holds_the_machine_as_running(self):
+    def test_release_sh_keeps_the_full_hold_it_takes_over(self):
+        # As 'running' it let a capture start in the second before the unit suite.
         out = self.take_hold_as_release_sh_does()
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual((self.slots / 'hold').read_text().split(), [out.stdout.strip(), 'running'])
+        self.assertEqual((self.slots / 'hold').read_text().split(), [out.stdout.strip(), 'gate'])
 
     def test_a_second_release_is_refused_and_cannot_change_the_first_ones_phase(self):
         # #832: the second overwrote the first's hold, then each waited out the other and deployed beside it.
@@ -626,9 +633,9 @@ class PhaseTests(HeavyCase):
         return self.start(['sh', str(SHIP), '7', 'test release'], env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
     def fake_release(self, body=''):
-        # Stands in for release.sh: takes the hold over as 'running', as the real one does.
+        # Stands in for release.sh once it can share: takes the hold over as 'running'.
         path = self.root / 'release'
-        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\n{body}\n')
+        path.write_text(f'#!/bin/sh\npython3 "{SCRIPT.with_suffix(".py")}" hold running $$ || exit 3\necho started >> {self.root}/release-ran\necho "$3" >> {self.root}/modes\n{body}\n')
         path.chmod(0o755)
         return path
 
@@ -650,6 +657,26 @@ class PhaseTests(HeavyCase):
         out, _ = ship.communicate(timeout=LIMIT)
         self.assertIn('GATE WAIT', out); self.assertIn('GATE PASSED', out)
         self.assertEqual((self.root / 'mira-ship-7.done').read_text().strip(), 'release rc=0')
+
+    def test_the_dry_run_waits_at_the_gate_too(self):
+        # #920: it ran before the gate, on a busy machine, and its smoke test failed a good build.
+        load = self.root / 'load'; load.write_text('20.00')
+        ship = self.ship(load, self.fake_release(), {'MIRA_SHIP_DRY': '1'})
+        self.until('the gate hold', self.hold_text)
+        time.sleep(3)
+        self.assertFalse((self.root / 'modes').exists(), 'the dry run started on a busy machine')
+        load.write_text('3.00')
+        out, _ = ship.communicate(timeout=LIMIT)
+        self.assertEqual((self.root / 'modes').read_text().splitlines(), ['--dry-run', ''])
+        self.assertEqual(out.count('GATE PASSED'), 2, 'one gate before the dry run and one before the release')
+
+    def test_a_failed_dry_run_reports_how_busy_the_machine_was(self):
+        load = self.root / 'load'; load.write_text('3.00')
+        ship = self.ship(load, self.fake_release('echo "SMOKE MACHINE smoke start: idle 40%"; echo other; echo "SMOKE MACHINE smoke end: idle 41%"; exit 1'), {'MIRA_SHIP_DRY': '1'})
+        out, _ = ship.communicate(timeout=LIMIT)
+        result = ['dry run failed rc=1', 'SMOKE MACHINE smoke start: idle 40%', 'SMOKE MACHINE smoke end: idle 41%']
+        self.assertEqual((self.root / 'mira-ship-7.done').read_text().splitlines(), result)
+        self.assertIn('DONE: ' + '\n'.join(result), out)
 
     def test_ship_gives_up_at_the_gate_timeout_and_lifts_its_hold(self):
         load = self.root / 'load'; load.write_text('20.00')
