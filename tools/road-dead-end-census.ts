@@ -36,14 +36,24 @@
  *                                                               (terrain.roadArrivals 1)
  *   npx tsx tools/road-dead-end-census.ts --set=terrain.alpineGeomorph:2,terrain.x:1
  *                                                               set world settings after the recipe
+ *   npx tsx tools/road-dead-end-census.ts --arrive --only desert --seeds 4 --map /tmp/maps
+ *                                                               also write one map a world
+ *
+ * A map is the world from above, north up: ground coloured by how steep it is (pale: a road can
+ * be graded straight over it; tan: a Buggy climbs it; brown: up to 30 degrees; near black: a
+ * wall), liquid blue, roads in red, turnouts as rings, each of the seven directions drawn from
+ * the foot ring and numbered, and a cross on every road end the census calls a dead end.
  *
  * With --arrive it also prints, per kind, how many of the seven outer roads were laid and what
  * each arrives at, the saddles recorded where a join was too steep, and for the directions left
  * without a road how far the search got and why.
  */
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import sharp from 'sharp'
 import { params } from '../shared/params'
 import { applyPlanet, PLANETS } from '../src/world/planets'
-import { generateTerrain, SPAWN_LEVEL } from '../src/world/terrain/generate'
+import { generateTerrain, SPAWN_LEVEL, type TerrainData } from '../src/world/terrain/generate'
 import { roadEnds, type RoadEnd } from '../src/world/terrain/roadEnds'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
@@ -57,6 +67,57 @@ const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').sp
 const kinds = PLANETS.map(p => p.id).filter(id => !only || only.includes(id))
 
 const round = (v: number) => Math.round(v)
+const mapDir = arg('--map')
+if (mapDir) mkdirSync(mapDir, { recursive: true })
+const pending: Promise<unknown>[] = []
+
+/** One world from above: slope classes, liquid, roads, turnouts, directions and dead ends. */
+function writeMap(kind: string, seed: number, data: TerrainData, sea: number | null, ends: RoadEnd[]): void {
+  const n = data.resolution, c = data.cell, half = data.size / 2, h = data.heights
+  const rgb = Buffer.alloc(n * n * 3)
+  const pools = [...data.lava.pools, ...(data.inlandLakes ?? []), ...(data.lava.lake ? [data.lava.lake] : [])]
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i
+    const gx = (h[j * n + Math.min(n - 1, i + 1)] - h[j * n + Math.max(0, i - 1)]) / (2 * c)
+    const gz = (h[Math.min(n - 1, j + 1) * n + i] - h[Math.max(0, j - 1) * n + i]) / (2 * c)
+    const slope = Math.hypot(gx, gz)
+    let colour = slope <= 0.17 ? [236, 232, 214] : slope <= 0.25 ? [214, 190, 140] : slope <= 0.577 ? [150, 104, 70] : [44, 38, 40]
+    const x = i * c - half, z = j * c - half
+    if (sea !== null && h[k] < sea) colour = [120, 168, 214]
+    else for (const p of pools) if (h[k] < p.surface && (x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) { colour = [120, 168, 214]; break }
+    // A little height shading, so mesas read as mesas.
+    const shade = 0.82 + 0.18 * Math.max(0, Math.min(1, h[k] / 200))
+    rgb[k * 3] = colour[0] * shade; rgb[k * 3 + 1] = colour[1] * shade; rgb[k * 3 + 2] = colour[2] * shade
+  }
+  const S = 2, px = (x: number) => ((x + half) / c * S).toFixed(1)
+  let svg = ''
+  for (const road of data.roads) {
+    const d = road.points.map((p, t) => `${t ? 'L' : 'M'}${px(p.x)} ${px(p.z)}`).join('') + (road.closed ? 'Z' : '')
+    svg += `<path d="${d}" fill="none" stroke="${road.arrives ? '#d1172b' : road.kind === 'ramp' ? '#7a3fb0' : '#8f1d14'}" stroke-width="${road.arrives ? 4 : 3}"/>`
+  }
+  for (const t of data.roadTurnouts ?? []) svg += `<circle cx="${px(t.x)}" cy="${px(t.z)}" r="${t.radius / c * S}" fill="none" stroke="#d1172b" stroke-width="3"/>`
+  const v = data.layout.volcano
+  const refused = new Map((data.roadRefusals ?? []).map(r => [r.index, r]))
+  data.layout.routeAnchors.forEach((a, index) => {
+    if (index === 0) return
+    const r0 = v.radius * 1.1, r1 = Math.hypot(a.x - v.x, a.z - v.z)
+    const no = refused.get(index)
+    svg += `<line x1="${px(v.x + a.dirX * r0)}" y1="${px(v.z + a.dirZ * r0)}" x2="${px(a.x)}" y2="${px(a.z)}" stroke="${no ? '#0b5fd6' : '#1c2530'}" stroke-width="1.5" stroke-dasharray="6 6"/>`
+    svg += `<text x="${px(v.x + a.dirX * (r1 + 30))}" y="${px(v.z + a.dirZ * (r1 + 30))}" font-size="22" font-weight="bold" text-anchor="middle" fill="${no ? '#0b5fd6' : '#1c2530'}">${index}${no ? ` no road: ${no.why}, ${no.reachable.toFixed(1)} ha, ${Math.round(no.furthest)} m` : ''}</text>`
+  })
+  for (const e of ends) {
+    if (!e.deadEnd) continue
+    const x = Number(px(e.x)), z = Number(px(e.z)), w = e.walled ? 9 : 6
+    svg += `<path d="M${x - w} ${z - w}L${x + w} ${z + w}M${x - w} ${z + w}L${x + w} ${z - w}" stroke="${e.walled ? '#000000' : '#555555'}" stroke-width="${e.walled ? 4 : 2}"/>`
+  }
+  const pad = data.layout.spawns[0]
+  svg += `<rect x="${Number(px(pad.x)) - 7}" y="${Number(px(pad.z)) - 7}" width="14" height="14" fill="#1c2530"/>`
+  svg += `<rect x="0" y="0" width="${n * S}" height="30" fill="#fbfaf7" fill-opacity="0.85"/><text x="8" y="21" font-size="17" fill="#1c2530">${kind} seed ${seed}${flag('--arrive') ? ', roads that arrive' : ", today's roads"}. Pale: road grade. Tan: Buggy climbs. Brown: to 30 degrees. Black: wall. Blue numbers: no road laid.</text>`
+  const overlay = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${n * S}" height="${n * S}" font-family="Helvetica, Arial, sans-serif">${svg}</svg>`)
+  pending.push(sharp(rgb, { raw: { width: n, height: n, channels: 3 } }).resize(n * S, n * S, { kernel: 'nearest' })
+    .composite([{ input: overlay }]).png().toFile(join(mapDir!, `roads-${kind}-${seed}${flag('--arrive') ? '-arrive' : ''}.png`)))
+}
+
 /** What laid this end, read from the road itself. */
 function origin(e: RoadEnd): string {
   if (e.kind === 'ramp') return e.which === 'end' ? 'apron' : 'apron base'
@@ -76,7 +137,7 @@ interface KindRow { kind: string; worlds: number; roads: number; openEnds: numbe
 const table: KindRow[] = []
 const worst: string[] = []
 const origins: Record<string, string | number>[] = []
-const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; served: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
+const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -90,12 +151,13 @@ for (const kind of kinds) {
     const data = generateTerrain(seed, settings)
     if (flag('--arrive')) {
       const laid = data.roads.filter(r => r.arrives)
-      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, served: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
+      const a = arrivals.get(kind) ?? { kind, worlds: 0, laid: 0, coast: 0, join: 0, viewpoint: 0, meadow: 0, loop: 0, served: 0, possible: 0, fewest: 99, underFour: 0, saddles: 0, buildMs: 0 }
       a.worlds++
       a.laid += laid.length
       for (const r of laid) a[r.arrives!]++
       // A loop serves two directions with one road.
       const served = laid.length + laid.filter(r => r.arrives === 'loop').length
+      a.possible += data.layout.routeAnchors.length - 1 - (data.layout.spillway ? 1 : 0)
       a.served += served
       a.fewest = Math.min(a.fewest, served)
       if (served < 4) a.underFour++
@@ -114,6 +176,7 @@ for (const kind of kinds) {
     const sea = typeof level === 'number' ? level : null
     const ends = roadEnds(data, sea)
     const dead = ends.filter(e => e.deadEnd)
+    if (mapDir) writeMap(kind, seed, data, sea, ends)
     row.worlds++
     row.roads += data.roads.length
     row.openEnds += ends.length
@@ -160,10 +223,11 @@ if (!flag('--json')) {
   console.table(table)
   console.table(origins)
   if (arrivals.size) {
-    console.log('Outer roads laid. served: directions with a road, of seven a world (a loop serves two). fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
+    console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')
     console.table([...arrivals.values()].map(a => ({ ...a, servedPerWorld: +(a.served / a.worlds).toFixed(1), buildMs: Math.round(a.buildMs) })))
     console.log('Directions left without a road, by reason, with the mean ground the search reached (ha) and how far out it got (m):')
     console.table([...refusals].sort().map(([reason, t]) => ({ reason, directions: t.n, reachableHa: +(t.reachable / t.n).toFixed(1), furthestM: Math.round(t.furthest / t.n) })))
   }
   for (const line of worst) console.log(line)
 }
+await Promise.all(pending)

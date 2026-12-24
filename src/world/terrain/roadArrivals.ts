@@ -68,7 +68,7 @@ export interface RoadRefusal {
   reachable: number
   /** The furthest of it beyond the foot ring, metres. */
   furthest: number
-  /** 'no start', 'no target', or what was wrong with the last line tried. */
+  /** 'no target', or what was wrong with the last line tried. */
   why: string
 }
 
@@ -110,7 +110,7 @@ const DOT_SEARCH = 0.8
 const DOT_SADDLE = 0.5
 
 export function roadArrivalsOn(data: TerrainData): boolean {
-  return (data.settings as { roadArrivals?: number }).roadArrivals === 1
+  return data.settings.roadArrivals === 1
 }
 
 /** Level the turnouts and paint them. Call after flattenRoads. */
@@ -185,9 +185,15 @@ export function arrivingApproaches(
   const onRoad = new Uint8Array(N), nearRoad = new Uint8Array(N)
 
   // One search at a time: its cost and way back for every node it settled.
-  const dist = new Float64Array(N), prev = new Int32Array(N)
+  let dist = new Float64Array(N), prev = new Int32Array(N)
   // A second search kept beside the first, for a loop between two directions.
-  const distB = new Float64Array(N), prevB = new Int32Array(N)
+  let distB = dist, prevB = prev
+  /**
+   * Searches kept by direction and width. A road laid later would change one a little (the
+   * charge for running beside it), which is not worth a fresh search: the joins and loops that
+   * care are tested against the laid roads directly.
+   */
+  const kept = new Map<number, { dist: Float64Array<ArrayBuffer>; prev: Int32Array<ArrayBuffer> }>()
   /** Gentle ground the last search settled, summed from the corner, so any window is four reads. */
   const gentleSum = new Int32Array((n + 1) * (n + 1))
   const sumGentle = () => {
@@ -268,6 +274,12 @@ export function arrivingApproaches(
    */
   const search = (index: number, gradeLimit: number, crossLimit: number, minDot: number) => {
     const a = anchors[index], start = starts[index]!
+    const key = gradeLimit === SEARCH_GRADE ? index * 2 + (minDot === DOT_SEARCH ? 0 : 1) : -1
+    const had = kept.get(key)
+    if (had) { dist = had.dist; prev = had.prev; return }
+    dist = new Float64Array(N)
+    prev = new Int32Array(N)
+    if (key >= 0) kept.set(key, { dist, prev })
     dist.fill(Infinity)
     heapSize = 0
     dist[start.node] = 0
@@ -442,8 +454,8 @@ export function arrivingApproaches(
   /** One road for two neighbouring directions that have none: out from one, across, and in by the other. */
   const toLoop = (index: number, other: number): Road | null => {
     search(other, SEARCH_GRADE, SEARCH_CROSS, DOT_SEARCH)
-    distB.set(dist)
-    prevB.set(prev)
+    distB = dist
+    prevB = prev
     search(index, SEARCH_GRADE, SEARCH_CROSS, DOT_SADDLE)
     const picks = best(k => (distB[k] === Infinity || !outward(other, k) || !beyondFoot(k, 160) ? -Infinity : -(dist[k] + distB[k])))
     for (const k of picks) {
@@ -515,7 +527,8 @@ export function arrivingApproaches(
   for (const index of open()) noteSaddle(index)
   for (let index = 1; index < count; index++) {
     if (roads[index] || served[index]) continue
-    if (!starts[index]) { (data.roadRefusals ??= []).push({ index, reachable: 0, furthest: 0, why: 'no start' }); continue }
+    // No start: the foot ring is open there for the outflow. No road by design, so not a refusal.
+    if (!starts[index]) continue
     why = 'no target'
     // Try once more only to say why: what the search reached, and what stopped the last line.
     const road = toOpenGround(index)
