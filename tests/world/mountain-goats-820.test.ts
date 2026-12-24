@@ -9,12 +9,12 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import {
-  CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, GOATS_PER_BAND, GOAT_ASIDE_FAR, GOAT_BANDS_MAX,
+  CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, GOATS_PER_BAND, GOAT_BANDS_MAX,
   creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
-import { faunaShield, goatAhead, goatAside, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
+import { faunaShield, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
 import { wrapDistance } from '../../shared/wrap'
-import { creatureTrip, planMakeWay, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
@@ -122,7 +122,7 @@ function follow(member: CreatureMember, ground: CreatureGround, from: number, to
 }
 
 /**
- * One goat through one drive, as the fauna plays it: it looks up a few times a second, and a step aside
+ * One goat through one drive, as the fauna plays it: it looks up a few times a second, and a stand
  * begins on the next half second. Returns the trips it made.
  */
 function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGround, vehicles: (t: number) => Passing[], from: number, to: number,
@@ -136,12 +136,10 @@ function drivenPast(plan: CreaturePlan, g: number, m: number, ground: CreatureGr
     if (trip) visitPose(band, trip, t, ground, out)
     if (pending || t < think) return
     think = t + .2
-    for (const p of vehicles(t)) {
-      const speed = Math.hypot(p.vx, p.vz)
-      const notice = speed < goatHeed.def.default ? 0 : Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed)
-      const heed = heedVehicle(band, m, trip, t, p, notice)
-      if (!heed) continue
-      pending = planMakeWay(plan, PLAN, g, m, Math.ceil(t * 2) / 2 + .5, heed, p, 7, trip)
+    for (const [i, p] of vehicles(t).entries()) {
+      const gone = heedVehicle(band, m, trip, t, p, goatHeed.def.default)
+      if (gone === undefined) continue
+      pending = planHold(plan, PLAN, g, m, Math.ceil(t * 2) / 2 + .5, gone, 7 + i, trip)
       if (!pending) think = t + 1
       break
     }
@@ -183,75 +181,33 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     }
   }, 60_000)
 
-  it('make way for a vehicle whatever they are doing, at a walk, and never bound while it is near', () => {
+  it('stay where they are for a vehicle whatever they are doing, and neither set off nor bound while it is near', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), pose = newCreaturePose(4), epoch = 1_800_000_000
     const doing = { standing: 0, walking: 0, bounding: 0 }
-    let drives = 0, touched = 0
     for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (let k = 0; k < 6; k++) {
       // Straight at where the goat would be if nobody came, whatever it would be doing there.
       const speed = [1, 2, 4, 8][(k + m) % 4], meet = epoch + band.cycle * (k + .29 * m + .11 * g) / 6, a = k * 2.4 + m
       creaturePose(plan, g, m, meet, ground, pose)
       const x = pose.x, z = pose.z, vx = Math.cos(a) * speed, vz = Math.sin(a) * speed
-      const { scale, species } = member.spec, reach = species.radius * scale + 1.5
-      const vehicle = (t: number): Passing => ({ x: x + vx * (t - meet), z: z + vz * (t - meet), vx, vz, clear: reach + .5 })
-      const label = `band ${g} member ${m} drive ${k} at ${speed} m/s`, pace = goatPace.def.default * Math.sqrt(scale) * 1.001
+      const vehicle = (t: number): Passing => ({ x: x + vx * (t - meet), z: z + vz * (t - meet), vx, vz })
+      const label = `band ${g} member ${m} drive ${k} at ${speed} m/s`, pace = goatPace.def.default * Math.sqrt(member.spec.scale) * 1.001
       const from = meet - 55 / speed - 1, leg = creatureStep(band, m, undefined, meet - 2, spot)?.leg
       doing[!leg ? 'standing' : leg.gait.bound ? 'bounding' : 'walking']++
-      let hit = false
-      drivenPast(plan, g, m, ground, t => [vehicle(t)], from, meet + 25 / speed + 2, label, (at, t, trip, pending) => {
+      let stood = false
+      const made = drivenPast(plan, g, m, ground, t => [vehicle(t)], from, meet + 25 / speed + 2, label, (at, t, trip, pending) => {
         const p = vehicle(t), gap = Math.hypot(at.x - p.x, at.z - p.z)
-        if (gap < reach) hit = true
         const halting = pending || (trip && creatureStep(band, m, trip, t, spot)?.leg === trip.halt?.leg)
         if (trip && !halting && at.speed > pace) throw Error(`Hurried at ${at.speed} m/s, ${label}`)
         // One already in the air pulls up. Nothing sets off.
         if (gap < NEAR && !halting && at.speed > .1 && bounding(band, m, t, trip)) throw Error(`Bounded ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
+        const step = creatureStep(band, m, trip, t, spot)
+        if (gap < NEAR && stood && step && !step.leg.still && step.leg.move > 0) throw Error(`Set off ${gap.toFixed(1)} m from it, ${label}, ${(t - meet).toFixed(1)} s`)
+        stood = !step
       })
-      drives++
-      if (hit) touched++
+      for (const { home, far } of made) expect(Math.hypot(far.x - home.x, far.z - home.z), `${label}, metres it went on the vehicle's account`).toBeLessThan(.3)
     }
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
-    // The odd one has no room either side, and stands.
-    expect(touched, `touched in ${touched} of ${drives} drives`).toBeLessThan(drives / 5)
-  }, 60_000)
-
-  it('make way for a driver following their shelf round its bends', () => {
-    const { data, sampler, ground, clear } = worlds.get(seed)!
-    const { plan, shelves } = planGoats(data, sampler, TUNING, clear), epoch = 1_800_000_000
-    let drives = 0, touched = 0
-    for (const [g, band] of plan.groups.entries()) {
-      const shelf = shelves[g]
-      if (!shelf) continue
-      for (const back of [false, true]) for (const speed of [3, 5]) {
-        // Along the middle of it, steering for a point a little way ahead, from twenty metres before its end.
-        const points = Array.from({ length: shelf.length / 4 }, (_, i) => [shelf[4 * i], shelf[4 * i + 1]])
-        if (back) points.reverse()
-        const [[ax, az], [bx, bz]] = points, track: { x: number; z: number; vx: number; vz: number }[] = []
-        let a = Math.atan2(bz - az, bx - ax), x = ax - 20 * Math.cos(a), z = az - 20 * Math.sin(a), next = 0
-        while (track.length < 900) {
-          track.push({ x, z, vx: Math.cos(a) * speed, vz: Math.sin(a) * speed })
-          while (next < points.length && Math.hypot(points[next][0] - x, points[next][1] - z) < 4 + .3 * speed) next++
-          if (next >= points.length) break
-          const off = Math.atan2(points[next][1] - z, points[next][0] - x) - a
-          a += Math.max(-.02 * speed, Math.min(.02 * speed, .2 * Math.atan2(Math.sin(off), Math.cos(off))))
-          x += Math.cos(a) * speed * .1; z += Math.sin(a) * speed * .1
-        }
-        for (const [m, member] of band.members.entries()) for (let k = 0; k < 5; k++) {
-          const from = epoch + band.cycle * (k + .3) / 5, reach = member.spec.species.radius * member.spec.scale + 1.5
-          const vehicle = (t: number): Passing => ({ ...track[Math.max(0, Math.min(track.length - 1, Math.round((t - from) * 10)))], line: shelf, clear: reach + .5 })
-          let hit = false
-          drivenPast(plan, g, m, ground, t => [vehicle(t)], from, from + track.length / 10, `band ${g} member ${m} drive ${k} at ${speed} m/s along its shelf`, (at, t) => {
-            const p = vehicle(t)
-            if (Math.hypot(at.x - p.x, at.z - p.z) < reach) hit = true
-          })
-          drives++
-          if (hit) touched++
-        }
-      }
-    }
-    expect(drives, 'a band lives on a shelf here').toBeGreaterThan(0)
-    // Judging the driver to go straight on, one drive in four met a goat.
-    expect(touched, `touched in ${touched} of ${drives} drives`).toBeLessThanOrEqual(drives / 10)
   }, 60_000)
 
   it('step out of the way on planted hooves, or are carried when there is no time, and never go under a vehicle', () => {
@@ -265,7 +221,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         const { species, scale } = member.spec, offset = (m - 1.5) * .3
         const label = `band ${g} goat ${m}, a vehicle ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
         const place = { x: seat.x, z: seat.z }, belly = bellyOf(member), hip = { x: 0, y: 0, z: 0 }
-        let through = Infinity, home = Infinity, lifted = false, side = 0, crossed = false, low = Infinity, held = 0
+        let fastest = 0, onward = 0, through = Infinity, home = Infinity, lifted = false, side = 0, crossed = false, low = Infinity, held = 0
         // One goat, and a vehicle that starts nine metres off and goes straight past within a pace of
         // where it stood, or turns after it as hard as it can for eight seconds.
         const drive = () => {
@@ -273,6 +229,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           let heading = g + m * 2 + speed
           let x = place.x - Math.cos(heading) * 9 - Math.sin(heading) * offset, z = place.z - Math.sin(heading) * 9 + Math.cos(heading) * offset
           const seen = { ...place }
+          let afoot = false
           return (t: number, out: CreaturePose) => {
             // It stands there for as long as it takes to come back.
             creaturePose(plan, g, m, Math.min(t, began + 15), ground, out)
@@ -284,9 +241,11 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
             }
             const hx = Math.cos(heading), hz = Math.sin(heading)
             x += hx * speed * dt; z += hz * speed * dt
-            const off = stepBubbleRide(ride, { x: out.x, y: out.y, z: out.z, radius: species.radius * scale, scale, speed: out.speed },
+            const off = stepBubbleRide(ride, out, { radius: species.radius * scale, scale, ahead: goatAhead.def.default * [.7, 1][m % 2], pace: goatPace.def.default, least: goatHeed.def.default, field: true },
               [{ id: 7, x, y: out.y, z, vx: hx * speed, vz: hz * speed, hull: 2 }], dt, (a, b) => b - a, (dx, dz) => ground(from.x + dx, from.z + dz) - from.y)
             if (off) applyBubbleRide(ride, member, ground, out)
+            if (afoot && !ride.lift && t > began) fastest = Math.max(fastest, Math.hypot(out.x - seen.x, out.z - seen.z) / FRAME)
+            afoot = !ride.lift
             seen.x = out.x; seen.z = out.z
             out.speed += 1.42 * Math.sqrt(scale)
             lifted ||= ride.lift > 0
@@ -302,12 +261,15 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
               side = Math.sign(beside)
             }
             home = Math.hypot(out.x - from.x, out.z - from.z)
+            if (!chasing) onward = Math.max(onward, (out.x - from.x) * hx + (out.z - from.z) * hz)
           }
         }
         const pose = newCreaturePose(4), step = drive()
         for (let k = 0; k < 30 / FRAME; k++) step(began + k * FRAME, pose)
         expect.soft(crossed, `${label}, goes under it`).toBe(false)
         expect.soft(through, `${label}, off its line`).toBeGreaterThan(1.1)
+        expect.soft(onward, `${label}, metres on ahead of it`).toBeLessThan(.1)
+        expect.soft(fastest, `${label}, m/s on foot`).toBeLessThan(2.05)
         expect.soft(low, `${label}, belly off the rock, ${held.toFixed(3)} m up in its bubble`).toBeGreaterThan(-.02)
         expect.soft(home, `${label}, back in its place`).toBeLessThan(.02)
         if (!chasing && speed <= 5) passes++
@@ -318,29 +280,24 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(stepped / passes, 'share going past that needed no bubble').toBeGreaterThan(.7)
   })
 
-  it('make way for a second vehicle while standing aside for the first, and wait for both to go', () => {
+  it('go on standing for a second vehicle that comes while they stand for the first', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), at = { x: 0, z: 0, hx: 1, hz: 0 }, epoch = 1_800_000_000
     let again = 0
-    for (const [g, band] of plan.groups.entries()) for (const [m, member] of band.members.entries()) for (let t = epoch; t < epoch + band.cycle; t += 31) {
+    for (const [g, band] of plan.groups.entries()) for (const m of band.members.keys()) for (let t = epoch; t < epoch + band.cycle; t += 31) {
       if (creatureStanding(plan, g, m, t, at) < 0) continue
-      const reach = member.spec.species.radius * member.spec.scale + 1.5, x = at.x, z = at.z, label = `band ${g} member ${m} from ${t - epoch}`
-      // The first comes at it along x. The second is some way behind, coming at the very spot it went to.
-      const first = (s: number): Passing => ({ x: x - 20 + 2 * (s - t), z, vx: 2, vz: 0, clear: reach + .5 })
-      let aside: CreatureVisit | undefined
-      const second = (s: number): Passing => ({ x: aside!.far.x, z: aside!.far.z - 40 + 2 * (s - aside!.start), vx: 0, vz: 2, clear: reach + .5 })
-      const both = (s: number) => aside ? [first(s), second(s)] : [first(s)]
+      const x = at.x, z = at.z, label = `band ${g} member ${m} from ${t - epoch}`
+      const both = (s: number): Passing[] => [{ x: x - 20 + 2 * (s - t), z: z + 3, vx: 2, vz: 0 }, { x: x + 3, z: z - 40 + 2 * (s - t), vx: 0, vz: 2 }]
       const made = drivenPast(plan, g, m, ground, both, t, t + 36, label, (now, s, trip, pending) => {
-        aside ??= trip
         const halting = pending || (trip && creatureStep(band, m, trip, s, spot)?.leg === trip.halt?.leg)
         for (const p of both(s)) if (Math.hypot(now.x - p.x, now.z - p.z) < NEAR && !halting && now.speed > .1 && bounding(band, m, s, trip)) throw Error(`Bounded beside it, ${label}, ${(s - t).toFixed(1)} s`)
       })
       if (made.length > 1) again++
     }
-    expect(again, 'goats that moved twice').toBeGreaterThan(0)
+    expect(again, 'goats asked twice').toBeGreaterThan(0)
   }, 60_000)
 
-  it('are the same goats for every player, and make the same way for a vehicle on every screen', () => {
+  it('are the same goats for every player, and stand for a vehicle the same on every screen', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const mine = planGoats(data, sampler, TUNING, clear)
     const again = generateTerrain(seed, data.settings), theirSampler = new HeightSampler(again), trees = forestOccupancy(again)
@@ -353,13 +310,12 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       expect(q).toEqual(p)
     }
     // One player's client answers two vehicles in turn; the other's builds the same two trips from the records alone.
-    const pass = { x: 0, z: 0, vx: 2, vz: 0, clear: 3 }, seat = { x: 0, z: 0, hx: 1, hz: 0 }, band = mine.plan.groups[0]
+    const band = mine.plan.groups[0]
     let made = 0
     for (let t = now; t < now + band.cycle && made < 4; t += 3) for (let m = 0; m < GOATS_PER_BAND && made < 4; m++) {
       const sent: CreatureEvent[] = [], send = (e: CreatureEvent) => sent.push(e)
-      creatureStep(band, m, undefined, t, seat)
-      const first = planMakeWay(mine.plan, PLAN, 0, m, t, { gone: t + 12, passed: t + 8 }, { ...pass, x: seat.x - 12, z: seat.z + .3 }, 7, undefined, send)
-      const second = first && planMakeWay(mine.plan, PLAN, 0, m, t + 9, { gone: t + 24, passed: t + 18 }, { ...pass, x: first.far.x - 12, z: first.far.z }, 7, first, send)
+      const first = planHold(mine.plan, PLAN, 0, m, t, t + 12, 7, undefined, send)
+      const second = first && planHold(mine.plan, PLAN, 0, m, t + 9, t + 24, 8, first, send)
       if (!first || !second) continue
       made++
       expect(sent.length, 'both ones the room accepts').toBe(2)
@@ -373,7 +329,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
       expect(creatureTrip(theirs.plan, { ...a, from: [a.from![0] + 2, a.from![1]] })).toBeUndefined()
       expect(creatureTrip(theirs.plan, b)).toBeUndefined()
     }
-    expect(made, 'found steps aside to check').toBeGreaterThan(0)
+    expect(made, 'found some to check').toBeGreaterThan(0)
   })
 })
 
@@ -524,6 +480,7 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
   try {
     for (const speed of [3, 9, 20]) for (const [m, name] of names.entries()) {
       settle(m)
+      flashes = 0
       const body = goat(name)
       drive(seat.x + 9, seat.z + 9, 0, 0)
       // Steered at the goat from eight metres off, wherever it goes, then straight on.
@@ -540,13 +497,14 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
         fastest = Math.max(fastest, body.position.distanceTo(was) / .05); was = body.position.clone()
       }
       expect(through, `${name} at ${speed} m/s, off the line of the Buggy`).toBeGreaterThan(1.2)
+      // Its field shows as it picks each of them up, and is dark for the rest of the ride.
+      expect(flashes, `${name} at ${speed} m/s, flashes`).toBeLessThanOrEqual(names.length)
       expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(12)
       // Gone, and the goat comes back down on the ground.
       for (let i = 0; i < 120; i++) drive(buggy.x + .5, buggy.z, 10, 0)
       expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)
     }
     expect(pushes, 'never pushes').toBe(0)
-    expect(flashes, 'nothing touched them, so nothing flashed').toBe(0)
   } finally { off(); fauna.dispose() }
 }, 60_000)
 
@@ -568,16 +526,17 @@ it('flash once at a vehicle that comes to rest against them, and not again while
   } finally { off(); fauna.dispose() }
 }, 60_000)
 
-it('all four make way for a player whose graphics draw only one of them', () => {
+it('all four stand still for a player whose graphics draw only one of them', () => {
   goatsDrawn.value = 1
   const { fauna, seat, names, drive, settle } = buggyAmongGoats(), asked = new Set<number>()
   setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => { if (e.plan === PLAN) asked.add(e.member) } })
   try {
     for (const m of names.keys()) {
       settle(m)
+      // Creeping to and fro beside it until it would be off to the next ledge.
       const { x, z } = seat
-      for (let gone = 0; gone < 14; gone += .1) drive(x - 16 + gone, z, 2, 0)
-      expect(asked.has(m), `${names[m]} was asked to move`).toBe(true)
+      for (let i = 0; i < 4000 && !asked.has(m); i++) drive(x + 6 * Math.sin(i / 120), z + 5, .9 * Math.cos(i / 120), 0)
+      expect(asked.has(m), `${names[m]} was asked to stay`).toBe(true)
     }
   } finally { fauna.dispose() }
 }, 60_000)

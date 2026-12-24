@@ -20,7 +20,7 @@ import {
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
-import { creatureOrigin, planAside, sidesteps, type Heed, type Passing, asideUntil } from './makeWay'
+import { asideUntil, creatureOrigin, planAside } from './makeWay'
 import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
@@ -139,36 +139,23 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
 }
 
 /**
- * Have a goat make way for a vehicle from room time `start`, breaking off `prior` if it is on a trip:
- * the walk off its line, or a stand where it is when that is already clear. `send` proposes it to the
- * room. The record is made first and the trip built from it, exactly as every other client will.
+ * Have a goat stand where it is from room time `start` until `gone`, breaking off `prior` if it is on a
+ * trip: it pulls up from whatever it was doing first. `send` proposes it to the room. The record is made
+ * first and the trip built from it, exactly as every other client will.
  */
-export function planMakeWay(plan: CreaturePlan, planKey: number, group: number, member: number, start: number,
-  heed: Heed, passing: Passing, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void): CreatureVisit | undefined {
+export function planHold(plan: CreaturePlan, planKey: number, group: number, member: number, start: number,
+  gone: number, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void): CreatureVisit | undefined {
   const herd = plan.groups[group]
-  if (!herd?.members[member] || !Number.isFinite(start)) return
-  const origin = creatureOrigin(herd, member, prior, start), { seat } = origin, spots = sidesteps(seat, passing, origin.prior && !origin.prior.gaze ? origin.prior.far : undefined)
-  // The first spot where it can stand until the vehicle is gone, or else the one where it can stand longest.
-  let best: CreatureVisit | undefined, tried = 0
-  for (const [x, z] of spots) {
-    const trip = planAside(herd, member, origin, start, x, z, { until: heed.gone })
-    if (!trip) continue
-    if (!best || asideUntil(trip) > asideUntil(best)) best = trip
-    // Spots a pace apart have the same way back, so a few that fall short speak for the rest.
-    if (asideUntil(best) >= heed.gone - .1 || ++tried === 3) break
-  }
-  // It would set off back into the vehicle's way before that had passed. Any stand at all is better than a bound.
-  const early = (trip?: CreatureVisit) => !trip || (!heed.bounding && asideUntil(trip) < Math.min(heed.passed, start + 8))
-  // Nowhere to go: it stands where it is rather than bound off with the vehicle there.
-  if (early(best)) best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: heed.gone })
-  if (!best || early(best)) return
+  if (!herd?.members[member] || !Number.isFinite(start + gone)) return
+  const origin = creatureOrigin(herd, member, prior, start), { seat } = origin
+  const best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: gone })
+  if (!best) return
   // Not worth breaking off for: it is standing there already, for as long.
   if (prior && start >= prior.start && !prior.gaze && start < asideUntil(prior) + 1 && best.far.x === prior.far.x && best.far.z === prior.far.z
     && asideUntil(best) < asideUntil(prior) + 2) return
   // What goes over the network is what is played: the trip rebuilt from its own record.
-  const x = toQuarters(best.far.x), z = toQuarters(best.far.z)
   const e: CreatureEvent = {
-    plan: planKey, group, member, kind: CREATURE_ASIDE, start, end: best.end, x, z, who,
+    plan: planKey, group, member, kind: CREATURE_ASIDE, start, end: best.end, x: toQuarters(best.far.x), z: toQuarters(best.far.z), who,
     from: [toQuarters(seat.x), toQuarters(seat.z)], after: origin.prior?.start ?? 0,
   }
   const built = buildAside(plan, e, origin.prior)

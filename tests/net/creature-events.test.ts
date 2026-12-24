@@ -11,7 +11,6 @@ import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, CREATURE_VISIT, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK, GOAT_TRIP_MAX, creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
-import { goatAhead, goatAside } from '../../shared/faunaParams'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
 describe('creature record on the wire', () => {
@@ -322,7 +321,7 @@ describe('creature records in the room', () => {
     expect(heard(a.peer).map(e => [e!.member, e!.kind])).toEqual([[0, CREATURE_VISIT], [1, CREATURE_ASIDE]])
     // A goat notices a vehicle from further off, and the room allows it exactly that much more.
     const goat = { plan: CREATURE_PLANS.alpineGoats, kind: CREATURE_ASIDE }, ledge = creatureTripReach(goat, speed)
-    expect(ledge).toBeGreaterThan(Math.min(GOAT_ASIDE_FAR, goatAside.def.default + goatAhead.def.default * speed))
+    expect(ledge).toBeGreaterThan(GOAT_ASIDE_FAR)
     propose(a.peer, goatSteps(a.id, { ...north(ledge + 0.5), member: 2 }))
     propose(a.peer, goatSteps(a.id, { ...north(ledge - 0.5), member: 3 }))
     expect(heard(a.peer).at(-1)).toMatchObject({ plan: goat.plan, member: 3 })
