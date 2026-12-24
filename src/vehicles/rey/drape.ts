@@ -1,10 +1,17 @@
 import * as T from 'three/webgpu'
+import { faceDirection, vec3 } from 'three/tsl'
+import { reyClothValue } from './params'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import { tailSurface } from './tail'
 
 const LINEN = '#eee0c8'
 const SKIN = '#f2982c'
+const LINING = .42
+
+export function capeColor(body: string): T.Color {
+  return new T.Color(body).multiply(new T.Color(0x794334)).multiplyScalar(reyClothValue.value)
+}
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
@@ -35,7 +42,7 @@ const CAPE_FOLDS = DETAIL.map(({ width, shoulder, drop }) => {
       depth[i] = fold * (.034 + .031 * smoothstep(down, 0, .7))
       const valley = .5 - .5 * fold
       const trough = valley * valley
-      shade[i] = 1 - .10 * (1 - yoke) - trough * (.10 + .24 * gather * (.55 + .45 * valley))
+      shade[i] = 1 - .14 * (1 - yoke) - trough * (.25 + .24 * gather * (.55 + .45 * valley))
       // Shorten the outer corners and lift the binding where the folds draw it up.
       hemRise[i] = down * down * down * (.014 + .052 * u * u + .038 * valley * valley + .012 * u)
       const wavePhase = -5.6 * down + u * (3.1 + u * u)
@@ -57,13 +64,13 @@ const cubic = (a: number, b: number, c: number, d: number, t: number) => {
  * Mount under rig.object and update after ReyRig has posed its pelvis and torso.
  */
 export class ReyDrape {
-  readonly object: T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>
+  readonly object: T.Mesh<T.BufferGeometry, T.MeshStandardNodeMaterial>
   private readonly detail: (typeof DETAIL)[number]
   private readonly capeFolds: (typeof CAPE_FOLDS)[number]
   private readonly position: T.BufferAttribute
   private readonly color: T.BufferAttribute
   private readonly tailStart: number
-  private readonly material: T.MeshStandardMaterial
+  private readonly material: T.MeshStandardNodeMaterial
   private readonly pelvisMatrix = new T.Matrix4()
   private readonly tailMatrix = new T.Matrix4()
   private readonly torsoMatrix = new T.Matrix4()
@@ -114,12 +121,16 @@ export class ReyDrape {
     geometry.setIndex(indices)
     // Bounds cover the permitted rig poses and maximum billow without scanning the mesh every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), 1.7)
-    this.material = new T.MeshStandardMaterial({
+    this.material = new T.MeshStandardNodeMaterial({
       vertexColors: true,
       roughness: 0.87,
       side: T.DoubleSide,
       forceSinglePass: true,
     })
+    // Only the cloth exposes its inner faces. The closed tail shares this draw.
+    this.material.colorNode = vec3(faceDirection.greaterThan(0).select(1, LINING))
+    this.material.userData.lining = LINING
+    this.material.userData.showroom = 'trim'
     this.material.userData.noScales = true
     this.object = new T.Mesh(geometry, this.material)
     this.object.name = 'rey-drape'
@@ -133,21 +144,20 @@ export class ReyDrape {
   }
 
   setColors(body: string, accent: string, trim?: string): void {
-    const linen = new T.Color(LINEN).lerp(new T.Color(body), 0.24)
-    const binding = linen.clone().lerp(new T.Color(trim ?? 0xbea27c), 0.22)
+    const linen = capeColor(body)
+    const binding = linen.clone().lerp(new T.Color(trim ?? 0xbea27c), .16)
+    const cream = new T.Color(LINEN)
     const skin = new T.Color(accent)
     const sample = new T.Color()
     const { width, shoulder, drop, sides } = this.detail
     for (let i = 0; i < this.tailStart; i++) {
       const row = Math.floor(i / (width + 1))
       sample.copy(row === shoulder + drop ? binding : linen).multiplyScalar(this.capeFolds.shade[i])
-      sample.g *= 0.92
-      sample.b *= 0.78
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
     for (let i = this.tailStart; i < this.color.count; i++) {
       const underside = Math.max(0, -Math.sin((i - this.tailStart) % sides / sides * Math.PI * 2))
-      sample.copy(skin).lerp(linen, 0.24 * underside)
+      sample.copy(skin).lerp(cream, 0.24 * underside)
       this.color.setXYZ(i, sample.r, sample.g, sample.b)
     }
     this.color.needsUpdate = true

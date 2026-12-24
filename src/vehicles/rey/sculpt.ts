@@ -5,10 +5,11 @@ import type { EyePose } from './eyes'
 import { GECKO_COLOURS } from '../drivers/GeckoDriver'
 import { craftMaterial } from '../omega/craftKit'
 import { mergedMaterial } from '../skins/mergeStatic'
-import { reyBootSize, reyFaceDepth, reyFingerLength } from './params'
+import { reyBootSize, reyClothValue, reyFaceDepth, reyFingerLength } from './params'
+import { capeColor } from './drape'
 import { suit, faceWeights, limbWeights, spineWeights } from './skin'
 import type { ReySkeleton } from './skeleton'
-import { chest, bootForms, farBoard, farCape, farTail, handForms, headForms, limbForms, pelvisForms, torsoForms,
+import { chest, bootForms, farBoard, farCape, farTail, headForms, limbForms, pelvisForms, torsoForms,
   REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z, type AddForm, type SculptLevel, type Surface } from './sculptForms'
 
 export { REY_SCULPT_SOLE_Y } from './sculptForms'
@@ -30,10 +31,10 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
   const eyeRoughness = level === 2 ? .21 : .14
   return {
     ceramic: craftMaterial('trim', 0xf2e5cf, { roughness: .34, metalness: .14 }),
-    suit: craftMaterial('trim', 0xb4a28b, { roughness: .74, metalness: .04 }),
+    suit: craftMaterial('trim', 0x927a67, { roughness: .88 }),
     // Both articulated tiers share the shell finish. The far cape uses this slot for linen.
-    shell: level === 2 ? craftMaterial('trim', 0xe6d6bc, { roughness: .82 })
-      : craftMaterial('trim', 0xcebaa0, { roughness: .48, metalness: .12 }),
+    shell: level === 2 ? craftMaterial('trim', 0x723c2b, { roughness: .89 })
+      : craftMaterial('trim', 0xe5d4bc, { roughness: .38, metalness: .12 }),
     metal: craftMaterial('trim', 0xb1a89a, { roughness: .39, metalness: .48 }),
     tread: craftMaterial('trim', 0x53493f, { roughness: .83 }),
     gold: level !== 2 ? craftMaterial('trim', 0xb59a79, { roughness: .49, metalness: .30 })
@@ -41,7 +42,7 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     amber: lamp(0xffac31, 1.85),
     core: lamp(0xe98412, 1.08),
     cyan: lamp(0x68dfff, 1.75),
-    skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .49 }),
+    skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .62 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
     iris: craftMaterial('trim', level === 2 ? 0x2165e8 : 0x3f92f7, { roughness: eyeRoughness, metalness: .12 }),
@@ -167,7 +168,7 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
   const tintJaw = () => {
     const skin = palette.skin.color
     const luminance = .2126 * skin.r + .7152 * skin.g + .0722 * skin.b
-    const amount = Math.min(.36, .025 + .68 * luminance)
+    const amount = Math.min(.44, .025 + .99 * luminance)
     for (const [i, [, material]] of jawSlots.entries()) material.color.copy(skin).lerp(cream, amount * (i + 1) / 2)
   }
   tintJaw()
@@ -239,14 +240,8 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
           const a = joint === leftArm.shoulder ? leftArm : rightArm
           blend = limbWeights(y, a.elbow, joint, a.clavicle, -.26, .05)
         } else if (joint === leftArm.elbow || joint === rightArm.elbow) {
-          if (localFrame) {
-            const digit = Math.round(localFrame.elements[12] / .026) + 1
-            const curl = T.MathUtils.smoothstep(-y, .271, .303)
-            blend = [[arm.wrist, 1 - curl], [arm.fingers[digit], curl]]
-          } else {
-            const wrist = T.MathUtils.smoothstep(-y, .192, .267)
-            blend = [[joint, 1 - wrist], [arm.wrist, wrist]]
-          }
+          const wrist = T.MathUtils.smoothstep(-y, .192, .267)
+          blend = [[joint, 1 - wrist], [arm.wrist, wrist]]
         } else if (joint === leftLeg.hip || joint === rightLeg.hip) {
           blend = limbWeights(y, joint === leftLeg.hip ? leftLeg.knee : rightLeg.knee, joint, pelvis, -.38, .069)
         } else if (joint === leftLeg.knee || joint === rightLeg.knee) {
@@ -282,7 +277,11 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
   // Board and head sit at opposite ends of the index buffer so both can be toggled in one draw.
   if (bakedBoard) farBoard(at(bakedBoard))
   const boardIndices = bodyParts[0]?.index?.count ?? 0
-  at(torso)('shell', core.g, undefined, i => core.surfaces[i])
+  for (const finger of core.fingers) {
+    const frame = new T.Matrix4().multiplyMatrices(torso.matrixWorld, finger.frame)
+    tunable.fingers.push({ offset: bodyVertices + finger.offset, count: finger.count, frame, inverse: frame.clone().invert() })
+  }
+  at(torso)('suit', core.g, undefined, i => core.surfaces[i])
   pelvisForms(at(pelvis), level)
   torsoForms(at(torso), level)
   if (level === 2) {
@@ -290,15 +289,14 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
     farTail(at(pelvis))
   }
   const soleFrame = new T.Matrix4().makeTranslation(0, REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z)
-  for (const [i, { hip, knee, ankle }] of [leftLeg, rightLeg].entries()) {
+  for (const { hip, knee, ankle } of [leftLeg, rightLeg]) {
     limbForms(at(hip), level, 'thigh')
     limbForms(at(knee), level, 'shin', ankle.position.y)
-    bootForms(at(ankle, 'boots', soleFrame), level, i === 0 ? -1 : 1)
+    bootForms(at(ankle, 'boots', soleFrame), level)
   }
   for (const { shoulder, elbow } of [leftArm, rightArm]) {
     limbForms(at(shoulder), level, 'upperArm')
     limbForms(at(elbow), level, 'forearm')
-    handForms(at(elbow, 'fingers'), level)
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
   const eyes = headForms(at(head, 'face', new T.Matrix4()), level, () => headVertices)
@@ -329,11 +327,12 @@ export function buildSculpt(joints: ReySkeleton, level: SculptLevel): ReySculpt 
     head.add(headMesh)
   }
 
-  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xdaccb9)
+  const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xf3ecdf)
+  const suitTint = new T.Color(0x9b887a)
   const setColors = (bodyHex: string, accent: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
-    palette.suit.color.copy(colour).multiplyScalar(.62)
-    if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
+    palette.suit.color.copy(colour).multiply(suitTint).multiplyScalar(reyClothValue.value)
+    if (level === 2) palette.shell.color.copy(capeColor(bodyHex))
     else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
     palette.skin.color.set(accent)
     tintJaw()

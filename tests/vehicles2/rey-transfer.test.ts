@@ -131,8 +131,7 @@ describe('local Rey / Omega transfer', () => {
       if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
       const body = rey.rig.object.getObjectByName('rey-sculpt-body')
       if (!(body instanceof T.SkinnedMesh)) throw Error('Expected the near skinned body')
-      // The sculpt mirrors the two ankle joints in left/right order. The boot
-      // surfaces, including the visible cuff rings, have a single ankle weight.
+      // The first influence identifies each boot, including the flexible cuff.
       const ankles = body.skeleton.bones.filter(bone =>
         bone.matrix.elements[13] === rey.rig.rightLeg.ankle.position.y)
       expect(ankles).toHaveLength(2)

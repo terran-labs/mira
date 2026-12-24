@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import type { ReySkeleton } from './skeleton'
-import type { SculptLevel, Surface } from './sculptForms'
+import { chestRow, type SculptLevel, type Surface } from './sculptForms'
 import type { Section } from './sculptGeometry'
 
 const { smoothstep } = T.MathUtils
@@ -15,6 +15,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   const limb = n / 2
   const positions: number[] = [], indices: number[] = [], surfaces: Surface[] = []
   const weights: Weights[] = []
+  const fingers: { offset: number; count: number; frame: T.Matrix4 }[] = []
   const vertex = (x: number, y: number, z: number, w: Weights, s: Surface) => {
     positions.push(x, y, z)
     surfaces.push(s)
@@ -40,18 +41,51 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
       }
     }
   }
+  // Divide the palm into three openings. Neighbors share the two edges
+  // over each web, so a curling finger cannot pull away from the hand.
+  function hand(palm: number[], side: number, arm: ReySkeleton['leftArm']) {
+    const web = (x: number) => vertex(side * (.23 + x), -.184, 0, [[arm.wrist, 1]], 'skin')
+    const a = web(-.015), b = web(.015)
+    const openings = [
+      [a, palm[4], palm[5], palm[6], palm[7], palm[8]],
+      [b, palm[2], palm[3], palm[4], a, palm[8], palm[9], palm[10]],
+      [palm[0], palm[1], palm[2], b, palm[10], palm[11]],
+    ]
+    for (const [i, opening] of openings.entries()) {
+      const digit = i - 1
+      const bone = arm.fingers[1 + side * digit]
+      const length = [.048, .068, .057][i]
+      const spread = [-.021, .002, .017][i]
+      const offset = weights.length
+      const x = side * (.23 + digit * .029)
+      let previous = opening
+      // The narrow shaft flares into a flattened adhesive pad, with the tip
+      // curving inward even when the joints are relaxed for a wave.
+      const sections = [[.16, .012, .011], [.38, .010, .010], [.55, .008, .009],
+        [.66, .010, .009], [.77, .015, .010], [.87, .016, .009], [.96, .011, .006]]
+      for (const [t, width, depth] of sections) {
+        const curl = smoothstep(t, 0, .53)
+        const loop = ring(opening.length, (c, s) =>
+          vertex(x + side * (spread * t + width * c), -.178 - length * t,
+            -.014 * t * t + side * depth * s, [[arm.wrist, 1 - curl], [bone, curl]], 'skin'))
+        join(loop, previous)
+        previous = loop
+      }
+      const tip = vertex(x + side * spread, -.178 - length, -.015, [[arm.wrist, 0], [bone, 1]], 'skin')
+      for (let j = 0; j < previous.length; j++) indices.push(tip, previous[j], previous[(j + 1) % previous.length])
+      const frame = new T.Matrix4().makeRotationZ(Math.atan2(side * spread, length)).setPosition(x, -.178, 0)
+      fingers.push({ offset, count: weights.length - offset, frame })
+    }
+  }
   // Coordinates relative to the waist. The bottom loop splits into two half
   // ellipses sharing the same short inseam from front to back.
   const seat = ring(n, (c, s) => vertex(.184 * c, -.104, .113 * s, [[r.pelvis, 1]], 'suit'))
   const seam = vertex(0, -.188, 0, [[r.pelvis, .68], [r.leftLeg.hip, .16], [r.rightLeg.hip, .16]], 'suit')
   let prev = seat
-  const rows: Section[] = [[-.05, .184, .122], [.002, .155, .106], chest[2], chest[3], chest[4],
-    [.312, .201, .145, .006], chest[5], chest[6], chest[7], [.472, .103, .088, .005],
-    [.501, .076, .074, .006]]
   let lower: number[] = [], bottom: number[] = [], upper: number[] = [], top: number[] = []
   const hole = near ? 2 : 1
-  for (const [row, [y, rx, rz, z = 0]] of rows.entries()) {
-    if ((!near && [6, 7, 9].includes(row)) || (far && [0, 2, 4].includes(row))) continue
+  for (const [row, [y, rx, rz, z = 0]] of chest.entries()) {
+    if (!chestRow(level, row)) continue
     const next = ring(n, (c, s) => {
       const side = c < 0 ? r.leftArm : r.rightArm
       const cap = smoothstep(Math.abs(c), .72, 1) * smoothstep(y, .26, .38) * (1 - smoothstep(y, .41, .48))
@@ -60,7 +94,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
         for (const pair of w) pair[1] *= 1 - .68 * cap
         w.push([side.clavicle, .48 * cap], [side.shoulder, .20 * cap])
       }
-      return vertex(rx * c, y, z + rz * s, w, y < 0 || far ? 'suit' : 'shell')
+      return vertex(rx * c, y, z + rz * s, w, 'suit')
     })
     if (row === 5) bottom = next
     if (row === 6) lower = next
@@ -86,8 +120,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     for (const [i, [y, rx, rz, z = 0]] of legRows.entries()) {
       if (!near && !(far ? [0, 4, 8] : [0, 2, 4, 6, 8, 10]).includes(i)) continue
       const w = limbWeights(y, leg.knee, leg.hip, r.pelvis, -.38, .069)
-      const next = ring(limb, (c, s) => vertex(side * (.115 + rx * c), y - .13, side * rz * s + z, w,
-        far || i <= 4 ? 'suit' : 'shell'))
+      const next = ring(limb, (c, s) => vertex(side * (.115 + rx * c), y - .13, side * rz * s + z, w, 'suit'))
       if (i) join(legLoop, next)
       legLoop = next
     }
@@ -100,7 +133,9 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     for (let j = hole; j >= -hole; j--) socket.push(at(bottom, j))
     if (near) socket.push(at(lower, -hole), at(upper, -hole))
     for (let j = 1 - hole; j < 0; j++) socket.push(at(top, j))
-    const sleeve: Section[] = [[-.558, .021, .017, -.005], [-.54, .041, .024, -.003],
+    // Retain the reach and curled silhouette of the pads when the digits merge.
+    const palm: Section = near ? [-.558, .042, .017, -.005] : [-.613, .033, .013, -.034]
+    const sleeve: Section[] = [palm, [-.54, .041, .024, -.003],
       [-.52, .044, .026, -.003], [-.496, .033, .027], [-.48, .034, .031], [-.413, .039, .04],
       [-.339, .046, .045, -.004], [-.297, .044, .044], [-.277, .043, .043], [-.26, .042, .043],
       [-.241, .041, .042], [-.22, .041, .042], [-.198, .041, .043, -.004],
@@ -108,16 +143,19 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
       [.008, .056, .059], [.016, .046, .050]]
     let sleeveLoop: number[] = []
     for (const [i, [y, rx, rz, z = 0]] of sleeve.entries()) {
-      if (!near && !(far ? [0, 3, 5, 9, 14] : [0, 2, 4, 6, 9, 12, 14, 16, 18]).includes(i)) continue
+      if (!near && !(far ? [0, 2, 3, 5, 9, 14] : [0, 1, 2, 4, 6, 9, 12, 14, 16, 18]).includes(i)) continue
       const w: Weights = y < -.41 ? pair(arm.wrist, arm.elbow, smoothstep(y, -.527, -.452))
         : limbWeights(y, arm.elbow, arm.shoulder, arm.clavicle, -.26, .05)
       const next = ring(limb, (c, s) => {
+        if (near && !i) return vertex(side * (.23 + rx * c * Math.sqrt(Math.abs(c))), -.178,
+          side * rz * s, w, 'skin')
         const slope = smoothstep(y, -.08, .01)
         const round = smoothstep(y, -.021, .016)
         return vertex(side * (.23 + rx * c - round * .026), y + .38 + slope * c * .044,
-          side * rz * s + z + .005, w, i < 3 ? 'skin' : far ? 'suit' : 'shell')
+          side * rz * s + z + .005, w, i < 3 ? 'skin' : 'suit')
       })
       if (i) join(sleeveLoop, next)
+      else if (near) hand(next, side, arm)
       else for (let j = 1; j < limb - 1; j++) indices.push(next[0], next[j], next[j + 1])
       sleeveLoop = next
     }
@@ -129,8 +167,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
     const [a, b, c] = [indices[i], indices[i + 1], indices[i + 2]]
     // Give both triangles of each panel the same finish. Majority voting
     // creates a sawtooth along every diagonal across a material change.
-    const surface = surfaces[a] === 'skin' || surfaces[b] === 'skin' || surfaces[c] === 'skin' ? 'skin'
-      : surfaces[a] === 'suit' || surfaces[b] === 'suit' || surfaces[c] === 'suit' ? 'suit' : 'shell'
+    const surface = surfaces[a] === 'skin' || surfaces[b] === 'skin' || surfaces[c] === 'skin' ? 'skin' : 'suit'
     for (let j = i; j < i + 3; j++) {
       const k = indices[j]
       if (surfaces[k] === surface) continue
@@ -144,7 +181,7 @@ export function suit(r: ReySkeleton, level: SculptLevel, chest: readonly Section
   g.setIndex(indices)
   g.computeVertexNormals()
   g.userData.reySuit = true
-  return { g, weights, surfaces }
+  return { g, weights, surfaces, fingers }
 }
 
 function pair(a: T.Bone, b: T.Bone, t: number): Weights {

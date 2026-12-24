@@ -45,44 +45,40 @@ export function piping(points: readonly Point[], radius: number, sides = 4, step
 
 /** Beveled front-facing panel wrapped over the underlying anatomy. Outline is clockwise from the front. */
 export function plate(outline: readonly [number, number][], surface: (x: number, y: number) => number,
-  lift: number, bevel = .83): T.BufferGeometry {
+  lift: number, bevel = .83, rim: 'open' | 'rolled' | 'simple' = 'open'): T.BufferGeometry {
   const count = outline.length
   const midX = outline.reduce((sum, [x]) => sum + x, 0) / count
   const midY = outline.reduce((sum, [, y]) => sum + y, 0) / count
   const positions: number[] = [], indices: number[] = []
-  for (const [scale, depth] of [[1, 0], [bevel, lift]]) {
+  // The rolled rim and back share vertices all the way around the plate.
+  const closed = rim !== 'open'
+  const rings = closed ? [[.96, 0], [1, lift * .42], [bevel, lift]] : [[1, 0], [bevel, lift]]
+  if (rim === 'rolled') rings.splice(2, 0, [.955, lift * .84])
+  for (const [scale, depth] of rings) {
     for (const [px, py] of outline) {
       const x = T.MathUtils.lerp(midX, px, scale), y = T.MathUtils.lerp(midY, py, scale)
       positions.push(x, y, surface(x, y) - depth)
     }
   }
   positions.push(midX, midY, surface(midX, midY) - lift * 1.22)
+  const center = rings.length * count
+  if (closed) positions.push(midX, midY, surface(midX, midY))
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % count
-    indices.push(i, j, count + i, j, count + j, count + i, count + i, count + j, 2 * count)
+    for (let k = 0; k < center - count; k += count) {
+      const a = k + i, b = k + j
+      indices.push(a, b, a + count, b, b + count, a + count)
+    }
+    indices.push(center - count + i, center - count + j, center)
   }
+  // Keep the return last so plateDepth always finds the visible face first.
+  if (closed) for (let i = 0; i < count; i++) indices.push((i + 1) % count, i, center + 1)
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('uv', new T.Float32BufferAttribute(new Float32Array(positions.length / 3 * 2), 2))
   g.setIndex(indices)
   g.computeVertexNormals()
   return g
-}
-
-/** Give the bevel its own finish and normals, independent of the plate face. */
-export function splitPlate(geometry: T.BufferGeometry): T.BufferGeometry {
-  const bevel = geometry.clone()
-  const bevelIndices: number[] = [], faceIndices: number[] = []
-  const index = geometry.index!
-  for (let i = 0; i < index.count; i += 9) {
-    for (let j = 0; j < 6; j++) bevelIndices.push(index.getX(i + j))
-    for (let j = 6; j < 9; j++) faceIndices.push(index.getX(i + j))
-  }
-  bevel.setIndex(bevelIndices)
-  geometry.setIndex(faceIndices)
-  bevel.computeVertexNormals()
-  geometry.computeVertexNormals()
-  return bevel
 }
 
 /** Sample the authored triangles rather than the underlying body when seating an inlay. */

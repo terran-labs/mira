@@ -51,6 +51,45 @@ it.each([0, 1, 2] as const)('keeps the skin attached with valid weights at detai
   for (const joint of joints) expect(mixed.has(joint), joint.name).toBe(true)
 })
 
+it('keeps every moving finger joined to the palm without open edges', () => {
+  const rig = fixture()
+  const body = rig.object.getObjectByName('rey-sculpt-body') as T.SkinnedMesh
+  const { index, drawRange, attributes: { skinIndex, skinWeight } } = body.geometry
+  const bones = body.skeleton.bones
+  for (const arm of [rig.leftArm, rig.rightArm]) {
+    const moving = new Set<number>()
+    const digits = new Set<T.Bone>()
+    for (let i = 0; i < skinIndex.count; i++) {
+      for (let j = 0; j < 4; j++) {
+        const bone = bones[skinIndex.getComponent(i, j)]
+        if (skinWeight.getComponent(i, j) && arm.fingers.includes(bone)) {
+          digits.add(bone)
+          moving.add(i)
+        }
+      }
+    }
+    expect(digits).toEqual(new Set(arm.fingers))
+    const edges = new Set<string>()
+    const attached = new Set<number>()
+    const neighbors = new Map<number, number[]>()
+    for (let i = 0; i < drawRange.count; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const a = index!.getX(i + j), b = index!.getX(i + (j + 1) % 3)
+        if (!moving.has(a) && !moving.has(b)) continue
+        if (!edges.delete(b + '/' + a)) edges.add(a + '/' + b)
+        if (!moving.has(b) && bones[skinIndex.getX(b)] === arm.wrist) attached.add(a)
+        if (moving.has(a) && moving.has(b)) {
+          if (!neighbors.has(a)) neighbors.set(a, [])
+          neighbors.get(a)!.push(b)
+        }
+      }
+    }
+    expect(edges.size).toBe(0)
+    for (const a of attached) for (const b of neighbors.get(a) ?? []) attached.add(b)
+    expect(attached.size).toBe(moving.size)
+  }
+})
+
 it('changes gait on a real touchdown while a planted boot stays fixed on a turning slope', () => {
   const gait = new ReyFootGait()
   const root = new T.Vector3(0, REY_REST_HEIGHT, 0), rotation = new T.Quaternion()

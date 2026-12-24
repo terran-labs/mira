@@ -5,7 +5,7 @@ import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
-import { pickReyEnergyHex, reyEyeMotion } from './params'
+import { pickReyEnergyHex, reyClothValue, reyEyeMotion } from './params'
 import { buildSculpt } from './sculpt'
 
 export interface ReyPoseInput extends ReyMotionInput {
@@ -64,6 +64,7 @@ export class ReyRig extends ReySkeleton {
       sculpt.setVisible(level === 0)
       return { sculpt, drape }
     })
+    this.setColors(this.paint.body, this.paint.accent, this.paint.trim)
     this.views[0].sculpt.update()
   }
 
@@ -110,7 +111,10 @@ export class ReyRig extends ReySkeleton {
     }
   }
 
+  private paint = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM, cloth: reyClothValue.value }
+
   setColors(body: string, accent: string, trim?: string): string {
+    this.paint = { body, accent, trim: trim ?? DEFAULT_TRIM, cloth: reyClothValue.value }
     // The fleet starts blue. Keep the stored palette intact when switching vehicles.
     const standard = body === '#1768b4' && accent === '#49e6ff'
     const armor = standard ? '#f2e5cf' : body
@@ -124,6 +128,7 @@ export class ReyRig extends ReySkeleton {
   }
 
   update(p: ReyPoseInput): void {
+    if (this.paint.cloth !== reyClothValue.value) this.setColors(this.paint.body, this.paint.accent, this.paint.trim)
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
