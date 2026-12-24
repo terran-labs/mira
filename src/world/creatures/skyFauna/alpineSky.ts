@@ -34,7 +34,10 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
-import { standInEagle, standInFalcon, standInHawk, standInRaven } from './birds/standIn'
+import { goldenEagle } from './birds/goldenEagle'
+import { peregrine } from './birds/peregrine'
+import { raven } from './birds/raven'
+import { redTailedHawk } from './birds/redTailedHawk'
 import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
 
 /** Tallest Alpine canopy plus a margin: the clear air a bird keeps under it in cruise. */
@@ -58,13 +61,13 @@ const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circl
 
 /** The cast, in plan order. A follower comes straight after the bird it flies beside. */
 export const ALPINE_SKY_CAST: readonly Kind[] = [
-  { name: 'Golden eagle', build: standInEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1 },
-  { name: 'Golden eagle mate', build: standInEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6 } }, beat: 2.3, scale: 1.2, dihedral: .1 },
-  { name: 'Red-tailed hawk', build: standInHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06 },
-  { name: 'Peregrine', build: standInFalcon, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02 },
-  { name: 'Raven', build: standInRaven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04 },
-  { name: 'Raven second', build: standInRaven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7 } }, beat: 3.5, scale: 1.2, dihedral: .04 },
-  { name: 'Raven third', build: standInRaven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1 } }, beat: 3.3, scale: 1.15, dihedral: .04 },
+  { name: 'Golden eagle', build: goldenEagle, spec: EAGLE, beat: 2.2, scale: 1.3, dihedral: .1 },
+  { name: 'Golden eagle mate', build: goldenEagle, spec: { ...EAGLE, follows: { side: 11, below: 4, behind: 2.6 } }, beat: 2.3, scale: 1.2, dihedral: .1 },
+  { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06 },
+  { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02 },
+  { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04 },
+  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7 } }, beat: 3.5, scale: 1.2, dihedral: .04 },
+  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1 } }, beat: 3.3, scale: 1.15, dihedral: .04 },
 ]
 
 /** The plan for a world, for the family, tools and tests alike. */
