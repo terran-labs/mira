@@ -358,7 +358,7 @@ class EffectWorld implements System {
   private readonly coneEye=new T.Vector3()
   registerWarm(){
     // Keep sleeping ribbons registered. The covered draw exposes their live materials on both water halves.
-    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,this.cones,this.conesBeyond,this.pools.mesh,this.pools.beyond,...this.headlamps.meshes])
+    this.unwarm=warmGear(this.game,[],undefined,()=>[this.marks.mesh,this.trails.mesh,...this.lampMeshes()])
   }
   private hasLavaNow(): boolean {
     if (Number(params.get('terrain.dry')?.value ?? 0) > 0) return false
@@ -383,7 +383,16 @@ class EffectWorld implements System {
       yield ribbon.beyond
     }
   }
-  precompileQualityMeshes() { return this.precompileMeshes() }
+  // A climb in play also prepares the beams, the ground light and the lamps' glass: each may be hidden while the
+  // new level is prepared (the fog volume draws the beams from Cinematic up) and come back with a shed (#860).
+  *precompileQualityMeshes(): Iterable<T.Mesh> {
+    yield* this.precompileMeshes()
+    yield* this.lampMeshes()
+  }
+  /** Everything that draws a vehicle's lights, both sides of the water. */
+  private lampMeshes(): T.Mesh[] {
+    return [this.cones, this.conesBeyond, this.pools.mesh, this.pools.beyond, ...this.headlamps.meshes]
+  }
   /** Replace the trail ring with one of `quads` (issue 650). The trails in flight are dropped. */
   private growTrails(quads:number){
     if(quads<=this.trails.capacity)return
