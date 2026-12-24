@@ -175,3 +175,15 @@ Structure in exact order:
 4. Concise grouped feature highlights separating public beta/production from admin-only work in progress.
 
 Never include a "Verification Gaps" section, and use no em dashes, en dashes, or double hyphens.
+
+## 8. Weekly test suite audit
+
+The suite is held to the testing principle in `AGENTS.md`: a test earns its place only if its failure means a player would hit a bug. The first audit (issue 933, 23 December 2026) found the suite had tripled in three weeks and that one file took a seventh of all test time. Repeat it weekly, in this order. One lead, read-only classifiers, no full suite until the end.
+
+1. **Measure.** Take the saved log of the latest full suite on Nexus (or a vitest JSON report) and run `node tools/test-audit-report.mjs timings <log>...` for the 50 slowest files, every test over ten seconds and time by directory, and `node tools/test-audit-report.mjs growth --days 7` for files and tests added per day. Give several logs and each file takes its median. Do not run a suite just to measure.
+2. **Classify what is new.** List the test files added or changed since the last audit (`git diff --name-only <last audit tip> -- tests tools | grep '\.test\.'`). Give each one kind: invariant, tuning pin (a number the owner adjusts by feel), look pin (a colour, a pixel, copy, a CSS value, shader or source text), duplicate, harness around a test, or dead. Write one line of reason and the bug a player would see. A reader must read the whole file; a file judged from its titles is not classified. Unsure means keep, listed for the coordinator.
+3. **Find churn.** Run `node tools/test-audit-report.mjs churn --days 21`. A test edited in most commits to the code it imports is rewritten as an invariant or removed.
+4. **Act, safest first, in small commits.** Dead and duplicate files; then tuning and look pins (delete the file, or cut the pinned test and keep the rest, or derive the number from `shared/params.ts`); then slow files (keep one case of each kind blocking and move the sweep to a report script beside `tools/handling-report.ts`). For each deleted test the commit says what it claimed to catch and where that is still held, or that no player would notice. The coordinator reads each batch's diff before it is committed.
+5. **Prove it.** Typecheck and one full suite on the final tip. Report files, tests and wall time before and after from the result lines.
+
+Never weakened by an audit: the invariants `AGENTS.md` names (no reset, vehicle water effects, channel parity, the fleet tire standard, water draw order, living documents, the build size gate, field switches). Tests of tools that decide a release verdict stay. The filming tools' tests run with `npm run test:cinema`, outside a release.

@@ -61,18 +61,10 @@ describe('beta and production channel default parity (#680)', () => {
     }
   })
 
-  it('graduates key preview parameters while keeping paused space bases off', () => {
+  // The owner paused these two. Turning either on by accident is a bug, on beta and production alike.
+  it('keeps the paused space bases and arrival court off by default', () => {
     expect(params.get('world.spaceBases')?.def.default).toBe(0)
     expect(params.get('world.arrivalCourt')?.def.default).toBe(0)
-    expect(params.get('omega.turnShare')?.def.default).toBe(2.4)
-    expect(params.get('hover.maglevFeel')?.def.default).toBe(1)
-    expect(params.get('rey.maglevFeel')?.def.default).toBe(1)
-    expect(params.get('buggy.roughGroundAssist')?.def.default).toBe(1)
-    expect(params.get('sky.starlightNight')?.def.default).toBe(1)
-    expect(params.get('terrain.waterwaysV2')?.def.default).toBe(1)
-    expect(params.get('materialize.hold')?.def.default).toBe(2.2)
-    expect(params.get('camera.rideCentreClear')?.def.default).toBe(70)
-    expect(params.get('paint.metallicClearcoat')?.def.default).toBe(1)
   })
 
   it('contains zero betaDefault definitions across shared/, src/, and server/', () => {
