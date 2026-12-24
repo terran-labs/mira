@@ -4,7 +4,8 @@
  *  - the first press of a button makes the view jump;
  *  - the camera goes under the ground, or never lets go once they fly or look for themselves;
  *  - the plain roam camera, which has none of this, changes with it;
- *  - on an upright phone, what they are looking at is behind the card that covers the top half.
+ *  - on an upright phone, what they are looking at is behind the card that covers the top half, from the
+ *    start or once they turn the phone.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Object3D, PerspectiveCamera, Vector3 } from 'three/webgpu'
@@ -106,6 +107,22 @@ describe('the build camera', () => {
     chase.buildCameraMove(1, 0); chase.buildCameraMove(0, 0); step(5)
     expect(camera.position.distanceTo(from)).toBeLessThan(0.05)
     chase.buildCameraMove(1, 0); step(60); chase.buildCameraMove(0, 0); step(); stays(at)
+  })
+
+  it('keeps what it looks at clear of the card when the phone is turned', () => {
+    const vehicle = new Vector3(100, 0, 40), upright = () => camera.aspect < 1
+    const up = () => { step(); camera.updateMatrixWorld(); return vehicle.clone().project(camera).y }
+    const turn = (aspect: number) => { camera.aspect = aspect; camera.updateProjectionMatrix() }
+    turn(844 / 390)
+    chase.buildCamera(() => seen().distanceTo(camera.position), () => upright() ? -0.57 : 0)
+    chase.buildCameraAt(vehicle.x, vehicle.y, vehicle.z, 55)
+    expect(up()).toBeCloseTo(0, 1)
+    turn(390 / 844)
+    expect(up()).toBeCloseTo(-0.57, 1)
+    chase.buildCameraMove(1, 0); step(60); chase.buildCameraMove(0, 0)
+    expect(up()).toBeCloseTo(-0.57, 1)
+    turn(844 / 390)
+    expect(up()).toBeCloseTo(0, 1)
   })
 
   it('leaves the roam camera as it was once it is handed back', () => {

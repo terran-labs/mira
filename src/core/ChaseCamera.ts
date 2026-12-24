@@ -913,7 +913,7 @@ export class ChaseCamera implements System {
   private roamReach: (() => number) | null = null
   private roamMiddle: () => number = () => 0
   /** What the build camera turns about, `d` metres off and `m` up the screen, until the player flies or looks somewhere else. */
-  private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0, m: 0 }
+  private readonly roamFocus = { on: false, x: 0, y: 0, z: 0, d: 0, m: 0, aspect: 0 }
   private readonly roamHeld = { turn: 0, zoom: 0 }
   private readonly unbind: (() => void)[] = []
   /** Smoothed copies: the car's height without its suspension bounce, its velocity without the bumps. */
@@ -1162,7 +1162,7 @@ export class ChaseCamera implements System {
     this.pitch = this.shownPitch = BUILD_PITCH
     this.lastRotPitch = NaN
     this.blend = null
-    Object.assign(this.roamFocus, { on: true, x, y, z, d, m: this.roamMiddle() })
+    Object.assign(this.roamFocus, { on: true, x, y, z, d, m: this.roamMiddle(), aspect: camera.aspect })
     this.rotation.setFromEuler(this.euler.set(BUILD_PITCH, this.yaw, 0, 'YXZ'))
     this.fromFocus(this.desired)
     // Straight there: a sweep from where it stood would stop at the first hill between.
@@ -1181,6 +1181,7 @@ export class ChaseCamera implements System {
     this.fromFocus(this.direction)
     f.x = p.x - this.direction.x; f.y = p.y - this.direction.y; f.z = p.z - this.direction.z
     f.on = true
+    f.aspect = this.game.camera.aspect
     return true
   }
 
@@ -2023,6 +2024,8 @@ export class ChaseCamera implements System {
       const focus = this.roamFocus
       if (rx || ry || rz || sx || sy) focus.on = false
       if (focus.on) {
+        // A phone turned upright puts the card over what was in the middle: bring that to where it can be seen.
+        if (focus.aspect !== camera.aspect) { focus.aspect = camera.aspect; focus.m = this.roamMiddle() }
         this.yaw += this.roamHeld.turn * camBuildTurn.value * Math.PI / 180 * dt
         focus.d = clamp(focus.d * Math.exp(this.roamHeld.zoom * camBuildZoom.value * dt), BUILD_NEAR, BUILD_FAR)
         this.fromFocus(this.desired)
