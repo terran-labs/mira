@@ -16,7 +16,7 @@ export function palmPad(b: YetiSkeleton, out: THREE.Vector3) {
   return out.set(.101, -.126, 0).multiplyScalar(b.spec.upper / .64)
 }
 
-const pad = new V()
+const pad = new V(), reached = new V(), allowed = new THREE.Quaternion()
 type Arm = YetiSkeleton['arms'][number]
 
 /** Fade into the solve from the current gesture. Never move the joint at the top of the arm. */
@@ -28,7 +28,15 @@ export function hold(b: YetiSkeleton, arm: Arm, goal: THREE.Vector3, facing: THR
     saved[1].copy(lower.quaternion)
     saved[2].copy(foot.quaternion)
   }
-  const missed = solveLimb(arm, b.root, b.spec, { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: 2.45 })
+  const target = { at: goal, turn: facing, pad: palmPad(b, pad), pole: elbow, limit: 2.45 }
+  let missed = solveLimb(arm, b.root, b.spec, target)
+  // When the wrist hits its limit, use the angle it actually reached. Only
+  // accept a correction within the width of the pad, never lengthen an arm.
+  if (missed > .0001 && missed < .1) {
+    placeOf(foot, b.root, reached, allowed)
+    target.turn = allowed
+    missed = solveLimb(arm, b.root, b.spec, target)
+  }
   if (weight < 1) {
     upper.quaternion.slerp(saved[0], 1 - weight)
     lower.quaternion.slerp(saved[1], 1 - weight)

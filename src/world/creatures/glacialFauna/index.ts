@@ -32,7 +32,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
-import { creaturePose, newCreaturePose, settlePose, standPose, type CreatureGround, type CreaturePose } from '../pose'
+import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { MEET_BIG, planWhereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
@@ -50,6 +50,7 @@ import { iceOrLand } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { planResidents, Residents, type Resident, type ResidentPlans } from './residents'
 import { yeti, yetiLookAtRest, type Yeti, type YetiLook } from './yeti'
+import { carryPose, ride } from './yetiCarry'
 import { foldKnees, restHands } from './yetiHands'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 
@@ -260,7 +261,6 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
-  const seatAt = new THREE.Vector3()
   let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
   /** How far down from its carrier's shoulders the smallest is, 0 riding to 1 on the snow. */
   let down = 0
@@ -331,8 +331,13 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     look.sit = sit; look.play = play; look.huddle = huddle * at
     look.pat = age === 'young'
-    look.carry = y.carries ? 1 - down : 0
+    if (y.carries) {
+      down = carryPose(look, pose, Boolean(one.trip))
+      one.free = down === 0
+      look.huddle *= smooth(down, .94, 1)
+    }
     y.posture(pose, one.member, look, one.ground)
+    b.shade.position.y = .05 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
     applyCreatureLegs(b.rig, one.member, pose)
@@ -388,36 +393,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   /** The smallest: on its carrier's shoulders while the family walks, set down beside it at each place. */
   function driveRider(t: number) {
     if (!rider || !carrier?.one) return
-    const c = carrier.pose, y = rider.yeti!, look = y.look, member = rider.member, scale = member.spec.scale, pose = rider.pose
-    // Down a few seconds after they stop; up again before they leave, in good time.
-    const want = c.moving || carrier.one.trip ? 0 : smooth(c.since, 3, 7) * smooth(c.until, 3, 7.5)
-    down = want
-    carrier.one.free = down <= 0
-    carrier.yeti!.seat.updateWorldMatrix(true, false)
-    seatAt.setFromMatrixPosition(carrier.yeti!.seat.matrixWorld)
-    // Its place on the snow: beside the carrier, a little ahead, where the carrier can see it.
-    const side = .95 * carrier.member.spec.scale, ahead = .55 * carrier.member.spec.scale
-    const gx = c.x + c.hx * ahead + c.hz * side, gz = c.z + c.hz * ahead - c.hx * side
-    const e = down * down * (3 - 2 * down)
-    standPose(member, { x: gx, z: gz, hx: c.hx, hz: c.hz }, land, pose)
-    settlePose(member, land, pose)
-    look.sit = 1 - e; look.carry = 0; look.huddle = 0; look.wave = 0; look.tilt = 0; look.pace = 0; look.stride = 0
-    look.play = e * Math.max(c.graze, c.look); look.alert = .4 * (1 - e); look.turn = .5 * Math.sin(t * .4)
-    y.posture(pose, member, look, land)
-    // Riding, its hips are on the shoulders and its feet hang down the carrier's chest.
-    const sx = seatAt.x - offset[0].x, sz = seatAt.z - offset[0].z
-    pose.x = sx + (gx - sx) * e; pose.z = sz + (gz - sz) * e
-    pose.y = (seatAt.y - .2 * scale) * (1 - e) + pose.y * e
-    for (const [i, foot] of pose.feet.entries()) {
-      const hang = i ? -1 : 1
-      const fx = sx + c.hx * .5 * scale + c.hz * hang * .22 * scale, fz = sz + c.hz * .5 * scale - c.hx * hang * .22 * scale
-      foot.x = fx + (foot.x - fx) * e; foot.z = fz + (foot.z - fz) * e
-      foot.y = (seatAt.y - .62 * scale) * (1 - e) + foot.y * e
-    }
-    pose.hx = c.hx; pose.hz = c.hz; pose.yaw = c.yaw
-    applyCreaturePose(rider.rig, member, pose)
-    y.animate(t + 7.3, look)
-    applyCreatureLegs(rider.rig,member,pose)
+    const y = rider.yeti!
+    ride(carrier.yeti!, carrier.pose, y, rider.member, rider.pose, y.look, down, land, t)
   }
 
   function update(seconds: number) {
@@ -514,7 +491,8 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       if (rider.root.visible) {
         driveRider(t)
         rider.root.position.x += offset[0].x; rider.root.position.z += offset[0].z
-        rider.shade.visible = down > .9 && rider.root.userData.level < 2
+        rider.shade.visible = down > .83 && rider.root.userData.level < 2
+        if (rider.shade.visible) layShade(rider.shade, rider.pose, land)
         // On the shoulders it is inside its carrier's shield; on the snow it has its own.
         if (!paused && down > .5) syncShield(rider, offset[0], dt, now, vehicles, true)
         else hideShield(rider)
@@ -611,7 +589,16 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     if (b.yeti) {
       const y = b.yeti
       for (const set of [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: 1 }, { sit: 1 }] as Partial<YetiLook>[]) {
-        samples.push(() => { stand(); const v = { ...yetiLookAtRest(), ...set }; y.posture(one.pose, one.member, v, flat); applyCreaturePose(b.rig, one.member, one.pose); y.animate(0, v); applyCreatureLegs(b.rig, one.member, one.pose); foldKnees(y.bones, one.member.spec.species.legs, v.sit); restHands(y.bones, v, one.pose, 0, flat) })
+        samples.push(() => {
+          stand()
+          const v = { ...yetiLookAtRest(), ...set }
+          y.posture(one.pose, one.member, v, flat)
+          applyCreaturePose(b.rig, one.member, one.pose)
+          y.animate(0, v)
+          applyCreatureLegs(b.rig, one.member, one.pose)
+          foldKnees(y.bones, one.member.spec.species.legs, v.sit)
+          restHands(y.bones, v, one.pose, 0, flat)
+        })
       }
     } else if (b.bear) {
       const bear = b.bear

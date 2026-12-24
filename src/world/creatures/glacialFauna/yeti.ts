@@ -31,7 +31,7 @@ interface Palette {
 // still reads against the next layer of coat in the light of the midday sky.
 const LOOKS: readonly Palette[] = [
   // Wind-weathered charcoal skin inside a hood of ivory fur.
-  { fur: color(0xc7bfaf), pale: color(0xede7d8), under: color(0x756c63), mantle: color(0x998d7e),
+  { fur: color(0xc9c4b9), pale: color(0xede7d8), under: color(0x67758b), mantle: color(0x928f91),
     skin: color(0x493f3d), skinLight: color(0x786862), face: color(0x433d3b), faceLight: color(0x927c6b),
     mantled: .45, ruff: 1, round: 1 },
   // A fuller silver ruff and a blue-grey face.
@@ -83,6 +83,8 @@ export interface YetiLook {
   huddle: number
   /** Hands up at its shoulders, holding the feet of the child it carries, 0 to 1. */
   carry: number
+  /** Lean over the supporting arm during the transfer. */
+  lower?: number
   /** A seated child exploring the snow. */
   pat?: boolean
 }
@@ -146,7 +148,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     },
   }
   const skin = new Sculpt(ctx, root, 'Yeti skin', false, flank)
-  const frost = mix(look.fur, look.pale, .45 + .5 * build.grey)
+  const frost = mix(mix(look.fur, look.pale, .58), color(0xb1bac3), .63 * build.grey)
   const hips: Socket[] = b.limbs.map(l => {
     const z = l.upper.position.z
     return { at: new V(0, y(.985), z * 1.19), way: new V(0, -1, z * 4), along: .331, across: .232 }
@@ -160,7 +162,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
     const arch = smooth(p.x, -.235, .155) * (1 - smooth(Math.abs(p.z), .055, .3))
     p.y += .193 * build.tall * arch * (1 - smooth(p.y, y(.83), y(1.22)))
     const flank = mix(look.fur, look.pale, .45 * smooth(h, .12, 1))
-    const base = mix(flank, look.under, .24 * (1 - smooth(p.y, y(.83), y(1.6))))
+    const base = mix(flank, look.under, .18 + .21 * (1 - smooth(p.y, y(.83), y(1.6))))
     const saddle = mix(base, look.mantle, look.mantled * smooth(p.y, y(1.68), y(2.14)) * smooth(h, -.72, .59))
     return mix(saddle, frost, smooth(p.y, y(2.08), hy + .18 * size))
   }
@@ -198,9 +200,22 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       ring(knee, heel, .24, .173, .161), ring(knee, heel, .49, .17, .16), ring(knee, heel, .81, .152, .145),
       ring(knee, heel, 1, .136, .135), [sole.x, .16, sole.z, .135, .134],
       [.077, .106, sole.z, .099, .132], [.142, .084, sole.z, .083, .145],
-      [.229, .065, sole.z, .064, .154], [.302, .047, sole.z, .046, .139], [.36, .035, sole.z, .027, .096],
-    ], (p, h) => mix(look.skin, mix(look.under, look.fur, .42 + .36 * smooth(p.y, .14, .84)), smooth(p.y, .018, .075)),
-    { ...outline(15, 20), direction: 1 })
+      [.221, .065, sole.z, .064, .154], [.267, .047, sole.z, .046, .139], [.301, .035, sole.z, .028, .112],
+    ], p => {
+      const hide = mix(look.skin, look.skinLight, .48 * smooth(p.y, 0, .09))
+      const boot = mix(look.under, look.fur, .46 + .25 * smooth(p.y, .14, .84))
+      return mix(hide, boot, smooth(p.y - .28 * p.x, .058, .15))
+    }, { ...outline(15, 18), direction: 1 })
+    // Wider big toe on the inside. All five roll off the forefoot together.
+    const side = Math.sign(sole.z)
+    for (let k = 0; k < 5; k++) {
+      const w = .037 - .0031 * k, x = .388 - .0042 * k*k
+      const z = sole.z + side * (-.115 + k * (.069 - .0027 * k))
+      skin.loft([[.222, .053, z, .043, w], [x - .055, .05, z, .048, w * 1.08],
+        [x - .017, .043, z, .038, w], [x, .047, z, .018, w * .65]],
+      (p, h, f, t) => mix(look.skin, look.skinLight, smooth(t, .22, .96) * smooth(h, -.72, .94)),
+      { rings: 6, nearRings: 7, steps: 1, near: 'only' })
+    }
   }
 
   for (const [i, limb] of b.arms.entries()) {
@@ -226,7 +241,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       const shade = mix(frost, look.under, .17 + .3 * smooth(-s*f, -.24, .97) + .18 * smooth(shoulder.y-p.y, 0, arm))
       const pads = smooth(p.x, .022*arm, .091*arm) * (1-smooth(p.y, wrist.y-.135*arm, wrist.y))
       return mix(mix(look.skin, look.skinLight, pads), shade, smooth(p.y, wrist.y-.055*arm, wrist.y+.096*arm))
-    }, { ...outline(15, 22), direction: 1 })
+    }, { ...outline(15, 20), direction: 1 })
     for (let k = 0; k < 4; k++) {
       const f = (k-1.5)*.062, end = -.368 + .014 * (k-1)**2
       skin.loft([palm(.021, -.16, f, .032), palm(.029, -.236, f*1.06, .035),
@@ -238,7 +253,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: Palette, build: Build,
       palm(.116, -.196, -.138, .03), palm(.119, -.211, -.13, .016)], look.skinLight, { ...outline(6, 10), near: true })
   }
   const fit = {
-    detail, width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    detail, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g,
   }
   skin.finish(true, ctx.shorn ? undefined : combYeti(ctx, fit))
@@ -253,7 +268,7 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
   const wet = new Sculpt(ctx, skull, 'Nose', true, jawSkin)
   const glass = new Sculpt(ctx, gaze, 'Eyes', true, fixed(root, gaze))
   const e = .079 * Math.sqrt(build.eye)
-  const iris = color(0x432519), pupil = color(0x0d090b)
+  const iris = color(look === LOOKS[1] ? 0x50869d : 0x995528), pupil = color(0x120f15), sky = color(0xe2f3ff)
   // Flat bridge, broad cheeks. Jaw shares rise towards the outer cheek, so the
   // mouth corners and the flesh under the eyes lift together when a visitor stops.
   const smile: Hold = {
@@ -285,12 +300,18 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
-    (p, h, f, t)=>mix(pupil, iris, smooth(t, .24, .48)*(1-smooth(t, .64, .82))*(.8-.47*h)),
+    (p, h, f, t) => {
+      const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
+      const shade = mix(pupil, iris, ring * (.7 - .28 * h))
+      // The pale upper sky reflected across the cornea, under the sun glint.
+      const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
+      return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
+    },
     { rings: 17, nearRings: 22, steps: 2 })
     // The lid rolls down over the eye. Its dark leading edge draws the blink.
     lid.loft([[-.012, .28*e, z-1.15*e, .018, .012], [-.012, .69*e, z-.79*e, .88*e, .021],
       [-.012, 1.045*e, z, 1.29*e, .026], [-.012, .69*e, z+.79*e, .88*e, .021], [-.012, .28*e, z+1.15*e, .018, .012]],
-      p => mix(look.face, look.faceLight, smooth(p.y, .05, .09)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
+      p => mix(look.face, look.faceLight, .32 + .58 * smooth(p.y, .035, .078)), { rings: 7, nearRings: 12, steps: 2, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
   }
   ruff.finish(true, fringe)

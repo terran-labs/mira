@@ -9,6 +9,7 @@ import { growFrom } from '../worldFauna/skin'
 
 interface Groom {
   detail: number
+  chest: number
   width: number
   length: number
   shoulder: number
@@ -21,20 +22,26 @@ interface Groom {
 export function combYeti(ctx: Coat, fit: Groom, brow = false) {
   const { random, mobile } = ctx
   const { detail, width: spreadScale, length, shoulder, wrist, head, size, girth } = fit
-  const near = (mobile ? [865, 4250, 6890] : [3990, 10900, 19800])[detail]
+  const near = (mobile ? [630, 4020, 6680] : [3750, 10850, 19730])[detail]
   // No hair below the wrists, on the soles, or reaching across the eyes.
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
     if (brow) return .22 + .53 * smooth(Math.abs(z), .145, .31)
     const sleeve = smooth(Math.abs(z) / girth, .435, .53)
     const hand = smooth(y, wrist - .023, wrist + .24)
-    const base = smooth(y, .13, .55) * (1 - sleeve * (1 - hand))
+    const base = smooth(y - .24 * x, .05, .228) * (1 - sleeve * (1 - hand))
     const collar = smooth(y, shoulder - .63, shoulder) * (1 - smooth(y, shoulder, head.y + .22))
     const hood = smooth(y, head.y - .22, head.y + .04)
     const cheek = smooth((x - head.x) / size, -.07, .18) * (1 - smooth(Math.abs(z) / size, .24, .39))
     const crest = smooth((y - head.y) / size, .08, .33)
-    const mane = .915 + .63 * collar + .33 * hood + .26 * crest
-    return base * mane * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - crest))
+    const mane = .94 + .6 * collar + .33 * hood + .21 * crest
+    const back = 1 - smooth(x, -.17, .175)
+    const forearm = sleeve * (1 - smooth(y, wrist + .48, wrist + .78))
+    const calf = (1 - sleeve) * (1 - smooth(y, .42, .67))
+    const drape = (.83 * (back - .19)) * (forearm + calf)
+    const belly = smooth(x, .21, .36) * smooth(y, .73, 1.02) * (1 - smooth(y, 1.24, 1.6))
+    const hem = belly * (.54 + .23 * Math.sin(19 * z + 13 * y) + .21 * Math.sin(49 * z - 9 * y))
+    return base * (mane + drape + hem) * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - crest))
   }
   return (surface: THREE.BufferGeometry, level: number) => {
     const { position, normal, uv, color, skinIndex, skinWeight } = surface.attributes
@@ -120,16 +127,30 @@ export function combYeti(ctx: Coat, fit: Groom, brow = false) {
       // A narrow root tucked inside the wool and a pale tip that turns away from the skin.
       const start = base + i * 3
       if (slots) growFrom(slots, weights, [ia, ib, ic], [1 - r, r - s, s], start, 3)
+      // The root stays on its own triangle. Let only the end of a long guard
+      // hair trail the arm, towards where it would hang with the hand down.
+      if (!brow && slots && weights && Math.abs(p.z) > .5 * girth && p.y < wrist + .63) {
+        const tip = start + 2
+        const sag = Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58)
+        const keep = 1 - weights.getW(tip)
+        const scale = (1 - sag) / keep
+        slots.setW(tip, fit.chest)
+        weights.setXYZW(tip, weights.getX(tip) * scale, weights.getY(tip) * scale, weights.getZ(tip) * scale, sag)
+      }
       p.addScaledVector(n, -.046 * len)
       pos.setXYZ(start, p.x - width.x, p.y - width.y, p.z - width.z)
       pos.setXYZ(start + 1, p.x + width.x, p.y + width.y, p.z + width.z)
       p.addScaledVector(along, len).addScaledVector(n, len * (.22 + .22 * random() + .31 * crown))
       pos.setXYZ(start + 2, p.x, p.y, p.z)
       shade.multiplyScalar(.65 + .44 * random())
+      shade.x *= .88
+      shade.z *= 1.055
       const u = random(), v = random()
       for (let k = 0; k < 3; k++) {
         if (k === 2) {
-          shade.multiplyScalar(1.28)
+          shade.x *= 1.62
+          shade.y *= 1.31
+          shade.z *= 1.16
           n.addScaledVector(along, .18).normalize()
         }
         norms.setXYZ(start + k, n.x, n.y, n.z)
