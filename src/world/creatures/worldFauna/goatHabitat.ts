@@ -77,6 +77,8 @@ const ON_ROCK: readonly CreatureActivity[] = ['look', 'rest', 'look', 'graze', '
  * a bound reaches so far down the hill for its hind feet that the belly meets the rock.
  */
 export const GOAT_MAX_SLOPE = .86
+/** The steepest they stop on, about 29 degrees: a goat finds a level perch, and has room to turn round there. */
+const PERCH_SLOPE = .55
 /** Least distance between two bands' homes, metres. Shelves are cut near one another, and most should have goats. */
 export const GOAT_SPACING = 300
 /** A band with only a natural bench to live on keeps this many times further from the others. */
@@ -271,7 +273,7 @@ export function planGoats(data: TerrainData, sampler: HeightSampler, tuning: Goa
       home,
       stops: 6, drinks: false, activities: ON_ROCK,
       linger: [7 * tuning.linger, 17 * tuning.linger],
-      cell: .75, reach: 26, maxSlope: GOAT_MAX_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
+      cell: .75, reach: 26, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
     }
     const near = worldAt(home, ledges)
     // One draw of stops may strand somebody where the next would not. A home made for them is worth another two.

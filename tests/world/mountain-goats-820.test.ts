@@ -610,7 +610,7 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
       drive(seat.x + 9, seat.z + 9, 0, 0)
       // Steered at the goat from eight metres off, wherever it goes, then straight on.
       let x = body.position.x - 8, z = body.position.z, hx = 1, hz = 0, through = Infinity, passed = 0
-      let was = body.position.clone(), fastest = 0
+      let was = body.position.clone(), fastest = 0, climb = 0
       while (passed < 5) {
         const dx = body.position.x - x, dz = body.position.z - z, off = Math.hypot(dx, dz)
         if (off > 4 && !passed) { hx = dx / off; hz = dz / off } else passed += speed * .05
@@ -619,12 +619,15 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
         const gx = body.position.x - x, gz = body.position.z - z, along = gx * hx + gz * hz, side = Math.abs(hx * gz - hz * gx)
         // The Buggy's own body is some two metres either way along, and a metre and more across.
         if (Math.abs(along) < 1.8) through = Math.min(through, side)
-        fastest = Math.max(fastest, body.position.distanceTo(was) / .05); was = body.position.clone()
+        fastest = Math.max(fastest, Math.hypot(body.position.x - was.x, body.position.z - was.z) / .05)
+        climb = Math.max(climb, Math.abs(body.position.y - was.y) / .05); was = body.position.clone()
       }
       expect(through, `${name} at ${speed} m/s, off the line of the Buggy`).toBeGreaterThan(1.2)
       // Its field shows as it picks each of them up, and is dark for the rest of the ride.
       expect(flashes, `${name} at ${speed} m/s, flashes`).toBeLessThanOrEqual(names.length)
-      expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(12)
+      // Over the ground, and up or down it: a ledge is steep on both sides.
+      expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(10)
+      expect(climb, `${name} at ${speed} m/s does not shoot up or down`).toBeLessThan(12)
       // Gone, and the goat comes back down on the ground.
       for (let i = 0; i < 120; i++) drive(buggy.x + .5, buggy.z, 10, 0)
       expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)

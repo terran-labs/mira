@@ -107,6 +107,8 @@ export interface GroupSpec {
   drinks: boolean
   /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
   activities?: readonly CreatureActivity[]
+  /** The steepest ground anybody stops on, rise over run across a body's length. They may walk over steeper. */
+  stands?: number
   /** Seconds at a stop, shortest and longest. */
   linger: readonly [number, number]
   /** Grid cell, metres. */
@@ -708,9 +710,15 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const widest = Math.max(...radii)
   const pace = Math.min(...members.map(m => 1.1 * m.species.fast.speed * m.scale))
   const room = widest + .35
+  const level = (k: number) => {
+    if (spec.stands === undefined) return true
+    const x = cellX(g, k), z = cellZ(g, k), { ground } = world
+    const a = ground(x + widest, z) - ground(x - widest, z), b = ground(x, z + widest) - ground(x, z - widest)
+    return Math.sqrt(a * a + b * b) <= 2 * widest * spec.stands
+  }
   let home = -1, best = Infinity
   for (let k = 0; k < g.n * g.n; k++) {
-    if (g.clearance[k] < room) continue
+    if (g.clearance[k] < room || !level(k)) continue
     const d = (cellX(g, k) - spec.home.x) ** 2 + (cellZ(g, k) - spec.home.z) ** 2
     if (d < best) { best = d; home = k }
   }
@@ -728,7 +736,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
   const reachable = search(g, home, widest + .1).cost
   const candidates: number[] = []
   for (let k = 0; k < g.n * g.n; k++) {
-    if (!(reachable[k] < Infinity) || g.clearance[k] < room + .6) continue
+    if (!(reachable[k] < Infinity) || g.clearance[k] < room + .6 || !level(k)) continue
     // A stop under a tree's skirt looks wrong however clear the trunk is.
     if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy)) continue
     candidates.push(k)
@@ -792,7 +800,7 @@ function planGroup(world: CreatureWorld, spec: GroupSpec): CreatureGroup {
       const x = sx + dx, z = sz + dz
       if (x < 1 || z < 1 || x >= g.n - 1 || z >= g.n - 1) continue
       const k = z * g.n + x
-      if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15) continue
+      if (!(reachable[k] < Infinity) || g.clearance[k] < radii[m] + .15 || !level(k)) continue
       // A follower keeps out from under the trees too, by a little less than the stop itself.
       if (spec.canopy && world.clear && !world.clear(cellX(g, k), cellZ(g, k), spec.canopy * .45)) continue
       // Each follower stands further back along the way they came than the one before it,
