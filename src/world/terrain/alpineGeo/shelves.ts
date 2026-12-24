@@ -37,7 +37,7 @@ export interface GraniteShelf {
   /** Length of the level floor along the contour and its width into the hill (m). */
   length: number
   width: number
-  /** Width of the approach traverse (m). */
+  /** Width of the approach traverse (m); 0 for a goat ledge, which has none. */
   approachWidth: number
   /** The carved centreline from the far end of the shelf to the foot of the approach: x, z, floor, half width. */
   path: Float32Array
@@ -105,10 +105,40 @@ export const SHELVES = {
   /** Trace step, and the sharpest turn per step before the hill is judged to end the shelf. */
   step: 2,
   maxTurnCos: 0.82,
+  /**
+   * 1: undo a carve whose floor band keeps a cell more than 0.8 m off its level (a gap the fill could
+   * not close). Goat ledges on steep rock need it; shelves, on gentler ground, are held by their test.
+   */
+  fullFloor: 0,
   /** Spacing between shelves, centreline to centreline, and the most per tile. */
   spacing: 110,
   maxShelves: 36,
 } as const
+
+/**
+ * Goat ledges (#820 prototype): the same carve on the steep rock above the shelves, where every shelf
+ * seed fails (too steep for an Omega-width bench). An 8 m floor (two grid cells, the narrowest the
+ * 4 m ground can hold level), a steeper cut wall so it meets rock steeper than a shelf's, and shorter
+ * runs. No vehicle approach: on ten seeds every ledge's approach ended on rock too steep for a ramp a
+ * vehicle climbs. Carved with `approach: false`; a vehicle that lands on one drives off its open outer
+ * edge. They keep the other shelf rules: no new step above maxStep, no tree or rock on them.
+ */
+export const GOAT_LEDGES: Partial<Tuning> = {
+  minSlope: 0.95,
+  maxSlope: 1.8,
+  traceMinSlope: 0.7,
+  traceMaxSlope: 2,
+  minLength: 20,
+  maxLength: 60,
+  minWidth: 8,
+  maxWidth: 8,
+  maxCut: 18,
+  /** About 72 degrees: steeper than the rock it is cut into (at most 1.8 here). */
+  wall: 3,
+  wallRun: 12,
+  fullFloor: 1,
+  spacing: 50,
+}
 
 type Tuning = { -readonly [K in keyof typeof SHELVES]: number }
 
@@ -128,6 +158,16 @@ export interface ShelfOptions {
    * `water`, 1 on open water, where no vehicle drives.
    */
   prepare?: () => { roadClear?: Float32Array; protect?: Uint8Array; water?: Uint8Array }
+  /** Floors carved by an earlier run (NaN where none), shared so no later bench lowers or fills them. */
+  claimed?: Float32Array
+  /** Timing and profiling key prefix. */
+  label?: string
+  /**
+   * Carve a vehicle approach down to a pad's ground (default) or none: goat ledges on rock too steep
+   * for any ramp a vehicle can climb. A vehicle never drives onto those; one that lands on one leaves
+   * over its open outer edge (tests/vehicles2/granite-shelf-drive-820).
+   */
+  approach?: boolean
   /** Where vehicles start: the drivable ground joined to them is what an approach must reach. */
   pads?: readonly { x: number; z: number }[]
   /** Arrival pads and designed landforms left untouched, each with a radius. */
@@ -139,6 +179,8 @@ export interface ShelfResult {
   shelves: GraniteShelf[]
   /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks. */
   clear: Uint8Array
+  /** Floors carved, by cell (NaN where none), for a later run's `claimed`. */
+  claimed: Float32Array
 }
 
 const wrap = (d: number, size: number) => d - size * Math.round(d / size)
@@ -153,12 +195,16 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   const clear = new Uint8Array(n * n)
   const shelves: GraniteShelf[] = []
   const span = n - 1
-  if (!(span > 2) || !(cell > 0) || !(size > 0)) return { shelves, clear }
+  const label = options.label ?? 'graniteShelves'
+  const withApproach = options.approach ?? true
+  // Floors already carved, by cell (NaN where none). No later bench may lower or fill one.
+  const claimed = options.claimed ?? new Float32Array(n * n).fill(NaN)
+  if (!(span > 2) || !(cell > 0) || !(size > 0)) return { shelves, clear, claimed }
   const half = size / 2
   let mark = performance.now()
   const lap = (name: string) => {
     if (!options.timings) return
-    const now = performance.now(); options.timings[`graniteShelves.${name}`] = now - mark; mark = now
+    const now = performance.now(); options.timings[`${label}.${name}`] = now - mark; mark = now
   }
 
   const at = (i: number, j: number) => heights[((j % span) + span) % span * n + ((i % span) + span) % span]
@@ -229,8 +275,6 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   const reachable = (x: number, z: number) => reach[cellIndex(x, z)] === 1
   const roadAt = (x: number, z: number) => roadClear ? roadClear[cellIndex(x, z)] : Infinity
 
-  // Floors already carved, by cell (NaN where none). No later bench may lower or fill one.
-  const claimed = new Float32Array(n * n).fill(NaN)
   const wallReach = T.wallRun
   /** Would a bench centred at (x, z), half width `halfW`, floor `floor`, change a claimed floor? */
   const clashes = (x: number, z: number, halfW: number, floor: number) => {
@@ -278,13 +322,13 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   lap('seeds')
   // No site passes the slope and bed test: nothing to carve, and none of the setup below to pay for.
   if (!seeds.length) {
-    if (options.timings) options.timings['graniteShelves.seeds'] = 0
-    return { shelves, clear }
+    if (options.timings) options.timings[`${label}.seeds`] = 0
+    return { shelves, clear, claimed }
   }
   {
     const prepared = options.prepare?.() ?? {}
     roadClear = prepared.roadClear; protectMask = prepared.protect; water = prepared.water
-    reach = flood()
+    if (withApproach) reach = flood()
   }
   lap('prepare')
 
@@ -504,7 +548,7 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     if (length < T.minLength) { tally('drop.short'); continue }
     // An approach from either end, descending away from the shelf.
     let approach: Trace | null = null, fromRight = true
-    for (const [end, tail, sign] of [[edge.length - 3, edge.length - 6, 1], [0, 3, -1]] as const) {
+    if (withApproach) for (const [end, tail, sign] of [[edge.length - 3, edge.length - 6, 1], [0, 3, -1]] as const) {
       const ex = edge[end], ez = edge[end + 1]
       // Keep heading the way the shelf ran.
       const g = gradient(ex, ez)
@@ -514,14 +558,14 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       const t = trace(ex, ez, floor, side, T.approachGrade, T.maxApproach, T.approachWidth)
       if (t.reached && t.pts.length >= 6) { approach = t; fromRight = sign > 0; break }
     }
-    if (!approach) { tally(round ? 'drop.unreached' : 'retry.unreached'); continue }
+    if (!approach && withApproach) { tally(round ? 'drop.unreached' : 'retry.unreached'); continue }
     // Inward normals and the carved centreline: shelf from its far end, then the approach.
     const outer: number[] = []
     const widths: number[] = []
     const ordered = fromRight ? edge : reverseTriples(edge)
     for (let k = 0; k < ordered.length; k += 3) { outer.push(ordered[k], ordered[k + 1], ordered[k + 2]); widths.push(width) }
     const approachStart = outer.length / 3
-    for (let k = 3; k < approach.pts.length; k += 3) { outer.push(approach.pts[k], approach.pts[k + 1], approach.pts[k + 2]); widths.push(T.approachWidth) }
+    if (approach) for (let k = 3; k < approach.pts.length; k += 3) { outer.push(approach.pts[k], approach.pts[k + 1], approach.pts[k + 2]); widths.push(T.approachWidth) }
     const count = outer.length / 3
     const path = new Float32Array(count * 4)
     let cx = 0, cz = 0
@@ -560,6 +604,16 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
       for (const k of done.cleared) clear[k] = 0
       tally('drop.cliff'); continue
     }
+    if (T.fullFloor) {
+      let holed = false
+      for (const k of done.claimedNow) if (Math.abs(heights[k] - claimed[k]) > 0.8) { holed = true; break }
+      if (holed) {
+        for (let q = done.cells.length - 1; q >= 0; q--) heights[done.cells[q]] = done.before[q]
+        for (const k of done.claimedNow) claimed[k] = NaN
+        for (const k of done.cleared) clear[k] = 0
+        tally('drop.holed'); continue
+      }
+    }
     for (const k of done.cells) touched[k] = 1
     tried[si] = 2
     carved.push(done)
@@ -567,11 +621,11 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     // so shelves climb the hill one above another instead of all sitting within one climb of the valley.
     for (const k of done.floor) reach[k] = 1
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
-    shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: T.approachWidth, path, approachStart })
+    shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: approach ? T.approachWidth : 0, path, approachStart })
   }
   // 3. After all carving, every shelf must still be joined to a pad: flood again and undo any that
   // is not, restoring the cells it changed (unless a later carve changed them again).
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0; round < 4 && withApproach; round++) {
     const joined = flood()
     let undone = 0
     for (let si = shelves.length - 1; si >= 0; si--) {
@@ -592,9 +646,9 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
   for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
   lap('carve')
-  if (options.timings) for (const [k, v] of Object.entries(why)) options.timings[`graniteShelves.why.${k}`] = v
-  if (options.timings) options.timings['graniteShelves.seeds'] = seeds.length
-  return { shelves, clear }
+  if (options.timings) for (const [k, v] of Object.entries(why)) options.timings[`${label}.why.${k}`] = v
+  if (options.timings) options.timings[`${label}.seeds`] = seeds.length
+  return { shelves, clear, claimed }
 }
 
 function reverseTriples(a: readonly number[]): number[] {
