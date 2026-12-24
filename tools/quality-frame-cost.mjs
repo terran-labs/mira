@@ -2,6 +2,7 @@
 // Prints a Markdown table for release notes. Timing values are observations. No performance thresholds.
 // To compare a setting, MIRA_FRAME_COST_PARAMS='{"sky.planetaryAtmo":1}' sets parameters after the rig's own, and
 // MIRA_FRAME_COST_SKY=1 tilts the fixed camera up so the sky fills most of the frame. Both are named in the table's first line.
+// MIRA_FRAME_COST_PASSES=1 adds the GPU time of each render pass (tools/lib/pass-gpu-time.mjs), WebGPU only.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -9,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { cpus, loadavg } from 'node:os'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
+import { passGpuTimes, summarisePasses } from './lib/pass-gpu-time.mjs'
 
 export const DEFAULT_BACKENDS = ['webgpu', 'webgl']
 export const DEFAULT_LEVELS = [0, 1, 2, 3, 4, 5]
@@ -22,8 +24,13 @@ export function quantile(values, fraction) {
 
 const fmt = (value) => (value === null || value === undefined ? 'n/a' : Number(value).toFixed(2))
 
-/** Measure settled night frame cost on a built checkout or frozen snapshot across backends and quality levels. */
-export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false } = {}) {
+/**
+ * Measure settled night frame cost on a built checkout or frozen snapshot across backends and quality levels.
+ * `onLevel(page, level, backend)`, when given, is awaited after each level's sample block, in the same page,
+ * scene and pose, while nothing else is sampling. An object of arrays it returns ({ name: [ms, ...] }) is
+ * collected on the row as `passes`; each level is visited twice and the two visits' arrays are joined.
+ */
+export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false, onLevel = null } = {}) {
   const release = await readFile(join(dir, 'dist/build.json'), 'utf8').then(JSON.parse).catch(() => ({}))
   const app = await serveStable({ dir, port: 0 })
   const rows = new Map()
@@ -189,8 +196,13 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             return { transitionError, name: game.quality.getQualityState().name, script, tail, full, gpu,
               pools: game.scene.userData.vehicleEffects?.pools }
           })
-          const samples = byLevel.get(level) ?? { script: [], tail: [], full: [], gpu: [] }
-          for (const metric of Object.keys(samples)) samples[metric].push(...block[metric])
+          const samples = byLevel.get(level) ?? { script: [], tail: [], full: [], gpu: [], passes: null }
+          for (const metric of ['script', 'tail', 'full', 'gpu']) samples[metric].push(...block[metric])
+          const extra = onLevel ? await onLevel(page, level, backend) : null
+          if (extra) {
+            samples.passes ??= {}
+            for (const [name, values] of Object.entries(extra)) (samples.passes[name] ??= []).push(...values)
+          }
           byLevel.set(level, samples)
           console.error(backend, block.name, block.script.length, 'sampled frames;', block.gpu.length, 'native GPU samples;', block.pools, 'ground pools')
           if (block.transitionError) console.error(backend, block.name, 'GL error present before sampling:', block.transitionError)
@@ -218,6 +230,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
           totalP95: quantile(s.full, 0.95),
           gpuSpanP50: quantile(s.gpu, 0.5),
           raw: { script: s.script, tail: s.tail, full: s.full, gpu: s.gpu },
+          passes: s.passes,
         })
       }
     }
@@ -253,14 +266,30 @@ export function formatSingleVersionTable(measurement) {
   return lines.join('\n')
 }
 
+/** Render each row's per-pass GPU medians, slowest first, with the cloud passes summed. Empty when none were taken. */
+export function formatPassTable(measurement) {
+  const lines = []
+  for (const r of measurement.rows) {
+    const summary = summarisePasses(r.passes)
+    if (!summary) continue
+    lines.push('', `GPU time per pass (ms, p50), ${r.label} ${r.name}. Passes overlap on Apple GPUs, so the lines do not add up to the frame.`,
+      '| Pass | p50 | Frames |', '|---|---:|---:|',
+      ...summary.rows.map((p) => `| ${p.name} | ${fmt(p.p50)} | ${p.frames} |`))
+    if (summary.cloudPasses.length) lines.push(`Cloud passes together (${summary.cloudPasses.join(', ')}): ${fmt(summary.cloudP50)} ms p50.`)
+  }
+  return lines.join('\n')
+}
+
 async function main() {
   // The snapshot's room server logs connections. Keep stdout pasteable as Markdown.
   const report = console.log
   console.log = console.error
   try {
     const dir = process.argv[2] ?? '.'
-    const measurement = await measureSnapshot({ dir, params: JSON.parse(process.env.MIRA_FRAME_COST_PARAMS ?? '{}'), sky: process.env.MIRA_FRAME_COST_SKY === '1' })
+    const passes = process.env.MIRA_FRAME_COST_PASSES === '1'
+    const measurement = await measureSnapshot({ dir, params: JSON.parse(process.env.MIRA_FRAME_COST_PARAMS ?? '{}'), sky: process.env.MIRA_FRAME_COST_SKY === '1', onLevel: passes ? (page, _level, backend) => (backend === 'webgpu' ? passGpuTimes(page) : null) : null })
     report(formatSingleVersionTable(measurement))
+    if (passes) report(formatPassTable(measurement))
   } finally {
     console.log = report
   }
