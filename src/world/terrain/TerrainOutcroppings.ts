@@ -78,6 +78,9 @@ export interface OutcropRecipe {
   readonly meshPrefix: string
   /** Optional lazy-loaded biome Hero Cliff Kit ID applied to sheer cliff archetypes (0 & 1). */
   readonly heroCliffKitId?: HeroCliffKitId
+  /** Use four distance levels per buttress and collide against the near shell.
+   * Bands also compose adjoining walls and scatter loose granite. */
+  readonly buttresses?: 'bands' | 'single'
   matches(data: TerrainData): boolean
   plant(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[]
   buildGeometry(archetype: OutcropArchetype, mobile: boolean): THREE.BufferGeometry
@@ -146,7 +149,7 @@ interface ArchetypeBatch {
   picks: MobilePick[]
 }
 
-const usesButtresses = (recipe: OutcropRecipe) => recipe.id === 'alpine-granite'
+const usesButtresses = (recipe: OutcropRecipe) => recipe.buttresses != null
 
 export class TerrainOutcroppings implements System {
   readonly group = new THREE.Group()
@@ -271,7 +274,8 @@ export class TerrainOutcroppings implements System {
 
     const anchors = recipe.plant(data, this.sampler)
     const procedural = usesButtresses(recipe)
-    const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    const bands = recipe.buttresses === 'bands'
+    const items = bands ? composeBands(this.sampler, anchors) : anchors
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -287,14 +291,14 @@ export class TerrainOutcroppings implements System {
       buckets[it.archetype].push(it)
       if (it.solid) {
         this.addSolidCollider(it, procedural ? geometries[0] : geometries[it.archetype])
-        const obsRadius = it.archetype <= 1
+        const obsRadius = recipe.buttresses === 'single' ? it.radius : it.archetype <= 1
           ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56)
           : it.radius * 0.88 + 0.6
         this.solidObstaclesList.push({ x: it.x, z: it.z, radius: obsRadius, topY: it.topY })
       }
     }
 
-    if (procedural) {
+    if (bands) {
       // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
       const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
       this.talusStones = debris
@@ -449,9 +453,13 @@ export class TerrainOutcroppings implements System {
       tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
       const ground = it.ground!
       mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
-      const dip = it.dipCorrection ?? 0
-      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
       mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
+    }
+    // Basalt varies column heights with the collider's vertical offset without a granite contact tile.
+    const dip = mesh.geometry.getAttribute('cliffDip')
+    if (dip) {
+      const offset = it.dipCorrection ?? 0
+      dip.setXY(i, offset, offset * morph)
     }
   }
 

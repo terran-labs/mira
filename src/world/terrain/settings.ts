@@ -6,6 +6,7 @@ import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineShelves, alpineFissures, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  volcanicBasalt,
 } from '../../../shared/previewParams'
 import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
@@ -195,6 +196,8 @@ export interface TerrainSettings {
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
+  /** Scenery on the finished Volcanic surface. */
+  volcanicBasalt?: number
   /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
   alpineValleyPilot?: number
   /** Enable the landscape on Alpine worlds and the surveyed route on seed 373048. */
@@ -271,6 +274,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
   massifStyle,
   alpineGranite,
+  volcanicBasalt,
   alpineValleyPilot,
   alpineAscent,
   alpineRelief,
@@ -353,6 +357,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
+    volcanicBasalt: volcanicBasalt.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
     alpineAscent: alpineAscent.def.default,
     alpineRelief: alpineRelief.def.default,
@@ -402,6 +407,7 @@ export function currentTerrainSettings(): TerrainSettings {
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
+    volcanicBasalt: volcanicBasalt.value,
     alpineValleyPilot: alpineValleyPilot.value,
     alpineAscent: alpineAscent.value,
     alpineRelief: alpineRelief.value,

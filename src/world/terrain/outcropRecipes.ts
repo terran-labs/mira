@@ -35,6 +35,7 @@ import {
   type OutcropArchetype, type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
+import { VOLCANIC_OUTCROP_RECIPE } from './volcanicBasalt'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
 
@@ -479,6 +480,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 /** Alpine revision >= 1 granite cliff-wall & outcropping recipe for `TerrainOutcroppings`. */
 export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
+  buttresses: 'bands',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
   heroCliffKitId: 'alpine',
@@ -489,4 +491,4 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
 }
 
 /** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
-export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [ALPINE_OUTCROP_RECIPE]
+export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [ALPINE_OUTCROP_RECIPE, VOLCANIC_OUTCROP_RECIPE]
