@@ -14,7 +14,9 @@
  */
 import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'
 import { currentLinkVersion, linkVersionValues } from '../../../shared/worldLinkVersion'
+import { tileSize } from '../../../shared/protocol'
 import { planetById, PLANETS, type PlanetRecipe } from '../planetRecipes'
+import { ATMO_EYE_HEIGHT, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, shapeHeight, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
@@ -99,6 +101,8 @@ export interface FarWorld {
     toward: RGB
     away: RGB
     side: RGB
+    /** The colour distant ground fades to, toward the sun, away from it and to its side: the game's fog colours, capped as it caps them. */
+    fog: { toward: RGB; away: RGB; side: RGB }
     /** The sky's light on ground that faces up, and on ground that faces down: the game's hemisphere light. */
     fillSky: RGB
     fillGround: RGB
@@ -174,6 +178,20 @@ export function farSkyParams(recipe: PlanetRecipe): SkyParams {
   }
 }
 
+/** When and where the far sky is seen: the hour of the destination's day, or the sun's own direction there if the caller knows it. */
+export interface FarSkyAt {
+  hour?: number | undefined
+  /**
+   * Toward the far world's sun (y up), as that world's own clock and the far arch's place on its
+   * globe give it. The game's sun moves with both, so a recipe's opening hour is only a stand-in.
+   */
+  sun?: readonly [number, number, number] | undefined
+}
+
+/** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
+const ATMO = createAtmoState()
+const ATMO_STEPS = 8, ATMO_SUN_PATH = 1
+
 /** The low sun's share in the eye's adaptation and in the sky's fill: the game's own numbers (`Environment.ts`). */
 const SUNWARD_ADAPT = 0.1, LOW_SUN_FILL = 0.45
 
@@ -185,12 +203,27 @@ export function farSkyElevation(row: number): number {
 
 /**
  * The sky, sun and air of a recipe at an hour of its day (`hour` absent: the hour the recipe opens
- * at). Cheap (under a millisecond): call it again to follow the destination's clock.
+ * at, or the sun direction handed in). A few hundred marched sight lines: call it again when the
+ * destination's sun has moved far enough to see, not every frame.
  */
-export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sky']; air: FarWorld['air'] } {
+export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: FarWorld['sky']; air: FarWorld['air'] } {
+  const when: FarSkyAt = typeof at === 'number' ? { hour: at } : at ?? {}
   const p = farSkyParams(recipe)
-  const sun = sunDirection(hour ?? num(recipe, 'sun.timeOfDay', 16.5), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0), [0, 0, 0])
+  const given = when.sun, givenLength = given ? Math.hypot(given[0], given[1], given[2]) : 0
+  const sun: Vec3 = given && givenLength > 1e-6
+    ? [given[0] / givenLength, given[1] / givenLength, given[2] / givenLength]
+    : sunDirection(when.hour ?? num(recipe, 'sun.timeOfDay', 16.5), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0), [0, 0, 0])
   const h = horizonColors(sun, p)
+  // The sky a player sees is the planetary atmosphere's (sky.planetaryAtmo, on by default): the
+  // same scattering marched through the round planet's shell of air. The planet's radius is the
+  // tile's (curve.ts planetRadius, written out here so this file stays free of the renderer).
+  let seen: typeof skyRadiance = skyRadiance
+  if (p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0) {
+    const radius = tileSize(settingsForRecipe(recipe).planetSize) / (2 * Math.sqrt(Math.PI))
+    const atmo = updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
+    seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
+  }
+  const hs = horizonColors(sun, p, undefined, seen)
   const airless = !(p.atmosphere! > 0.01)
   // The sun's light as the game lights its ground: the model's sunlight, capped at 1, times sun.intensity.
   const direct = sunlightColor(sun, p, [0, 0, 0])
@@ -204,7 +237,7 @@ export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sk
     for (let i = 0; i < FAR_SKY_AZ; i++) {
       const az = (i / FAR_SKY_AZ) * Math.PI * 2
       dir[0] = Math.cos(az) * ce; dir[2] = Math.sin(az) * ce
-      skyRadiance(dir, sun, p, c)
+      seen(dir, sun, p, c)
       const o = (j * FAR_SKY_AZ + i) * 3
       for (let ch = 0; ch < 3; ch++) dome[o + ch] = airless ? 0 : cap(c[ch], 64)
     }
@@ -224,11 +257,17 @@ export function farSky(recipe: PlanetRecipe, hour?: number): { sky: FarWorld['sk
   return {
     sky: {
       sun: [sun[0], sun[1], sun[2]], sunlight, dome, zenith, toward, away: raw(h.away), side, fillSky, fillGround,
+      fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)) },
       exposure: Number.isFinite(exposure) && exposure > 0 ? exposure : 0.3,
       clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
     },
     air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
   }
+}
+/** The game caps a fog colour's brightest channel (Environment.ts FOG_MAX), so the glow round a low sun does not flood the ground. */
+function fogCap(c: RGB): RGB {
+  const m = Math.max(c[0], c[1], c[2])
+  return m > 8 ? [c[0] * 8 / m, c[1] * 8 / m, c[2] * 8 / m] : c
 }
 const cap = (v: number, most: number): number => (Number.isFinite(v) ? Math.min(Math.max(v, 0), most) : 0)
 

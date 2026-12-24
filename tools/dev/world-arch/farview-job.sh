@@ -37,7 +37,7 @@ if [[ $WHAT == check || $WHAT == all ]]; then
 fi
 if [[ $WHAT == frames || $WHAT == all ]]; then
   step frames 2400 node tools/dev/world-arch/farview-capture.mjs "$OUT/frames"
-  grep -h "^FRAME\|^FAILED\|^COMPARE" "$OUT/frames.log" | tee -a "$OUT/summary.txt"
+  grep -h "^FRAME\|^FAILED\|^COMPARE\|^HORIZON\|^PHONE" "$OUT/frames.log" | tee -a "$OUT/summary.txt"
 fi
 uptime | tee -a "$OUT/summary.txt"
 echo "wrote $OUT"
