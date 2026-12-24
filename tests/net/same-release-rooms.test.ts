@@ -13,9 +13,9 @@
  * - a client that is behind never told why its friends are not there.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import worker, { forgetOwnVersion } from '../../server/worker'
+import worker, { forgetOwnVersion, RoomDO } from '../../server/worker'
 import { RELEASE_HEADER, releaseRoomId } from '../../server/registry'
-import { releaseOf } from '../../shared/protocol'
+import { PROTOCOL_VERSION, releaseOf } from '../../shared/protocol'
 import { serverUrl } from '../../src/net/Connection'
 
 const CURRENT = '26.12.2302'
@@ -94,6 +94,56 @@ describe('where the room server seats a release', () => {
     const { seated, join } = deployment(null)
     await join(`room=friends&rel=${OLDER}`)
     expect(seated).toEqual([{ id: 'friends', release: null }])
+  })
+})
+
+describe('how a room of another release is counted', () => {
+  // Bug this guards against: a room object that slept and woke as its last player left had
+  // nothing in memory saying which release it seated. Its closing report went out under the
+  // plain room name with nobody in it, and wiped the current release's room from the lobby count.
+  it('still reports under its own key after it wakes, down to the report that empties it', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    class FakeSocket {
+      constructor(public attachment: unknown) {}
+      send() {}
+      close() {}
+      serializeAttachment(v: unknown) { this.attachment = v }
+      deserializeAttachment() { return this.attachment }
+    }
+    const reports: { room: string; players: number }[] = []
+    const store = new Map<string, unknown>()
+    let sockets: FakeSocket[] = []
+    const make = () => {
+      const state = {
+        storage: {
+          get: async (k: string) => store.get(k), put: async (k: string, v: unknown) => { store.set(k, structuredClone(v)) },
+          delete: async (k: string) => store.delete(k), deleteAll: async () => { store.clear() }, setAlarm: async () => {},
+        },
+        waitUntil: () => {}, acceptWebSocket: (ws: FakeSocket) => { sockets.push(ws) }, getWebSockets: () => sockets,
+        blockConcurrencyWhile: async <T>(fn: () => Promise<T>) => fn(),
+      }
+      const env = { ROOMS: { idFromName: () => ({}), get: () => ({ fetch: async (req: Request) => { reports.push(await req.json()); return new Response(null, { status: 204 }) } }) } }
+      return new RoomDO(state as never, env as never)
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 0))
+    // The Worker marked this object as seating an older release; the mark is kept in storage.
+    store.set('release', '26.12.2301')
+    const ws = new FakeSocket({ room: 'apart', at: 1, release: '26.12.2301' })
+    sockets = [ws]
+    const woken = make()
+    await settle()
+    woken.webSocketMessage(ws as never, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name: 'A' }))
+    await settle()
+    expect(reports.at(-1)).toMatchObject({ room: releaseRoomId('apart', '26.12.2301'), players: 1 })
+    // Asleep again, then the player leaves: a new object, no socket left to ask.
+    sockets = []
+    const last = make()
+    await settle()
+    reports.length = 0
+    last.webSocketClose(ws as never, 1000, '', true)
+    await settle()
+    expect(reports.length).toBeGreaterThan(0)
+    for (const r of reports) expect(r.room).toBe(releaseRoomId('apart', '26.12.2301'))
   })
 })
 

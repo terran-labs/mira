@@ -1028,6 +1028,10 @@ export class RoomDO {
       this.snapshot = await state.storage.get<RoomSnapshot>('room')
       // Banishes are kept apart from the snapshot (server/banish.ts): a world's reset never clears them.
       this.banishes = await state.storage.get('banishes')
+      // Which release this object seats, when it is not the deployment's own (#836). Stored, not
+      // read from the sockets: the last report of an emptied room has no socket left to ask, and
+      // made under the plain name it would erase the current release's room from the counts.
+      this.release = (await state.storage.get<string>('release')) ?? null
     })
   }
 
@@ -1047,21 +1051,12 @@ export class RoomDO {
     // The channel its players connected through (launch analytics' presence rows), if known.
     // An off-release room counts under its own key, so it never passes for the current
     // release's room of the same name when public seats are handed out.
-    const release = this.release ?? this.releaseOfSockets()
-    const report = { room: release ? releaseRoomId(room.name, release) : room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
+    const report = { room: this.release ? releaseRoomId(room.name, this.release) : room.name, ...presence, nameSeed: room.worldNameSeed, ...(this.channel ? { channel: this.channel } : {}) }
     this.state.waitUntil(this.reporter.report(report, [presence.seed, report.nameSeed]))
   }
 
   /** Set when this object seats another release than the deployment's (releaseRoomId). */
   private release: string | null = null
-  /** After hibernation the field is gone; any socket's attachment still says. */
-  private releaseOfSockets(): string | null {
-    for (const ws of this.state.getWebSockets()) {
-      const release = (ws.deserializeAttachment() as Attachment | null)?.release
-      if (release) return (this.release = release)
-    }
-    return null
-  }
 
   /** Only on the registry instance: the counts, loaded from storage on first use. */
   private registryReady: Promise<RoomRegistry> | null = null
@@ -1445,7 +1440,10 @@ export class RoomDO {
     const server = pair[1]
     this.state.acceptWebSocket(server)
     const release = releaseFromHeader(req.headers.get(RELEASE_HEADER))
-    if (release) this.release = release.theirs
+    if (release && this.release !== release.theirs) {
+      this.release = release.theirs
+      this.state.waitUntil(this.state.storage.put('release', release.theirs))
+    }
     const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
     const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
