@@ -36,7 +36,17 @@ export function useShaderF16(builder: N): boolean {
   return builder.renderer?.hasFeature?.('shader-f16') === true
 }
 
-const simplex3F16 = wgslFn(`
+/** A shader function with the spaces its body can spare taken out: phone shaders are held to a length. */
+export const compact = (code: string): string => {
+  const body = code.indexOf('{')
+  return code.slice(0, body) + code.slice(body).replace(/\s+/g, ' ').replace(/ ?([-+*/=(){},;<>&|!:^]) ?/g, '$1')
+}
+
+/**
+ * Written out corner by corner on purpose. The same arithmetic on vec4s is half as long, and cost a Pixel
+ * 11 Pro 1.1 ms a frame at Medium (#816, 23 December 2026).
+ */
+const simplex3F16 = wgslFn(compact(`
 fn simplex3F16(p : vec3<f32>) -> f32 {
   let s = (p.x + p.y + p.z) * 0.33333334;
   let i = floor(p + vec3<f32>(s));
@@ -95,7 +105,7 @@ fn simplex3F16(p : vec3<f32>) -> f32 {
   let m4 = m2 * m2;
   return f32(dot(m4, vec4<f16>(d0, d1, d2, d3)) * 32.0h);
 }
-`)
+`))
 
 const gradNoise2F16 = wgslFn(`
 fn gradNoise2F16(p : vec2<f32>) -> f32 {
