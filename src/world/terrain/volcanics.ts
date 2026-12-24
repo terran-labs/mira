@@ -1092,7 +1092,8 @@ export class Volcanics implements System {
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
         bakeIceShore(ice, worldUv ? this.sampler : undefined)
-        ice.computeVertexNormals()
+        // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).
+        if (!worldUv) ice.computeVertexNormals()
         this.alpineIceGround.add(ice)
         const positions = ice.getAttribute('position')
         const index = ice.getIndex()
