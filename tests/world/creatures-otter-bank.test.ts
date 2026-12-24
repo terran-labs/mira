@@ -78,13 +78,31 @@ function checkFooting(plan: ResolvedFreshwaterHabitat, land: Ground, seed: numbe
 it('supports the belly and each paw without burying any of the skin at every planned rest', () => {
   // Include one known gentle incline so a change to Alpine shores cannot make the test vacuous.
   const plan = resolveFreshwaterHabitat(slope, frame, undefined, logs, shore(4242))
-  expect(plan.otterHome?.bank).toBeDefined()
+  expect(plan.otterHome?.bank?.y).toBeGreaterThan(0)
   checkFooting(plan, slope, 4242)
+  // Revised Alpine can carry turf to the water. The shallow alternative
+  // still rests on the bed. Leaving it must not snap down to diving depth.
+  const shelf = resolveFreshwaterHabitat(slope, frame, undefined, logs, {
+    ...shore(4242), grassy: (x, z) => slope(x, z) >= -.05,
+  })
+  const home = shelf.otterHome!
+  expect(home.bank?.y).toBeLessThan(0)
+  checkFooting(shelf, slope, 4242)
+  for (const [scale, phase] of pair) {
+    let previous = Infinity
+    const pose = newAquaticPose()
+    for (let step = 0; step <= 12 * 60; ++step) {
+      evaluateRiverOtterPose(home, log, slope, water, 69 + step / 60 - phase, phase, scale, undefined, pose)
+      if (step) expect(Math.abs(pose.y - previous)).toBeLessThan(.05)
+      previous = pose.y
+    }
+    expect(pose.y).toBeLessThan(home.bank!.y)
+  }
   for (const seed of [373048, 1]) {
     const { ground, frame, world, sampler, terrain } = sierraWorld(seed, 1)
     const { habitat } = buildLakeFloorLayout(terrain, sampler)
     const lane = swimHome(ground, frame)
-    const survey = { ...shore(seed), clear: world.clear!, bare: world.clear! }
+    const survey = { seed, clear: world.clear!, bare: world.clear!, grassy: (x: number, z: number) => ground(x, z) >= -.05 }
     const lake = resolveFreshwaterHabitat(ground, frame, lane, habitat, survey)
     const original = resolveFreshwaterHabitat(ground, frame, lane, habitat)
     expect({ ...lake, otterHome: original.otterHome }).toEqual(original)

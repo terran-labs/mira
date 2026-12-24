@@ -92,14 +92,24 @@ interface OtterBank extends Vec3XYZ {
 function findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreSurvey,
   lodges: readonly BeaverLodgeAnchor[], perch?: Vec2XZ): OtterBank | undefined {
   const start = (survey.seed * .61803398875 % 1) * TAU
-  for (let ray = 0; ray < 24; ray++) {
-    const angle = start + ray * TAU / 24
+  let shelf: OtterBank | undefined
+  for (let ray = 0; ray < 48; ray++) {
+    const angle = start + ray * TAU / 48
     const dx = Math.cos(angle), dz = Math.sin(angle)
-    for (let d = 3; d <= 18; d += .5) {
+    for (let d = 3; d <= 18;) {
       const x = home.x + dx * d, z = home.z + dz * d
       const y = land(x, z)
       if (!Number.isFinite(y) || y > water + .28) break
-      if (y < water + .065) continue
+      // Cross deep water cheaply. Only a narrow strip of shore has room
+      // for the feet and belly to rest on the same ground triangle.
+      d += y < water - .62 ? 1.05 : y < water - .15 ? .15 : .09
+      const wet = y < water
+      if (wet) {
+        // Revised Alpine turf can run to the very edge. A shallow ledge
+        // with dry land immediately behind it lets the pair brace there.
+        if (shelf || y < water - .1 || y > water - .06) continue
+        if (!(land(x + dx * .7, z + dz * .7) > water)) continue
+      } else if (y < water + .065) continue
       const gx = (land(x + .25, z) - land(x - .25, z)) * 2
       const gz = (land(x, z + .25) - land(x, z - .25)) * 2
       const grade = Math.hypot(gx, gz)
@@ -129,9 +139,14 @@ function findOtterBank(home: Vec2XZ, water: number, land: Ground, survey: ShoreS
           if (!(Math.abs(h - y - b * grade) < (i < -4 ? .018 : .0016))) usable = false
         }
       }
-      if (usable) return { x, y, z, yaw: Math.atan2(-uz, ux), roll: -Math.atan(grade) }
+      if (usable) {
+        const bank = { x, y, z, yaw: Math.atan2(-uz, ux), roll: -Math.atan(grade) }
+        if (!wet) return bank
+        shelf = bank
+      }
     }
   }
+  return shelf
 }
 
 /** Resolved habitat used internally by worldFauna after filling deterministic defaults if needed. */
