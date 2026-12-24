@@ -1280,8 +1280,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
             // Buttresses 50 m or so apart stand forward and taller than the bays between them, so
             // the lip is a broken skyline and the face is not one ruled plane.
             const rib = pperlin(xN * 41, zN * 41, pSeed + 14, 41, 41)
-            let high = T.trough * (0.8 + 0.4 * tall) * (0.8 + 0.6 * bay + 0.5 * rib)
-            if (high > 0.5 * wHere) high = 0.5 * wHere
+            // The wall stands to the height of the alp's own inner edge and no higher, so its top
+            // is the same shelf a gap's ramp arrives at: drive up a gap, turn along the range, and
+            // you are on the lip of the wall. (Taller than that, measured: a wall nothing climbs,
+            // and a lip corrugated by its own buttresses, 0.3 percent of the high ground reached.)
+            let high = T.trough * (0.8 + 0.4 * tall)
+            if (high > alp) high = alp
             if (high < 6) high = 6
             const foot = 16 + 16 * bay - 14 * rib
             const up = (t * wHere - foot) * T.troughGrade / high
