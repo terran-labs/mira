@@ -1,12 +1,13 @@
 /**
  * A paused player's name tag says whether their microphone is open (#966). The bug: a player who
- * looks away from the game while the room can still hear them, with nothing on their tag, or on
- * their row in the player list, to say so.
+ * looks away from the game while the room can still hear them, with nothing on their tag, on
+ * their row in the player list, or in the panel that row opens, to say so.
  */
 import { describe, expect, it } from 'vitest'
 import { NetClient } from '../../src/net'
 import { pausedNote } from '../../src/ui/pausedNote'
 import { Scoreboard } from '../../src/ui/Scoreboard'
+import { PlayerPanel } from '../../src/ui/players/PlayerPanel'
 
 describe('a paused player on the name tags', () => {
   it('looks different with an open microphone, with one that is off, and with no voice at all', () => {
@@ -41,5 +42,17 @@ describe('a paused player on the name tags', () => {
     }
     for (const micOpen of [true, false, undefined]) expect(row(micOpen)).toBe(`HOST · ${pausedNote(micOpen)}`)
     expect(row(true, false)).toBe('HOST') // playing: the list says nothing of the microphone
+  })
+
+  // One place saying only "Paused" while two others name the microphone reads as a fault.
+  it('reads the same in the panel that the list opens', () => {
+    const status = (micOpen: boolean | undefined, paused = true) => {
+      const factStatusEl = { textContent: '' }
+      ;(PlayerPanel.prototype as unknown as { sync(p: object, mod: object, traits: null): void }).sync
+        .call({ factStatusEl, muteBtns: [], vehicleBtns: [] }, { id: 2, name: 'Ann', bot: false, self: false, paused, micOpen }, { ok: false, reason: 'self' }, null)
+      return factStatusEl.textContent
+    }
+    for (const micOpen of [true, false, undefined]) expect(status(micOpen).toUpperCase()).toBe(pausedNote(micOpen))
+    expect(status(true, false)).toBe(status(undefined, false)) // playing: nothing of the microphone here either
   })
 })
