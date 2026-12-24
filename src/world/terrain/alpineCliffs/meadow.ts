@@ -263,8 +263,9 @@ export function seatKnob(sampler: HeightSampler, it: TerrainOutcropping): Terrai
   const crownOn = (ground: { high: number }) => Math.min(CROWN_MAX, Math.max(sized, ground.high - centre + KNOB_OVER))
   let scale = 1, foot = survey(scale), crown = crownOn(foot)
   // Too much rock on the downhill side: draw it smaller. The fall and the rise behind both shrink
-  // with it and the stand above the slope does not, so go round a few times.
-  for (let pass = 0; pass < 3 && centre + crown - foot.low > MAX_SHOWN + 0.05; pass++) {
+  // with it and the stand above the slope does not, so go round until it fits (three rounds left the
+  // steepest site a metre over).
+  for (let pass = 0; pass < 8 && centre + crown - foot.low > MAX_SHOWN + 0.05; pass++) {
     scale = Math.max(0.45, scale * MAX_SHOWN / (centre + crown - foot.low))
     foot = survey(scale)
     crown = crownOn(foot)
