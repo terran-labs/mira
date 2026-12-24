@@ -4,6 +4,8 @@ import { params } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { vehicleDetail } from '../../src/vehicles/Vehicle'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { EnergyHoverboard } from '../../src/vehicles/rey/hoverboard'
+import { REY_BOARD_PAD_Z } from '../../src/vehicles/rey/boardContact'
 import { reyDetailLevel, type ReyDetail } from '../../src/vehicles/rey/detail'
 import { reyNearPixels } from '../../src/vehicles/rey/params'
 import { DETAIL_FAR_RATIO, detailLevel, vehicleDetailNear } from '../../src/vehicles/skins/mergeStatic'
@@ -29,6 +31,30 @@ beforeEach(() => {
 })
 
 describe('Rey’s detail selection', () => {
+  it.each([1, 2, 3])('keeps field %i under the same boot and maglev contacts on both water halves', index => {
+    const stock = new EnergyHoverboard(undefined, 0), study = new EnergyHoverboard(undefined, index)
+    try {
+      for (const level of [0, 1] as const) {
+        stock.setDetail(level)
+        study.setDetail(level)
+        const deck = study.deckMesh, baseline = stock.deckMesh.geometry.getAttribute('position')
+        const vertices = deck.geometry.getAttribute('position')
+        const half = deck.children.find(child => child.userData.waterFarHalf)
+        expect(half instanceof Mesh && half.geometry === deck.geometry).toBe(true)
+        expect(vertices.count).toBe(baseline.count)
+        for (let i = 0; i < vertices.count; i++) {
+          const a = new Vector3().fromBufferAttribute(baseline, i)
+          const b = new Vector3().fromBufferAttribute(vertices, i)
+          expect(Number.isFinite(b.lengthSq())).toBe(true)
+          if (Math.abs(a.z) <= REY_BOARD_PAD_Z) expect(b).toEqual(a)
+        }
+      }
+    } finally {
+      stock.dispose()
+      study.dispose()
+    }
+  })
+
   it('keeps the player, large remote riders and opt-out views at full detail', () => {
     const camera = new PerspectiveCamera(80, 767 / 348)
     const rider = new Vector3(0, 0, -14)
