@@ -36,6 +36,8 @@ export function convoyHorn(voice: number, rootHz: number, minor: boolean, into: 
   else { into.hz = rootHz; into.ratio = third }
   return into
 }
+/** A bot tune's notes against a single horn: a run of them is heard as louder than one. */
+const TUNE_LEVEL = .8
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -93,7 +95,10 @@ import { newBaseHumSample, type BaseHumSample } from '../world/architecture/base
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../world/creatureSounds'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
-import { hornConvoy } from './params'
+import { botTunes, hornConvoy } from './params'
+import { HornBandPlayer, hornTune, type HornPlayer, type HornSound } from './hornTunes'
+import { MODES } from './score/Composer'
+import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
 import { cuesVolume, worldVolume, remoteVolume, crossfade, effectsVolume, footstepVolume, masterVolume, musicMuted, musicVolume, muted, panningModel, playOnSilent } from './params'
 import { voiceVolume, voiceRange } from '../../shared/params'
@@ -1321,6 +1326,40 @@ export class GameAudio implements System {
     this.cue('horn', position, this.remoteHornOptions, true)
   }
   private readonly remoteHornOptions: CueOptions = { hz: HORN_HZ }
+  /**
+   * Bots play tune `tune` on their horns together (issue 1023), starting `wait` seconds from
+   * now: `players` says where each one's horn is, first in line first. In the key and time of
+   * this listener's own music, or the tune's own with the music off. Each note is a horn like
+   * any other: placed at its vehicle, thinned by the air, and dropped at the cue limit.
+   */
+  hornTune(tune: number, players: readonly HornPlayer[], wait = 0): void {
+    const context = this.context
+    if (!botTunes.value || !this.enabled || this.paused || context?.state !== 'running') return
+    const theme = this.score?.playing ? worldThemeFor(this.score.soundscape) : null
+    this.tunes.start(hornTune(tune, theme), players, context.currentTime + Math.max(0, wait))
+  }
+  private readonly tunes = new HornBandPlayer()
+  private readonly tuneOptions: CueOptions = {}
+  private readonly tuneSound: HornSound = (player, degree, upper, time, seconds) => {
+    const at = player(), o = this.tuneOptions
+    if (!at || !finitePos(at)) return
+    o.hz = this.tuneHz(degree); o.ratio = this.tuneHz(upper) / o.hz
+    o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * TUNE_LEVEL
+    this.cue('horn', at, o, true)
+  }
+  /** With no music, G major: the pitch the plain horn has then. */
+  private tuneHz(degree: number): number {
+    return this.score?.degreeHz(degree) ??
+      HORN_HZ * 2 ** ((MODES.major[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)) / 12)
+  }
+  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound)
+  /** Each frame, before the music schedules its next sixteenths. */
+  private updateTunes(now: number): void {
+    const score = this.score, playing = this.tunes?.playing === true
+    if (playing && (!this.enabled || !botTunes.value)) { this.tunes.stop(); return }
+    if (score) score.onStep = playing ? this.tuneStep : undefined
+    if (playing && !score?.playing) this.tunes.free(now, .1, this.tuneSound)
+  }
   private hornAt = -Infinity
   private readonly hornOptions: CueOptions = { hz: HORN_HZ }
   private stopCreatureSounds?: () => void
@@ -1852,6 +1891,7 @@ export class GameAudio implements System {
     heard.lava=this.lavaNear;heard.convoy=this.convoy;heard.relief=this.relief;heard.wind=submerged>0?0:wind
     heard.air=transmission
     heard.biome=biome
+    this.updateTunes(now)
     this.score?.update(heard,now)
     this.syncNowPlaying()
     let submergeDepth: number

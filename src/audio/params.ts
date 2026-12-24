@@ -86,6 +86,8 @@ export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level
  * 24 December 2026.
  */
 export const hornConvoy = defineParam({ id: 'audio.hornConvoy', label: 'Horns in a group play a chord', group: 'Audio', scope: 'client', default: true })
+/** Bots now and then play a short tune on their horns while they follow each other or fool about (issue 1023). Off, you hear none. */
+export const botTunes = defineParam({ id: 'audio.botTunes', label: 'Bots play tunes on their horns', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })

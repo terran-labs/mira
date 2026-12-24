@@ -1,0 +1,102 @@
+/** Bots' horn tunes (#1023): the scores, and keeping time with the music. */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { GameAudio } from '../../src/audio'
+import { HORN_TUNES, HornBandPlayer, hornTune, NOTE_GAP, pickHornTune, stepsPerBeat, type HornSound } from '../../src/audio/hornTunes'
+import { botTunes } from '../../src/audio/params'
+import { TUNE_BAND_MAX, TUNE_ROOM_GAP } from '../../shared/botTune'
+import { SOUNDSCAPE_CATALOG, type SoundscapeTarget } from '../../src/audio/score/soundscapes'
+import { worldThemeFor } from '../../src/audio/score/WorldThemes'
+
+const themes = (Object.keys(SOUNDSCAPE_CATALOG) as SoundscapeTarget[]).flatMap(t => { const theme = worldThemeFor(SOUNDSCAPE_CATALOG[t][0]); return theme ? [theme] : [] })
+/** Every tune anyone can hear, with the tempos the music has when they hear it. */
+const heard = [
+  ...themes.map(theme => ({ tune: hornTune(0, theme)!, bpms: [theme.restBpm, theme.cruiseBpm] })),
+  ...HORN_TUNES.flatMap(tune => tune ? [{ tune, bpms: [58, 75, 88, 110, 130] }] : []),
+]
+const seat = (i: number) => () => ({ x: i, y: 0, z: 0 })
+function perform(index: number, bots: number, bpm: number, theme = themes[0]) {
+  const player = new HornBandPlayer(), notes: { bot: number; degree: number; upper: number; time: number; seconds: number }[] = []
+  const sound: HornSound = (p, degree, upper, time, seconds) => notes.push({ bot: p()!.x, degree, upper, time, seconds })
+  player.start(hornTune(index, theme), Array.from({ length: bots }, (_, i) => seat(i)), 0.4)
+  const step = 15 / bpm
+  for (let i = 3; player.playing && i < 2000; i++) player.step(i * step, step, i % 16, sound)
+  return { notes, done: !player.playing, step }
+}
+
+afterEach(() => { botTunes.value = botTunes.def.default })
+
+describe('horn tunes', () => {
+  // Bug caught: a melody whose notes smear into one long honk, or one that drones on, at some world's tempo.
+  it('keeps every note apart and is over before the room would allow another', () => {
+    for (const { tune, bpms } of heard) for (const bpm of bpms) {
+      const step = 15 / bpm, n = stepsPerBeat(tune, step), at = tune.notes.map(note => note[0] * n)
+      expect(at.every(Number.isInteger), tune.title).toBe(true)
+      for (let i = 1; i < at.length; i++) expect((at[i] - at[i - 1]) * step, `${tune.title} at ${bpm}`).toBeGreaterThanOrEqual(NOTE_GAP - 1e-9)
+      expect(at[at.length - 1] * step, `${tune.title} at ${bpm}`).toBeLessThan(TUNE_ROOM_GAP - 1)
+    }
+  })
+
+  // Bug caught: a note given to a bot that is not there, so the tune has holes.
+  it('plays every note of the melody whatever the size of the band', () => {
+    for (let index = 0; index < HORN_TUNES.length; index++) for (let bots = 1; bots <= TUNE_BAND_MAX; bots++) {
+      const { notes, done } = perform(index, bots, 88)
+      expect(done).toBe(true)
+      expect(new Set(notes.map(n => n.time)).size).toBe(hornTune(index, themes[0])!.notes.length)
+      if (bots > 1) expect(new Set(notes.map(n => n.bot)).size).toBeGreaterThan(1)
+      for (const n of notes) expect(n.upper).toBeGreaterThan(n.degree)
+    }
+  })
+
+  // Bug caught: a tune that starts between the beats of the music it is meant to belong to.
+  it('begins on a half bar of the music, after everyone has been told', () => {
+    const { notes, step } = perform(2, 2, 88)
+    expect(notes[0].time).toBeGreaterThanOrEqual(0.4)
+    expect(Math.round(notes[0].time / step) % 8).toBe(0)
+  })
+
+  it('does not repeat itself, and keeps Jingle Bells for December', () => {
+    const jingle = HORN_TUNES.findIndex(t => t?.title === 'Jingle Bells')
+    for (let last = -1; last < HORN_TUNES.length; last++) for (let month = 1; month <= 12; month++) {
+      const picks = new Set(Array.from({ length: 50 }, (_, i) => pickHornTune(i / 50, last, month)))
+      expect(picks.has(last)).toBe(false)
+      expect(picks.has(jingle)).toBe(month === 12 && last !== jingle)
+    }
+  })
+})
+
+describe('horn tunes in the game', () => {
+  function fixture(score?: object) {
+    const context = { state: 'running', currentTime: 10 }
+    const audio = Object.assign(Object.create(GameAudio.prototype), { context, paused: false, enabled: true, score, cue: vi.fn(), tunes: new HornBandPlayer(), tuneOptions: {} }) as any
+    audio.cue = vi.fn((_: string, at: { x: number }, o: object) => audio.notes.push({ x: at.x, ...o })); audio.notes = []
+    // Fields the prototype alone does not have.
+    audio.tuneSound = (p: any, degree: number, upper: number, time: number, seconds: number) => {
+      const o = { hz: audio.tuneHz(degree), upper: audio.tuneHz(upper), delay: time - context.currentTime, seconds }
+      audio.cue('horn', p(), o)
+    }
+    audio.tuneStep = (t: number, s: number, p: number) => audio.tunes.step(t, s, p, audio.tuneSound)
+    return { audio, context }
+  }
+  const run = (audio: any, context: { currentTime: number }, seconds: number) => { for (let t = 0; t < seconds; t += 1 / 30) { context.currentTime = 10 + t; audio.updateTunes(context.currentTime) } }
+
+  // Bug caught: no tune at all for a player who has the music turned off.
+  it('plays with the music off', () => {
+    const { audio, context } = fixture()
+    audio.hornTune(1, [seat(1), seat(2)], 0.5)
+    run(audio, context, 12)
+    expect(audio.notes.filter((n: any) => n.x === 1).length).toBeGreaterThan(4)
+    expect(audio.notes.some((n: any) => n.x === 2)).toBe(true)
+    expect(audio.tunes.playing).toBe(false)
+    for (const n of audio.notes) { expect(n.hz).toBeGreaterThan(200); expect(n.hz).toBeLessThan(1100); expect(n.delay).toBeGreaterThanOrEqual(0) }
+  })
+
+  // Bug caught: the setting leaving a tune half played, or not stopping the next one.
+  it('stops when the setting is turned off, and starts none', () => {
+    const { audio, context } = fixture()
+    audio.hornTune(2, [seat(1), seat(2)], 0); run(audio, context, 1)
+    botTunes.value = false
+    const before = audio.notes.length
+    run(audio, context, 5); audio.hornTune(1, [seat(1)], 0); run(audio, context, 5)
+    expect(before).toBeGreaterThan(0); expect(audio.notes).toHaveLength(before)
+  })
+})

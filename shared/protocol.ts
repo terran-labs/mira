@@ -15,6 +15,7 @@ import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
 import { wrapDistance } from './wrap'
 import type { CreatureEventWire } from './creatureEvents'
+import type { HornTuneWire } from './botTune'
 
 export { MAX_WORLD_VEHICLES }
 
@@ -705,6 +706,11 @@ export type ClientMessage =
    * room counts the type as malformed.
    */
   | { type: 'creature'; e: CreatureEventWire }
+  /**
+   * The host's bots start a tune on their horns (shared/botTune.ts, issue 1023). Sent only to a
+   * room whose welcome says `tunes`: an older room counts the type as malformed.
+   */
+  | { type: 'tune'; e: HornTuneWire }
 
 export type TagEvent =
   | 'default' | 'ram' | 'laser' | 'score' | 'leave' | 'lock' | 'host' | 'mute' | 'eject'
@@ -749,6 +755,8 @@ export type ServerMessage =
       chargeAim?: true
       /** This room relays horns (`horn`, #847). Absent from older rooms. */
       horn?: true
+      /** This room relays the bots' horn tunes (`tune`, #1023). Absent from older rooms. */
+      tunes?: true
       /** Voice is available in this room (configured and not switched off on the server). */
       voice?: true
       /** Player reporting is available in this room (optional email binding configured on the server). */
@@ -831,6 +839,8 @@ export type ServerMessage =
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
   | { type: 'creature'; e: CreatureEventWire }
+  /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
+  | { type: 'tune'; e: HornTuneWire }
 
 export const MAX_JSON_BYTES = 8192
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation

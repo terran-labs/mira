@@ -106,6 +106,7 @@ import {
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
+import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
 import { RoomVoice } from './voice'
 import type { VoiceProvider } from './voiceProvider'
@@ -866,6 +867,9 @@ export class Room {
         break
       case 'creature':
         this.onCreature(player, msg.e)
+        break
+      case 'tune':
+        this.onTune(player, msg.e)
         break
       case 'voice-join':
         this.voice.join(peer, player, msg.listen)
@@ -1670,6 +1674,7 @@ export class Room {
       botRams: true,
       chargeAim: true,
       horn: true,
+      tunes: true,
       creatures: this.liveCreatures(),
       portalSync: true,
       portals: this.livePortals(),
@@ -2457,6 +2462,25 @@ export class Room {
     horns.push(now)
     this.broadcast({ type: 'horn', from: player.info.id, hz }, peer)
   }
+
+  /**
+   * The host's bots start a tune on their horns (shared/botTune.ts, #1023). Accepted only from
+   * the host, for bots that are here, with a start near the room's clock and none in the last
+   * TUNE_ROOM_GAP seconds; then relayed to everyone, the host included, which is its signal to
+   * play. Bots the host has muted sit out. Anything else is dropped without a word.
+   */
+  private onTune(player: Player, raw: unknown): void {
+    const e = decodeHornTune(raw)
+    if (!e || player.heldUntil || player.info.id !== this.host || !e.band.every(id => this.bots.has(id))) return
+    const now = this.now() / 1000
+    if (Math.abs(e.start - now) > TUNE_WINDOW || now - this.tunedAt < TUNE_ROOM_GAP) return
+    const band = e.band.filter(id => !this.bots.get(id)!.info.muted)
+    if (!band.length) return
+    this.tunedAt = now
+    this.broadcast({ type: 'tune', e: encodeHornTune({ ...e, band }) })
+  }
+  /** Room seconds the last tune was relayed at. */
+  private tunedAt = -Infinity
 
   /**
    * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it

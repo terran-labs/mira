@@ -75,6 +75,7 @@ import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
@@ -136,6 +137,8 @@ export interface NetAudio {
   onHornSounded?: (hz: number) => void
   /** Another player's horn, heard from their vehicle (#847). Optional, like `cue`. */
   remoteHorn?(position: { x: number; y: number; z: number }, hz: number, voice?: number): void
+  /** Bots play a tune on their horns (#1023), each heard from where `players` says it is, `wait` seconds from now. */
+  hornTune?(tune: number, players: readonly (() => { x: number; y: number; z: number } | undefined)[], wait: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
   voiceContext?: AudioContext
@@ -392,6 +395,7 @@ export class NetClient implements System {
   private roomChargeAim = false
   /** The room relays horns (#847). An older room would log ours as a malformed message. */
   private roomHorn = false
+  private roomTunes = false
   /** This room agrees animals' trips (welcome `creatures`, shared/creatureEvents.ts). */
   private roomCreatures = false
   /** This room relays shared Portal Gun pairs (`portal`, #37). */
@@ -1138,6 +1142,17 @@ export class NetClient implements System {
 
   get isHost(): boolean {
     return this.connected && this.lastKnownHost
+  }
+
+  /**
+   * Ask the room to have these bots of ours play a tune on their horns (#1023), first in line
+   * first. It sounds here once the room relays it back. False when there is no such room to ask.
+   */
+  playBotTune(tune: number, band: readonly Vehicle[]): boolean {
+    if (!this.isHost || !this.roomTunes || !this.bots) return false
+    const ids = band.flatMap(v => { const i = this.bots!.vehicles.indexOf(v); return i < 0 ? [] : [BOT_ID_BASE + i] })
+    if (ids.length) this.send({ type: 'tune', e: encodeHornTune({ tune, start: this.clock.now() + TUNE_LEAD, band: ids }) })
+    return true
   }
 
   /** The pagehide save can run after our deliberate departure has closed the socket. */
@@ -2977,6 +2992,7 @@ export class NetClient implements System {
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
         this.roomHorn = msg.horn === true
+        this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
         resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
         this.roomCanReport = msg.canReport === true
@@ -3107,6 +3123,15 @@ export class NetClient implements System {
       case 'creature': {
         const e = decodeCreatureEvent(msg.e)
         if (e) receiveCreatureEvent(e)
+        break
+      }
+      case 'tune': {
+        const e = decodeHornTune(msg.e)
+        // A tune that began a while ago, held up by a hidden tab, is over for everyone else.
+        const wait = e ? e.start - this.clock.now() : 0
+        if (!e || wait < -3 || wait > 10) break
+        const players = e.band.map(id => () => this.chat.muted.has(id) ? undefined : this.vehicleOf(id)?.object.position)
+        try { this.ctx.audio?.hornTune?.(e.tune, players, wait) } catch { /* audio without a horn */ }
         break
       }
       case 'charge':
