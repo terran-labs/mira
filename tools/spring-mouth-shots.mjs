@@ -117,7 +117,10 @@ try {
       return shots
     }, { gfx, legacy, owner: type === 'alpine' && seed === 894493 ? OWNER : null, patch: type === 'alpine' && seed === 894493 ? PATCH_875 : null })
     await ticks(page, 120)
+    // SHOTS=near1,inside0 films only the named poses (a diagnosis seldom needs the whole set).
+    const only = process.env.SHOTS?.split(',')
     for (const shot of shots) for (const hour of hours) {
+      if (only && !only.includes(shot.name)) continue
       await page.evaluate(({ shot, hour }) => {
         const { game, camera, player, params } = mira, V = game.camera.position.constructor
         const eye = new V(...shot.eye), aim = new V(...(shot.aim ?? shot.player)), pos = new V(...shot.player)
@@ -176,7 +179,8 @@ try {
       }
       // DIAG=2: every visible mesh within 70 m of the first mouth's aim, listed and hidden one at a
       // time, for a surface no name search finds. MOUTH picks which mouth frame (default mouth1).
-      if (process.env.DIAG === '2' && shot.name === (process.env.MOUTH ?? 'mouth1')) {
+      // MOUTH may list several, and name a world's own: MOUTH=alpine:near1,ice:inside0.
+      if (process.env.DIAG === '2' && (process.env.MOUTH ?? 'mouth1').split(',').some(m => m === shot.name || m === `${type}:${shot.name}`)) {
         const near = await page.evaluate(aim => {
           const { game } = mira, V = game.camera.position.constructor, at = new V(...aim), centre = new V(), list = []
           window.__diagNear = []
@@ -190,7 +194,12 @@ try {
             const d = centre.distanceTo(at) - g.boundingSphere.radius
             if (!(d < 70) || o.isInstancedMesh && d < -400) return
             window.__diagNear.push(o)
-            list.push(`${o.name || '(unnamed)'} | ${o.material?.name || '(no material name)'} | ${o.type} | order ${o.renderOrder} | ${Math.round(d)} m | parent ${o.parent?.name || o.parent?.type}`)
+            // What the mesh feeds its material: two meshes that share one and still look different
+            // differ here (an attribute one lacks, or per-object data such as a spring's ice bounds).
+            const attrs = Object.entries(g.attributes).map(([k, a]) => `${k}${a.itemSize}`).join(',')
+            const data = Object.entries(o.userData).filter(([, v]) => v?.isVector4 || typeof v === 'number')
+              .map(([k, v]) => `${k}=${v.isVector4 ? v.toArray().map(n => +n.toFixed(2)).join('/') : v}`).join(' ')
+            list.push(`${o.name || '(unnamed)'} | ${o.material?.name || '(no material name)'} | ${o.type} | order ${o.renderOrder} | ${Math.round(d)} m | parent ${o.parent?.name || o.parent?.type} | ${attrs}${data ? ' | ' + data : ''}`)
           })
           return list
         }, shot.aim)
