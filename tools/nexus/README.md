@@ -60,6 +60,22 @@ on 32 cores, for a number that could only be reported as unmeasured.
 `quiet off` still works and removes a window left by an older version. `quiet HH:MM HH:MM` is
 refused.
 
+## Settings for one arm, and the reflection cube
+
+    add cost <A> <A> <name> --passes --params '{"sun.timeOfDay":12}' --params-b '{"sky.paintedDeck":3}'
+    add cost <A> <A> <name> --passes --levels 4,5 --cube --params-b '{"sky.paintedDeck":3}'
+
+`--params` goes to every arm. `--params-b` goes to B alone, on top of it, and is set again after each change
+of level, so it also holds a setting the level's own preset writes. A setting B's build does not know does
+not stop the run: the report says NOT IN EFFECT and names it.
+
+`--cube` forces a whole reflection cube refresh, six faces of sky and their filtering, in every frame of all
+three arms. The rig's sun stands still, so without it no timed frame holds one. Every row is marked worst
+case: in play a refresh comes only when the sky has changed and is spread over five frames. Add `--passes` to
+read the faces apart from the rest.
+
+Neither option changes the control arm, the load check or what is withheld.
+
 ## Every job goes through the queue
 
 Call `nexus-queue.py add`, never a script. `nexus-suite.sh`, `nexus-run.sh`, `nexus-capture.sh`,

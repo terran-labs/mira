@@ -14,8 +14,9 @@ const scenes = {}
 for (const file of files) {
   const run = JSON.parse(readFileSync(file, 'utf8'))
   if (run.dirA !== run.dirB) throw new Error(`${file} compares two builds`)
+  if (run.paramsB) throw new Error(`${file} gives B settings of its own, so its arms are not the same`)
   const loads = run.runs.map((r) => r.before.load), n = run.rounds
-  const scene = JSON.stringify([run.sky === true, run.params ?? {}]), limits = scenes[scene] ??= {}
+  const scene = JSON.stringify([run.sky === true, run.params ?? {}, ...(run.cube ? ['cube'] : [])]), limits = scenes[scene] ??= {}
   console.log(`${file}: ${scene}, ${n} rounds, load ${Math.min(...loads)} to ${Math.max(...loads)}`)
   for (const level of run.levels) for (const metric of ['gpu', 'script', 'total']) {
     const rounds = Array.from({ length: n }, (_, r) => run.runs.filter((x) => x.round === r).map((x) => x.levels[level][metric]))
