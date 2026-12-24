@@ -30,6 +30,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/f
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { bodySplash } from '../../water/splash'
 import type { TerrainData } from '../../terrain/generate'
@@ -195,6 +196,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     length: REEF_FISH_LENGTH[s],
   }))
   let schools = new ReefSchools(group, plan.schools, models, fishMaterial)
+  markStaticCurveTree(group)
   let schoolsOf = plan
 
   // Force fields: a small pool of the shared visual, the first one built under the loading cover.
@@ -279,6 +281,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       // of the sea's own change; the material and its pipeline are kept).
       schools.dispose()
       schools = new ReefSchools(group, p.schools, models, fishMaterial)
+      markStaticCurveTree(group)
       schoolsOf = p
     }
     camera.getWorldPosition(eye)

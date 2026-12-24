@@ -16,6 +16,7 @@ import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/f
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
+import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { seaFrozen } from '../../terrain/seaIce'
@@ -201,6 +202,7 @@ export function mountSeaFamily<P>(
   // casts is drawn again in each shadow cascade (see the lagoon's mount). Local, until #886.
   for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
   cast.built?.()
+  markStaticCurveTree(group)
 
   let disposed = false
   const warmMeshes = function* (): Iterable<THREE.Mesh> {

@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { overHorizon } from '../../curve'
 
 interface Part {
   anchor: THREE.Object3D
@@ -35,6 +36,12 @@ interface Animal {
 }
 
 const IDENTITY = new THREE.Matrix4()
+
+/**
+ * Room round an animal's root, sideways and up, before the planet's curve is taken to hide it, metres: more
+ * than any animal reaches from its root, the narwhal's tusk and the widest wing included.
+ */
+export const HORIZON_ROOM = 6
 
 /** Full-pose bounding ellipsoid in an animal's heading frame (+X forward, +Y up, +Z right), world metres. */
 export interface ShieldEllipsoid {
@@ -108,6 +115,8 @@ function shownMatrixWorld(this: THREE.Object3D, force?: boolean): void {
 export class FaunaBatch {
   private readonly parts: Part[] = []
   private readonly animals: Animal[] = []
+  /** The group given to `build`, unturned and unscaled: an animal's place in the world is its own place plus this one's. */
+  private top: THREE.Object3D | undefined
   /** One tiny copy per material, drawn only under the loading cover. */
   private readonly warm: THREE.SkinnedMesh[] = []
   private readonly warmBone = new THREE.Object3D()
@@ -121,6 +130,7 @@ export class FaunaBatch {
 
   /** Call once every animal is built. `top` holds the animals and sits unmoved at the world origin. */
   build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean): void {
+    this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
       let root = part.anchor
@@ -196,9 +206,16 @@ export class FaunaBatch {
   /**
    * Show each animal at the level in its root's `userData.level` (0 near, 1 middle, 2 far), or not at
    * all when its root is hidden. A part hidden by its own node or a parent is shrunk to nothing.
+   *
+   * An animal down behind the planet's curve is hidden here, root and all, for every family (#1019): from a
+   * driver's seat that is most of them past about 100 m, and nothing on a round world is culled by the view.
+   * A family says each frame which of its animals are near enough, then calls this.
    */
   sync(): void {
+    const at = this.top?.position
     for (const animal of this.animals) {
+      const root = animal.root, p = root.position
+      if (at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {
         const mesh = animal.meshes[i]
