@@ -6,7 +6,13 @@
  * the air is full from the first frame: nothing has to fall in from above before a film can start. Two
  * boxes, one inside the other, put some flakes close enough to see singly and the rest out to 18 m.
  * Previews 2 and 3 add a second draw, a few wide soft curtains 25 to 70 m off, which is what makes a far
- * valley side go dim.
+ * valley side go dim. They are drawn only where they can be given a soft edge against what they meet: a
+ * device that makes no copy of the scene's depth (phones, Safari) has flakes and no curtains.
+ *
+ * What the temporal pass does with them: a flake is small and its vertices are placed by its shader, so it
+ * rejects the picture's history as every particle does (CurvedVelocity) and cannot smear. A curtain covers
+ * a third of the screen, and doing the same there would leave the whole valley behind it unsmoothed, so it
+ * leaves the motion of what is behind it alone (keepVelocity).
  *
  * What falls is a row of looks.ts. The numbers that differ between worlds are uniforms, so every world
  * draws with the same two shaders and a change of planet builds nothing.
@@ -17,7 +23,7 @@
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, attribute, cameraPosition, cross, dot, float, fract, length, max, min, mix, normalize, positionGeometry,
-  renderGroup, sin, smoothstep, step, time, uniform, uv, vec2, vec3, vec4,
+  renderGroup, sin, smoothstep, step, time, uniform, uv, vec3, vec4,
 } from 'three/tsl'
 import { worldSeed } from '../../../../shared/params'
 import { recipeIdForLook } from '../../../../shared/recipes'
@@ -25,7 +31,10 @@ import { nearestImage } from '../../../../shared/wrap'
 import { type CavernSample, cavernAcousticsAt } from '../../../audio/CavernAcoustics'
 import type { AudioTerrain } from '../../../audio/WorldAudio'
 import type { Game, System } from '../../../core/Game'
+import { midPassCopyAllowed } from '../../../core/midPassCopy'
 import { retire } from '../../../core/retire'
+import { keepVelocity } from '../../../fx/post/keepVelocity'
+import { createSoftDepthTexture, softParticleDepthFactor, softParticlesActiveNow } from '../../../fx/softDepth'
 import { applyCurve } from '../../curve'
 import type { Environment } from '../../Environment'
 import { seaLevel } from '../../seaLevel'
@@ -35,7 +44,8 @@ import type { TerrainData } from '../../terrain/generate'
 import { terrainLook } from '../../terrain/settings'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { type CockpitVolume, type CutoutSubject, cockpitVolumeOf } from '../../water/vehicleCutout'
-import { prevailingWindBaseHeading, weatherTime } from '../wind'
+import { prevailingWindBaseHeading, prevailingWindHeading, prevailingWindStrength, weatherTime } from '../wind'
+import { type AshField, ashField, ashShare } from './ashFall'
 import { FAR_BOXES, GRADES, type Squalls, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from './fallMath'
 import { type FallLook, type FallPlace, fallAmount, fallLookFor } from './looks'
 import {
@@ -56,6 +66,8 @@ const STREAK_MOST = 1.6
 const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
 /** A camera that moves faster than this was carried or cut, metres a second. */
 const CAMERA_MOST = 400
+/** Metres in front of a surface over which a curtain fades out, and over the sea and under the cloud's base. */
+const CURTAIN_SOFT = 14, CURTAIN_FOOT = 10, CURTAIN_HEAD = 30
 export const FLAKE_ORDER = 5, VEIL_ORDER = 4
 
 /** What the system reads of the sky. */
@@ -97,7 +109,10 @@ export class FallingWeather implements System {
   private readonly last = { x: 0, y: 0, z: 0 }
   private readonly carried = { x: 0, y: 0, z: 0 }
   private readonly weather = emptyWeatherHere()
-  private readonly place: FallPlace = { rain: 0, cover: 0, base: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
+  private readonly place: FallPlace = { rain: 0, cover: 0, base: 0, ash: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
+  /** Where the ash comes from, and the vents it was worked out from: a terrain built again has new ones. */
+  private ash: AshField | null = null
+  private ashVents: unknown = null
   private readonly cavern: CavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 }
   private readonly squalls: Squalls = { ax: 0, az: 0, bx: 0, bz: 0, phaseA: 0, phaseB: 0 }
   private readonly inverse = new THREE.Matrix4()
@@ -157,7 +172,7 @@ export class FallingWeather implements System {
     if (step <= 0) return
     const seed = (worldSeed.value | 0) * 7919 + 977
     this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
-    if (step >= 2) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
+    if (step >= 2 && midPassCopyAllowed()) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
     this.started = false
   }
 
@@ -296,26 +311,39 @@ export class FallingWeather implements System {
     const at = cameraPosition.add(local).toVar()
     const show = Fn(() => {
       const ring = smoothstep(20, 34, flat).mul(float(1).sub(smoothstep(54, 72, flat))).mul(float(1).sub(smoothstep(10, 24, abs(local.y))))
-      const amount = this.amountAt(at, step)
-      return ring.mul(amount).mul(u.fall.w).mul(step01(at.y, u.between.y)).mul(step01(u.between.x, at.y.add(12)))
+      // One wholly over the base or under the sea draws nothing; its fragments fade the rest, below.
+      const some = step01(at.y, u.between.y.add(26 + CURTAIN_HEAD / 3)).mul(step01(u.between.x, at.y.add(26)))
+      return ring.mul(this.amountAt(at, step)).mul(u.fall.w).mul(some)
     })().toVar()
     const toLens = vec3(local.x.div(flat).negate(), 0, local.z.div(flat).negate()).toVar()
     const side = normalize(cross(u.lean, toLens).add(vec3(1e-4, 0, 1e-4)))
     const corner = positionGeometry as N, drawn = step01(0.002, show)
     const material = soft()
+    keepVelocity(material)
+    const upright = u.lean.mul(corner.y.mul(seat.w.mul(16).add(36))).toVar()
     material.positionNode = at
       .add(side.mul(corner.x.mul(kind.w.mul(16).add(30))).mul(drawn))
-      .sub(u.lean.mul(corner.y.mul(seat.w.mul(16).add(36))).mul(drawn))
+      .sub(upright.mul(drawn))
     const colour = vec4(u.colour.mul(this.lit(toLens.negate())), show).toVarying('vCurtain') as N
-    const own = vec2(kind.w, seat.w).toVarying('vCurtainOwn') as N
+    // Two numbers of its own, then how far this part of it is over the sea and under the base.
+    const height = at.y.sub(upright.y)
+    const own = vec4(kind.w, seat.w, height.sub(u.between.x), u.between.y.sub(height)).toVarying('vCurtainOwn') as N
+    const depth = createSoftDepthTexture()
     material.colorNode = colour.xyz
     material.opacityNode = Fn(() => {
       const q = uv().sub(0.5).mul(2).toVar()
+      const out = float(0).toVar()
       const body = float(1).sub(smoothstep(0.15, 1, length(q)))
+        .mul(smoothstep(0, CURTAIN_FOOT, own.z)).mul(smoothstep(-CURTAIN_HEAD / 3, CURTAIN_HEAD, own.w)).toVar()
       // Long soft wisps down the fall that bend and part: two waves across it, the wider one bent along its length.
-      const bend = sin(q.y.mul(2.3).add(own.x.mul(17)).add(time.mul(0.3))).mul(1.4)
-      const wisps = sin(q.x.mul(6.5).add(own.y.mul(40)).add(bend)).add(sin(q.x.mul(15).sub(q.y.mul(1.7)).add(own.x.mul(90)).add(time.mul(0.45))).mul(0.55))
-      return body.mul(mix(0.35, 1, smoothstep(-0.7, 1.4, wisps))).mul(colour.w)
+      If(body.greaterThan(0.002), () => {
+        const bend = sin(q.y.mul(2.3).add(own.x.mul(17)).add(time.mul(0.3))).mul(1.4)
+        const wisps = sin(q.x.mul(6.5).add(own.y.mul(40)).add(bend)).add(sin(q.x.mul(15).sub(q.y.mul(1.7)).add(own.x.mul(90)).add(time.mul(0.45))).mul(0.55))
+        // No line where it meets a hillside: it thins to nothing as it comes up to one.
+        const edge = softParticleDepthFactor(float(CURTAIN_SOFT), { depthTex: depth, nearFade: false, minRange: 1, maxRange: CURTAIN_SOFT, includeDepthRead: true })
+        out.assign(body.mul(mix(0.35, 1, smoothstep(-0.7, 1.4, wisps))).mul(edge).mul(colour.w))
+      })
+      return out
     })()
     return material
   }
@@ -374,6 +402,11 @@ export class FallingWeather implements System {
     const surface = this.terrain.liquidHeightAt?.(cam.x, cam.z) ?? -Infinity
     const p = this.place, land = this.terrain as AudioTerrain, ground = land.data
     p.rain = w.rain; p.cover = w.cover; p.base = w.base; p.y = cam.y
+    if (look.source === 'vents') {
+      const ash = this.ashHere()
+      p.ash = ashShare(ash, cam.x, cam.z, prevailingWindHeading(), prevailingWindStrength(), wrap)
+      p.base = ash.top
+    }
     const line = ground?.settings && ground.layout ? terrainSnowHeight(ground as Pick<TerrainData, 'settings' | 'layout'>) : Infinity
     // A world with no snow line gives a height nothing reaches: there it falls the same everywhere.
     p.snowLine = line < 1e5 ? line : Infinity
@@ -393,16 +426,23 @@ export class FallingWeather implements System {
       this.u.phases.value.set(s.phaseA, s.phaseB, fallSquall.value)
       here *= squallShare(s, cam.x, cam.z, fallSquall.value)
     }
-    this.write(look, box, Math.max(surface, seaLevel()), w.base)
+    this.write(look, box, Math.max(surface, seaLevel()), p.base)
     this.flakes.geometry.instanceCount = Math.max(1, count)
     this.flakes.visible = true
     if (this.veils) {
-      const veils = look.veil > 0 ? Math.min(fallVeils.def.max ?? 0, Math.round(fallVeils.value)) : 0
+      // With soft particles switched off there is no soft edge, so there are no curtains.
+      const veils = look.veil > 0 && midPassCopyAllowed() && softParticlesActiveNow() ? Math.min(fallVeils.def.max ?? 0, Math.round(fallVeils.value)) : 0
       this.veils.geometry.instanceCount = Math.max(1, veils)
       this.veils.visible = veils > 0
     }
     fallNow.amount = here
     fallNow.look = look
+  }
+
+  private ashHere(): AshField {
+    const vents = this.terrain.vents?.()
+    if (!this.ash || vents !== this.ashVents) { this.ash = ashField(this.terrain); this.ashVents = vents }
+    return this.ash
   }
 
   private write(look: FallLook, box: number, floor: number, base: number): void {
@@ -415,7 +455,7 @@ export class FallingWeather implements System {
     if (Number.isFinite(sky.r + sky.g + sky.b)) u.sky.value.set(sky.r, sky.g, sky.b).multiplyScalar(look.sky)
     if (Number.isFinite(sun.r + sun.g + sun.b)) u.sun.value.set(sun.r, sun.g, sun.b).multiplyScalar(look.sun)
     if (Number.isFinite(light.x + light.y + light.z) && light.lengthSq() > 0) u.toLight.value.copy(light).normalize()
-    u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source === 'cloud' && Number.isFinite(base) ? base : 1e9)
+    u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source !== 'clear' && Number.isFinite(base) ? base : 1e9)
     u.lean.value.set(this.weather.windX * look.drift, -Math.max(0.5, look.speed * fallSpeed.value) * 2, this.weather.windZ * look.drift).normalize()
   }
 

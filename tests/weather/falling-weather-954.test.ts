@@ -8,9 +8,11 @@ import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { stepFallVoice } from '../../src/audio/fallVoice'
 import { PLANET_LORE } from '../../src/world/planetFacts'
+import { setCopyDeviceForTest } from '../../src/core/midPassCopy'
 import type { Terrain } from '../../src/world/Terrain'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { type AshField, ashField, ashShare } from '../../src/world/weather/fall/ashFall'
 import { type FallSky, FallingWeather } from '../../src/world/weather/fall/FallingWeather'
 import { CARRY_TALL, CARRY_WIDE, FAR_BOXES, GRADES, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from '../../src/world/weather/fall/fallMath'
 import { FALL_LOOKS, type FallPlace, fallAmount, fallLookFor } from '../../src/world/weather/fall/looks'
@@ -18,7 +20,7 @@ import { fallHold, weatherFall } from '../../src/world/weather/fall/params'
 import { fallNow } from '../../src/world/weather/fall/weatherHere'
 
 const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
-const open: FallPlace = { rain: 1, cover: 0.9, base: 300, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
+const open: FallPlace = { rain: 1, cover: 0.9, base: 300, ash: 1, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
 
 const made: FallingWeather[] = []
 function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown } = {}) {
@@ -39,6 +41,7 @@ afterEach(() => {
   for (const fall of made.splice(0)) fall.dispose()
   for (const param of [weatherFall, fallHold]) params.set(param.def.id, param.def.default)
   params.set('terrain.look', params.get('terrain.look')!.def.default)
+  setCopyDeviceForTest(undefined)
 })
 
 describe('falling weather switched off', () => {
@@ -124,6 +127,21 @@ describe('falling weather', () => {
     for (const mesh of meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
   })
 
+  it('draws no curtain where it could only end in a hard line', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 3)
+    // A phone makes no copy of the scene's depth to fade against.
+    setCopyDeviceForTest({ webkit: false, touch: true })
+    expect(world().fall.meshes.map(m => m.name)).toEqual(['falling-flakes'])
+    setCopyDeviceForTest({ webkit: false, touch: false })
+    const { fall } = world(), curtains = fall.meshes[1]
+    fall.update(1 / 60)
+    expect(curtains.visible).toBe(true)
+    params.set('fx.softParticles', 0)
+    fall.update(1 / 60)
+    params.set('fx.softParticles', 1)
+    expect(curtains.visible).toBe(false)
+  })
+
   it('never falls under water or on an airless world', () => {
     params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 1)
     params.set('terrain.look', ALPINE)
@@ -169,6 +187,31 @@ describe('what falls where', () => {
     // Ice crystals are the other way about: they need the clear sky.
     expect(fallAmount(FALL_LOOKS.ice!, { ...open, rain: 0, cover: 0 })).toBeGreaterThan(0)
     expect(fallAmount(FALL_LOOKS.ice!, open)).toBe(0)
+  })
+
+  it('ash falls down the wind from what throws it, and none far up the wind', () => {
+    const wrap = 2048, crater = { x: 900, z: 100, rimRadius: 120, rimHeight: 260, lake: null }
+    const vents = [{ x: 910, y: 240, z: 90, kind: 'smoke', size: 5 }, { x: -300, y: 40, z: 700, kind: 'smoke', size: 5 }, { x: 0, y: 5, z: 0, kind: 'embers', size: 3 }]
+    const field: AshField = ashField({ vents: () => vents, summit: () => crater, wrapSize: wrap } as never)
+    // The crater and the cone outside it; not the smoke inside the crater, nor a river's embers.
+    expect(field.sources).toHaveLength(2)
+    for (const heading of [0, 1.1, 2.6, 4.4]) {
+      const at = (along: number, across = 0) => ashShare(field, crater.x + Math.cos(heading) * along - Math.sin(heading) * across,
+        crater.z + Math.sin(heading) * along + Math.cos(heading) * across, heading, 0.5, wrap)
+      expect(at(0)).toBeGreaterThan(0.9)
+      expect(at(450)).toBeGreaterThan(at(-450))
+    }
+    // With only the crater to look at: nothing far up the wind or far to the side, and calm air keeps it close.
+    const alone: AshField = { ...field, sources: field.sources.slice(0, 1) }
+    expect(ashShare(alone, crater.x - 500, crater.z, 0, 0.5, wrap)).toBe(0)
+    expect(ashShare(alone, crater.x + 200, crater.z + 800, 0, 0.5, wrap)).toBeLessThan(0.05)
+    expect(ashShare(alone, crater.x + 500, crater.z, 0, 0, wrap)).toBe(0)
+    // The plume crosses the seam of the world whole.
+    expect(ashShare(alone, wrap / 2, 100, 0, 0.5, wrap)).toBeCloseTo(ashShare(alone, -wrap / 2, 100, 0, 0.5, wrap), 9)
+    // A world with nothing that smokes has no ash.
+    expect(ashShare(ashField({} as never), 0, 0, 0, 0.5, wrap)).toBe(0)
+    expect(fallAmount(FALL_LOOKS.volcanic!, { ...open, ash: 0 })).toBe(0)
+    expect(fallAmount(FALL_LOOKS.volcanic!, { ...open, rain: 0, cover: 0 })).toBeGreaterThan(0)
   })
 
   it('snows harder above the snow line, and a broken value draws nothing', () => {

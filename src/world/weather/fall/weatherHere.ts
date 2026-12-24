@@ -3,8 +3,7 @@
  *
  * A stand-in for `weatherAt` in weatherState.ts, with its field names, until that module is on this
  * branch. To swap: read `activeWeather()?.at(x, z, undefined, out, y)` in `weatherHere`, and delete the
- * rest of this file. Rain is worked out from the same weather map by the same rule; the ground's wetness
- * waits for that module, so here it is where steady rain would leave it.
+ * rest of this file but `fallNow`. The two rules copied from there are `rainFromMap` and `wetnessUnder`.
  */
 import { postCloudBase } from '../../../fx/post/params'
 import type { CloudInputs } from '../../Environment'
@@ -29,6 +28,15 @@ const sample: WeatherSample = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
 const wind = { x: 0, y: 0, z: 0 }
 const smooth = (lo: number, hi: number, v: number) => { const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo))); return t * t * (3 - 2 * t) }
 
+/**
+ * COPY of the rain line of `column` in weatherState.ts (RAIN_COVER, RAIN_KIND, RAIN_DRY, RAIN_PLANET there): heavy,
+ * heaped, moist cloud on a world that has cloud. Tune rain there, never here. This goes when that module lands.
+ */
+const rainFromMap = (s: WeatherSample, planetCover: number) =>
+  smooth(0.55, 0.95, s.coverage) * smooth(0.5, 0.85, s.kind) * (0.35 + 0.65 * s.moisture) * smooth(0.05, 0.3, planetCover)
+/** COPY of `wetnessUnder` in weatherState.ts. Goes with it. */
+const wetnessUnder = (rain: number) => 1 - (1 - rain) ** 3
+
 export function weatherHere(clouds: CloudInputs, x: number, y: number, z: number, out: WeatherHere): WeatherHere {
   out.base = postCloudBase.value * (0.5 + clouds.elevation)
   if (!(atmosphereValue() > 0) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
@@ -41,11 +49,9 @@ export function weatherHere(clouds: CloudInputs, x: number, y: number, z: number
   if (clouds.weatherMap) {
     sampleWeatherMap(clouds.weatherMap.map, x, z, sample)
     out.cover = Math.min(1, planet * (0.1 + 1.8 * sample.coverage))
-    // weatherState.ts: heavy, heaped, moist cloud, on a world that has cloud.
-    out.rain = smooth(0.55, 0.95, sample.coverage) * smooth(0.5, 0.85, sample.kind) * (0.35 + 0.65 * sample.moisture) * smooth(0.05, 0.3, planet)
+    out.rain = rainFromMap(sample, planet)
   } else { out.cover = planet; out.rain = 0 }
-  const dry = 1 - out.rain
-  out.wetness = 1 - dry * dry * dry
+  out.wetness = wetnessUnder(out.rain)
   return out
 }
 

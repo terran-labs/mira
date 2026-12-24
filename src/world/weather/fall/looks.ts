@@ -12,10 +12,10 @@ import type { RecipeId } from '../../../../shared/recipes'
 
 /**
  * What makes it fall. 'cloud': the weather's rain at that place, and only under the cloud's base.
- * 'clear': ice crystals that form in clear air, so it thins as cloud comes over. 'always': it does not
- * depend on cloud at all.
+ * 'clear': ice crystals that form in clear air, so it thins as cloud comes over. 'vents': ash, thick round
+ * whatever throws it and down the wind from there (ashFall.ts), whatever the cloud does.
  */
-export type FallSource = 'cloud' | 'clear' | 'always'
+export type FallSource = 'cloud' | 'clear' | 'vents'
 
 /** Two layers of generated noise: a steady wash and separate grains. Levels are 0 to 1 at full fall. */
 export interface FallSound {
@@ -76,7 +76,7 @@ export const FALL_LOOKS: Readonly<Partial<Record<RecipeId, FallLook>>> = {
   },
   // "Ashfall, Grey, warm and constant."
   volcanic: {
-    source: 'always', speed: 0.55, drift: 0.9, size: 0.024, vary: 1.1, flutter: 0.42, flutterRate: 0.7, exposure: 0.02,
+    source: 'vents', speed: 0.55, drift: 0.9, size: 0.024, vary: 1.1, flutter: 0.42, flutterRate: 0.7, exposure: 0.02,
     colour: [0.3, 0.285, 0.275], opacity: 0.8, sky: 0.7, sun: 0.12, forward: 0.4, glint: 0, embers: 0.05, emberColour: [3.2, 0.85, 0.16],
     low: 1, veil: 0.1,
     sound: { wash: 0.09, washHz: 1500, washQ: 0.6, grains: 0.05, grainsHz: 4200, grainsQ: 3 },
@@ -103,7 +103,7 @@ export const fallLookFor = (recipe: RecipeId | null | undefined): FallLook | nul
 const unit = (v: number) => (v > 0 ? (v < 1 ? v : 1) : 0)
 const smooth = (lo: number, hi: number, v: number) => { const t = unit((v - lo) / (hi - lo)); return t * t * (3 - 2 * t) }
 
-/** Metres below the cloud's base over which the fall begins. */
+/** Metres below the base over which the fall begins. */
 export const BASE_FADE = 40
 /** Metres to each side of the snow line over which a fall that is heavier up high grows to all of itself. */
 export const LINE_FADE = 60
@@ -113,7 +113,11 @@ export const CLEAR_COVER = [0.25, 0.6] as const
 /** What the fall is worked out from at one place. */
 export interface FallPlace {
   /** The weather there: weatherHere.ts. */
-  rain: number; cover: number; base: number
+  rain: number; cover: number
+  /** Height it falls from: the cloud's base, or the top of the ash plume. */
+  base: number
+  /** Share of the ash that lands here (ashFall.ts ashShare). */
+  ash: number
   /** World height, and the height of the snow line. */
   y: number; snowLine: number
   /** How closed in the place is, 0 open to 1 deep in a cave. */
@@ -126,11 +130,11 @@ export interface FallPlace {
 export function fallAmount(look: FallLook | null, p: FallPlace, hold = -1): number {
   if (!look || p.submerged) return 0
   const fromSky = hold >= 0 ? hold
-    : look.source === 'always' ? 1
+    : look.source === 'vents' ? p.ash
       : look.source === 'clear' ? 1 - smooth(CLEAR_COVER[0], CLEAR_COVER[1], p.cover)
         : p.cover > 0 ? p.rain : 0
-  // From cloud, it begins under the base. Held for a film it keeps to that too: no snow above the clouds.
-  const under = look.source === 'cloud' && Number.isFinite(p.base) ? 1 - smooth(p.base - BASE_FADE, p.base, p.y) : 1
+  // It begins under the base. Held for a film it keeps to that too: no snow above the clouds.
+  const under = look.source !== 'clear' && Number.isFinite(p.base) ? 1 - smooth(p.base - BASE_FADE, p.base, p.y) : 1
   const high = look.low < 1 && Number.isFinite(p.snowLine) ? smooth(p.snowLine - LINE_FADE, p.snowLine + LINE_FADE, p.y) : 1
   const amount = unit(fromSky) * under * (look.low + (1 - look.low) * high) * (1 - unit(p.enclosure))
   return Number.isFinite(amount) ? amount : 0
