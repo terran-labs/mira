@@ -60,7 +60,8 @@ function probe(name: string, data: TerrainData): void {
     // Nothing to follow until the roads pass has placed it.
     const place = data.roadSummit
     if (!place) return
-    at[0] = place.x; at[1] = place.z; reach = place.radius * 0.85
+    // The disc, its verge and the cell past it that a wheel at the disc's edge still stands on.
+    at[0] = place.x; at[1] = place.z; reach = place.radius + 2.75
   }
   const { heights, resolution: n, cell: c } = data
   const half = data.size / 2
