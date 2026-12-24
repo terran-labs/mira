@@ -93,7 +93,7 @@ const startDrive = () => {
 }
 /** In-page: steer the buggy along the tunnel's centreline at a gentle throttle, in or out. */
 const steerDrive = (inward) => {
-  const s = window.mira, c = s.terrain.data.caverns[0], b = s.player.body
+  const s = window.mira, c = s.terrain.data.caverns.find(c => !c.solved), b = s.player.body
   const p = b.translation(), q = b.rotation()
   const along = (p.x - c.x) * c.dirX + (p.z - c.z) * c.dirZ, across = -(p.x - c.x) * c.dirZ + (p.z - c.z) * c.dirX
   const k = Math.min(1, Math.max(0, (along - c.length * 0.2) / (c.length * 0.7)))
@@ -205,7 +205,7 @@ try {
               inward = false
               // Turn the buggy round on the spot: a teleport with the opposite heading, by the player's own flip of direction.
               await page.evaluate(() => {
-                const s = window.mira, c = s.terrain.data.caverns[0], V = s.game.camera.position.constructor, p = s.player.body.translation()
+                const s = window.mira, c = s.terrain.data.caverns.find(c => !c.solved), V = s.game.camera.position.constructor, p = s.player.body.translation()
                 s.player.teleport(new V(p.x, s.terrain.heightAt(p.x, p.z) + 1.2, p.z), Math.atan2(c.dirX, c.dirZ))
               })
               await ticks(page, 50)

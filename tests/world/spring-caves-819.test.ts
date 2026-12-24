@@ -158,6 +158,10 @@ describe('spring caves in real worlds (#819)', () => {
         expect(under.kind, label).toBe('cave')
         expect(under.y, label).toBeLessThan(c.solved.water)
         expect(under.y, label).toBeGreaterThan(c.solved.water - 6)
+        // A wheel pushed under the floor for a moment is put back on it, never up on the hill.
+        const dipped = supportBelowAt(data, x, under.y - 0.85, z, hill)
+        expect(dipped.kind, label).toBe('cave')
+        expect(dipped.y, label).toBeCloseTo(under.y, 1)
       }
     }
   })

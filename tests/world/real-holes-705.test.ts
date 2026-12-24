@@ -555,7 +555,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     params.set(terrainCaves.def.id, 1)
     const desert = generateTerrain(1, currentTerrainSettings())
     applyRealHoleOpenings(desert)
-    const c0 = desert.caverns![0]
+    const c0 = desert.caverns!.find(c => !c.solved)!
     toWorld(c0, 35, 0.9, pt)
     const h0 = terrainSurfaceAt(desert, pt.x, pt.z)
     const floor0 = floorAt(c0, 35) + FLOOR_LIFT
