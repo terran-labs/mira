@@ -72,7 +72,8 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   clearHand(out.right)
   out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
   if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
-  const weight = gatheringWeight(context.hour) * Math.min(1, context.settled)
+  // At the last light the family is already seated, even before full dark.
+  const weight = Math.max(gatheringWeight(context.hour), context.sunset?.weight ?? 0) * Math.min(1, context.settled)
   if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)
   return out
 }

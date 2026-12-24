@@ -7,12 +7,69 @@ import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { sunDirection, wrapHour, type Vec3 } from '../../src/world/sky/skyMath'
 import { starFrame } from '../../src/world/sky/terminator'
 import { glacialDeclinationAt, glacialSkyAt, hearthSightlines, returningSun } from '../../src/world/yetiCamp/sky'
+import { createSunsetWatch, sunsetCue, sunsetInCamp } from '../../src/world/yetiCamp/sky/sunset'
 
 const saved = params.snapshot('all')
 afterEach(() => { params.applySnapshot(saved) })
 const plain = { size: 512, heightAt: () => 0 }
 const eye = { x: 64, y: 2, z: -128 }
 const epoch = 1_798_000_000
+
+it('keeps the sighting gap on the equinox sunset as the camp and solar path rotate', () => {
+  for (const angle of [0, 37, 290]) {
+    params.set('sun.azimuth', angle)
+    const [east, , south] = sunDirection(18, 30, angle)
+    for (const { x, z } of [{ x: 0, z: 1 }, { x: -.6, z: .8 }, { x: 1, z: 0 }]) {
+      const gap = sunsetInCamp({ x, z })
+      expect(gap.x * z + gap.z * x).toBeCloseTo(east)
+      expect(-gap.x * x + gap.z * z).toBeCloseTo(south)
+    }
+  }
+})
+
+it('reserves the raised hands for both visible worlds above a setting sun, across north too', () => {
+  const view = hearthSightlines(eye, plain, { ...glacialSkyAt(epoch), scale: 0, hour: 17.9, tilt: 0,
+    azimuth: 0, declination: 0 })
+  const sun = { ...view.sun, bearingDeg: 359.8 }
+  const tropic = { ...sun, id: 'archipelago', bearingDeg: .2, elevationDeg: 9, phase: .7 }
+  const mire = { ...sun, id: 'swamp', elevationDeg: 16, phase: .2 }
+  const sky = { ...view, sun, neighbours: [tropic, mire] }
+  expect(sunsetCue(sky)?.alignment).toBeGreaterThan(0)
+  expect(sunsetCue({ ...sky, localHour: 6.1 })).toBeUndefined()
+  expect(sunsetCue({ ...sky, sun: { ...sun, visible: false } })).toBeUndefined()
+  for (const neighbours of [[tropic], [mire], [tropic, { ...mire, visible: false }],
+    [tropic, { ...mire, elevationDeg: 0 }], [mire, { ...tropic, bearingDeg: 95 }]]) {
+    expect(sunsetCue({ ...sky, neighbours })?.alignment).toBe(0)
+  }
+})
+
+it('shows the same turn to a late arrival and never turns to a sun behind the ice', () => {
+  applyPlanet('ice', 526290)
+  params.set('sun.spatialScale', 0)
+  params.set('sun.azimuth', 0)
+  params.set('sun.yearDays', 0)
+  params.set('sun.dayLength', 720)
+  params.set('sun.dayEpoch', epoch)
+  params.set('sun.timeOfDay', 17.9)
+  const site = { hearth: eye }
+  const watch = createSunsetWatch(site, plain)
+  const now = epoch + .25
+  watch(now - 1)
+  const cue = watch(now)
+  expect(cue?.weight).toBeGreaterThan(0)
+  expect(createSunsetWatch(site, plain)(now)).toEqual(cue)
+  const wall = { ...plain, heightAt: (x: number) => x < eye.x - 8 ? 30 : 0 }
+  expect(createSunsetWatch(site, wall)(now)).toBeUndefined()
+  params.set('sun.dayLength', 0)
+  params.set('sun.timeOfDay', 17.9)
+  const stopped = { ...watch(now) }
+  expect(watch(now + 1000)).toEqual(stopped)
+  params.set('sky.neighbourWorlds', 0)
+  expect(watch(now + 1000)?.alignment).toBe(0)
+  params.set('sun.timeOfDay', 12)
+  expect(watch(now + 1000)).toBeUndefined()
+})
+
 function near(actual: Vec3, expected: Vec3) {
   for (let i = 0; i < 3; i++) expect(actual[i]).toBeCloseTo(expected[i], 10)
 }
