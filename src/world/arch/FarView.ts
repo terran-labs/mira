@@ -62,7 +62,7 @@ import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, s
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import { drawnAt, farEyeOverSill, farLines, horizonFall, type FarLines } from './farSight'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
-import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farWorldSteps, type FarWorld } from './farWorld'
+import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
 import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
   FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
@@ -587,6 +587,19 @@ export class FarView {
     this.applySky(this.skyNow())
     this.paintDirty = true
   }
+
+  /**
+   * Turn the far stars to that world's sun and leave the picture alone: they are not in it, the
+   * opening's shader sets them. So they turn on between two calls of `setSun`, in every tier.
+   */
+  turnStars(sun: readonly [number, number, number]): void {
+    if (!this.dest || this.skyKey === '') return
+    const f = farStarFrame(farRecipe(this.dest), sun, this.sunPlace ?? undefined)
+    this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
+  }
+
+  /** True while the opening shows a picture painted once, which a moved sun has painted again. */
+  get isPainted(): boolean { return this.tier === FAR_VIEW_PAINTED }
 
   /** The tier in use and the bytes of GPU memory its picture takes. */
   get targetBytes(): number { return farViewTargetBytes(this.tier, WW / HH) }

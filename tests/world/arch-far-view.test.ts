@@ -26,7 +26,7 @@ import { FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buil
 import { farEyeOverSill } from '../../src/world/arch/farSight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
-import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farWorldSteps } from '../../src/world/arch/farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps } from '../../src/world/arch/farWorld'
 import { archFarView, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { FarStandingBuilder, addFarBase } from '../../src/world/arch/farStanding'
@@ -281,6 +281,8 @@ describe('world arch far colours', () => {
       else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
       // The frame's first axis is the sun's: out of step with it, the sky would turn at the hand-back.
       expect(stars.frame[0] * sun[0] + stars.frame[1] * sun[1] + stars.frame[2] * sun[2]).toBeCloseTo(1, 5)
+      // Turned on between two paintings, they must not jump when the next one comes.
+      farStarFrame(world, sun, [120, -80]).forEach((v, i) => expect(v).toBeCloseTo(stars.frame[i], 5))
       expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
     }
   })

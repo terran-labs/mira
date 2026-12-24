@@ -32,6 +32,7 @@ import type { Vehicle } from '../../vehicles/Vehicle'
 import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
 import { archSun } from './archClock'
@@ -55,6 +56,12 @@ const LATE_SECONDS = 3
 const SUN_LOOK_SECONDS = 0.25
 /** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
 const SUN_STEP = Math.cos(2 * Math.PI / 180)
+/**
+ * The same for a painted picture in the dead of night (10 degrees). Once the last of the dusk is
+ * gone nothing in the picture follows the sun but the slow drift of the starlight, the sun moves
+ * three times as fast as by day, and each step paints the picture again. The stars are not in it.
+ */
+const NIGHT_SUN_STEP = Math.cos(10 * Math.PI / 180)
 /**
  * What belongs to the driver's vehicle but hangs in the scene: the lamps every vehicle shares
  * (vehicles/effects) and a Zorb's shell. At a crossing the room's other vehicles and its bots are gone.
@@ -363,7 +370,11 @@ export class WorldArch implements System {
     if (!moved && this.sunLook > 0) return
     this.sunLook = SUN_LOOK_SECONDS
     const sun = archSun(destination, this.options.hour(destination), site.pose.p), was = this.farSun
-    if (!moved && was && sun[0] * was[0] + sun[1] * was[1] + sun[2] * was[2] > SUN_STEP) return
+    if (!moved && was) {
+      // Full night at both ends: on the way out of it the next look takes the small step again, before any dawn shows.
+      const least = view.isPainted && nightAmount(sun[1]) === 1 && nightAmount(was[1]) === 1 ? NIGHT_SUN_STEP : SUN_STEP
+      if (sun[0] * was[0] + sun[1] * was[1] + sun[2] * was[2] > least) { view.turnStars(sun); return }
+    }
     this.farSun = sun
     this.farSunSite = site
     view.setSun(sun)

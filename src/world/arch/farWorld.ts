@@ -254,12 +254,18 @@ function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, numb
   return { sun: sunDirection(local, latitude, azimuth, [0, 0, 0]), hour: local, latitude }
 }
 
+/** How that world's sky is turned under a sun, seen from a place on it: the stars of `farSky` alone, cheap enough to ask for every few frames. */
+export function farStarFrame(recipe: PlanetRecipe, sun: readonly [number, number, number], place?: readonly [number, number]): number[] {
+  return starsTurned(num(recipe, 'sun.azimuth', 0), farHourOf([sun[0], sun[1], sun[2]], num(recipe, 'sun.azimuth', 0)), sunAt(recipe, 0, place).latitude)
+}
+const starsTurned = (azimuth: number, hour: number, latitude: number): number[] => starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour)
+
 /** The stars at an hour and a latitude, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
 function starsAt(recipe: PlanetRecipe, sun: Vec3, hour: number, latitude: number, clear: Float32Array): FarStars {
   const azimuth = num(recipe, 'sun.azimuth', 0), air = clamp01(num(recipe, 'world.atmosphere', 1)), night = nightAmount(sun[1])
   const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
   return {
-    frame: starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour),
+    frame: starsTurned(azimuth, hour, latitude),
     // Without air they are out by day too.
     gain: shown * Math.max(night, smooth(0.5, 1, 1 - air)),
     size: num(recipe, 'sky.starSize', 1.8), radius: 0.24 - 0.12 * air, twinkle: num(recipe, 'sky.starTwinkle', 0.25) * air, clarity: 1 - air,
