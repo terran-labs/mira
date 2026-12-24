@@ -1,0 +1,86 @@
+/**
+ * The whales' sky floor (issue #1089): where on a world's seabed the floor lies.
+ *
+ * One floor per world, found by computation from the bed, never placed by hand: the most level
+ * clear disc of open sea bed with enough water over it for a grown whale to hang above it and
+ * little enough that daylight still reaches it, as near the home island as such ground comes.
+ * Nothing here reshapes the bed, so a saved world needs nothing.
+ *
+ * Every input is the generated world and its settled sea, so every client finds the same place.
+ */
+import type { TerrainData } from '../../terrain/generate'
+import { HeightSampler } from '../../terrain/sampler'
+import { hasMarsOceans } from '../../terrain/settings'
+import { hasMarineEcosystem } from '../../terrain/worldTraits'
+import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
+
+export interface SkyFloorSite {
+  x: number
+  z: number
+  /** Bed height at the centre. */
+  y: number
+  /** Water over the centre, metres. */
+  depth: number
+  /** Highest less lowest bed across the floor, metres. */
+  relief: number
+}
+
+/** The Tropic look (terrain.look): the whales' world. */
+export const TROPIC_LOOK = 3
+/** Water over the floor, metres: least anywhere on it, and the most wanted at its centre. */
+const DEPTH_LEAST = 26
+const DEPTH_MOST = 46
+/** Bed relief across the floor above which a place is not a floor at all, metres. */
+const RELIEF_MOST = 5
+/** Scan step, metres. */
+const STEP = 24
+/** A metre of relief costs as much as this many metres of distance from the home island. */
+const RELIEF_WEIGHT = 120
+
+const RING_POINTS = 12
+
+/** True where the whales live: the Tropic's liquid water sea. */
+export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, frozen: boolean): boolean {
+  return Math.round(data.settings.look) === TROPIC_LOOK && data.settings.dry <= 0 && hasMarineEcosystem(data)
+    && !hasMarsOceans(data.settings) && seaKind === 1 && !frozen && Number.isFinite(sea)
+}
+
+/**
+ * The floor's site, or null when the sea holds no such ground. `reach` is the floor's whole
+ * footprint (its horizon ring and the shelf outside it). `open`, when given, is the whale shark
+ * planner's view of the same sea (whaleSharks/world.ts): its depth counts reefs, wrecks, vents
+ * and cave bores as bed and inland water as none, so a floor is never laid through one.
+ */
+export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, open?: Pick<WhaleSharkWorld, 'oceanDepthAt'>): SkyFloorSite | null {
+  const sampler = new HeightSampler(data)
+  const half = data.size / 2
+  const edge = reach + 24 // Keep the whole floor on one copy of the tile.
+  let best: SkyFloorSite | null = null, bestScore = Infinity
+  for (let z = -half + edge; z <= half - edge; z += STEP) {
+    for (let x = -half + edge; x <= half - edge; x += STEP) {
+      const y = sampler.heightAt(x, z)
+      const depth = sea - y
+      if (!(depth >= DEPTH_LEAST && depth <= DEPTH_MOST)) continue
+      let low = y, high = y, clear = true
+      for (let ring = 1; ring <= 3 && clear; ring++) {
+        const r = reach * ring / 3
+        for (let k = 0; k < RING_POINTS; k++) {
+          const a = (k + ring * 0.5) / RING_POINTS * 2 * Math.PI
+          const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r
+          const h = sampler.heightAt(px, pz)
+          if (h < low) low = h
+          if (h > high) high = h
+          if (sea - h < DEPTH_LEAST || high - low > RELIEF_MOST) { clear = false; break }
+          // Something stands on the bed here, or this is not the open sea.
+          if (open && open.oceanDepthAt(px, pz) < sea - h - 0.75) { clear = false; break }
+        }
+      }
+      if (!clear) continue
+      if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
+      const relief = high - low
+      const score = relief * RELIEF_WEIGHT + Math.hypot(x, z)
+      if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief } }
+    }
+  }
+  return best
+}

@@ -192,6 +192,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): none at Minimal; the horizon
+  // ring alone at Low, the whole coral chart from Medium. Three opaque instanced draws at most.
+  'water.skyFloor': [0, 1, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -381,6 +385,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  'water.skyFloor': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
