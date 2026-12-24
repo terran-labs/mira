@@ -49,7 +49,8 @@ import { paletteFor } from '../terrain/palettes'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { ARCH_WEATHER } from './archMaterial'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, archExitPose, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
+  FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
@@ -60,7 +61,6 @@ import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
 import {
   FAR_LONG_TAN, FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PICTURE_BACK, FAR_PICTURE_EYE, FAR_PICTURE_HEIGHT, FAR_PICTURE_SAMPLES, FAR_PICTURE_WIDTH, FAR_PLANE_SAMPLES, FAR_PLANE_WIDTH, FAR_WIDE_TAN, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarRange, farViewTargetBytes, farViewTier,
 } from './farViewParams'
-import { archLook } from './params'
 
 type N = any // TSL node
 
@@ -81,12 +81,8 @@ const FAR_PLANE = 60000
 const SILL_OVERLAP = 5
 /** The window past the sheet's edge, as a share of it; and past the screen's edge when the screen shows less than the sheet. */
 const WINDOW_PAD = 0.01, SCREEN_PAD = 0.1
-/**
- * The monolith as its shadow falls on the far deck and ground, by look (archShapes.ts): left and
- * right edge and the height of each, metres from the opening's foot, and half its depth.
- */
-const SHADOW_BY_LOOK: readonly [number, number, number, number][] = [[-12.6, 12.6, 35.2, 35.2], [-14, 14, 15.2, 15.2], [-13.5, 10.5, 40, 33.5]]
-const SHADOW_HALF_DEPTH = 1.9
+/** The ring as its shadow falls on the far deck and ground: the stone's outer radius and half its depth, metres. */
+const SHADOW_RADIUS = 17.5, SHADOW_HALF_DEPTH = 1.9
 /** The floor plates as archShapes.ts lays them on the forecourt: across, out, and their hexagon's radius, metres. */
 const PLATE_X = 5.2, PLATE_Z = 10, PLATE_RADIUS = 2
 /** The far sea, a disc of rings round the eye: this far out, by this many rings and spokes. On a round planet it is hidden long before its edge. */
@@ -337,7 +333,6 @@ export class FarView {
   private readonly uSiteR: N = uniform(new THREE.Vector3(1, 0, 0))
   private readonly uSiteN: N = uniform(new THREE.Vector3(0, 0, 1))
   private readonly uSill: N = uniform(0)
-  private readonly uShadow: N = uniform(new THREE.Vector4(-13.5, 10.5, 40, 33.5))
   private readonly uStone: N = uniform(new THREE.Color())
   private readonly uInlay: N = uniform(new THREE.Color())
   private readonly uAccent: N = uniform(new THREE.Color())
@@ -620,8 +615,8 @@ export class FarView {
     }
     const filling = this.fill > 0, began = filling && !this.held
     if (filling !== this.held) this.hold(filling)
-    // Beside the opening and level with the stone's depth, the jamb hides it: nothing to show or draw.
-    const inJamb = !filling && front < 1.5 && Math.abs(dx * near.right[0] + dy * near.right[1] + dz * near.right[2]) > W / 2
+    // Beside the opening and level with the stone's depth, the ring hides it: nothing to show or draw.
+    const inJamb = !filling && front < 1.5 && archRingGap(dx * near.right[0] + dy * near.right[1] + dz * near.right[2], dx * near.up[0] + dy * near.up[1] + dz * near.up[2]) < 0
     const inRange = dist < range && (front > 0 || filling) && !inJamb
     mesh.visible = inRange
     mesh.frustumCulled = !filling
@@ -680,7 +675,7 @@ export class FarView {
     if (!this.curve) this.bendNear.z = 0
     this.pivot.set(p[0], p[1], p[2])
     if (!filling && front > 1) {
-      const foot = Math.min(W / 2, Math.max(-W / 2, a)), q = this.drawnNear(p, r1, u1, foot, -H / 2)
+      const foot = Math.min(ARCH_SILL_HALF_WIDTH, Math.max(-ARCH_SILL_HALF_WIDTH, a)), q = this.drawnNear(p, r1, u1, foot, -H / 2)
       const fall = -q.y / Math.max(Math.hypot(q.x, q.z), 1e-3), flat = Math.hypot(a - foot, depth)
       this.lift = farEyeOverSill(fall, flat, radius, sill) - (b + H / 2)
       this.lines.nearSill = fall
@@ -1036,7 +1031,7 @@ export class FarView {
     this.paintDirty = true
   }
 
-  /** The far arch's stone as its own world leaves it: archShapes.ts' body colour and archMaterial.ts' weathering, and the monolith its shadow falls from. */
+  /** The far arch's stone as its own world leaves it: archShapes.ts' body colour and archMaterial.ts' weathering. */
   private weatherStone(look: number, site: ArchSite): void {
     const base = monumentColours(look), w = ARCH_WEATHER[look] ?? ARCH_WEATHER[0], pal = paletteFor(look)
     const dark = mixc(base.body, base.paving, 0.3), value = 0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2]
@@ -1049,7 +1044,6 @@ export class FarView {
     const own = orthonormalPortalFrame(site.pose.n, site.pose.up)
     this.uSiteR.value.fromArray(own.right); this.uSiteN.value.fromArray(own.n)
     this.uSill.value = site.pose.p[1] - H / 2
-    this.uShadow.value.set(...(SHADOW_BY_LOOK[Math.round(Number(archLook.value) || 0)] ?? SHADOW_BY_LOOK[2]))
   }
 
   // -------------------------------------------------------------------------------------
@@ -1192,19 +1186,14 @@ export class FarView {
     m.positionNode = positionGeometry.add(select(this.uInvR.greaterThan(0), move, vec3(0, 0, 0)))
   }
 
-  /** 1 in the sun, 0 in the monolith's shadow, at a place in the arch's own frame (right, up from the sill, out of the front): its slab with the doorway through it, softer the farther it falls. Starlight casts none. */
+  /** 1 in the sun, 0 in the ring's shadow, at a place in the arch's own frame (right, up from the sill, out of the front): softer the farther it falls. Starlight casts none. */
   private archShade(at: N): N {
     const sun = this.uSun, sx = dot(sun, this.uSiteR), sz0 = dot(sun, this.uSiteN)
     const sz = select(abs(sz0).lessThan(1e-3), float(1e-3), sz0)
     const face = (z: number): { solid: N; hole: N } => {
       const t = float(z).sub(at.z).div(sz), x = at.x.add(sx.mul(t)), y = at.y.add(sun.y.mul(t)), soft = max(t, 0).mul(0.008).add(0.08)
-      const s = this.uShadow, top = mix(s.z, s.w, clamp(x.sub(s.x).div(s.y.sub(s.x)), 0, 1))
-      const inside = (v: N, edge: N): N => float(1).sub(smoothstep(soft.negate(), soft, v.sub(edge)))
-      const crown = float(H - W / 2).add(sqrt(max(float(W * W / 4).sub(x.mul(x)), 0)))
-      return {
-        solid: step(0, t).mul(inside(x, s.y)).mul(inside(x.negate(), s.x.negate())).mul(inside(y, top)),
-        hole: inside(abs(x), float(W / 2)).mul(inside(y, crown)),
-      }
+      const out = length(vec2(x, y.sub(ARCH_RING_CENTRE))), within = (radius: number): N => float(1).sub(smoothstep(soft.negate(), soft, out.sub(radius)))
+      return { solid: step(0, t).mul(within(SHADOW_RADIUS)), hole: within(ARCH_RING_RADIUS) }
     }
     const a = face(SHADOW_HALF_DEPTH), b = face(-SHADOW_HALF_DEPTH)
     return float(1).sub(max(a.solid, b.solid).mul(float(1).sub(a.hole.mul(b.hole))).mul(this.uSunUp))

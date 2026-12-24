@@ -6,8 +6,8 @@
  * driver standing there sees it: the same island again in the distance.
  */
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
-  archOpeningOutlineTop, type ArchSite,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE, ARCH_RING_CENTRE_Y,
+  ARCH_RING_RADIUS, type ArchSite,
 } from './contract'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, farHeightAt, type FarWorld } from './farWorld'
 
@@ -255,29 +255,12 @@ export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
 }
 
 /**
- * How far the opening's arched top rises above its straight sides, metres. Half the width makes it
- * a half circle. The monolith's own hole may be any shape inside the opening's box: the far view
- * sits in the middle of the monolith's thickness, so what the hole does not show is inside stone.
- */
-export const FAR_OPENING_RISE = ARCH_OPENING_WIDTH / 2
-
-/** Height of the opening's top edge above its centre at `x` metres from the centre line. */
-export function farOpeningTop(x: number): number {
-  return archOpeningOutlineTop(x)
-}
-
-/**
  * How far the sheet that shows the far view overshoots the opening all round, metres. The sheet's
- * edge is straight between its columns, so cut exactly it would fall inside the monolith's true
- * curve and let the near sky through a sliver. It stands mid depth in the stone, which hides the extra.
+ * edge is straight between its columns, so cut exactly it would fall inside the ring's true circle
+ * and let the near sky through a sliver. It stands mid depth in the stone, whose lining hides the
+ * extra, and runs as far into the deck under its foot.
  */
 export const FAR_OPENING_MARGIN = 0.4
-
-/** Height of the sheet's top edge above the opening's centre at `x`: the opening's own curve, pushed out by the margin. */
-export function farSheetTop(x: number): number {
-  const u = Math.min(1, Math.abs(x) / (ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN))
-  return ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_RISE + (FAR_OPENING_RISE + FAR_OPENING_MARGIN) * Math.sqrt(1 - u * u)
-}
 
 export interface FarOpening {
   /** In the arch's own frame: x right, y up from the opening's centre, z 0. */
@@ -287,15 +270,22 @@ export interface FarOpening {
   indices: Uint16Array
 }
 
-/** The sheet in the opening (the opening and its margin) as a grid that can open out to the whole screen. */
+/**
+ * The sheet in the opening (the ring's circle and its margin, cut a margin below the deck) as a grid
+ * that can open out to the whole screen. Its columns stand at even angles round the circle, so each
+ * straight piece of the edge strays as little from it as the next: 3 cm at 24 columns, where even
+ * spacing would cut a corner at the sides. The outermost columns have no height, and their triangles
+ * no area, until the sheet opens out.
+ */
 export function buildFarOpening(columns = 24, rows = 12): FarOpening {
   const cols = columns + 1, rws = rows + 1
   const positions = new Float32Array(cols * rws * 3), square = new Float32Array(cols * rws * 2), indices = new Uint16Array(columns * rows * 6)
   for (let j = 0; j < rws; j++) for (let i = 0; i < cols; i++) {
     const s = (i / columns) * 2 - 1, t = (j / rows) * 2 - 1, v = j * cols + i
-    const x = s * (ARCH_OPENING_WIDTH / 2 + FAR_OPENING_MARGIN), foot = -ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_MARGIN
-    positions[v * 3] = x
-    positions[v * 3 + 1] = foot + (t + 1) / 2 * (farSheetTop(x) - foot)
+    const round = s * Math.PI / 2, reach = ARCH_RING_RADIUS + FAR_OPENING_MARGIN, rise = i === 0 || i === columns ? 0 : reach * Math.cos(round)
+    const foot = Math.max(-ARCH_OPENING_HEIGHT / 2 - FAR_OPENING_MARGIN, ARCH_RING_CENTRE_Y - rise)
+    positions[v * 3] = reach * Math.sin(round)
+    positions[v * 3 + 1] = foot + (t + 1) / 2 * (ARCH_RING_CENTRE_Y + rise - foot)
     square[v * 2] = s; square[v * 2 + 1] = t
   }
   let o = 0
