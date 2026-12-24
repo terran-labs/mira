@@ -33,24 +33,15 @@ import { exactPublicBase } from '../../../shared/publicRooms'
 import { RECIPE_IDS } from '../../../shared/recipes'
 import {
   ARCH_OPENING_HEIGHT,
-  ARCH_OPENING_WIDTH,
-  archOpeningOutlineTop,
+  ARCH_RING_CENTRE_Y,
+  ARCH_RING_RADIUS,
+  archRingGap,
   type ArchCarry,
   type ArchDestination,
   type ArchStepPlate,
   type PortalPose,
   type Vec3Tuple,
 } from './contract'
-
-/**
- * Height of the opening's top edge above its centre at `x` metres from the centre line: straight
- * jambs to the springing, then a half circle to the crown. The same outline as the monolith's
- * `archOpeningTop` (archShapes.ts) and the far view's `farOpeningTop` (farMesh.ts), written again
- * here because both of those modules import far more than this file may.
- */
-export function archCrossingTop(x: number): number {
-  return archOpeningOutlineTop(x)
-}
 
 /**
  * How far a vehicle reaches beyond an ordinary body, metres, from the height its centre rides at:
@@ -61,11 +52,16 @@ export function archReach(bottomOffset: number | undefined): number {
   return Math.max(0, offset - 0.9) * 0.65
 }
 
-/** Kept clear of each leg and of the lintel, metres: about half a vehicle's width. */
-export const ARCH_SIDE_MARGIN = 1.2
-export const ARCH_TOP_MARGIN = 0.6
+/**
+ * How near the ring a body's centre may pass and still be through it, metres, all the way round.
+ * Less than any vehicle's centre rides over its wheels with its springs pressed down: at the deck
+ * the ring's face rises to the side like the foot of a half pipe, and one that rides up it is
+ * through. A body nearer than this is in the stone, and the stone is what stops it.
+ */
+export const ARCH_RING_MARGIN = 0.3
 /** How far below the sill a body centre may be and still count (a wheel in a rut), metres. */
 const ARCH_SILL_SLACK = 0.5
+const SILL = -ARCH_OPENING_HEIGHT / 2
 
 const finite3 = (v: Vec3Like): boolean => Number.isFinite(v.x + v.y + v.z)
 const finiteQ = (q: QuatLike): boolean => Number.isFinite(q.x + q.y + q.z + q.w)
@@ -137,15 +133,15 @@ export function archSideOf(site: PortalPose, before: Vec3Like, vel: Vec3Like): b
 
 /**
  * Whether a body went through the arch's opening this step: from the side `arch.n` points to,
- * through to the other, moving inward, with the point where it met the plane inside the opening
- * less the margins. Hand in the face the body was on (`archFacePose` of `archSideOf`) and it
- * counts from either side; a body coming the other way through a given face does not, nor one
- * that meets the plane where a leg or the lintel stands, nor one that is merely near.
+ * through to the other, moving inward, with the point where it met the plane inside the ring and
+ * over the deck. Hand in the face the body was on (`archFacePose` of `archSideOf`) and it counts
+ * from either side; a body coming the other way through a given face does not, nor one that meets
+ * the plane where the ring stands or outside it, nor one that is merely near.
  *
  * `prev` and `curr` are the body's centre before and after the step, in the same wrap image as
  * the arch's pose. `reach` (`archReach`) is how far the vehicle stands out around that centre:
- * the opening is narrowed and lowered by it, so a large body whose centre is inside the outline
- * but whose shoulder is in the stone of the arch does not count.
+ * the ring is drawn in by it, so a large body whose centre is inside the circle but whose shoulder
+ * is in the stone does not count.
  */
 export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Like, vel: Vec3Like, reach = 0): boolean {
   if (!finite3(prev) || !finite3(curr) || !finite3(vel)) return false
@@ -160,14 +156,11 @@ export function checkArchCrossing(arch: PortalPose, prev: Vec3Like, curr: Vec3Li
   const x = a[0] + (b[0] - a[0]) * t
   const y = a[1] + (b[1] - a[1]) * t
   const grow = Number.isFinite(reach) && reach > 0 ? reach : 0
-  if (Math.abs(x) > ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - grow) return false
-  // Under the arched top where the body's outer edge meets it, not under the crown's height.
-  const top = archCrossingTop(Math.abs(x) + ARCH_SIDE_MARGIN + grow) - ARCH_TOP_MARGIN - grow
-  return y >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && y <= top
+  return y >= SILL - ARCH_SILL_SLACK && archRingGap(x, y) >= ARCH_RING_MARGIN + grow
 }
 
 /**
- * True when `pos` is in the arch's doorway: inside the opening's width and height, within a few
+ * True when `pos` is in the arch's doorway: inside the ring and over the deck, within a few
  * metres of the plane on either side, since a driver may come from either. For those left behind:
  * a vehicle whose last known place is here when its player leaves went through the arch.
  */
@@ -175,9 +168,7 @@ export function inArchDoorway(arch: PortalPose, pos: Vec3Like, reach = 8): boole
   if (!finite3(pos)) return false
   const f = orthonormalPortalFrame(arch.n, arch.up)
   const p = toFrame(f, [pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]])
-  return Math.abs(p[0]) <= ARCH_OPENING_WIDTH / 2
-    && p[1] >= -ARCH_OPENING_HEIGHT / 2 - ARCH_SILL_SLACK && p[1] <= archCrossingTop(p[0])
-    && Math.abs(p[2]) <= reach
+  return archRingGap(p[0], p[1]) >= 0 && p[1] >= SILL - ARCH_SILL_SLACK && Math.abs(p[2]) <= reach
 }
 
 /** The vehicle's motion in the arch's frame, taken as it passes the plane. Null if any of it is not finite. */
@@ -225,19 +216,19 @@ export function applyCarry(
 ): ArchArrival | null {
   const f = orthonormalPortalFrame(far.n, far.up)
   const o = turned(carry.offset)
-  const halfW = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN
-  // Inside the opening whatever the near side measured, and never behind the far plane.
-  const side = clamp(o[0], -halfW, halfW)
-  const local: Vec3Tuple = [
-    side,
-    clamp(o[1], -ARCH_OPENING_HEIGHT / 2, archCrossingTop(Math.abs(side) + ARCH_SIDE_MARGIN) - ARCH_TOP_MARGIN),
-    clamp(o[2], 0, 2),
-  ]
+  const clear = Number.isFinite(bottomOffset) ? Math.max(0.5, bottomOffset) : 0.9
+  // Inside the ring whatever the near side measured, and never behind the far plane. Too near the
+  // ring it is moved in along the deck, never up toward the ring's centre: at the height it rides,
+  // the room to each side is the circle's width there, which at the deck is far less than the whole.
+  const room = ARCH_RING_RADIUS - ARCH_RING_MARGIN - archReach(clear)
+  const up = clamp(o[1], SILL, ARCH_RING_CENTRE_Y + room)
+  const rides = Math.max(up, SILL + clear) - ARCH_RING_CENTRE_Y
+  const half = Math.sqrt(Math.max(0, room * room - rides * rides))
+  const local: Vec3Tuple = [clamp(o[0], -half, half), up, clamp(o[2], 0, 2)]
   const world = fromFrame(f, local)
   const x = far.p[0] + world[0]
   let y = far.p[1] + world[1]
   const z = far.p[2] + world[2]
-  const clear = Number.isFinite(bottomOffset) ? Math.max(0.5, bottomOffset) : 0.9
   // An upright arch's sill is the floor of its opening; the plinth under it is not in heightAt.
   const sill = far.p[1] - (ARCH_OPENING_HEIGHT / 2) * f.up[1]
   const ground = heightAt(x, z)

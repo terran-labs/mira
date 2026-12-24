@@ -2,8 +2,8 @@
  * World arch crossing (#993): what must stay true of driving through it.
  *
  * A player would hit each of these as a bug: a vehicle that drives at the opening from either side
- * and is not taken, one taken for hitting a leg, one that comes out going back the way it came, an
- * arrival with a non-finite pose, a changed speed or a place under the far ground or inside a leg, a vehicle
+ * and is not taken, one taken for hitting the ring, one that comes out going back the way it came, an
+ * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
  * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
  * into a page still frozen on the new world's shaders, daylight in the opening and night behind it,
  * a vehicle left inside the stone when the ground under it is rebuilt, one drawn in the wrong order
@@ -12,16 +12,17 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import {
-  ARCH_SIDE_MARGIN, applyCarry, archCrossingTop, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
+  applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway,
 } from '../../src/world/arch/archCrossing'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { seatOnStone } from '../../src/world/arch/archStanding'
 import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
-import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, type ArchDestination, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
+import { HeldScene } from '../../src/world/arch/heldScene'
 import { type HoldBackend, HoldPipelines } from '../../src/world/arch/holdPipelines'
 import { archDestinations } from '../../src/world/arch/params'
 import { initPhysics, RAPIER } from '../../src/core/physics'
@@ -56,33 +57,37 @@ describe('the opening', () => {
       expect(archSideOf(NEAR, { x: 1, y: 1, z: 0 }, vel)).toBe(from > 0)
     }
   })
-  it('does not take one driven at a leg', () => {
-    const x = ARCH_OPENING_WIDTH / 2 + 0.5
-    expect(checkArchCrossing(NEAR, { x, y: 1, z: 0.2 }, { x, y: 1, z: -0.2 }, inward)).toBe(false)
-    expect(checkArchCrossing(NEAR, { x: -x, y: 1, z: 0.2 }, { x: -x, y: 1, z: -0.2 }, inward)).toBe(false)
+  it('takes one at the edge of the deck, riding up the foot of the ring', () => {
+    // The ring rises to the side like the foot of a half pipe: wheels on it, the vehicle is through.
+    for (const side of [1, -1]) {
+      const out = Math.asin(ARCH_SILL_HALF_WIDTH / ARCH_RING_RADIUS), rides = ARCH_RING_RADIUS - 0.65
+      const x = side * Math.sin(out) * rides, y = ARCH_RING_CENTRE - Math.cos(out) * rides
+      expect(checkArchCrossing(NEAR, { x, y, z: 0.2 }, { x, y, z: -0.2 }, inward)).toBe(true)
+    }
   })
-  it('does not take one over the lintel', () => {
-    const y = ARCH_OPENING_HEIGHT + 2
-    expect(checkArchCrossing(NEAR, { x: 0, y, z: 0.2 }, { x: 0, y, z: -0.2 }, inward)).toBe(false)
+  it('does not take one where the ring stands, all the way round, nor one outside it', () => {
+    for (let i = 0; i < 24; i++) for (const r of [ARCH_RING_RADIUS, ARCH_RING_RADIUS + 1.5, ARCH_RING_RADIUS + 5]) {
+      const a = (i / 24) * Math.PI * 2, x = Math.sin(a) * r, y = ARCH_RING_CENTRE + Math.cos(a) * r
+      expect(checkArchCrossing(NEAR, { x, y, z: 0.2 }, { x, y, z: -0.2 }, inward), `${x}, ${y}`).toBe(false)
+      expect(inArchDoorway(NEAR, { x: x * 1.01, y: ARCH_RING_CENTRE + (y - ARCH_RING_CENTRE) * 1.01, z: 1 })).toBe(false)
+    }
+    // Beside the ring at the height of the deck: within its widest width, and not through it.
+    const x = ARCH_SILL_HALF_WIDTH + 1.5
+    expect(x).toBeLessThan(ARCH_OPENING_WIDTH / 2)
+    expect(checkArchCrossing(NEAR, { x, y: 0.7, z: 0.2 }, { x, y: 0.7, z: -0.2 }, inward)).toBe(false)
+    expect(inArchDoorway(NEAR, { x, y: 0.7, z: 1 })).toBe(false)
   })
-  it('does not take one that meets the stone of the arch beside the crown', () => {
-    // Above where the jambs end and the arch begins, near a jamb: under the crown's height, in stone.
-    const x = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - 0.1
-    const y = ARCH_OPENING_HEIGHT / 2 + (archCrossingTop(x) + ARCH_OPENING_HEIGHT / 2) / 2
-    expect(y).toBeLessThan(ARCH_OPENING_HEIGHT)
-    expect(checkArchCrossing(NEAR, { x, y, z: 0.2 }, { x, y, z: -0.2 }, inward)).toBe(false)
-    // The same height on the centre line is open air.
-    expect(checkArchCrossing(NEAR, { x: 0, y, z: 0.2 }, { x: 0, y, z: -0.2 }, inward)).toBe(true)
+  it('does not take one under the deck', () => {
+    expect(checkArchCrossing(NEAR, { x: 0, y: -2, z: 0.2 }, { x: 0, y: -2, z: -0.2 }, inward)).toBe(false)
   })
-  it('takes a vehicle in its ball down the middle and not one whose ball is in a jamb', () => {
-    // The largest ball the opening passes, less a little: its centre rides at its radius.
-    const radius = ARCH_OPENING_WIDTH / 2 - 1.6
-    const reach = archReach(radius)
+  it('takes a vehicle in its ball down the middle and not one whose ball is in the ring', () => {
+    // The ball round a jet: its centre rides at its radius.
+    const radius = 6, reach = archReach(radius)
     expect(reach).toBeGreaterThan(0)
     expect(archReach(0.9)).toBe(0)
     expect(checkArchCrossing(NEAR, { x: 0, y: radius, z: 0.2 }, { x: 0, y: radius, z: -0.2 }, inward, reach)).toBe(true)
-    // A bare body centre passes this far off the line. The ball does not: its side is in the jamb.
-    const x = ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN - 0.5
+    // A bare body centre passes this far off the line. The ball does not: its side is in the stone.
+    const x = ARCH_RING_RADIUS - 2.5
     expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward)).toBe(true)
     expect(checkArchCrossing(NEAR, { x, y: radius, z: 0.2 }, { x, y: radius, z: -0.2 }, inward, reach)).toBe(false)
   })
@@ -124,17 +129,28 @@ describe('the carry', () => {
       // Climb and sink are kept as they were.
       expect(out.linvel.y).toBeCloseTo(body.linvel.y, 6)
     })
-    it(`arrives above the far ground and between the legs (${i})`, () => {
+    it(`arrives above the far ground and inside the ring (${i})`, () => {
       const out = applyCarry(FAR, captureCarry(NEAR, body)!, 0.9, flat(40))!
       expect(out.pos.y).toBeGreaterThanOrEqual(40 + 0.9 - 1e-9)
       const dx = out.pos.x - FAR.p[0], dz = out.pos.z - FAR.p[2]
       const along = dx * FAR.n[0] + dz * FAR.n[2]
       const across = Math.hypot(dx - along * FAR.n[0], dz - along * FAR.n[2])
-      expect(across).toBeLessThanOrEqual(ARCH_OPENING_WIDTH / 2 - ARCH_SIDE_MARGIN + 1e-9)
+      expect(archRingGap(across, out.pos.y - FAR.p[1])).toBeGreaterThan(0)
       expect(along).toBeGreaterThanOrEqual(-1e-9)
-      expect(out.pos.y).toBeLessThan(FAR.p[1] + ARCH_OPENING_HEIGHT / 2)
     })
   }
+  it('moves one that is too near the ring in along the deck, and leaves its wheels on it', () => {
+    // Put in the stone it would be thrown out of it, and lifted toward the middle it would drop.
+    const rest = 0.9
+    for (const side of [1, -1]) {
+      const body = { ...bodies[0], pos: { x: side * (ARCH_SILL_HALF_WIDTH + 3), y: rest, z: -0.1 } }
+      const out = applyCarry(FAR, captureCarry(NEAR, body)!, rest, flat(20))!
+      expect(out.pos.y).toBeCloseTo(40 + rest, 6)
+      const dx = out.pos.x - FAR.p[0], dz = out.pos.z - FAR.p[2], along = dx * FAR.n[0] + dz * FAR.n[2]
+      const across = Math.hypot(dx - along * FAR.n[0], dz - along * FAR.n[2])
+      expect(archRingGap(across, out.pos.y - FAR.p[1])).toBeGreaterThan(0)
+    }
+  })
   it('lifts an arrival clear of far ground that stands above the sill', () => {
     const out = applyCarry(FAR, captureCarry(NEAR, bodies[0])!, 5.4, flat(43))!
     expect(out.pos.y).toBeGreaterThanOrEqual(43 + 5.4 - 1e-9)
@@ -385,7 +401,7 @@ describe('the sequence', () => {
   })
 
   it('never moves a vehicle that did not cross', () => {
-    // Past a leg, driving away from either side, and parked in front.
+    // Past the ring, driving away from either side, and parked in front.
     const starts: { pos: [number, number, number]; lin: [number, number, number] }[] = [
       { pos: [ARCH_OPENING_WIDTH / 2 + 1, 1, 0.2], lin: [0, 0, -24] },
       { pos: [1, 1, 0.2], lin: [0, 0, 24] },
@@ -516,6 +532,37 @@ describe('the far world\'s pipelines', () => {
     ask()
     expect(calls.pop()!.waits).toBe(false)
   })
+
+  it('let what was never drawn come in late after the arrival, and never drop what the player has seen', () => {
+    // Made in the frame, a mushroom's stops the picture for a second. Made beside it, the ground's leaves a hole in the world.
+    const { hold, ask, calls } = rig()
+    const ground = {}, mushroom = {}
+    ask(ground)
+    hold.arrive()
+    ask(ground); ask(mushroom)
+    expect(calls.map(c => c.waits)).toEqual([true, false, true])
+  })
+})
+
+describe('the world behind the far view', () => {
+  it('is left out of one draw at a time, but for its lights and what is on screen', () => {
+    // Left hidden, the driver would arrive in an empty world.
+    const scene = new THREE.Scene()
+    const add = (name: string) => { const group = new THREE.Group(); group.name = name; scene.add(group); return group }
+    add('terrain'); add('forest')
+    const vehicle = add('vehicle'), lamps = new THREE.Group()
+    add('camp').add(lamps.add(new THREE.PointLight()))
+    add('asleep').visible = false
+    const held = new HeldScene(scene, object => object === vehicle)
+    const drawn = () => scene.children.filter(o => o.visible).map(o => o.name)
+    const all = drawn()
+    for (const [stage, names] of [['none', ['vehicle', 'camp']], ['ground', ['terrain', 'vehicle', 'camp']], ['all', all]] as const) {
+      held.hide(stage)
+      expect(drawn(), stage).toEqual(names)
+      held.restore()
+      expect(drawn(), stage).toEqual(all)
+    }
+  })
 })
 
 describe('the hour on the far side', () => {
@@ -561,13 +608,15 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
       const c = shape.aperture.centre
       // Where the rebuild leaves it: on the ground, or on the sea 1.2 m under the deck.
       const low = foot.y + (wet ? -1.2 : -3.5) + REST
-      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), leg: place(ARCH_OPENING_WIDTH / 2 + 1.5, c[2], low) }
+      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), 'the ring': place(ARCH_SILL_HALF_WIDTH + 3, c[2], low) }
       for (const [name, at] of Object.entries(spots)) {
         const label = `look ${look}, ${wet ? 'wet' : 'dry'}, ${name}`
         const seat = seatOnStone(colliders, at, REST, foot.y, through, wet)
         expect(seat, label).not.toBeNull()
         expect(seat!.y, label).toBeGreaterThan(at.y)
         expect(colliders.some(stone => stone.containsPoint(seat!)), label).toBe(false)
+        // On the deck or a ramp, not up on the slope of the ring or on its foot.
+        expect(seat!.y - REST, label).toBeLessThan(foot.y + 0.1)
         // It stands on something: stone right under its wheels, and settled there it is left alone.
         const down = new RAPIER.Ray(seat!, { x: 0, y: -1, z: 0 })
         const gaps = colliders.map(stone => stone.castRay(down, 5, true)).filter(gap => gap >= 0)
