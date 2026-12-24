@@ -98,6 +98,8 @@ interface PendingBaseBuild {
 interface BaseEntry {
   readonly placement: SpaceBasePlacement
   readonly isArrival: boolean
+  /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
+  readonly player: boolean
   readonly root: THREE.Group
   readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh]
   readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
@@ -127,6 +129,7 @@ export class SpaceBaseSystem implements System {
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  private playerBases: readonly SpaceBasePlacement[] = []
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -229,35 +232,60 @@ export class SpaceBaseSystem implements System {
     return tris
   }
 
-  private clear(): void {
-    for (const entry of this.entries) {
-      entry.buildCtx = null
-      entry.colliderData = null
-      for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
-      for (const gm of entry.glassMeshes) {
-        if (!gm) continue
-        unregisterAcrossWater(gm)
-        gm.geometry.dispose()
-      }
-      if (entry.mistMesh) {
-        unregisterAcrossWater(entry.mistMesh)
-        entry.mistMesh.geometry.dispose()
-      }
-      if (entry.butterflyMesh) {
-        unregisterAcrossWater(entry.butterflyMesh)
-        entry.butterflyMesh.geometry.dispose()
-      }
-      this.group.remove(entry.root)
-      retire(entry.root)
-      if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
-      entry.collider = null
+  private disposeEntry(entry: BaseEntry): void {
+    entry.buildCtx = null
+    entry.colliderData = null
+    for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
+    for (const gm of entry.glassMeshes) {
+      if (!gm) continue
+      unregisterAcrossWater(gm)
+      gm.geometry.dispose()
     }
-    this.entries.length = 0
+    if (entry.mistMesh) {
+      unregisterAcrossWater(entry.mistMesh)
+      entry.mistMesh.geometry.dispose()
+    }
+    if (entry.butterflyMesh) {
+      unregisterAcrossWater(entry.butterflyMesh)
+      entry.butterflyMesh.geometry.dispose()
+    }
+    this.group.remove(entry.root)
+    retire(entry.root)
+    if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
+    entry.collider = null
+  }
+
+  private resetPlacementCache(): void {
     this.syncX = Infinity
     this.syncZ = Infinity
     this.moverSyncTick = 0
     this.lastMoverCount = 0
     this.lastPlaceX = NaN
+  }
+
+  private clear(): void {
+    for (const entry of this.entries) this.disposeEntry(entry)
+    this.entries.length = 0
+    this.resetPlacementCache()
+  }
+
+  /**
+   * Replace the bases a player has built in this world (#542). Each placement carries its own
+   * plan. Only player entries are rebuilt; the world's own bases keep their meshes and colliders.
+   * The shared materials are reused, so nothing new is compiled.
+   */
+  setPlayerBases(placements: readonly SpaceBasePlacement[]): void {
+    this.playerBases = placements
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      if (!this.entries[i].player) continue
+      this.disposeEntry(this.entries[i])
+      this.entries.splice(i, 1)
+    }
+    placements.forEach((p, i) => this.buildEntry(p, i, false, true))
+    this.group.visible = this.entries.length > 0
+    this.resetPlacementCache()
+    markStaticCurveTree(this.group)
+    this.place()
   }
 
   private maybeReleaseBuildCtx(entry: BaseEntry): void {
@@ -345,7 +373,7 @@ export class SpaceBaseSystem implements System {
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
-    if (placements.length === 0) {
+    if (placements.length === 0 && this.playerBases.length === 0) {
       this.group.visible = false
       return
     }
@@ -353,173 +381,174 @@ export class SpaceBaseSystem implements System {
     const look = this.sampler.data.settings.look
     this.glassTint.value.set(paletteForLook(look).glass)
 
-    for (let i = 0; i < placements.length; i++) {
-      const p = placements[i]
-      const isArrival = p === arrival
-      const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
-      const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
-      if (i === 0) this.glassTint.value.set(plan.palette.glass)
-      // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
-      // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
-      const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
-      const localGroundY = isArrival ? undefined : (lx: number, lz: number): number => {
-        const wx = p.x + lx * cosY + lz * sinY
-        const wz = p.z - lx * sinY + lz * cosY
-        return this.sampler.heightAt(wx, wz) - p.y
+    for (let i = 0; i < placements.length; i++) this.buildEntry(placements[i], i, placements[i] === arrival, false)
+    this.playerBases.forEach((p, i) => this.buildEntry(p, i, false, true))
+    markStaticCurveTree(this.group)
+    this.place()
+  }
+
+  private buildEntry(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): void {
+    const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+    if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
+    // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
+    // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
+    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+    const localGroundY = isArrival ? undefined : (lx: number, lz: number): number => {
+      const wx = p.x + lx * cosY + lz * sinY
+      const wz = p.z - lx * sinY + lz * cosY
+      return this.sampler.heightAt(wx, wz) - p.y
+    }
+    const deferDistant = this.streamColliders && !isArrival && !player
+    const root = new THREE.Group()
+    root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
+    root.position.set(p.x, p.y, p.z)
+    root.rotation.y = p.yaw
+    // A rigid pivot lifts distant road vertices off the curved planet by
+    // roughly distance² / (2R). The road and pad must bend with the ground.
+    if (!p.featured) root.userData.rigidCurveRoot = true
+
+    const acrossMode = isArrival ? 'auto' : 'above'
+    const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+    const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+    const lodTris: [number, number, number, number] = [0, 0, 0, 0]
+    let initLod: SpaceBaseLod
+    let refBuilt: BuiltSpaceBase
+    let collider: RAPIER.Collider | null = null
+
+    if (deferDistant) {
+      // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
+      // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
+      const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+      refBuilt = built3
+      initLod = 3
+      lodTris[3] = built3.triangleCount
+
+      const solidGeom = buildMergedSolidBuffer(built3)
+      const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+      solidMesh.name = `${root.name}-solid-lod3`
+      solidMesh.castShadow = true
+      solidMesh.receiveShadow = true
+      solidMesh.visible = true
+      freezeMatrix(solidMesh)
+      root.add(solidMesh)
+      solidList[3] = solidMesh
+
+      const glassGeom = buildGlassBuffer(built3)
+      if (glassGeom) {
+        const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+        glassMesh.name = `${root.name}-glass-lod3`
+        glassMesh.castShadow = false
+        glassMesh.receiveShadow = false
+        glassMesh.renderOrder = 3
+        glassMesh.visible = true
+        registerAcrossWater(glassMesh, acrossMode)
+        freezeMatrix(glassMesh)
+        root.add(glassMesh)
+        glassList[3] = glassMesh
       }
-      const deferDistant = this.streamColliders && !isArrival
-      const root = new THREE.Group()
-      root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
-      root.position.set(p.x, p.y, p.z)
-      root.rotation.y = p.yaw
-      // A rigid pivot lifts distant road vertices off the curved planet by
-      // roughly distance² / (2R). The road and pad must bend with the ground.
-      if (!p.featured) root.userData.rigidCurveRoot = true
+    } else {
+      // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
+      // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
+      const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
+      const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
+      const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+      const builtByLod = [null, built1, built2, built3] as const
+      refBuilt = built1
+      initLod = Math.max(1, this.minLod) as SpaceBaseLod
+      lodTris[1] = built1.triangleCount
+      lodTris[2] = built2.triangleCount
+      lodTris[3] = built3.triangleCount
 
-      const acrossMode = isArrival ? 'auto' : 'above'
-      const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
-      const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
-      const lodTris: [number, number, number, number] = [0, 0, 0, 0]
-      let initLod: SpaceBaseLod
-      let refBuilt: BuiltSpaceBase
-      let collider: RAPIER.Collider | null = null
-
-      if (deferDistant) {
-        // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
-        // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
-        refBuilt = built3
-        initLod = 3
-        lodTris[3] = built3.triangleCount
-
-        const solidGeom = buildMergedSolidBuffer(built3)
+      for (let lod = 1; lod < 4; lod++) {
+        const b = builtByLod[lod]!
+        const solidGeom = buildMergedSolidBuffer(b)
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-        solidMesh.name = `${root.name}-solid-lod3`
-        solidMesh.castShadow = true
+        solidMesh.name = `${root.name}-solid-lod${lod}`
+        solidMesh.castShadow = lod === initLod
         solidMesh.receiveShadow = true
-        solidMesh.visible = true
+        solidMesh.visible = lod === initLod
         freezeMatrix(solidMesh)
         root.add(solidMesh)
-        solidList[3] = solidMesh
+        solidList[lod] = solidMesh
 
-        const glassGeom = buildGlassBuffer(built3)
+        let glassMesh: THREE.Mesh | null = null
+        const glassGeom = buildGlassBuffer(b)
         if (glassGeom) {
-          const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-          glassMesh.name = `${root.name}-glass-lod3`
+          glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+          glassMesh.name = `${root.name}-glass-lod${lod}`
           glassMesh.castShadow = false
           glassMesh.receiveShadow = false
           glassMesh.renderOrder = 3
-          glassMesh.visible = true
+          glassMesh.visible = lod === initLod
           registerAcrossWater(glassMesh, acrossMode)
           freezeMatrix(glassMesh)
           root.add(glassMesh)
-          glassList[3] = glassMesh
         }
-      } else {
-        // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
-        // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
-        const builtByLod = [null, built1, built2, built3] as const
-        refBuilt = built1
-        initLod = Math.max(1, this.minLod) as SpaceBaseLod
-        lodTris[1] = built1.triangleCount
-        lodTris[2] = built2.triangleCount
-        lodTris[3] = built3.triangleCount
-
-        for (let lod = 1; lod < 4; lod++) {
-          const b = builtByLod[lod]!
-          const solidGeom = buildMergedSolidBuffer(b)
-          const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-          solidMesh.name = `${root.name}-solid-lod${lod}`
-          solidMesh.castShadow = lod === initLod
-          solidMesh.receiveShadow = true
-          solidMesh.visible = lod === initLod
-          freezeMatrix(solidMesh)
-          root.add(solidMesh)
-          solidList[lod] = solidMesh
-
-          let glassMesh: THREE.Mesh | null = null
-          const glassGeom = buildGlassBuffer(b)
-          if (glassGeom) {
-            glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-            glassMesh.name = `${root.name}-glass-lod${lod}`
-            glassMesh.castShadow = false
-            glassMesh.receiveShadow = false
-            glassMesh.renderOrder = 3
-            glassMesh.visible = lod === initLod
-            registerAcrossWater(glassMesh, acrossMode)
-            freezeMatrix(glassMesh)
-            root.add(glassMesh)
-          }
-          glassList[lod] = glassMesh
-        }
-        collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
+        glassList[lod] = glassMesh
       }
-
-      // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
-      let mistMesh: THREE.Mesh | null = null
-      const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
-      if (mistGeom) {
-        mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
-        mistMesh.name = `${root.name}-mist`
-        mistMesh.castShadow = false
-        mistMesh.receiveShadow = false
-        mistMesh.renderOrder = 1
-        mistMesh.visible = initLod <= 2
-        registerAcrossWater(mistMesh, acrossMode)
-        freezeMatrix(mistMesh)
-        root.add(mistMesh)
-      }
-
-      // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
-      let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
-      if (butterflyGeom) {
-        butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
-        butterflyMesh.name = `${root.name}-butterflies`
-        butterflyMesh.castShadow = false
-        butterflyMesh.receiveShadow = false
-        butterflyMesh.frustumCulled = false
-        butterflyMesh.renderOrder = 2
-        butterflyMesh.visible = initLod <= 1
-        registerAcrossWater(butterflyMesh, acrossMode)
-        freezeMatrix(butterflyMesh)
-        root.add(butterflyMesh)
-      }
-
-      root.updateMatrix()
-      this.group.add(root)
-
-      const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
-      const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
-
-      this.entries.push({
-        placement: p,
-        isArrival,
-        root,
-        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
-        glassMeshes: glassList,
-        lodTris,
-        buildCtx: { plan, acrossMode, localGroundY, detail },
-        mistMesh,
-        butterflyMesh,
-        collider,
-        colliderData: null,
-        height: maxH,
-        currentLod: initLod,
-        colTileX: collider ? p.x : NaN,
-        colTileZ: collider ? p.z : NaN,
-        topAngle: 0,
-        topAngleInvR: -1,
-        horizBase: 0,
-        shDSq: shD * shD,
-      })
+      collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
     }
 
-    markStaticCurveTree(this.group)
-    this.place()
+    // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
+    let mistMesh: THREE.Mesh | null = null
+    const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
+    if (mistGeom) {
+      mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
+      mistMesh.name = `${root.name}-mist`
+      mistMesh.castShadow = false
+      mistMesh.receiveShadow = false
+      mistMesh.renderOrder = 1
+      mistMesh.visible = initLod <= 2
+      registerAcrossWater(mistMesh, acrossMode)
+      freezeMatrix(mistMesh)
+      root.add(mistMesh)
+    }
+
+    // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
+    let butterflyMesh: THREE.Mesh | null = null
+    const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
+    if (butterflyGeom) {
+      butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
+      butterflyMesh.name = `${root.name}-butterflies`
+      butterflyMesh.castShadow = false
+      butterflyMesh.receiveShadow = false
+      butterflyMesh.frustumCulled = false
+      butterflyMesh.renderOrder = 2
+      butterflyMesh.visible = initLod <= 1
+      registerAcrossWater(butterflyMesh, acrossMode)
+      freezeMatrix(butterflyMesh)
+      root.add(butterflyMesh)
+    }
+
+    root.updateMatrix()
+    this.group.add(root)
+
+    const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
+    const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
+
+    this.entries.push({
+      placement: p,
+      isArrival,
+      player,
+      root,
+      solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
+      glassMeshes: glassList,
+      lodTris,
+      buildCtx: { plan, acrossMode, localGroundY, detail },
+      mistMesh,
+      butterflyMesh,
+      collider,
+      colliderData: null,
+      height: maxH,
+      currentLod: initLod,
+      colTileX: collider ? p.x : NaN,
+      colTileZ: collider ? p.z : NaN,
+      topAngle: 0,
+      topAngleInvR: -1,
+      horizBase: 0,
+      shDSq: shD * shD,
+    })
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
