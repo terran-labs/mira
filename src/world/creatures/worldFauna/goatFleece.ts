@@ -1,0 +1,116 @@
+/**
+ * A goat grows a short dense undercoat and long guard hairs. Use the existing hair map for
+ * the dense layer. Scatter the long ends over the actual skin by area, including the chin
+ * and the insides of the knees. They share the skin's normals and draw, even at mid range.
+ */
+import * as THREE from 'three/webgpu'
+import { smooth, type Coat } from './sculpt'
+
+type Patch = 'back' | 'ruff' | 'thigh' | 'cuff' | 'chin' | 'tail'
+const hairs: Record<Patch, number> = { back: 1540, ruff: 880, thigh: 105, cuff: 180, chin: 260, tail: 55 }
+
+export function comb(ctx: Coat, patch: Patch, length: number, lean = 0) {
+  const trunk = patch === 'back', mane = patch === 'ruff', side = trunk || mane
+  const chin = patch === 'chin', random = ctx.random
+  return (surface: THREE.BufferGeometry, level: number) => {
+    const { position, normal, uv, color } = surface.attributes
+    const index = surface.index!
+    const count = Math.round(hairs[patch] * (level === 2 ? 0 : level === 1 ? .04 : ctx.mobile ? .19 : 1))
+    const p = new THREE.Vector3(), n = new THREE.Vector3()
+    // The flank hair falls down and back. Across the withers it parts to either side.
+    // Disturb the rows of the undercoat at two scales so the fibres follow little locks.
+    for (let i = 0; i < position.count; i++) {
+      p.fromBufferAttribute(position, i)
+      n.fromBufferAttribute(normal, i)
+      const { x, y, z } = p
+      const curl = Math.sin(19 * y + 12 * z + Math.sin(21 * x))
+      const wave = Math.sin(53 * (x - .36 * y) + 31 * Math.abs(z) + 1.9 * curl)
+      const tuft = Math.sin(122 * x - 46 * y + 57 * Math.abs(z) + 2.4 * wave)
+      const relief = .64 * wave + .36 * tuft
+      if (side) {
+        const across = x - y * (trunk ? .47 : .19) + .016 * curl + .004 * tuft
+        uv.setXY(i, 1.03 * (-y - .38 * x + Math.abs(z)) + .019 * wave, 3.21 * across)
+      } else if (lean) {
+        // Gravity runs across an angled elbow. The threads can cross the joint without
+        // turning a corner with the bone.
+        uv.setXY(i, 1.6 * (x * lean - y), 3.7 * (x + lean * y + .54 * Math.abs(z)) + .026 * curl)
+      } else {
+        uv.setXY(i, uv.getX(i) * .4, uv.getY(i) + .04 * curl + .013 * tuft)
+      }
+      // Leave the distant contour alone. Light ridges and warmer roots read through the mipmaps.
+      const ripple = length * relief * (level === 0 ? .092 : level === 1 ? .052 : 0)
+      position.setXYZ(i, x + n.x * ripple, y + n.y * ripple, z + n.z * ripple)
+      const tint = 1 + (level === 0 ? .19 : .098) * relief
+      color.setXYZ(i, color.getX(i) * tint, color.getY(i) * tint, color.getZ(i) * tint)
+    }
+    if (!count) return
+
+    // Stratify by area. Otherwise thin end rings get most of the coat, and the broad
+    // parts of the flank look shorn. The jaw and its beard share one bone.
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+    const areas = new Float32Array(index.count / 3)
+    let area = 0
+    for (let k = 0; k < index.count; k += 3) {
+      a.fromBufferAttribute(position, index.getX(k))
+      b.fromBufferAttribute(position, index.getX(k + 1))
+      c.fromBufferAttribute(position, index.getX(k + 2))
+      const edge = Math.abs(normal.getY(index.getX(k)))
+      if (!chin || a.y < -.168) area += b.sub(a).cross(c.sub(a)).length() * (side ? .34 + edge : 1)
+      areas[k / 3] = area
+    }
+    if (!area) return
+    const base = position.count
+    const extend = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
+      const buffer = new THREE.BufferAttribute(new Float32Array((base + 3 * count) * attr.itemSize), attr.itemSize)
+      buffer.array.set(attr.array)
+      return buffer
+    }
+    const pos = extend(position), norms = extend(normal), tint = extend(color), coords = extend(uv)
+    const triangles = new Uint16Array(index.count + count * 3)
+    triangles.set(index.array)
+    const along = new THREE.Vector3(), width = new THREE.Vector3(), shade = new THREE.Vector3()
+    const blend = (dest: THREE.Vector3, attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+      ia: number, ib: number, ic: number, r: number, s: number) =>
+      dest.fromBufferAttribute(attr, ia).multiplyScalar(1 - r)
+        .addScaledVector(a.fromBufferAttribute(attr, ib), r - s).addScaledVector(b.fromBufferAttribute(attr, ic), s)
+    let face = 0
+    for (let i = 0; i < count; i++) {
+      const sample = (i + random()) * area / count
+      while (face + 1 < areas.length && sample >= areas[face]) face++
+      const j = face * 3, ia = index.getX(j), ib = index.getX(j + 1), ic = index.getX(j + 2)
+      const r = Math.sqrt(random()), s = random() * r
+      blend(p, position, ia, ib, ic, r, s)
+      blend(n, normal, ia, ib, ic, r, s).normalize()
+      blend(shade, color, ia, ib, ic, r, s)
+      const crown = side ? smooth(n.y, .36, .92) : 0
+      const curl = Math.sin(41 * p.x + 23 * p.y + 34 * Math.abs(p.z))
+      const sweep = trunk ? -.43 - .45 * crown : mane ? -.22 - .5 * crown : chin ? -.12 : lean - .14
+      along.set(sweep + .15 * curl + .24 * (random() - .5), -1, .19 * (random() - .5) + .3 * crown * n.z)
+      along.addScaledVector(n, -along.dot(n)).normalize()
+      const len = length * (.48 + .69 * random()) * (1 - .42 * crown)
+      const spread = len * (.032 + .052 * random()) * (level || ctx.mobile ? 1.27 : 1)
+      width.crossVectors(along, n).addScaledVector(n, .78 * (random() - .5)).normalize().multiplyScalar(spread)
+      // A narrow root tucked inside the wool and a pale tip that turns away from the skin.
+      const start = base + i * 3
+      p.addScaledVector(n, -.046 * len)
+      pos.setXYZ(start, p.x - width.x, p.y - width.y, p.z - width.z)
+      pos.setXYZ(start + 1, p.x + width.x, p.y + width.y, p.z + width.z)
+      p.addScaledVector(along, len).addScaledVector(n, len * (.21 + .21 * random() + .39 * crown))
+      pos.setXYZ(start + 2, p.x, p.y, p.z)
+      shade.multiplyScalar(.62 + .53 * random())
+      const u = random(), v = random()
+      for (let k = 0; k < 3; k++) {
+        if (k === 2) {
+          shade.multiplyScalar(1.28)
+          n.addScaledVector(along, .18).normalize()
+        }
+        norms.setXYZ(start + k, n.x, n.y, n.z)
+        tint.setXYZ(start + k, shade.x, shade.y, shade.z)
+        coords.setXY(start + k, u + (k === 2 ? len * 2.6 : 0), v + (k === 1 ? .014 : 0))
+        triangles[index.count + i * 3 + k] = start + k
+      }
+    }
+    surface.setAttribute('position', pos).setAttribute('normal', norms).setAttribute('uv', coords).setAttribute('color', tint)
+    surface.setIndex(new THREE.BufferAttribute(triangles, 1))
+  }
+}
