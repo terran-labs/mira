@@ -20,7 +20,7 @@ const drives: { name: string; setup: CrossingSetup }[] = [
 describe('a portal crossing has no jump in the vehicle or the camera (#1075)', () => {
   for (const drive of drives) {
     it(drive.name, async () => {
-      const trace = await traceCrossing({ ...drive.setup, onTransit: (chase, rotation) => chase.snapBehind(rotation) })
+      const trace = await traceCrossing({ ...drive.setup, onTransit: (chase, turn, exit) => chase.carry(turn, exit) })
       console.log(printCrossing(drive.name, trace))
       expect(trace.at, 'the vehicle crossed').toBeGreaterThan(2)
       const jolt = trace.jolt!, ordinary = trace.ordinary

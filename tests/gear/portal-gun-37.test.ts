@@ -1,8 +1,8 @@
 /**
  * Blocking invariants for Shared-Room Multiplayer Portal Gun (#37):
  *  - Upright ground placement vs surface-aligned wall placement.
- *  - Momentum & orientation preservation across flat, 90-degree, and sloped/wall portals.
- *  - Strictly player-triggered front-to-back crossing with 0.65 s anti-ping-pong cooldown.
+ *  - A real buggy carried through a pair exactly, put back when it backs out, and left alone when
+ *    parked (#1075). The turn itself is held by portal-turn-1075.test.ts.
  *  - Zero false reportRescue('underground') on short (< 25 m) portals via Vehicle.teleportPose.
  *  - Seamless toroidal tileshift and pause-freeze safety (#796).
  *  - Procedural TSL portal shader: 0 sampled textures (#772), 0 DynamicDrawUsage, 0 unnamed nested
@@ -17,16 +17,7 @@ import { onRescue } from '../../src/core/rescueLog'
 import { params } from '../../shared/params'
 import { GEAR_LABELS, GearRack } from '../../src/gear/Gear'
 import { gatewayGunOffered, portalAllowed, portalRange } from '../../src/gear/portal/params'
-import {
-  PORTAL_COOLDOWN_S,
-  PORTAL_EXIT_SPEED_CAP,
-  PORTAL_EXIT_SPEED_FLOOR,
-  PORTAL_GROUND_LIFT,
-  PORTAL_RADIUS,
-  checkPortalCrossing,
-  computePortalPlacement,
-  computePortalTransit,
-} from '../../src/gear/portal/portalMath'
+import { PORTAL_GROUND_LIFT, computePortalPlacement } from '../../src/gear/portal/portalMath'
 import { buildPortalGeometry, createPortalMaterial } from '../../src/gear/portal/portalMesh'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
 import { persistGatewayGun } from '../../src/gear/portal/preference'
@@ -55,7 +46,7 @@ function makeFlatTerrain(world: RAPIER.World, size = 512, y = 0): Terrain {
   } as unknown as Terrain
 }
 
-describe('Portal Gun math, placement, and momentum-preserving transit (#37)', () => {
+describe('Portal Gun placement (#37)', () => {
   it('stands upright facing the player on near-horizontal ground and aligns to steep cliffs', () => {
     const groundPose = computePortalPlacement(
       { x: 10, y: 12, z: -20 },
@@ -81,95 +72,6 @@ describe('Portal Gun math, placement, and momentum-preserving transit (#37)', ()
     expect(Math.hypot(wallPose.up[0], wallPose.up[1], wallPose.up[2])).toBeCloseTo(1, 5)
   })
 
-  it('preserves momentum and upright orientation across a 90-degree flat portal pair and launches skyward out of a floor portal', () => {
-    const entry = { p: [0, 3, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
-    const exit90 = { p: [40, 10, 0] as [number, number, number], n: [1, 0, 0] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
-
-    const res90 = computePortalTransit(
-      entry,
-      exit90,
-      { x: 0.3, y: 2.0, z: 0 },
-      { x: 0, y: 0, z: 0, w: 1 },
-      { x: 0, y: 0, z: -24 },
-      { x: 0, y: 0.5, z: 0 },
-      0.9,
-      () => 0,
-    )
-    expect(res90.vel.x).toBeCloseTo(24, 3)
-    expect(Math.abs(res90.vel.z)).toBeLessThan(1e-3)
-    expect(res90.pos.x).toBeGreaterThan(40)
-    expect(res90.pos.y).toBeGreaterThanOrEqual(0.9)
-    expect(Number.isFinite(res90.rot.x + res90.rot.y + res90.rot.z + res90.rot.w)).toBe(true)
-    // Check world-up stays upright (local +Y maps to world +Y).
-    const q = new THREE.Quaternion(res90.rot.x, res90.rot.y, res90.rot.z, res90.rot.w)
-    const upOut = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
-    expect(upOut.y).toBeGreaterThan(0.99)
-
-    // Exit into a floor portal pointing straight up (+Y) preserves speed vertically!
-    const exitFloor = { p: [60, 5, 0] as [number, number, number], n: [0, 1, 0] as [number, number, number], up: [0, 0, -1] as [number, number, number] }
-    const resLaunch = computePortalTransit(
-      entry,
-      exitFloor,
-      { x: 0, y: 3, z: 0 },
-      { x: 0, y: 0, z: 0, w: 1 },
-      { x: 0, y: 0, z: -30 },
-      { x: 0, y: 0, z: 0 },
-      0.9,
-      () => 0,
-    )
-    expect(resLaunch.vel.y).toBeCloseTo(30, 3)
-
-    // Slow entry gets gentle exit floor; extreme speed stays well below Vehicle.ts 500 m/s clamp.
-    const slowRes = computePortalTransit(entry, exit90, { x: 0, y: 3, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 0, z: 0 }, 0.9, () => 0)
-    expect(slowRes.vel.x).toBeGreaterThanOrEqual(PORTAL_EXIT_SPEED_FLOOR - 1e-4)
-
-    const fastRes = computePortalTransit(entry, exit90, { x: 0, y: 3, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: -900 }, { x: 0, y: 0, z: 0 }, 0.9, () => 0)
-    expect(Math.hypot(fastRes.vel.x, fastRes.vel.y, fastRes.vel.z)).toBeLessThanOrEqual(PORTAL_EXIT_SPEED_CAP + 1e-3)
-  })
-
-  it('only triggers crossing when actively moving front-to-back within PORTAL_RADIUS', () => {
-    const portal = { p: [0, 3, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
-    // Front-to-back active crossing inside radius -> true
-    expect(checkPortalCrossing(portal, { x: 0, y: 3, z: 1 }, { x: 0, y: 3, z: -0.2 }, { x: 0, y: 0, z: -12 })).toBe(true)
-    // Stationary vehicle -> false (never involuntary)
-    expect(checkPortalCrossing(portal, { x: 0, y: 3, z: 0.2 }, { x: 0, y: 3, z: 0 }, { x: 0, y: 0, z: -0.1 })).toBe(false)
-    // Back-to-front movement -> false
-    expect(checkPortalCrossing(portal, { x: 0, y: 3, z: -1 }, { x: 0, y: 3, z: 0.2 }, { x: 0, y: 0, z: 12 })).toBe(false)
-    // Outside radial aperture -> false
-    expect(checkPortalCrossing(portal, { x: PORTAL_RADIUS + 1.5, y: 3, z: 1 }, { x: PORTAL_RADIUS + 1.5, y: 3, z: -0.2 }, { x: 0, y: 0, z: -12 })).toBe(false)
-  })
-
-  it('handles large Zorbed hulls cleanly across ground portal crossings and wall exits without false triggers', () => {
-    const groundPortal = { p: [0, PORTAL_GROUND_LIFT, 0] as [number, number, number], n: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
-    const zorbBottom = 5.35
-    const zorbExtra = (zorbBottom - 0.9) * 0.65
-
-    // Off-center (2.4 m lateral) Zorbed roll at y = 5.35 m crosses cleanly with extraRadius (misses without it).
-    expect(checkPortalCrossing(groundPortal, { x: 2.4, y: zorbBottom, z: 1.0 }, { x: 2.4, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, 0)).toBe(false)
-    expect(checkPortalCrossing(groundPortal, { x: 2.4, y: zorbBottom, z: 1.0 }, { x: 2.4, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(true)
-
-    // Bouncing Zorbed roll (1.5 m bounce above resting Zorb height) still crosses cleanly.
-    expect(checkPortalCrossing(groundPortal, { x: 0, y: zorbBottom + 1.5, z: 1.0 }, { x: 0, y: zorbBottom + 1.5, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(true)
-
-    // Passing clearly to the side (6.5 m) or flying high overhead (10.5 m) must NOT falsely trigger.
-    expect(checkPortalCrossing(groundPortal, { x: 6.5, y: zorbBottom, z: 1.0 }, { x: 6.5, y: zorbBottom, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(false)
-    expect(checkPortalCrossing(groundPortal, { x: 0, y: 10.5, z: 1.0 }, { x: 0, y: 10.5, z: -0.2 }, { x: 0, y: 0, z: -12 }, zorbExtra)).toBe(false)
-
-    // Wall exit portal gives a full-size Zorb > zorbRadius clearance along +n_out so the sphere never embeds in the wall.
-    const wallExit = { p: [50, 12, 0] as [number, number, number], n: [1, 0, 0] as [number, number, number], up: [0, 1, 0] as [number, number, number] }
-    const zorbOut = computePortalTransit(
-      groundPortal,
-      wallExit,
-      { x: 0, y: zorbBottom, z: 0 },
-      { x: 0, y: 0, z: 0, w: 1 },
-      { x: 0, y: 0, z: -14 },
-      { x: 0, y: 0, z: 0 },
-      zorbBottom,
-      () => 0,
-    )
-    expect(zorbOut.pos.x - wallExit.p[0]).toBeGreaterThan(5.35)
-    expect(zorbOut.pos.y).toBeGreaterThanOrEqual(zorbBottom)
-  })
 })
 
 describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#37)', () => {
@@ -182,7 +84,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     params.set(gatewayGunOffered.def.id, false)
   })
 
-  it('transits a real Buggy across a short (<25 m) portal with zero reportRescue(underground), cooldown anti-ping-pong, tileshift, and pause-freeze safety', async () => {
+  it('carries a real Buggy through a short (<25 m) pair exactly, puts it back when it backs out and leaves it alone when parked, with zero reportRescue(underground), tileshift and pause-freeze safety', async () => {
     await initPhysics()
     const world = new RAPIER.World({ x: 0, y: -22, z: 0 })
     const scene = new THREE.Scene()
@@ -225,52 +127,60 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       expect(gun.state).toBe('linked')
       expect(sent.length).toBe(2)
 
-      // Drive straight toward Portal A at 18 m/s.
+      // Drive straight at Portal A at 18 m/s: one step short of it, then 0.2 m through it.
       buggy.body.setTranslation({ x: 0, y: 1.2, z: 2.0 }, true)
       buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
-
-      // Step into Portal A plane.
+      gun.postPhysics(1 / 60)
       simTime += 1 / 60
       buggy.body.setTranslation({ x: 0, y: 1.2, z: -0.2 }, true)
       buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
 
+      // Out of Portal B exactly as far through as it went in, at the speed it went in: no throw
+      // forward and no kick (#1075).
       expect(transitCalls).toBe(1)
       const outPos = buggy.body.translation()
       const outVel = buggy.body.linvel()
-      expect(outPos.x).toBeGreaterThan(18.5)
-      expect(outPos.y).toBeGreaterThanOrEqual(buggy.bottomOffset - 0.01)
-      expect(outVel.x).toBeGreaterThan(15)
+      expect(outPos.x).toBeCloseTo(16.2, 4)
+      expect(outPos.y).toBeCloseTo(1.2, 4)
+      expect(outPos.z).toBeCloseTo(0, 4)
+      expect(outVel.x).toBeCloseTo(18, 4)
+      expect(Math.hypot(outVel.x, outVel.y, outVel.z)).toBeCloseTo(18, 4)
 
-      // Run several real physics steps right after short transit: zero underground rescue!
+      // Real physics steps right after a short crossing: zero underground rescue.
       for (let i = 0; i < 6; i++) {
         simTime += 1 / 60
         world.step()
         buggy.fixedUpdate(1 / 60)
-        gun.fixedUpdate(1 / 60)
+        gun.postPhysics(1 / 60)
       }
       expect(rescues).toEqual([])
 
-      // Immediately attempting to re-cross Portal B during 0.65 s cooldown must NOT ping-pong!
+      // Backing out through Portal B puts it back in front of Portal A, the same distance out.
       buggy.body.setTranslation({ x: 16.5, y: 1.2, z: 0 }, true)
       buggy.body.setLinvel({ x: -18, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
+      expect(transitCalls).toBe(1)
       buggy.body.setTranslation({ x: 15.8, y: 1.2, z: 0 }, true)
       buggy.body.setLinvel({ x: -18, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
-      expect(transitCalls).toBe(1)
-
-      // After cooldown expires, reverse crossing B -> A works cleanly.
-      simTime += PORTAL_COOLDOWN_S + 0.1
-      buggy.body.setTranslation({ x: 16.6, y: 1.2, z: 0 }, true)
-      buggy.body.setLinvel({ x: -18, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
-      simTime += 1 / 60
-      buggy.body.setTranslation({ x: 15.7, y: 1.2, z: 0 }, true)
-      buggy.body.setLinvel({ x: -18, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
       expect(transitCalls).toBe(2)
+      expect(buggy.body.translation().x).toBeCloseTo(0, 4)
+      expect(buggy.body.translation().z).toBeCloseTo(0.2, 4)
+      expect(buggy.body.linvel().z).toBeCloseTo(18, 4)
+
+      // A parked vehicle is never carried, however close it stands. One that creeps through is,
+      // at the pace it crept.
+      for (let i = 0; i < 5; i++) gun.postPhysics(1 / 60)
+      expect(transitCalls).toBe(2)
+      buggy.body.setLinvel({ x: 0, y: 0, z: -0.6 }, true)
+      buggy.body.setTranslation({ x: 0, y: 1.2, z: 0.005 }, true)
+      gun.postPhysics(1 / 60)
+      buggy.body.setTranslation({ x: 0, y: 1.2, z: -0.005 }, true)
+      gun.postPhysics(1 / 60)
+      expect(transitCalls).toBe(3)
+      const crept = buggy.body.linvel()
+      expect(Math.hypot(crept.x, crept.y, crept.z)).toBeCloseTo(0.6, 4)
 
       // Pause-freeze safety (#796): dt = 0 must not advance portal animation.
       gun.update(0.1)
@@ -291,6 +201,34 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       buggy.dispose()
       world.free()
     }
+  })
+
+  it('carries a Zorb whose centre rides high and off the middle, where a bare hull would pass outside the rim', async () => {
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const game = {
+      world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), time: 10,
+      input: { state: { fire: false }, external: { fire: false }, suspended: false }, invalidatePostHistory() {},
+    } as unknown as Game
+    const terrain = { size: 512, heightAt: () => 0 } as unknown as Terrain
+    const carried = (bottomOffset: number) => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(2.4, 5.35, 1))
+      world.createCollider(RAPIER.ColliderDesc.ball(0.8), body)
+      const vehicle = { body, object: new THREE.Object3D(), bottomOffset, carryPose: vi.fn() }
+      const gun = new PortalGun(game, { self: () => 1, localVehicle: () => vehicle as unknown as PortalVehicle, terrain: () => terrain, wrapSize: () => 0, inHand: () => false })
+      try {
+        expect(gun.placeLocalPose(0, { p: [0, PORTAL_GROUND_LIFT, 0], n: [0, 0, 1], up: [0, 1, 0] })).toBe(true)
+        expect(gun.placeLocalPose(1, { p: [40, PORTAL_GROUND_LIFT, 0], n: [1, 0, 0], up: [0, 1, 0] })).toBe(true)
+        gun.postPhysics(1 / 60)
+        body.setTranslation({ x: 2.4, y: 5.35, z: -0.2 }, true)
+        gun.postPhysics(1 / 60)
+        return vehicle.carryPose.mock.calls.length
+      } finally { gun.dispose(); world.removeRigidBody(body) }
+    }
+    try {
+      expect(carried(0.9)).toBe(0)
+      expect(carried(5.35)).toBe(1)
+    } finally { world.free() }
   })
 
   it('compiles portal TSL shader cleanly with 0 sampled textures, 0 DynamicDrawUsage, and registers Portal Gun in GearRack (#680 parity)', () => {
@@ -384,7 +322,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
     vi.stubGlobal('window', winEvents)
     const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1.2, 2))
     world.createCollider(RAPIER.ColliderDesc.ball(0.8), body)
-    const vehicle = { body, object: new THREE.Object3D(), bottomOffset: 0.9, teleportPose: vi.fn() }
+    const vehicle = { body, object: new THREE.Object3D(), bottomOffset: 0.9, carryPose: vi.fn() }
     let time = 10, transits = 0
     const game = {
       world, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), canvas: new EventTarget(),
@@ -413,10 +351,10 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       gun.applyRemote(2, { slot: 1, p: [40, 2.6, 0], n: [1, 0, 0], up: [0, 1, 0] })
       expect(gun.activeCount).toBe(2)
       body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
       time += 1 / 60
       body.setTranslation({ x: 0, y: 1.2, z: -0.2 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
       expect(transits).toBe(1)
 
       // Putting the tool away closes this player's own pair, for the room too, and nobody else's.
@@ -534,13 +472,15 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
 
       // 2. Drive through exterior Portal A into cavern Portal B: vehicle must emerge inside the cavern
       //    near floor y = 18 (NOT clamped up to roof y = 48!) with zero groundGuardHits and zero rescues.
+      //    The cavern's wall stands right behind Portal B, closer than the hull reaches, so the buggy
+      //    is set down clear of it (the lead, PortalGun.cross) and never inside the rock.
       buggy.body.setTranslation({ x: 0, y: 21.2, z: 2.0 }, true)
       buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
       simTime += 1 / 60
       buggy.body.setTranslation({ x: 0, y: 21.2, z: -0.2 }, true)
       buggy.body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
 
       const caveExit = buggy.body.translation()
       expect(caveExit.x).toBeGreaterThan(60)
@@ -558,7 +498,6 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       expect(gun.activeCount).toBe(0)
 
       // 4. World wrap (+/-1024 seam): Portal A at x = +1018, Portal B at x = -1018 (12 m across seam).
-      simTime += PORTAL_COOLDOWN_S + 0.2
       expect(gun.placeLocalPose(0, { p: [1018, 22.6, 0], n: [-1, 0, 0], up: [0, 1, 0] })).toBe(true)
       expect(gun.placeLocalPose(1, { p: [-1018, 22.6, 0], n: [1, 0, 0], up: [0, 1, 0] })).toBe(true)
       // Same pre-warmed materials reused after clear + re-place!
@@ -567,20 +506,21 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       // Shortest wrapped separation is 12 m (not 2036 m).
       expect(gun.statusDetail).toBeCloseTo(12, 2)
 
-      // Cross Portal A heading +X across the seam -> emerge cleanly at canonical wrapped x ~ -1014.4 inside [-1024, +1024).
+      // Cross Portal A heading +X across the seam: 0.3 m through it is 0.3 m out of Portal B, at the
+      // canonical wrapped x of -1017.7 inside [-1024, +1024).
       buggy.body.setTranslation({ x: 1016.5, y: 21.2, z: 0 }, true)
       buggy.body.setLinvel({ x: 20, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
       simTime += 1 / 60
       buggy.body.setTranslation({ x: 1018.3, y: 21.2, z: 0 }, true)
       buggy.body.setLinvel({ x: 20, y: 0, z: 0 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
 
       const wrappedExit = buggy.body.translation()
       expect(wrappedExit.x).toBeGreaterThanOrEqual(-WRAP * 0.5)
       expect(wrappedExit.x).toBeLessThan(WRAP * 0.5)
-      expect(wrappedExit.x).toBeCloseTo(-1014.4, 0)
-      expect(buggy.body.linvel().x).toBeGreaterThan(15)
+      expect(wrappedExit.x).toBeCloseTo(-1017.7, 3)
+      expect(buggy.body.linvel().x).toBeCloseTo(20, 4)
     } finally {
       offRescue()
       gun.dispose()
@@ -626,7 +566,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       body,
       object: new THREE.Object3D(),
       bottomOffset: 0.9,
-      teleportPose: vi.fn(),
+      carryPose: vi.fn(),
     }
 
     params.set(gatewayGunOffered.def.id, true)

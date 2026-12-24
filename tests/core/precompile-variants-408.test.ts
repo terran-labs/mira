@@ -144,7 +144,7 @@ describe('Precompile variant coverage and mesh reuse (#408)', () => {
     const fakeVehicle = {
       body,
       bottomOffset: 0.9,
-      teleportPose: () => {},
+      carryPose: () => {},
     } as unknown as PortalVehicle
 
     const gun = new PortalGun(game, {

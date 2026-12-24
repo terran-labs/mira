@@ -13,7 +13,7 @@ import { ChaseCamera } from '../../src/core/ChaseCamera'
 import { emptyInput } from '../../src/core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
-import { computePortalTransit, type PortalPose } from '../../src/gear/portal/portalMath'
+import { type PortalPose, portalTurn } from '../../src/gear/portal/portalMath'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { Terrain } from '../../src/world/Terrain'
 
@@ -74,8 +74,8 @@ export interface CrossingSetup {
   beside?: number
   /** Seconds to keep recording after the crossing. */
   seconds?: number
-  /** Wire the camera the way the game does. Given the gun's own arguments. */
-  onTransit?: (chase: ChaseCamera, rotation: THREE.Quaternion, position: THREE.Vector3) => void
+  /** Wire the camera the way the game does (main.ts). Given the gun's own arguments. */
+  onTransit?: (chase: ChaseCamera, turn: THREE.Matrix4, exit: PortalPose) => void
 }
 
 function flat(world: RAPIER.World, size = 2048): Terrain {
@@ -136,10 +136,11 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   const angle = (setup.angle ?? 0) * Math.PI / 180
   const entry: PortalPose = { p: [-(setup.beside ?? 0), 2.6, 0], n: [Math.sin(angle), 0, Math.cos(angle)], up: [0, 1, 0] }
   const exit: PortalPose = { p: [140, 2.6, -90], n: [0.6, 0, 0.8], up: [0, 1, 0] }
-  // The pair's turn: a point x in front of the entry belongs at R (x - entry) + exit.
-  const dq = computePortalTransit(entry, exit, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, 0.9, () => -1e6).deltaQuat
-  const back = new THREE.Quaternion(dq.x, dq.y, dq.z, dq.w).invert()
-  const pA = new THREE.Vector3(...entry.p), pB = new THREE.Vector3(...exit.p), nA = new THREE.Vector3(...entry.n)
+  // The pair's own turn, undone. On this flat ground the gun adds no lead and no lift to it, so
+  // any it did add would show as a step in the unfolded frames.
+  const back = new THREE.Matrix4().fromArray(portalTurn(entry, exit)).invert()
+  const backTurn = new THREE.Quaternion().setFromRotationMatrix(back)
+  const pA = new THREE.Vector3(...entry.p), nA = new THREE.Vector3(...entry.n)
 
   // Far enough out that the push to cruising speed has settled before the entry.
   const startZ = setup.speed * 1.5 + 4
@@ -154,7 +155,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     terrain: () => terrain,
     wrapSize: () => 0,
     inHand: () => false,
-    onTransit: (rotation, position) => { crossings++; setup.onTransit?.(chase, rotation, position) },
+    onTransit: (turn, out) => { crossings++; setup.onTransit?.(chase, turn, out) },
   })
 
   const frames: TraceFrame[] = []
@@ -164,7 +165,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       const lv = buggy.body.linvel()
       buggy.body.setLinvel({ x: 0, y: lv.y, z: -setup.speed }, true)
     }
-    gun.fixedUpdate(TRACE_DT); buggy.fixedUpdate(TRACE_DT); world.step(); buggy.postPhysics(TRACE_DT)
+    // The game's own order (Game.ts): fixed updates, the step, what follows the step, then the frame.
+    buggy.fixedUpdate(TRACE_DT); gun.fixedUpdate(TRACE_DT); world.step(); buggy.postPhysics(TRACE_DT); gun.postPhysics(TRACE_DT)
     buggy.update(TRACE_DT, 1); gun.update(TRACE_DT); chase.update(TRACE_DT)
     time += TRACE_DT
   }
@@ -187,8 +189,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       const cam = camera.position.clone(), dir = camera.getWorldDirection(new THREE.Vector3())
       const rel = cam.clone().sub(p).applyQuaternion(q.clone().invert())
       if (through) {
-        p.sub(pB).applyQuaternion(back).add(pA); cam.sub(pB).applyQuaternion(back).add(pA)
-        v.applyQuaternion(back); nose.applyQuaternion(back); dir.applyQuaternion(back)
+        p.applyMatrix4(back); cam.applyMatrix4(back)
+        v.applyQuaternion(backTurn); nose.applyQuaternion(backTurn); dir.applyQuaternion(backTurn)
       }
       frames.push({ t: time - t0, p, v, nose, cam, dir, rel, fov: camera.fov, depth: p.clone().sub(pA).dot(nA), crossings })
     }

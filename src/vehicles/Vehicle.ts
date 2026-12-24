@@ -135,6 +135,8 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0)
 const ZERO_VEC = { x: 0, y: 0, z: 0 }
 const SHIFT_SCRATCH = { x: 0, y: 0, z: 0 }
 const tmpQuat = new THREE.Quaternion()
+const carryQuat = new THREE.Quaternion()
+const carryVec = new THREE.Vector3()
 const tmpForward = new THREE.Vector3()
 const tmpUp = new THREE.Vector3()
 const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }
@@ -1495,6 +1497,38 @@ export abstract class Vehicle implements System {
     this.body.setAngvel({ x: safeAngX, y: safeAngY, z: safeAngZ }, true)
     this.zorb.syncVelocity(safeLin)
     this.onTeleportPose?.(safeLin)
+    this.teleportSeq++
+  }
+
+  /**
+   * Carry the vehicle through a rigid move, a rotation and a translation (a portal crossing,
+   * #1075). The body, its velocity and spin, and both interpolation poses go through `turn`
+   * together, so on the far side the vehicle is stepped and drawn exactly as it would have been
+   * here: same speed, same angle to the opening, same place between two physics steps. Unlike
+   * `teleportPose` nothing is clamped or zeroed, because any correction would be a jump the driver
+   * sees. The caller's turn must already leave the hull clear of the ground.
+   */
+  carryPose(turn: THREE.Matrix4): void {
+    const e = turn.elements
+    for (let i = 0; i < 16; i++) if (!Number.isFinite(e[i])) return
+    const t = this.body.translation(), r = this.body.rotation(), lv = this.body.linvel(), av = this.body.angvel()
+    if (!Number.isFinite(t.x + t.y + t.z + r.x + r.y + r.z + r.w + lv.x + lv.y + lv.z + av.x + av.y + av.z)) return
+    const rot = carryQuat.setFromRotationMatrix(turn)
+    const lin = this.zorbVelocity.set(lv.x, lv.y, lv.z).applyQuaternion(rot)
+    const ang = carryVec.set(av.x, av.y, av.z).applyQuaternion(rot)
+    this.body.setAngvel({ x: ang.x, y: ang.y, z: ang.z }, true)
+    this.body.setLinvel({ x: lin.x, y: lin.y, z: lin.z }, true)
+    carryVec.set(t.x, t.y, t.z).applyMatrix4(turn)
+    this.body.setTranslation({ x: carryVec.x, y: carryVec.y, z: carryVec.z }, true)
+    tmpQuat.set(r.x, r.y, r.z, r.w).premultiply(rot).normalize()
+    this.body.setRotation({ x: tmpQuat.x, y: tmpQuat.y, z: tmpQuat.z, w: tmpQuat.w }, true)
+    this.currPos.applyMatrix4(turn); this.prevPos.applyMatrix4(turn)
+    this.currQuat.premultiply(rot).normalize(); this.prevQuat.premultiply(rot).normalize()
+    this.object.position.applyMatrix4(turn)
+    this.object.quaternion.premultiply(rot).normalize()
+    this.swapStillSteps = 0
+    this.zorb.syncVelocity(lin)
+    this.onTeleportPose?.(lin)
     this.teleportSeq++
   }
 

@@ -98,7 +98,7 @@ describe('Gear stale-body, toroidal wrap-seam, and non-finite resilience', () =>
         angvel: () => ({ x: 0, y: 0, z: 0 }),
       } as unknown as RAPIER.RigidBody,
       object: new THREE.Object3D(),
-      teleportPose: vi.fn(),
+      carryPose: vi.fn(),
     }
     const portals = new PortalGun(game, {
       self: () => 1,
@@ -109,14 +109,14 @@ describe('Gear stale-body, toroidal wrap-seam, and non-finite resilience', () =>
     })
     try {
       // Invalid body during swap: must not throw.
-      expect(() => portals.fixedUpdate(1 / 60)).not.toThrow()
+      expect(() => { portals.fixedUpdate(1 / 60); portals.postPhysics(1 / 60) }).not.toThrow()
       expect(() => portals.update(1 / 60)).not.toThrow()
 
       // Valid body with NaN translation: must not poison prevVehiclePos or throw.
       valid = true
-      expect(() => portals.fixedUpdate(1 / 60)).not.toThrow()
+      expect(() => { portals.fixedUpdate(1 / 60); portals.postPhysics(1 / 60) }).not.toThrow()
       pos = { x: 10, y: 2, z: 0 }
-      expect(() => portals.fixedUpdate(1 / 60)).not.toThrow()
+      expect(() => { portals.fixedUpdate(1 / 60); portals.postPhysics(1 / 60) }).not.toThrow()
     } finally {
       portals.dispose()
       world.free()

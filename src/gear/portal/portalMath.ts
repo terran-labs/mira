@@ -1,8 +1,8 @@
 /**
- * Pure placement, crossing, and momentum-preserving transit math for the Portal Gun (#37).
+ * Pure placement and crossing math for the Portal Gun (#37, #1075).
  *
- * Strictly player-triggered: a vehicle only transits when it actively drives or flies front-to-back
- * across a linked portal plane. Never moves a vehicle involuntarily.
+ * Strictly player-triggered: a vehicle is carried only when its centre actually passes front to
+ * back through a linked portal. Nothing here moves a vehicle that is standing still.
  */
 
 export type Vec3Tuple = [number, number, number]
@@ -40,16 +40,6 @@ export const PORTAL_WALL_CEIL_CLEARANCE = 2.4
 export const PORTAL_WALL_FLOOR_CLEARANCE = 1.4
 /** Minimum separation between Portal A and Portal B centres in metres. */
 export const PORTAL_MIN_SEPARATION = 6.5
-/** Minimum front-to-back speed along -n_in (m/s) required to trigger active transit. */
-export const PORTAL_TRANSIT_SPEED_MIN = 0.5
-/** Minimum exit speed along +n_out (m/s) so a slow vehicle emerges cleanly clear of Portal B. */
-export const PORTAL_EXIT_SPEED_FLOOR = 6.0
-/** Exit speed cap (m/s), kept well below Vehicle.ts's 500 m/s safety clamp. */
-export const PORTAL_EXIT_SPEED_CAP = 320.0
-/** Forward offset along +n_out (m) when emerging from the destination portal. */
-export const PORTAL_EXIT_CLEARANCE = 3.6
-/** Per-vehicle re-entry cooldown (seconds) preventing exit ping-pong. */
-export const PORTAL_COOLDOWN_S = 0.65
 
 function finite(n: number): boolean {
   return Number.isFinite(n)
@@ -137,53 +127,6 @@ export function computePortalPlacement(
   }
 }
 
-/**
- * Check whether a vehicle actively crossed `portal` front-to-back during this step.
- * Requires radial distance <= PORTAL_RADIUS (+ bounded `extraRadius` for large Zorbed hulls)
- * and inward velocity dot(v, -n) > PORTAL_TRANSIT_SPEED_MIN.
- */
-export function checkPortalCrossing(
-  portal: PortalPose,
-  prevPos: Vec3Like,
-  currPos: Vec3Like,
-  vel: Vec3Like,
-  extraRadius = 0,
-): boolean {
-  const n = portal.n
-  const inwardSpeed = -(vel.x * n[0] + vel.y * n[1] + vel.z * n[2])
-  if (!(inwardSpeed > PORTAL_TRANSIT_SPEED_MIN)) return false
-
-  const dxPrev = prevPos.x - portal.p[0]
-  const dyPrev = prevPos.y - portal.p[1]
-  const dzPrev = prevPos.z - portal.p[2]
-  const dPrev = dxPrev * n[0] + dyPrev * n[1] + dzPrev * n[2]
-
-  const dxCurr = currPos.x - portal.p[0]
-  const dyCurr = currPos.y - portal.p[1]
-  const dzCurr = currPos.z - portal.p[2]
-  const dCurr = dxCurr * n[0] + dyCurr * n[1] + dzCurr * n[2]
-
-  // Must cross from front (+n) to back (-n) or actively penetrate the front aperture zone.
-  const crossedPlane = dPrev >= -0.4 && dCurr <= 0.85 && dPrev > dCurr
-  const inFrontCore = dPrev >= 0 && dCurr <= 1.25 && dCurr >= -1.4
-  if (!crossedPlane && !inFrontCore) return false
-
-  // Evaluate radial distance in the portal plane at the crossing point (or currPos if already inside).
-  const denom = dPrev - dCurr
-  const t = denom > 1e-4 ? Math.max(0, Math.min(1, dPrev / denom)) : 1
-  const cx = dxPrev + (dxCurr - dxPrev) * t
-  const cy = dyPrev + (dyCurr - dyPrev) * t
-  const cz = dzPrev + (dzCurr - dzPrev) * t
-  const alongN = cx * n[0] + cy * n[1] + cz * n[2]
-  const rx = cx - alongN * n[0]
-  const ry = cy - alongN * n[1]
-  const rz = cz - alongN * n[2]
-  const radialSq = rx * rx + ry * ry + rz * rz
-  const pad = Number.isFinite(extraRadius) ? Math.max(0, Math.min(extraRadius, PORTAL_RADIUS)) : 0
-  const maxRadial = PORTAL_RADIUS + pad
-  return radialSq <= maxRadial * maxRadial
-}
-
 /** Convert a 3x3 column-major orthonormal rotation matrix to a unit quaternion. */
 function mat3ToQuat(
   m00: number, m10: number, m20: number,
@@ -228,119 +171,6 @@ function mulQuat(a: QuatLike, b: QuatLike): QuatLike {
   const w = a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
   const len = Math.hypot(x, y, z, w) || 1
   return { x: x / len, y: y / len, z: z / len, w: w / len }
-}
-
-function applyMat3(
-  m00: number, m10: number, m20: number,
-  m01: number, m11: number, m21: number,
-  m02: number, m12: number, m22: number,
-  v: Vec3Like,
-): Vec3Like {
-  return {
-    x: m00 * v.x + m01 * v.y + m02 * v.z,
-    y: m10 * v.x + m11 * v.y + m12 * v.z,
-    z: m20 * v.x + m21 * v.y + m22 * v.z,
-  }
-}
-
-export interface PortalTransitResult {
-  readonly pos: Vec3Like
-  readonly rot: QuatLike
-  readonly vel: Vec3Like
-  readonly angvel: Vec3Like
-  readonly deltaQuat: QuatLike
-}
-
-/**
- * Compute momentum- and orientation-preserving exit state across `entry -> exit`.
- * Maps `-n_in -> +n_out` and `up_in -> up_out` via an exact proper rotation matrix `R_delta`
- * (det = +1). Between two upright ground portals, `R_delta` is a pure yaw around world Y so
- * wheeled vehicles emerge upright without spurious roll/pitch; on tilted walls/ramps, full 3D
- * pitch/roll is preserved naturally.
- */
-export function computePortalTransit(
-  entry: PortalPose,
-  exit: PortalPose,
-  posIn: Vec3Like,
-  rotIn: QuatLike,
-  velIn: Vec3Like,
-  angvelIn: Vec3Like,
-  bottomOffset: number,
-  groundAt: (x: number, z: number) => number,
-): PortalTransitResult {
-  const inF = orthonormalPortalFrame(entry.n, entry.up)
-  const outF = orthonormalPortalFrame(exit.n, exit.up)
-
-  // Entry basis M_in: col0 = cross(-n_in, up_in), col1 = up_in, col2 = n_in (so -col2 = -n_in = forward in).
-  const fIn: Vec3Tuple = [-inF.n[0], -inF.n[1], -inF.n[2]]
-  const rIn = normalizeTuple(crossTuple(fIn, inF.up), [1, 0, 0])
-  const uIn = inF.up
-  const zIn = inF.n
-
-  // Exit basis M_out: col0 = cross(+n_out, up_out), col1 = up_out, col2 = -n_out (so -col2 = +n_out = forward out).
-  const fOut: Vec3Tuple = [outF.n[0], outF.n[1], outF.n[2]]
-  const rOut = normalizeTuple(crossTuple(fOut, outF.up), [1, 0, 0])
-  const uOut = outF.up
-  const zOut: Vec3Tuple = [-outF.n[0], -outF.n[1], -outF.n[2]]
-
-  // R_delta = M_out * M_in^T (exact proper rotation, det = +1).
-  const m00 = rOut[0] * rIn[0] + uOut[0] * uIn[0] + zOut[0] * zIn[0]
-  const m10 = rOut[1] * rIn[0] + uOut[1] * uIn[0] + zOut[1] * zIn[0]
-  const m20 = rOut[2] * rIn[0] + uOut[2] * uIn[0] + zOut[2] * zIn[0]
-
-  const m01 = rOut[0] * rIn[1] + uOut[0] * uIn[1] + zOut[0] * zIn[1]
-  const m11 = rOut[1] * rIn[1] + uOut[1] * uIn[1] + zOut[1] * zIn[1]
-  const m21 = rOut[2] * rIn[1] + uOut[2] * uIn[1] + zOut[2] * zIn[1]
-
-  const m02 = rOut[0] * rIn[2] + uOut[0] * uIn[2] + zOut[0] * zIn[2]
-  const m12 = rOut[1] * rIn[2] + uOut[1] * uIn[2] + zOut[1] * zIn[2]
-  const m22 = rOut[2] * rIn[2] + uOut[2] * uIn[2] + zOut[2] * zIn[2]
-
-  const deltaQuat = mat3ToQuat(m00, m10, m20, m01, m11, m21, m02, m12, m22)
-
-  // Preserve bounded lateral & vertical entry offset inside the portal frame.
-  const relIn: Vec3Tuple = [posIn.x - entry.p[0], posIn.y - entry.p[1], posIn.z - entry.p[2]]
-  const maxOffset = PORTAL_RADIUS * 0.45
-  const lat = Math.max(-maxOffset, Math.min(maxOffset, dotTuple(relIn, rIn)))
-  const vert = Math.max(-PORTAL_GROUND_LIFT * 0.7, Math.min(maxOffset, dotTuple(relIn, uIn)))
-
-  // Always emerge cleanly clear of both the exit surface normal (wall portals with large Zorbs)
-  // and the local terrain floor so underground rescue or wall penetration never fires.
-  const safeBottom = Number.isFinite(bottomOffset) ? Math.max(0.5, bottomOffset) : 0.9
-  const exitClearance = PORTAL_EXIT_CLEARANCE + Math.max(0, safeBottom - 0.9) * 0.6
-
-  const outX = exit.p[0] + outF.n[0] * exitClearance + rOut[0] * lat + uOut[0] * vert
-  let outY = exit.p[1] + outF.n[1] * exitClearance + rOut[1] * lat + uOut[1] * vert
-  const outZ = exit.p[2] + outF.n[2] * exitClearance + rOut[2] * lat + uOut[2] * vert
-
-  const gy = groundAt(outX, outZ)
-  if (Number.isFinite(gy)) outY = Math.max(outY, gy + safeBottom)
-
-  // Transform velocity, enforce gentle exit speed floor along +n_out, and cap safely below 500 m/s.
-  const vel = applyMat3(m00, m10, m20, m01, m11, m21, m02, m12, m22, velIn)
-  const alongOut = vel.x * outF.n[0] + vel.y * outF.n[1] + vel.z * outF.n[2]
-  if (alongOut < PORTAL_EXIT_SPEED_FLOOR) {
-    const boost = PORTAL_EXIT_SPEED_FLOOR - alongOut
-    vel.x += outF.n[0] * boost
-    vel.y += outF.n[1] * boost
-    vel.z += outF.n[2] * boost
-  }
-  const speed = Math.hypot(vel.x, vel.y, vel.z)
-  if (speed > PORTAL_EXIT_SPEED_CAP) {
-    const s = PORTAL_EXIT_SPEED_CAP / speed
-    vel.x *= s; vel.y *= s; vel.z *= s
-  }
-
-  const angvel = applyMat3(m00, m10, m20, m01, m11, m21, m02, m12, m22, angvelIn)
-  const rot = mulQuat(deltaQuat, rotIn)
-
-  return {
-    pos: { x: outX, y: outY, z: outZ },
-    rot,
-    vel,
-    angvel,
-    deltaQuat,
-  }
 }
 
 /**

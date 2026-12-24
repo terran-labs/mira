@@ -79,6 +79,7 @@ import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
+import type { PortalPose } from '../gear/portal/portalMath'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
 import { bigRedAllowed, bigRedPush, bigRedSpeed } from '../gear/bigRedParams'
 import { waterSound } from '../gear/waterShotLook'
@@ -241,8 +242,11 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
-  /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
-  onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
+  /**
+   * The local vehicle was carried through a portal pair by `turn`, out of `exit` (#1075): carry
+   * the camera through the same turn.
+   */
+  onPortalTransit?(turn: THREE.Matrix4, exit: PortalPose): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
   onFreshArrival?(): void
   /** The host changed: the new host's id, the previous host's and why (newer rooms say). Once per change. */
@@ -790,9 +794,8 @@ export class NetClient implements System {
       wrapSize: () => this.wrapSize,
       inHand: () => this.gear.current === 'portal',
       cue: (name, at) => this.gearCue(name, at),
-      onTransit: (rot, pos) => {
-        this.ctx.onPortalTransit?.(rot, pos)
-        this.ctx.game.invalidatePostHistory?.()
+      onTransit: (turn, exit) => {
+        this.ctx.onPortalTransit?.(turn, exit)
         if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {
           this.sendTimer = 0
           this.sendState()

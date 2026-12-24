@@ -37,6 +37,7 @@ function makeVehicle(world: RAPIER.World, x: number, y: number, z: number): {
   object: THREE.Object3D
   teleportSeq: number
   teleportPose: (pos: THREE.Vector3, rot: THREE.Quaternion, vel: THREE.Vector3, ang: THREE.Vector3) => void
+  carryPose: (turn: THREE.Matrix4) => void
 } {
   const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, y, z))
   world.createCollider(RAPIER.ColliderDesc.cuboid(1, 0.6, 2), body)
@@ -53,6 +54,14 @@ function makeVehicle(world: RAPIER.World, x: number, y: number, z: number): {
       body.setAngvel(ang, true)
       object.position.copy(pos)
       object.quaternion.copy(rot)
+      v.teleportSeq++
+    },
+    carryPose(turn: THREE.Matrix4) {
+      const t = body.translation(), lv = body.linvel()
+      const at = new THREE.Vector3(t.x, t.y, t.z).applyMatrix4(turn)
+      body.setTranslation(at, true)
+      body.setLinvel(new THREE.Vector3(lv.x, lv.y, lv.z).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(turn)), true)
+      object.position.copy(at)
       v.teleportSeq++
     },
   }
@@ -145,18 +154,19 @@ describe('cross-gear portal transit, ±1024 m wrap seam, and degenerate aim/shot
       inHand: () => true,
     })
 
-    // Place Portal A right on the seam at -1023.5 facing -X, and Portal B at +1023 facing +X (exit emerges past +1024!).
+    // Place Portal A right on the seam at -1023.5 facing -X, and Portal B at +1023.9 facing +X (exit emerges past +1024!).
     expect(portals.placeLocalPose(0, { p: [-1023.5, 2.6, 0], n: [-1, 0, 0], up: [0, 1, 0] })).toBe(true)
-    expect(portals.placeLocalPose(1, { p: [1023, 2.6, 40], n: [1, 0, 0], up: [0, 1, 0] })).toBe(true)
+    expect(portals.placeLocalPose(1, { p: [1023.9, 2.6, 40], n: [1, 0, 0], up: [0, 1, 0] })).toBe(true)
 
     // Seed prevVehiclePos at +1023.5, then simulate a toroidal wrap jump to -1023.2 (moving +X through Portal A).
-    portals.fixedUpdate(1 / 60)
+    portals.postPhysics(1 / 60)
     vehicle.body.setTranslation({ x: -1023.2, y: 2.6, z: 0 }, true)
-    portals.fixedUpdate(1 / 60)
+    portals.postPhysics(1 / 60)
 
     expect(vehicle.teleportSeq).toBe(1)
-    // Exit at 1023 + 3.6 = 1026.6 wraps to -1021.4; supportBelow must be queried in canonical [-1024, 1024].
+    // 0.3 m through Portal A is 0.3 m out of Portal B: 1023.9 + 0.3 = 1024.2 wraps to -1023.8; supportBelow must be queried in canonical [-1024, 1024].
     const pos = vehicle.body.translation()
+    expect(pos.x).toBeCloseTo(-1023.8, 3)
     expect(pos.x).toBeGreaterThanOrEqual(-1024)
     expect(pos.x).toBeLessThan(1024)
     expect(queriedXs.length).toBeGreaterThan(0)

@@ -28,19 +28,21 @@ import { SparkBatch, type SparkSpec } from '../impact/SparkBatch'
 import { warmGear } from '../warm'
 import { gatewayGunOffered, portalAllowed, portalRange, portalReach } from './params'
 import {
-  PORTAL_COOLDOWN_S,
   PORTAL_GROUND_NORMAL_Y,
   PORTAL_MIN_SEPARATION,
+  PORTAL_RADIUS,
   PORTAL_WALL_CEIL_CLEARANCE,
   PORTAL_WALL_CLEARANCE,
   PORTAL_WALL_FLOOR_CLEARANCE,
   type PortalPose,
   type Vec3Tuple,
-  checkPortalCrossing,
   computePortalPlacement,
-  computePortalTransit,
   isFiniteVec3,
   orthonormalPortalFrame,
+  portalCrossedAt,
+  portalTurn,
+  shiftTurn,
+  turnPoint,
 } from './portalMath'
 import {
   PORTAL_COLOR_A,
@@ -55,7 +57,8 @@ export interface PortalVehicle {
   readonly object: THREE.Object3D
   readonly kind?: string
   readonly bottomOffset?: number
-  teleportPose(position: THREE.Vector3, rotation: THREE.Quaternion, linvel: THREE.Vector3, angvel: THREE.Vector3): void
+  /** Body, velocity, spin and drawn pose through one rigid move (Vehicle.carryPose). */
+  carryPose(turn: THREE.Matrix4): void
 }
 
 export interface PortalGunHooks {
@@ -66,8 +69,11 @@ export interface PortalGunHooks {
   inHand(): boolean
   /** Send local portal update to the room server. */
   send?(portal: PortalWire): void
-  /** Snap camera and invalidate temporal history right after local transit. */
-  onTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
+  /**
+   * The local vehicle has just been carried through a pair by `turn`, out of `exit` (imaged to
+   * where it landed). Whatever follows the vehicle, the camera first, goes through the same turn.
+   */
+  onTransit?(turn: THREE.Matrix4, exit: PortalPose): void
   /** Procedural audio shimmer/whoosh cue. */
   cue?(name: 'portalPlace' | 'portalTransit', at: THREE.Vector3): void
 }
@@ -79,6 +85,8 @@ interface PlacedPortal {
   pose: PortalPose
   /** Pop-in animation age in seconds. */
   age: number
+  /** Metres of open space behind the opening, up to FREE_PROBE_M: what a hull can pass into. */
+  free: number
   readonly mesh: THREE.Mesh
   readonly rig: PortalMaterialRig
   readonly pooled: boolean
@@ -103,13 +111,15 @@ const SPARK_CAP = 128
 /** Seconds a portal takes to tear open. It carries a vehicle from its first frame, as it always has. */
 const OPEN_SECONDS = 0.38
 
+/** How far behind an opening to look for rock, metres: past the reach of any hull, a Zorb included. */
+const FREE_PROBE_M = 6
+/** A hull's reach from its centre when its colliders cannot be read, metres. */
+const DEFAULT_REACH_M = 2.4
+
 const _rayOrigin = { x: 0, y: 0, z: 0 }
 const _rayDir = { x: 0, y: 0, z: 1 }
 const _probeRay = new RAPIER.Ray(_rayOrigin, _rayDir)
 const _tmpPos = new THREE.Vector3()
-const _tmpVel = new THREE.Vector3()
-const _tmpAng = new THREE.Vector3()
-const _tmpQuat = new THREE.Quaternion()
 const _tmpMat = new THREE.Matrix4()
 const _tmpRight = new THREE.Vector3()
 const _tmpUp = new THREE.Vector3()
@@ -147,7 +157,8 @@ export class PortalGun implements System {
   private fireWas = false
   private nextTouchSlot: 0 | 1 = 0
   private lastPlaceTime = -Infinity
-  private cooldownUntil = -Infinity
+  private reachBody = -1
+  private reach = DEFAULT_REACH_M
   private prevVehiclePos = new THREE.Vector3()
   private hasPrevPos = false
   private lastVehicleBody = -1
@@ -406,7 +417,6 @@ export class PortalGun implements System {
     this.hasPrevPos = false
     this.lastVehicleBody = -1
     this.lastPlaceTime = -Infinity
-    this.cooldownUntil = -Infinity
   }
 
   /** Shift live spark pool and local crossing history across toroidal world seams (`tileshift`). */
@@ -426,23 +436,15 @@ export class PortalGun implements System {
       this.placeFromAim(0)
     }
     this.fireWas = fire
+  }
 
-    if (!portalAllowed.value || this.pairs.size === 0) {
-      const v = this.hooks.localVehicle()
-      if (v && (typeof v.body.isValid !== 'function' || v.body.isValid())) {
-        const t = v.body.translation()
-        if (Number.isFinite(t.x + t.y + t.z)) {
-          this.prevVehiclePos.set(t.x, t.y, t.z)
-          this.hasPrevPos = true
-          this.lastVehicleBody = v.body.handle
-        }
-      }
-      return
-    }
-
+  /**
+   * After the step, so a vehicle whose centre passed through an opening during it is carried
+   * before it is next drawn, and is never shown beyond the opening on the side it left.
+   */
+  postPhysics(_dt: number): void {
     const vehicle = this.hooks.localVehicle()
-    if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return
-
+    if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) { this.hasPrevPos = false; return }
     const t = vehicle.body.translation()
     if (!Number.isFinite(t.x + t.y + t.z)) return
     if (!this.hasPrevPos || this.lastVehicleBody !== vehicle.body.handle) {
@@ -451,46 +453,25 @@ export class PortalGun implements System {
       this.lastVehicleBody = vehicle.body.handle
       return
     }
-
-    const currPos = _tmpPos.set(t.x, t.y, t.z)
-    const lv = vehicle.body.linvel()
-    const vel = _tmpVel.set(
-      Number.isFinite(lv.x) ? lv.x : 0,
-      Number.isFinite(lv.y) ? lv.y : 0,
-      Number.isFinite(lv.z) ? lv.z : 0,
-    )
-
-    if (this.game.time >= this.cooldownUntil) {
+    const curr = _tmpPos.set(t.x, t.y, t.z)
+    if (portalAllowed.value && this.pairs.size > 0) {
       const size = this.hooks.wrapSize()
-      // Re-image prevVehiclePos into currPos's toroidal tile so a ±1024 m wrap jump never forms
-      // a 2048 m phantom segment across the planet or misses a portal straddling the seam.
+      // Re-image the last position into this one's tile, so a wrap of the world between the two
+      // is not read as a line across the planet and a portal standing on the seam is not missed.
       if (size > 0) {
-        this.prevVehiclePos.x = nearestImage(this.prevVehiclePos.x, currPos.x, size)
-        this.prevVehiclePos.z = nearestImage(this.prevVehiclePos.z, currPos.z, size)
+        this.prevVehiclePos.x = nearestImage(this.prevVehiclePos.x, curr.x, size)
+        this.prevVehiclePos.z = nearestImage(this.prevVehiclePos.z, curr.z, size)
       }
-      // Zorbed vehicles ride with their rigid-body centre elevated by zorb.radius (bottomOffset ~5.35 m);
-      // expand crossing aperture strictly proportionally so rolling/bouncing Zorbs never skip ground portals.
-      const extraRadius = Math.max(0, (vehicle.bottomOffset ?? 0.9) - 0.9) * 0.65
-      let transited = false
       for (const pair of this.pairs.values()) {
         if (!pair.a || !pair.b) continue
-        const aImaged = this.imagedPose(pair.a.pose, currPos.x, currPos.z, size)
-        const bImaged = this.imagedPose(pair.b.pose, currPos.x, currPos.z, size)
-        if (checkPortalCrossing(aImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
-          this.performTransit(vehicle, aImaged, bImaged, pair.a.slot, pair.b.slot)
-          transited = true
-          break
-        }
-        if (checkPortalCrossing(bImaged, this.prevVehiclePos, currPos, vel, extraRadius)) {
-          this.performTransit(vehicle, bImaged, aImaged, pair.b.slot, pair.a.slot)
-          transited = true
+        if (this.cross(vehicle, pair.a, pair.b, curr, size) || this.cross(vehicle, pair.b, pair.a, curr, size)) {
+          const now = vehicle.body.translation()
+          curr.set(now.x, now.y, now.z)
           break
         }
       }
-      if (transited) return
     }
-
-    this.prevVehiclePos.copy(currPos)
+    this.prevVehiclePos.copy(curr)
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -543,86 +524,116 @@ export class PortalGun implements System {
     retire(this.root)
   }
 
-  private performTransit(
-    vehicle: PortalVehicle,
-    entry: PortalPose,
-    exit: PortalPose,
-    entrySlot: 0 | 1,
-    exitSlot: 0 | 1,
-  ): void {
-    if (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid()) return
-    const t = vehicle.body.translation()
-    const r = vehicle.body.rotation()
-    const lv = vehicle.body.linvel()
-    const av = vehicle.body.angvel()
-    if (!Number.isFinite(t.x + t.y + t.z + r.x + r.y + r.z + r.w)) return
+  /**
+   * Carry `vehicle` through `from` and out of `to` if its centre passed through `from` in the last
+   * step. One rigid move does all of it (portalMath.ts portalTurn): the vehicle comes out as far
+   * through the exit as it had gone into the entry, at the speed and the angle it went in.
+   *
+   * Two corrections are added to that move, and only where the place leaves no choice. Both go into
+   * the one turn, so the camera and everything else carried with the vehicle get them too.
+   *  - A lead. Where rock stands closer behind an opening than the hull reaches, the vehicle is
+   *    taken that much before its centre gets there, and set down that much out of the exit.
+   *    A portal with open air behind it has none.
+   *  - A lift, the least that keeps the hull as clear of the exit's ground as it was of the entry's.
+   */
+  private cross(vehicle: PortalVehicle, from: PlacedPortal, to: PlacedPortal, curr: THREE.Vector3, size: number): boolean {
+    const entry = this.imagedPose(from.pose, curr.x, curr.z, size)
+    const rest = vehicle.bottomOffset ?? 0.9
+    const reach = this.reachOf(vehicle, rest)
+    const leadIn = Math.max(0, reach - from.free), leadOut = Math.max(0, reach - to.free)
+    // A Zorb's centre rides high above the ground: widen the opening for it in proportion.
+    const radius = PORTAL_RADIUS + Math.min(PORTAL_RADIUS, Math.max(0, rest - 0.9) * 0.65)
+    if (portalCrossedAt(entry, this.prevVehiclePos, curr, radius, leadIn) === null) return false
+
+    let turn = portalTurn(entry, to.pose)
+    const lead = leadIn + leadOut
+    if (lead > 0) turn = shiftTurn(turn, to.pose.n[0] * lead, to.pose.n[1] * lead, to.pose.n[2] * lead)
     const terrain = this.hooks.terrain()
-    const size = this.hooks.wrapSize()
-    const exitProbeY = exit.p[1] + 2.0
+    const wrap = (v: number) => size > 0 ? wrapCoord(v, size) : v
+    let land = turnPoint(turn, curr)
+    const groundIn = this.supportHeight(terrain, wrap(curr.x), curr.y + 1.5, wrap(curr.z))
+    const groundOut = this.supportHeight(terrain, wrap(land.x), land.y + 1.5, wrap(land.z))
+    if (Number.isFinite(groundOut)) {
+      const clear = Number.isFinite(groundIn) ? Math.min(rest, Math.max(0, curr.y - groundIn)) : rest
+      const lift = groundOut + clear - land.y
+      if (lift > 0) turn = shiftTurn(turn, 0, lift, 0)
+    }
+    // Land on the canonical copy of a wrapping world, inside its live colliders.
+    land = turnPoint(turn, curr)
+    if (size > 0) turn = shiftTurn(turn, wrapCoord(land.x, size) - land.x, 0, wrapCoord(land.z, size) - land.z)
+    for (let i = 0; i < 16; i++) if (!Number.isFinite(turn[i])) return false
 
-    const result = computePortalTransit(
-      entry,
-      exit,
-      t,
-      r,
-      {
-        x: Number.isFinite(lv.x) ? lv.x : 0,
-        y: Number.isFinite(lv.y) ? lv.y : 0,
-        z: Number.isFinite(lv.z) ? lv.z : 0,
-      },
-      {
-        x: Number.isFinite(av.x) ? av.x : 0,
-        y: Number.isFinite(av.y) ? av.y : 0,
-        z: Number.isFinite(av.z) ? av.z : 0,
-      },
-      vehicle.bottomOffset ?? 0.9,
-      (x, z) => this.supportHeight(terrain, size > 0 ? wrapCoord(x, size) : x, exitProbeY, size > 0 ? wrapCoord(z, size) : z),
-    )
-
-    if (
-      !Number.isFinite(result.pos.x + result.pos.y + result.pos.z)
-      || !Number.isFinite(result.rot.x + result.rot.y + result.rot.z + result.rot.w)
-    ) return
-
-    // Wrap exit coordinates into canonical [-size/2, size/2) when crossing the toroidal seam so
-    // the vehicle lands directly inside active terrain/cavern colliders with zero 1-tick jump.
-    const outX = size > 0 ? wrapCoord(result.pos.x, size) : result.pos.x
-    const outZ = size > 0 ? wrapCoord(result.pos.z, size) : result.pos.z
-    _tmpPos.set(outX, result.pos.y, outZ)
-    _tmpQuat.set(result.rot.x, result.rot.y, result.rot.z, result.rot.w)
-    if (_tmpQuat.lengthSq() > 1e-8) _tmpQuat.normalize()
-    else _tmpQuat.set(0, 0, 0, 1)
-    _tmpVel.set(
-      Number.isFinite(result.vel.x) ? result.vel.x : 0,
-      Number.isFinite(result.vel.y) ? result.vel.y : 0,
-      Number.isFinite(result.vel.z) ? result.vel.z : 0,
-    )
-    _tmpAng.set(
-      Number.isFinite(result.angvel.x) ? result.angvel.x : 0,
-      Number.isFinite(result.angvel.y) ? result.angvel.y : 0,
-      Number.isFinite(result.angvel.z) ? result.angvel.z : 0,
-    )
-
-    vehicle.teleportPose(_tmpPos, _tmpQuat, _tmpVel, _tmpAng)
-    this.prevVehiclePos.copy(_tmpPos)
-    this.cooldownUntil = this.game.time + PORTAL_COOLDOWN_S
+    _tmpMat.fromArray(turn)
+    vehicle.carryPose(_tmpMat)
+    const out = vehicle.body.translation()
     this.syncWorldTransforms()
 
-    // Re-image both ends around the post-transit exit position so sparks & audio spawn locally.
-    const entryLocal = this.imagedPose(entry, _tmpPos.x, _tmpPos.z, size)
-    const exitLocal = this.imagedPose(exit, _tmpPos.x, _tmpPos.z, size)
-    this.burstSparks(entryLocal, entrySlot, 18)
-    this.burstSparks(exitLocal, exitSlot, 24)
-    this.burstPlasma(entryLocal, entrySlot, 1.6, 2.6)
-    this.burstPlasma(exitLocal, exitSlot, 2, 3.4)
+    // Both ends imaged to where the vehicle now is, so the sparks and the sound are beside it.
+    const entryLocal = this.imagedPose(from.pose, out.x, out.z, size)
+    const exitLocal = this.imagedPose(to.pose, out.x, out.z, size)
+    // A ring of sparks at each rim. No ball of gas in the middle any more: the vehicle now comes
+    // out of the middle, and a flash there is a jolt of its own.
+    this.burstSparks(entryLocal, from.slot, 18)
+    this.burstSparks(exitLocal, to.slot, 24)
     emitDisturbance(exitLocal.p[0], exitLocal.p[1], exitLocal.p[2], 3.5, this.hooks.self(), DISTURBANCE_LASER)
-    try { this.hooks.cue?.('portalTransit', _tmpPos) } catch { /* audio cue optional */ }
+    try { this.hooks.cue?.('portalTransit', _tmpSparkPos.set(out.x, out.y, out.z)) } catch { /* audio cue optional */ }
+    this.hooks.onTransit?.(_tmpMat, exitLocal)
+    return true
+  }
 
-    if (this.hooks.onTransit) {
-      this.hooks.onTransit(_tmpQuat, _tmpPos)
-    } else {
-      this.game.invalidatePostHistory?.()
+  /** How far the hull reaches from its centre, metres: the furthest corner of its solid colliders. */
+  private reachOf(vehicle: PortalVehicle, rest: number): number {
+    if (this.reachBody !== vehicle.body.handle) {
+      this.reachBody = vehicle.body.handle
+      let reach = 0
+      try {
+        for (let i = 0; i < vehicle.body.numColliders(); i++) {
+          const collider = vehicle.body.collider(i)
+          if (collider.isSensor()) continue
+          const at = collider.translationWrtParent?.()
+          const shape = collider.shape as unknown as { halfExtents?: { x: number; y: number; z: number }; radius?: number; halfHeight?: number }
+          const size = shape.halfExtents
+            ? Math.hypot(shape.halfExtents.x, shape.halfExtents.y, shape.halfExtents.z)
+            : (shape.radius ?? DEFAULT_REACH_M) + (shape.halfHeight ?? 0)
+          const far = (at ? Math.hypot(at.x, at.y, at.z) : 0) + size
+          if (Number.isFinite(far)) reach = Math.max(reach, far)
+        }
+      } catch { reach = 0 }
+      this.reach = reach > 0 ? Math.min(reach, FREE_PROBE_M) : DEFAULT_REACH_M
     }
+    // In a Zorb the ball is the hull.
+    return rest > 0.9 ? Math.max(this.reach, rest) : this.reach
+  }
+
+  /**
+   * Metres of open space behind an opening, looked for at its middle and at hull height below it.
+   * By the terrain's own height function, which is there however far away the portal is, and by
+   * the fixed colliders that are loaded, which is how a cavern's wall is found.
+   */
+  private freeBehind(pose: PortalPose): number {
+    const terrain = this.hooks.terrain()
+    const size = this.hooks.wrapSize()
+    const wrap = (v: number) => size > 0 ? wrapCoord(v, size) : v
+    let free = FREE_PROBE_M
+    for (const drop of [0, PORTAL_RADIUS * 0.3]) {
+      _rayOrigin.x = pose.p[0] - pose.up[0] * drop; _rayOrigin.y = pose.p[1] - pose.up[1] * drop; _rayOrigin.z = pose.p[2] - pose.up[2] * drop
+      _rayDir.x = -pose.n[0]; _rayDir.y = -pose.n[1]; _rayDir.z = -pose.n[2]
+      _probeRay.origin = _rayOrigin
+      _probeRay.dir = _rayDir
+      const hit = this.game.world?.castRay(_probeRay, free, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, TERRAIN_RAY_GROUPS)
+      const parent = hit?.collider.parent()
+      if (hit && (!parent || parent.isFixed()) && hit.timeOfImpact < free) free = Math.max(0, hit.timeOfImpact)
+    }
+    for (let s = 0.4; s <= free; s += 0.4) {
+      for (const drop of [0, PORTAL_RADIUS * 0.3]) {
+        const x = pose.p[0] - pose.n[0] * s - pose.up[0] * drop
+        const y = pose.p[1] - pose.n[1] * s - pose.up[1] * drop
+        const z = pose.p[2] - pose.n[2] * s - pose.up[2] * drop
+        const ground = this.supportHeight(terrain, wrap(x), y + 0.5, wrap(z))
+        if (Number.isFinite(ground) && ground > y) return s - 0.4
+      }
+    }
+    return free
   }
 
   private setPortal(owner: number, slot: 0 | 1, pose: PortalPose, localEffect: boolean): void {
@@ -635,6 +646,7 @@ export class PortalGun implements System {
     if (existing) {
       existing.pose = pose
       existing.age = 0.05
+      existing.free = this.freeBehind(pose)
     } else {
       let rig: PortalMaterialRig
       let mesh: THREE.Mesh
@@ -659,7 +671,7 @@ export class PortalGun implements System {
       mesh.name = `portal-${owner}-${slot === 0 ? 'a' : 'b'}`
       mesh.frustumCulled = true
       mesh.visible = true
-      const created: PlacedPortal = { owner, slot, pose, age: 0.05, mesh, rig, pooled }
+      const created: PlacedPortal = { owner, slot, pose, age: 0.05, free: this.freeBehind(pose), mesh, rig, pooled }
       if (slot === 0) pair.a = created
       else pair.b = created
     }

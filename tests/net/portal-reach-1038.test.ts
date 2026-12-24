@@ -154,7 +154,7 @@ describe('what its owner sees when the room refuses a portal', () => {
       simTime += 1 / 60
       body.setTranslation({ x, y: 5, z }, true)
       body.setLinvel({ x: 0, y: 0, z: -18 }, true)
-      gun.fixedUpdate(1 / 60)
+      gun.postPhysics(1 / 60)
     }
   }
 
@@ -165,7 +165,7 @@ describe('what its owner sees when the room refuses a portal', () => {
     simTime = 10; carried = 0; answered = 0
     world = new RAPIER.World({ x: 0, y: 0, z: 0 })
     body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 5, 0))
-    const vehicle = { body, bottomOffset: 0.9, teleportPose: () => { carried++ } } as unknown as PortalVehicle
+    const vehicle = { body, bottomOffset: 0.9, carryPose: () => { carried++ } } as unknown as PortalVehicle
     const game = {
       scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), world,
       input: { state: { fire: false }, external: { fire: false }, suspended: false },
