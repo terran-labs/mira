@@ -5,6 +5,7 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   dolphinJoints, dolphinSkin, reefFishGeometry, REEF_FISH_LENGTH, turtleJoints, turtleSkin,
   octopusJoints, octopusSkin, gardenEelGeometry, pufferJoints, pufferSkin,
+  sandGrazerJoints, sandGrazerSkin, sandRayJoints, sandRaySkin, silverFishGeometry, SILVER_FISH_LENGTH,
 } from '../../src/world/creatures/seaFauna/models'
 
 type Levels = (THREE.BufferGeometry | undefined)[]
@@ -51,8 +52,8 @@ function check(label: string, batch: Sample, joints: Parts, skin: Parts, names: 
     geometry(id).forEach((g, i) => {
       if (!g && id === 'eyes' && i > 0) return
       totals[i] += inspect(g!)
-      if (id.endsWith('L')) {
-        const right = id.slice(0, -1) + 'R'
+      if (/L\d*$/.test(id)) {
+        const right = id.replace(/L(\d*)$/, 'R$1')
         const a = g!.attributes.position, b = geometry(right)[i]!.attributes.position
         expect(a.count).toBe(b.count)
         const points = Array.from({ length: b.count }, (_, n) =>
@@ -179,6 +180,46 @@ it('keeps every garden eel bend anchored at the burrow', () => {
     mesh.dispose()
   }
   console.info('Garden eel', totals)
+})
+
+it.each([false,true])('keeps the grazing lip on the head and the paddle on the tail (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const j = sandGrazerJoints(new THREE.Group(), .55)
+  expect(j.lip.parent).toBe(j.head)
+  expect(j.fluke.parent).toBe(j.tail2)
+  check('Sand grazer',ctx.batch,j,sandGrazerSkin(ctx,j),
+    ['chest','head','lip','tail1','tail2','fluke','flipperL','flipperR'],[9000,4000,1200])
+  ctx.palette.dispose()
+})
+
+it.each([false,true])('carries both outer ray panels with their inner hinges (mobile %s)', mobile => {
+  const ctx = sample(mobile)
+  const j = sandRayJoints(new THREE.Group())
+  expect(j.wingL2.parent).toBe(j.wingL1)
+  expect(j.wingR2.parent).toBe(j.wingR1)
+  check('Sand ray',ctx.batch,j,sandRaySkin(ctx,j),
+    ['body','wingL1','wingL2','wingR1','wingR2','tail1','tail2'],[8000,3500,900])
+  ctx.palette.dispose()
+})
+
+function schoolMesh(mesh: THREE.BufferGeometry, length: number, budget: number) {
+  const n = inspect(mesh)
+  expect(n).toBeLessThanOrEqual(budget)
+  const {position,uv} = mesh.attributes
+  const u = []
+  for (let i=0;i<position.count;i++) {
+    u.push(uv.getX(i))
+    expect(uv.getX(i)).toBeCloseTo(.5-position.getX(i)/length,6)
+  }
+  expect(Math.min(...u)).toBe(0)
+  expect(Math.max(...u)).toBe(1)
+  mesh.dispose()
+  return n
+}
+
+it('keeps the silver school bend continuous through the fork', () => {
+  const totals = ([0,1,2] as const).map(i => schoolMesh(silverFishGeometry(i),SILVER_FISH_LENGTH,[300,120,40][i]))
+  console.info('Silver fish',totals)
 })
 
 it.each([false, true])('keeps the turtle skinned, smooth and within budget (mobile %s)', mobile => {
