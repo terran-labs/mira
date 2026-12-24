@@ -312,7 +312,12 @@ export function iceTopGrid(data: TerrainData, plan: LeadPlan): Float32Array {
     for (let ix = 0; ix < n; ix++) {
       const x = -half + ix * cell
       const i = iz * n + ix
-      const drop = shelfDrop(leadEdgeAt(plan, x, z), plan.shelf)
+      // The drop starts one grid cell inside the drawn edge. The collider and the liquid queries are
+      // this grid, interpolated between samples; starting a cell in means no interpolated dip ever
+      // reaches outside the hole the ice is cut with (seaIce.ts), so wherever ice is drawn there is
+      // ice to stand on. Inside the hole's first cell the shelf mesh shows the ice just under the
+      // surface, which is where a vehicle stands.
+      const drop = shelfDrop(leadEdgeAt(plan, x, z) + cell, plan.shelf)
       // Where the slope runs below the bed the bed is the bottom; the ice top is clamped a little under it.
       const bed = data.heights[i] - UNDER_BED
       out[i] = drop === 0 ? sea : Math.max(bed, sea - drop)
@@ -339,3 +344,34 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
   return h11 + (grid[i + n] - h11) * (1 - fx) + (grid[i + 1] - h11) * (1 - fz)
 }
 
+
+/**
+ * The submerged shelf as a mesh: every grid cell where the ice top lies below the sea level and
+ * above the bed, on the same triangles as the ice collider (HeightSampler's split), so the ramp a
+ * player sees under the lead's water is exactly the ramp they drive up. Positions are in world
+ * metres on the tile; `null` when there is no shelf.
+ */
+export function shelfGeometry(data: TerrainData, plan: LeadPlan, tops: Float32Array): { positions: Float32Array; indices: Uint32Array } | null {
+  const n = data.resolution, cell = data.cell, half = data.size / 2, sea = plan.sea, h = data.heights
+  const wet = (i: number) => tops[i] < sea - LEAD_WATER_EPS && tops[i] > h[i] - 0.5
+  const index = new Int32Array(n * n).fill(-1)
+  const pos: number[] = [], idx: number[] = []
+  const vertex = (i: number): number => {
+    if (index[i] < 0) {
+      index[i] = pos.length / 3
+      const ix = i % n, iz = (i - ix) / n
+      // A centimetre under the sea at the rim, so the shelf never shares the water surface's plane.
+      pos.push(-half + ix * cell, Math.min(sea - 0.01, Math.max(tops[i], h[i])), -half + iz * cell)
+    }
+    return index[i]
+  }
+  for (let iz = 0; iz < n - 1; iz++) for (let ix = 0; ix < n - 1; ix++) {
+    const i = iz * n + ix
+    if (!wet(i) && !wet(i + 1) && !wet(i + n) && !wet(i + n + 1)) continue
+    const a = vertex(i), b = vertex(i + 1), c = vertex(i + n), d = vertex(i + n + 1)
+    // Wound to face up (+Y), split as the collider is: (00, 10, 01) and (11, 01, 10).
+    idx.push(a, c, b, d, b, c)
+  }
+  if (!idx.length) return null
+  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx) }
+}

@@ -13,10 +13,11 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGridCollider, createTerrainCollider } from '../../src/world/terrain/collider'
 import {
-  LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads,
+  LEAD_LAND_CLEAR, LEAD_MIN_DEPTH, LEAD_SITE_CLEAR, LEAD_WATER_EPS, iceTopAt, iceTopGrid, leadEdgeAt, nearestLead, planLeads, shelfGeometry,
   type LeadOptions, type LeadPlan, type LeadPoint,
 } from '../../src/world/terrain/seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
+import { seaLeadEdgeFromSlots, updateSeaLeadSlots } from '../../src/world/terrain/seaIce'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
@@ -112,5 +113,44 @@ describe('the cast can find a lead cheaply', () => {
     expect(got).not.toBeNull()
     expect(Math.hypot(out.hx, out.hz)).toBeCloseTo(1, 6)
     expect(out.edge).toBeCloseTo(leadEdgeAt(plan, (ax + bx) / 2 + 3, (az + bz) / 2), 6)
+  })
+})
+
+describe('what is drawn open is what the physics calls water', () => {
+  it.each([373048, 4242])('seed %i: across each lead and its shelf, the ice is cut exactly where the water is liquid', seed => {
+    const { data, sea } = glacial(seed)
+    const plan = planLeads(data, sea, options())
+    const tops = iceTopGrid(data, plan)
+    let checked = 0
+    for (let c = 0; c < plan.count; c++) {
+      const [ax, az, bx, bz, r] = Array.from(plan.caps.subarray(c * 5, c * 5 + 5))
+      const mx = (ax + bx) / 2, mz = (az + bz) / 2
+      // The look's uniforms as the camera standing at this lead would set them.
+      updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, mx, mz, sea)
+      for (let k = -30; k <= 30; k++) {
+        const x = mx + k * (r + 8) / 30, z = mz + (k % 4) * 1.3
+        const edge = leadEdgeAt(plan, x, z)
+        if (Math.abs(edge) < 0.12) continue // the 8 cm band where the shelf meets the surface
+        const drawnOpen = seaLeadEdgeFromSlots(x, z) < 0
+        const water = iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS
+        // The hole is drawn exactly at the plan's edge.
+        expect(drawnOpen).toBe(edge < 0)
+        // Water to the physics only inside the drawn hole, and everywhere past its first cell: ice
+        // is never drawn over water, and the first cell is the shelf showing just under the surface.
+        if (water) expect(edge).toBeLessThan(0)
+        if (edge < -data.cell - 0.12) expect(water).toBe(true)
+        checked++
+      }
+    }
+    expect(checked).toBeGreaterThan(100)
+  })
+
+  it('with no leads planned, nothing is cut and there is no shelf', () => {
+    const { data, sea } = glacial(373048)
+    const plan = planLeads(data, sea, { ...options(), leads: 0, pools: 0 })
+    expect(plan.count).toBe(0)
+    updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, data.size, 0, 0, sea)
+    expect(seaLeadEdgeFromSlots(0, 0)).toBeGreaterThan(0)
+    expect(shelfGeometry(data, plan, iceTopGrid(data, plan))).toBeNull()
   })
 })

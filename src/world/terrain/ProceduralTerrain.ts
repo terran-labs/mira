@@ -28,8 +28,8 @@ import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { createTerrainColliders, recenterTerrainColliders } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, seaFrozen, updateSeaLeadSlots } from './seaIce'
-import { LEAD_WATER_EPS, emptyLeadPlan, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
+import { createSeaIceCollider, seaFrozen, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { LEAD_WATER_EPS, emptyLeadPlan, leadEdgeAt, shelfGeometry, iceTopAt, iceTopGrid, planLeads, type LeadPlan } from './seaLeads'
 import { seaLeadCount, seaLeadLength, seaLeadPools, seaLeadShelf, seaLeadWidth } from '../../../shared/seaLeadParams'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
@@ -525,7 +525,7 @@ export class ProceduralTerrain implements Terrain {
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
         updateCurve(game.camera.position, this.size)
         // The open leads nearest the camera, for the ice's look (#892).
-        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z)
+        updateSeaLeadSlots(this.leadPlan.caps, this.leadPlan.shapes, this.leadPlan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.leadPlan.sea)
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
@@ -887,6 +887,8 @@ export class ProceduralTerrain implements Terrain {
     const o = { leads, pools, width, length, shelf }
     this.leadPlan = frozen ? planLeads(this.data, sea, o) : emptyLeadPlan(this.data.size, sea, shelf)
     this.iceTops = this.leadPlan.count ? iceTopGrid(this.data, this.leadPlan) : null
+    const plan = this.leadPlan, tops = this.iceTops
+    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), tops ? shelfGeometry(this.data, plan, tops) : null)
     this.liquidCacheCount = 0
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
@@ -2538,6 +2540,7 @@ export class ProceduralTerrain implements Terrain {
     }
     if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
     updateSeaLeadSlots(new Float64Array(0), new Int32Array(1), 0, 0, 0, 0)
+    setSeaLeads(false, () => Infinity, null)
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
   }
 }
