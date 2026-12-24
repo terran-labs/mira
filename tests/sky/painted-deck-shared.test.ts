@@ -23,7 +23,7 @@ const shared = (on: boolean) => { params.set(weatherShared.def.id, on ? 1 : 0); 
 /** The deck's opacity as a shader built now. Three's running numbers in names are counted from the first. */
 function shader(deck: ReturnType<typeof createPaintedDeck>): string {
   const material = new THREE.MeshBasicNodeMaterial(), plane = new THREE.PlaneGeometry(2, 2), seen = new Map<string, string>()
-  material.fragmentNode = vec4(deck.opacity(positionLocal.normalize(), vec3(0, 100, 0)))
+  material.fragmentNode = vec4(deck.opacity(positionLocal.normalize(), vec3(0, 100, 0), 1))
   try {
     return buildStages(new THREE.Mesh(plane, material), THREE.WGSLNodeBuilder).fragment
       .replace(/\b([A-Za-z]\w*?_?)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
