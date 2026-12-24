@@ -21,6 +21,8 @@ interface LoftOptions {
   grain?: number
   axis?: [number, number, number]
   direction?: number
+  /** Comb guard hair down from the spine, with this much sweep back along the loft. */
+  drape?: number
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
@@ -180,7 +182,7 @@ export class Sculpt {
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1 }: LoftOptions) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, steps = 2, coat: fur = 0, grain = 1, axis, drape, direction = -1 }: LoftOptions) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -233,7 +235,11 @@ export class Sculpt {
         const top = Math.cos(angle), flank = Math.sin(angle)
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
-        this.vertex(sPt, shade, u, k * wraps * invCount)
+        if (drape !== undefined) {
+          // Unroll either flank from the spine. The shared hair grain runs along U.
+          const fall = Math.min(k, count - k) * wraps * invCount
+          this.vertex(sPt, shade, fall, u + drape * fall + .04 * Math.sin(5 * u + 3 * fall))
+        } else this.vertex(sPt, shade, u, k * wraps * invCount)
         if (i && k) {
           const end = start + k
           const base = previousRing + k - 1
@@ -248,24 +254,37 @@ export class Sculpt {
           const t = this.random() * tau
           const top = Math.cos(t), flank = Math.sin(t)
           const n = new V().copy(sUp).multiplyScalar(top / rh).addScaledVector(sSide, flank / rw).normalize()
-          sAcross.crossVectors(n, sTangent).normalize()
+          const combed = drape !== undefined
+          if (combed) {
+            // Project gravity onto the coat. At the spine the locks lie back along the ridge.
+            sTip.set(0, -1, 0).addScaledVector(n, n.y).addScaledVector(sTangent, -drape)
+            sTip.addScaledVector(n, -sTip.dot(n)).normalize()
+          }
+          sAcross.crossVectors(n, combed ? sTip : sTangent).normalize()
           const length = coat * (.35 + this.random() * .9)
           const w = length * (.065 + .09 * this.random())
           sPt.copy(center).addScaledVector(sUp, top * rh).addScaledVector(sSide, flank * rw)
           sPt.addScaledVector(sTangent, (this.random() - .5) * Math.min(length, spanHalf))
-          sShade.copy(shadeAt(sPt, top, flank, along)).multiplyScalar(.54 + this.random() * 1.08)
+          const tint = this.random()
+          sShade.copy(shadeAt(sPt, top, flank, along)).multiplyScalar(combed ? .75 + tint * .38 : .54 + tint * 1.08)
           const idx = this.b.positions.length / 3
           this.b.fringe.push([idx, n])
-          sTip.copy(sPt).addScaledVector(n, length * .38).addScaledVector(sTangent, direction * length)
-          sTip.y -= length * .24
+          if (combed) {
+            sTip.multiplyScalar(length).add(sPt).addScaledVector(n, length * (.15 + .16 * tint))
+            sTip.y -= length * .16
+          } else {
+            sTip.copy(sPt).addScaledVector(n, length * .38).addScaledVector(sTangent, direction * length)
+            sTip.y -= length * .24
+          }
           sPt.addScaledVector(n, -.14 * length)
           sV0.copy(sPt).addScaledVector(sAcross, -w)
           sV1.copy(sPt).addScaledVector(sAcross, w)
           this.vertex(sV0, sShade, .2, .3)
-          this.vertex(sV1, sShade, .2, .3)
+          this.vertex(sV1, sShade, .2, combed ? .33 : .3)
+          if (combed) sShade.multiplyScalar(1.22)
           this.vertex(sTip, sShade, .28, .3)
           // Back-facing tufts are naturally culled by the solid coat material.
-          if (direction > 0) this.b.indices.push(idx, idx + 2, idx + 1)
+          if (combed || direction > 0) this.b.indices.push(idx, idx + 2, idx + 1)
           else this.b.indices.push(idx, idx + 1, idx + 2)
         }
       }
