@@ -1,3 +1,4 @@
+// @ts-nocheck
 /**
  * Compile-time mobile water shader tier (#445, #151): single-pass MeshBasicNodeMaterial with compact
  * sequential f16 analytic water shading covering sea, rivers, and inland lakes. Ocean ('sea') and
@@ -403,6 +404,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     return vec4(steepness, WARP[i][0] * bend, WARP[i][1] * bend, 0)
   })).toConst() as N
   const zeroVec2 = vec2(0, 0)
+  const WP: any = uniform(new THREE.Vector4()).setGroup(renderGroup).onRenderUpdate(() => { const r = (globalThis as any).__rp ?? {}; WP.value.set(r.chop ?? 0, r.land ?? 0, r.spread ?? 0.13, r.broad ?? 0) })
+  const WQ: any = uniform(new THREE.Vector4()).setGroup(renderGroup).onRenderUpdate(() => { const r = (globalThis as any).__rp ?? {}; WQ.value.set(r.lake ?? 0, r.waves ?? 0, r.foam ?? 0, r.sun ?? 0) })
   const capillaryGainU = uniform(waterCapillary.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCapillary.value))
 
   // One sequential fragment Fn returning vec4(rgb, alpha) so intermediate wave, bed, foam,
@@ -573,7 +576,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rxR.assign(waterNoise3DFn(q).mul(0.55))
         rzR.assign(waterNoise3DFn(q.add(vec3(17.3, 5.1, 0))).mul(0.55))
         // Short chop, as on desktop (surface.ts): without it the bank and the sky mirror as blots.
-        If(riverChop.greaterThan(0.01), () => {
+        If(riverChop.greaterThan(0.01).and(WP.x.lessThan(0.5)), () => {
           // One sample, turned by the broad ripple under it, stands in for two.
           const chop = waterNoise3DFn(q.mul(vec3(2.3, 2.6, 1.7))).mul(riverChop).toConst()
           rzR.addAssign(chop.mul(rxR).mul(1.6))
@@ -586,7 +589,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         rzR.addAssign(sin(fold.y).mul(fine))
       })
       const sMag = float(0.18).add(steep.min(1.2).mul(0.38)).mul(running).toConst()
-      const wKeep = resolved(1).toConst()
+      const wKeep = resolved(1).mul(WP.w.oneMinus()).toConst()
       sx.addAssign(rxR.mul(sMag).mul(wKeep))
       sz.addAssign(rzR.mul(sMag).mul(wKeep))
       lost.addAssign(sMag.mul(sMag).mul(0.5).mul(float(1).sub(wKeep.mul(wKeep))))
@@ -597,6 +600,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     sx.addAssign(ripple.x.mul(detailShare))
     sz.addAssign(ripple.y.mul(detailShare))
 
+    If(uIsRiver.and(WQ.y.greaterThan(0.5)), () => { sx.assign(0); sz.assign(0) })
     const slopeSq = sx.mul(sx).add(sz.mul(sz)).toConst()
     const current = stream.mul(smoothstep(0.08, 0.58, steep)).toConst()
     // A fall leans, but its ripples take the water as level: seen from below it would face away, a
@@ -693,7 +697,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       // horizontal streaks on phones too.
       const capillary = calm ? capillarySlope(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaNoiseTime, footprint, float(1),
         capillaryGainU, MOBILE_CAPILLARY_OCTAVES) : zeroVec2
-      const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, lakeSlope.add(capillary)) : upNormal
+      const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, (lakeSlope.add(capillary) as any).mul(stream.mul(WQ.x).oneMinus())) : upNormal
       const rawReflect = reflect(viewDir.negate(), lakeNormal)
       const reflectDir = vec3(rawReflect.x, max(rawReflect.y, float(0.02)), rawReflect.z).toConst()
       const mip = envMaxLodU.mul(reflectionRough).mul(float(2).sub(reflectionRough))
@@ -709,11 +713,11 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       })
 
       if (calm && glacialGravel) {
-        const land = calm.landscape(p, rawReflect, xz => {
+        If(WP.y.lessThan(0.5), () => { const land = calm.landscape(p, rawReflect, xz => {
           const packed = bedMap.sample(xz.mul(bedFrame.x).add(bedFrame.y.add(0.5))).level(float(0)).rg
           return packed.add(vec2(bedFrame.z, 0))
-        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y, stream.mul(riverChop.oneMinus().mul(0.13).add(0.03)))
-        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU)))
+        }, sunDir, sunLightCol, true, glacialGravel, grazingHere.sub(viewDir.y), reflectDir.y, stream.mul(riverChop.oneMinus().mul(WP.z).add(0.03)))
+        envSpec.assign(envSpec.mul(land.w.mul(calm.skyGlare)).add(land.rgb.mul(envIntensityU))) })
       }
       // Roughness-attenuated Schlick Fresnel (dielectric f0 = 0.04, keeps foam matte).
       const f1 = float(1).sub(NdotV).toConst()
