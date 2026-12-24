@@ -17,11 +17,12 @@ import { GROTTO_SPECIES } from '../../src/world/terrain/grottoSpecies'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { canopySpace } from '../../src/world/terrain/plantOrder'
 import {
-  CROWN_ENTRY, CROWN_SHARE, PlantSpace, mushroomStack, plantStack, profileFrom, stacksClash, type PlantStack,
+  CROWN_ENTRY, CROWN_SHARE, PlantSpace, SLIDE_MAX, mushroomStack, plantStack, profileFrom, seat, stacksClash, type PlantStack,
 } from '../../src/world/terrain/plantSpace'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildTropicFloraLayout, tropicCanopyStack } from '../../src/world/terrain/tropicFlora/tropicLayout'
+import { wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const WORLD = 1024
@@ -69,6 +70,23 @@ describe('a plant\'s room (plantSpace.ts)', () => {
     expect(space.mayStand(plantStack(pole, 'other', at(-WORLD / 2 + 0.2, 0)))).toBe(false)
     expect(space.mayStand(plantStack(pole, 'other', at(-WORLD / 2 + 3, 0)))).toBe(true)
   })
+
+  it('slides a clashing plant straight away until it stands clear, and drops it where it may not go', () => {
+    const space = new PlantSpace(WORLD)
+    space.stand(plantStack(pole, 'pole', at(0, 0)))
+    const stackOf = (p: { x: number; z: number }) => plantStack(pole, 'other', at(p.x, p.z))
+    const anywhere = { moved: (_: { x: number; z: number }, x: number, z: number) => ({ x, z }) }
+    // 0.6 m east of the standing pole: it slides east, the way it already leans, and no further than the limit.
+    const slid = seat(space, { x: 0.6, z: 0 }, stackOf, anywhere)
+    expect(slid).not.toBeNull()
+    expect(slid!.x).toBeGreaterThan(0.6)
+    expect(slid!.z).toBeCloseTo(0, 6)
+    expect(slid!.x - 0.6).toBeLessThanOrEqual(SLIDE_MAX + 1e-6)
+    expect(space.mayStand(plantStack(pole, 'third', at(slid!.x, 0)))).toBe(false)
+    // Ground that refuses every spot: dropped. And with no slide at all: dropped.
+    expect(seat(space, { x: -0.6, z: 0 }, stackOf, { moved: () => null })).toBeNull()
+    expect(seat(space, { x: -0.6, z: 0 }, stackOf)).toBeNull()
+  })
 })
 
 interface World { data: TerrainData; canopy: PlantStack[]; mushrooms: PlantStack[]; sites: GrottoSite[] }
@@ -104,11 +122,19 @@ describe.each(SEEDS)('Tropic, seed %i', seed => {
     expect(clashes).toEqual([])
   })
 
-  it('leaves every surviving plant where the layout put it, and every grotto standing', () => {
+  it('leaves every plant where the layout put it or within the slide of it, and every grotto standing', () => {
     const before = tropic(seed, false), after = tropic(seed, true)
     const key = (s: PlantStack) => `${s.kind} ${s.x} ${s.z}`
-    const planted = new Set([...before.canopy, ...before.mushrooms].map(key))
-    for (const stack of [...after.canopy, ...after.mushrooms]) expect(planted.has(key(stack)), key(stack)).toBe(true)
+    const planted = [...before.canopy, ...before.mushrooms]
+    const wasAt = new Set(planted.map(key))
+    const standing = [...after.canopy, ...after.mushrooms]
+    expect(standing.length).toBeLessThanOrEqual(planted.length)
+    for (const stack of standing) {
+      if (wasAt.has(key(stack))) continue
+      // A plant that moved: one of its kind was planted within the slide's reach of where it stands.
+      const near = planted.some(p => p.kind === stack.kind && wrapDistance(p.x, p.z, stack.x, stack.z, before.data.size) <= SLIDE_MAX + 1e-6)
+      expect(near, key(stack)).toBe(true)
+    }
     // Every grotto is still a grotto, with the count it was planted with on record.
     expect(after.sites.length).toBe(before.sites.length)
     for (let i = 0; i < after.sites.length; i++) expect(after.sites[i].planned).toBe(before.sites[i].plants.length)

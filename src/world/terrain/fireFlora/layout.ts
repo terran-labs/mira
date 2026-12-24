@@ -1,11 +1,11 @@
-import { wrapCoord } from '../../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
-import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, standingMushrooms, type PlantStack, type Slide } from '../plantSpace'
 import { grow, species, type Species } from './plants'
 
 export interface FireSite {
@@ -66,26 +66,34 @@ export function fireSites(
   }
   const normal = { x: 0, y: 1, z: 0 },
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
-  function plant(rawX: number, rawZ: number, kind: Species) {
-    const x = wrapCoord(rawX, size),
-      z = wrapCoord(rawZ, size)
-    const tall = kind === 'araucaria' || kind === 'fern'
-    const scale = (tall ? 0.85 : 0.68) + random() * 0.52
-    const radius = scale * (tall ? 3 : kind === 'cycad' ? 1.65 : 1)
-    if (planted.overlaps(x, z, radius)) return
+  const isTall = (kind: Species) => kind === 'araucaria' || kind === 'fern'
+  /** The disc a plant keeps from its own layout's neighbours. */
+  const radiusOf = (kind: Species, scale: number) => scale * (isTall(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
+  /** The ground's height where a plant of this size may root, or null: dry, flat enough, clear of structures, caverns and lava. */
+  function rooted(x: number, z: number, tall: boolean, radius: number): number | null {
     const y = sampler.heightAt(x, z)
     if (!Number.isFinite(y) || y - liquid(x, z) < 1.3 || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
-      return
+      return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
-      return
+      return null
     const reach = margin + radius
-    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return
+    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
     // Check the entire root neighbourhood against the actual sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),
         az = z + reach * Math.sin((i * Math.PI) / 4)
-      if (sampler.heightAt(ax, az) - liquid(ax, az) < 0.45) return
+      if (sampler.heightAt(ax, az) - liquid(ax, az) < 0.45) return null
     }
+    return y
+  }
+  function plant(rawX: number, rawZ: number, kind: Species) {
+    const x = wrapCoord(rawX, size),
+      z = wrapCoord(rawZ, size)
+    const scale = (isTall(kind) ? 0.85 : 0.68) + random() * 0.52
+    const radius = radiusOf(kind, scale)
+    if (planted.overlaps(x, z, radius)) return
+    const y = rooted(x, z, isTall(kind), radius)
+    if (y === null) return
     sites.push({ x, y, z, kind, scale, yaw: random() * Math.PI * 2 })
     planted.register({ x, z, radius, category: kind, clearance: 0 })
   }
@@ -140,7 +148,28 @@ export function fireSites(
   }
   if (options.unfiltered) return sites
   // Issue 1016: the layout above is exactly what it always was, its one random stream untouched.
-  // Only now is a plant that cuts through another kind dropped, the larger kinds seated first (the
-  // species list's own order: araucaria, tree fern, cycad, rosette); every survivor stands where it stood.
-  return seatInOrder(sites, species, site => site.kind, firePlantStack, options.space ?? new PlantSpace(size))
+  // Only now are the plants seated, the larger kinds first (the species list's own order:
+  // araucaria, tree fern, cycad, rosette). One that cuts through another kind slides clear onto
+  // ground `plant` would have taken, no closer to its neighbours than `plant` allows, and is
+  // dropped only if it cannot.
+  //
+  // On this world the mushrooms stand first (the lead, 24 December 2026): this code loads on demand
+  // after the grottos are built, so these plants yield to them and not the other way round.
+  const space = options.space ?? new PlantSpace(size)
+  for (const mushroom of standingMushrooms.get(data) ?? []) space.stand(mushroom)
+  const slide: Slide<FireSite> = {
+    moved(site, x, z) {
+      const radius = radiusOf(site.kind, site.scale)
+      const y = rooted(x, z, isTall(site.kind), radius)
+      if (y === null) return null
+      for (const other of sites) {
+        if (other === site) continue
+        const reach = radius + radiusOf(other.kind, other.scale)
+        const dx = wrapDelta(x, other.x, size), dz = wrapDelta(z, other.z, size)
+        if (dx * dx + dz * dz < reach * reach) return null
+      }
+      return { ...site, x, y, z }
+    },
+  }
+  return seatInOrder(sites, species, site => site.kind, firePlantStack, space, slide)
 }

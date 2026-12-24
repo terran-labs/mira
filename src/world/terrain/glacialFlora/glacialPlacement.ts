@@ -8,7 +8,7 @@ import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
-import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack } from '../plantSpace'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack, type Slide } from '../plantSpace'
 import { grow, species, type GlacialSpeciesKind } from './glacialSpecies'
 
 export interface PlacedGlacialPlant {
@@ -35,6 +35,17 @@ export const GLACIAL_SPACE_BASE_MARGIN = 12
 export const GLACIAL_RIVER_MARGIN = 3.5
 
 const unit = (h: number) => (h >>> 0) / 4294967296
+
+/**
+ * How each kind roots: how far it is sunk, as a share of its height, and the flattest ground
+ * (the normal's upward part) it stands on. One table for the plan's passes and for a plant that
+ * slides clear of another kind (issue 1016).
+ */
+const GLACIAL_ROOT: Record<GlacialSpeciesKind, { sink: number; minUp: number }> = {
+  bristlecone: { sink: 0.35, minUp: 0.72 },
+  sunrose: { sink: 0.1, minUp: 0.78 },
+  chimes: { sink: 0.13, minUp: 0.82 },
+}
 
 export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
   return data.settings.look === LOOK_GLACIAL
@@ -142,12 +153,12 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
     const y = sampler.heightAt(x, z)
     if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
     sampler.normalAt(x, z, n)
-    if (n.y < 0.82) return
+    if (n.y < GLACIAL_ROOT.chimes.minUp) return
     const height = 0.73 + 0.47 * random()
     out.push({
       kind: 'chimes',
       x,
-      y: y - 0.13 * height,
+      y: y - GLACIAL_ROOT.chimes.sink * height,
       z,
       yaw: random() * 2 * Math.PI,
       girth: height,
@@ -183,7 +194,7 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
       if (roll > standMask * 0.82 * rockPreference) continue
 
       sampler.normalAt(x, z, n)
-      if (n.y < 0.72) continue
+      if (n.y < GLACIAL_ROOT.bristlecone.minUp) continue
       if (isExcluded(x, z, y)) continue
 
       const h2 = hash2(cx, cz, seed + 31)
@@ -194,7 +205,7 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
 
       out.push({
         x,
-        y: y - 0.35 * scale,
+        y: y - GLACIAL_ROOT.bristlecone.sink * scale,
         z,
         yaw,
         girth,
@@ -232,7 +243,7 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
       if (roll > colonyMask * 0.78 * shelfAffinity) continue
 
       sampler.normalAt(x, z, n)
-      if (n.y < 0.78) continue
+      if (n.y < GLACIAL_ROOT.sunrose.minUp) continue
       if (isExcluded(x, z, y)) continue
 
       const h2 = hash2(cx, cz, seed + 89)
@@ -243,7 +254,7 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
 
       out.push({
         x,
-        y: y - 0.1 * scale,
+        y: y - GLACIAL_ROOT.sunrose.sink * scale,
         z,
         yaw,
         girth,
@@ -268,6 +279,19 @@ export function planGlacialFlora(sampler: HeightSampler, options: { unfiltered?:
   if (options.unfiltered) return out
   // Issue 1016: the plan above is exactly what it always was, its random stream and its thinning
   // untouched. Only now is a plant that cuts through another kind dropped, the Bristlecones seated
-  // first (the species list's own order); every survivor stands where it stood.
-  return seatInOrder(out, species, p => p.kind, glacialPlantStack, options.space ?? new PlantSpace(size))
+  // first (the species list's own order). One that clashes slides clear onto ground its own pass
+  // would have taken (height band, exclusions, slope) and is dropped only if it cannot.
+  const slide: Slide<PlacedGlacialPlant> = {
+    moved(p, x, z) {
+      const tree = p.kind === 'bristlecone'
+      // The two grid passes stop at the island's reach; a bell follows its parent and has no such limit.
+      if (p.kind !== 'chimes' && x * x + z * z > reachSq) return null
+      const y = sampler.heightAt(x, z)
+      const floor = seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + (tree ? 0.6 : 0)
+      if (y < floor || y > (tree ? bristleCeiling : flowerCeiling) || isExcluded(x, z, y)) return null
+      if (sampler.normalAt(x, z, n).y < GLACIAL_ROOT[p.kind].minUp) return null
+      return { ...p, x, y: y - GLACIAL_ROOT[p.kind].sink * p.height, z }
+    },
+  }
+  return seatInOrder(out, species, p => p.kind, glacialPlantStack, options.space ?? new PlantSpace(size), slide)
 }

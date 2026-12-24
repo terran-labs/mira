@@ -8,7 +8,7 @@ import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
-import { PlantSpace, kindProfile, plantStack, type PlantStack } from '../plantSpace'
+import { PlantSpace, kindProfile, plantStack, seatInOrder, type PlantStack, type Slide } from '../plantSpace'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
 import { sampleGrid } from '../surface'
 import { grow, species } from './tropicSpecies'
@@ -68,25 +68,17 @@ export function tropicCanopyStack(site: TropicCanopySite): PlantStack {
 /**
  * The canopy trees left standing once no two kinds cut through each other (issue 1016), in their
  * planted order. Figs are seated first and Sunscrolls after them, each against everything already
- * in `space` (PLANT_RANK); a tree that clashes is dropped and no other tree moves. `space` is left
- * holding the survivors, for the kinds that yield to the canopy.
+ * in `space` (PLANT_RANK). A tree that clashes slides clear if `slide` lets it and is dropped if
+ * it cannot; no other tree moves. `space` is left holding the survivors, for the kinds that yield
+ * to the canopy.
  */
 export function standingTropicCanopy(
   canopy: readonly TropicCanopySite[],
   worldSize: number,
   space = new PlantSpace(worldSize),
+  slide?: Slide<TropicCanopySite>,
 ): TropicCanopySite[] {
-  const stands = new Uint8Array(canopy.length)
-  for (const kind of ['cathedral-fig', 'sunscroll'] as const) {
-    for (let i = 0; i < canopy.length; i++) {
-      if (canopy[i].kind !== kind) continue
-      const stack = tropicCanopyStack(canopy[i])
-      if (!space.mayStand(stack)) continue
-      space.stand(stack)
-      stands[i] = 1
-    }
-  }
-  return canopy.filter((_, i) => stands[i] === 1)
+  return seatInOrder(canopy, ['cathedral-fig', 'sunscroll'], site => site.kind, tropicCanopyStack, space, slide)
 }
 
 /** Extract a uniform [0, 1) float from the low 16 bits of a hash (safe after right-shifting). */
@@ -113,8 +105,9 @@ export function buildTropicFloraLayout(
   /**
    * `unfiltered` returns every tree the layout planted, clashes included (the census's "before").
    * `canopyOnly` skips the lagoon gardens, for a caller that wants the trees alone.
+   * `space` is the plants already standing; the surviving canopy is seated into it.
    */
-  options: { unfiltered?: boolean; canopyOnly?: boolean } = {},
+  options: { unfiltered?: boolean; canopyOnly?: boolean; space?: PlantSpace } = {},
 ): TropicFloraLayout {
   const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1, canopyPlanned: 0 }
   if (
@@ -198,6 +191,19 @@ export function buildTropicFloraLayout(
   let eligibleLandCells = 0
   let plantedLandCells = 0
 
+  /** Ground a canopy tree may root in: the layout's own tests, in its order, for a planted tree and for one that slides (issue 1016). */
+  const canopyGround = (x: number, z: number, y: number): boolean => {
+    if (sampler.normalAt(x, z, normal).y < 0.8) return false
+    if (nearSpawn(x, z)) return false
+    if (sampleGrid(data, data.roadDist, x, z) < TROPIC_ROAD_CLEAR) return false
+    if (occ.overlaps(x, z, 2.4, 4.0)) return false
+    if (nearCavern(data, x, z, 18) || nearEnclosurePlan(data, x, z, 10, y)) return false
+    if (nearInlandWater(x, z)) return false
+    return true
+  }
+  /** The trunk spacing a tree was planted with: wider in the coastal belt. A site's `y` is sunk 0.12 m. */
+  const spacingOf = (site: TropicCanopySite): number => (site.y + 0.12 < sea + 8.5 ? 4.5 : 4.2)
+
   // Prioritize home island first so the player's arrival vista always gets rich groves, then outer isles
   const home = spawns[0] ?? { x: 0, z: 0 }
   const candidates: { cx: number; cz: number; d2: number; h: number }[] = []
@@ -227,12 +233,7 @@ export function buildTropicFloraLayout(
     const z = -half + (c.cz + 0.16 + 0.68 * frac16(h >>> 16)) * cell
     const y = sampler.heightAt(x, z)
 
-    if (sampler.normalAt(x, z, normal).y < 0.8) continue
-    if (nearSpawn(x, z)) continue
-    if (sampleGrid(data, data.roadDist, x, z) < TROPIC_ROAD_CLEAR) continue
-    if (occ.overlaps(x, z, 2.4, 4.0)) continue
-    if (nearCavern(data, x, z, 18) || nearEnclosurePlan(data, x, z, 10, y)) continue
-    if (nearInlandWater(x, z)) continue
+    if (!canopyGround(x, z, y)) continue
 
     eligibleLandCells++
 
@@ -267,7 +268,23 @@ export function buildTropicFloraLayout(
   // Issue 1016: the layout above is exactly what it always was. Only now are the trees that cut
   // through another kind dropped, so every survivor stands where it stood.
   const canopyPlanned = canopy.length
-  const standing = options.unfiltered ? canopy : standingTropicCanopy(canopy, worldSize)
+  // A tree that cuts another kind may slide clear, onto ground the layout would have planted and
+  // no closer to any other canopy tree than the layout's own spacing.
+  const slide: Slide<TropicCanopySite> = {
+    moved(site, x, z) {
+      const y = sampler.heightAt(x, z)
+      if (y < sea + 0.95 || y > sea + 44 || !canopyGround(x, z, y)) return null
+      const mine = spacingOf(site)
+      for (const other of canopy) {
+        if (other === site) continue
+        const reach = mine + spacingOf(other)
+        const dx = wrapDelta(x, other.x, worldSize), dz = wrapDelta(z, other.z, worldSize)
+        if (dx * dx + dz * dz < reach * reach) return null
+      }
+      return { ...site, x, y: y - 0.12, z }
+    },
+  }
+  const standing = options.unfiltered ? canopy : standingTropicCanopy(canopy, worldSize, options.space, slide)
   const openShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
   if (options.canopyOnly) return { canopy: standing, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
 

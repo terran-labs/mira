@@ -14,7 +14,7 @@ import type { TerrainData } from './generate'
 import { planGlacialFlora } from './glacialFlora/glacialPlacement'
 import { PlantSpace } from './plantSpace'
 import type { HeightSampler } from './sampler'
-import { buildTropicFloraLayout, standingTropicCanopy } from './tropicFlora/tropicLayout'
+import { buildTropicFloraLayout } from './tropicFlora/tropicLayout'
 
 /** The ground as the biome systems are given it (ProceduralTerrain.ts): the liquid's surface and whether liquid lies there. */
 export interface PlantGround {
@@ -34,10 +34,9 @@ export function canopySpace(data: TerrainData, sea: number, ground?: PlantGround
   const cached = spaces.get(data)
   if (cached && Object.is(cached.sea, sea) && cached.ground === !!ground) return cached.space
   const space = new PlantSpace(data.size)
-  // The same call the Tropic system draws from (TropicFlora.populateLayout), unfiltered, then
-  // seated here so the survivors are the ones in `space`. Empty off the Tropic.
-  const planted = buildTropicFloraLayout(data, sea, 1, false, { unfiltered: true, canopyOnly: true }).canopy
-  if (planted.length) standingTropicCanopy(planted, data.size, space)
+  // The same call the Tropic system draws from (TropicFlora.populateLayout), seating its
+  // survivors into `space`. Empty off the Tropic.
+  buildTropicFloraLayout(data, sea, 1, false, { canopyOnly: true, space })
   if (ground) {
     // Each returns at once off its own world, and seats its survivors into `space` on it.
     buildDesertFloraLayout(data, ground.sampler, ground.liquidTop, ground.wet, { space })

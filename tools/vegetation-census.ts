@@ -28,7 +28,7 @@ import { buildGrottoLayout } from '../src/world/terrain/Grottos'
 import { GROTTO_SPECIES } from '../src/world/terrain/grottoSpecies'
 import { generateTerrain, type TerrainData } from '../src/world/terrain/generate'
 import { canopySpace } from '../src/world/terrain/plantOrder'
-import { mushroomStack, stacksClash, type PlantStack } from '../src/world/terrain/plantSpace'
+import { SLIDE_MAX, clashSort, mushroomStack, standingMushrooms, type PlantStack } from '../src/world/terrain/plantSpace'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 import { buildDesertFloraLayout, desertPlantStack } from '../src/world/terrain/biomeFlora/desertLayout'
@@ -47,7 +47,7 @@ const cpuMs = (since: NodeJS.CpuUsage) => { const u = process.cpuUsage(since); r
 /** Each plant's label for the tables: a fig and a Sunscroll are both `tropic:` kinds, so name them by family. */
 const label = (s: PlantStack) => s.family
 
-interface Census { plants: PlantStack[]; grottoSizes: number[] }
+interface Census { plants: PlantStack[]; grottoSizes: number[]; grottoPlanted: number[] }
 
 /** Every plant with a room on this world, with or without the filter. */
 function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
@@ -60,10 +60,14 @@ function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
     filtered ? canopySpace(data, sea, { sampler, liquidTop: () => sea, wet: (x, z) => height(x, z) < sea }) : undefined,
   )
   const plants = canopy.map(tropicCanopyStack)
+  const mushrooms: PlantStack[] = []
   for (const site of sites) {
     const build = GROTTO_SPECIES[site.species]
-    for (const p of site.plants) plants.push(mushroomStack(site.style, p, data.seed, build.girth, build.tall))
+    for (const p of site.plants) mushrooms.push(mushroomStack(site.style, p, data.seed, build.girth, build.tall))
   }
+  plants.push(...mushrooms)
+  // As Grottos.rebuild does, for the Volcanic plants that yield to mushrooms.
+  standingMushrooms.set(data, mushrooms)
   // Each of these returns nothing off its own world. The sea stands in for the liquid surface.
   const unfiltered = !filtered
   for (const site of buildDesertFloraLayout(data, sampler, () => sea, (x, z) => height(x, z) < sea, { unfiltered }).sites) plants.push(desertPlantStack(site))
@@ -72,10 +76,10 @@ function plantsOf(data: TerrainData, sea: number, filtered: boolean): Census {
   for (const p of planGlacialFlora(sampler, { unfiltered })) plants.push(glacialPlantStack(p))
   // Counted, never removed yet: star-blooms have no filter.
   for (const site of bloomSites(sampler, () => sea, sites)) plants.push(bloomStack(site))
-  return { plants, grottoSizes: sites.map(site => site.plants.length) }
+  return { plants, grottoSizes: sites.map(site => site.plants.length), grottoPlanted: sites.map(site => site.planned ?? site.plants.length) }
 }
 
-/** Clashing pairs by "kind x kind", each pair counted once. */
+/** Clashing pairs by "kind x kind (sort of clash)", each pair counted once under its worst sort. */
 function clashingPairs(plants: readonly PlantStack[], worldSize: number): Record<string, number> {
   const pairs: Record<string, number> = {}
   // PlantSpace answers with the first clash only, so count against every earlier plant near enough.
@@ -90,8 +94,9 @@ function clashingPairs(plants: readonly PlantStack[], worldSize: number): Record
       for (const other of near.get(key(cx + dx, cz + dz)) ?? []) {
         if (seen.has(other)) continue
         seen.add(other)
-        if (!stacksClash(stack, other, worldSize)) continue
-        const name = [label(stack), label(other)].sort().join(' x ')
+        const sort = clashSort(stack, other, worldSize)
+        if (!sort) continue
+        const name = [label(stack), label(other)].sort().join(' x ') + ' (' + sort + ')'
         pairs[name] = (pairs[name] ?? 0) + 1
       }
     }
@@ -112,12 +117,18 @@ interface Row {
   planet: string; seed: number
   planted: Record<string, number>; standing: Record<string, number>
   before: Record<string, number>; after: Record<string, number>
-  grottos: number; grottosUnderThree: number
+  /** Plants that stand somewhere other than where they were planted, by kind. */
+  moved: Record<string, number>
+  grottos: number
+  /** Grottos planted with three or more mushrooms and left with fewer. */
+  grottosUnderThree: number
   overOneInTwelve: string[]
-  filterMs: number
+  layoutMs: number
+  seatingMs: number
 }
 
-// The one-off cost of measuring the two Tropic kinds, apart from any world.
+// The one-off cost of the two Tropic kinds' rooms, apart from any world: near zero once they are
+// stored in plantProfiles.generated.ts, tens of milliseconds while they are still measured.
 const profileStart = process.cpuUsage()
 tropicCanopyProfile('cathedral-fig'); tropicCanopyProfile('sunscroll')
 const profileMs = cpuMs(profileStart)
@@ -128,18 +139,28 @@ for (const planet of planets) for (const seed of seeds) {
   snapSeaLevel()
   const data = generateTerrain(seed, { ...currentTerrainSettings() })
   const sea = seaLevel()
+  // The plain layout runs twice and the second is timed, so the seating run does not pay for
+  // warming it up. Seating is the first filtered run less the plain layout: it includes laying the
+  // higher plants out once more for the mushrooms, as the game does. Both include building each
+  // plant's stack for this count.
+  plantsOf(data, sea, false)
+  const layoutStart = process.cpuUsage()
   const raw = plantsOf(data, sea, false)
+  const layoutMs = cpuMs(layoutStart)
   const filterStart = process.cpuUsage()
   const kept = plantsOf(data, sea, true)
-  // Includes laying the plants out again; the filter's own share is this less the layout's.
-  const filterMs = cpuMs(filterStart)
+  const seatingMs = cpuMs(filterStart) - layoutMs
   const planted = countBy(raw.plants), standing = countBy(kept.plants)
+  const wasAt = new Set(raw.plants.map(s => `${label(s)} ${s.x} ${s.z}`))
+  const moved = countBy(kept.plants.filter(s => !wasAt.has(`${label(s)} ${s.x} ${s.z}`)))
   const overOneInTwelve = Object.keys(planted).filter(kind => (planted[kind] - (standing[kind] ?? 0)) * 12 > planted[kind])
   rows.push({
     planet, seed, planted, standing,
     before: clashingPairs(raw.plants, data.size), after: clashingPairs(kept.plants, data.size),
-    grottos: kept.grottoSizes.length, grottosUnderThree: kept.grottoSizes.filter(size => size < 3).length,
-    overOneInTwelve, filterMs,
+    moved,
+    grottos: kept.grottoSizes.length,
+    grottosUnderThree: kept.grottoSizes.filter((size, i) => size < 3 && kept.grottoPlanted[i] >= 3).length,
+    overOneInTwelve, layoutMs, seatingMs,
   })
 }
 
@@ -148,14 +169,15 @@ if (process.argv.includes('--json')) {
 } else {
   const show = (r: Record<string, number>) => Object.entries(r).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'
   console.log('## Vegetation census (issue 1016)\n')
-  console.log(`Measuring the two Tropic kinds once: ${profileMs.toFixed(1)} ms of processor time on this machine.\n`)
-  console.log('| Planet | Seed | Planted | Standing | Clashing pairs before | after | Grottos | under 3 mushrooms | Over 1 in 12 removed | Layout and filter ms |')
-  console.log('|---|---|---|---|---|---|---|---|---|---|')
+  console.log(`The two Tropic kinds' rooms, once: ${profileMs.toFixed(1)} ms of processor time on this machine.\n`)
+  console.log(`A plant that clashes may slide up to ${SLIDE_MAX} m before it is dropped; "Moved" counts those.\n`)
+  console.log('| Planet | Seed | Planted | Standing | Moved | Clashing pairs before | after | Grottos | fell under 3 mushrooms | Over 1 in 12 removed | Layout ms | Seating ms |')
+  console.log('|---|---|---|---|---|---|---|---|---|---|---|---|')
   for (const r of rows) {
-    console.log(`| ${r.planet} | ${r.seed} | ${show(r.planted)} | ${show(r.standing)} | ${show(r.before)} | ${show(r.after)} | ${r.grottos} | ${r.grottosUnderThree} | ${r.overOneInTwelve.join(', ') || 'none'} | ${r.filterMs.toFixed(1)} |`)
+    console.log(`| ${r.planet} | ${r.seed} | ${show(r.planted)} | ${show(r.standing)} | ${show(r.moved)} | ${show(r.before)} | ${show(r.after)} | ${r.grottos} | ${r.grottosUnderThree} | ${r.overOneInTwelve.join(', ') || 'none'} | ${r.layoutMs.toFixed(1)} | ${r.seatingMs.toFixed(1)} |`)
   }
   const under = rows.reduce((sum, r) => sum + r.grottosUnderThree, 0)
   const over = rows.filter(r => r.overOneInTwelve.length)
-  console.log(`\nGrottos left with fewer than three mushrooms, all worlds: ${under}.`)
+  console.log(`\nGrottos planted with three or more mushrooms and left with fewer, all worlds: ${under}.`)
   console.log(`Worlds that lost more than one plant in twelve of a kind: ${over.length}${over.length ? ' (' + over.map(r => `${r.planet} ${r.seed}`).join('; ') + ')' : ''}.`)
 }

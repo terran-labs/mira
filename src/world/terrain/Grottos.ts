@@ -6,7 +6,7 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
-import { mushroomStack, type PlantSpace } from './plantSpace'
+import { mushroomStack, seat, standingMushrooms, type PlantSpace, type Slide } from './plantSpace'
 import { canopySpace } from './plantOrder'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
@@ -241,12 +241,39 @@ export function buildGrottoLayout(
     }
   }
   // Issue 1016: everything above is the layout as it always was, the four-mushroom test included,
-  // so a find never vanishes for losing a cap. Only now is a mushroom that cuts through a plant of
-  // higher rank dropped; its neighbours stay where they are.
+  // so a find never vanishes for losing a cap. Only now does a mushroom that cuts through a plant of
+  // higher rank slide clear of it, and it is dropped only if it cannot. It slides no further than
+  // its stand already reaches from its middle, onto ground `put` would have taken (dry, clear of
+  // trees and structures) and no closer to its neighbours than `put` allows.
   if (higher?.count) {
     for (const site of sites) {
-      const build = GROTTO_SPECIES[site.species]
-      site.plants = site.plants.filter(p => higher.mayStand(mushroomStack(site.style, p, data.seed, build.girth, build.tall)))
+      const build = GROTTO_SPECIES[site.species], planted = site.plants
+      const stackOf = (p: GrottoPlant) => mushroomStack(site.style, p, data.seed, build.girth, build.tall)
+      let extent = 0
+      for (const p of planted) extent = Math.max(extent, Math.hypot(wrap(p.x - site.x), wrap(p.z - site.z)))
+      const tooClose = (a: GrottoPlant, px: number, pz: number, scale: number): boolean => {
+        const dx = wrap(a.x - px), dz = wrap(a.z - pz), minR = 0.5 * (a.scale + scale) * build.girth + 0.4
+        return dx * dx + dz * dz < minR * minR
+      }
+      const standing: GrottoPlant[] = []
+      for (let i = 0; i < planted.length; i++) {
+        const slide: Slide<GrottoPlant> = {
+          moved(plant, px, pz) {
+            const py = heightAt(px, pz)
+            if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
+            const radius = SceneryCatalog.mushroom.radius * plant.scale * build.girth
+            if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return null
+            // Its neighbours: those already seated where they now stand, the rest where they were planted.
+            for (const other of standing) if (tooClose(other, px, pz, plant.scale)) return null
+            for (let j = i + 1; j < planted.length; j++) if (tooClose(planted[j], px, pz, plant.scale)) return null
+            return { ...plant, x: px, y: py, z: pz }
+          },
+        }
+        // Mushrooms never clash with each other here, so they take no room in the shared space.
+        const seated = seat(higher, planted[i], stackOf, slide, false)
+        if (seated) standing.push(seated)
+      }
+      site.plants = standing
     }
   }
   return sites
@@ -853,7 +880,7 @@ export class Grottos implements System {
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
     const treatment = Math.round(worldGrottos.value)
-    if (treatment < 1) { this.group.visible = false; return }
+    if (treatment < 1) { standingMushrooms.delete(this.sampler.data); this.group.visible = false; return }
     const data = this.sampler.data, look = data.settings.look
     // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
     if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
@@ -864,6 +891,9 @@ export class Grottos implements System {
       // The canopy at the settled sea this layout is built for: the same sea gives the same mushrooms.
       canopySpace(data, Number.isFinite(this.seaQ) ? this.seaQ / 10 : seaLevel(), { sampler: this.sampler, liquidTop: this.liquidTop, wet: this.wet }),
     )
+    // For the layouts built after this one that yield to mushrooms (issue 1016, fireFlora/layout.ts).
+    standingMushrooms.set(data, this.sites.flatMap(site => site.plants.map(p =>
+      mushroomStack(site.style, p, data.seed, GROTTO_SPECIES[site.species].girth, GROTTO_SPECIES[site.species].tall))))
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0

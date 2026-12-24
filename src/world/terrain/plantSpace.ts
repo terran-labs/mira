@@ -22,10 +22,14 @@
  * Plants of one family never clash here: table mushrooms overlap their caps by design, and a
  * generator spaces its own kind.
  *
- * REMOVE, NEVER MOVE. A layout runs exactly as it always has, then its plants are tested in a
- * written order of rank (PLANT_RANK) against the survivors of higher rank; a plant that clashes is
- * dropped and every other plant stays where it was. Nothing is retried at another spot and no
- * random stream is disturbed, so an old world only loses the plants that were cutting into others.
+ * MOVE A LITTLE, THEN REMOVE. A layout runs exactly as it always has, then its plants are tested
+ * in a written order of rank (PLANT_RANK) against the survivors of higher rank. A plant that
+ * clashes slides straight away from the plant it cut, a step at a time up to SLIDE_MAX, in up to
+ * three fixed directions, and stands at the first spot where its own layout's rules still hold and
+ * it cuts nothing. If there is none it is dropped. Every other plant stays where it was, and no
+ * random number is drawn, so every client agrees and an old world changes only where plants were
+ * cutting into each other. (Dropping alone, the first rule, cost a Tropic 13 to 15 Sunscrolls in
+ * 100 and a Glacial world 26 to 30 chimes in 100: the lead, 24 December 2026.)
  *
  * The tolerances are constants, not settings: a slider here would re-plant worlds.
  *
@@ -34,9 +38,10 @@
  * the vertices the generator draws; mushrooms come from `grottoExtent`.
  */
 import type { BufferGeometry } from 'three/webgpu'
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { HardShape } from './hardParts'
 import { grottoExtent } from './grottoShapes'
+import { PLANT_PROFILES } from './plantProfiles.generated'
 
 /** Metres two hard parts of different kinds may overlap: none. */
 export const HARD_GAP = 0
@@ -51,11 +56,18 @@ export const CROWN_SHARE = 0.35
 export const CROWN_BODY = 0.8
 /** Bands of height a kind's profile is cut into. */
 export const PROFILE_BANDS = 8
+/** Metres a clashing plant may slide to stand clear, and the step it tries. */
+export const SLIDE_MAX = 3
+export const SLIDE_STEP = 0.5
+/** Directions a slide tries, as turns from "straight away from the plant it cut", radians. Fixed, so every client agrees. */
+export const SLIDE_TURNS = [0, 0.7, -0.7] as const
 
 /**
  * Who yields, highest first: a plant is tested only against survivors of a lower number. The
- * smaller and more numerous kind yields to the larger. Forest trees against each other are counted
- * by the census and not yet removed.
+ * smaller and more numerous kind yields to the larger. Forest trees are not seated yet.
+ *
+ * One world differs: on a Volcanic world the biome's plants yield to the mushrooms, because their
+ * code loads on demand after the grottos are built (fireFlora/layout.ts).
  */
 export const PLANT_RANK = {
   forest: 0,
@@ -160,6 +172,19 @@ export function profileFrom(id: string, positions: ArrayLike<number>, hard?: Har
 
 const profiles = new Map<string, KindProfile>()
 
+/** Numbers a band is stored as: y0, y1, hx, hz, hr, sx, sz, sr. */
+export const PROFILE_STRIDE = 8
+export function profileNumbers(profile: KindProfile): number[] {
+  return profile.bands.flatMap(b => [b.y0, b.y1, b.hx, b.hz, b.hr, b.sx, b.sz, b.sr])
+}
+export function profileFromNumbers(id: string, n: readonly number[]): KindProfile {
+  const bands: ProfileBand[] = []
+  for (let i = 0; i + PROFILE_STRIDE <= n.length; i += PROFILE_STRIDE) {
+    bands.push({ y0: n[i], y1: n[i + 1], hx: n[i + 2], hz: n[i + 3], hr: n[i + 4], sx: n[i + 5], sz: n[i + 6], sr: n[i + 7] })
+  }
+  return { id, bands }
+}
+
 /** Hand in a profile a system or a test already has, so the kind is not grown a second time. */
 export function setKindProfile(profile: KindProfile): void {
   profiles.set(profile.id, profile)
@@ -178,6 +203,15 @@ export function setKindProfile(profile: KindProfile): void {
 export function kindProfile(id: string, grow: () => BufferGeometry): KindProfile {
   let profile = profiles.get(id)
   if (profile) return profile
+  // The stored bands (plantProfiles.generated.ts): measuring a kind grows its closest level, tens
+  // of milliseconds a kind, too much at world build on a phone. A blocking test holds the stored
+  // bands to the geometry. A kind with none stored is measured, as before.
+  const stored = PLANT_PROFILES[id]
+  if (stored) {
+    profile = profileFromNumbers(id, stored)
+    profiles.set(id, profile)
+    return profile
+  }
   const geometry = grow()
   const positions = geometry.getAttribute('position').array as ArrayLike<number>
   profile = profileFrom(id, positions, geometry.userData.hard as HardShape | undefined)
@@ -186,25 +220,65 @@ export function kindProfile(id: string, grow: () => BufferGeometry): KindProfile
   return profile
 }
 
+/** How a layout lets its plants slide: `moved` is the plant standing at a new spot, or null where the layout's own rules refuse it. */
+export interface Slide<P> {
+  moved(plant: P, x: number, z: number): P | null
+  /** Metres it may slide; SLIDE_MAX if absent. */
+  limit?: number
+}
+
 /**
- * Seat one layout's plants in a written order of kinds: each is tested against everything already
- * in `space`, stands if it clashes with nothing, and is dropped if it clashes. Returns the
- * survivors in their planted order. A kind not named in `order` is kept and takes no room here
- * (floating plants, until their own rule is written).
+ * Seat one plant against everything in `space`. Returns the plant where it stands (itself if it
+ * cut nothing, a moved copy if it slid clear) or null if it is dropped. With `stand` false the
+ * plant is tested and takes no room (a family that never clashes with itself need not be stored).
  */
-export function seatInOrder<P>(
-  plants: readonly P[], order: readonly string[], kindOf: (plant: P) => string, stackOf: (plant: P) => PlantStack, space: PlantSpace,
-): P[] {
-  const dropped = new Uint8Array(plants.length)
-  for (const kind of order) {
-    for (let i = 0; i < plants.length; i++) {
-      if (kindOf(plants[i]) !== kind) continue
-      const stack = stackOf(plants[i])
-      if (space.mayStand(stack)) space.stand(stack)
-      else dropped[i] = 1
+export function seat<P extends { x: number; z: number }>(
+  space: PlantSpace, plant: P, stackOf: (plant: P) => PlantStack, slide?: Slide<P>, stand = true,
+): P | null {
+  const stack = stackOf(plant)
+  const hit = space.clashWith(stack)
+  if (!hit) {
+    if (stand) space.stand(stack)
+    return plant
+  }
+  if (!slide) return null
+  const size = space.worldSize
+  // Straight away from the plant it cut; due east if they share a centre.
+  let ax = wrapDelta(hit.x, plant.x, size), az = wrapDelta(hit.z, plant.z, size)
+  const length = Math.hypot(ax, az)
+  if (length > 1e-6) { ax /= length; az /= length } else { ax = 1; az = 0 }
+  const limit = slide.limit ?? SLIDE_MAX
+  for (const turn of SLIDE_TURNS) {
+    const cos = Math.cos(turn), sin = Math.sin(turn)
+    const dx = ax * cos - az * sin, dz = ax * sin + az * cos
+    for (let t = SLIDE_STEP; t <= limit + 1e-9; t += SLIDE_STEP) {
+      const next = slide.moved(plant, wrapCoord(plant.x + dx * t, size), wrapCoord(plant.z + dz * t, size))
+      if (!next) continue
+      const moved = stackOf(next)
+      if (!space.mayStand(moved)) continue
+      if (stand) space.stand(moved)
+      return next
     }
   }
-  return plants.filter((_, i) => dropped[i] === 0)
+  return null
+}
+
+/**
+ * Seat one layout's plants in a written order of kinds (`seat` for each). Returns the survivors
+ * in their planted order, a plant that slid in its old place in the list. A kind not named in
+ * `order` is kept and takes no room here (floating plants, until their own rule is written).
+ */
+export function seatInOrder<P extends { x: number; z: number }>(
+  plants: readonly P[], order: readonly string[], kindOf: (plant: P) => string, stackOf: (plant: P) => PlantStack, space: PlantSpace,
+  slide?: Slide<P>,
+): P[] {
+  const out: (P | null)[] = plants.slice()
+  for (const kind of order) {
+    for (let i = 0; i < plants.length; i++) {
+      if (kindOf(plants[i]) === kind) out[i] = seat(space, plants[i], stackOf, slide)
+    }
+  }
+  return out.filter((p): p is P => p !== null)
 }
 
 function finish(kind: string, family: string, x: number, z: number, discs: number[]): PlantStack {
@@ -242,6 +316,13 @@ export function mushroomStack(
   ])
 }
 
+/**
+ * The mushrooms standing in a world, by its TerrainData, set by whoever lays the grottos out
+ * (Grottos.rebuild; the census). Read by a layout that is built after the grottos and yields to
+ * them: the Volcanic plants, whose code loads on demand.
+ */
+export const standingMushrooms = new WeakMap<object, readonly PlantStack[]>()
+
 /** Metres two discs overlap beyond what their sorts allow; 0 or less is no clash. */
 function discExcess(a: Float32Array, i: number, b: Float32Array, j: number, worldSize: number): number {
   if (Math.min(a[i + 1], b[j + 1]) - Math.max(a[i], b[j]) <= 0) return 0
@@ -251,6 +332,20 @@ function discExcess(a: Float32Array, i: number, b: Float32Array, j: number, worl
   const hard = a[i + 5] + b[j + 5]
   const allowed = hard === 2 ? HARD_GAP : hard === 1 ? CROWN_ENTRY : CROWN_SHARE * Math.min(a[i + 4], b[j + 4])
   return overlap - allowed
+}
+
+export type ClashSort = 'hard on hard' | 'hard into crown' | 'crown on crown'
+
+/** The worst way two plants of different families cut through each other, or null if they do not: hard on hard first. */
+export function clashSort(a: PlantStack, b: PlantStack, worldSize: number): ClashSort | null {
+  if (!stacksClash(a, b, worldSize)) return null
+  let worst = 0
+  for (let i = 0; i < a.discs.length; i += DISC) {
+    for (let j = 0; j < b.discs.length; j += DISC) {
+      if (discExcess(a.discs, i, b.discs, j, worldSize) > 0) worst = Math.max(worst, a.discs[i + 5] + b.discs[j + 5])
+    }
+  }
+  return worst === 2 ? 'hard on hard' : worst === 1 ? 'hard into crown' : 'crown on crown'
 }
 
 /** True if two plants of different families cut through each other beyond the tolerances. */
