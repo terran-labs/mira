@@ -35,7 +35,8 @@ beforeAll(() => {
  * The widths that matter for a wheel, every 4 m along a fissure, sampled 0.5 m apart on the
  * collider's surface (HeightSampler matches its triangles). A gully: how wide its cut is at half
  * its depth (what the gully adds to the hillside, whose own dips are not its doing). A cleft: how
- * wide its level floor is, the ground within 0.5 m of the floor's height either side of the line.
+ * wide its floor is between its walls: out from the line until the ground rises 0.5 m above the floor
+ * (an open side where the hill falls away is an edge, not a trough).
  */
 function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'clefts' | 'gullies'): number[] {
   const so = new HeightSampler(off), sn = new HeightSampler(on), p = f.path, out: number[] = []
@@ -48,8 +49,8 @@ function widths(off: TerrainData, on: TerrainData, f: GraniteFissure, kind: 'cle
       const floor = p[4 * s + 2]
       if (Math.abs(at(0) - floor) > 0.5) continue
       let a = 0, b = 0
-      while (a > -R && Math.abs(at(a - STEP) - floor) <= 0.5) a -= STEP
-      while (b < R && Math.abs(at(b + STEP) - floor) <= 0.5) b += STEP
+      while (a > -R && at(a - STEP) - floor <= 0.5) a -= STEP
+      while (b < R && at(b + STEP) - floor <= 0.5) b += STEP
       out.push(b - a)
     } else {
       const cut = (o: number) => so.heightAt(cx + nx * o, cz + nz * o) - at(o)

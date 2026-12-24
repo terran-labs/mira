@@ -140,6 +140,8 @@ describe('every vehicle leaves a granite cleft and gully under its own power (#8
         // Flip upright where it is offered, as the player's own choice; otherwise physics alone.
         for (let i = 0; i < 300 && upY(v) < 0.5; i++) { if (v.canFlip) input.requestFlip(); h.step(v) }
         expect(upY(v), `${kind} back on its wheels`).toBeGreaterThan(0.5)
+        // Let it settle on its wheels before driving off, as a player would.
+        h.step(v, 100)
       }
       // From here on, nothing but physics may move it.
       const writes = watchWrites(v)
