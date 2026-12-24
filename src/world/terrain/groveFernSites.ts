@@ -2,11 +2,12 @@
  * Where the large ferns of a redwood grove grow (#1044, the owner 24 December 2026: "majestic redwood
  * forests with large graceful ferns"). Drawn by groveFerns.ts.
  *
- * Sword ferns are what a grove's floor is made of (the Alpine lead, 24 December 2026): clumps a metre
- * to two across, in drifts, thickest in the shade between the trunks, round an old stump and a fallen
- * log and along an avenue's verges, thinning at the grove's edge, with lanes between the drifts to
- * drive down. Read off the planted trees alone (data.trees), so it follows the world's seed and
- * settings and two players in one room see the same ferns. Where they stand follows the grove's
+ * Sword ferns are what a grove's floor is made of (the Alpine lead, 24 December 2026): clumps 1.6
+ * to 2.9 m across and half as tall, in drifts, thickest in the shade between the trunks, round an
+ * old stump and a fallen log and along an avenue's verges, thinning at the grove's edge, with lanes
+ * between the drifts to drive down. Read off the planted trees alone (data.trees), so it follows
+ * the world's seed and settings and two players in one room see the same ferns. Where they stand
+ * follows the grove's
  * shade (forest.ts, groveShade), the one measure the litter and the fading grass follow too. Never on
  * a road or within GROVE_FERN.tyreGap of its painted edge, on a pad, against a trunk or across a
  * fallen log. The rules use hashes, heights, periodic noise and plain arithmetic, as the rest of the
@@ -39,10 +40,11 @@ export const GROVE_FERN = {
   /** How much a stream or a lake's bank adds, and within how many metres of its edge. */
   wet: 0.5, wetReach: 26,
   /**
-   * A clump is 2.9 m across at unit size (largeFern.ts): 1.15 to 2.1 m across, and one in `greatOneIn`
-   * in the deep shade is a great fern up to 2.9 m.
+   * A clump is 2.9 m across and about 1.5 m tall at unit size (largeFern.ts): 1.6 to 2.9 m across,
+   * and one in `greatOneIn` in the deep shade is a great fern up to 3.5 m (the Alpine lead, 24
+   * December 2026).
    */
-  scaleMin: 0.4, scaleMax: 0.72, scaleGreat: 1, greatOneIn: 12,
+  scaleMin: 0.55, scaleMax: 1, scaleGreat: 1.2, greatOneIn: 12,
   /** How far a frond's tip lies from the root at unit size, metres. */
   reach: 1.45,
   /** Metres kept clear between a frond's tip and a road's painted edge. */
@@ -136,7 +138,7 @@ export function groveFernSites(data: TerrainData, ground: FernGround): Float32Ar
       if (road < 0) continue
       solidGaps(x, z)
       // Fronds may lean on a log; they stay out of a standing trunk's bark.
-      if (gaps.trunk < 0.3 + 0.4 * reach || gaps.relic < 0.35) continue
+      if (gaps.trunk < 0.3 + 0.5 * reach || gaps.relic < 0.35) continue
       // Drifts with lanes between, filled in round a stump or log and along a road's verges.
       const drift = smoothstep(-0.26, 0.04, pperlin((x + half) * driftScale, (z + half) * driftScale, seed + 2, drifts, drifts))
       let share = GROVE_FERN.lane + (GROVE_FERN.drift - GROVE_FERN.lane) * drift
