@@ -156,8 +156,9 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const blot: N = fastNoise3(p.mul(0.75).add(31.7))
     const patch = smoothstep(0.1, 0.45, blot.add(fine.mul(0.4))).mul(u.amounts.y).mul(float(1).sub(up)).mul(bare)
 
-    const col = mix(mix(mix(stone, u.streakColor, streak.mul(0.7)), u.patchColor, patch), u.settleColor.mul(fine.mul(0.15).add(1)), settled)
-    const rough = mix(mix(mix(float(0.86), float(0.12), gloss).add(big.mul(0.05)), float(0.9), max(streak, patch).mul(0.7)), u.amounts.z, settled)
+    // A vec3 and a float: typed loosely because the vec4 overloads do not resolve through `N`.
+    const col: N = mix(mix(mix(stone, u.streakColor, streak.mul(0.7)), u.patchColor, patch), u.settleColor.mul(fine.mul(0.15).add(1)), settled)
+    const rough: N = mix(mix(mix(float(0.86), float(0.12), gloss).add(big.mul(0.05)), float(0.9), max(streak, patch).mul(0.7)), u.amounts.z, settled)
     return vec4(col, clamp(rough, 0.06, 1))
   }) as N)().toVar()
 
