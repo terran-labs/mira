@@ -7,7 +7,7 @@
  * share. How strong any of it looks is tuned on the registry and is not pinned here.
  */
 import { describe, expect, it } from 'vitest'
-import { BED_BREAK, bedJoint, bedShift, blockAt, dipSlope, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, bedJoint, bedShift, blockAt, cellHash, dipSlope, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 
 const styleOf = (look: number): BedBreakStyle => {
@@ -78,7 +78,7 @@ describe('bed breakup (#898)', () => {
     }
     for (let cell = -200; cell < 200; cell++) {
       cells++
-      if (Math.abs(Math.sin(cell * 12.9898 + style.seed) * 43758.5453) % 1 > BED_BREAK.secondFrom) withSecond++
+      if (cellHash(cell, style.seed) > BED_BREAK.secondFrom) withSecond++
     }
     expect(withSecond).toBeGreaterThan(cells * 0.1)
     expect(withSecond).toBeLessThan(cells * 0.9)
