@@ -1998,7 +1998,10 @@ export class ProceduralTerrain implements Terrain {
     const v = this.data.layout.volcano
     const rim = this.data.summitRim ?? this.data.roads.find((r) => r.kind === 'rim')
     let rimHeight = 0
-    const landing = this.data.layout.massif ? rim?.points[0] : undefined
+    // Where the summit road ends on a shoulder below the rim (#1009), that is the landing.
+    const place = this.data.roadSummit
+    const shoulder = place && !place.refused && place.where === 'shoulder' ? { x: place.x, y: place.y, z: place.z } : undefined
+    const landing = this.data.layout.massif ? shoulder ?? rim?.points[0] : undefined
     if (landing) {
       rimHeight = landing.y
     } else if (rim && rim.points.length > 0) {

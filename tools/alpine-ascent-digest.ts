@@ -1,12 +1,20 @@
 /**
- * A digest of the Alpine ascent on each census seed (#1009), to show that a change to the roads
- * pass moved none of its joins. Run it on the tip before and the tip after and compare the lines:
- * the file imports nothing the summit work added, so it can be copied onto an older tip as it is.
+ * A digest of the Alpine ascent (#1009), to show that a change to the roads pass moved none of
+ * its joins. Run it on the tip before and the tip after and compare the lines: the file imports
+ * nothing the summit work added, so it can be copied onto an older tip as it is.
  *
- *   npx tsx tools/alpine-ascent-digest.ts                                   classic roads
- *   npx tsx tools/alpine-ascent-digest.ts --arrive                          roads that arrive
- *   npx tsx tools/alpine-ascent-digest.ts --arrive --set=terrain.alpineGeomorph:2
- *   npx tsx tools/alpine-ascent-digest.ts --seeds 4,7
+ * The ascent pass runs on one world only: the authored seed 373048 with terrain.alpineAscent 1
+ * and terrain.alpineRelief under 3 (alpineAscentActive, alpineValley.ts), which is what the lab's
+ * ascent playtest sets (src/dev/theLab/alpine/entry.ts). A lobby Alpine world is stamped with
+ * relief 4 and has no ascent, so on any other seed every line reads "ascent none". That world
+ * is the default here:
+ *
+ *   npx tsx tools/alpine-ascent-digest.ts                classic roads
+ *   npx tsx tools/alpine-ascent-digest.ts --arrive       roads that arrive
+ *   npx tsx tools/alpine-ascent-digest.ts --arrive --seeds 4,7 --set=terrain.alpineGeomorph:2
+ *                                                        other worlds and settings (the two
+ *                                                        ascent settings are always applied
+ *                                                        first, and --set can override them)
  *
  * One line a world: a hash of everything in data.alpineAscent (numbers to the millimetre, so a
  * join that moves shows and float dust does not), then the parts a person can read: the crest,
@@ -20,7 +28,7 @@ import { generateTerrain, terrainChecksum } from '../src/world/terrain/generate'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1] }
-const seeds = (arg('--seeds')?.split(',').map(Number).filter(Number.isFinite)) ?? [349433, 894493, 4, 7, 42, 1337, 2024, 31415, 65537, 123456, 271828, 777777]
+const seeds = (arg('--seeds')?.split(',').map(Number).filter(Number.isFinite)) ?? [373048]
 const sets = (process.argv.find(a => a.startsWith('--set='))?.slice(6) ?? '').split(',').filter(Boolean)
   .map(kv => { const [id, v] = kv.split(':'); return [id, Number(v)] as const })
 const arrive = process.argv.includes('--arrive')
@@ -49,6 +57,10 @@ const at = (p: { x: number; z: number } | undefined | null) => p ? `${Math.round
 console.log(`alpine, ${arrive ? 'roads that arrive' : 'classic roads'}${sets.length ? ', ' + sets.map(([id, v]) => `${id} ${v}`).join(', ') : ''}`)
 for (const seed of seeds) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
+  // What the ascent playtest sets on top of a fresh Alpine world.
+  params.set('terrain.alpineAscent', 1)
+  params.set('terrain.alpineRelief', 2)
+  params.set('terrain.treeCover', 0.7)
   for (const [id, value] of sets) params.set(id, value)
   const data = generateTerrain(seed, { ...currentTerrainSettings(), ...(arrive && { roadArrivals: 1 }) })
   const ascent = data.alpineAscent

@@ -164,7 +164,7 @@ const worst: string[] = []
 const origins: Record<string, string | number>[] = []
 const timings = new Map<string, Record<string, number | string>>()
 const arrivals = new Map<string, { kind: string; worlds: number; laid: number; coast: number; join: number; viewpoint: number; meadow: number; loop: number; circuit: number; served: number; possible: number; fewest: number; underFour: number; saddles: number; buildMs: number }>()
-const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; onSpur: number; cutM: number; atLanding: number; bench: number; faceM: number; highestFaceM: number; fillM: number; small: number; refused: number; view: number; finishedNotLevel: number; finishedNoView: number }>()
+const summits = new Map<string, { kind: string; worlds: number; laid: number; atEnd: number; onSpur: number; cutM: number; atLanding: number; bench: number; shoulder: number; backM: number; faceM: number; highestFaceM: number; fillM: number; small: number; refused: number; view: number; finishedNotLevel: number; finishedNoView: number }>()
 const refusals = new Map<string, { n: number; reachable: number; furthest: number }>()
 
 for (const kind of kinds) {
@@ -219,7 +219,7 @@ for (const kind of kinds) {
     if (mapDir) writeMap(kind, seed, data, sea, ends)
     const summit = data.roadSummit
     if (summit) {
-      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, onSpur: 0, cutM: 0, atLanding: 0, bench: 0, faceM: 0, highestFaceM: 0, fillM: 0, small: 0, refused: 0, view: 0, finishedNotLevel: 0, finishedNoView: 0 }
+      const t = summits.get(kind) ?? { kind, worlds: 0, laid: 0, atEnd: 0, onSpur: 0, cutM: 0, atLanding: 0, bench: 0, shoulder: 0, backM: 0, faceM: 0, highestFaceM: 0, fillM: 0, small: 0, refused: 0, view: 0, finishedNotLevel: 0, finishedNoView: 0 }
       t.worlds++
       t.view += summit.view
       const sampler = new HeightSampler(data)
@@ -231,15 +231,18 @@ for (const kind of kinds) {
         if (summit.where === 'end') t.atEnd++
         else if (summit.where === 'spur') { t.onSpur++; t.cutM += summit.cut }
         else if (summit.where === 'landing') t.atLanding++
-        else { t.bench++; t.faceM += summit.face ?? 0; t.fillM += summit.fill ?? 0; t.highestFaceM = Math.max(t.highestFaceM, summit.face ?? 0) }
+        else {
+          if (summit.where === 'shoulder') { t.shoulder++; t.backM += summit.back ?? 0 } else t.bench++
+          t.faceM += summit.face ?? 0; t.fillM += summit.fill ?? 0; t.highestFaceM = Math.max(t.highestFaceM, summit.face ?? 0)
+        }
         if (summit.radius < 16) t.small++
         if (held && held.relief > 1) t.finishedNotLevel++
         if (held && held.view < SUMMIT_VIEW) t.finishedNoView++
       }
       summits.set(kind, t)
       if (!flag('--json')) {
-        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'REFUSED (landing bench: ' + summit.refused + ')' : summit.where === 'bench' ? 'on a bench at the landing, no spur laid' : summit.where === 'landing' ? 'on level ground at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m${summit.face !== undefined ? ` (cutFaceM ${summit.face.toFixed(1)}, fill ${(summit.fill ?? 0).toFixed(1)})` : ''}, view ${(summit.view * 100).toFixed(0)}% when chosen` +
-          (held ? `; on the finished world relief ${held.relief.toFixed(1)} m, view ${(held.view * 100).toFixed(0)}%` : ''))
+        console.log(`${kind} SUMMIT   seed ${seed} ${summit.refused ? 'REFUSED (' + summit.refused + ', nearest fit ' + round(summit.back ?? 0) + ' m down the climb)' : summit.where === 'shoulder' ? `on a shoulder ${round(summit.back ?? 0)} m down the climb, the climb above not laid` : summit.where === 'bench' ? 'on a bench at the landing, no spur laid' : summit.where === 'landing' ? 'on level ground at the landing, no spur laid' : summit.where === 'spur' ? `on the spur, ${round(summit.cut)} m of it not laid` : 'at the spur end'}: x ${round(summit.x)} z ${round(summit.z)} y ${summit.y.toFixed(1)}, radius ${summit.radius}, cut and fill ${summit.relief.toFixed(1)} m${summit.face !== undefined ? ` (cutFaceM ${summit.face.toFixed(1)}, fill ${(summit.fill ?? 0).toFixed(1)})` : ''}, view ${(summit.view * 100).toFixed(0)}% when chosen` +
+          (held ? `; on the finished world relief ${held.relief.toFixed(1)} m${held.relief > 1 ? ' NOT LEVEL' : ''}, view ${(held.view * 100).toFixed(0)}%` : ''))
       }
     }
     // A walled apron: was it the placer's check, or the ground after it?
@@ -302,8 +305,8 @@ if (!flag('--json')) {
   console.log('WARM figures: many worlds in one process, and the first kinds of the run are the least warm. For what a player pays (one world, fresh process) run tools/road-pass-cold.ts. The roads pass, mean a world, ms on the clock: searches run by the outer road planner, their time, lattice points settled (thousands), longestCost (not a mean: the dearest search cost any laid road of the kind ends at, in metres of cost, which a limit on the search must stay above), then every stage of the pass in order (trunk roads, the planner from lattice to notes or the classic approaches, hill roads, banks, flatten, turnouts). The stages sum to the pass.')
   console.table([...timings.values()].map(t => Object.fromEntries(Object.entries(t).filter(([k]) => k !== 'at').map(([k, v]) => [k, typeof v === 'number' && k !== 'worlds' && k !== 'longestCost' ? +(v / (t.worlds as number)).toFixed(1) : typeof v === 'number' ? Math.round(v) : v]))))
   if (summits.size) {
-    console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: on level ground at the landing, no spur laid. bench: on a bench cut at the landing, no spur laid, with the mean and the highest cut face behind it and the mean fill at its outer edge (m). small: a 12 m disc (every bench is one). refused: the bench was refused too and the spur is laid as it was; the reasons are in the refusals table below. view is the mean share of the circumference open when chosen. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')
-    console.table([...summits.values()].map(({ cutM, faceM, fillM, ...t }) => ({ ...t, meanCutM: t.onSpur ? Math.round(cutM / t.onSpur) : 0, meanFaceM: t.bench ? +(faceM / t.bench).toFixed(1) : 0, highestFaceM: +t.highestFaceM.toFixed(1), meanFillM: t.bench ? +(fillM / t.bench).toFixed(1) : 0, view: +(t.view / t.worlds).toFixed(2) })))
+    console.log('The summit place. atEnd: at the spur\'s end. onSpur: back along the spur, with meanCutM of spur not laid. atLanding: on level ground at the landing, no spur laid. bench: on a bench cut at the landing, no spur laid. shoulder: on a bench back down the climb (meanBackM), the climb above it not laid. meanFaceM, highestFaceM and meanFillM are over benches and shoulders: the cut face behind and the fill at the outer edge (m). small: a 12 m disc (every bench and shoulder is one). refused: no bench fits within 120 m down the climb and the spur is laid as it was; the reasons are in the refusals table below. view is the mean share of the circumference open when chosen. finishedNotLevel and finishedNoView: laid places that read over 1 m out of level, or under a quarter open, on the finished world: what the test fails on.')
+    console.table([...summits.values()].map(({ cutM, faceM, fillM, backM, ...t }) => ({ ...t, meanCutM: t.onSpur ? Math.round(cutM / t.onSpur) : 0, meanBackM: t.shoulder ? Math.round(backM / t.shoulder) : 0, meanFaceM: t.bench + t.shoulder ? +(faceM / (t.bench + t.shoulder)).toFixed(1) : 0, highestFaceM: +t.highestFaceM.toFixed(1), meanFillM: t.bench + t.shoulder ? +(fillM / (t.bench + t.shoulder)).toFixed(1) : 0, view: +(t.view / t.worlds).toFixed(2) })))
   }
   if (arrivals.size) {
     console.log('Outer roads laid. served: directions with a road (a loop serves two). possible: seven a world, less the one the outflow takes. fewest: on the worst world. underFour: worlds with under four served. buildMs: the roads pass, summed over the worlds.')

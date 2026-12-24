@@ -1388,6 +1388,8 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): Road[]
   if (place && data.roadSummit && !data.roadSummit.refused) {
     profile(place.points, false, last.y, place.endY)
     rim = place.points.length >= 2 ? { ...rim, points: place.points } : null
+    // A shoulder: the summit road ends below the landing, and the climb above it is not laid.
+    if (place.climbEnd !== undefined) main.points.length = place.climbEnd + 1
   }
 
   // Open the foot road and remove any approach that would cross the outflow.
