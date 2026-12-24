@@ -11,7 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room } from '../../server/room'
 import { BUILD_LIMITS, BUILD_REACH, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
-import { encodeState } from '../../shared/protocol'
+import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
 import { gatesOf } from '../../src/build/course'
 import { PIECE_KINDS, PlacementCache, type BuildPiece } from '../../src/build/playerBase'
@@ -168,7 +168,7 @@ describe('what a guest may not do', () => {
     expect(xs(host)).toContain(700)
   })
 
-  it('build on somebody\'s vehicle, shape the ground under a base, or paint with a brush wider than theirs', () => {
+  it('build on somebody\'s vehicle or outside the world, shape the ground under a base, or paint with a brush wider than theirs', () => {
     const host = join('Host'), sam = join('Sam')
     open(host)
     add(host, pad(0, 300)); settle(host, sam)
@@ -177,6 +177,10 @@ describe('what a guest may not do', () => {
     const refused = () => sam.peer.of('build-no').at(-1)?.why
     add(sam, pad(205)); settle(host, sam)
     expect(refused()).toBe('near')
+    // Past the world's edge the piece would stand on ground nobody can reach, though its number is one a build may hold.
+    const edge = tileSize(1) / 2
+    add(sam, pad(edge + 40)); settle(host, sam)
+    expect(refused()).toBe('size')
     const dig = (stamp: SculptStamp) => { const was = sam.copy.land(KEY)!; sam.copy.push('s', KEY, [...was, stamp], was); settle(host, sam) }
     dig(hill(10))
     expect(refused()).toBe('owner')

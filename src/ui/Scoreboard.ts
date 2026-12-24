@@ -70,7 +70,7 @@ interface RowEntry {
 
 /** True for a player or mode event line that should trigger a live toast notification, excluding static status headers. */
 export function isToastEventLine(line: string): boolean {
-  return !/^(net:|host:|mode:|hill:)/.test(line) && /joined|left|tagged| is it|locked|unlocked/i.test(line)
+  return !/^(net:|host:|mode:|hill:)/.test(line) && /joined|left|tagged| is it|locked|unlocked|(opened|closed) building|who builds in it/i.test(line)
 }
 
 export class Scoreboard {
