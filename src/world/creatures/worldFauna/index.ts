@@ -7,7 +7,7 @@ import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
-import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
+import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { heedVehicle } from '../makeWay'
 import { applyBubbleRide, FURTHEST, newBubbleRide, stepBubbleRide, turnRate, type BubbleRide, type Companion, type Heading, type Place, type Rammer, wayAhead } from '../bubbleRide'
@@ -220,6 +220,25 @@ function shadeGeometry() {
   return geometry
 }
 
+/** How far a grazer's flat shade is drawn across the body, along it and to each side. */
+const SHADE = [.86,.36] as const
+/**
+ * How high that shade lies over the hooves' ground, in metres. The shade is flat, and rock often stands up between
+ * the front and the back hooves: it would come through the middle of the shade as a bright bar. Beside a wall it
+ * still stays well below the belly.
+ */
+function shadeHeight(pose: CreaturePose, scale: number, land: CreatureGround): number {
+  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch), cr = Math.cos(pose.roll), sr = Math.sin(pose.roll)
+  let up = .012*scale
+  for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j++) {
+    const x = i*.3*SHADE[0], z = j*.5*SHADE[1]
+    const on = x*cp*scale, out = (x*sp*sr + z*cr)*scale
+    const rock = land(pose.x + on*pose.hx - out*pose.hz, pose.z + on*pose.hz + out*pose.hx)
+    up = Math.max(up, rock + .02 - pose.y - (x*sp*cr - z*sr)*scale)
+  }
+  return Math.min(up,.25*scale)
+}
+
 /** Current look weight without mutating watcher state (used while paused / capturing, #796). */
 function attentionAt(actor: Watcher, seconds: number): number {
   const age = seconds - (actor.visit ?? -Infinity)
@@ -347,7 +366,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = shadeName
     patch.position.y = .012
-    patch.scale.set(.86,1,.36)
+    patch.scale.set(SHADE[0],1,SHADE[1])
     root.add(patch)
     registerAcrossWater(patch,'above')
     const hooves = mobile ? [] : member.spec.species.legs.map(() => {
@@ -1088,6 +1107,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       // The soft shade under an animal is lost in the grass by the far level: one draw fewer.
       deer.shade.visible = root.userData.level < 2
       deer.shade.rotation.set(pose.roll,0,pose.pitch)
+      if (deer.shade.visible) deer.shade.position.y = shadeHeight(pose,member.spec.scale,land)/member.spec.scale
       // A deer looks up only while it is standing; one on the move keeps its own counsel.
       let curiosity = pose.moving ? 0 : (frozen ? attentionAt(deer,simTime) : attention(deer,simTime,gentle,distance,13,phase))
       if (!frozen && pose.moving) deer.quietSince = undefined
