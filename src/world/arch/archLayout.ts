@@ -16,6 +16,9 @@
  *    stand at most ARCH_DECK_MAX_PROUD above its low side, and each ramp must meet the ground
  *    within its length), 60 m of clear approach in front and 40 m of run-out behind;
  *    among those, the more level the better;
+ *  - no crest between the landing and the plinth, so the whole arch stands in view from its own
+ *    approach, and an outlook: hills, cliffs or open sea standing over the horizon in front of
+ *    it, because that is the picture the arch gives every other world of this one;
  *  - dry ground on the landing's own land. Where a small island has none, the arch stands in
  *    the shallows with its sill above the surface and `wet` set, so the monolith builds its
  *    causeway. It is never under the surface of water or lava.
@@ -85,6 +88,25 @@ export const ARCH_WALL_GRADE = 0.3
  */
 export const ARCH_OPEN_REACH = SPAWN_BLEND_RADIUS + ARCH_APPROACH
 
+/** How high over the ground the approaching player's eye is taken to be, metres: the chase camera's, about. */
+const APPROACH_EYE = 3
+/** What a metre of ground standing in front of the plinth's foot costs a site, in points. A preference that outweighs the rest. */
+const CREST_COST = 25
+/** What a site with nothing at all over its horizon costs against one with a full view, in points. */
+const OUTLOOK_COST = 25
+/**
+ * The outlook's sight lines: across per metre out, so about 31 degrees to each side, which is the
+ * opening's own spread from a few metres back. They start past the approach and run this far.
+ */
+const OUTLOOK_FAN = [-0.6, -0.4, -0.2, 0, 0.2, 0.4, 0.6]
+const OUTLOOK_FROM = 64, OUTLOOK_TO = 960, OUTLOOK_STEP = 32
+/** Skyline over a bare horizon (rise per metre) that counts as a full view: about 7 degrees. */
+const OUTLOOK_FULL = 0.12
+/** What open sea in sight counts for on a sight line with no hill over it. */
+const OUTLOOK_SEA = 0.6
+/** The round planet's radius over the tile's side at the default roundness (curve.ts): 1 / (2 sqrt(pi) 0.75). */
+const PLANET_SHARE = 0.37613
+
 /** Liquid deeper than this over the ground cannot be driven through on wheels, metres. */
 const WADE = 0.6
 /** The deepest shallows a wet site may stand in, metres. */
@@ -149,6 +171,10 @@ export interface ArchSiteSearch {
   /** Unit direction from the landing to the arch on the ground (x, z). */
   readonly dirX: number
   readonly dirZ: number
+  /** Metres of ground standing over the sight line from the approach to the plinth's front edge; 0 when none does. */
+  readonly crest: number
+  /** 0 bare horizon to 1 hills right across: what the arch looks out on, and what other worlds see through theirs. */
+  readonly outlook: number
 }
 
 const sq = (v: number) => v * v
@@ -256,6 +282,62 @@ interface Candidate {
   wet: boolean
   score: number
   onLine: number
+  crest: number
+  outlook: number
+}
+
+/**
+ * How far the ground stands over the sight lines from the approach to the front edge of the deck,
+ * metres. Seen from the landing and from the start of the corridor, to the middle of the edge and
+ * near each end: a dune over any of them hides the plinth or half of it.
+ */
+function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, dist: number): number {
+  const rx = -nz, rz = nx
+  let crest = 0
+  for (const from of [dist, ARCH_APPROACH]) {
+    const ex = x + nx * from, ez = z + nz * from
+    const eye = g.heightAt(ex, ez) + APPROACH_EYE
+    for (const side of [-0.75, 0, 0.75]) {
+      const u = side * ARCH_DECK_HALF_WIDTH
+      const tx = x + nx * ARCH_DECK_FRONT + rx * u, tz = z + nz * ARCH_DECK_FRONT + rz * u
+      const steps = Math.ceil((from - ARCH_DECK_FRONT) / STEP)
+      for (let i = 1; i < steps; i++) {
+        const t = i / steps
+        const over = g.heightAt(ex + (tx - ex) * t, ez + (tz - ez) * t) - (eye + (sill - eye) * t)
+        if (over > crest) crest = over
+      }
+    }
+  }
+  return crest
+}
+
+/**
+ * What stands over the horizon in front of the arch, 0 to 1, on the round planet as it is drawn. An
+ * arch on a bare rise looks out on sky: on a world this small, level ground is under the horizon
+ * within a hundred metres.
+ */
+function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number): number {
+  const rx = -nz, rz = nx, eye = sill + APPROACH_EYE
+  const fall = 1 / (2 * PLANET_SHARE * g.size)
+  // The bare horizon's own dip, from this eye over ground at the sill: rise per metre.
+  const bare = -2 * Math.sqrt(APPROACH_EYE * fall)
+  let sum = 0
+  for (const k of OUTLOOK_FAN) {
+    const inv = 1 / Math.sqrt(1 + k * k)
+    const dx = (nx + rx * k) * inv, dz = (nz + rz * k) * inv
+    let skyline = bare, sea = false
+    for (let d = OUTLOOK_FROM; d <= OUTLOOK_TO; d += OUTLOOK_STEP) {
+      const px = x + dx * d, pz = z + dz * d
+      const liquid = g.liquidAt(px, pz)
+      const wet = liquid > -Infinity
+      const rise = ((wet ? liquid : g.heightAt(px, pz)) - eye - d * d * fall) / d
+      // Sea in sight: its surface is not behind anything nearer.
+      if (wet && rise >= skyline - 0.01) sea = true
+      if (rise > skyline) skyline = rise
+    }
+    sum += Math.max(sea ? OUTLOOK_SEA : 0, Math.min(1, (skyline - bare) / OUTLOOK_FULL))
+  }
+  return sum / OUTLOOK_FAN.length
 }
 
 /** Radii searched by each pass: nearest, farthest. Every pass stays more than 100 m from the landing. */
@@ -421,7 +503,11 @@ function consider(
     return Infinity
   }
   if (tally && inFront) tally.counts.ok = (tally.counts.ok ?? 0) + 1
+  const crest = crestOver(g, x, z, nx, nz, sill, dist)
+  const outlook = outlookFrom(g, x, z, nx, nz, sill)
   const score = penalty
+    + crest * CREST_COST
+    + (1 - outlook) * OUTLOOK_COST
     + (1 - align) * 22
     + relief * 4
     + (samples > 0 ? rough / samples : 0) * 60
@@ -436,6 +522,7 @@ function consider(
     + tie
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.dist = dist
   out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
+  out.crest = crest; out.outlook = outlook
   return score
 }
 
@@ -455,7 +542,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
   const originX = Math.round(lx) + (hash32(salt, 1, 0) % LATTICE)
   const originZ = Math.round(lz) + (hash32(salt, 2, 0) % LATTICE)
 
-  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0 }
+  const trial: Candidate = { x: 0, z: 0, nx: 0, nz: 1, dist: 0, sill: 0, groundY: 0, wet: false, score: Infinity, onLine: 0, crest: 0, outlook: 0 }
   const best: Candidate = { ...trial }
   let found = -1
   let ahead = false
@@ -500,7 +587,7 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     groundY: best.groundY,
     wet: best.wet,
   }
-  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
+  return { site, pass: found as 0 | 1 | 2 | 3, ahead, rung, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, distance: best.dist, dirX: -best.nx, dirZ: -best.nz }
 }
 
 /** Where this world's arch stands. See `archSiteSearch`. */

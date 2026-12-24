@@ -5,7 +5,7 @@
 #   zsh tools/dev/world-arch/lane-job.sh [out-dir]
 #
 # Run from a checkout with dependencies installed. Every step has a time limit and the job
-# carries on past a failed step. Results go to out-dir (default ./lane-out).
+# carries on past a failed step; the typecheck and the tests run side by side. Results go to out-dir (default ./lane-out).
 cd "$(dirname "$0")/../../.." || exit 2
 OUT=${1:-lane-out}
 mkdir -p "$OUT"
@@ -23,7 +23,8 @@ step() {
 }
 uptime | tee -a "$OUT/summary.txt"
 git rev-parse HEAD | tee -a "$OUT/summary.txt"
-step typecheck 900 npx tsc --noEmit
+step typecheck 900 npx tsc --noEmit &
+typecheck=$!
 step tests 1200 npx vitest run \
   tests/world/arch-layout.test.ts \
   tests/world/arch-landmark.test.ts \
@@ -45,6 +46,7 @@ step tests 1200 npx vitest run \
   tests/core/quality-levels.test.ts \
   tests/core/channel-parity-680.test.ts \
   tests/vehicles2/no-reset.test.ts
+wait $typecheck
 step living-docs-sync 120 node tools/living-docs.mjs sync
 git diff -- docs > "$OUT/living-docs.patch"
 grep -h "ARCH-SITE\|ARCH-AHEAD\|ARCH-NEAR\|ARCH-CLEAR\|FAR-SITE\|far world generation" "$OUT/tests.log" | tee -a "$OUT/summary.txt"

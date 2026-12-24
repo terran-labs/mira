@@ -40,6 +40,13 @@ export const ARCH_APPROACH = 60
 export const ARCH_RUNOUT = 40
 /** Half the width of the corridor kept clear through the arch, metres. */
 export const ARCH_CORRIDOR_HALF_WIDTH = 8
+/**
+ * How much wider the cleared approach grows on each side per metre out from the arch. A landmark
+ * has to be seen: with an even strip the first Alpine frames had a birch across the doorway.
+ */
+export const ARCH_APPROACH_FLARE = 0.25
+/** Half the width kept clear at `along` metres in front of the opening (behind it: the plain corridor). */
+const corridorHalfWidthAt = (along: number): number => ARCH_CORRIDOR_HALF_WIDTH + ARCH_APPROACH_FLARE * Math.min(ARCH_APPROACH, Math.max(0, along))
 
 const DISC_STEP = 8
 const DISC_RADIUS = 9
@@ -52,7 +59,8 @@ export function inArchClearing(site: ArchSite, dx: number, dz: number, margin = 
   const along = dx * nx + dz * nz
   if (along < -ARCH_RUNOUT - margin || along > ARCH_APPROACH + margin) return false
   const across = dz * nx - dx * nz
-  return across > -ARCH_CORRIDOR_HALF_WIDTH - margin && across < ARCH_CORRIDOR_HALF_WIDTH + margin
+  const half = corridorHalfWidthAt(along) + margin
+  return across > -half && across < half
 }
 
 /** The same ground as discs (x, z, radius), for systems that reserve round places. They cover the corridor's full width. */
@@ -63,7 +71,7 @@ export function archClearingDiscs(site: ArchSite): { x: number; z: number; radiu
   const out = [{ x, z, radius: footprint }]
   for (let d = -ARCH_RUNOUT; d <= ARCH_APPROACH; d += DISC_STEP) {
     if (d > -footprint + DISC_RADIUS && d < footprint - DISC_RADIUS) continue
-    out.push({ x: x + nx * d, z: z + nz * d, radius: DISC_RADIUS })
+    out.push({ x: x + nx * d, z: z + nz * d, radius: Math.max(DISC_RADIUS, corridorHalfWidthAt(d) + 1) })
   }
   return out
 }
