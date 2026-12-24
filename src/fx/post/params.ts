@@ -228,6 +228,8 @@ export const postCloudBillowEdge = defineParam({ id: 'post.cloudBillowEdge', lab
 export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud billows: domed heads (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 /** Issue 859: the cloud surface pushed out and in by a finer copy of its own cell noise (0 as now). In the march, one more volume read a view sample. */
 export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud billows: lumps on the surface (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/** Issue 859: how fine the carved outline's noise is, in noise tiles to a shape tile. 4 is the march's own wisps, which read as grain on an outline; about 1 gives heads a fraction of a cloud wide. No effect while the two carved settings are 0. */
+export const postCloudBillowSize = defineParam({ id: 'post.cloudBillowSize', label: 'Cloud billows: carved head size (small is big heads)', group: g, scope: c, default: 1, min: 0.25, max: 4, step: 0.25 })
 export const postCloudBillowBody = defineParam({ id: 'post.cloudBillowBody', label: 'Cloud billows: heads and creases inside (0 as now)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })

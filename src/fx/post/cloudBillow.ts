@@ -24,7 +24,7 @@ import { Vector2 } from 'three/webgpu'
 import { Fn, If, clamp, dot, float, max, renderGroup, texture3D, time, uniform, vec3, vec4 } from 'three/tsl'
 import { atlasTiles } from './cloudLook'
 import { cloudAtlas } from './cloudAtlas'
-import { postCloudBillowBody, postCloudBillowEdge } from './params'
+import { postCloudBillowBody, postCloudBillowEdge, postCloudBillowSize } from './params'
 
 type N = any
 
@@ -60,9 +60,17 @@ export interface CloudBillowFrame {
 }
 
 /** Metres across one coarsest cell of the detail noise, for a deck of `cells` lattice cells across `worldSize`. */
-export function billowCellMetres(worldSize: number, cells: number): number {
+export function billowCellMetres(worldSize: number, cells: number, noiseTiles = DETAIL_TILES): number {
   const size = Number.isFinite(worldSize) && worldSize > 0 ? worldSize : 2048
-  return size / (atlasTiles(Number.isFinite(cells) && cells > 0 ? cells : 1) * DETAIL_TILES * 4)
+  return size / (atlasTiles(Number.isFinite(cells) && cells > 0 ? cells : 1) * billowTiles(noiseTiles) * 4)
+}
+
+/**
+ * Noise tiles to a shape tile, from post.cloudBillowSize. The march's own 4 is fine wisps, which on a
+ * drawn outline read as grain (first frames, 23 December 2026); about 1 makes heads a fraction of a cloud wide.
+ */
+export function billowTiles(setting: number): number {
+  return Number.isFinite(setting) ? Math.min(DETAIL_TILES, Math.max(0.25, setting)) : 1
 }
 
 /** How much of the detail survives at `distance` metres along the eye's line, 1 near to 0 far. */
@@ -95,13 +103,15 @@ export function updateCloudBillow(f: CloudBillowFrame): void {
   const base = Number.isFinite(f.base) ? f.base : 400
   const thickness = Number.isFinite(f.thickness) && f.thickness >= 0 ? f.thickness : 0
   const tiles = atlasTiles(cells), tileScale = tiles / Math.max(1, worldSize), perCell = tiles / cells
-  u.tileScale.value = tileScale * DETAIL_TILES
-  ;(u.drift.value as Vector2).set((Number.isFinite(f.driftX) ? f.driftX : 0) * perCell * DETAIL_TILES, (Number.isFinite(f.driftZ) ? f.driftZ : 0) * perCell * DETAIL_TILES)
+  const noiseTiles = billowTiles(Number(postCloudBillowSize.value))
+  u.tileScale.value = tileScale * noiseTiles
+  ;(u.drift.value as Vector2).set((Number.isFinite(f.driftX) ? f.driftX : 0) * perCell * noiseTiles, (Number.isFinite(f.driftZ) ? f.driftZ : 0) * perCell * noiseTiles)
   u.height.value = base + thickness * BILLOW_DECK_SHARE
-  u.slice.value = thickness * BILLOW_DECK_SHARE * tileScale * DETAIL_TILES
+  u.slice.value = thickness * BILLOW_DECK_SHARE * tileScale * noiseTiles
   const speed = Number.isFinite(f.speed) ? f.speed : 0
-  u.rate.value = speed * EVOLVE * (EV_SHAPE * DETAIL_TILES + EV_DETAIL)
-  const cell = billowCellMetres(worldSize, cells)
+  // Big heads turn over as slowly as the shape they sit on; fine ones as fast as the march's wisps.
+  u.rate.value = speed * EVOLVE * (EV_SHAPE * noiseTiles + EV_DETAIL * (noiseTiles / DETAIL_TILES))
+  const cell = billowCellMetres(worldSize, cells, noiseTiles)
   u.fadeFrom.value = BILLOW_FADE_FROM * cell
   u.invFadeSpan.value = 1 / ((BILLOW_FADE_TO - BILLOW_FADE_FROM) * cell)
 }
