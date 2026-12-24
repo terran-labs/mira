@@ -30,8 +30,10 @@ function checkFold(mesh: T.SkinnedMesh, span: number) {
   const { position, normal, skinIndex, skinWeight } = mesh.geometry.attributes
   const { bones, boneInverses } = mesh.skeleton
   const wing = bones.map(b => ['Scapulars', 'Secondaries', 'Primaries'].includes(b.name))
-  const onWing = (i: number) => wing[skinIndex.getX(i)]
   const points = Array.from({ length: position.count }, (_, i) => new T.Vector3().fromBufferAttribute(position, i))
+  // In the armpit the breast can have the larger share.
+  const onWing = points.map((_, i) => [0,1,2,3].some(k =>
+    skinWeight.getComponent(i,k) > 0 && wing[skinIndex.getComponent(i,k)]))
   const normals = points.map(() => new T.Vector3())
   const ids = new Map<string, number>(), seams: number[][] = []
   const id = points.map((p, i) => {
@@ -41,25 +43,30 @@ function checkFold(mesh: T.SkinnedMesh, span: number) {
     seams.push([prior, i])
     return prior
   })
-  const faces: number[][] = [], edges = new Map<string, number>()
+  const faces: number[][] = [], edges = new Set<number>()
   const shoulders = new Set<number>(), bends = new Set<number>()
   const index = mesh.geometry.index!.array
   for (let i = 0; i < index.length; i += 3) {
     const tri = [index[i], index[i+1], index[i+2]]
-    if (!tri.some(onWing)) continue
+    if (!tri.some(i => onWing[i])) continue
     faces.push(tri)
     for (let k = 0; k < 3; k++) {
       const a = tri[k], b = tri[(k+1)%3]
-      if (onWing(a) && skinWeight.getY(a) > 0) bends.add(Math.sign(points[a].z))
-      if (onWing(a) && !onWing(b)) shoulders.add(Math.sign(points[a].z))
-      if (!onWing(a) && !onWing(b)) continue
-      const l = id[a], r = id[b], key = l < r ? l+','+r : r+','+l
-      edges.set(key, (edges.get(key) ?? 0) + (l < r ? 1 : 1000))
+      if (onWing[a] && skinWeight.getY(a) > 0) bends.add(Math.sign(points[a].z))
+      if (onWing[a] && !onWing[b]) shoulders.add(Math.sign(points[a].z))
+      if (!onWing[a] && !onWing[b]) continue
+      // A closed skin uses each edge exactly once in each direction.
+      const edge = id[a] * points.length + id[b]
+      if (edges.has(edge)) throw Error(mesh.name + ' repeated wing edge ' + [a,b])
+      edges.add(edge)
     }
   }
   expect(bends.size, mesh.name + ' bends both wings').toBe(2)
   expect(shoulders.size, mesh.name + ' joins both wings to the trunk').toBe(2)
-  expect([...edges.values()].every(n => n === 1001), mesh.name + ' open wing edge').toBe(true)
+  for (const edge of edges) {
+    const a = Math.floor(edge / points.length), b = edge % points.length
+    if (!edges.has(b * points.length + a)) throw Error(mesh.name + ' open wing edge ' + [a,b])
+  }
 
   const v = new T.Vector3(), face = new T.Vector3()
   const transforms = bones.map(() => new T.Matrix3())
