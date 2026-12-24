@@ -338,14 +338,15 @@ function crestOver(g: ArchGround, x: number, z: number, nx: number, nz: number, 
 /**
  * What stands over the horizon from the arch along (nx, nz), 0 to 1, on the round planet as it is drawn. An
  * arch on a bare rise looks out on sky: on a world this small, level ground is under the horizon
- * within a hundred metres.
+ * within a hundred metres. Gives up with -1 once it cannot reach `least`: most places look out on
+ * nothing, and one or two sight lines say so.
  */
-function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number): number {
+function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number, sill: number, least = 0): number {
   const rx = -nz, rz = nx, eye = sill + APPROACH_EYE
   const fall = 1 / (2 * PLANET_SHARE * g.size)
   // The bare horizon's own dip, from this eye over ground at the sill: rise per metre.
   const bare = -2 * Math.sqrt(APPROACH_EYE * fall)
-  let sum = 0
+  let sum = 0, left = OUTLOOK_FAN.length
   for (const k of OUTLOOK_FAN) {
     const inv = 1 / Math.sqrt(1 + k * k)
     const dx = (nx + rx * k) * inv, dz = (nz + rz * k) * inv
@@ -360,6 +361,8 @@ function outlookFrom(g: ArchGround, x: number, z: number, nx: number, nz: number
       if (rise > skyline) skyline = rise
     }
     sum += Math.max(sea ? OUTLOOK_SEA : 0, Math.min(1, (skyline - bare) / OUTLOOK_FULL))
+    left--
+    if (sum + left < least * OUTLOOK_FAN.length) return -1
   }
   return sum / OUTLOOK_FAN.length
 }
@@ -547,13 +550,16 @@ function consider(
   const plain = walked + Math.min(crowd, 40) * 1.5 + onLine * 1.5
   if (plain >= beat) return out_('beaten')
   out_('ok')
+  // The least view that could still win, with no crest at all; a hair under it, so rounding cannot drop a winner.
+  const least = 1 - (beat - plain) / OUTLOOK_COST - 1e-6
+  const outlook = outlookFrom(g, x, z, -nx, -nz, sill, least)
+  if (outlook < 0) return Infinity
   // From the landing where it is in sight, from the approach, and from the side a driver comes out on and turns back to.
   const crest = Math.max(
     seen ? crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + lx * dist, z + lz * dist) : 0,
     crestOver(g, x, z, nx, nz, sill, ARCH_DECK_FRONT, x + nx * ARCH_APPROACH, z + nz * ARCH_APPROACH),
     crestOver(g, x, z, -nx, -nz, sill, ARCH_DECK_BACK, x - nx * ARCH_RUNOUT, z - nz * ARCH_RUNOUT),
   )
-  const outlook = outlookFrom(g, x, z, -nx, -nz, sill)
   const score = plain + crest * CREST_COST + (1 - outlook) * OUTLOOK_COST
   out.x = x; out.z = z; out.nx = nx; out.nz = nz; out.lx = lx; out.lz = lz; out.dist = dist
   out.sill = sill; out.groundY = hMin; out.wet = wet; out.score = score; out.onLine = onLine
