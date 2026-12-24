@@ -24,7 +24,7 @@
  * To add a planet, add a `Flora` to FLORA under its look (terrain.look). Layers are plain
  * data: a shape, a grid and a `grow` rule that reads the ground at a cell.
  */
-import { fireflyGlades, mireWetland, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, mireReedHeight, mireWetland, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
@@ -137,6 +137,12 @@ export interface LayerSpec {
    * grows within the ground cover's own shore margin of the sea.
    */
   shoreMargin?: number
+  /**
+   * The tallest this layer's plants may stand, in metres, in place of the ground cover's cap
+   * (MAX_PLANT_HEIGHT in groundcover.ts). Never above the tallest plant a vehicle may pass
+   * through with nothing to meet it, 1 m.
+   */
+  heightCap?: number
 }
 
 export interface Flora {
@@ -1897,6 +1903,7 @@ function mireReedBeds(): LayerSpec {
   return {
     n: MIRE_REED_SLOTS, spacing: 0.8, geometry: reedBed(), far: reedBed(true),
     clumps: false, region: false, flow: false, shoreMargin: -MIRE_REED_BAND.wade, maxHeight: seaLevel() + MIRE_REED_BAND.top,
+    heightCap: Math.min(1, Math.max(0.3, mireReedHeight.value)),
     grow(c, h, out) {
       const rise = c.y - seaLevel()
       if (rise > MIRE_REED_BAND.top) return

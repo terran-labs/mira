@@ -85,7 +85,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackF
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { fireflyGlades, hoverJumpGrassRadius, mireWetland, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, hoverJumpGrassRadius, mireReedHeight, mireWetland, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -1218,7 +1218,7 @@ class Layer {
     // five kinds of flower take about the instance memory one kind did.
     const room = spec.shapes ? Math.ceil(count * Math.min(1, spec.share ?? 1)) : count
     this.batches = layerShapes(spec).map((shape) => {
-      const maxScale = MAX_PLANT_HEIGHT / Math.max(1e-3, plantTop(shape.geometry))
+      const maxScale = Math.min(1, spec.heightCap ?? MAX_PLANT_HEIGHT) / Math.max(1e-3, plantTop(shape.geometry))
       return {
         near: new Batch(shape.geometry, room, material),
         far: shape.far ? new Batch(shape.far, room, material) : null,
@@ -2818,6 +2818,7 @@ export class GroundCover implements System {
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
   private plantedMireWetland = Number.NaN
+  private plantedMireReedHeight = Number.NaN
   private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
@@ -3925,6 +3926,7 @@ export class GroundCover implements System {
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
     this.plantedMireWetland = mireWetland.value
+    this.plantedMireReedHeight = mireReedHeight.value
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
@@ -4005,6 +4007,7 @@ export class GroundCover implements System {
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
       || mireWetland.value !== this.plantedMireWetland
+      || mireReedHeight.value !== this.plantedMireReedHeight
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
       || coverUndergrowth.value !== this.plantedUndergrowth

@@ -1476,3 +1476,14 @@ export const mireWetland = defineParam<number>({
   id: 'terrain.mireWetland', label: 'Mire mud flats, reed beds and lifting haze', group: 'Terrain', scope: 'world',
   default: 0, min: 0, max: 1, step: 1,
 })
+
+/**
+ * Issue 919. How tall the Mire's reed beds may stand, in metres, with the wetland look on. The
+ * default is the ground cover's own cap for every plant (MAX_PLANT_HEIGHT, the owner's rule of
+ * grass and small flowers). The most allowed is the tallest plant a vehicle may pass through
+ * with no stem or spring to meet it (tests/world/vegetation-contact.test.ts).
+ */
+export const mireReedHeight = defineParam<number>({
+  id: 'terrain.mireReedHeight', label: 'Mire reed bed height (m)', group: 'Terrain', scope: 'world',
+  default: 0.6, min: 0.3, max: 1, step: 0.05,
+})

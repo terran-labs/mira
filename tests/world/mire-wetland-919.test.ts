@@ -10,7 +10,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { mireWetland } from '../../shared/previewParams'
+import { mireReedHeight, mireWetland } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
 import { MAX_PLANT_HEIGHT, layerShapes, plantTop } from '../../src/world/terrain/groundcover'
@@ -71,5 +71,15 @@ describe('the Mire wetland look (#919)', () => {
     }
     // At the water's edge inside a stand, the bed closes up.
     expect(grown).toBeGreaterThan(2000)
+  })
+
+  it('never lets a reed stand taller than a vehicle may pass through', () => {
+    // tests/world/vegetation-contact.test.ts: over 1 m a plant needs a stem or spring to meet a vehicle.
+    expect(mireReedHeight.def.default).toBe(MAX_PLANT_HEIGHT)
+    expect(mireReedHeight.def.max).toBeLessThanOrEqual(1)
+    applyPlanet('swamp', 373048, { source: 'preset' })
+    params.set(mireWetland.def.id, 1, 'preset')
+    params.set(mireReedHeight.def.id, 1, 'preset')
+    expect(FLORA[8].layers(100)[4].heightCap).toBeLessThanOrEqual(1)
   })
 })

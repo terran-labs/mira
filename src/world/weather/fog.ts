@@ -193,9 +193,10 @@ export function alpineValleyMistFactorCpu(
  * The Mire's wetland air (#919, terrain.mireWetland): the haze that thins with height is made
  * thicker at the water and lower, and the even distance fog, which has no height in it and
  * veils a view from high ground as much as one along the flats, is cut to this share. The
- * world's own sliders still scale all three.
+ * world's own sliders still scale all three. All 1, which changes nothing, until the air has
+ * been measured from the Mire's high ground.
  */
-export const MIRE_AIR = { haze: 2.2, height: 0.6, uniform: 0.4 } as const
+export const MIRE_AIR = { haze: 1, height: 1, uniform: 1 } as const
 let lookParam = params.get('terrain.look')
 /** True on the Mire while its wetland look is on. */
 export function mireAirOn(): boolean {
