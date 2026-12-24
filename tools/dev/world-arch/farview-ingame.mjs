@@ -264,14 +264,17 @@ try {
       if (shown?.recipe !== pair.far) throw new Error(`the arch does not offer ${pair.far}: it shows ${JSON.stringify(shown)}`)
       row.destination = shown
 
-      // The far world loads meanwhile: its own frame is the last take and need not wait for it.
-      if (!has('--no-game') && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
-      const farEntry = has('--no-game') ? null : farWorld.entry
-      farEntry?.catch(() => {})
-      // This world by day either way: what is judged is the picture. The far clock needs the far arch, so the picture first.
+      // The picture's ground first, with nothing else loading beside it: a wait that runs out here is the picture's own fault.
+      const asked = Date.now()
       await setTier(page, 2)
       await seat(page, 25, 1)
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
+      console.log(`PICTURE ${name}: its ground is there after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
+      // The far world loads behind the takes: its own frame is the last take and need not wait for it.
+      if (!has('--no-game') && farWorld?.key !== `${pair.far}:${shown.seed}`) farWorld = { key: `${pair.far}:${shown.seed}`, entry: enter(ctx, pair.far, row, shown.seed, true) }
+      const farEntry = has('--no-game') ? null : farWorld.entry
+      farEntry?.catch(() => {})
+      // This world by day either way: what is judged is the picture.
       const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, pair.night ? NIGHT : DAY) }
       console.log(`HOURS ${name}: ${sayHour(pair.near, hours.near)}; ${sayHour(pair.far, hours.far)} (${clock()})`)
       const drive = (label, distance, tier, face) => take(label, async () => {
