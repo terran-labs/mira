@@ -154,6 +154,21 @@ try {
       report.push(row)
       console.log(JSON.stringify({ file, sunY: row.sunY, level: row.level, flora: row.flora, nearest: row.figs.slice(0, 4) }))
     }
+    // Park the buggy where the owner's was. The entry sequence can seat the vehicle on its pad
+    // after an early teleport (the first runs filmed an empty clearing), so place it again here
+    // and fail the take if it is not there.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const off = await page.evaluate(({ PLAYER }) => {
+        const { terrain, player, game } = window.mira, V = game.camera.position.constructor
+        const p = player.object.position, off = Math.hypot(p.x - PLAYER.x, p.z - PLAYER.z)
+        if (off > 3) player.teleport(new V(PLAYER.x, terrain.heightAt(PLAYER.x, PLAYER.z) + 1.2, PLAYER.z), Math.PI / 2)
+        game.input.external.brakes = true
+        return off
+      }, { PLAYER })
+      if (off <= 3) break
+      if (attempt === 3) throw new Error(`the buggy is ${off.toFixed(0)} m from the owner's spot after three teleports`)
+      await ticks(page, 90)
+    }
     // The owner's pose, held. The camera eases to it, the suspension settles and the exposure adapts.
     await page.evaluate(({ eye, dir, fov }) => window.look(eye, dir, fov), { eye: EYE, dir: LOOK, fov: FOV })
     await ticks(page, 420)
