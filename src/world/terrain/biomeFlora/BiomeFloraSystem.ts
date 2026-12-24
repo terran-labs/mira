@@ -97,7 +97,10 @@ export class BiomeFloraSystem implements System {
   get materialHandle() { return this.resources?.surface.mat ?? this.surfaceStage?.surface.mat }
   layout() { return this.currentLayout }
   stats() { return this.resources?.forest.stats ?? emptyStats() }
+  /** Trees with colliders awake now. */
   colliderCount() { return this.physics.activeTrunkColliderCount }
+  /** Colliders those trees hold: each trunk is a chain of capsules and each root its own (issue 1011). */
+  activeColliderCount() { return this.physics.activeColliderCount }
   solidTrunkCount() { return this.physics.solidTrunkCount }
   springPlantCount() { return this.physics.springPlantCount }
   setRenderer(_renderer: () => T.WebGPURenderer | undefined): void {}
