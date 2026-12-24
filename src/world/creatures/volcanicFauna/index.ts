@@ -20,6 +20,7 @@ import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
 import { planVolcanic } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
+import { poseWhereabouts, type Whereabouts } from '../meet'
 
 const cosmetic = { scope: 'client' as const, group: 'World: Animals', default: 1, step: .05 }
 const glow = defineParam({ ...cosmetic, id: 'fauna.volcanicGlow', label: 'Volcanic animal glow', min: 0, max: 2 })
@@ -28,6 +29,8 @@ const interest = defineParam({ ...cosmetic, id: 'fauna.tortoiseLook', label: 'To
 
 interface FamilyHandle {
   plan?: CreaturePlan
+  /** Where the first tortoise is, as last posed: every family is posed each frame, near or far (`meet.ts`). */
+  whereabouts?(animal: string): Whereabouts | undefined
   frames?: FamilyPose[]
   update(seconds: number): void
   dispose(): void
@@ -177,7 +180,8 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     families.length = residents.length = 0
   }
   update(0)
-  const handle = { update, dispose, plan, frames: families.map(f => f.frame) }
+  const whereabouts = (animal: string) => animal === 'basalt-tortoise' ? poseWhereabouts(families[0]?.frame.body) : undefined
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
   top.userData.fauna = handle
   return handle
 }

@@ -18,6 +18,7 @@ import { guardResidents, movingShield } from './guards'
 import { blackBear, elk } from './models'
 import { bearKinds, elkKinds, planValley } from './plan'
 import { bearPose, cubGround, elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
+import { poseWhereabouts } from '../meet'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
@@ -141,7 +142,12 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     residents.length = actors.length = 0
   }
   update(0)
-  const handle = { valley, frames, update, dispose }
+  // The first bear and the first elk, as last posed: every one is posed each frame, near or far (`meet.ts`).
+  const whereabouts = (animal: string) => {
+    const g = animal === 'black-bear' ? valley.bears : animal === 'elk' ? plan.groups.findIndex((_, i) => i !== valley.bears) : -1
+    return poseWhereabouts(frames[g]?.[0]?.body)
+  }
+  const handle = { valley, frames, update, dispose, whereabouts }
   top.userData.fauna = handle
   return handle
 }

@@ -25,18 +25,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
  * adding its animals to MEET and a `whereabouts` to what it mounts. A new family in CAST that is
  * in neither place fails the first test below.
  */
-const UNANSWERED: Record<string, string> = {
-  'alpine-sky': 'birds on the wing: a start under one is planned with the eagle',
-  'desert-sea': 'not yet built: the next push, with the other animals of the water',
-  'mire-sea': 'not yet built: the next push, with the other animals of the water',
-  'badlands-sea': 'not yet built: the next push, with the other animals of the water',
-  'volcanic-cast': 'not yet built: the next push',
-  'obsidian-cast': 'not yet built: the next push',
-  'drylands-cast': 'not yet built: the next push',
-  'mire-cast': 'not yet built: the next push',
-  'alpine-big': 'not yet built: the next push',
-  'ares-cast': 'not yet built: the next push',
-}
+const UNANSWERED: Record<string, string> = {}
 
 describe('the list', () => {
   it('has every family in the cast answer the link, or names it here with the reason', () => {
@@ -109,6 +98,10 @@ describe('the start', () => {
     expect(facesIt(dolphin, afloat)).toBeGreaterThan(.999)
     // A vehicle that does not float is never started on the water: here no dry ground is within reach.
     expect(meetStartAt(dolphin, plain, false)).toBeUndefined()
+    // A vehicle that floats, with no open water in reach (a narwhal under the sea ice), starts on what is solid.
+    const frozen: MeetGround = { ...plain, liquidHeightAt: () => -Infinity }
+    const onIce = meetStartAt({ ...dolphin, x: 0 }, frozen, true)!
+    expect(onIce.y).toBe(frozen.heightAt(onIce.x, onIce.z))
     const inshore = { ...dolphin, x: 40 }
     const ashore = meetStartAt(inshore, plain, false)!
     expect(ashore.x).toBeLessThanOrEqual(15)

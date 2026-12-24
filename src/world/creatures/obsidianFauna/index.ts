@@ -51,6 +51,7 @@ import { buildGlasswings, flyerAmong, newGlasswingPose, GLASSWING_CLEARANCE, typ
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
 import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
+import { poseWhereabouts, type Whereabouts } from '../meet'
 
 /** The lava sea's resting level on an Obsidian world (planetRecipes.ts). */
 const SEA = 0
@@ -98,6 +99,8 @@ export interface ObsidianFaunaHandle {
   dispose(): void
   /** The pack's plan, for tools and tests; absent on a world with no dry glass to live on. */
   emberlings?: EmberlingPackPlan
+  /** Where the pack's first emberling is at room time `t`, for a visit that starts beside it (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** The gliders and their circuits. */
   glasswings?: GlasswingFlock
   /** Triangles of one animal of each kind in its near, middle and far levels. */
@@ -541,7 +544,12 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     }
   }
   update(0)
-  const handle: ObsidianFaunaHandle = { update, dispose, emberlings: pack, glasswings: flock, triangles }
+  const whereabouts = (animal: string, t: number) => {
+    if (animal !== 'emberling' || !pack.plan.groups[0]?.members.length) return undefined
+    emberlingPose(pack, 0, t, land, scratch, scratchFrame)
+    return poseWhereabouts(scratch)
+  }
+  const handle: ObsidianFaunaHandle = { update, dispose, emberlings: pack, glasswings: flock, triangles, whereabouts }
   // Capture tools and the lab find the family's plans here; the cast keeps only update and dispose.
   top.userData.fauna = handle
   return handle

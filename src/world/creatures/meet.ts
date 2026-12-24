@@ -42,6 +42,22 @@ export const MEET = {
   seal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
   'arctic-fox': { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice') },
   narwhal: { family: 'glacial-ice', planet: 'ice', seed: canonicalSeed('ice'), afloat: true },
+  'sand-grazer': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
+  'sand-ray': { family: 'desert-sea', planet: 'desert', seed: canonicalSeed('desert'), afloat: true },
+  'mire-walker': { family: 'mire-sea', planet: 'swamp', seed: canonicalSeed('swamp'), afloat: true },
+  'shell-drifter': { family: 'badlands-sea', planet: 'badlands', seed: canonicalSeed('badlands'), afloat: true },
+  'basalt-tortoise': { family: 'volcanic-cast', planet: 'volcanic', seed: canonicalSeed('volcanic') },
+  emberling: { family: 'obsidian-cast', planet: 'obsidian', seed: canonicalSeed('obsidian') },
+  'prairie-dog': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  'burrowing-owl': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  'fennec-fox': { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  jerboa: { family: 'drylands-cast', planet: 'desert', seed: canonicalSeed('desert') },
+  capybara: { family: 'mire-cast', planet: 'swamp', seed: canonicalSeed('swamp') },
+  'black-bear': { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
+  elk: { family: 'alpine-big', planet: 'alpine', seed: canonicalSeed('alpine') },
+  'rust-tumbler': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
+  'dust-skimmer': { family: 'ares-cast', planet: 'ares', seed: canonicalSeed('ares') },
+  eagle: { family: 'alpine-sky', planet: 'alpine', seed: canonicalSeed('alpine') },
   'vent-shrimp': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'tube-worm': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
   'lantern-minnow': { at: 'vent', planet: 'archipelago', seed: 8526, afloat: true },
@@ -77,6 +93,22 @@ export function planWhereabouts(plan: CreaturePlan | undefined, group: number, i
   creaturePose(plan, group, index, t, ground, pose)
   if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
   return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz }
+}
+
+/**
+ * Where an animal is, from the pose its family holds for it: one worked out for the asked time,
+ * or, in the families that pose every animal each frame, the one it was last drawn with.
+ */
+export function poseWhereabouts(pose: { x: number; y: number; z: number; hx?: number; hz?: number } | undefined): Whereabouts | undefined {
+  if (!pose || !Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
+  const hx = pose.hx ?? 1, hz = pose.hz ?? 0
+  return { x: pose.x, y: pose.y, z: pose.z, hx: Number.isFinite(hx) ? hx : 1, hz: Number.isFinite(hz) ? hz : 0 }
+}
+
+/** Where a swimmer is, from the pose its family draws it with: for the families of the water. */
+export function swimWhereabouts(pose: { x: number; y: number; z: number; hx: number; hz: number }): Whereabouts | undefined {
+  if (!Number.isFinite(pose.x) || !Number.isFinite(pose.y) || !Number.isFinite(pose.z)) return undefined
+  return { x: pose.x, y: pose.y, z: pose.z, hx: pose.hx, hz: pose.hz, afloat: true }
 }
 
 /** A start beside an animal: a place, the height of the surface there, and a heading (radians about +Y, 0 faces -Z). */
@@ -123,13 +155,20 @@ export function meetSurface(ground: MeetGround, x: number, z: number, onWater: b
 /**
  * The best place 20 to 40 m from the animal to start a visit, facing it.
  *
- * An animal of the water is met on the water by a vehicle that `floats`; one that does not float
- * is offered dry ground, if any is that near. Of the places a start may be, the one most nearly
+ * An animal of the water is met on the water by a vehicle that `floats`. One that does not
+ * float, or finds no open water that near, is offered dry ground or ice, if any is in reach. Of the places a start may be, the one most nearly
  * level with the animal wins, so a goat on a ledge is met from the ledge's own bench and not
  * from the foot of its cliff; then one in front of it, where its face is.
  */
 export function meetStartAt(animal: Whereabouts, ground: MeetGround, floats = false): MeetSpot | undefined {
-  const facing = Math.atan2(animal.hz, animal.hx), onWater = animal.afloat === true && floats
+  const onWater = animal.afloat === true && floats
+  // No open water in reach, as round a narwhal under the sea ice: then the ice at the edge of its
+  // lead, where a person would stand to see one.
+  return startRound(animal, ground, onWater) ?? (onWater ? startRound(animal, ground, false) : undefined)
+}
+
+function startRound(animal: Whereabouts, ground: MeetGround, onWater: boolean): MeetSpot | undefined {
+  const facing = Math.atan2(animal.hz, animal.hx)
   let best: MeetSpot | undefined, least = Infinity
   for (const radius of RINGS) {
     for (let k = 0; k < AROUND; k++) {

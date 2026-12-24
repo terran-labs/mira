@@ -23,9 +23,12 @@ import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { planMire, type MirePlan } from './bank'
 import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
+import { poseWhereabouts, type Whereabouts } from '../meet'
 
 export interface MireFamily {
   plan?: MirePlan
+  /** Where the first capybara is, as last posed (`meet.ts`). */
+  whereabouts?(animal: string): Whereabouts | undefined
   roots: Group[]
   triangles: readonly number[]
   update(seconds: number): void
@@ -216,7 +219,11 @@ function create(ctx: WorldFaunaContext): MireFamily {
     palette.dispose()
   }
   update(0)
-  const handle = {plan,roots,triangles,update,dispose}
+  const whereabouts = (animal: string) => {
+    const root = animal === 'capybara' ? family[0]?.root : undefined
+    return root && poseWhereabouts({x:root.position.x,y:root.position.y,z:root.position.z,hx:Math.cos(root.rotation.y),hz:-Math.sin(root.rotation.y)})
+  }
+  const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle
   return handle
 }
