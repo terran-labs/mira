@@ -141,7 +141,7 @@ it.each([13,16])('seats every frog on a plant that grows, on its own side of the
   const waterAt = (x: number, z: number) => lavaSurfaceAt(data.lava,x,z,0)
   const grottos = [{x:40,z:-60}]
   const grown = new Set(mireSites(sampler,waterAt,grottos).map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
-  const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{waterAt,grottos}})!
+  const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{water:waterAt,grottos}})!
   expect(frogs.length).toBeGreaterThan(0)
   for (const p of frogs) {
     expect(grown.has(p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)),p.kind).toBe(true)

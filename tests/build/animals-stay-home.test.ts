@@ -37,9 +37,12 @@ const FAMILIES: Record<string, (data: TerrainData) => Homes> = {
   },
 }
 
+/** What a plan says, without the functions it carries: those are new on every world. */
+const said = (homes: Homes): Homes => JSON.parse(JSON.stringify(homes))
+
 describe.each(Object.keys(FAMILIES))('the families of %s', id => {
   it('stay where they live unless their own home is dug up, and are found there by everybody', () => {
-    const planet = PLANETS.find(p => p.id === id)!, settings = settingsForRecipe(planet), homesOf = FAMILIES[id]
+    const planet = PLANETS.find(p => p.id === id)!, settings = settingsForRecipe(planet), homesOf = (data: TerrainData) => said(FAMILIES[id](data))
     const world = (sculpt?: SculptStamp[]) => { const d = generateTerrain(11, settings, sculpt ? { sculpt, made: true } : {}); sealSeam(d); if (d.made) sealSeam(d.made); return d }
     const plain = world(), before = homesOf(plain)
     expect(before.length, 'families on this world').toBeGreaterThan(0)
