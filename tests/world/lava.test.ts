@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { sharedTerrain } from './sharedTerrain'
-import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt, liquidFlowAt, riverSpeed, riverStripAt } from '../../src/world/terrain/lava'
+import { DROP_FALL, ROAD_CLEARANCE, findDrops, lavaSurfaceAt, liquidFlowAt, riverHalfAt, riverSpeed, riverStripAt } from '../../src/world/terrain/lava'
 import { waterRiverLines } from '../../src/world/water/falls'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { FORD_DEPTH } from '../../src/world/terrain/roads'
+import { solvedFloorAt, solvedPlanAt } from '../../src/world/terrain/caves/springSolve'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
@@ -55,7 +56,10 @@ describe('lava and vents', () => {
         const cave = r.source ? d.caves?.find(c => c.poolX === r.source!.x && c.poolZ === r.source!.z) : undefined
         for (const [i, p] of pts.entries()) {
           // The lava sits in the ground: the channel bed is below the lava surface.
-          expect(s.heightAt(p.x, p.z)).toBeLessThan(p.y)
+          // Under a spring's roof and over its lip the bed is the cave's own rock (#819).
+          const spring = d.caverns?.find(c => c.solved && solvedPlanAt(c.solved, p.x, p.z) < 0)?.solved
+          const bed = spring ? solvedFloorAt(spring, p.x, p.z, p.y) ?? Infinity : s.heightAt(p.x, p.z)
+          expect(Math.min(bed, s.heightAt(p.x, p.z)), `seed ${seed}, point ${i}`).toBeLessThan(p.y)
           // Connected headwater basins (#569) and interior cave pools (#629) clear the drivable road
           // (cave pools clear ROAD_FLAT_HALF + 2 m inside the rock chamber; open sources clear the shoulder).
           const clearance = r.source && i < 2 && p.y === r.source.surface
@@ -210,7 +214,7 @@ describe('lava and vents', () => {
       for (const r of d.lava.rivers) {
         const source = r.source
         if (source && (x - source.x) ** 2 + (z - source.z) ** 2 < source.radius ** 2 && source.surface > y) y = source.surface
-        const w = r.width * 0.5, w2 = w * w
+        const w = riverHalfAt(r, x, z), w2 = w * w
         for (let i = 0; i + 1 < r.points.length; i++) {
           const a = r.points[i], c = r.points[i + 1]
           const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz
@@ -227,7 +231,7 @@ describe('lava and vents', () => {
     const refFlowAt = (x: number, z: number, maxSpeed: number) => {
       let fx = 0, fz = 0, best = -Infinity
       for (const r of d.lava.rivers) {
-        const w = r.width * 0.5, w2 = w * w
+        const w = riverHalfAt(r, x, z), w2 = w * w
         for (let i = 0; i + 1 < r.points.length; i++) {
           const a = r.points[i], c = r.points[i + 1]
           const dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz

@@ -10,7 +10,7 @@ import { smoothstep } from '../noise'
 import { HeightSampler } from '../sampler'
 import type { CavernPlacement } from './cavernShape'
 import { HEAD_REACH, type SpringHead, shapeHead } from './springHead'
-import { type SolvedCave, type SpringSite, openSpring, solvedFloorAt, solvedRockAt, springSeed, springSites } from './springSolve'
+import { type SolvedCave, type SpringSite, clearBench, openSpring, solvedFloorAt, solvedRockAt, springSeed, springSites } from './springSolve'
 
 interface PlannedRiver { pts: { x: number; z: number }[]; overflow?: boolean; headwater?: number; headGrown?: number; headSurface?: number }
 
@@ -31,14 +31,19 @@ export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: re
   const springs: { x: number; z: number }[] = []
   for (const [river, plan] of plans.entries()) {
     if (plan.overflow || plan.pts.length < 6) continue
-    const others = plans.flatMap(o => o === plan ? [] : o.pts)
+    const others = Float64Array.from(plans.flatMap(o => o === plan ? [] : o.pts.flatMap(p => [p.x, p.z])))
     /** How far the nearest thing a hill may not be shaped under is, metres past where it must stay untouched. */
     const room = (x: number, z: number): number => {
       const i = Math.round((z + half) / cell) * n + Math.round((x + half) / cell)
       let least = Math.min(roadDist[i] - roadClear, taken(x, z))
       if (lake) least = Math.min(least, Math.sqrt((x - lake.x) ** 2 + (z - lake.z) ** 2) - lake.radius - 24)
       for (const s of data.layout.spawns) least = Math.min(least, Math.sqrt((x - s.x) ** 2 + (z - s.z) ** 2) - SPAWN_BLEND_RADIUS - 10)
-      for (const p of others) least = Math.min(least, Math.sqrt((x - p.x) ** 2 + (z - p.z) ** 2) - 14)
+      let near = Infinity
+      for (let k = 0; k < others.length; k += 2) {
+        const dx = x - others[k], dz = z - others[k + 1], d = dx * dx + dz * dz
+        if (d < near) near = d
+      }
+      least = Math.min(least, Math.sqrt(near) - 14)
       // Another spring's hill is its own.
       for (const p of springs) least = Math.min(least, Math.sqrt((x - p.x) ** 2 + (z - p.z) ** 2) - HEAD_REACH)
       return least
@@ -60,6 +65,7 @@ export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: re
     ;(data.caverns ??= []).push(springCavern(head, cave))
     opened.add(plan)
   }
+  clearBench()
   return opened
 }
 

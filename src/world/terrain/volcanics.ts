@@ -819,6 +819,9 @@ export class Volcanics implements System {
   ): void {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.userData.spacing = spacing
+    // Water works out its own shade. Ice is lit like the ground beside it, and without its shadows a
+    // frozen pool under a roof, or a stream in a hill's shade, shone as if the sun were on it (#819).
+    mesh.receiveShadow = material === this.seaIce || material === this.riverIce
     mesh.renderOrder = (hot ? this.lavaStill.renderOrder : WATER_RENDER_ORDER) + order
     // A river or fall sheet lies at or over still water by its order (RIVER_OVER_STILL, FALL_OVER_RIVER),
     // from above. From under the sea or a still lake it is on the far side of the surface and must draw

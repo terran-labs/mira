@@ -92,39 +92,71 @@ for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = 
   if (k) STEPS.push({ dx, dy, dz, d: k === 1 ? 10 : k === 2 ? 14 : 17, at: (dy * N + dz) * N + dx })
 }
 
+/** The same steps as offsets and lengths alone, for the loops that visit every sample. */
+const NEAR = Int32Array.from(STEPS, s => s.at), LONG = Int32Array.from(STEPS, s => s.d)
+
 /** Steps to the 8 neighbours on the map, and how far a floor may climb over each. */
 const PLAIN_STEPS: [number, number][] = [[1, CLIMB], [-1, CLIMB], [N, CLIMB], [-N, CLIMB], [N + 1, CLIMB * 1.414], [N - 1, CLIMB * 1.414], [1 - N, CLIMB * 1.414], [-1 - N, CLIMB * 1.414]]
 
-/** A queue of whole-number times, served earliest first and last in first out within a time. */
+/**
+ * The working memory of a solve, about six megabytes. A world solves several caves and each once
+ * asked for all of it afresh, which a phone spent as long clearing away as solving. What a name
+ * stands for is only its first use: `time` serves the weather, the way through and the hollow in turn.
+ */
+interface Bench {
+  cost: Uint8Array; known: Uint8Array; block: Int32Array; mark: Uint8Array
+  time: Int32Array; stack: Int32Array; field: Float32Array; face: Float32Array; blur: Float32Array
+  head: Int32Array; next: Int32Array; node: Int32Array
+}
+let kept: Bench | undefined
+const bench = (): Bench => kept ??= {
+  cost: new Uint8Array(COUNT), known: new Uint8Array(COUNT), block: new Int32Array(COUNT), mark: new Uint8Array(COUNT),
+  time: new Int32Array(COUNT), stack: new Int32Array(2 * COUNT), field: new Float32Array(COUNT), face: new Float32Array(COUNT), blur: new Float32Array(COUNT),
+  head: new Int32Array(HARDEST * 17 * 6 * 5 + 1), next: new Int32Array(1 << 18), node: new Int32Array(1 << 18),
+}
+/** Give the working memory back once a world's caves are solved. */
+export const clearBench = (): void => { kept = undefined }
+
+/** A queue of whole-number times, served earliest first and last in first out within a time. One is in use at a time. */
 class TimeQueue {
   private readonly head: Int32Array
-  private next = new Int32Array(1 << 16)
-  private node = new Int32Array(1 << 16)
-  private when = new Int32Array(1 << 16)
+  private next: Int32Array
+  private node: Int32Array
   private used = 0
   private held = 0
   time = 0
-  constructor(private readonly span: number) { this.head = new Int32Array(span).fill(-1) }
+  constructor(private readonly span: number) {
+    const b = bench()
+    this.head = b.head.fill(-1, 0, span); this.next = b.next; this.node = b.node
+  }
   add(node: number, when: number): void {
     if (when < this.time) when = this.time
     if (this.used === this.next.length) {
-      const grow = (a: Int32Array) => { const b = new Int32Array(a.length * 2); b.set(a); return b }
-      this.next = grow(this.next); this.node = grow(this.node); this.when = grow(this.when)
+      const b = bench(), grow = (a: Int32Array) => { const bigger = new Int32Array(a.length * 2); bigger.set(a); return bigger }
+      this.next = b.next = grow(this.next); this.node = b.node = grow(this.node)
     }
     const e = this.used++, slot = when % this.span
-    this.node[e] = node; this.when[e] = when; this.next[e] = this.head[slot]
+    this.node[e] = node; this.next[e] = this.head[slot]
     this.head[slot] = e
     this.held++
   }
   /** The next node due at or before `until`, or -1. */
   take(until: number): number {
-    while (this.held && this.time <= until) {
-      const slot = this.time % this.span, e = this.head[slot]
-      if (e < 0) { this.time++; continue }
-      this.head[slot] = this.next[e]
-      this.held--
-      return this.node[e]
+    if (!this.held) return -1
+    const { head, span } = this
+    let time = this.time, slot = time % span
+    while (time <= until) {
+      const e = head[slot]
+      if (e >= 0) {
+        head[slot] = this.next[e]
+        this.held--
+        this.time = time
+        return this.node[e]
+      }
+      time++
+      if (++slot === span) slot = 0
     }
+    this.time = time
     return -1
   }
 }
@@ -135,13 +167,14 @@ const ACRES = N / 4
 /** A hill's rock, read one sample at a time as the water reaches it. */
 class Rock {
   /** Work to dissolve a metre here, 1 to HARDEST; 0 is open air. Filled in by `at`. */
-  readonly cost = new Uint8Array(COUNT)
+  readonly cost = bench().cost.fill(0)
   /** Which block between beds and cracks each read sample belongs to. */
-  readonly block = new Int32Array(COUNT)
+  readonly block = bench().block
   /** The hill as it stands, and as it is once it has weathered. */
   readonly hill = new Float32Array(LAYER)
   readonly ground = new Float32Array(LAYER)
-  private readonly known = new Uint8Array(COUNT)
+  /** Which samples have been read. */
+  readonly known = bench().known.fill(0)
   /** How much harder the rock is under what must stay as it is, a road or a pad, by four metre squares. */
   private readonly under = new Uint8Array(ACRES * ACRES)
   private readonly seed: number
@@ -256,11 +289,6 @@ class Rock {
   /** The weather has taken this sample. */
   take(i: number): void { this.known[i] = 1; this.cost[i] = 0 }
 
-  /** Whether this sample is open air: over the hill, or taken by the weather. */
-  air(i: number): boolean {
-    return this.known[i] ? !this.cost[i] : this.ground[i % LAYER] - (this.y0 + Math.floor(i / LAYER)) <= 0
-  }
-
   at(i: number): number {
     if (this.known[i]) return this.cost[i]
     this.known[i] = 1
@@ -302,7 +330,7 @@ function weather(rock: Rock, site: SpringSite, x0: number, y0: number, z0: numbe
   // than the other, so no two worn faces share an outline either.
   const wide = 0.75 + 1.1 * one(38) * (0.4 + 0.6 * rock.bed), tall = 0.6 + 0.8 * one(39) * rock.crack
   const hand = 0.75 * (one(40) - 0.5) * 2, climb = 0.9 * (one(41) - 0.5)
-  const time = new Int32Array(COUNT).fill(NEVER), left = new Float32Array(COUNT).fill(3)
+  const time = bench().time.fill(NEVER), left = bench().face.fill(3)
   const queue = new TimeQueue(HARDEST * 17 + 2 + Math.ceil(spent))
   for (let c = 0; c < LAYER; c++) {
     const ix = c % N, iz = Math.floor(c / N), top = Math.min(M - 3, Math.ceil(ground[c] - y0) - 1)
@@ -319,15 +347,18 @@ function weather(rock: Rock, site: SpringSite, x0: number, y0: number, z0: numbe
     time[i] = t
     queue.add(i, t)
   }
-  const cost = new Uint8Array(COUNT)
+  const cost = bench().mark.fill(0)
   for (let i = queue.take(spent); i >= 0; i = queue.take(spent)) {
     if (time[i] !== queue.time) continue
     const ix = i % N, iz = Math.floor(i / N) % N, iy = Math.floor(i / LAYER)
     if (ix < 3 || iz < 3 || ix > N - 4 || iz > N - 4 || iy > M - 4) continue
-    for (const s of STEPS) {
-      const j = i + s.at
-      if (iy + s.dy <= base || ground[j % LAYER] <= y0 + iy + s.dy) continue
-      const c = cost[j] || (cost[j] = rock.worn(j)), t = queue.time + (c * s.d >> 1)
+    const now = queue.time
+    for (let k = 0; k < NEAR.length; k++) {
+      const j = i + NEAR[k]
+      if (cost[j] && time[j] <= now) continue
+      const jy = Math.floor(j / LAYER)
+      if (jy <= base || ground[j - jy * LAYER] <= y0 + jy) continue
+      const c = cost[j] || (cost[j] = rock.worn(j)), t = now + (c * LONG[k] >> 1)
       if (t < time[j]) { time[j] = t; queue.add(j, t) }
     }
   }
@@ -343,26 +374,31 @@ function weather(rock: Rock, site: SpringSite, x0: number, y0: number, z0: numbe
   return left
 }
 
+/** What each step costs the way through, tenths of a metre: walked from the mouth inward, so a step down is water made to climb. */
+const TOLL = Int32Array.from(STEPS, s => s.d * (s.dy < 0 ? 6 : s.dy > 0 ? 2 : 1))
+
 /** Least cost from `from` to `to`, near the water's own level: its way through the hill. */
 function wayThrough(rock: Rock, from: number, to: number, low: number, high: number): number[] {
-  const best = new Int32Array(COUNT).fill(NEVER), back = new Int32Array(COUNT).fill(-1)
+  const { known, cost } = rock, best = bench().time.fill(NEVER), back = bench().stack.fill(-1)
   const queue = new TimeQueue(HARDEST * 17 * 6 * 5 + 1)
-  const doorX = from % N, doorZ = Math.floor(from / N) % N
+  // It keeps under the hill: seepage into a roof thinner than six metres is lost to the day, but by the door.
+  const lid = new Float64Array(LAYER).fill(Infinity), doorX = from % N, doorZ = Math.floor(from / N) % N
+  for (let iz = 4; iz <= N - 5; iz++) for (let ix = 4; ix <= N - 5; ix++) {
+    if ((ix - doorX) * (ix - doorX) + (iz - doorZ) * (iz - doorZ) > 49) lid[iz * N + ix] = rock.ground[iz * N + ix] - rock.level - 6
+  }
   best[from] = 0
   queue.add(from, 0)
   for (let i = queue.take(NEVER); i >= 0; i = queue.take(NEVER)) {
-    if (best[i] !== queue.time) continue
+    const now = queue.time
+    if (best[i] !== now) continue
     if (i === to) break
-    const ix = i % N, iz = Math.floor(i / N) % N, iy = Math.floor(i / LAYER)
-    for (const s of STEPS) {
-      const jx = ix + s.dx, jy = iy + s.dy, jz = iz + s.dz
+    for (let k = 0; k < NEAR.length; k++) {
+      const j = i + NEAR[k]
+      if (best[j] <= now) continue
+      const jy = Math.floor(j / LAYER), column = j - jy * LAYER, jz = Math.floor(column / N), jx = column - jz * N
       if (jx < 4 || jz < 4 || jy < low || jx > N - 5 || jz > N - 5 || jy > high) continue
-      const j = i + s.at
-      // Walked from the mouth inward, so a step down here is water made to climb.
-      // It also keeps under the hill: seepage into a thin roof is lost to the day.
-      const cover = rock.ground[jz * N + jx] - rock.level - jy, thin = cover < 6 && (jx - doorX) * (jx - doorX) + (jz - doorZ) * (jz - doorZ) > 49 ? 5 : 1
-      const t = queue.time + Math.max(6, rock.at(j)) * s.d * thin * (s.dy < 0 ? 6 : s.dy > 0 ? 2 : 1)
-      if (t < best[j]) { best[j] = t; back[j] = i; queue.add(j, t) }
+      const t = now + Math.max(6, known[j] ? cost[j] : rock.at(j)) * TOLL[k] * (jy > lid[column] ? 5 : 1)
+      if (t < best[j] && t <= best[to]) { best[j] = t; back[j] = i; queue.add(j, t) }
     }
   }
   const way: number[] = []
@@ -371,7 +407,8 @@ function wayThrough(rock: Rock, from: number, to: number, low: number, high: num
 }
 
 /** Blur a block of samples by one metre each way, in place. */
-function soften(a: Float32Array, scratch: Float32Array): void {
+function soften(a: Float32Array): void {
+  const scratch = bench().blur
   for (const step of [1, N, LAYER]) {
     scratch.set(a)
     for (let i = step; i < COUNT - step; i++) a[i] = scratch[i] * 0.5 + (scratch[i - step] + scratch[i + step]) * 0.25
@@ -408,34 +445,50 @@ function thicken(field: Float32Array, ground: Float32Array, y0: number): void {
  * the foot of the block, under the most rock.
  */
 function settle(field: Float32Array, ground: Float32Array, y0: number, pool: number, deep: number): void {
-  const reached = new Uint8Array(COUNT), stack = new Int32Array(COUNT)
-  const inHill = (i: number) => y0 + Math.floor(i / LAYER) < ground[i % LAYER]
-  const flood = (start: number, mark: number, through: (i: number) => boolean) => {
-    let held = 0
-    reached[start] = mark
-    stack[held++] = start
-    while (held) {
-      const i = stack[--held], ix = i % N, iz = Math.floor(i / N) % N, iy = Math.floor(i / LAYER)
-      for (let k = 0; k < 6; k++) {
-        const j = k === 0 ? (ix ? i - 1 : -1) : k === 1 ? (ix < N - 1 ? i + 1 : -1) : k === 2 ? (iz ? i - N : -1)
-          : k === 3 ? (iz < N - 1 ? i + N : -1) : k === 4 ? (iy ? i - LAYER : -1) : iy < M - 1 ? i + LAYER : -1
-        if (j < 0 || reached[j] || !through(j)) continue
-        reached[j] = mark
-        stack[held++] = j
-      }
-    }
+  // Rock that can carry is 1 and air is 2 until a flood reaches them; then 3 and 4.
+  const kind = bench().mark.fill(0), { stack } = bench()
+  for (let i = 0; i < COUNT; i++) {
+    const v = field[i]
+    if (v < 0) kind[i] = 2
+    else if (v >= NECK) { const iy = Math.floor(i / LAYER); if (y0 + iy < ground[i - iy * LAYER]) kind[i] = 1 }
   }
   // Rock hangs on only by a neck thick enough to carry it.
-  flood(deep, 1, i => field[i] >= NECK && inHill(i))
+  flood(kind, stack, deep, 1, 3)
+  // What is thinner than a neck stays where it touches rock that held.
   for (let i = LAYER; i < COUNT - LAYER; i++) {
-    if (reached[i] || field[i] < 0) continue
-    for (const s of STEPS) if (reached[i + s.at] === 1) { reached[i] = 3; break }
+    if (kind[i] > 1) continue
+    const iy = Math.floor(i / LAYER)
+    if (y0 + iy >= ground[i - iy * LAYER]) continue
+    for (let k = 0; k < NEAR.length; k++) if (kind[i + NEAR[k]] === 3) { kind[i] = 5; break }
   }
-  flood(pool, 2, i => field[i] < 0)
+  flood(kind, stack, pool, 2, 4)
   for (let i = 0; i < COUNT; i++) {
-    if (reached[i]) continue
+    if (kind[i] > 2) continue
     if (field[i] < 0) field[i] = 0.6
-    else if (inHill(i)) field[i] = -0.6
+    else { const iy = Math.floor(i / LAYER); if (y0 + iy < ground[i - iy * LAYER]) field[i] = -0.6 }
+  }
+}
+
+/** Mark everything of one kind that joins `start` face to face, a run along x at a time. */
+function flood(kind: Uint8Array, stack: Int32Array, start: number, from: number, mark: number): void {
+  let held = 0
+  const row = (first: number, last: number) => {
+    for (let j = first; j <= last; j++) if (kind[j] === from && (j === first || kind[j - 1] !== from)) stack[held++] = j
+  }
+  kind[start] = from
+  stack[held++] = start
+  while (held) {
+    const i = stack[--held]
+    if (kind[i] !== from) continue
+    const iy = Math.floor(i / LAYER), z = Math.floor((i - iy * LAYER) / N), edge = iy * LAYER + z * N
+    let a = i, b = i
+    while (a > edge && kind[a - 1] === from) a--
+    while (b < edge + N - 1 && kind[b + 1] === from) b++
+    kind.fill(mark, a, b + 1)
+    if (z > 0) row(a - N, b - N)
+    if (z < N - 1) row(a + N, b + N)
+    if (iy > 0) row(a - LAYER, b - LAYER)
+    if (iy < M - 1) row(a + LAYER, b + LAYER)
   }
 }
 
@@ -485,6 +538,173 @@ function sealPinholes(field: Float32Array, ground: Float32Array, y0: number, way
   }
 }
 
+/*
+ * The steps of a solve that visit every sample. Each is its own function because a browser makes
+ * code quick one function at a time: as one long body, a phone's first world waited for all of it.
+ */
+
+/** Dissolve outward from what is queued until `until`. */
+function dissolve(rock: Rock, queue: TimeQueue, time: Int32Array, lane: Uint8Array, until: number): void {
+  const { known, cost } = rock
+  for (let i = queue.take(until); i >= 0; i = queue.take(until)) {
+    const now = queue.time
+    if (time[i] !== now) continue
+    const iy = Math.floor(i / LAYER), column = i - iy * LAYER, iz = Math.floor(column / N), ix = column - iz * N
+    if (ix < 3 || iz < 3 || iy < 2 || ix > N - 4 || iz > N - 4 || iy > M - 4) continue
+    for (let k = 0; k < NEAR.length; k++) {
+      const j = i + NEAR[k]
+      let c: number
+      if (known[j]) {
+        if (time[j] <= now) continue
+        c = cost[j]
+      } else c = rock.at(j)
+      if (!c) continue
+      const t = now + ((lane[j] ? Math.max(3, c >> 3) : c) * LONG[k] >> 1)
+      if (t < time[j]) { time[j] = t; queue.add(j, t) }
+    }
+  }
+}
+
+/** The samples a hollow and what stands round it lie between. */
+interface Box { x0: number; x1: number; z0: number; z1: number; y1: number }
+
+function hollowBox(time: Int32Array, grown: number): Box {
+  let x0 = N, x1 = 0, z0 = N, z1 = 0, y1 = 0
+  for (let iy = 0, i = 0; iy < M; iy++) for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++, i++) {
+    if (time[i] > grown) continue
+    if (ix < x0) x0 = ix
+    if (ix > x1) x1 = ix
+    if (iz < z0) z0 = iz
+    if (iz > z1) z1 = iz
+    if (iy > y1) y1 = iy
+  }
+  return { x0: Math.max(2, x0 - 3), z0: Math.max(2, z0 - 3), x1: Math.min(N - 3, x1 + 3), z1: Math.min(N - 3, z1 + 3), y1: Math.min(M - 4, y1 + 4) }
+}
+
+/** Roofs come down. A block the water has undermined falls whole, back to the beds and cracks round it. Returns what fell. */
+function undermine(rock: Rock, time: Int32Array, grown: number, box: Box, base: number, holds: number, loose: number, insideOf: (c: number) => number): number[] {
+  // Each block's size and how much of it is gone, in the order the blocks are met.
+  const order = new Map<number, number>(), size: number[] = [], gone: number[] = [], upper: number[] = [], part: number[] = []
+  // Neighbours mostly share a block, so the last one looked up is kept to hand.
+  let lastBlock = 0, last = -1
+  for (let iy = base + 2; iy <= box.y1; iy++) for (let iz = box.z0; iz <= box.z1; iz++) for (let ix = box.x0; ix <= box.x1; ix++) {
+    const i = (iy * N + iz) * N + ix
+    if (!(rock.known[i] ? rock.cost[i] : rock.at(i))) continue
+    const block = rock.block[i]
+    if (block !== lastBlock) {
+      last = order.get(block) ?? -1
+      if (last < 0) { order.set(block, last = size.length); size.push(0); gone.push(0) }
+      lastBlock = block
+    }
+    size[last]++
+    if (time[i] <= grown) gone[last]++
+    else { upper.push(i); part.push(last) }
+  }
+  const fallen: number[] = []
+  for (let k = 0; k < upper.length; k++) {
+    const i = upper[k], share = gone[part[k]] / size[part[k]], iy = Math.floor(i / LAYER), column = i - iy * LAYER
+    if (share < loose || (share < holds && insideOf(column) >= 5)) continue
+    if (rock.ground[column] - rock.level - iy < 1.6 && insideOf(column) > 6) continue
+    time[i] = grown - 60
+    fallen.push(i)
+  }
+  return fallen
+}
+
+/** The highest of the nine columns round each, looked up as the samples are. */
+function highestNear(ground: Float32Array): Float32Array {
+  const out = new Float32Array(LAYER)
+  for (let c = 0; c < LAYER; c++) {
+    let top = ground[c]
+    for (let dz = -N; dz <= N; dz += N) for (let dx = -1; dx <= 1; dx++) {
+      const j = c + dz + dx, h = j < 0 || j >= LAYER ? Infinity : ground[j]
+      if (h > top) top = h
+    }
+    out[c] = top
+  }
+  return out
+}
+
+/** From rock-time to metres of rock, so the wall lies where the time ran out and is smooth there. */
+function rockLeft(rock: Rock, time: Int32Array, grown: number, box: Box): Float32Array {
+  const { known, cost, ground, level } = rock
+  const field = bench().field.fill(3)
+  for (let i = 0; i < COUNT; i++) if (cost[i] && time[i] !== NEVER) {
+    field[i] = Math.max(-3, Math.min(3, (time[i] - grown) / (Math.max(20, cost[i]) * 5)))
+  }
+  // Open air counts as air by the mouth and as rock elsewhere, so the blur neither seals nor frays it.
+  const top = highestNear(ground)
+  for (let iy = 1; iy < M - 1; iy++) for (let iz = 1; iz < N - 1; iz++) for (let ix = 1; ix < N - 1; ix++) {
+    const c = iz * N + ix, i = iy * LAYER + c
+    if (known[i] ? cost[i] : ground[c] - (level + iy) > 0) continue
+    let near = 3
+    // The hollow lies inside the box, so nothing further off can be near it, nor anything over the hill all round.
+    if (level + iy - 1 < top[c] && ix >= box.x0 - 2 && ix <= box.x1 + 2 && iz >= box.z0 - 2 && iz <= box.z1 + 2 && iy <= box.y1 + 2) {
+      for (let k = 0; k < NEAR.length; k++) { const j = i + NEAR[k]; if (cost[j] && field[j] < near) near = field[j] }
+    }
+    field[i] = near < 0 ? near : 1.5
+  }
+  return field
+}
+
+/** Carry the worn face out into the open air beside it, so the two meet without a rim. */
+function wearEdge(face: Float32Array, before: Float32Array, y0: number): void {
+  let from = COUNT, to = 0
+  for (let i = 0; i < COUNT; i++) if (face[i] < 3) { if (i < from) from = i; to = i }
+  const top = highestNear(before)
+  for (let i = Math.max(LAYER, from - 2 * LAYER); i < Math.min(COUNT - LAYER, to + 2 * LAYER); i++) {
+    const iy = Math.floor(i / LAYER), column = i - iy * LAYER
+    // Only the air within a step of the hillside can touch what was worn from it.
+    if (before[column] > y0 + iy || face[i] < 3 || top[column] <= y0 + iy - 1) continue
+    let near = 3
+    // Only what was rock before the weather came counts, or the open air would pass it on.
+    for (let k = 0; k < NEAR.length; k++) {
+      const j = i + NEAR[k]
+      if (j < 0 || j >= COUNT || !(face[j] < near)) continue
+      const jy = Math.floor(j / LAYER)
+      if (before[j - jy * LAYER] > y0 + jy) near = face[j]
+    }
+    if (near < 0) face[i] = near
+  }
+}
+
+/** The hollow and the worn face as one rock, rounded where they meet. */
+function joinFace(field: Float32Array, face: Float32Array): void {
+  for (let i = 0; i < COUNT; i++) field[i] = smoothMin(field[i], face[i], 1.6)
+}
+
+/** Where silt comes to rest on the columns of `lies`: high places slump and low ones fill. */
+function slump(floors: Float32Array, lies: readonly number[]): number[] {
+  const cut = floors.slice(), fill = floors.slice(), on = new Uint8Array(LAYER)
+  for (const c of lies) on[c] = 1
+  for (let round = 0; round < 4; round++) for (let k = lies.length - 1; k >= 0; k--) {
+    const c = lies[round & 1 ? lies.length - 1 - k : k]
+    for (const [step, d] of PLAIN_STEPS) {
+      const j = c + step
+      if (!on[j]) continue
+      if (cut[j] + d < cut[c]) cut[c] = cut[j] + d
+      if (fill[j] - d > fill[c]) fill[c] = fill[j] - d
+    }
+  }
+  return lies.map(c => cut[c] * 0.8 + fill[c] * 0.2)
+}
+
+/** Lay the floor in the hollow and keep the way in clear over it. */
+function layFloor(field: Float32Array, floors: Float32Array, depth: Float32Array, berth: Float32Array, y0: number, water: number): void {
+  for (let iy = 0, i = 0; iy < M; iy++) {
+    const y = y0 + iy, wet = y < water + 0.5
+    for (let c = 0; c < LAYER; c++, i++) {
+      const f = floors[c], r = Math.min(3, Math.max(-3, f - y))
+      // Under the water the floor is where it was laid; over it the walls stand as they were dissolved.
+      if (r > field[i] || (wet && depth[c] > 0)) field[i] = r
+      if (berth[c] < BERTH + 1) {
+        const lane = Math.max(berth[c] - BERTH, y - f - HEADROOM, f - y)
+        if (lane < field[i]) field[i] = lane
+      }
+    }
+  }
+}
+
 /**
  * Solve the cave at `site`. Undefined where the hill is too low to hold one: that spring rises in
  * the open. `heightAt` is the ground before any cave opens it, and `keep` is `SpringHead.keep`.
@@ -502,7 +722,7 @@ export function solveSpring(
   if (backed < asked * 0.86) return undefined
   const x0 = Math.round(site.x + inX * 15) - N / 2, z0 = Math.round(site.z + inZ * 15) - N / 2, y0 = Math.floor(water) - 6
   const rock = new Rock(site, heightAt, x0, y0, z0, water, keep)
-  const { cost, ground, one } = rock
+  const { ground, one } = rock
   // How deep the water stands over the lip: a sill of strong rock drowns its own door.
   const lip = water - 0.3 - 0.6 * one(13) * one(14)
   const base = Math.round(lip - y0)
@@ -537,7 +757,7 @@ export function solveSpring(
   if (poolStep < 0) return undefined
 
   // Room for a buggy along the way as far as the pool. Rock there goes first; it is not given a shape.
-  const lane = new Uint8Array(COUNT)
+  const lane = bench().mark.fill(0)
   const clearing = (c: number, radius: number, high: number) => {
     for (let dz = -radius; dz <= radius; dz++) for (let dx = -radius; dx <= radius; dx++) {
       if (dx * dx + dz * dz > radius * radius + 1) continue
@@ -548,7 +768,7 @@ export function solveSpring(
   clearing(way[poolStep] % LAYER, TURN, 3)
 
   // Dissolve outward from the water's way. Beyond the pool it is young, so it stays a crack.
-  const time = new Int32Array(COUNT).fill(NEVER)
+  const time = bench().time.fill(NEVER)
   const queue = new TimeQueue(HARDEST * 17 + 2)
   const age = Math.round(620 + 1000 * one(15) * (0.35 + 0.65 * one(16))), young = 0.95 * one(23)
   for (const [k, i] of way.entries()) {
@@ -558,104 +778,27 @@ export function solveSpring(
     time[i] = Math.round(age * Math.max(passage, Math.min(0.85, late * 2)))
     queue.add(i, time[i])
   }
-  const spread = (until: number): void => {
-    for (let i = queue.take(until); i >= 0; i = queue.take(until)) {
-      if (time[i] !== queue.time) continue
-      const ix = i % N, iz = Math.floor(i / N) % N, iy = Math.floor(i / LAYER)
-      if (ix < 3 || iz < 3 || iy < 2 || ix > N - 4 || iz > N - 4 || iy > M - 4) continue
-      for (const s of STEPS) {
-        const j = i + s.at, c = rock.at(j)
-        if (!c) continue
-        const t = queue.time + ((lane[j] ? Math.max(3, c >> 3) : c) * s.d >> 1)
-        if (t < time[j]) { time[j] = t; queue.add(j, t) }
-      }
-    }
-  }
   let grown = age
-  spread(grown)
+  dissolve(rock, queue, time, lane, grown)
   const waiting: number[] = []
   for (let i = 0; i < COUNT; i++) if (lane[i] && rock.at(i)) waiting.push(i)
   // A tight spot is given a little longer. What is still tight then is cleared below, not waited for,
   // or the rest of the hill would be gone before one hard bed was.
-  for (let k = 0; k < 3 && waiting.some(i => time[i] > grown); k++) spread(grown += 100)
+  for (let k = 0; k < 3 && waiting.some(i => time[i] > grown); k++) dissolve(rock, queue, time, lane, grown += 100)
 
-  // Roofs come down. A block the water has undermined falls whole, back to the beds and cracks round it.
-  let bx0 = N, bx1 = 0, bz0 = N, bz1 = 0, by1 = 0
-  for (let i = 0; i < COUNT; i++) if (time[i] <= grown) {
-    const ix = i % N, iz = Math.floor(i / N) % N, iy = Math.floor(i / LAYER)
-    bx0 = Math.min(bx0, ix); bx1 = Math.max(bx1, ix); bz0 = Math.min(bz0, iz); bz1 = Math.max(bz1, iz); by1 = Math.max(by1, iy)
-  }
-  bx0 = Math.max(2, bx0 - 3); bz0 = Math.max(2, bz0 - 3); bx1 = Math.min(N - 3, bx1 + 3); bz1 = Math.min(N - 3, bz1 + 3); by1 = Math.min(M - 4, by1 + 4)
-  const tally = new Map<number, [size: number, gone: number]>()
-  // Neighbours mostly share a block, so the last one looked up is kept to hand.
-  let lastBlock = 0, last: [size: number, gone: number] = [0, 0]
-  const tallied = (block: number): [size: number, gone: number] => {
-    if (block === lastBlock) return last
-    let t = tally.get(block)
-    if (!t) tally.set(block, t = [0, 0])
-    lastBlock = block
-    return last = t
-  }
-  const eachUpper = (visit: (i: number) => void) => {
-    for (let iy = base + 2; iy <= by1; iy++) for (let iz = bz0; iz <= bz1; iz++) for (let ix = bx0; ix <= bx1; ix++) {
-      const i = (iy * N + iz) * N + ix
-      if (rock.at(i)) visit(i)
-    }
-  }
-  eachUpper(i => {
-    const t = tallied(rock.block[i])
-    t[0]++
-    if (time[i] <= grown) t[1]++
-  })
+  const box = hollowBox(time, grown)
   // A block at the face has nothing in front of it, so it goes sooner.
   const holds = 0.3 + 0.35 * one(17), loose = holds * (0.12 + 0.5 * one(24))
-  const fallen: number[] = []
-  eachUpper(i => {
-    if (time[i] <= grown) return
-    const [size, gone] = tallied(rock.block[i])
-    if (gone / size < loose || (gone / size < holds && insideOf(i % LAYER) >= 5)) return
-    const column = i % LAYER, cover = ground[column] - y0 - Math.floor(i / LAYER)
-    if (cover < 1.6 && insideOf(column) > 6) return
-    time[i] = grown - 60
-    fallen.push(i)
-  })
-
-  // From rock-time to metres of rock, so the wall lies where the time ran out and is smooth there.
-  const field = new Float32Array(COUNT).fill(3)
-  for (let i = 0; i < COUNT; i++) if (cost[i] && time[i] !== NEVER) {
-    field[i] = Math.max(-3, Math.min(3, (time[i] - grown) / (Math.max(20, cost[i]) * 5)))
-  }
-  // Open air counts as air by the mouth and as rock elsewhere, so the blur neither seals nor frays it.
-  for (let iy = 1; iy < M - 1; iy++) for (let iz = 1; iz < N - 1; iz++) for (let ix = 1; ix < N - 1; ix++) {
-    const i = (iy * N + iz) * N + ix
-    if (!rock.air(i)) continue
-    let near = 3
-    // The hollow lies inside the box, so nothing further off can be near it.
-    if (ix >= bx0 - 2 && ix <= bx1 + 2 && iz >= bz0 - 2 && iz <= bz1 + 2 && iy <= by1 + 2) {
-      for (const s of STEPS) { const j = i + s.at; if (cost[j] && field[j] < near) near = field[j] }
-    }
-    field[i] = near < 0 ? near : 1.5
-  }
-  soften(field, new Float32Array(COUNT))
+  const fallen = undermine(rock, time, grown, box, base, holds, loose, insideOf)
+  const field = rockLeft(rock, time, grown, box)
+  soften(field)
 
   sealPinholes(field, ground, y0, way)
   thicken(field, ground, y0)
   // The worn face and the hollow become one rock, and the edge between them is worn too.
-  let wornFrom = COUNT, wornTo = 0
-  for (let i = 0; i < COUNT; i++) if (face[i] < 3) { if (i < wornFrom) wornFrom = i; wornTo = i }
-  for (let i = Math.max(LAYER, wornFrom - 2 * LAYER); i < Math.min(COUNT - LAYER, wornTo + 2 * LAYER); i++) {
-    if (before[i % LAYER] > y0 + Math.floor(i / LAYER) || face[i] < 3) continue
-    // Only the air within a step of the hillside can touch what was worn from it.
-    const column = i % LAYER, up = y0 + Math.floor(i / LAYER) - 1
-    if (before[column] <= up && before[column - 1] <= up && before[column + 1] <= up && before[column - N] <= up && before[column + N] <= up
-      && before[column - N - 1] <= up && before[column - N + 1] <= up && before[column + N - 1] <= up && before[column + N + 1] <= up) continue
-    let near = 3
-    // Only what was rock before the weather came counts, or the open air would pass it on.
-    for (const s of STEPS) { const j = i + s.at; if (j >= 0 && j < COUNT && face[j] < near && before[j % LAYER] > y0 + Math.floor(j / LAYER)) near = face[j] }
-    if (near < 0) face[i] = near
-  }
-  soften(face, new Float32Array(COUNT))
-  for (let i = 0; i < COUNT; i++) field[i] = smoothMin(field[i], face[i], 1.6)
+  wearEdge(face, before, y0)
+  soften(face)
+  joinFace(field, face)
 
   // Water cuts under any ledge it laps at. What is left is a wall or a floor, never a step at bumper height.
   for (let c = 0; c < LAYER; c++) {
@@ -731,22 +874,10 @@ export function solveSpring(
   if (poolAt < 0) return undefined
   // Silt lies no steeper than a truck can climb wherever one may stand: high places slump and low
   // ones fill until it does, so there is no crest to hang on and no wall of mud behind a bumper.
-  const lies = (c: number) => depth[c] > 0 && berth[c] < BERTH + 4 && insideOf(c) > -1
-  const cut = floors.slice(), fill = floors.slice()
-  for (let round = 0; round < 4; round++) for (let k = LAYER - 1; k >= 0; k--) {
-    const c = round & 1 ? LAYER - 1 - k : k
-    if (!lies(c)) continue
-    for (const [step, d] of PLAIN_STEPS) {
-      const j = c + step
-      if (!lies(j)) continue
-      if (cut[j] + d < cut[c]) cut[c] = cut[j] + d
-      if (fill[j] - d > fill[c]) fill[c] = fill[j] - d
-    }
-  }
-  for (let c = 0; c < LAYER; c++) if (lies(c)) {
-    const f = cut[c] * 0.8 + fill[c] * 0.2
-    floors[c] = insideOf(c) < 3 ? Math.max(f, lip - 0.05) : f
-  }
+  const lies: number[] = []
+  for (let c = 0; c < LAYER; c++) if (depth[c] > 0 && berth[c] < BERTH + 4 && insideOf(c) > -1) lies.push(c)
+  const slumped = slump(floors, lies)
+  for (const [k, c] of lies.entries()) floors[c] = insideOf(c) < 3 ? Math.max(slumped[k], lip - 0.05) : slumped[k]
 
   // What came down lies where it fell, squared to the cracks that let it go, clear of the way in.
   const rubble: number[][] = []
@@ -758,20 +889,9 @@ export function solveSpring(
     rubble.push([x0 + c % N, floors[c] + size * 0.25, z0 + Math.floor(c / N), size, size * (0.5 + 0.5 * (hash2(seed, 600 + tries, 3) / 4294967296)), size * (0.6 + 0.7 * (hash2(seed, 700 + tries, 3) / 4294967296)), 0.7 * (hash2(seed, 800 + tries, 3) / 4294967296 - 0.5)])
     k++
   }
-  for (let iz = 0; iz < N; iz++) for (let ix = 0; ix < N; ix++) {
-    const c = iz * N + ix
-    // Outside the door the ground is the hill's own, and only the stream cuts it.
-    if (insideOf(c) < -1.5) floors[c] = Math.max(floors[c], lip)
-    for (let iy = 0; iy < M; iy++) {
-      const i = iy * LAYER + c, r = Math.min(3, Math.max(-3, floors[c] - (y0 + iy)))
-      // Under the water the floor is where it was laid; over it the walls stand as they were dissolved.
-      if (r > field[i] || (depth[c] > 0 && y0 + iy < water + 0.5)) field[i] = r
-      if (berth[c] < BERTH + 1) {
-        const lane = Math.max(berth[c] - BERTH, y0 + iy - floors[c] - HEADROOM, floors[c] - y0 - iy)
-        if (lane < field[i]) field[i] = lane
-      }
-    }
-  }
+  // Outside the door the ground is the hill's own, and only the stream cuts it.
+  for (let c = 0; c < LAYER; c++) if (insideOf(c) < -1.5) floors[c] = Math.max(floors[c], lip)
+  layFloor(field, floors, depth, berth, y0, water)
   for (const [bx, by, bz, hx, hy, hz, tilt] of rubble) {
     const reach = Math.ceil(Math.max(hx, hy, hz) * 1.6) + 1
     for (let iy = Math.max(0, Math.floor(by - y0) - reach); iy <= Math.min(M - 1, Math.floor(by - y0) + reach); iy++) {
@@ -874,13 +994,12 @@ function pack(field: Float32Array, x0: number, y0: number, z0: number): Pick<Sol
       for (let ix = 0, d = far; ix < px; ix++) { d = hollow[iz * px + ix] === sort ? 0 : d + 1; along[iz * px + ix] = d }
       for (let ix = px - 1, d = far; ix >= 0; ix--) { d = hollow[iz * px + ix] === sort ? 0 : d + 1; if (d < along[iz * px + ix]) along[iz * px + ix] = d }
     }
-    for (let ix = 0; ix < px; ix++) for (let iz = 0; iz < pz; iz++) {
+    for (let iz = 0; iz < pz; iz++) for (let ix = 0; ix < px; ix++) {
       let least = far * far
-      for (let jz = 0; jz < pz; jz++) {
-        const away = (jz - iz) * (jz - iz)
-        if (away >= least) continue
-        const d = along[jz * px + ix] * along[jz * px + ix] + away
-        if (d < least) least = d
+      for (let r = 0; r < pz && r * r < least; r++) {
+        const a = iz - r >= 0 ? along[(iz - r) * px + ix] : far, b = iz + r < pz ? along[(iz + r) * px + ix] : far
+        const d = Math.min(a, b), m = d * d + r * r
+        if (m < least) least = m
       }
       out[iz * px + ix] = least
     }
