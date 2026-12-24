@@ -6,7 +6,7 @@
  *    icosahedral geodesic domes, sleek futuristic guard railings, plinth skirts, and lush
  *    procedural biosphere interior gardens with ferns, succulents, and glowing blossoms),
  *  - a single merged opaque `BufferGeometry` (`buildMergedSolidBuffer`) with vertex colours and
- *    packed `aSurface` PBR/emissive attributes so each grand station draws all solid architecture
+ *    a packed `aPaint` (SPACE_BASE_PARTS) so each grand station draws all solid architecture
  *    and biosphere flora in 1 opaque draw call,
  *  - `biosphereDomes` anchors for swirling interior atmosphere mist and animated fluttering butterflies,
  *  - Rapier static trimesh collider descriptors covering every drivable surface, safety curb,
@@ -2114,9 +2114,34 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
 }
 
 /**
- * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
- * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
- * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
+ * What a vertex can be made of: its `surface` is [roughness, metalness, emissiveBoost, pulseAmount], its `finish`
+ * one of SPACE_BASE_FINISH. A vertex says which by its place in this list, and the shader has the list
+ * (spaceBaseFinish.ts): written out in full on every vertex it was half of all the memory a base took.
+ */
+export const SPACE_BASE_PARTS: readonly { surface: readonly [number, number, number, number]; finish: number }[] = [
+  ...OPAQUE_ARCH_ROLES.map(role => ({ surface: ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>], finish: ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain })),
+  { surface: [0.94, 0, 0, 0], finish: SPACE_BASE_FINISH.asphalt },
+]
+const ASPHALT_PART = SPACE_BASE_PARTS.length - 1
+
+/** Normals to within half a degree, in four bytes instead of twelve. */
+function packedNormals(normals: Float32Array, out = new Int8Array(normals.length / 3 * 4), at = 0): Int8Array {
+  for (let i = 0, k = at * 4; i < normals.length; i += 3, k += 4) {
+    out[k] = Math.round(normals[i] * 127)
+    out[k + 1] = Math.round(normals[i + 1] * 127)
+    out[k + 2] = Math.round(normals[i + 2] * 127)
+  }
+  return out
+}
+
+/** Two bytes an index wherever they reach. */
+const packedIndex = (indices: ArrayLike<number>, vertices: number): Uint16Array | Uint32Array =>
+  vertices <= 65535 ? Uint16Array.from(indices) : Uint32Array.from(indices)
+
+/**
+ * Merge all opaque architectural + botanical roles into one `BufferGeometry` with a packed `aPaint` per vertex:
+ * the square roots of its linear colour (dark colours keep their steps small) and its place in SPACE_BASE_PARTS.
+ * So a whole multi-structure space base draws in one opaque draw call, at 20 bytes a vertex.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
   let totalVerts = 0
@@ -2127,46 +2152,30 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     totalIdx += d.indices.length
   }
   const positions = new Float32Array(totalVerts * 3)
-  const normals = new Float32Array(totalVerts * 3)
-  const colors = new Float32Array(totalVerts * 3)
-  const surfaces = new Float32Array(totalVerts * 4)
-  const finishes = new Float32Array(totalVerts)
-  const indices = new Uint32Array(totalIdx)
-  const tmpColor = new THREE.Color()
-  const pavementColor = new THREE.Color()
+  const normals = new Int8Array(totalVerts * 4)
+  const paint = new Uint8Array(totalVerts * 4)
+  const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx)
+  const color = new THREE.Color()
+  const painted = (from: number, to: number, part: number) => {
+    const r = Math.round(Math.sqrt(color.r) * 255), g = Math.round(Math.sqrt(color.g) * 255), b = Math.round(Math.sqrt(color.b) * 255)
+    for (let k = from * 4; k < to * 4; k += 4) { paint[k] = r; paint[k + 1] = g; paint[k + 2] = b; paint[k + 3] = part }
+  }
 
   let vCursor = 0
   let iCursor = 0
   const pal = built.plan.palette
-  for (const role of OPAQUE_ARCH_ROLES) {
+  for (const [part, role] of OPAQUE_ARCH_ROLES.entries()) {
     const d = built.meshes[role]
     const vCount = d.positions.length / 3
     if (vCount === 0) continue
     positions.set(d.positions, vCursor * 3)
-    normals.set(d.normals, vCursor * 3)
-    tmpColor.set(pal[role])
-    const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
-    finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
-    for (let v = 0; v < vCount; v++) {
-      const cOff = (vCursor + v) * 3
-      colors[cOff] = tmpColor.r
-      colors[cOff + 1] = tmpColor.g
-      colors[cOff + 2] = tmpColor.b
-      const sOff = (vCursor + v) * 4
-      surfaces[sOff] = rough
-      surfaces[sOff + 1] = metal
-      surfaces[sOff + 2] = emis
-      surfaces[sOff + 3] = pulse
-    }
+    packedNormals(d.normals, normals, vCursor)
+    color.set(pal[role])
+    painted(vCursor, vCursor + vCount, part)
     for (const { start, end } of d.avenueRanges ?? []) {
       // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
-      pavementColor.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
-      for (let v = vCursor + start; v < vCursor + end; v++) {
-        pavementColor.toArray(colors, v * 3)
-        surfaces[v * 4] = 0.94
-        surfaces[v * 4 + 1] = 0.0
-        finishes[v] = SPACE_BASE_FINISH.asphalt
-      }
+      color.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
+      painted(vCursor + start, vCursor + end, ASPHALT_PART)
     }
     for (let k = 0; k < d.indices.length; k++) {
       indices[iCursor + k] = d.indices[k] + vCursor
@@ -2177,10 +2186,8 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
 
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  geom.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 4))
-  geom.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1))
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 4, true))
+  geom.setAttribute('aPaint', new THREE.BufferAttribute(paint, 4, true))
   geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
@@ -2193,8 +2200,8 @@ export function buildGlassBuffer(built: BuiltSpaceBase): THREE.BufferGeometry | 
   if (d.indices.length === 0) return null
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
-  geom.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3))
-  geom.setIndex(new THREE.BufferAttribute(d.indices, 1))
+  geom.setAttribute('normal', new THREE.BufferAttribute(packedNormals(d.normals), 4, true))
+  geom.setIndex(new THREE.BufferAttribute(packedIndex(d.indices, d.positions.length / 3), 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
   return geom

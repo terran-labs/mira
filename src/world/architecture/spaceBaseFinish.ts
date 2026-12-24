@@ -1,10 +1,25 @@
-import { Fn, If, attribute, float, max, mix, mx_noise_float, positionLocal, smoothstep, vec2, vec3 } from 'three/tsl'
-import { SPACE_BASE_FINISH } from './meshBuilder'
+import { Fn, If, attribute, float, max, mix, mx_noise_float, positionLocal, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
+import { SPACE_BASE_FINISH, SPACE_BASE_PARTS } from './meshBuilder'
+
+type N = any // TSL's arithmetic nodes are dynamically typed.
+
+/**
+ * A base's colour, surface (roughness, metalness, emissiveBoost, pulseAmount) and finish, looked up once a
+ * vertex from the packed `aPaint` (meshBuilder.ts), so a pixel costs what it did when each vertex carried all three.
+ */
+export function spaceBasePaint() {
+  const paint = attribute('aPaint', 'vec4')
+  const part = paint.w.mul(255).add(0.5).floor().toVar()
+  const [first, ...rest] = SPACE_BASE_PARTS
+  const surface = rest.reduce<N>((other, p, i) => part.equal(i + 1).select(vec4(...p.surface), other), vec4(...first.surface))
+  const finish = rest.reduce<N>((other, p, i) => p.finish ? part.equal(i + 1).select(float(p.finish), other) : other, part.equal(0).select(float(first.finish), float(SPACE_BASE_FINISH.plain)))
+  return { color: paint.xyz.mul(paint.xyz).toVarying('vBaseColor'), surface: surface.toVarying('vBaseSurface'), finish: finish.toVarying('vBaseFinish') }
+}
 
 // Texture coordinates are metres in the base frame, so adjoining meshes and LODs
 // sample the same field and vehicle motion never moves the grain across the deck.
-export const spaceBaseFinish = Fn(() => {
-  const role = attribute('aFinish', 'float').toVar()
+export const spaceBaseFinish = Fn(([finishOf]: [N]) => {
+  const role = finishOf.toVar()
   const p = positionLocal.toVar()
   const span = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const finish = vec2(0).toVar()

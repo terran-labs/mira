@@ -3,7 +3,7 @@
  *
  * Four shared materials cover an entire multi-structure space base station (4 draw calls total):
  *  1. `solidMaterial`: vertex-coloured opaque architecture, guard railings, Buckminster struts,
- *     and biosphere gardens (ferns, succulents, soil, glowing blossoms) driven by `aSurface`.
+ *     and biosphere gardens (ferns, succulents, soil, glowing blossoms) driven by `aPaint`.
  *  2. `glassMaterial`: crystal Buckminster Fuller geodesic glass with Fresnel rim glint so
  *     interior gardens, swirling mist, and butterflies stay clearly visible through the dome.
  *  3. `mistMaterial`: gently swirling procedural interior atmosphere layers drifting inside each
@@ -39,7 +39,7 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
-import { spaceBaseFinish } from './spaceBaseFinish'
+import { spaceBaseFinish, spaceBasePaint } from './spaceBaseFinish'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -49,7 +49,7 @@ export type UniformColor = ReturnType<typeof _sampleColorUniform>
 
 /**
  * Shared opaque PBR + breathing emissive material for space base architecture & biosphere flora.
- * Reads vertex `color` and `aSurface = vec4(roughness, metalness, emissiveBoost, glowPulse)`.
+ * Reads each vertex's colour, surface and finish from its packed `aPaint` (spaceBaseFinish.ts).
  * Optional `emissiveScale` adapts warm lantern / spire glow smoothly from noon to twilight/night
  * without blowing out bright desert noon highlights.
  */
@@ -66,11 +66,9 @@ export function createSpaceBaseSolidMaterial(
   mat.shadowSide = THREE.FrontSide
   if (resolvedQualityProfile() === 'mobile') mat.userData.leanFog = 'underwater'
   useAdaptiveRoughEnvironment(mat, 0.84)
-  const baseCol = attribute('color', 'vec3')
-  const surfAttr = attribute('aSurface', 'vec4')
-  const finish = spaceBaseFinish().toVar()
+  const { color: baseCol, surface: surfAttr, finish: role } = spaceBasePaint()
+  const finish = spaceBaseFinish(role).toVar()
   const pearl = dot(baseCol, vec3(0.2126, 0.7152, 0.0722))
-  const role = attribute('aFinish', 'float')
   const architecture = role.greaterThan(0.5)
   const concrete = role.equal(SPACE_BASE_FINISH.concrete)
   const asphalt = role.equal(SPACE_BASE_FINISH.asphalt)
