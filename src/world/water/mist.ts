@@ -145,6 +145,8 @@ export class WaterfallMist {
   private idle = false
   private level = -1
   private gravity = 0
+  /** Whether the mesh's shader draws droplets and veils as well as puffs. */
+  private detailed = false
   private readonly clock = uniform(0)
   private readonly wind = uniform(new THREE.Vector2())
   private readonly camera = uniform(new THREE.Vector2())
@@ -174,7 +176,9 @@ export class WaterfallMist {
   /**
    * Replace the falls. `tileSize` is the world's wrap width. A world without any keeps one hidden
    * puff: a river a player pours in build mode (#542) can fall at any moment, and the mist must not
-   * build its shaders while they watch.
+   * build its shaders while they watch. So the mesh and its material stay for as long as their
+   * shader would be the same, and only the points they draw change: a new material is a new graph
+   * to three, however alike the two are.
    */
   set(falls: readonly Fall[], tileSize: number, level = 3, gravity = 9.81): void {
     this.tile.value = tileSize
@@ -190,7 +194,6 @@ export class WaterfallMist {
         && fall.dirZ === old.dirZ
         && fall.run === old.run && fall.chute === old.chute && fall.impact === old.impact
     })) return
-    this.clear()
     this.level = level
     this.gravity = gravity
     const tier = Math.min(5, Math.max(0, Math.round(level)))
@@ -283,6 +286,15 @@ export class WaterfallMist {
     geometry.setAttribute('mistSeed', new THREE.InstancedBufferAttribute(seeds, 3))
 
     if (motion) geometry.setAttribute('mistMotion', new THREE.InstancedBufferAttribute(motion, 3))
+    if (this.mesh && this.detailed === detailed) {
+      const before = this.mesh.geometry
+      this.mesh.geometry = geometry
+      this.mesh.visible = !this.idle && waterfallMist.value > 0
+      before.dispose()
+      return
+    }
+    this.drop()
+    this.detailed = detailed
     const trajectory = motion ? attribute('mistMotion', 'vec3') : null
     const origin = attribute('mistOrigin', 'vec3')
     const offset = attribute('mistOffset', 'vec3')
@@ -531,6 +543,10 @@ export class WaterfallMist {
 
   clear(): void {
     this.falls = []
+    this.drop()
+  }
+
+  private drop(): void {
     if (!this.mesh) return
     unregisterAcrossWater(this.mesh)
     this.parent.remove(this.mesh)

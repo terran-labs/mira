@@ -38,12 +38,17 @@ describe('WaterfallMist', () => {
     expect(drawn).toBe(1)
     mist.update(0.1, 0, 0)
     expect(mist.coveredMesh!.visible).toBe(false)
-    const attributes = Object.keys(mist.coveredMesh!.geometry.attributes)
+    const puff = mist.coveredMesh!, material = puff.material
+    const attributes = Object.keys(puff.geometry.attributes)
     mist.set([{ x: 4, y: 0, z: 1, height: 12 }], 2048)
     mist.update(0.1, 0, 0)
     expect(mist.coveredMesh!.visible).toBe(true)
-    // The same inputs, so the same shader serves both.
-    expect(Object.keys(mist.coveredMesh!.geometry.attributes)).toEqual(attributes)
+    // What was built behind the veil is what draws: the same mesh, material and inputs. A copy of
+    // any of them is a new shader to the renderer.
+    expect(mist.coveredMesh).toBe(puff)
+    expect(puff.material).toBe(material)
+    expect(Object.keys(puff.geometry.attributes)).toEqual(attributes)
+    expect(puff.geometry.getAttribute('mistOrigin').getX(0)).toBe(4)
   })
 
   it('preserves mistOrigin plunge coordinates, spreads mistOffset laterally, and bends with planet curvature', () => {
