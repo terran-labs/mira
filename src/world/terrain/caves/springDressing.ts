@@ -1,11 +1,11 @@
 import {
-  InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3,
+  Color, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3,
   type BufferGeometry, type Mesh,
 } from 'three/webgpu'
 import { graniteMaterial } from '../graniteBoulders/surface'
 import { weatheredGranite } from '../graniteBoulders/weathered'
 import { lavaSurfaceAt } from '../lava'
-import { rng } from '../noise'
+import { rng, smoothstep } from '../noise'
 import { terrainSnowHeight } from '../alpineIce'
 import { LOOK_GLACIAL } from '../glacialFields'
 import type { HeightSampler } from '../sampler'
@@ -17,6 +17,7 @@ interface Stone {
   pose: Matrix4
   ground: number
   water: number
+  light: number
 }
 
 // Look down from inside the slot. The uncut heightfield may be the roof many metres above
@@ -115,34 +116,40 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
       const lx = x - c.centreX, lz = z - c.centreZ
       const ceiling = floorAt(c, s) + 3.65
       let ground = Math.max(bankAt(volume.rock, lx, lz, ceiling), bankAt(volume.ground, lx, lz, ceiling))
-      if (!Number.isFinite(ground)) ground = terrainSurfaceAt(data, x, z)
+      const hill = terrainSurfaceAt(data, x, z)
+      if (!Number.isFinite(ground)) ground = hill
       if (ground > ceiling) continue
       const water = lavaSurfaceAt(data.lava, x, z, -1e6)
-      const depth = (high - low) * (block ? 0.34 : 0.46)
+      const depth = (high - low) * (block ? 0.44 : 0.48)
       if (cobble && ground - low - depth + high < water) return
       pose.setPosition(lx, ground - low - depth, lz)
-      list.push({ pose, ground, water })
+      // Match the cut's shade below the old hillside (cavernVolume). Instance colour
+      // is applied once by Three, leaving the granite's ledge snow and wet feet intact.
+      const light = 1 - 0.5 * smoothstep(0.4, 4.5, hill - ground) * smoothstep(-6, c.portal - 2, s)
+      list.push({ pose, ground, water, light })
       return s
     }
   }
 
   // One end of a detached bed digs in. The other rises over the broken toe.
   // Jointed beds leave thicker, shorter wedges, bedded slopes long tilted sheets.
-  const heavy = random() < 0.5 ? 1 : -1
-  const fall = between(0.35, 0.65)
+  const heavy = survey.slotLeft + between(-1.3, 1.3) > survey.slotRight ? -1 : 1
+  const fall = between(0.21, 0.42) + 0.12 * jointing
   for (const side of [heavy, -heavy]) {
     const main = side === heavy
     const slot = side < 0 ? survey.slotLeft : survey.slotRight
     const toe = Math.max(0, slot - 6.2) * (main ? 0.46 : 0.31)
-    const start = c.portal - (main ? between(3.5, 5.2) : between(1.6, 3.7))
+    const start = c.portal - (main ? between(2.3, 4.3) : between(1, 5.1))
     const length = (main ? 4.95 : between(3.1, 4.25)) - jointing * 0.46
     const thickness = between(0.83, 1) + 0.2 * jointing
-    const yaw = side * between(0.1, 0.56) + across
+    // The long edge follows the joint trace. The uphill end leans into the cut
+    // instead of jutting over the downhill approach at wheel height.
+    const yaw = across + side * (survey.skew + between(-0.52, 0.23) + jointing * 0.43)
     const s = seat(blocks, start, side, toe, new Vector3(length, thickness, between(1.9, 2.6)),
-      yaw, main ? -fall : fall * 0.44, main ? 0.34 : 0.68) ?? start
+      yaw, main ? fall : -fall * 0.42, main ? 0.56 : 0.31 + jointing * 0.24) ?? start
     if (main) {
-      seat(blocks, s - length * 0.42, side, toe * 0.81,
-        new Vector3(2.85, thickness * 0.78, 1.73), yaw - side * 0.91, 0.14, 0.24)
+      seat(blocks, s - length * 0.35, side, toe * 0.81,
+        new Vector3(2.85, thickness * 0.78, 1.73), yaw - side * 0.78, -0.19, 0.32)
     }
     // A heap at each broken end, with the largest spalls high against the wall.
     // Leave the rest of the bank bare. Ice has no loose stones on the frozen stream.
@@ -185,6 +192,7 @@ export function dressSpring(c: CavernPlacement, sampler: HeightSampler, volume: 
     geo.setAttribute('aStoneWaterY', water)
     list.forEach((stone, i) => {
       mesh.setMatrixAt(i, stone.pose)
+      mesh.setColorAt(i, new Color().setScalar(stone.light))
       planes.setXYZW(i, 0, 1, 0, -stone.ground)
       water.setX(i, stone.water)
     })
