@@ -108,7 +108,8 @@ describe('water across a graphics level step', () => {
     try {
       const start = drawn(water, world, sampler)
       setLevel(1)
-      for (let i = 0; i < 40; i++) water.update()
+      // One surface a frame at most, and this world has twelve bodies: still under way however fast the machine.
+      for (let i = 0; i < 6; i++) water.update()
       expect(inside(water).levelJob).not.toBeNull()
       setLevel(4)
       water.prepareClimb()
