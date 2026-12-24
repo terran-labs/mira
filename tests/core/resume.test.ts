@@ -61,6 +61,34 @@ describe('resume validation', () => {
     session.update(2); expect(teleport).toHaveBeenCalledTimes(1); expect(writes).toHaveLength(1)
     session.dispose()
   })
+  // Bug caught (#963): a guest left alone by a departing host reloads, and the room becomes a
+  // default world for everyone, because the tab saved an empty world record as the host's.
+  it('a guest that becomes host saves the room world, not an empty one', () => {
+    vi.stubGlobal('window',new EventTarget()); vi.stubGlobal('document',new EventTarget())
+    const gravity = params.get('world.gravity')!
+    const before = gravity.value
+    const room = Number(gravity.def.default) + 2
+    try {
+      // The room's world, as welcome delivers it to a guest.
+      params.set('world.gravity', room, 'remote')
+      const s = saved(), writes: string[] = []
+      const network={connected:true,isHost:false,lastKnownHost:false}
+      const session=new ResumeSession({game:{input:{state:{special:false}}},player:{kind:'buggy',colors:s.colors,wingsOpen:false,getState:()=>s},terrain:{size:100,heightAt:()=>10},room:'friends',saved:null,network,storage:{setItem:(_k:string,v:string)=>writes.push(v)}} as any)
+      session.update(.016)                                   // settles as a guest
+      session.save()
+      expect(JSON.parse(writes.at(-1)!)).toMatchObject({ wasHost: false, world: {} })
+      network.isHost = true; network.lastKnownHost = true   // the host left; the seat is ours
+      session.save()
+      const snap = JSON.parse(writes.at(-1)!)
+      expect(snap.wasHost).toBe(true)
+      expect(snap.world['world.gravity']).toBe(room)
+      // A guest's edit in an unlocked room reaches the host as a remote change: saved as well.
+      params.set('world.gravity', room + 1, 'remote')
+      session.save()
+      expect(JSON.parse(writes.at(-1)!).world['world.gravity']).toBe(room + 1)
+      session.dispose()
+    } finally { params.set('world.gravity', before) }
+  })
   it('keeps the entry seed when periodic and lifecycle saves run in the clean lobby', () => {
     const windowEvents = new EventTarget(), documentEvents = new EventTarget()
     vi.stubGlobal('window', windowEvents); vi.stubGlobal('document', documentEvents)

@@ -171,6 +171,17 @@ export class ResumeSession implements System {
       }
     }
   }
+  /**
+   * Whoever holds the host seat saves the room's whole world, as it stands at each save.
+   * The seat can arrive after the entry settled (the host left, or the first join was slow),
+   * and a guest hears the room's world as remote changes, which the listener does not record.
+   * Saving that empty record with a host's authority made the next reload offer a default
+   * world to the vacant room, which took it and replaced the room's world for everyone (#963).
+   * A guest's edit in an unlocked room reaches the host as a remote change too; this keeps it.
+   */
+  private takeHostWorld(): void {
+    if (!this.pendingWorldSnapshot) this.snapshotInitialWorld()
+  }
   /** The covered entry and game loop share the same once-only restore. */
   restoreOnEntry(offline = false): boolean {
     const o = this.options
@@ -239,6 +250,7 @@ export class ResumeSession implements System {
       this.pendingWorldSnapshot = false
       this.snapshotInitialWorld()
     }
+    this.takeHostWorld()
     const start = longFrames.start()
     const o = this.options, state = o.player.getState()
     const entrySeed = this.fixedEntrySeed !== undefined
