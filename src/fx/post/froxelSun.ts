@@ -58,6 +58,14 @@ export function keptGlow(slabs: readonly { lit: number; shade: number }[], open:
  */
 export const sharedShade = (own: number, around: number): number => Math.min(own, 2 * around)
 
+/**
+ * How much of a cell's shade may count as a beam's edge. `land` is the light the land lets through to it,
+ * `object` what trees, rocks and the like let through of that, `over` how clear of the ground it lies
+ * (`overLand`). The land's own shade counts only clear of the ground: a valley floor in shadow is no beam.
+ * An object's shade counts right down to it, or the shafts between low trunks go with the haze (#890).
+ */
+export const edgeShade = (land: number, object: number, over: number): number => land * (1 - object) + (1 - land) * over
+
 /** Resources of the injection material only. Live cascade textures remain owned by the renderer. */
 export class FroxelSun {
   readonly mist = uniform(0)
@@ -178,7 +186,7 @@ export class FroxelSun {
             visibility.assign(smoothstep(top.sub(soft), top.add(soft), world.y))
           }
         }
-        const proven = visibility.toVar()
+        const proven = visibility.toVar(), landLit = visibility.toVar()
         If(visibility.greaterThan(0.001), () => {
           const through = cascadeLight(world, this.slots, this.count, {
             reversedDepth: this.inputs.reversedDepth, webgpu: isWebGPU, hasCompare,
@@ -190,7 +198,11 @@ export class FroxelSun {
         })
         const direct = (share: N) => share.oneMinus().mul(this.shadeDepth).oneMinus().clamp(0, 1)
         const edge = direct(proven).oneMinus().toVar()
-        if (air) If(edge.greaterThan(0), () => { edge.mulAssign(overLand(world.y.sub(air.land(world)), MIST_GROUND)) })
+        // `edgeShade`: near the ground the land's own shade is no beam's edge, an object's is.
+        if (air) If(landLit.lessThan(1), () => {
+          const near = overLand(world.y.sub(air.land(world)), MIST_GROUND).oneMinus()
+          edge.assign(edge.sub(direct(landLit).oneMinus().mul(near)).max(0))
+        })
         const all = extra.mul(this.shafts).add(carrier.mul(FOG_HAZE_GLOW)).toVar()
         glow.assign(all.mul(vec2(direct(visibility.mul(clouds)), edge)))
       })

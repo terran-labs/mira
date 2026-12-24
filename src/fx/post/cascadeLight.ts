@@ -18,8 +18,9 @@
  * looks agree on counts as the edge of a beam (froxelSun.ts `keptGlow`): the unproven scraps in open
  * air each lifted a whole sight line to full glow and drew white patches beside the summit.
  *
- * WebGL 2 cannot read the depth of a map it compares against, so there the map's answer stands, and
- * none of its shade is proven.
+ * WebGL 2 cannot read the depth of a map it compares against, so there the map's answer stands. Its shade
+ * is proven only in the last metres over the land, where nothing is looked up elsewhere anyway: enough for
+ * the shafts between trees, not for a beam high in the air.
  */
 import type { Matrix4, Vector4 } from 'three/webgpu'
 import { Break, If, Loop, atan, clamp, cos, dot, float, floor, ivec2, max, mix, sin, smoothstep, step, vec2, vec3, vec4 } from 'three/tsl'
@@ -140,7 +141,7 @@ export function cascadeLight(
     }
   })
   // `looked` reaches LOOKS only where they ran out (`looksAt`).
-  return vec2(lit, webgpu ? max(lit, step(LOOKS - 0.5, looked)) : 1)
+  return vec2(lit, webgpu ? max(lit, step(LOOKS - 0.5, looked)) : land ? mix(lit, float(1), land()) : 1)
 }
 
 /** How much of the check applies `above` metres over the land: none on it, all of it past `clear` and a half. */

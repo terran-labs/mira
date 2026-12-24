@@ -3,7 +3,7 @@ import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Ve
 import { float } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, keptGlow, sharedShade, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, keptGlow, sharedShade, edgeShade, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS } from '../../src/world/weather/shaftLooks'
@@ -116,6 +116,17 @@ it('takes no shade that a single cell has to itself for a beam, and leaves a sha
   expect(sharedShade(1, ring(8))).toBe(1)
   expect(sharedShade(0.2, ring(8))).toBe(0.2) // and shade never spreads to a neighbour
   expect(sharedShade(0, ring(8))).toBe(0)
+})
+
+it('counts a tree\'s shade as a beam\'s edge down to the ground, and the ground\'s own only clear of it (#890)', () => {
+  expect(edgeShade(1, 0, 0)).toBe(1) // behind a trunk at a driver's height: these shafts went flat, before
+  expect(edgeShade(0, 0, 0)).toBe(0) // the floor of a valley in shadow, trees on it or not
+  expect(edgeShade(0, 1, 0)).toBe(0)
+  expect(edgeShade(0, 1, 1)).toBe(1) // the same shadow, high over the valley
+  expect(edgeShade(1, 1, 0)).toBe(0) // sunlit air
+  for (const land of [0, 0.3, 1]) for (const object of [0, 0.6, 1]) for (const over of [0, 0.5, 1]) {
+    expect(edgeShade(land, object, over)).toBeLessThanOrEqual(1 - land * object + 1e-9) // never more than the shade there is
+  }
 })
 
 it('keeps sun, diffuse fill and headlights distinct in the slab transfer equation', () => {
