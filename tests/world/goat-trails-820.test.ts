@@ -10,7 +10,7 @@ import { goatLedgesOf, planGoats } from '../../src/world/creatures/worldFauna/go
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { TrailMap, goatTrailLines } from '../../src/world/terrain/goatTrails/lines'
+import { TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
 import { goatTrailWidth } from '../../src/world/terrain/goatTrails/GoatTrails'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -41,7 +41,7 @@ describe('goat trails', () => {
       // Every leader's step is on a fully worn tread.
       let steps = 0, worn = 0
       for (const group of bands.plan.groups) for (const leg of group.members[0].legs) {
-        if (leg.still) continue
+        if (!treadsTrail(leg)) continue
         for (let i = 0; i < leg.path.n; i += 4) { steps++; if (map.wearAt(leg.path.x[i], leg.path.z[i]) > 0.7) worn++ }
       }
       expect(worn / steps).toBeGreaterThan(0.97)

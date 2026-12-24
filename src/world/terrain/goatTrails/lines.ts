@@ -47,8 +47,22 @@ export interface TrailOptions {
   trees?: Float32Array
 }
 
-/** How hard each member of a band wears its line, in GOAT_MEMBERS order: nanny, kid, yearling, billy. */
-const MEMBER_WEAR = [1, 0.35, 0.5, 0.55]
+/**
+ * How hard each member of a band wears its line, in GOAT_MEMBERS order: nanny, kid, yearling, billy.
+ * The nanny's thread leads; the others are faint beside it, so a traverse never reads as twin ruts.
+ */
+const MEMBER_WEAR = [1, 0.2, 0.3, 0.3]
+/** A leg that wanders within a patch this small (metres, either way) is grazing, not travelling: no trail. */
+const GRAZE_PATCH = 8
+
+/** Whether a planner leg wears a trail: it moves and travels further than a grazing patch. */
+export function treadsTrail(leg: { still?: boolean; path: { n: number; length: number; x: ArrayLike<number>; z: ArrayLike<number> } }): boolean {
+  const p = leg.path
+  if (leg.still || p.n < 2 || !(p.length > 1.5)) return false
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+  for (let i = 0; i < p.n; i++) { x0 = Math.min(x0, p.x[i]); x1 = Math.max(x1, p.x[i]); z0 = Math.min(z0, p.z[i]); z1 = Math.max(z1, p.z[i]) }
+  return Math.max(x1 - x0, z1 - z0) >= GRAZE_PATCH
+}
 /** Followers' braids are this share of the leader's width. */
 const BRAID_WIDTH = 0.7
 /** Spacing of trail points, metres. */
@@ -79,19 +93,20 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   options: TrailOptions): TrailLine[] {
   const lines: TrailLine[] = []
   if (!bands) return lines
-  const leaders: Float32Array[] = []
+  const leaders: Float32Array[] = [], followers: Float32Array[] = []
   for (const group of bands.plan.groups) {
     group.members.forEach((member, m) => {
       const wear = MEMBER_WEAR[m] ?? 0.4
       for (const leg of member.legs) {
         const p = leg.path
-        if (leg.still || p.n < 2 || !(p.length > 1.5)) continue
+        if (!treadsTrail(leg)) continue
         const pts = resample(p.x, p.z, p.n, p.length)
         lines.push({ pts, wear, half: options.half * (m === 0 ? 1 : BRAID_WIDTH) })
-        if (m === 0) leaders.push(pts)
+        if (m === 0) leaders.push(pts); else followers.push(pts)
       }
     })
   }
+  pinchToLeaders(followers, leaders, size)
   // Spurs: from the edge of a shelf's approach across to the nearest stretch of a band's line.
   for (const ledge of ledges) {
     const path = ledge.path, start = ledge.approachStart
@@ -130,6 +145,37 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
   }
   if (options.trees?.length) for (const line of lines) roundTrunks(line, options.trees, size)
   return lines
+}
+
+/** A follower's thread pinches onto the nanny's and braids out again over about this length, metres. */
+const PINCH_WAVE = 30
+/** Followers further than this from any leader point keep their own line. */
+const PINCH_REACH = 5
+
+/**
+ * Followers' threads converge onto the nanny's at pinches and braid apart on open ground, so the
+ * gap between two threads changes along the way and never holds a wheel track's steady spacing
+ * (coordinator review of the second frames, 23 December 2026: two threads 2.5 m apart read as an axle).
+ * Each point is pulled toward the nearest leader point by a share that rises and falls along the thread.
+ */
+function pinchToLeaders(followers: readonly Float32Array[], leaders: readonly Float32Array[], size: number): void {
+  if (!leaders.length) return
+  followers.forEach((p, f) => {
+    let along = 0
+    const phase = f * 2.39
+    for (let i = 0; i < p.length / 2; i++) {
+      if (i) along += Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1])
+      let best = PINCH_REACH * PINCH_REACH, dx = 0, dz = 0
+      for (const l of leaders) for (let k = 0; k < l.length; k += 2) {
+        const ex = wrapDelta(p[2 * i], l[k], size), ez = wrapDelta(p[2 * i + 1], l[k + 1], size), d = ex * ex + ez * ez
+        if (d < best) { best = d; dx = ex; dz = ez }
+      }
+      if (best >= PINCH_REACH * PINCH_REACH) continue
+      const wave = 0.5 + 0.5 * Math.sin((along / PINCH_WAVE) * Math.PI * 2 + phase)
+      const pull = wave * wave * 0.9
+      p[2 * i] += dx * pull; p[2 * i + 1] += dz * pull
+    }
+  })
 }
 
 /** Numbers per tree in TerrainData.trees (forest.ts TREE_STRIDE), and a trunk's radius per unit scale. */

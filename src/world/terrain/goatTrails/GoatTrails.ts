@@ -85,9 +85,9 @@ export class GoatTrails {
     const blade: N = fastNoise3(p.mul(21)).toVar()
     const pebble: N = fastNoise3(p.mul(12.5)).toVar()
     // The tread's edge wanders and breaks into the grass; the core is packed hardest.
-    const edge: N = t.z.add(fine.mul(0.05)).add(blade.mul(0.05))
+    const edge: N = t.z.add(fine.mul(0.06)).add(blade.mul(0.1))
     const across: N = t.x.abs()
-    const tread: N = float(1).sub(smoothstep(edge.sub(0.06), edge.add(TRAIL_EDGE), across)).toVar()
+    const tread: N = float(1).sub(smoothstep(edge.sub(0.04), edge.add(TRAIL_EDGE), across)).toVar()
     const core: N = float(1).sub(smoothstep(t.z.mul(0.2), t.z.mul(0.9), across))
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
@@ -129,8 +129,11 @@ export class GoatTrails {
     this.clear()
     const data = this.sampler.data
     const palette = PALETTES[data.settings.look] ?? PALETTES[2]
-    this.soilDark.value.setHex(palette.roadDark)
-    this.soilLight.value.setHex(palette.roadLight)
+    // Trodden earth is the hillside's own soil laid bare, not a road's: the ground and rock colours,
+    // darkened, with only a little of the road's warmth (the first frames read as painted rust).
+    const soil = new T.Color(palette.groundDark).lerp(new T.Color(palette.rockDark), 0.45).lerp(new T.Color(palette.roadDark), 0.25).multiplyScalar(0.78)
+    this.soilDark.value.copy(soil)
+    this.soilLight.value.copy(soil).lerp(new T.Color(palette.rockLight), 0.22)
     this.scree.value.setHex(palette.rockLight)
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)

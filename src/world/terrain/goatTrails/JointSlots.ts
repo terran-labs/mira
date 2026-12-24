@@ -30,7 +30,7 @@ export const jointSlotStrength = defineParam<number>({
 })
 /** Slots fade out by this distance from the camera, metres. */
 export const jointSlotReach = defineParam<number>({
-  group: 'Terrain', scope: 'client', id: 'terrain.jointSlotReach', label: 'Joint slots seen to (m)', default: 70, min: 20, max: 140, step: 5,
+  group: 'Terrain', scope: 'client', id: 'terrain.jointSlotReach', label: 'Joint slots seen to (m)', default: 45, min: 20, max: 140, step: 5,
 })
 
 /** How far past a slot's open edge its rounded lip reaches, metres. */
@@ -91,8 +91,10 @@ export class JointSlots {
     const lipColor: N = rock.mul(1.12).min(0.8)
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.6), this.reach, toEye))
-    m.colorNode = mix(lipColor, inner, slot)
-    m.opacityNode = slot.mul(0.97).add(lip.mul(lip).mul(0.6)).mul(t.y.min(1)).mul(this.strength).mul(near)
+    // Far off a slot's walls and floor blur into one mid-grey shade, not a black stroke on the cliff.
+    const far: N = smoothstep(12, 35, toEye).mul(0.75)
+    m.colorNode = mix(mix(lipColor, inner, slot), rock.mul(0.42), far.mul(slot))
+    m.opacityNode = slot.mul(float(0.97).sub(far.mul(0.4))).add(lip.mul(lip).mul(0.6)).mul(t.y.min(1)).mul(this.strength).mul(near)
     m.roughnessNode = float(0.92)
     m.metalnessNode = float(0)
     return m
