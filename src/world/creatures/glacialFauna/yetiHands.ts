@@ -67,7 +67,7 @@ export function foldKnees(b: YetiSkeleton, legs: readonly LegSpec[], sit: number
 /** The knee is known only after the feet are down. Lift one palm away to pat a
  * single point in the snow, then turn it up under the chin to see what stuck. */
 export function restHands(b: YetiSkeleton, look: YetiLook, pose: CreaturePose, t: number, ground?: CreatureGround) {
-  const settle = smooth(look.sit, .45, .92) * (1 - look.carry) * (1 - look.huddle)
+  const settle = smooth(look.sit, .45, .92) * (1 - look.huddle)
   if (!settle) return
   const scale = b.root.scale.x
   for (const arm of b.arms) {

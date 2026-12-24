@@ -1,9 +1,13 @@
 /** The Yeti parts its hood at the crown and wears the coat away at the wrists and soles. */
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
+import { packPressure, type YetiPack } from './yetiPack'
 import { groom } from '../worldFauna/groom'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 
+const distantWool = new THREE.Vector3(.49, .39, .27)
+
 interface YetiFur {
+  pack?: YetiPack
   detail: number
   chest: number
   width: number
@@ -21,14 +25,21 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const fringe = Math.round(.064 * total)
     return brow ? fringe : total - fringe
   }
+  const pressure = (x: number, y: number, z: number) => fit.pack && !brow ? packPressure(x, y, z, girth) : 0
   const desktop = [3750, 10850, 19730][detail], phone = [630, 4020, 6680][detail]
   // No hair below the wrists, on the soles, or reaching across the eyes.
   // The brow is in skull space. The rest of the skin is in the root's frame.
   const coat = (x: number, y: number, z: number) => {
-    if (brow) return .22 + .53 * smooth(Math.abs(z), .145, .31)
+    if (brow) {
+      const hairline = .11 + .018 * Math.sin(39*z + 9*x) + .012 * Math.sin(71*z)
+      return (.16 + .59 * smooth(Math.abs(z), .145, .31)) * smooth(y, hairline - .033, hairline + .084)
+    }
     const sleeve = smooth(Math.abs(z) / girth, .435, .53)
-    const hand = smooth(y, wrist - .023, wrist + .24)
-    const base = smooth(y - .24 * x, .05, .228) * (1 - sleeve * (1 - hand))
+    // Each edge recedes at a different height around the limb. Thin the
+    // last locks as well as shortening them, leaving the palms bare.
+    const edge = .047 * Math.sin(16 * x + 15 * z) + .022 * Math.sin(44 * z - 21 * x)
+    const hand = smooth(y + edge, wrist - .042, wrist + .29)
+    const base = smooth(y - .24 * x + edge, .047, .339) * (1 - sleeve * (1 - hand))
     const collar = smooth(y, shoulder - .63, shoulder) * (1 - smooth(y, shoulder, head.y + .22))
     const hood = smooth(y, head.y - .22, head.y + .04)
     const cheek = smooth((x - head.x) / size, -.07, .18) * (1 - smooth(Math.abs(z) / size, .24, .39))
@@ -40,7 +51,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const drape = (.83 * (back - .19)) * (forearm + calf)
     const belly = smooth(x, .21, .36) * smooth(y, .73, 1.02) * (1 - smooth(y, 1.24, 1.6))
     const hem = belly * (.54 + .23 * Math.sin(19 * z + 13 * y) + .21 * Math.sin(49 * z - 9 * y))
-    return base * (mane + drape + hem) * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - crest))
+    const fringe = smooth(y, head.y + (.1 + edge) * size, head.y + (.27 + edge) * size)
+    return base * (1 - pressure(x, y, z)) * (mane + drape + hem)
+      * (1 - .975 * cheek * smooth(y, shoulder, head.y) * (1 - fringe))
   }
 
   // Keep the broad, overlapping Yeti locks. The common comb already widens
@@ -48,8 +61,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const nearWidth = ctx.mobile ? 1.34 : 1.72
   const trail: number[] = []
   let next = 0
+  const hairs: [number, number, number, number] = [locks(desktop), locks(phone), locks(200), 0]
   const comb = groom(ctx, {
-    hairs: [locks(desktop), locks(phone), locks(200), 0],
+    hairs,
     length, root: 1, tip: 1.31,
     thick(p) {
       const density = coat(p.x, p.y, p.z)
@@ -68,7 +82,10 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const across = 2.8 * (z + .63 * x + .019 * curl) + .032 * wave
       uv.set(fall * 1.28 + .013 * wave, across)
       const ripple = length * mask * relief * (level === 0 ? .084 : level === 1 ? .04 : 0)
-      p.addScaledVector(n, ripple)
+      const pressed = pressure(x, y, z)
+      p.addScaledVector(n, ripple - .022 * pressed)
+      if (pressed && level === 2) shade.lerp(distantWool, .78 * pressed)
+      else if (pressed) shade.multiplyScalar(1 - pressed * .19)
       shade.multiplyScalar(1 + (level === 0 ? .14 : .077) * relief * mask)
     },
     lie(p, n, random, along, hair) {
@@ -96,6 +113,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     const base = surface.attributes.position.count
     next = 0
     trail.length = 0
+    // Trade the covered locks for cloth, keeping the brow untouched.
+    if (fit.pack && !brow && level < 2) {
+      const slot = level ? 2 : ctx.mobile ? 1 : 0
+      hairs[slot] = Math.max(0, hairs[slot] - fit.pack.triangles[level])
+    }
     comb(surface, level)
     const { color, skinIndex, skinWeight } = surface.attributes
     // Each lock ends at the third vertex. Warm just that end, leaving the

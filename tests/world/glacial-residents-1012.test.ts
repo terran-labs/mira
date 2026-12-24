@@ -1,3 +1,5 @@
+import * as THREE from 'three/webgpu'
+import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -73,6 +75,31 @@ describe('Glacial residents (#1012)', () => {
       // The room's reach for a step aside assumes no larger animal.
       for (const m of home.group.members) expect(m.spec.scale).toBeLessThanOrEqual(CREATURE_SCALE_MAX)
     }
+  })
+
+  it('warms every visible resident material and vertex layout before entry and quality changes', () => {
+    type Warm = { precompileMeshes(): Iterable<THREE.Mesh>; precompileQualityMeshes(): Iterable<THREE.Mesh> }
+    let warm!: Warm
+    const scene = new THREE.Scene()
+    const game = {
+      scene, camera: new THREE.PerspectiveCamera(), remove() {},
+      add(part: Warm) { if (typeof part.precompileMeshes === 'function') warm = part },
+    } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
+    const handle = createGlacialResidents({ game, data, sampler, liquidHeightAt: () => 0 })
+    const layout = (m: THREE.Mesh) => JSON.stringify([
+      m.castShadow, m.receiveShadow, m instanceof THREE.SkinnedMesh && m.skeleton.bones.length,
+      Object.entries(m.geometry.attributes).map(([k, v]) => [k, v.itemSize, v.normalized, v.array.constructor.name]),
+    ])
+    try {
+      for (const pass of [warm.precompileMeshes(), warm.precompileQualityMeshes()]) {
+        const warmed = Array.from(pass)
+        expect(warmed.filter(m => m.name.endsWith('wool pack'))).toHaveLength(2)
+        scene.getObjectByName('Glacial residents')!.traverse(m => {
+          if (m instanceof THREE.Mesh)
+            expect(warmed.some(w => w.material === m.material && layout(w) === layout(m)), m.name).toBe(true)
+        })
+      }
+    } finally { handle.dispose() }
   })
 
   it('plans the same residents twice', () => {

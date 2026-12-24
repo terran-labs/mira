@@ -91,17 +91,17 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: { stoop: nu
       const hello = s > 0 ? wave : 0
       const fling = play*(.5+.5*sin(t*3.3+i*PI))
       const swing = .36*pace*sin(step-1.95)*s
-      const lifting = s < 0 ? carry * (1 - pace) : carry
+      const lifting = s > 0 ? carry : 0
       clavicle.rotation.set(-s*(.68*hello+.22*fling), s*.09*pace*sin(step), .075*lifting)
       let fwd = lerp(-.09+swing, .62, sit)
-      fwd = lerp(lerp(fwd, .73, huddle), .26, lifting)
+      fwd = lerp(fwd, .73, huddle)
       const out = lerp(.19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
       upper.rotation.set(-s*out, 0, fwd)
-      const bend = lerp(lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle), 2.54, lifting)
-      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle)*(1-carry), lerp(bend, .67, hello))
-      foot.rotation.set(s*.18*carry, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
-      fingers.rotation.z = .28+.49*carry-.22*hello+.07*sin(t*1.38)
-      thumb.rotation.x = -s*(.19+.32*carry)
+      const bend = lerp(lerp(.35+.16*pace, .94, sit), 1.64, huddle)
+      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle), lerp(bend, .67, hello))
+      foot.rotation.set(0, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
+      fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
+      thumb.rotation.x = -s*(.19+.32*lifting)
     }
   }
   return { posture, animate }
