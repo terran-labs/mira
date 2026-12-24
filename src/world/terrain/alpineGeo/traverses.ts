@@ -76,6 +76,12 @@ export const BENCH_TRAVERSES = {
   routeSteep: 2,
   routeFloor: 0.22,
   routeTargets: 24,
+  /**
+   * Longest move of the search, in cells. Eight neighbours could not climb at all: on a 0.8 face every step but
+   * one along the contour rises at 0.57 or more. Moves to every cell up to routeMove away turn in steps of about
+   * 11 degrees, enough to climb at routeGrade across a face up to about 1.
+   */
+  routeMove: 5,
   /** Trace step (m) and the sharpest turn per step (cosine). */
   step: 2,
   turnCos: 0.9,
@@ -447,10 +453,12 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       const x = (i0 + di) * cell - half, z = (j0 + dj) * cell - half
       if (options.protect?.[k] || options.water?.[k] || kept(x, z, T.minWidth)) bar[l] = 1
     }
-    const face = (l: number) => {
-      const di = l % W, dj = (l - di) / W
-      if (di < 1 || dj < 1 || di >= W - 1 || dj >= H - 1) return Infinity
-      return Math.hypot(hs[l + 1] - hs[l - 1], hs[l + W] - hs[l - W]) / (2 * cell)
+    // Per cell: barred for a tread (reserved, water, kept, a face too steep or a crag off its average).
+    const face = new Float32Array(N)
+    for (let dj = 0; dj < H; dj++) for (let di = 0; di < W; di++) {
+      const l = dj * W + di
+      face[l] = di < 1 || dj < 1 || di >= W - 1 || dj >= H - 1 ? Infinity : Math.hypot(hs[l + 1] - hs[l - 1], hs[l + W] - hs[l - W]) / (2 * cell)
+      if (!reach[gk[l]] && (face[l] > T.routeFace || Math.abs(heights[gk[l]] - hs[l]) > T.routeDepth)) bar[l] = 1
     }
     // Least cost from every reached cell that borders unreached ground.
     const dist = new Float32Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1)
@@ -478,6 +486,12 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       return top
     }
     const DI = [1, -1, 0, 0, 1, 1, -1, -1], DJ = [0, 0, 1, -1, 1, -1, 1, -1]
+    // Moves: every cell up to routeMove away whose step is not a multiple of a shorter one.
+    const MI: number[] = [], MJ: number[] = [], ML: number[] = []
+    const gcd = (a: number, b: number): number => b ? gcd(b, a % b) : a
+    for (let mj = -T.routeMove; mj <= T.routeMove; mj++) for (let mi = -T.routeMove; mi <= T.routeMove; mi++) {
+      if ((mi || mj) && gcd(Math.abs(mi), Math.abs(mj)) === 1) { MI.push(mi); MJ.push(mj); ML.push(cell * Math.hypot(mi, mj)) }
+    }
     for (let dj = 1; dj < H - 1; dj++) for (let di = 1; di < W - 1; di++) {
       const l = dj * W + di
       if (!reach[gk[l]] || bar[l]) continue
@@ -499,17 +513,23 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
       for (let q = 0; q < goal.xs.length; q += 4) d = Math.min(d, Math.hypot(wrapD(goal.xs[q] - x), wrapD(goal.zs[q] - z)))
       if (d < nearD) { nearD = d; nearL = l }
       const di = l % W, dj = (l - di) / W
-      for (let e = 0; e < 8; e++) {
-        const ii = di + DI[e], jj = dj + DJ[e]
+      for (let e = 0; e < MI.length; e++) {
+        const ii = di + MI[e], jj = dj + MJ[e]
         if (ii < 1 || jj < 1 || ii >= W - 1 || jj >= H - 1) continue
         const q = jj * W + ii
         if (bar[q]) continue
-        const len = cell * (e < 4 ? 1 : Math.SQRT2)
+        const len = ML[e]
         let cost = len
         if (!reach[gk[q]]) {
           if (Math.abs(hs[q] - hs[l]) > T.routeGrade * len) continue
-          const f = face(q)
-          if (f > T.routeFace || Math.abs(heights[gk[q]] - hs[q]) > T.routeDepth) continue
+          // The cells a long move passes over must hold a tread too.
+          const steps = Math.max(Math.abs(MI[e]), Math.abs(MJ[e]))
+          let ok = true, f = face[q]
+          for (let t = 1; t < steps && ok; t++) {
+            const r = (dj + Math.round(MJ[e] * t / steps)) * W + di + Math.round(MI[e] * t / steps)
+            ok = !bar[r]; f = Math.max(f, face[r])
+          }
+          if (!ok) continue
           cost = len * (1 + T.routeSteep * f * f)
         }
         if (c + cost < dist[q]) { dist[q] = c + cost; prev[q] = l; push(c + cost, q) }
@@ -561,7 +581,7 @@ export function carveTraverses(grid: TraverseGrid, options: TraverseOptions, tun
     for (let a = 0; a < m; a++) ground[a] = height(px[a], pz[a])
     fl[0] = ground[0]
     for (let a = 1; a < m; a++) {
-      let d = T.step
+      let d: number = T.step
       for (const o of [-T.lip, w[a] / 2 - T.lip, w[a] - T.lip]) {
         d = Math.min(d, Math.hypot(px[a] + nx[a] * o - px[a - 1] - nx[a - 1] * o, pz[a] + nz[a] * o - pz[a - 1] - nz[a - 1] * o))
       }
