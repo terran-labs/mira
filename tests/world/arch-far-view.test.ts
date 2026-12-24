@@ -228,6 +228,18 @@ describe('world arch threshold', () => {
 })
 
 describe('world arch far colours', () => {
+  it('has the stars out at night and under no lit sky, turning with that world\'s sun', () => {
+    for (const recipe of DESTINATIONS) for (const hour of [0, 12]) {
+      const world = farRecipe({ recipe, seed: 7 }), { sun, stars, light } = farSky(world, { hour, place: [120, -80] }).sky
+      const airless = Number(world.values['world.atmosphere'] ?? 1) <= 0
+      if (hour === 0 || airless) expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
+      else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
+      // The frame's first axis is the sun's: out of step with it, the sky would turn at the hand-back.
+      expect(stars.frame[0] * sun[0] + stars.frame[1] * sun[1] + stars.frame[2] * sun[2]).toBeCloseTo(1, 5)
+      expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
+    }
+  })
+
   it('shows the far world in its own colours through this world\'s grade, and changes nothing once the two are one', () => {
     const grades = DESTINATIONS.map(recipe => { const { values } = farRecipe({ recipe, seed: 7 }); return worldGrade(Number(values['terrain.kind'] ?? 0), Number(values['terrain.look'])) })
     // As the picture's shader reads the cube: straight lines between its samples.

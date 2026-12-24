@@ -16,7 +16,8 @@
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState } from '../sky/planetaryAtmo'
+import { starFrame } from '../sky/terminator'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
@@ -29,9 +30,9 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
-import { autoExposure, horizonColors, lowSunGrade, luminance, moonAmount, skyRadiance, solarCoordinates, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { autoExposure, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSettings, asPlayed } from './archGround'
-import { farLight, type FarLight } from './farLight'
+import { farHourOf, farLight, own, type FarLight } from './farLight'
 import { addFarPlants } from './farPlants'
 import { FarStandingBuilder, addFarBases, type FarStanding } from './farStanding'
 import { archGroundOf, archSite } from './archLayout'
@@ -63,6 +64,23 @@ export interface FarFine {
   heights: Float32Array
   /** As `FarWorld.colors`, at each of the ring's own samples: a road is a road's width here, not a sample's. */
   colors: Uint8Array
+}
+
+/** The game's stars as they stand over that world (`Environment.ts`, `galacticSky.ts`). */
+export interface FarStars {
+  /** Rows of the turn from the far world's axes to the stars' own frame, which goes round with the hour and the place. */
+  frame: number[]
+  /** How strongly they show, before the brightness of the sky in front of them: 0 by day under air. */
+  gain: number
+  /** A star's size in pixels and in its cell, its twinkle, and how clear the air is: 0 at the ground of a world with air, 1 without. */
+  size: number
+  radius: number
+  twinkle: number
+  clarity: number
+  milkyWay: number
+  boost: number
+  /** What the air lets through, by the sky table's rows from the horizon up. */
+  clear: Float32Array
 }
 
 export type FarLiquidKind = 'water' | 'lava' | 'ice' | 'none'
@@ -119,6 +137,7 @@ export interface FarWorld {
     exposure: number
     /** Cloud cover, 0 to 1, from the recipe's weather. */
     clouds: number
+    stars: FarStars
   }
   /**
    * Where this world's arch stands: the site the caller knows, or the one found by the search the
@@ -226,12 +245,26 @@ export interface FarSkyAt {
  * The sun as the game finds it for an observer (Environment.ts): the planet's hour moved on by the
  * observer's longitude, at the observer's latitude, with no season. Without a place: the planet's hour at the recipe's tilt.
  */
-function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, number] | undefined): Vec3 {
+function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, number] | undefined): { sun: Vec3; hour: number; latitude: number } {
   const tilt = num(recipe, 'sun.tilt', 30), azimuth = num(recipe, 'sun.azimuth', 0)
-  if (!place) return sunDirection(hour, tilt, azimuth, [0, 0, 0])
+  if (!place) return { sun: sunDirection(hour, tilt, azimuth, [0, 0, 0]), hour, latitude: tilt }
   const observer = { longitude: 0, latitude: 0 }
   solarCoordinates(place[0], place[1], tileSize(settingsForRecipe(recipe).planetSize), num(recipe, 'sun.spatialScale', 1), tilt, observer)
-  return sunDirection(wrapHour(hour + observer.longitude * 12 / Math.PI), observer.latitude * 180 / Math.PI, azimuth, [0, 0, 0])
+  const local = wrapHour(hour + observer.longitude * 12 / Math.PI), latitude = observer.latitude * 180 / Math.PI
+  return { sun: sunDirection(local, latitude, azimuth, [0, 0, 0]), hour: local, latitude }
+}
+
+/** The stars at an hour and a latitude, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
+function starsAt(recipe: PlanetRecipe, sun: Vec3, hour: number, latitude: number, clear: Float32Array): FarStars {
+  const azimuth = num(recipe, 'sun.azimuth', 0), air = clamp01(num(recipe, 'world.atmosphere', 1)), night = nightAmount(sun[1])
+  const byDay = own('sky.milkyWayByDay', 0.1), shown = own('sky.orbitalStars', 1) > 0 ? num(recipe, 'sky.stars', 1) : 0
+  return {
+    frame: starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour),
+    // Without air they are out by day too.
+    gain: shown * Math.max(night, smooth(0.5, 1, 1 - air)),
+    size: num(recipe, 'sky.starSize', 1.8), radius: 0.24 - 0.12 * air, twinkle: num(recipe, 'sky.starTwinkle', 0.25) * air, clarity: 1 - air,
+    milkyWay: own('sky.milkyWay', 0.4) * (byDay + (1 - byDay) * night), boost: own('sky.orbitalStarBoost', 2.2), clear,
+  }
 }
 
 /** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
@@ -256,18 +289,22 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
   const when: FarSkyAt = typeof at === 'number' ? { hour: at } : at ?? {}
   const p = farSkyParams(recipe)
   const given = when.sun, givenLength = given ? Math.hypot(given[0], given[1], given[2]) : 0
-  const sun: Vec3 = given && givenLength > 1e-6
-    ? [given[0] / givenLength, given[1] / givenLength, given[2] / givenLength]
-    : sunAt(recipe, when.hour ?? num(recipe, 'sun.timeOfDay', 16.5), when.place)
+  const known = given && givenLength > 1e-6 ? given : null, from = sunAt(recipe, when.hour ?? num(recipe, 'sun.timeOfDay', 16.5), when.place)
+  const sun: Vec3 = known ? [known[0] / givenLength, known[1] / givenLength, known[2] / givenLength] : from.sun
   const h = horizonColors(sun, p)
   // The sky a player sees is the planetary atmosphere's (sky.planetaryAtmo, on by default): the
   // same scattering marched through the round planet's shell of air.
   let seen: typeof skyRadiance = skyRadiance
+  const clear = new Float32Array(FAR_SKY_EL).fill(1)
   if (p.atmosphere! > 0.01 && num(recipe, 'sky.planetaryAtmo', 1) > 0) {
     const round = farPlanetRadius(recipe)
     const radius = Number.isFinite(round) ? round : 50_000 // planetaryAtmo.ts FLAT_WORLD_RADIUS
     const atmo = updateAtmoState(ATMO, p, radius, num(recipe, 'sky.atmoHeight', 720), num(recipe, 'sky.atmoDensity', 1), ATMO_STEPS, ATMO_SUN_PATH)
     seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
+    for (let j = 0; j < FAR_SKY_EL; j++) {
+      const el = Math.max(farSkyElevation(j), 0.02)
+      clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, ATMO_EYE_HEIGHT, atmo).through))
+    }
   }
   const hs = horizonColors(sun, p, undefined, seen)
   const airless = !(p.atmosphere! > 0.01)
@@ -304,6 +341,7 @@ export function farSky(recipe: PlanetRecipe, at?: number | FarSkyAt): { sky: Far
       fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)) },
       exposure,
       clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
+      stars: starsAt(recipe, sun, known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0)) : from.hour, from.latitude, clear),
     },
     air: { density: Math.max(0, num(recipe, 'weather.fogDensity', 0.0002)) * Math.max(0, num(recipe, 'world.atmosphere', 1)) },
   }

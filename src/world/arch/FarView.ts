@@ -34,24 +34,26 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dot, exp,
+  Discard, Fn, If, abs, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, dFdx, dFdy, dot, exp,
   float, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, modelViewProjection, modelWorldMatrix, normalize, positionGeometry, positionLocal, pow, reflect, screenCoordinate, screenUV, select, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { registerPrePassSkip } from '../../core/prePassSkip'
-import { qualityBudget, qualityLevel, qualityProfile } from '../../core/quality'
+import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { galacticSkyNode } from '../sky/galacticSky'
+import { milkyWayLook } from '../sky/milkyWayParams'
 import { MONUMENT_ACCENT_HEX, mixc, monumentColours } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { ARCH_WEATHER } from './archMaterial'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_DEPTH, ARCH_RING_OUTER_RADIUS, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, archExitPose, archRingGap,
   FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED,
   type ArchDestination, type ArchSite, type FarViewTier, type PortalPose,
 } from './contract'
@@ -84,8 +86,6 @@ const FAR_PLANE = 60000
 const SILL_OVERLAP = 5
 /** The window past the sheet's edge, as a share of it; and past the screen's edge when the screen shows less than the sheet. */
 const WINDOW_PAD = 0.01, SCREEN_PAD = 0.1
-/** The ring as its shadow falls on the far deck and ground: the stone's outer radius and half its depth, metres. */
-const SHADOW_RADIUS = 17.5, SHADOW_HALF_DEPTH = 1.9
 /** The floor plates as archShapes.ts lays them on the forecourt: across, out, and their hexagon's radius, metres. */
 const PLATE_X = 5.2, PLATE_Z = 10, PLATE_RADIUS = 2
 /** The far sea, a disc of rings round the eye: this far out, by this many rings and spokes. On a round planet it is hidden long before its edge. */
@@ -326,6 +326,8 @@ export class FarView {
   private readonly uFillGround: N = uniform(new THREE.Vector3(0.1, 0.1, 0.1))
   /** The far world's own exposure: what the game's tone mapping exposure would be standing there. */
   private readonly uExpose: N = uniform(0.3)
+  private readonly uCloudLight: N = uniform(new THREE.Vector3())
+  private readonly uCloudSky: N = uniform(new THREE.Vector3())
   private readonly uClouds: N = uniform(0)
   /** How bright a base's own lights are: the game's gain, up as its daylight goes. */
   private readonly uLamps: N = uniform(1)
@@ -363,6 +365,12 @@ export class FarView {
   private readonly uN: N = uniform(new THREE.Vector3(0, 0, 1))
   /** The turn that carries a direction through the arch. */
   private readonly turn = new THREE.Matrix3()
+  /** From a sight line in this world to the far world's stars, and the turn's second half: from the far world's axes. */
+  private readonly uStarTurn: N = uniform(new THREE.Matrix3())
+  private readonly starFrame = new THREE.Matrix3()
+  /** Gain, size in its cell, twinkle, clearness of the air; and size in pixels, Milky Way, boost. */
+  private readonly uStars: N = uniform(new THREE.Vector4(0, 0.12, 0, 0))
+  private readonly uStarLook: N = uniform(new THREE.Vector3(1.8, 0.4, 2.2))
   private readonly uFill: N = uniform(0)
   private readonly uDim: N = uniform(0)
   private readonly uGlow: N = uniform(new THREE.Color())
@@ -482,13 +490,13 @@ export class FarView {
     copy.depthTest = false
     copy.depthWrite = false
     this.blitFrom = texture(this.skyTex, screenUV)
-    copy.colorNode = vec4(this.blitFrom.rgb, 1)
+    copy.colorNode = this.blitFrom
     this.blit = new THREE.QuadMesh(copy)
     if (options.benchMarker) {
       const post = this.bare()
       post.depthTest = false
       this.bend(post)
-      post.colorNode = vec4(encodeFar(vec3(1.2, 0, 1.2)), 1) // already exposed: the same magenta in every world
+      post.colorNode = vec4(encodeFar(vec3(1.2, 0, 1.2)), 0) // already exposed: the same magenta in every world
       this.marker = new THREE.Mesh(new THREE.BoxGeometry(2.5, 7, 2.5), post)
       this.marker.frustumCulled = false
       this.marker.renderOrder = 9
@@ -672,6 +680,7 @@ export class FarView {
     const r1 = near.right, u1 = near.up, n1 = near.n, r2 = far.right, u2 = far.up, n2 = far.n
     const t = this.turn.elements // column major: turn = -r2 r1^T + u2 u1^T - n2 n1^T
     for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) t[c * 3 + r] = -r2[r] * r1[c] + u2[r] * u1[c] - n2[r] * n1[c]
+    this.uStarTurn.value.multiplyMatrices(this.starFrame, this.turn)
 
     const fill = filling && front < HOLD_AT_ONCE ? 1 : Math.min(1, Math.max(0, this.fill))
     this.uFill.value = fill
@@ -1010,7 +1019,7 @@ export class FarView {
     const out = this.skyTex.image.data as Uint16Array
     for (let i = 0, n = FAR_SKY_AZ * FAR_SKY_EL; i < n; i++) {
       out[i * 4] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3]); out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 1])
-      out[i * 4 + 2] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 2]); out[i * 4 + 3] = THREE.DataUtils.toHalfFloat(1)
+      out[i * 4 + 2] = THREE.DataUtils.toHalfFloat(sky.dome[i * 3 + 2]); out[i * 4 + 3] = THREE.DataUtils.toHalfFloat(sky.stars.clear[Math.floor(i / FAR_SKY_AZ)])
     }
     this.skyTex.needsUpdate = true
     this.uSun.value.fromArray(sky.sun)
@@ -1031,6 +1040,11 @@ export class FarView {
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
+    this.uCloudLight.value.fromArray(light.cloud.light); this.uCloudSky.value.fromArray(light.cloud.sky)
+    const { stars } = sky, f = stars.frame
+    this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
+    this.uStars.value.set(stars.gain, stars.radius, stars.twinkle, stars.clarity)
+    this.uStarLook.value.set(stars.size, stars.milkyWay, stars.boost)
     // The game's own lamps (SpaceBaseSystem.ts `setDaylight`, meshBuilder.ts' glow): full daylight from a sun a fifth up.
     this.uLamps.value = 1.05 * (1.45 - 0.83 * Math.min(1, Math.max(0, sky.sun[1] * 5)))
     this.uAir.value = air.density * AIR_GAIN * archFarAir.value
@@ -1199,11 +1213,14 @@ export class FarView {
   // -------------------------------------------------------------------------------------
 
   /** Sky radiance toward a unit direction, from the table. Below the horizon it is the horizon's. */
-  private skyAt(dir: N): N {
+  private skyAt(dir: N): N { return this.skyRead(dir).rgb }
+
+  /** The same, and in `a` how much of a star's light the air lets through there. */
+  private skyRead(dir: N): N {
     const az = atan(dir.z, dir.x).div(Math.PI * 2).add(0.5 / FAR_SKY_AZ)
     const el = asin(clamp(dir.y, 0, 1))
     const row = sqrt(el.div(Math.PI / 2)).mul(FAR_SKY_EL - 1)
-    return texture(this.skyTex, vec2(az, row.add(0.5).div(FAR_SKY_EL))).rgb
+    return texture(this.skyTex, vec2(az, row.add(0.5).div(FAR_SKY_EL)))
   }
 
   /** `rgb` at `world` seen through the far world's own air, which thickens to all haze while the ground is not ready. */
@@ -1220,8 +1237,12 @@ export class FarView {
     return mix(rgb, fog, f)
   }
 
-  /** Light in the far world's units, exposed as that world exposes it and packed for the picture. */
-  private stored(rgb: N): N { return encodeFar(rgb.mul(this.uExpose)) }
+  /**
+   * A pixel of the picture: light in the far world's units, exposed as that world exposes it and
+   * packed. `open`: how much of what lies beyond the sky shows here. The stars are not in the
+   * picture, which is too coarse for them: the opening's shader sets them where this lets them through.
+   */
+  private stored(rgb: N, open: N = float(0)): N { return vec4(encodeFar(rgb.mul(this.uExpose)), open) }
 
   /** A far scene vertex where it really is, on the flat ground the world is generated as. */
   private flatWorld(): N { return modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz }
@@ -1250,9 +1271,9 @@ export class FarView {
     const face = (z: number): { solid: N; hole: N } => {
       const t = float(z).sub(at.z).div(sz), x = at.x.add(sx.mul(t)), y = at.y.add(sun.y.mul(t)), soft = max(t, 0).mul(0.008).add(0.08)
       const out = length(vec2(x, y.sub(ARCH_RING_CENTRE))), within = (radius: number): N => float(1).sub(smoothstep(soft.negate(), soft, out.sub(radius)))
-      return { solid: step(0, t).mul(within(SHADOW_RADIUS)), hole: within(ARCH_RING_RADIUS) }
+      return { solid: step(0, t).mul(within(ARCH_RING_OUTER_RADIUS)), hole: within(ARCH_RING_RADIUS) }
     }
-    const a = face(SHADOW_HALF_DEPTH), b = face(-SHADOW_HALF_DEPTH)
+    const a = face(ARCH_RING_DEPTH / 2), b = face(-ARCH_RING_DEPTH / 2)
     return float(1).sub(max(a.solid, b.solid).mul(float(1).sub(a.hole.mul(b.hole))).mul(this.uSunUp))
   }
 
@@ -1305,7 +1326,7 @@ export class FarView {
       const sheen = under(facing, 0.05, 0.5).mul(0.13).add(0.02).mul(float(1).sub(settled)).mul(float(1).sub(soil))
       lit.addAssign(this.skyAt(reflect(sight, n)).mul(sheen))
       lit.addAssign(this.uAccent.mul(inlay.mul(0.5)))
-      return vec4(this.stored(this.aired(lit, world, float(0))), 1)
+      return this.stored(this.aired(lit, world, float(0)))
     })()
     return m
   }
@@ -1337,13 +1358,15 @@ export class FarView {
       const edgeOn = pow(float(1).sub(clamp(dot(sight.negate(), n), 0, 1)), 2.4)
       lit.assign(mix(lit, lit.mul(0.5).add(this.skyAt(reflect(sight, n)).mul(edgeOn.mul(0.65).add(0.12))), glass))
       lit.addAssign(albedo.mul(glow).mul(this.uLamps))
-      return vec4(this.stored(this.aired(lit, world, float(0))), 1)
+      return this.stored(this.aired(lit, world, float(0)))
     })()
     return m
   }
 
-  private bare(): THREE.MeshBasicNodeMaterial {
+  /** `picture`: one that draws into the far picture, whose alpha is a number of its own (`stored`) and so must not be taken for opacity. */
+  private bare(picture = true): THREE.MeshBasicNodeMaterial {
     const m = new THREE.MeshBasicNodeMaterial()
+    if (picture) m.blending = THREE.NoBlending
     m.fog = false
     m.toneMapped = false
     m.lights = false
@@ -1357,7 +1380,7 @@ export class FarView {
     m.depthWrite = false
     m.colorNode = Fn(() => {
       const dir = normalize(positionLocal)
-      const sky = this.skyAt(dir).toVar()
+      const read = this.skyRead(dir).toVar(), sky = vec3(read.rgb).toVar()
       const cosS = max(dot(dir, this.uSun), 0)
       // The sun's disc, a little larger than life so a 512 px picture holds it. Its glow is the sky model's own.
       const disc = smoothstep(0.99985, 0.99995, cosS).mul(40)
@@ -1368,10 +1391,9 @@ export class FarView {
       const puff = fastFractalNoise3(at, 3).mul(0.5).add(0.5)
       const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
         .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
-      // White cloud lit as ground is: the sun from a middling angle and the sky's fill.
-      const lit = this.uSunlight.mul(0.5).add(this.uFillSky).mul(0.9 / Math.PI)
-      sky.assign(mix(sky, lit, cover.mul(0.8)))
-      return vec4(this.stored(sky), 1)
+      const veil = cover.mul(0.8), beyond = read.a.mul(float(1).sub(veil))
+      sky.assign(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil))
+      return this.stored(sky, beyond)
     })()
     return m
   }
@@ -1418,7 +1440,7 @@ export class FarView {
       lit.assign(mix(mix(mirror, albedo.mul(14), this.uInlandLava), lit, tint.a))
       // The far ground ends two tiles out: it melts into the horizon before its edge.
       const edge = smoothstep(this.uEdge.mul(0.7), this.uEdge.mul(0.97), length(world.xz))
-      return vec4(this.stored(this.aired(lit, world, edge)), 1)
+      return this.stored(this.aired(lit, world, edge))
     })()
     return m
   }
@@ -1457,7 +1479,7 @@ export class FarView {
       const plain = this.uFloor.mul(light)
       const k = this.uKind
       const rgb = water.mul(k.x).add(lava.mul(k.y)).add(ice.mul(k.z)).add(plain.mul(k.w))
-      return vec4(this.stored(this.aired(rgb, world, float(0))), 1)
+      return this.stored(this.aired(rgb, world, float(0)))
     })()
     return m
   }
@@ -1497,7 +1519,7 @@ export class FarView {
       const look = (select as N)(fall.greaterThan(still.y).and(past.greaterThan(held ? 1 - FAR_PICTURE_BACK : -1) as N), ground, beyond).toVar()
       const place = (tan: number): N => vec2(look.x.div(tan), look.y.div(tan * PICTURE_SHAPE))
       const inWide = place(FAR_WIDE_TAN), inLong = place(FAR_LONG_TAN)
-      const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999)).rgb
+      const read = (of: THREE.RenderTarget, at: N): N => texture(of.texture, clamp(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5))), 0.001, 0.999))
       // The long picture gives way to the wide one over its outer quarter: the same scene from the same place, so only the sharpness changes, and gradually.
       const sharp = float(1).sub(smoothstep(0.74, 0.97, max(abs(inLong.x), abs(inLong.y))))
       far = mix(read(wide, inWide), read(long, inLong), sharp)
@@ -1505,10 +1527,25 @@ export class FarView {
       // The window the picture was drawn through is held as tangents, so a place in it is the sight
       // line's own. v runs down the picture: a render target's first row is its top.
       const uv = clamp(vec2(across.div(out).sub(this.uWin.z), this.uWin.w.sub(up.div(out))).mul(this.uWin.xy), 0.002, 0.998)
-      far = texture(plane!.texture, uv).rgb
+      far = texture(plane!.texture, uv)
     }
+    const shown = vec4(far).toVar(), light = decodeFar(shown.rgb).toVar()
+    // The game's own stars (`AlienSkyMesh.ts`), set here at the screen's sharpness wherever the far sky
+    // is open and dark enough. The light so far is exposed as the far world's, and so are they.
+    const toStars = this.uStarTurn.mul(sight).toVar(), stepX = dFdx(toStars).toVar(), stepY = dFdy(toStars).toVar()
+    If(this.uStars.x.greaterThan(0), () => {
+      const dark = float(1).sub(smoothstep(0.015, 0.335, dot(light, vec3(0.2126, 0.7152, 0.0722)).div(max(this.uExpose, 1e-4))))
+      const gain = this.uStars.x.mul(shown.a).mul(dark).toVar()
+      If(gain.greaterThan(0.002), () => {
+        light.addAssign(galacticSkyNode({
+          skyDir: normalize(toStars), pixelAngle: sqrt(max(dot(stepX, stepX), dot(stepY, stepY))), gain, starSize: this.uStarLook.x, radius: this.uStars.y,
+          twinkle: this.uStars.z, clarity: this.uStars.w, orbitalStars: float(1), milkyWay: this.uStarLook.y, boost: this.uStarLook.z, exposure: float(1),
+          milkyWayLookMode: milkyWayLook.value >= 0.5 ? 1 : 0, leanMobile: resolvedQualityProfile() === 'mobile',
+        }))
+      })
+    })
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
-    const own = texture3D(this.gradeTex, encodeFar(decodeFar(far)).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
+    const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const seen = decodeFar(own).mul(this.uGain).mul(this.uDim.mul(this.uDim))
     // Nothing lies over the view. Only between destinations does the opening hold a little of the frame's own light.
     return seen.add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05)))
@@ -1516,7 +1553,7 @@ export class FarView {
 
   /** The opening in its frame. */
   private openingMaterial(): THREE.NodeMaterial {
-    const m = this.bare()
+    const m = this.bare(false)
     m.fog = true // the near world's own air lies over the opening, as over everything else at that distance
     m.transparent = true
     m.depthWrite = true
@@ -1537,7 +1574,7 @@ export class FarView {
    * or all world, its water too. A see-through sheet cannot do that, the sea would come on at once.
    */
   private heldMaterial(wipe: boolean): THREE.NodeMaterial {
-    const m = this.bare()
+    const m = this.bare(false)
     m.transparent = wipe
     m.depthFunc = wipe ? THREE.LessEqualDepth : THREE.AlwaysDepth
     m.depthWrite = !wipe
