@@ -1243,12 +1243,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             .div(geologyStyle(0).bed).toVar()
           const bed = b0.add(sin(b0.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)).toVar()
           // With the breakup the veins lie in the same partings the beds have, and end where those heal. A phone at Medium
-          // draws no near beds for them to match, so there they only follow the faults, and come and go along the face.
+          // draws no near beds for them to match, so there they follow the faults and are short: open on a quarter of the length.
           const packed = core && geologyOn ? packBedsFn(bed, p, uBedBreak.w).toVar() : null
           if (packed) bed.assign(packed.x)
           const through = bed.fract().toVar()
           const edge: GroundNode = packed ? min(through, float(1).sub(through)).mul(packed.y) : min(through, float(1).sub(through))
-          const seam = smoothstep(0.25, 0.9, sin(bed.add(0.5).floor().mul(3.7).add(1.1)))
+          const line = bed.add(0.5).floor().toVar(), bears = sin(line.mul(3.7).add(1.1))
+          // Broken beds bring more partings into any one view, so fewer of them carry the mineral.
+          const seam = core ? smoothstep(0.55, 0.97, bears) : smoothstep(0.25, 0.9, bears)
           const exposed = smoothstep(-0.22, 0.48, big.mul(0.55).add(mid.mul(0.45)))
           const width = mix(0.105, 0.20, exposed)
           const band = float(1).sub(smoothstep(0.035, width, edge))
@@ -1256,10 +1258,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const seen = float(1).sub(smoothstep(110, 320, positionView.z.abs()))
           let shows: GroundNode = core ? exposed.mul(bedCalm(core)) : exposed
           if (packed && grain) shows = shows.mul(bedStateFn(bed, p, uBedBreak.w, float(1), grain).w)
-          else if (core) {
-            const line = bed.add(0.5).floor().toVar()
-            shows = shows.mul(smoothstep(BED_BREAK.openLo, BED_BREAK.openHi, sin(p.x.mul(BED_BREAK.openKx).add(line.mul(2.4))).add(sin(p.z.mul(BED_BREAK.openKz).add(line.mul(4.1))))))
-          }
+          else if (core) shows = shows.mul(smoothstep(0.7, 1.2, sin(p.x.mul(BED_BREAK.openKx).add(line.mul(2.4))).add(sin(p.z.mul(BED_BREAK.openKz).add(line.mul(4.1))))))
           const vein = band.mul(seam).mul(shows).mul(cliff).mul(seen)
           amount.assign(mix(amount, vein, uVolcanicAccentBands))
         })
