@@ -77,7 +77,7 @@ export const graniteFissuresPass: TerrainPass = {
     const clear = data.graniteShelfClear ?? new Uint8Array(fissures.clear.length)
     for (let k = 0; k < clear.length; k++) if (fissures.clear[k]) clear[k] = 1
     data.graniteShelfClear = clear
-    data.graniteFissures = { clefts: fissures.clefts, gullies: fissures.gullies }
+    data.graniteFissures = { clefts: fissures.clefts, gullies: fissures.gullies, bed: fissures.bed }
   },
 }
 

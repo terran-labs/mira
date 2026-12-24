@@ -350,8 +350,8 @@ export interface TerrainData {
   goatLedges?: GraniteShelf[]
   /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
   graniteShelfClear?: Uint8Array
-  /** Walk-in clefts behind the shelves and joint gullies down the hillsides (#820, alpineGeo/fissures.ts). */
-  graniteFissures?: { clefts: GraniteFissure[]; gullies: GraniteFissure[] }
+  /** Walk-in clefts and joint gullies (#820), and per grid cell what they laid bare (FISSURE_BED codes). */
+  graniteFissures?: { clefts: GraniteFissure[]; gullies: GraniteFissure[]; bed: Uint8Array }
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).

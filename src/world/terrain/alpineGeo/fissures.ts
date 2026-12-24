@@ -39,7 +39,17 @@ export interface FissureResult {
   gullies: GraniteFissure[]
   /** Per grid cell, 1 on a cleft's floor: trees and rocks keep off it. */
   clear: Uint8Array
+  /**
+   * Per grid cell, what a fissure laid bare, for the dressing (terrain shading, plants, fallen
+   * blocks): FISSURE_BED values, 0 where no fissure touched the ground.
+   */
+  bed: Uint8Array
 }
+
+/** Codes in FissureResult.bed. */
+export const FISSURE_BED = { none: 0, cleftFloor: 1, cleftWallFoot: 2, gullyBed: 3 } as const
+/** A cleft wall's foot, for fallen blocks and scree: up to this far outside the floor, metres. */
+const WALL_FOOT = 4
 
 export const FISSURES = {
   /** Share of shelves that get a cleft. */
@@ -65,7 +75,8 @@ export const FISSURES = {
   gullySpacing: 84,
   gullyShare: 0.55,
   gullyHalf: 12,
-  gullyDepth: 1.8,
+  /** About 3 m with steep sides and a flat bed reads as a gully; 1.8 m on a smooth bump read as a swale. */
+  gullyDepth: 3,
   /** Gullies start on ordinary hillside (these gradients) and end where it flattens below this. */
   gullyMinSlope: 0.35,
   gullyMaxSlope: 0.95,
@@ -137,6 +148,7 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
   const span = n - 1, half = size / 2
   const start = performance.now()
   const clear = new Uint8Array(n * n)
+  const bed = new Uint8Array(n * n)
   const touched = new Uint8Array(n * n)
   const clefts: GraniteFissure[] = [], gullies: GraniteFissure[] = []
   const why: Record<string, number> = {}
@@ -307,7 +319,10 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
       }
       for (const k of c.cells) {
         const i = k % n, j = (k - i) / n
-        if (shape(i * cell - half, j * cell - half)[1] <= 2) clear[k] = 1
+        const over = shape(i * cell - half, j * cell - half)[1]
+        if (over <= 2) clear[k] = 1
+        if (over <= 0.5) bed[k] = FISSURE_BED.cleftFloor
+        else if (over <= WALL_FOOT && !bed[k]) bed[k] = FISSURE_BED.cleftWallFoot
       }
       clefts.push({ path })
       tally('cleft.made')
@@ -359,7 +374,8 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
         if (d2 >= 1) continue
         const along = (s - 1 + t) * F.step
         const taper = smooth(along / 14) * smooth((length - along) / 18)
-        const bump = (1 - d2) * (1 - d2)
+        // A flat bed out to 0.4 of the half width, then steep sides easing into the hillside.
+        const bump = 1 - smooth((Math.sqrt(d2) - 0.4) / 0.6)
         if (bump * taper > best) best = bump * taper
       }
       return best * F.gullyDepth
@@ -381,7 +397,9 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     // where the trough is at least GULLY_FLOOR of its depth; 1 m of bank beyond takes it to about 0.45.
     for (const k of c.cells) {
       const i = k % n, j = (k - i) / n
-      if (depthAt(i * cell - half, j * cell - half) >= GULLY_FLOOR * F.gullyDepth) clear[k] = 1
+      const d = depthAt(i * cell - half, j * cell - half)
+      if (d >= GULLY_FLOOR * F.gullyDepth) clear[k] = 1
+      if (d >= 0.7 * F.gullyDepth && !bed[k]) bed[k] = FISSURE_BED.gullyBed
     }
     gullies.push({ path })
     tally('gully.made')
@@ -398,11 +416,11 @@ export function carveGraniteFissures(grid: FissureGrid, options: FissureOptions)
     return true
   }
 
-  for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n] }
-  for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i] }
+  for (let j = 0; j < n; j++) { heights[j * n + span] = heights[j * n]; clear[j * n + span] = clear[j * n]; bed[j * n + span] = bed[j * n] }
+  for (let i = 0; i < n; i++) { heights[span * n + i] = heights[i]; clear[span * n + i] = clear[i]; bed[span * n + i] = bed[i] }
   if (options.timings) {
     options.timings['alpineFissures.carve'] = performance.now() - start
     for (const [k, v] of Object.entries(why)) options.timings[`alpineFissures.why.${k}`] = v
   }
-  return { clefts, gullies, clear }
+  return { clefts, gullies, clear, bed }
 }
