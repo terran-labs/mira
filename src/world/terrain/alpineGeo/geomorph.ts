@@ -128,6 +128,12 @@ export const GEOMORPH = {
   peakFoot: 0.3,
   /** How far a peak's rock falls away between its ridge lines (0 a dome, 1 to nothing). */
   arete: 0,
+  /**
+   * crag: 0 to 1, how much of the crag world's own relief (its ridges, gullies and faces, less its
+   * blurred body) the rock of a peak carries, compressed to the summit height. 0 leaves the peak
+   * the smooth swell of the blurred field.
+   */
+  crag: 0,
   footShare: 0.3,
   footRise: 0.2,
   wallShare: 0.2,
@@ -181,7 +187,8 @@ export const GLACIATED = {
   alpShare: 0.5,
   peakPower: 1.2,
   peakFoot: 0.22,
-  arete: 0.4,
+  arete: 0.15,
+  crag: 0.9,
   screeTalus: 0.7,
   cliffTalus: 1.6,
   bandHeight: 52,
@@ -1199,12 +1206,13 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const pSeed = subSeed(options.seed, 1009)
     // The crag field's height where the range's tallest summit stands, read outside the horn's disc
     // (the horn is three times any other crag and would leave the range with no peaks at all).
-    let peakRef = 0
+    let peakRef = 0, cragRef = 0
     for (let j = 0; j < fineN; j++) {
       const z = j * fineCell - size / 2
       for (let i = 0; i < fineN; i++) {
         const v = broad[j * fineN + i]
-        if (!(v > peakRef)) continue
+        const e = excess[j * fineN + i]
+        if (!(v > peakRef) && !(e > cragRef)) continue
         const x = i * fineCell - size / 2
         let kept = false
         for (const o of options.keep ?? []) {
@@ -1212,10 +1220,12 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
           if (dx * dx + dz * dz < (o.radius + 120) * (o.radius + 120)) { kept = true; break }
         }
-        if (!kept) peakRef = v
+        if (!kept) { if (v > peakRef) peakRef = v; if (e > cragRef) cragRef = e }
       }
     }
     const invPeakRef = peakRef > 1 ? 1 / peakRef : 0
+    // The crag world's relief, compressed so its tallest crag outside the horn stands at the summit.
+    const cragScale = cragRef > 1 ? T.crag * T.summit / cragRef : 0
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1263,15 +1273,30 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           const off = fold < 0 ? -fold : fold
           q *= 1 - T.arete * (off > 0.55 ? 1 : off / 0.55)
         }
-        if (q > 0) y += (T.summit - alp) * Math.pow(q, T.peakPower)
+        if (q > 0) {
+          let rock = (T.summit - alp) * Math.pow(q, T.peakPower)
+          // The swell alone is a dome with nothing on it. The crag world's own ridges, gullies and
+          // faces are real rock forms: add them, less their blurred body (the swell already stands
+          // for that), compressed with the summit. Faded in over the foot of the rock so the meadow
+          // below never gets a wall back, and never cut below the alp.
+          if (cragScale > 0) {
+            rock += (excess[k] - broad[k]) * cragScale * smoothstep(0.02, 0.3, q)
+            if (rock < 0) rock = 0
+          }
+          y += rock
+        }
         target[k] = y
         // A cirque can be cut at the foot of the rock.
         if (q > 0.04 && q < 0.16) headSite[k] = 1
         zoneT[k] = 1 + q
       }
     }
+    // Smooth the drawn profile's seams, but not the rock's relief: the higher on a peak, the less.
     const shaped = blur(target, fineN, 1, 2)
-    for (let k = 0; k < fineCount; k++) target[k] = shaped[k]
+    for (let k = 0; k < fineCount; k++) {
+      const keep = cragScale > 0 ? smoothstep(1.05, 1.3, zoneT[k]) : 0
+      target[k] = shaped[k] + (target[k] - shaped[k]) * keep
+    }
     if (T.bench > 0) {
       // Benches. The rock is bedded, and the beds are folded (talus() below reads the same phase),
       // so the top of a hard bed is a surface that climbs across a face at the bed's dip. Cutting
