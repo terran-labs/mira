@@ -4,14 +4,11 @@
  *
  *   node tools/dev/world-arch/monolith-shots.mjs <out dir|-> [planet:seed,...] [desktop,phone] [0,1,2] [label:hour,...] [real|own]
  *
- * Starts its own Vite dev server unless NEXUS_URL names one (the page imports
- * `src/world/arch/archMesh.ts` itself and adds the arch to the running scene, with its colliders,
- * so the game's own `world.arch` setting stays off), takes the frames and stops the server by the
- * process id it started. The whole job gives up after 55 minutes.
- *
- * The site is the world's own arch site in its own pose: the script sets `world.arch` in the
- * page, waits for `terrain.worldArchSite()`, hides the game's own arch and stands each look in
- * its place. `own` instead finds a level place here and turns its front to the sun. A world that
+ * Uses the runner's NEXUS_URL when present. At real sites change the look on
+ * the game's arch so the sign, colliders and view belong to the same gateway.
+ * Only the isolated 'own' option builds a separate arch, facing the sun.
+ * A failed world prints FAILED and the job goes on to the next, exiting 3 at the end.
+ * The camera poses are shared by all looks:
  * fails prints FAILED and the job goes on to the next, exiting 3 at the end. Every camera is worked out from the look's height, the lens and the screen's shape:
  *   wide      the whole monument with sky over it, eye at driver height
  *   approach  from 150 m down the approach
@@ -41,7 +38,8 @@ const SIZES = { desktop: { width: 1440, height: 900, scale: 1 }, phone: { width:
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 // 17.3 and 18.6 were both night on Alpine (24 December), so the low-sun hour is found from the sun itself.
 const HOURS = (hoursArg ?? 'day:14,golden:auto,night:19').split(',').map(h => { const [label, hour] = h.split(':'); return [label, hour === 'auto' ? 'auto' : Number(hour)] })
-const SHOTS = { day: ['wide', 'approach', 'far', 'sign', 'foot', 'ledge'], golden: ['wide', 'approach', 'sign'], night: ['wide', 'sign'] }
+const comparison = ['approach', 'middle', 'near', 'inside']
+const SHOTS = { day: ['wide', ...comparison, 'foot'], golden: ['wide', 'approach', 'sign'], night: ['wide', ...comparison], study: ['wide', 'sign', 'foot', 'near'] }
 const FRAMED = new Set(['wide', 'approach', 'far'])
 const LOOK_NAMES = ['trilithon', 'obelisks', 'slab']
 const looks = looksArg.split(',').map(Number)
@@ -140,7 +138,7 @@ const chooseSite = async ({ wet, own }) => {
   window.archSite = best
   window.archColliders = []
   const tick = () => { window.archBuilt?.update(1 / 60); requestAnimationFrame(tick) }
-  requestAnimationFrame(tick)
+  if (own) requestAnimationFrame(tick)
   return best
 }
 
@@ -157,28 +155,30 @@ const stand = ({ look, worldLook, name }) => {
   // Local (right, n) to world: +z is n, +x is the right of a driver coming in.
   const world = (lx, lz) => ({ x: site.x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z: site.z - lx * Math.sin(yaw) + lz * Math.cos(yaw) })
   const ground = (lx, lz) => { const p = world(lx, lz); return s.terrain.heightAt(p.x, p.z) - site.y }
-  const before = window.archBuilt
-  const material = before?.material
-  before?.dispose()
-  for (const c of window.archColliders) if (c.isValid()) s.game.world.removeCollider(c, true)
-  window.archColliders = []
-  const t0 = performance.now()
-  const built = window.archMod.buildArch(look, {
-    look: worldLook, designation: window.archGlyphs.archDesignation(name, 98), wet: site.wet, ground,
-    groundDrop: Math.max(0, -ground(0, 0)),
-  }, material)
-  const buildMs = +(performance.now() - t0).toFixed(1)
-  built.seat(site.x, site.y + H / 2, site.z, yaw)
-  built.setDestinationIndex(3)
-  s.game.scene.add(built.group)
-  // The same boxes the game gives it, so the buggy stands on the deck.
-  const origin = { x: site.x, y: site.y + H / 2, z: site.z, scale: 1 }
-  for (const spec of built.colliders) window.archColliders.push(s.game.world.createCollider(window.archMonuments.monumentColliderDesc(spec, origin, yaw).desc))
+  let built, buildMs = null
+  if (site.real) {
+    built = s.worldArch?.arch
+    if (!built || !built.group.parent) throw new Error('No live gateway at the site')
+  } else {
+    const before = window.archBuilt
+    const material = before?.material
+    before?.dispose()
+    for (const c of window.archColliders) if (c.isValid()) s.game.world.removeCollider(c, true)
+    window.archColliders = []
+    const t0 = performance.now()
+    built = window.archMod.buildArch(look, {
+      look: worldLook, designation: window.archGlyphs.archDesignation(name, 98), wet: site.wet, ground,
+      groundDrop: Math.max(0, -ground(0, 0)),
+    }, material)
+    buildMs = +(performance.now() - t0).toFixed(1)
+    built.seat(site.x, site.y + H / 2, site.z, yaw)
+    built.setDestinationIndex(3)
+    s.game.scene.add(built.group)
+    // The same boxes the game gives it, so the buggy stands on the deck.
+    const origin = { x: site.x, y: site.y + H / 2, z: site.z, scale: 1 }
+    for (const spec of built.colliders) window.archColliders.push(s.game.world.createCollider(window.archMonuments.monumentColliderDesc(spec, origin, yaw).desc))
+  }
   window.archBuilt = built
-  // The game's own arch stands at the same site: it is asked for the same look (so its colliders
-  // agree) and hidden, and this one is the one in the frames.
-  try { s.params.set('arch.look', look) } catch { /* not registered on this tip */ }
-  s.game.scene.traverse(o => { if (o.name === 'world-arch' && o !== built.group) o.visible = false })
   window.archWorld = world
   window.archYaw = yaw
   window.archImage = { x: 0, z: 0 }
@@ -189,15 +189,15 @@ const stand = ({ look, worldLook, name }) => {
   // How far the ground falls away under the deck: what the plinth has to make up.
   let low = 0
   for (const [lx, lz] of [[-16, 15], [16, 15], [-16, -7], [16, -7], [0, 15], [0, -7]]) low = Math.min(low, ground(lx, lz))
-  return { site, yaw, buildMs, triangles: built.triangles, top: built.top, height: +(built.top + H / 2).toFixed(1), terraces: built.terraces, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
+  return { site, yaw, buildMs, vertices: built.lods.map(m => m.geometry.attributes.position.count), destination: s.worldArch?.destination()?.recipe, triangles: built.triangles, top: built.top, height: +(built.top + H / 2).toFixed(1), terraces: built.terraces, colliders: built.colliders.length, frontLit, deckAboveLowestGround: +(-low).toFixed(1) }
 }
 
 /** Runs in the page: aim the camera for a shot and choose the detail level for its distance. */
 const aim = ({ shot, look }) => {
   const s = window.mira, site = window.archSite, H = window.archH, built = window.archBuilt, V = s.game.camera.position.constructor
   const cam3 = s.game.camera
-  // The monument's height above its foot, and the frame's shape.
-  const Ht = built.top + H / 2, aspect = cam3.aspect || 1.6
+  // Match every camera to the tallest design, even on the shorter lintel.
+  const Ht = 40, aspect = cam3.aspect || 1.6
   // How far back a lens must stand to hold the whole height with sky over it, and the whole width.
   const fit = fov => { const t = Math.tan(fov * Math.PI / 360); return Math.max((0.72 * Ht) / t, 21 / (t * aspect)) }
   const dWide = fit(50)
@@ -206,7 +206,10 @@ const aim = ({ shot, look }) => {
     wide: { cam: [-0.28 * dWide, 'eye', 0.96 * dWide], at: [0, Ht * 0.48, 0], fov: 50 },
     approach: { cam: [-14, 'eye', 150], at: [0, Ht * 0.46, 0], fov: 50 },
     far: { cam: [-70, 'eye', 650], at: [0, Ht * 0.5, 0], fov: 18 },
-    sign: look === 1 ? { cam: [-17, 3, 21], at: [-9.6, 13.5, 2.4], fov: 46 } : { cam: [-9, 2.4, 21], at: [-1.5, H + 3, 2], fov: 46 },
+    middle: { cam: [-5, 1.65, 29.6], at: [0, 11, 0], fov: 67 },
+    near: { cam: [0, 1.6, 12], at: [0, 6, 0], fov: 77 },
+    inside: { cam: [5.55, 1.6, 1.4], at: [6.8, 1.9, -0.35], fov: 76 },
+    sign: { cam: [-4, 2.4, 21], at: [0, H + 2, 2], fov: 46 },
     foot: { cam: [-17, 1.5, 11], at: [-9.5, 1.2, 2.5], fov: 46 },
     ledge: { cam: [-13, ledgeY - 1, 15], at: [-5, ledgeY - 1.5, 2], fov: 46 },
   }[shot]
@@ -271,7 +274,6 @@ const check = async () => {
       built.group.updateMatrixWorld(true)
     }
   }
-  s.game.scene.traverse(o => { if (o.name === 'world-arch' && o !== built.group) o.visible = false })
   const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
   await frame()
   cam.updateMatrixWorld(true)
@@ -380,8 +382,13 @@ try {
         for (const look of looks) {
           const before = await page.evaluate(() => ({ ...window.gpuBuilt }))
           const standing = { look, worldLook: WORLD_LOOK[planet], name: WORLD_NAME[planet] ?? planet }
-          await page.evaluate(stand, standing)
-          await ticks(page, 30)
+          if (site.real) {
+            await page.evaluate(index => window.mira.params.set('arch.look', index), look)
+            await ticks(page, 30)
+          } else {
+            await page.evaluate(stand, standing)
+            await ticks(page, 30)
+          }
           // Twice: on the first pass of a page the game's own arrival can still move the buggy back.
           const placed = await page.evaluate(stand, standing)
           await page.evaluate(aim, { shot: 'wide', look })
@@ -412,9 +419,10 @@ try {
             const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
             await frame()
             const built0 = { ...window.gpuBuilt }
+            const destination = a.material.uniforms.destination.value.y
             a.setDestinationIndex(6, 0.5); a.pulsePlate(1); await frame()
             a.selectLod(300); await frame(); a.selectLod(900); await frame(); a.selectLod(10); await frame()
-            a.setDestinationIndex(3)
+            a.setDestinationIndex(destination)
             return { switchModules: window.gpuBuilt.modules - built0.modules, switchPipelines: window.gpuBuilt.pipelines - built0.pipelines }
           })
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))

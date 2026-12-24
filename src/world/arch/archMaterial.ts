@@ -37,7 +37,8 @@ import { applyCurve } from '../curve'
 import { MONUMENT_ACCENT_HEX } from '../terrain/monumentShapes'
 import { paletteFor } from '../terrain/palettes'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
-import { MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE } from './archShapes'
+import { MARK_GLYPH, MARK_LETTER, MARK_PLATE_BACK, MARK_PLATE_FORWARD, MARK_TILE, SURF_REVEAL } from './archShapes'
+import { ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH } from './contract'
 
 // TSL nodes: the chained maths below is checked by the shader compiler, not by TypeScript.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,7 +69,7 @@ export const ARCH_WEATHER: readonly ArchWeather[] = [
   // 1 Desert: blown sand banked at the foot and lying on the tops.
   { settle: 0xd8ac62, settleUp: 0.75, settleFoot: 0.8, creep: 1.5, settleRough: 0.95, streak: 0xb98a52, streakAmount: 0.25, patch: 0, patchAmount: 0 },
   // 2 Alpine: moss on the tops and at the foot, rain marks, pale lichen.
-  { settle: 0x55682e, settleUp: 0.85, settleFoot: 0.7, creep: 1.3, settleRough: 0.9, streak: 0x7e867a, streakAmount: 0.6, patch: 0x9aa07a, patchAmount: 0.35 },
+  { settle: 0x43512a, settleUp: 0.52, settleFoot: 0.68, creep: 1.3, settleRough: 0.85, streak: 0x617770, streakAmount: 0.39, patch: 0x9aa07a, patchAmount: 0.42 },
   // 3 Tropic: green everywhere the rain reaches.
   { settle: 0x4f7a34, settleUp: 0.95, settleFoot: 0.85, creep: 2.2, settleRough: 0.82, streak: 0x6f8468, streakAmount: 0.75, patch: 0x6e8a3e, patchAmount: 0.45 },
   // 4 Glacial: snow on the tops, drift at the foot, hoarfrost on the walls.
@@ -91,6 +92,9 @@ export interface ArchMaterialUniforms {
   patchColor: THREE.UniformNode<'color', THREE.Color>
   /** The world's own soil, riding up the foot. */
   groundColor: THREE.UniformNode<'color', THREE.Color>
+  /** One on a wet site, where the base is dark and glossy at the waterline. */
+  wetSite: THREE.UniformNode<'float', number>
+  weathering: THREE.UniformNode<'float', number>
   /** settleUp, settleFoot, creep. */
   settle: THREE.UniformNode<'vec3', THREE.Vector3>
   /** streakAmount, patchAmount, settleRough. */
@@ -127,13 +131,15 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     streakColor: uniform(new THREE.Color()),
     patchColor: uniform(new THREE.Color()),
     groundColor: uniform(new THREE.Color()),
+    wetSite: uniform(0),
+    weathering: uniform(1),
     settle: uniform(new THREE.Vector3()),
     amounts: uniform(new THREE.Vector3()),
     ledges: uniform(new THREE.Vector4(-100, 0, -100, -100)),
     accent: uniform(new THREE.Color()),
     destination: uniform(new THREE.Vector3(0, 0, 1)),
     pulse: uniform(new THREE.Vector2(0, 0)),
-    glow: uniform(new THREE.Vector3(1, 9, 0.04)),
+    glow: uniform(new THREE.Vector3(1, 3.8, 0.015)),
     relief: uniform(0.14),
   }
   const u = uniforms as unknown as Record<keyof ArchMaterialUniforms, N>
@@ -174,26 +180,25 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     // Inlaid marks shed everything; polished faces shed most of it.
     const bare = float(1).sub(step(0.5, mark)).mul(float(1).sub(gloss.mul(0.6)))
 
-    // Large exact panels, 5.5 m square, parted by hairline seams. On a wall the grid is along the
-    // wall and up it; on a level face (the deck) it is the same grid laid flat. Half a panel off
-    // the centre line, so no seam runs down onto the crown of the doorway.
+    // A tall course of panels, with one fine joint across each one. The slab's
+    // courses follow the cut of its roof. Keep the paving level under all three.
     const run = mix(p.x, p.z, step(0.5, abs(normalLocal.x)))
-    const rise = mix(p.y, p.z, step(0.5, abs(upN)))
-    const colF = run.mul(1 / 5.5).add(0.5)
-    const rowF = rise.mul(1 / 5.5).add(0.5)
-    const toRow = min(fract(rowF), float(1).sub(fract(rowF))).mul(5.5)
-    const toCol = min(fract(colF), float(1).sub(fract(colF))).mul(5.5)
-    const toJoint = min(toRow, toCol)
-    // A seam is a centimetre wide near to; it is widened a little with distance so it does not
-    // shimmer, and gone before it would be finer than a pixel.
-    const seamHalf = dist.mul(0.0003).add(0.012)
-    // A recess first: it fades with distance instead of thickening into a drawn grid.
-    const groove = under(toJoint, seamHalf, seamHalf.mul(2.2)).mul(panelled).mul(under(dist, 45, 130))
-    // Each panel takes the light a shade differently, as machined plates do. Sheen only: one colour.
+    const rise = mix(p.y.sub(u.ledges.y.mul(p.x)), p.z, step(0.5, abs(upN)))
+    const colF = run.mul(1 / 4.1).add(0.5)
+    const rowF = rise.mul(1 / 8.2).add(0.5)
+    const toRow = abs(fract(rowF).sub(0.5)).mul(8.2)
+    const toCol = abs(fract(colF).sub(0.5)).mul(4.1)
+    const toJoint = min(float(4.1).sub(toRow), float(2.05).sub(toCol))
+    const seamHalf = dist.mul(0.0003).add(0.017)
+    const major = under(toJoint, seamHalf, seamHalf.mul(2.2))
+    const minor = under(toRow, 0.006, seamHalf).mul(under(dist, 20, 65)).mul(0.55)
+    const groove = max(major, minor).mul(panelled).mul(under(dist, 65, 155))
+    // The narrow lip beside a joint takes a little more light.
+    const lip = under(toJoint, seamHalf.mul(2.2), seamHalf.mul(3.8)).mul(panelled).mul(near)
     const plate = fract(sin(floor(rowF).mul(12.9898).add(floor(colF).mul(78.233))).mul(43758.5453)).sub(0.5).mul(panelled)
     const stone = attribute('color', 'vec3')
-      .mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.03)).add(grit.mul(0.025)).add(1))
-      .mul(float(1).sub(groove.mul(0.88)))
+      .mul(big.mul(0.07).add(mid.mul(0.035)).add(fine.mul(0.08)).add(grit.mul(0.12)).add(1))
+      .mul(float(1).sub(groove.mul(0.9)).add(lip.mul(0.18)).add(plate.mul(0.14)))
 
     // The run-off edges above this point: how far it is below the nearest one.
     const drop0 = u.ledges.x.add(u.ledges.y.mul(p.x)).sub(p.y)
@@ -207,14 +212,19 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const fringe = max(max(below(drop0, hangShort), below(drop1, hangShort)), below(drop2, hangShort))
 
     // Streaks: noise stretched down the wall, dense under an edge and a trace elsewhere.
-    const runs: N = fastNoise3(vec3(run.mul(1.9), p.y.mul(0.07), float(3.3)))
-    const streak = smoothstep(-0.15, 0.45, runs.add(fine.mul(0.3))).mul(wall).mul(wet.mul(0.9).add(0.1)).mul(u.amounts.x).mul(bare)
+    const runs: N = fastNoise3(vec3(run.mul(3.7), p.y.mul(0.1), float(3.3)))
+    const streak = smoothstep(0.04, 0.5, runs.add(fine.mul(0.22))).mul(wall).mul(wet.mul(0.95).add(0.05)).mul(u.amounts.x).mul(bare)
 
     // The settled layer. Its edges are broken by grain and grit, never a line.
     const edge = mid.mul(0.7).add(fine.mul(0.45)).add(grit.mul(0.3))
-    // On a panelled level face (the deck) only drifts of it: the first frames showed the whole deck as lawn.
-    const onTop = up.mul(u.settle.x).mul(mix(smoothstep(-0.6, 0.0, edge), smoothstep(0.05, 0.5, edge.add(big.mul(0.6))).mul(0.6), panelled))
-    const creepTop = u.settle.z.mul(big.mul(0.45).add(0.75))
+    // Wheels clear the paving. Growth follows the joints and gathers along the
+    // sheltered foot of each pier. Higher ledges can carry a full cap of snow.
+    const height = p.y.add(ARCH_OPENING_HEIGHT / 2)
+    const jamb = smoothstep(ARCH_OPENING_WIDTH / 2 - 0.8, ARCH_OPENING_WIDTH / 2, abs(p.x))
+      .mul(under(abs(p.z), 2.5, 4.1)).mul(under(abs(p.x), 11, 14))
+    const paving = max(jamb, lip.mul(0.6)).mul(smoothstep(-0.25, 0.45, edge))
+    const onTop = up.mul(u.settle.x).mul(mix(paving, smoothstep(-0.6, 0.0, edge), smoothstep(0.3, 1, height)))
+    const creepTop = u.settle.z.mul(big.mul(0.45).add(0.75)).mul(mix(1, 0.22, up))
     const atFoot = under(bed, creepTop.mul(0.25), creepTop).mul(u.settle.y).mul(smoothstep(-0.45, 0.2, edge))
     const fromEdge = fringe.mul(wall).mul(u.settle.x).mul(smoothstep(-0.2, 0.35, edge)).mul(0.85)
     // Only a trace of the world's colour in a seam: it is a shadow line, not a painted one.
@@ -222,7 +232,7 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const settled = clamp(max(max(onTop, atFoot), fromEdge).add(inJoint), 0, 1).mul(bare)
 
     // Small spots, only where it stays damp: near the foot and under a run-off edge.
-    const spot: N = fastNoise3(p.mul(3.7).add(31.7))
+    const spot = fine.add(mid.mul(0.28))
     const dampPlace = max(wet.mul(0.7), under(bed, 0.8, 3.5))
     const patch = smoothstep(0.42, 0.6, spot.add(grit.mul(0.2))).mul(u.amounts.y).mul(wall).mul(bare).mul(dampPlace).mul(0.7)
 
@@ -232,7 +242,10 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const soil = under(bed, soilTop.mul(0.3), soilTop).mul(float(1).sub(step(0.5, mark)))
 
     const weathered = mix(mix(mix(stone, u.streakColor, streak.mul(0.8)), u.patchColor, patch), u.settleColor.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
-    const ground = mix(weathered, u.groundColor.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil)
+    const soaked = under(min(bed, height.add(0.7)), 0, 1.25).mul(u.wetSite).mul(bare)
+    const aged = max(mix(stone, weathered, u.weathering), vec3(0))
+    const ground = mix(aged, u.groundColor.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil)
+      .mul(float(1).sub(soaked.mul(0.36)))
     // A lit glyph is bright metal by day as well as a light by night.
     // A tile is its destination biome's colour: a tenth of it unlit, so the row stays quiet, all of it lit.
     const tiled = mix(ground, ground.mul(mix(float(0.1), float(1), lit)), isTile)
@@ -242,7 +255,8 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const dressed = mix(float(0.5), float(0.08), gloss).add(mid.mul(0.04)).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).sub(arris.mul(0.1))
     // Run-off dries matt on the satin face, so a streak shows as a loss of sheen as well as a tint.
     const damp = mix(dressed, float(0.8), streak.mul(0.75))
-    const rough: N = mix(mix(mix(damp, float(0.9), patch), u.amounts.z, settled), float(0.96), soil)
+    const worn = mix(mix(damp, float(0.9), patch), u.amounts.z, settled)
+    const rough: N = mix(mix(dressed, worn, u.weathering), float(0.96), soil).sub(soaked.mul(0.62))
     return vec4(col, clamp(rough, 0.06, 1))
   }) as N)().toVar()
 
@@ -261,8 +275,11 @@ export function createArchMaterial(worldLook: number): ArchMaterial {
     const back = between(mark, MARK_PLATE_BACK - 0.5, MARK_PLATE_BACK + 0.5)
     const forward = between(mark, MARK_PLATE_FORWARD - 0.5, MARK_PLATE_FORWARD + 0.5)
     const plates = back.mul(u.pulse.x.mul(3).add(0.5)).add(forward.mul(u.pulse.y.mul(3).add(0.5)))
-    const letter = between(mark, MARK_LETTER - 0.5, MARK_LETTER + 0.5).mul(0.12)
-    const seam = glowAttr.mul(2.1)
+    const letter = between(mark, MARK_LETTER - 0.5, MARK_LETTER + 0.5).mul(0.35)
+    // Spill from the centre seam falls off across the polished reveal. No light or
+    // transparent mesh is needed, and the stone cannot cover the view through it.
+    const spill = step(surf.z, SURF_REVEAL + 0.5).mul(under(abs(p.z), 0, 1.1)).mul(0.22)
+    const seam = glowAttr.mul(1.45).add(spill)
     return u.accent.mul(seam.add(plates).add(letter)).add(mix(u.accent, vec3(1, 1, 1), lit.mul(0.6)).mul(glyph)).add(tile).mul(u.glow.x)
   }) as N)(), vec3(0))
   // The lit glyph and its tile stand proud of the face they are on (the sign is on the two faces

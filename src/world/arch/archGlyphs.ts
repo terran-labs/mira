@@ -223,7 +223,7 @@ const LETTERS: Record<string, string> = {
 /** Letter pitch as a share of the letter height: a 4 wide letter and its gap on a 6 tall grid. */
 const PITCH = 5.5 / 6
 /** Stroke width as a share of the letter height. */
-const LETTER_WIDTH = 0.11
+const LETTER_WIDTH = 0.155
 
 /**
  * A line of text as strokes: letters one unit tall, the line centred on the origin. Returns the

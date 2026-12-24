@@ -9,7 +9,7 @@
  * three metres deep, so the flat far view standing in the middle of that depth is never seen
  * edge on.
  *
- * - 0, trilithon: two slender legs and a lintel, 36.6 m to the top, and between them a tall
+ * - 0, trilithon: two slender legs and a lintel, 35.2 m to the top, and between them a tall
  *   recessed panel with the doorway cut through its foot and the sign over the door.
  * - 1, obelisk pair: an arched door frame standing between two obelisks that lean over it, 47 m
  *   to their tips, and a keystone floating between the tips, held by nothing.
@@ -30,7 +30,7 @@
 import type { RecipeId } from '../../../shared/recipes'
 import {
   type Colours, type Frame, type GroundFn, type MonumentCollider, type Paint, type Profile, type RGB, type V3,
-  ShapeBuilder, anchorY, bar, clamp, cross, level, mixc, monumentColours, sub,
+  ShapeBuilder, anchorY, bar, clamp, cross, level, mixc, monumentColours, rgb, sub,
 } from '../terrain/monumentShapes'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
@@ -127,6 +127,8 @@ export const MARK_LETTER = 40
 export const MARK_TILE = 60
 /** A sharp edge's narrow chamfer carries this in its `surf` course channel; 1 there is a panelled face. */
 export const SURF_ARRIS = -1
+/** Dark polished throat, lit by the line where the two worlds meet. */
+export const SURF_REVEAL = -2
 
 const HW = ARCH_OPENING_WIDTH / 2
 const H = ARCH_OPENING_HEIGHT
@@ -274,19 +276,28 @@ function pierced(k: Kit, o: PierceOptions): void {
   for (let i = jambY.length - 1; i >= 0; i--) frames.push({ o: [R, jambY[i], 0], u: [-1, 0, 0], v: zAxis })
   const reach = frames.map(f => (o.outline ? Math.max(0.15, castOut(o.outline, f.o[0], f.o[1], -f.u[0], -f.u[1])) : (o.band ?? 0.2)))
 
-  const cut: Paint = { c: k.C.obsidian, gloss: 0.9 }
-  const seam: Paint = { c: k.C.inlay, glow: 1, gloss: 0.3 }
-  const arris: Paint = { c: stone.c, gloss: Math.max(0.6, (stone.gloss ?? 0) + 0.2), course: SURF_ARRIS }
+  // Work outward from the centre seam. The dark throat opens into a bright bevel, a
+  // recessed fillet and a broad metal lip. Both faces have the same section so the
+  // aperture keeps its full width in either direction. The middle mesh drops the fillet.
+  const cut: Paint = { c: k.C.obsidian, gloss: 0.84, course: SURF_REVEAL }
+  const seam: Paint = { c: k.C.inlay, glow: 0.8, gloss: 0.3 }
+  const lip: Paint = { c: k.C.rim, gloss: 0.72, course: SURF_ARRIS }
+  const arris: Paint = { c: stone.c, gloss: 0.6, course: SURF_ARRIS }
   const far = k.detail === 2
-  const c = 0.14, g = 0.07
-  // The section's +a side faces the hole: a = 1 is the cut, a = -reach the outside.
+  const c = 0.68, g = 0.055
+  const half: Profile = k.detail === 0
+    ? [[1, g], [1, T - 0.46], [0.86, T - 0.27], [0.76, T - 0.27],
+      [0.7, T - 0.36], [0.6, T - 0.36], [0.48, T - 0.08], [1 - c, T]]
+    : [[1, g], [1, T - 0.46], [1 - c, T]]
+  const finish = k.detail === 0 ? [cut, lip, lip, cut, cut, lip, arris] : [cut, lip]
+  const back = Array.from(half, ([a, b]) => [a, -b] as const).reverse()
   const section = (out: number): Profile => {
     const c2 = Math.min(0.08, out * 0.4)
     return far
       ? [[1, -T], [1, T], [-out, T], [-out, -T]]
-      : [[1 - c, -T], [1, -T + c], [1, -g], [1, g], [1, T - c], [1 - c, T], [-out + c2, T], [-out, T - c2], [-out, -T + c2], [-out + c2, -T]]
+      : [...back, ...half, [-out + c2, T], [-out, T - c2], [-out, -T + c2], [-out + c2, -T]]
   }
-  const paints: readonly Paint[] = far ? [cut, stone, stone, stone] : [arris, cut, seam, cut, arris, stone, arris, stone, arris, stone]
+  const paints = far ? [cut, stone, stone, stone] : [...finish.slice().reverse(), seam, ...finish, stone, arris, stone, arris, stone]
   const from = k.b.pos.length / 3
   k.b.sweep(frames, section(reach[0]), (edge, _t, seg) => {
     const p = paints[edge] ?? stone
@@ -441,7 +452,7 @@ function glyphRow(k: Kit, recipes: readonly RecipeId[], cy: number, z: number, s
   const pitch = Math.min(size * 1.5, span / Math.max(1, recipes.length))
   recipes.forEach((recipe, i) => {
     const x = (i - (recipes.length - 1) / 2) * pitch
-    glyph(k, recipe, i, Math.min(size, pitch * 0.8), onFace(side * x, cy, z, side), [0, 0, side])
+    glyph(k, recipe, i, Math.min(size, pitch * 0.73), onFace(side * x, cy, z, side), [0, 0, side])
   })
 }
 
@@ -518,11 +529,21 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
   const steps = archTerraceLifts(fall, !!world.wet)
   for (let i = 0; i < steps; i++) {
     const top = (-fall * i) / steps, hw = halfWidth + ARCH_TERRACE_TREAD * i, hl = hz + ARCH_TERRACE_TREAD * i
-    // A slight batter, so each wall sits in the ground like a footing and not a box on it.
-    const spread = 0.15 * (top - deep)
-    prism(k, [level(0, deep, zc, (hw + spread) / hw, (hl + spread) / hl), level(0, top, zc, 1, 1)], hw, hl, {
-      plain: true, capEnd: true, paint: wall, cap: deck,
-    })
+    // A projecting coping catches the low sun. The dark course below it is visible even
+    // on a tall terrace, where only the lowest course takes the colour of the soil.
+    const wallAt = (y: number, offset: number) => level(0, y, zc, 1 + offset / hw, 1 + offset / hl)
+    const base = wallAt(deep, 0.15 * (top - deep))
+    const cap = wallAt(top, 0)
+    const courses = k.detail === 2 ? [base, cap] : [
+      base, wallAt(top - 0.55, 0.08), wallAt(top - 0.47, 0),
+      wallAt(top - 0.34, 0), wallAt(top - 0.26, 0.1), wallAt(top - 0.1, 0.1), cap,
+    ]
+    const shadow: Paint = { c: k.C.obsidian, gloss: 0.2 }
+    const bevel: Paint = { c: k.C.rim, gloss: 0.6, course: SURF_ARRIS }
+    const paints = [wall, shadow, shadow, bevel, wall, bevel]
+    k.b.sweep(courses, [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]],
+      (edge, _t, s) => edge < 0 ? deck : paints[s], { capEnd: true })
+    k.seal()
     k.box([0, (deep + top) / 2, zc], [hw, (top - deep) / 2, hl])
   }
 
@@ -580,7 +601,23 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
     const x0 = side * (inner + legX), x1 = side * (inner + legX * taper)
     const deep = anchorY(k.ground, x0, 0, 3.2)
     // The inner face stays plumb against the panel; the other three batter in.
-    prism(k, [level(x0, deep, 0, 1, 1), level(x0, 0, 0, 1, 1), level(x1, head, 0, taper, taper)], legX, legZ, { c: 0.12, paint: stone })
+    const frames = [level(x0, deep, 0, 1, 1), level(x0, 0, 0, 1, 1), level(x1, head, 0, taper, taper)]
+    if (k.detail === 2) prism(k, frames, legX, legZ, { paint: stone })
+    else {
+      // A sunlit arris and a deep vertical chase along each pier. A bronze spine
+      // stands out of its shadow but stays behind the plane of the stone.
+      const face: Profile = [
+        [-legX + 0.18, -legZ], [-0.58, -legZ], [-0.41, -legZ + 0.29],
+        [-0.17, -legZ + 0.29], [-0.11, -legZ + 0.09], [0.11, -legZ + 0.09],
+        [0.17, -legZ + 0.29], [0.41, -legZ + 0.29], [0.58, -legZ],
+        [legX - 0.18, -legZ], [legX, -legZ + 0.18], [legX, legZ - 0.18],
+      ]
+      const metal: Paint = { c: k.C.rim, gloss: 0.68, course: SURF_ARRIS }
+      const shade: Paint = { c: k.C.obsidian, gloss: 0.32 }
+      const faces = [stone, metal, shade, shade, metal, shade, shade, metal, stone, metal, stone, metal]
+      k.b.sweep(frames, [...face, ...face.map(([x, z]) => [-x, -z] as const)], edge => faces[edge % face.length])
+      k.seal()
+    }
     // Three boxes up the leg, each the size of the leg at its own top, so none is proud of the batter.
     for (let i = 0; i < 3; i++) {
       const y0 = (head * i) / 3, y1 = (head * (i + 1)) / 3
@@ -603,9 +640,7 @@ function trilithon(k: Kit, world: ArchWorld, recipes: readonly RecipeId[]): Buil
   for (const side of [1, -1] as const) {
     // Over the door, on the panel, in the shelter of the legs.
     glyphRow(k, recipes, H + 2.3, side * T, side, 1.1, 14)
-    // Small type low on the left leg, at about eye height from the deck.
-    const ps = 1 - ((1 - taper) * 2.4) / head
-    plate(k, world.designation, -(inner + legX * ps), 2.4, side * legZ * ps, side, 3.4, 0.46)
+    plate(k, world.designation, 0, H + 1.15, side * T, side, 6.4, 0.8)
   }
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
   return { terraces, depth: T * 2, ledges: [head + ly * 2, 0, head - gap, head] }
@@ -716,12 +751,13 @@ function holeOutline(): P2[] {
  */
 export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   const base = monumentColours(world.look)
-  // Dark and dense, a shade off black: its sheen, not its colour, parts the faces in sun and shade.
-  // A world whose basalt is near black (Alpine) is lifted further, until a face has enough value
-  // to show its form at a distance; a warm one (Desert) is left as it is.
+  // Alpine pairs blue-black slate with a warm bronze cut. Leave its rain marks
+  // visible against the slate, without lifting the whole face towards grey.
   const dark = mixc(base.body, base.paving, 0.3)
   const value = 0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2]
-  const C: Colours = { ...base, body: mixc(dark, base.paving, clamp((0.06 - value) / 0.06, 0, 1) * 0.45), rim: mixc(base.rim, base.paving, 0.3) }
+  const body = world.look === 2 ? rgb(0x405356) : mixc(dark, base.paving, clamp((0.06 - value) / 0.06, 0, 1) * 0.45)
+  const trim = world.look === 2 ? 0xb48754 : world.look === 1 ? 0xd89b52 : world.look === 4 ? 0x9ab5c2 : 0x94897a
+  const C: Colours = { ...base, body, rim: mixc(rgb(trim), base.rim, 0.28) }
   const drop = Math.max(0, world.groundDrop ?? 0.6)
   const ground: GroundFn = world.ground ?? (() => -drop)
   const recipes = world.destinations ?? DEFAULT_ARCH_DESTINATIONS

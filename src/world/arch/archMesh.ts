@@ -21,6 +21,7 @@ import { freezeMatrix } from '../staticMatrix'
 import type { MonumentCollider } from '../terrain/monumentShapes'
 import type { ArchLook, ArchStepPlate } from './contract'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
+import { archLight, archWeathering } from './params'
 import { type ArchAperture, type ArchLodMesh, type ArchWorld, buildArchShape } from './archShapes'
 
 export type { ArchAperture, ArchWorld }
@@ -94,6 +95,7 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
   const shape = buildArchShape(look, world)
   // Where this look's rain runs off: a uniform, like everything else that differs between looks.
   material.uniforms.ledges.value.set(...shape.ledges)
+  material.uniforms.wetSite.value = world.wet ? 1 : 0
   const group = new THREE.Group()
   group.name = 'world-arch'
   group.userData.rigidCurveRoot = true
@@ -150,7 +152,8 @@ export function buildArch(look: ArchLook, world: ArchWorld, shared?: ArchMateria
     for (let i = 0; i < 2; i++) pulse[i] = Math.max(0, pulse[i] - step / PULSE_SECONDS)
     // Ease out: bright at once, then a long tail.
     uniforms.pulse.value.set(pulse[0] * pulse[0], pulse[1] * pulse[1])
-    uniforms.glow.value.x = Math.sin(clock * 0.7) * 0.1 + 0.9
+    uniforms.weathering.value = archWeathering.value
+    uniforms.glow.value.x = archLight.value * (Math.sin(clock * 0.7) * 0.1 + 0.9)
   }
 
   const dispose = (): void => {
