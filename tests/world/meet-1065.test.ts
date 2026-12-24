@@ -160,12 +160,26 @@ describe('the widening', () => {
     expect(meetRefused(found.refused)).toContain('too steep')
   })
 
-  it('takes the flattest footing a vehicle can stand on when no level ground is in reach', () => {
-    // A mountain side: nothing level anywhere, and one way round it flatter than the rest.
+  it('takes ground a vehicle holds on, lip or no lip, when there is no bench in reach', () => {
+    // Terraces: level treads two metres deep with a two metre riser between, so every place has a lip beside it.
+    const terraces: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, heightAt: (x) => Math.floor(x / 2) * 2 }
+    const found = meetFind(goat, terraces)!
+    expect(found.spot!.by).toBe('flattest')
+    expect(found.spot!.seen).toBe(true)
+    expect(meetRefused(found.refused)).toContain('a ledge')
+    showsIt(goat, found.spot!)
+  })
+
+  it('takes a slope a vehicle may roll from only when nothing gentler is within 130 m', () => {
+    // A mountain side steeper than 25 degrees everywhere, and one way round it less steep than the rest.
     const side: MeetGround = { ...plain, liquidHeightAt: () => -Infinity, clear: undefined, upAt: (x) => x > 10 ? .78 : .7 }
     const found = meetFind(goat, side)!
-    expect(found.spot!.by).toBe('flattest')
+    expect(found.spot!.by).toBe('steepest')
     expect(found.spot!.x).toBeGreaterThan(10)
+    // With a gentle place anywhere in reach, even 100 m off, that is taken first.
+    const meadow = meetFind(goat, { ...side, upAt: (x, z) => Math.hypot(x, z) > 100 ? .95 : .7 })!
+    expect(meadow.spot!.by).toBe('flattest')
+    expect(meadow.spot!.distance).toBeGreaterThan(100)
     expect(side.upAt(found.spot!.x, found.spot!.z)).toBeGreaterThanOrEqual(MEET_STAND)
     expect(found.spot!.distance).toBeGreaterThanOrEqual(MEET_NEAREST)
     expect(found.spot!.distance).toBeLessThanOrEqual(MEET_FURTHEST)
@@ -195,6 +209,34 @@ describe('the room an animal is given', () => {
     // The wider searches are never nearer than the wanted band: here the sea is ice for 40 m round it.
     const hole: MeetGround = { ...sea, liquidHeightAt: (x, z) => Math.hypot(x, z) > 40 ? 0 : -Infinity }
     expect(meetStartAt(whale, hole, true)!.distance).toBeGreaterThan(40)
+  })
+
+  it('meets a walking animal where it will be when it is first seen, and stays out of its way', () => {
+    // A doe walking east: twelve metres on by the time the arrival's cover lifts.
+    const doe = { x: 0, y: 0, z: 0, hx: 1, hz: 0, later: { x: 12, y: 0, z: 0 } }
+    const found = meetFind(doe, open)!, spot = found.spot!
+    expect(found.animal.x).toBe(12)
+    expect(spot.by).toBe('near')
+    const d = Math.hypot(spot.x - 12, spot.z)
+    expect(d).toBeGreaterThanOrEqual(8)
+    expect(d).toBeLessThanOrEqual(14)
+    // Never within 8 m of the way she walks meanwhile: she does not come up behind the vehicle.
+    const along = Math.min(12, Math.max(0, spot.x))
+    expect(Math.hypot(spot.x - along, spot.z)).toBeGreaterThanOrEqual(8 - .01)
+    showsIt(found.animal, spot)
+  })
+
+  it('wants a bench under 12 degrees beside the animal, under 20 further out, and 25 only when there is no bench', () => {
+    const slope = (up: number): MeetGround => ({ ...open, upAt: () => up })
+    const at = { x: 0, y: 0, z: 0, hx: 1, hz: 0 }
+    expect(meetStartAt(at, slope(Math.cos(10 * Math.PI / 180)))!.by).toBe('near')
+    expect(meetStartAt(at, slope(Math.cos(16 * Math.PI / 180)))!.by).toBe('wide')
+    expect(meetStartAt(at, slope(Math.cos(23 * Math.PI / 180)))!.by).toBe('flattest')
+    expect(meetStartAt(at, slope(Math.cos(30 * Math.PI / 180)))!.by).toBe('steepest')
+    // A bank: the normal where the wheels stand may be level and the ground still fall away within the vehicle's length.
+    const bank: MeetGround = { ...open, heightAt: (x) => -.4 * Math.abs(x) }
+    expect(meetSurface(bank, 0, 0, false)).toBeNaN()
+    expect(meetSurface(bank, 0, 0, false, undefined, MEET_LEVEL)).toBe(-0)
   })
 
   it('keeps 5 m from every other member of the herd', () => {
@@ -450,13 +492,13 @@ describe('in the worlds the table names', () => {
     const [from, to] = meetBand(at)
     expect(d).toBeGreaterThanOrEqual(from - .01)
     expect(d).toBeLessThanOrEqual(MEET_FURTHEST + .01)
-    if (spot.by !== 'flattest') { expect(d).toBeLessThanOrEqual(60.01) }
+    if (spot.by === 'near' || spot.by === 'wide') { expect(d).toBeLessThanOrEqual(60.01) }
     if (spot.by === 'near') { expect(d).toBeLessThanOrEqual(to + .01) }
     for (const other of at.herd ?? []) expect(wrapDistance(other.x, other.z, spot.x, spot.z, home.ground.size!), `${animal}: in among its herd`).toBeGreaterThanOrEqual(MEET_HERD - .01)
     const liquid = home.ground.liquidHeightAt(spot.x, spot.z), bed = home.ground.heightAt(spot.x, spot.z)
     // On the ground or on the water, never under either or inside anything.
     expect(spot.y).toBe(liquid > bed ? liquid : bed)
-    if (!(liquid > bed)) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'flattest' ? MEET_STAND : MEET_LEVEL)
+    if (!(liquid > bed)) expect(home.ground.upAt(spot.x, spot.z)).toBeGreaterThanOrEqual(spot.by === 'steepest' ? MEET_STAND : MEET_LEVEL)
     expect(home.ground.clear?.(spot.x, spot.z, 0) ?? true).toBe(true)
     // Facing it: the nearest copy of the animal is straight ahead of the nose.
     const ax = spot.x + wrapDelta(spot.x, at.x, home.ground.size!), az = spot.z + wrapDelta(spot.z, at.z, home.ground.size!)
@@ -477,6 +519,7 @@ describe('in the worlds the table names', () => {
         // A goat that is there is met: the visit never falls back to the pad for want of a level bench.
         expect(got.spot, `goat on ${seed} at ${t}, ${where.x.toFixed(0)}, ${where.z.toFixed(0)}: no start, ${meetRefused(got.refused)}`).toBeDefined()
         by[got.spot!.by] = (by[got.spot!.by] ?? 0) + 1
+        if (!got.spot!.seen) by.unseen = (by.unseen ?? 0) + 1
       }
       console.info(`[meet test] goats on Alpine ${seed}: starts by search ${JSON.stringify(by)} of ${clocks.length} moments`)
     }
@@ -502,7 +545,8 @@ describe('in the worlds the table names', () => {
   it('starts at the asked place and heading on two worlds, with a saved position waiting', () => {
     // The Glacial glowing plants (the first thing the link was wanted for), and a bench beside the goats of Alpine.
     const glow = { planet: 'ice', seed: 698755, x: 574, z: -469, degrees: 135, ground: found.get('glow')!.ground }
-    const bench = meetFind(goats[0].home.at(clocks[1])!, goats[0].home.ground)!.spot!
+    const bench = clocks.map(t => meetFind(goats[0].home.at(t)!, goats[0].home.ground)!.spot!).find(spot => spot.by !== 'steepest')!
+    expect(bench, 'no ground a vehicle holds on beside the goats at any moment').toBeDefined()
     const ridge = { planet: 'alpine', seed: goats[0].seed, x: bench.x, z: bench.z, degrees: 300, ground: goats[0].home.ground }
     for (const place of [glow, ridge]) {
       const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true)

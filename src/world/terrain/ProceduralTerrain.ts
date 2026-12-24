@@ -111,7 +111,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { createCast, hasCast, type CastHandle } from '../creatures/cast'
-import { meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
+import { MEET_LATER, meetAtVent, meetBand, meetFind, meetRefused, startNear, type MeetGround } from '../creatures/meet'
 import type { MeetRefusal, MeetStart, StartPlace } from '../Terrain'
 import { dayNow } from '../sky/dayCycle'
 import { hasGlacialBasin } from './worldTraits'
@@ -2087,15 +2087,20 @@ export class ProceduralTerrain implements Terrain {
   meetStart(animal: string, floats = false): MeetStart | MeetRefusal | undefined {
     if (meetAtVent(animal)) {
       // On the surface straight above the first vent: its animals are on the bed, and the way to them is down.
-      const site = this.thermalVentSites()[0]
+      // The sea bed is built late in the entry (#151), often after this is asked: its plan is asked for, not its meshes.
+      const site = this.seabed.ventSites()[0]
       const surface = site ? this.liquidHeightAt(site.x, site.z) : NaN
       if (!site || !(surface > site.y)) return undefined
       const at = { x: site.x, y: site.y + site.height, z: site.z }
       if (!floats) return { animal: at, refused: 'its vent is on the sea bed, and only a vehicle that floats starts above it' }
       return { position: new THREE.Vector3(site.x, surface, site.z), heading: 0, animal: at }
     }
-    const asked = this.fauna?.whereabouts(animal, dayNow())
+    const now = dayNow()
+    let asked = this.fauna?.whereabouts(animal, now)
     if (!asked) return undefined
+    // The same question for the moment the arrival's cover lifts: an animal on its round has walked on by then.
+    const next = asked.later ? undefined : this.fauna?.whereabouts(animal, now + MEET_LATER)
+    if (next) asked = { ...asked, later: { x: next.x, y: next.y, z: next.z } }
     const found = meetFind(asked, this.meetGround(), floats)
     if (!found) return undefined
     const { spot, animal: at } = found
@@ -2103,7 +2108,8 @@ export class ProceduralTerrain implements Terrain {
     if (!spot) return { animal: at, refused: why || 'no place was tried' }
     const [from, to] = meetBand(at)
     const far = spot.by === 'near' ? undefined
-      : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : 'nothing level within 60 m, so the flattest footing in reach'}${why ? `: ${why}` : ''}`
+      : `${spot.by === 'wide' ? `nothing fit ${from} to ${to} m off` : spot.by === 'flattest' ? 'no bench within 60 m, so the flattest ground in reach'
+        : 'nothing within 130 m that a braked vehicle holds on, so the least steep footing: it may roll'}${why ? `: ${why}` : ''}`
     const note = spot.seen ? far : `${far ? `${far}; ` : ''}no place in reach has it in view, so the ground may hide it`
     return { position: new THREE.Vector3(spot.x, spot.y, spot.z), heading: spot.heading, animal: at, note }
   }
