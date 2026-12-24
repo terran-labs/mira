@@ -50,8 +50,8 @@ const helpers = () => {
   }
   const wet = (x, z) => t.liquidKindAt?.(x, z) ?? null
   /** Which plant system a mesh belongs to, by its own name and its parents', or null. */
-  const PLANT = /trees|conifer|needle|shrub|canopy|groundcover|succulent|fern|seabed-kelp|seabed-grass|seabed-flora|benthic-coral|biome-flora|desert flora|tropic|mire flora|^fire |glacial flora|star-bloom/i
-  const NOT = /warm|fireflies|fish|cobble|rock|crystal|stone/i
+  const PLANT = /trees|conifer|needle|shrub|canopy|groundcover|succulent|fern|seabed-kelp|seabed-grass|seabed-flora|benthic-coral|biome-flora|desert flora|sunvault|ember harp|dawnwheel|windbells|tropic|mire flora|^fire |glacial flora|star-bloom/i
+  const NOT = /^canopy$|warm|fireflies|fish|cobble|rock|crystal|stone/i
   const systemOf = (o) => {
     if (NOT.test(o.name)) return null
     let label = null
