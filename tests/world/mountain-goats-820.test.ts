@@ -211,7 +211,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
   }, 60_000)
 
-  it('step out of the way on planted hooves, or are carried when there is no time, and never go under a vehicle', () => {
+  it('step out of the way on planted hooves, are lifted only when the vehicle would otherwise touch them or where they cannot stand, and never go under one', () => {
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), seat = { x: 0, z: 0, hx: 1, hz: 0 }
     let stepped = 0, passes = 0
@@ -350,6 +350,27 @@ it('do not stir for a vehicle that is turning away from them, though they are st
     moved = Math.max(moved, Math.hypot(ride.x, ride.z))
   }
   expect(moved, 'metres moved').toBe(0)
+})
+
+it('are never lifted by a vehicle going past them, at any speed: only by one that would otherwise touch them, or where they cannot stand', () => {
+  // The outer goat is just clear of the vehicle, and its neighbour is in the way. It makes room on foot.
+  const radius = MOUNTAIN_GOAT.radius, places = [1, 2.2]
+  for (const speed of [1, 1.6, 3, 5, 9, 20]) {
+    const rides = places.map(newBubbleRide), poses = places.map(() => newCreaturePose(4))
+    let lifted = false, moved = 0
+    for (let k = 0; k < 24 / FRAME; k++) {
+      const band = places.map((place, i) => ({ x: rides[i].x, z: place + rides[i].z, radius }))
+      for (const [i, place] of places.entries()) {
+        Object.assign(poses[i], { x: 0, z: place })
+        stepBubbleRide(rides[i], poses[i], { radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, band, self: i },
+          [{ id: 7, x: speed * (k * FRAME - 12), y: 0, z: 0, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
+      }
+      lifted ||= rides[1].lift > 0
+      moved = Math.max(moved, Math.hypot(rides[1].x, rides[1].z))
+    }
+    expect(lifted, `lifted by one going past at ${speed} m/s`).toBe(false)
+    expect(moved, `made room at ${speed} m/s`).toBeGreaterThan(.2)
+  }
 })
 
 it('do not crowd together as they step aside', () => {
