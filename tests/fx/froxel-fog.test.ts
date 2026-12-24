@@ -186,13 +186,19 @@ describe('the lamps kept for the volume', () => {
 })
 
 describe('which levels build it', () => {
-  it('none below Cinematic, and defaults on in production and beta', () => {
+  it('none below High on desktop or below Cinematic on a phone, and defaults on in production and beta', () => {
     const levels = LEVELS.map((_, i) => i as QualityLevel)
     for (const level of levels) {
       const slices = Number(presetFor(level)['post.froxelSlices'])
-      if (LEVELS[level].name === 'Cinematic' || LEVELS[level].name === 'Ultra') expect(froxelGrid(slices)).not.toBeNull()
+      if (['High', 'Cinematic', 'Ultra'].includes(LEVELS[level].name)) expect(froxelGrid(slices)).not.toBeNull()
       else expect(froxelGrid(slices), LEVELS[level].name).toBeNull()
+      // A phone's High is over its GPU budget: no volume there until a measurement says otherwise (#860).
+      const phone = Number(presetFor(level, 'mobile')['post.froxelSlices'])
+      expect(froxelGrid(phone) !== null, `mobile level ${level}`).toBe(level >= 4)
     }
+    // High's grid is the small one: under a third of Cinematic's cells.
+    const high = froxelGrid(Number(presetFor(3)['post.froxelSlices']))!, cinematic = froxelGrid(Number(presetFor(4)['post.froxelSlices']))!
+    expect(high.width * high.height * high.slices).toBeLessThan(cinematic.width * cinematic.height * cinematic.slices / 3)
     expect(P.postFroxelFog.def.default).toBe(1)
   })
 

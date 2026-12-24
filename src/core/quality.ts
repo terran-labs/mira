@@ -292,9 +292,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'post.volumetricFogSteps': [0, 0, 0, 0, 12, 16],
   'post.volumetricFogScale': [0.25, 0.25, 0.25, 0.25, 0.3, 0.35],
   // The froxel volume (src/fx/post/froxelFog.ts, issue 403): slabs of depth, with two cells across
-  // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
-  // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
-  'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // the view per slab. 0 is off. Desktop High takes the smallest useful grid, 64 x 36 x 32 (#860): under
+  // a third of Cinematic's cells, so the level most players run has beams in the mist too. Phones keep
+  // High at 0 (MOBILE_PRESET_OVERRIDES): the reference phone is already over its GPU budget there
+  // (docs/PERFORMANCE-STANDARDS.md).
+  'post.froxelSlices': [0, 0, 0, 32, 48, 64],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.
