@@ -28,6 +28,8 @@ export interface AlpineLandforms {
    * them and snow only on the highest third of the peaks.
    */
   zoneTop: number
+  /** The ground as the range left it, before roads: read and dropped by the road banks pass (roadBanks.ts). */
+  ground?: Float32Array
 }
 
 /**
@@ -101,6 +103,7 @@ export const alpineGlaciatedPass: TerrainPass = {
     if (s.snowLine < 2 && data.layout.summitHeight > 1) data.settings = { ...s, snowLine: Math.min(1.95, zoneTop * SNOW_SHARE / data.layout.summitHeight) }
     data.alpineLandforms = {
       zoneTop,
+      ground: Float32Array.from(data.heights),
       cirques: made.cirques.map(c => {
         const i = Math.min(last, Math.max(0, Math.round((c.x + half) / data.cell))), j = Math.min(last, Math.max(0, Math.round((c.z + half) / data.cell)))
         return { x: c.x, z: c.z, radius: c.radius, floorY: data.heights[j * data.resolution + i] }

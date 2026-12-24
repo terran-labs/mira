@@ -69,7 +69,7 @@ function segmentDistance(x: number, z: number, a: Point, b: Point): number {
   return Math.hypot(x - a.x - t * dx, z - a.z - t * dz)
 }
 
-function reservedLand(data: TerrainData, launch: Point, reach: number) {
+export function reservedLand(data: TerrainData, launch: Point, reach: number) {
   const discs: Disc[] = [], channels: Channel[] = []
   // Use the nearest image of each site, even if the edit footprint is clipped
   // at the edge to preserve the seam's original samples.
