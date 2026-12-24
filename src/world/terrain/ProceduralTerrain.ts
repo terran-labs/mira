@@ -240,6 +240,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = { field, look, holeMask: nodes.holeMask }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    look.setFissureBeds(!!this.data.graniteFissures)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
@@ -401,6 +402,7 @@ export class ProceduralTerrain implements Terrain {
     this.look = createTerrainMaterial()
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
@@ -1275,6 +1277,7 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+    this.look.setFissureBeds(!!this.data.graniteFissures)
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
@@ -1312,6 +1315,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
       this.clip?.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
+      this.clip?.look.setFissureBeds(!!this.data.graniteFissures)
       this.clip?.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
       for (const _ of this.meshes.updateSteps(this.data)) { yield; if (superseded()) return }
     } else {
