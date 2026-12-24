@@ -44,7 +44,7 @@ import {
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainBedBreakup, terrainBedDip, terrainBedJoints, terrainBedThrow, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
-import { BED_BREAK, JOINT_PIXELS, bandPhaseOf, bandRunFn, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
+import { JOINT_PIXELS, bandPhaseOf, bandRunFn, bedJointFn, bedRockFn, bedStateFn, dipSlope, packBedsFn, rockBlocksFn } from './bedBreakup'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -1153,8 +1153,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })().toVar()
-  /** How whole the beds are beside a fault: none where it drags them steep, which would read as a zipper. */
-  const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(BED_BREAK.shearFrom, BED_BREAK.shearGone, core.y))
+  /** How whole the beds are beside a fault: none where it crushes them, which would read as a zipper. */
+  const bedCalm = (core: GroundNode): GroundNode => float(1).sub(core.y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
@@ -2404,11 +2404,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
         // thickness, so no groove or step runs on past it. A joint is a cut.
         if (stateIn) {
-          const thin = min(stateIn.z, float(1)).toVar()
-          nose = mix(mix(tall.mul(thin), float(0.4), smoothstep(0, 1, x.abs())), nose.mul(thin), stateIn.w)
+          const thin = min(stateIn.z, float(1)).toVar(), edge = smoothstep(0, 1, x.abs()).toVar()
+          nose = mix(mix(tall.mul(thin), float(0.4), edge), nose.mul(thin), stateIn.w)
           // The light on a ledge is read from the slope between two pixels, so it leaves while a bed is still five pixels
-          // thick. Finer than that it breaks into beads and dots; a joint's groove likewise (JOINT_PIXELS).
-          if (foot) nose = nose.mul(invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.08, 1 / 0.12))
+          // thick. Finer than that it breaks into beads and dots; a joint's groove likewise (JOINT_PIXELS). It leaves for
+          // the height the two beds share at their parting: a thin bed goes before the thick one beside it, and leaving
+          // for nothing would put a step, drawn as a row of dots, along every parting between the two.
+          if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, invHermite(foot.div(bedWidth.mul(stateIn.z)), 0.08, 1 / 0.12))
         }
         if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
         out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
@@ -3508,7 +3510,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const midN = mid.toVar()
     // Bed breakup: metres the rock stands proud here, from its own beds, in place of the two even waves of height below.
     // A block's face is a gentler shape than a bed's edge, so it is drawn stronger.
-    const proud: GroundNode | null = curBed ? float(curBed.w).mul(bedBlocks ? 2.5 : 1).toVar() : null
+    const proud: GroundNode | null = curBed ? float(curBed.w).mul(bedBlocks ? 1.8 : 1).toVar() : null
     If(cliffAmount.greaterThan(0.01).and(dist.lessThan(380)), () => {
       // Nest monotonic cliff resolution octaves (0.5 < 0.68 < 1.8/m) so far cliffs skip cliffFade, sin(), and both noises.
       const rStrat = resolved(0.5).toVar()
@@ -3735,8 +3737,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     emissiveNode: material.emissiveNode,
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
-  // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds.
-  const wantBedBreak = (): boolean => terrainBedBreakup.value > 0 && !biomeMars && !(biomeGranitic && biomePbrRocks)
+  // Mars keeps its own strata (marsStrata.ts) and packed Alpine granite draws no procedural beds. A phone at Medium draws
+  // no near beds anywhere, so there only Fire and Badlands, whose own colour runs in bands, have a line to break.
+  const bandedLook = (): boolean => bedLook === 0 || bedLook === LOOK_BADLANDS
+  const wantBedBreak = (mars = biomeMars, granitic = biomeGranitic): boolean =>
+    terrainBedBreakup.value > 0 && !mars && !(granitic && biomePbrRocks) && (geologyOn || bandedLook())
   const wantBlocks = (breaks: boolean): boolean => breaks && geologyStyle(bedLook).seam <= 0
   const rebuild = () => {
     bedBreakOn = wantBedBreak()
@@ -4115,7 +4120,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAccent = Boolean(c.accent)
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
       const nextWetShore = wantWetShore(nextLava)
-      const nextBedBreak = terrainBedBreakup.value > 0 && !nextMars && !(nextGranitic && biomePbrRocks)
+      const nextBedBreak = wantBedBreak(nextMars, nextGranitic)
       if (
         nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
         || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
