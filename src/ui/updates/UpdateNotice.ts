@@ -74,7 +74,7 @@ export class UpdateNotice {
     this.versionEl.textContent = versionText
     this.chipVersionEl.textContent = versionText
     this.summaryEl.textContent = this.apart ? UpdateNotice.APART : ''
-    this.banner.classList.toggle('is-apart', this.apart)
+    this.banner.setAttribute('data-apart', String(this.apart))
     this.chip.hidden = false
     this.banner.hidden = false; this.place()
     if (!version) return
