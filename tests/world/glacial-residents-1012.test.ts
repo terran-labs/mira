@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
+import { levelsForProfile } from '../../src/core/quality'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -208,6 +210,54 @@ describe('Glacial residents (#1012)', () => {
       family?.dispose()
       setDayClock(roomSeconds)
     }
+  })
+
+  it('uses both coats in front and never changes a visible coat as the camera turns and returns', () => {
+    const camera = new THREE.PerspectiveCamera(60, 1)
+    camera.position.y = 1.15
+    const people = [-5, 3].flatMap(z => [-1, 1].map(x => ({ pose: { x, y: 0, z }, member: { spec: { scale: 1 } } })))
+    const pick = yetiCoats(people)
+    const origin = { x: 0, z: 0 }
+    const two = coatSlots('mobile', levelsForProfile('mobile').at(-1)!)
+    expect(two).toBe(2)
+    const at = new THREE.Vector3()
+    let previous = new Set(pick(camera, origin, 100, two))
+    expect(previous).toEqual(new Set(people.slice(0, 2)))
+    for (let step = 1; step <= 360; step++) {
+      camera.rotation.y = THREE.MathUtils.degToRad(Math.min(step, 360 - step))
+      camera.updateMatrixWorld()
+      const now = pick(camera, origin, 100, two)
+      expect(now.length).toBeLessThanOrEqual(two)
+      for (const person of people) {
+        const { x, z } = person.pose
+        at.set(x, camera.position.y, z).project(camera)
+        if (at.z < 1 && Math.abs(at.x) < 1) expect(now.includes(person)).toBe(previous.has(person))
+      }
+      if (step === 180) expect(new Set(now)).toEqual(new Set(people.slice(2)))
+      previous = new Set(now)
+    }
+    expect(previous).toEqual(new Set(people.slice(0, 2)))
+  })
+
+  it('gives the centre priority over an equally close walker at the edge and a nearer one off screen', () => {
+    const camera = new THREE.PerspectiveCamera(60, 1)
+    camera.position.y = 1.15
+    const walkers = [[2, -2], [3, -6], [0, -Math.sqrt(45)]].map(([x, z]) =>
+      ({ pose: { x, y: 0, z }, member: { spec: { scale: 1 } } }))
+    const pick = yetiCoats(walkers)
+    expect(pick(camera, { x: 0, z: 0 }, 100, 2)).toEqual([walkers[2], walkers[1]])
+  })
+
+  it('reserves two places for the carrier and gives them up together when the budget falls', () => {
+    const camera = new THREE.PerspectiveCamera(60, 1)
+    const family = [-3, -4, -5, -6].map(z => ({ pose: { x: 0, y: 0, z }, member: { spec: { scale: 1 } } }))
+    const pick = yetiCoats(family, family[1])
+    const near = (name: string) => pick(camera, { x: 0, z: 0 }, 100,
+      coatSlots('desktop', levelsForProfile('desktop').find(q => q.name === name)!))
+    expect([...near('High')]).toEqual(family.slice(0, 3))
+    expect([...near('Medium')]).toEqual([family[0], family[2]])
+    for (let i = 0; i < 60; i++) { family[1].pose.z += .04; near('Medium') }
+    expect([...near('Medium')]).toEqual([family[1]])
   })
 
   it('plans the same residents twice', () => {
