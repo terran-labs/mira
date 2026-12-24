@@ -30,6 +30,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { distantSpring, exposeSpringBanks } from './springBanks'
+import { dressSpring } from './springDressing'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
@@ -191,6 +192,7 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean, submerged = false):
 
 /** Dispose a child mesh's geometry (the outer rock of a level). */
 function disposeChild(o: THREE.Object3D): void {
+  if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose()
   if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose()
 }
 
@@ -903,6 +905,9 @@ export class Caverns implements System {
     if (entry.collider && entry.collider.isValid()) {
       this.world.removeCollider(entry.collider, true)
     }
+    const dressing = entry.placement.springSurvey
+      ? dressSpring(entry.placement, this.sampler, volume, near.rock, entry.far.rock) : null
+    this.stats.far += dressing?.far ?? 0
     const desc = RAPIER.ColliderDesc.trimesh(volume.collider.vertices, volume.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
       .setFriction(1)
@@ -911,7 +916,7 @@ export class Caverns implements System {
     entry.colliderIsFar = false
     entry.colX = wx
     entry.colZ = wz
-    const nearTris = (volume.ground.indices.length + volume.rock.indices.length) / 3
+    const nearTris = (volume.ground.indices.length + volume.rock.indices.length) / 3 + (dressing?.near ?? 0)
     const colliderTris = volume.collider.indices.length / 3
     entry.nearTris = nearTris
     entry.colliderTris = colliderTris

@@ -1,0 +1,65 @@
+import { Matrix4, Mesh, Vector3, type InstancedMesh } from 'three/webgpu'
+import { afterEach, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { centreline, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { dressSpring } from '../../src/world/terrain/caves/springDressing'
+
+const defaults = params.snapshot('world')
+afterEach(() => params.applySnapshot(defaults, 'preset'))
+
+for (const [planet, seed] of [['ice', 7], ['alpine', 894493], ['archipelago', 8526]] as const) {
+  it(`${planet} ${seed} leaves the spring lane free of visible and solid stones at both distances`, () => {
+    applyPlanet(planet, seed, { fresh: true, nameSeed: 165886336, resetWorld: true })
+    const data = generateTerrain(seed, currentTerrainSettings())
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const mouths = data.caverns!.filter(c => c.springSurvey)
+    expect(mouths.length).toBeGreaterThan(0)
+    for (const c of mouths) {
+      const volume = buildCavernVolume(data, c, 1)
+      const { collider } = volume
+      const start = collider.vertices.length, initial = collider.indices.length
+      const near = new Mesh(), far = new Mesh()
+      dressSpring(c, sampler, volume, near, far)
+      const pose = new Matrix4(), point = new Vector3()
+      let clearance = Infinity
+      function check(p: Vector3) {
+        const { s, t } = toLocal(c, p.x + c.centreX, p.z + c.centreZ, { s: 0, t: 0 })
+        if (!Number.isFinite(p.x + p.y + p.z)) throw new Error('Non-finite spring stone')
+        clearance = Math.min(clearance, Math.abs(t - centreline(c, s)))
+      }
+      for (let i = start; i < collider.vertices.length; i += 3) check(point.fromArray(collider.vertices, i))
+      function measure(level: Mesh) {
+        let tris = 0, draws = 0
+        for (const mesh of level.children as InstancedMesh[]) {
+          const pos = mesh.geometry.getAttribute('position')
+          tris += mesh.geometry.index!.count / 3 * mesh.count
+          if (mesh.count) draws++
+          for (let j = 0; j < mesh.count; j++) {
+            mesh.getMatrixAt(j, pose)
+            for (let k = 0; k < pos.count; k++) check(point.fromBufferAttribute(pos, k).applyMatrix4(pose))
+          }
+          mesh.dispose()
+          mesh.geometry.dispose()
+        }
+        return { tris, draws }
+      }
+      const close = measure(near), distant = measure(far)
+      const solid = (collider.indices.length - initial) / 3
+      console.info(planet, seed, c.seed, { close, distant, solid, clearance })
+      expect(clearance).toBeGreaterThanOrEqual(3.4)
+      expect(close.tris).toBeLessThanOrEqual(2400)
+      expect(close.draws).toBeLessThanOrEqual(3)
+      expect(distant.tris).toBeLessThanOrEqual(480)
+      expect(distant.draws).toBeLessThanOrEqual(1)
+      expect(solid).toBeLessThanOrEqual(240)
+    }
+  }, 60_000)
+}
