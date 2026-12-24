@@ -691,7 +691,7 @@ Enforced today, so a change need not re-prove it:
 | In deployed `dist/` (excluding `.map` and frozen `v/`) | Limit | In `tools/build-size-check.mjs` |
 |---|---|---|
 | Everything deployed, raw | `<= 23.5 MiB` | `LIMITS.maxTotalRawBytes` |
-| Everything deployed, gzip | `<= 10.5 MiB` | `LIMITS.maxTotalGzipBytes` |
+| Everything deployed, gzip | `<= 10 MiB` | `LIMITS.maxTotalGzipBytes` |
 | Video and animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) | `0` | `VIDEO_RE` |
 | Any other GLB, or one that is uncompressed, Draco or textured | `0` | `inspectVehicleGlb` |
 | A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |
