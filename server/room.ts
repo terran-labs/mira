@@ -2550,6 +2550,8 @@ export class Room {
   private onUfoVisit(player: Player, raw: unknown): void {
     const v = decodeUfoVisit(raw)
     if (!v || player.heldUntil || v.who !== player.info.id || player.info.bot) return
+    // A visit to a place has no rule here yet (#1087): every check below is for a visit to a player.
+    if (v.kind) return
     const st = player.lastState
     if (!st || st.paused || this.now() - player.lastStateAt > RESPONDING_MS) return
     // The Moon stays lifeless.

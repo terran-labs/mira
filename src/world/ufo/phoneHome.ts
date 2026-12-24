@@ -76,8 +76,10 @@ interface Encounter {
   finish: number
 }
 
-const sameVisit = (a: Pick<UfoVisit, 'who' | 'k' | 'shape' | 'finish'>, b: Pick<UfoVisit, 'who' | 'k' | 'shape' | 'finish'>) =>
-  a.who === b.who && a.k === b.k && a.shape === b.shape && a.finish === b.finish
+type VisitName = Pick<UfoVisit, 'who' | 'k' | 'shape' | 'finish' | 'kind'>
+/** A visit to a place counts its own indices, so the kind is part of the name. */
+const sameVisit = (a: VisitName, b: VisitName) =>
+  a.who === b.who && a.k === b.k && a.shape === b.shape && a.finish === b.finish && (a.kind ?? 0) === (b.kind ?? 0)
 
 /**
  * The one visit slot of this client: Phone home, the one-shot UFO Studies link and, with a
@@ -160,7 +162,7 @@ export function createPhoneHome(random: () => number = Math.random) {
       if (!sync || disposed) return
       const now = sync.now(), live = sync.live(now)
       if (live) {
-        if (live.k) triedK = Math.max(triedK, live.k)
+        if (live.k && !live.kind) triedK = Math.max(triedK, live.k)
         if (active) {
           // Another player's craft got there first: ours stands down and theirs is shown.
           const mine = active.following ?? { who: sync.self(), k: active.k, shape: active.shape, finish: active.finish }

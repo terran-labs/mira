@@ -88,6 +88,42 @@ describe('one record, every screen', () => {
       expect(decodeUfoVisit(copy), `field ${i}`).toBeNull()
     }
     expect(decodeUfoVisit(wire.slice(0, 13))).toBeNull()
+    // A visit to a player goes out as it always has; a visit to a place carries one more field.
+    expect(wire).toHaveLength(14)
+    const place = { ...v, kind: 1 }
+    expect(decodeUfoVisit(JSON.parse(JSON.stringify(encodeUfoVisit(place))))).toEqual(place)
+    expect(decodeUfoVisit([...wire, 2])).toBeNull()
+    expect(decodeUfoVisit([...wire, 1, 0])).toBeNull()
+  })
+
+  it('flies a visit to a place as drawn, wherever the player who proposed it drives', () => {
+    const live = record({ kind: 1 })
+    let roomTime = live.t0
+    const follower = () => {
+      const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+      camera.position.set(0, 5, 10); camera.lookAt(0, 0, -100); camera.updateMatrixWorld()
+      const player = new THREE.Object3D(); player.position.set(live.anchor.x, live.anchor.y, live.anchor.z); scene.add(player)
+      const object = new THREE.Group()
+      const craft = { object, setPresence() {}, update() {}, dispose() {} } as unknown as Craft
+      const visit = createOpalVisit({
+        game: { scene, camera } as never, terrain: flat, player: () => player, ready: () => true,
+        choice: { shape: OPAL_SHAPES[1], finish: OPAL_FINISHES[1] }, signal: new AbortController().signal,
+        build: () => craft, now: () => roomTime, record: () => live, onEnd() {},
+      })
+      return { visit, object, player }
+    }
+    const parked = follower(), driving = follower()
+    let compared = 0
+    while (roomTime < visitEnd(live) - 0.5) {
+      roomTime += 1 / 30
+      driving.player.position.x += 1.5
+      driving.player.updateMatrixWorld()
+      parked.visit.update!(1 / 30, 0); driving.visit.update!(1 / 30, 0)
+      if (roomTime < live.t0 + 1) continue
+      expect(driving.object.position.distanceTo(parked.object.position)).toBeLessThan(0.05)
+      compared++
+    }
+    expect(compared).toBeGreaterThan(100)
   })
 
   it('puts the craft in the same place at the same phase for the caller, an onlooker and a late joiner', () => {
@@ -299,6 +335,12 @@ describe('the room', () => {
     const a = join('a'), b = join('b')
     room.receive(a.peer, JSON.stringify({ type: 'param', id: 'terrain.look', value: 7 }))
     offer(a.peer, record({ who: a.id }, 40, -25, now() + 0.5))
+    expect(b.peer.all('ufo')).toHaveLength(0)
+  })
+
+  it('takes no visit to a place until there is a rule for one', () => {
+    const a = join('a'), b = join('b')
+    offer(a.peer, record({ who: a.id, kind: 1 }, 40, -25, now() + 0.5))
     expect(b.peer.all('ufo')).toHaveLength(0)
   })
 

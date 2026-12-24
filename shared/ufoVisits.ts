@@ -178,7 +178,17 @@ export interface UfoVisit {
   anchor: { x: number; y: number; z: number }
   lead: VisitPoint
   flight: VisitFlight
+  /**
+   * What the craft comes to: 0 or absent, a player (it follows them and answers their driving);
+   * 1, a place (issue #1087: it flies the plan as drawn, whatever `who` does). The room takes
+   * only 0 until a rule for places exists; the field is here so the wire need not change then.
+   */
+  kind?: number
 }
+
+/** The kinds of visit, by wire value. */
+export const UFO_VISIT_TO_PLAYER = 0
+export const UFO_VISIT_TO_PLACE = 1
 
 export const visitSeconds = (f: Pick<VisitFlight, 'approach' | 'pause' | 'depart'>) => f.approach + f.pause + f.depart
 /** Room seconds the visit ends, unless replanned. */
@@ -190,6 +200,8 @@ export type UfoVisitWire = [
   [number, number, number], [number, number],
   [number, number, number, number], [number, number, number], 0 | 1,
   LegWire, LegWire, LegWire,
+  /** The kind, sent only when it is not 0. */
+  number?,
 ]
 
 /** Metres and seconds go on the wire in hundredths; angles and slopes in ten-thousandths. */
@@ -206,12 +218,14 @@ function encodeLeg(l: VisitLeg): LegWire {
 
 export function encodeUfoVisit(v: UfoVisit): UfoVisitWire {
   const f = v.flight
-  return [
+  const wire: UfoVisitWire = [
     v.who, v.k, v.shape, v.finish, v.rev, Math.round(v.t0 * 1000) / 1000,
     [c(v.anchor.x), c(v.anchor.y), c(v.anchor.z)], [c(v.lead.x), c(v.lead.z)],
     [c(f.hover.x), c(f.hover.y), c(f.hover.z), fine(f.hover.yaw)], [c(f.approach), c(f.pause), c(f.depart)], f.continued ? 1 : 0,
     encodeLeg(f.inbound), encodeLeg(f.greeting), encodeLeg(f.outbound),
   ]
+  if (v.kind) wire.push(v.kind)
+  return wire
 }
 
 /** No coordinate, height or speed in a record is beyond this. Worlds are a few kilometres across. */
@@ -240,7 +254,9 @@ function decodeLeg(raw: unknown): VisitLeg | null {
 
 /** A record off the wire, checked for shape and range only, or null. */
 export function decodeUfoVisit(raw: unknown): UfoVisit | null {
-  if (!Array.isArray(raw) || raw.length !== 14) return null
+  if (!Array.isArray(raw) || (raw.length !== 14 && raw.length !== 15)) return null
+  const kind = raw.length === 15 ? raw[14] : UFO_VISIT_TO_PLAYER
+  if (!whole(kind, UFO_VISIT_TO_PLACE)) return null
   const [who, k, shape, finish, rev, t0, anchor, lead, hover, times, continued] = raw as unknown[]
   if (!whole(who, 0xffff) || !whole(k, 0x7fffffff)) return null
   if (!whole(shape, UFO_VISIT_SHAPES.length - 1) || !whole(finish, UFO_VISIT_FINISHES.length - 1)) return null
@@ -261,6 +277,7 @@ export function decodeUfoVisit(raw: unknown): UfoVisit | null {
       inbound, greeting, outbound, approach, pause, depart, continued: continued === 1,
       hover: { x: hover[0], y: hover[1], z: hover[2], yaw: hover[3] },
     },
+    ...(kind ? { kind } : {}),
   }
 }
 
@@ -274,7 +291,7 @@ export function visitFollows(live: UfoVisit | null, next: UfoVisit, now: number)
   if (Math.abs(next.t0 - now) > UFO_VISIT_WINDOW) return false
   if (!live || visitEnd(live) <= now) return next.rev === 0
   return next.who === live.who && next.k === live.k && next.shape === live.shape && next.finish === live.finish
-    && next.rev === live.rev + 1 && next.t0 >= live.t0
+    && (next.kind ?? 0) === (live.kind ?? 0) && next.rev === live.rev + 1 && next.t0 >= live.t0
 }
 
 /** Whether a scheduled record names the visit the schedule holds now, still inside its claim window. */

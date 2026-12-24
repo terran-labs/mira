@@ -485,14 +485,17 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       t = Math.max(0, Math.min(clock - flown.t0, flight.total))
       // How far the visited player has strayed from where the plan expects them: the same on
       // every client, since it comes from their position and the record alone.
-      if (travel) {
+      // A visit to a place flies as drawn: nobody's driving moves it.
+      const toPlace = !!flown.kind
+      if (toPlace) displacement.set(0, 0)
+      else if (travel) {
         const size = o.terrain.wrapSize
         displacement.set(
           visitImage(playerPosition.x, flown.anchor.x, size) - flown.anchor.x - flown.lead.x * t,
           visitImage(playerPosition.z, flown.anchor.z, size) - flown.anchor.z - flown.lead.z * t,
         ).clampLength(0, 90)
       }
-      if (propose && !pending && !(awaiting && clock <= awaiting)) {
+      if (propose && !toPlace && !pending && !(awaiting && clock <= awaiting)) {
         const untilMeeting = flight.approach - t
         if (!reacquired && !recovered && t >= 1 && untilMeeting > REACQUIRE_FADE_S) {
           const missX = displacement.x + (velocity.x - flown.lead.x) * untilMeeting
@@ -508,7 +511,7 @@ export function createOpalVisit(o: OpalVisitOptions): System {
       }
       track(followX, visitFollowTarget(displacement.x), dt)
       track(followZ, visitFollowTarget(displacement.y), dt)
-      track(movement, Math.min(travel?.speed ?? 0, 48), dt)
+      track(movement, toPlace ? 0 : Math.min(travel?.speed ?? 0, 48), dt)
       const sample = sampleVisitFlight(flight, t, {
         x: followX.at, z: followZ.at, speed: movement.at,
       })
