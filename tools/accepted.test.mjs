@@ -204,6 +204,11 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     nexus([{ ...job, tip: onMain, issue: null }])
     const next = await accepted('accept', 'fix/8-next')
     assert.deepEqual([next.status, /on main already/.test(next.stdout)], [0, true], next.stderr)
+    // What the branch adds itself still holds it back, also when the same test fails on main, and only its own commit is named for it.
+    const own = commit('own-fault'); commit('more'); git('push', '-q', 'origin', 'fix/8-next')
+    nexus([{ ...job, tip: onMain, issue: null }, { ...job, job: '1224-111111-run-bbbbbbbbb', tip: own, issue: null }])
+    const held = await refused('fix/8-next')
+    assert.deepEqual([held.includes(`1224-111111-run-bbbbbbbbb on ${own.slice(0, 9)}`), held.includes(onMain.slice(0, 9)), held.includes(job.job)], [true, false, false], held)
     // Nexus is away: no answer is not a clean one, and going without it is said out loud.
     nexus(null)
     assert.match(await refused('fix/7-other'), /could not check Nexus/)
