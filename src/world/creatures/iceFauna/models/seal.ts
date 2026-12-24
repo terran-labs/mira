@@ -140,8 +140,8 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     glass.loft([[-.015,-.003,s*.151,.034],[0,0,s*.168,.042],[.009,.002,s*.179,.031],
       [.014,.003,s*.185,.006]],0x09121f,{axis:[0,1,0],rings:13,steps:2})
     glass.oval([.021,.016,s*.179],[.007,.007,.005],0xbfe5ff,0,6)
-    skin.loft([[1.033,-.009,s*.155,.002],[1.074,-.031,s*.127,.005],
-      [1.12,-.046,s*.103,.006],[1.17,-.049,s*.061,.005],[1.184,-.047,0,.004]],
+    skin.loft([[1.033,-.009,s*.15,.002],[1.074,-.031,s*.122,.004],
+      [1.12,-.046,s*.10,.005],[1.17,-.049,s*.058,.005],[1.179,-.047,0,.004]],
     velvet,{rings:5,steps:2,near:true})
     skin.loft([[.968,.091,s*.18,.003],[1.003,.121,s*.177,.008],[1.029,.13,s*.16,.009],
       [1.053,.119,s*.148,.007],[1.068,.096,s*.144,.002]],grey,{rings:5,steps:2,near:'only'})
@@ -185,10 +185,10 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
         const lift = unit(s < 0 ? p.foreL : p.foreR)*(1-fold)
         const rub = s > 0 ? scratch : 0
         // Fold the low flipper against the ribs on a roll. The free wrist rubs under the chin.
-        fore.position.z = s*(.343-.08*fold)
-        fore.rotation.set(-s*.09*lift,s*(2.74*lift-.28*fold),-.45*lift-.09*rub,'YXZ')
+        fore.position.z = s*(.343-.118*fold)
+        fore.rotation.set(-s*.09*lift,s*(2.74*lift-.41*fold),.12*(1-fold)*(1-lift)-.45*lift-.09*rub,'YXZ')
         wrist.rotation.set(-s*.09*lift,s*(.85*lift+.08*rub),-.19*rub)
-        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,-.29*arch-1.14*tuck)
+        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,.11*(1-hump)-.29*arch-1.14*tuck)
       }
       const lift = -STAND-lowest(up)
       chest.position.copy(up).multiplyScalar(lift)
