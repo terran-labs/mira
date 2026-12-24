@@ -57,8 +57,8 @@ import {
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SUN_TAPS, UNDER_LESS,
-  cloudBodyDensity, cloudShapeStep,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, SUN_TAPS, UNDER_LESS,
+  cloudBodyDensity, cloudShapeStep, solidShare,
 } from './cloudRelief'
 
 type N = any
@@ -770,7 +770,8 @@ export function cloudVolumeStrata(
   const weatherAmount = live(() => Math.max(0, Math.min(1, postCloudWeather.value)))
   const octave = live(() => octaveShare(postCloudMultiScatter.value))
   const tuned = (read: () => unknown): N => live(() => Math.max(0, Math.min(1, Number(read()) || 0)))
-  const selfShadow: N = relief ? tuned(() => postCloudSelfShadow.value) : null
+  /** 0 over a deck too thin to have a body, whatever the setting: mist keeps the light it had. */
+  const selfShadow: N = relief ? frameNumber(f => Math.max(0, Math.min(1, postCloudSelfShadow.value)) * solidShare(f.deckDensity)) : null
   const silverEdge: N = domed ? frameNumber(f => Math.max(0, Math.min(1, postCloudSilverEdge.value)) * Math.min(1, f.deckDensity / RIM_BODY)) : null
   /** Density of the body on the way to the sun, and on the way to the eye. */
   const sunDensity: N = relief ? frameNumber(f => f.sunDensity) : deckDensity
@@ -790,7 +791,9 @@ export function cloudVolumeStrata(
    * stops at the shape: one weather read and one shape read. With relief a view sample also says how
    * deep in a fold between heads it lies (0 open, 1 the bottom).
    */
-  const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, blur]: N[], builder: N) => {
+  const makeSampleDensityAtlas = (coarse: boolean) => Fn(([point, softness]: N[], builder: N) => {
+    // With relief a sun tap is given a pair: the blur, and the softness of the edge it looks at.
+    const blur: N = relief && coarse ? softness.x : softness
     const radial = point.sub(centre).toVar()
     const invDist = float(1).toVar()
     const xz2 = float(0).toVar()
@@ -855,8 +858,7 @@ export function cloudVolumeStrata(
           need = need.toVar()
         }
         if (fold) fold.assign(smoothstep(FOLD_FROM, FOLD_TO, dot(steady, vec3(...FOLD_WEIGHTS))).oneMinus())
-        // To a sun tap a cloud's edge is soft with self-shadow, so the shade deepens into the body.
-        const tapSoft: N = relief && coarse ? selfShadow.mul(SHADE_SOFT) : null
+        const tapSoft: N = relief && coarse ? softness.y : null
         if (useF16) {
           const dense = (cloudAtlasShapeF16({
             shape, needIn: need, wIn: w, blur15: tapSoft ?? (coarse ? float(0) : blur.mul(1.5)),
@@ -1137,8 +1139,9 @@ export function cloudVolumeStrata(
           const lightVec = deckDir.mul(lightStep).toVar()
           // With relief the first tap stands a set distance off, near enough to find the fold the sample is in (#954).
           const nearAt: N = relief ? clamp(float(NEAR_TAP).div(lightStep.max(1)), NEAR_LEAST, NEAR_MOST).toVar() : null
+          const shadowed = (was: number, now: N): N => mix(float(was), now, selfShadow).toVar()
           const lightTapVecs: readonly (readonly [N, N])[] = relief
-            ? SUN_TAPS[taps.length >= 3 ? 3 : 2].map(([at, slope, share], i) => [lightVec.mul(i ? at : nearAt).toVar(), slope ? nearAt.mul(slope).add(share).toVar() : share] as const)
+            ? SUN_TAPS[taps.length >= 3 ? 3 : 2].map(([at, slope, share], i) => [lightVec.mul(shadowed(taps[i][0], i ? float(at) : nearAt)).toVar(), shadowed(taps[i][1], nearAt.mul(slope).add(share))] as const)
             : taps.map(([at, share]) => [lightVec.mul(at).toVar(), share] as const)
           const lightK = select(terminatorOn, lightStep.mul(SUN_EXTINCTION), lightKUniform).toVar()
           const lightKMarch = atlasLook ? lightK.mul(SHADOW_GAIN).toVar() : lightK
@@ -1167,9 +1170,8 @@ export function cloudVolumeStrata(
           // Dark bases belong to a high sun: they fade as it sinks, and at night (cloudRelief.ts LOW_SUN_FROM).
           const soft: N = relief ? max(smoothstep(LOW_SUN_FROM, LOW_SUN_TO, deckDir.y).oneMinus(), deckNight).toVar() : null
           const deepShade: N = relief ? selfShadow.mul(mix(float(1), float(LOW_KEEPS), soft)).toVar() : null
-          const bleed: N = !atlasLook ? null
-            : relief ? deckSun.mul(BASE_BLEED * SUN_GAIN).mul(float(1).sub(selfShadow.mul(float(1).sub(soft)).mul(BLEED_LESS))).toVar()
-              : deckSun.mul(BASE_BLEED * SUN_GAIN).toVar()
+          const bleed: N = atlasLook ? deckSun.mul(BASE_BLEED * SUN_GAIN).toVar() : null
+          const bleedCut: N = relief ? selfShadow.mul(float(1).sub(soft)).mul(BLEED_LESS).toVar() : null
           const hasPowder = powderShare.greaterThan(0.001).toVar()
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
@@ -1214,11 +1216,16 @@ export function cloudVolumeStrata(
             // Fade erosion as the pixel grows across the fine wisps. The larger
             // of the two widths wins so grazing rays aren't softened twice.
             const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
-            const blurHere: N = relief ? max(stepBlur, across).toVar() : max(stepBlur, across), tapBlur: N = relief ? blurHere : float(0)
+            const blurHere: N = relief ? max(stepBlur, across).toVar() : max(stepBlur, across)
             const sample = sampleDensityFull(point, blurHere).toVar()
             const rho = sample.x
             If(rho.greaterThan(0.001), () => {
               const h = sample.y
+              // How much of a body this sample is: a wisp keeps the light it had (#954).
+              const solid: N = relief ? smoothstep(SOLID_FROM, SOLID_TO, rho).toVar() : null
+              const deepHere: N = relief ? deepShade.mul(solid).toVar() : null
+              // To a sun tap: the blur its cells fade by, and how soft a body's edge is, so shade deepens into it.
+              const tapBlur: N = relief ? vec2(blurHere, selfShadow.mul(solid).mul(SHADE_SOFT)).toVar() : float(0)
               // Tops open to the zenith, bases to the horizon's glow and the ground.
               const lower = float(1).sub(h).toVar()
               // Look 2: a base under thin cloud is open to the ground's light and the horizon's;
@@ -1226,11 +1233,11 @@ export function cloudVolumeStrata(
               // Indirect starlight (#614, #438) lifts dark-side cloud tops gently over bases (zero when sunlit),
               // retaining cool silver-blue readability even on warm or dark-albedo worlds.
               const starAdd = starTerm.mul(h.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
-              const crease: N = relief ? sample.z.mul(selfShadow).toVar() : null
+              const crease: N = relief ? sample.z.mul(selfShadow).mul(solid).toVar() : null
               const ambient = relief
-                ? zenithTerm.mul(h.mul(0.75).add(0.25)).mul(float(1).sub(deepShade.mul(lower).mul(OVER_LESS)))
+                ? zenithTerm.mul(h.mul(0.75).add(0.25)).mul(float(1).sub(deepHere.mul(lower).mul(OVER_LESS)))
                   .add(horizonTerm.mul(h.mul(0.3).add(0.7)))
-                  .add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3))).mul(float(1).sub(deepShade.mul(UNDER_LESS))))
+                  .add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3))).mul(float(1).sub(deepHere.mul(UNDER_LESS))))
                   .mul(float(1).sub(crease.mul(FOLD_SKY))).toVar()
                 : atlasLook
                 ? zenithTerm.mul(h.mul(0.75).add(0.25)).add(horizonTerm.mul(h.mul(0.3).add(0.7))).add(underTerm2.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
@@ -1277,17 +1284,17 @@ export function cloudVolumeStrata(
                 if (atlasLook) {
                   const litStep = cloudAtlasDirectNode(
                     tau, rho, lower, powderShare, hasPowder, backlit,
-                    lowSunSingle, lowSunOctave1, lowSunOctave2, lowSunFloor, bleed,
+                    lowSunSingle, lowSunOctave1, lowSunOctave2, lowSunFloor, relief ? bleed.mul(float(1).sub(bleedCut.mul(solid))) : bleed,
                   ).toVar()
                   ambient.mulAssign(litStep.w)
                   directLight.assign(litStep.xyz)
                   if (relief) {
                     // Folds and bases lose the sun, a head that faces it gains (#954).
                     const reach = exp(tau.mul(-0.5)).toVar()
-                    const base = smoothstep(0.05, 0.55, h).oneMinus().mul(deepShade)
+                    const base = smoothstep(0.05, 0.55, h).oneMinus().mul(deepHere)
                     directLight.mulAssign(float(1).sub(crease.mul(FOLD_SUN))
                       .mul(float(1).sub(base.mul(float(1).sub(reach)).mul(BASE_DARK)))
-                      .mul(float(1).add(selfShadow.mul(h).mul(reach).mul(reach).mul(HEAD_GAIN))))
+                      .mul(float(1).add(selfShadow.mul(solid).mul(h).mul(reach).mul(reach).mul(HEAD_GAIN))))
                   }
                 } else {
                   // Look 1, as it was, plus backlit thick-core occlusion (#699).

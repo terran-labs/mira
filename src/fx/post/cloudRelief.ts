@@ -51,6 +51,18 @@ export function cloudBodyDensity(density: number, body: number, air = 1): number
   return density + Math.max(0, solid - density) * Math.min(1, body)
 }
 
+/**
+ * The density at which cloud starts to be a body, with a lit side, a dark side and an edge, and at which it is one.
+ * Thinner cloud is mist or a wisp and keeps the light it had: a sample inside a solid deck, and the whole of a deck
+ * as thin as Alpine's own 0.16, so with post.cloudBody at 0 that deck is lit as it is without relief.
+ */
+export const SOLID_FROM = 0.2, SOLID_TO = 0.5
+/** How much of a body cloud of this density is, 0 to 1. */
+export function solidShare(density: number): number {
+  const t = Math.max(0, Math.min(1, (density - SOLID_FROM) / (SOLID_TO - SOLID_FROM)))
+  return t > 0 ? t * t * (3 - 2 * t) : 0
+}
+
 // Shape ---------------------------------------------------------------------------------------
 
 /**
