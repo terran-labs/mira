@@ -57,7 +57,7 @@ afterEach(() => {
   for (const id of PRESET_IDS) { const def = params.get(id)?.def; if (def) params.set(id, def.default) }
 })
 
-it.each([[2, 'down'], [5, 'up, as a climb']] as const)('Auto moving the level to %i (%s) raises no cover', async level => {
+it.each([[2, 'down'], [5, 'up, as a climb']] as const)('Auto moving the level to %i (%s) raises no cover', async (level, _direction) => {
   const { quality, cover, flush, stop, writes } = await wired()
   try {
     quality.abandonClimb(level as QualityLevel, 4, false)
