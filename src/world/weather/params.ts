@@ -8,7 +8,7 @@
  * read through `atmosphereValue`: 0 turns off wind, its sound and fog together.
  */
 import { defineParam, params } from '../../../shared/params'
-import { weatherShared } from '../../../shared/previewParams'
+import { weatherShared, weatherSystemSpeed } from '../../../shared/previewParams'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -72,6 +72,13 @@ let sharedInPlay = weatherShared.value > 0
  */
 export const sharedWeather = (): boolean => sharedInPlay
 export function adoptSharedWeather(): void { sharedInPlay = weatherShared.value > 0 }
+let speedInPlay = weatherSystemSpeed.value
+/**
+ * weather.systemSpeed as the world in play has it, for the same reason: weather that travels is drawn by a pass of
+ * its own (weatherPass.ts), so to start or stop it builds a shader or drops one.
+ */
+export const systemSpeed = (): number => speedInPlay
+export function adoptSystemSpeed(): void { speedInPlay = weatherSystemSpeed.value }
 
 /** Duration in seconds of each deterministic atmospheric aurora window. */
 export const AURORA_CYCLE_SECONDS = 240

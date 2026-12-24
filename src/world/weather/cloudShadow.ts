@@ -30,7 +30,7 @@ import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { COVER_FILL, COVER_MOST, LIFT_COVER, atlasTiles, coverNeed, localCover } from '../../fx/post/cloudLook'
 import { bakedCloudAtlas, blankCloudVolume } from '../../fx/post/cloudAtlas'
 import { neutralWeatherTexture, sampleWeatherMap, type WeatherMapData, type WeatherSample } from './weatherMap'
-import type { DataTexture } from 'three/webgpu'
+import type { Texture } from 'three/webgpu'
 
 type N = any // TSL node
 
@@ -238,11 +238,11 @@ export interface CloudShadowFrame extends CloudShadowState {
   planetCover: number
   /** post.cloudWeather. */
   weatherAmount: number
-  weatherTexture: DataTexture | null
+  weatherTexture: Texture | null
 }
 
 /** Keep the shared weather texture binding on a live texture (never a disposed WeatherMap). */
-export function syncCloudShadowTexture(weatherTexture: DataTexture | null): void {
+export function syncCloudShadowTexture(weatherTexture: Texture | null): void {
   if (!weatherNode) return
   const next = weatherTexture ?? neutralWeatherTexture()
   if (weatherNode.value !== next) weatherNode.value = next
@@ -255,8 +255,8 @@ export function resetCloudShadow(): void {
 }
 
 /** Currently bound weather map texture on the shared cloud-shadow node (for tests). */
-export function cloudShadowWeatherTexture(): DataTexture | null {
-  return (weatherNode?.value as DataTexture | null) ?? null
+export function cloudShadowWeatherTexture(): Texture | null {
+  return (weatherNode?.value as Texture | null) ?? null
 }
 
 /** Per frame, from Environment: the numbers the shade reads. No allocation. */

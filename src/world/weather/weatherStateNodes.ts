@@ -17,21 +17,30 @@
  * in play, before the settings veil is up, and the graph would be built in view.
  */
 import { Vector4 } from 'three/webgpu'
-import { clamp, float, max, min, mix, renderGroup, smoothstep, uniform } from 'three/tsl'
+import { atan, clamp, cos, exp, float, max, min, mix, renderGroup, round, sin, smoothstep, sqrt, uniform } from 'three/tsl'
 import { sharedWeather } from './params'
 import { type Arithmetic, type WeatherColumn, type WeatherDeck, type WeatherState, cloudBodyForGraph, column, rainLet } from './weatherState'
 
 type N = any // TSL node
 
-const NODES: Arithmetic<N> = {
+export const NODES: Arithmetic<N> = {
   of: v => float(v),
   add: (a, b) => a.add(b),
   sub: (a, b) => a.sub(b),
   mul: (a, b) => a.mul(b),
+  div: (a, b) => a.div(b),
   min: (a, b) => min(a, b),
+  max: (a, b) => max(a, b),
   clamp: (v, lo, hi) => clamp(v, lo, hi),
   mix: (a, b, k) => mix(a, b, k),
   smooth: (lo, hi, v) => smoothstep(float(lo), float(hi), v),
+  sqrt: v => sqrt(v),
+  sin: v => sin(v),
+  cos: v => cos(v),
+  exp: v => exp(v),
+  // A bearing of nothing is anything at all on a graphics card, a NaN too.
+  bearing: (x, z) => atan(z, x.add(1e-9)),
+  wrap: v => v.sub(round(v)),
   body: (cover, kind, moisture) => cloudBodyForGraph().node(cover, kind, moisture),
 }
 
