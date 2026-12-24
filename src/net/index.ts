@@ -2833,6 +2833,9 @@ export class NetClient implements System {
     if (!Number.isFinite(ground)) return null
     const floats = this.kind === 'hovercraft' || this.kind === 'jet'
     if (terrain.liquidKindAt?.(x, z) === 'lava') return null
+    // An ice floe (#1019) is footing for anything, wheels too, though the water round it is not.
+    const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
+    if (slab > ground) return { surfaceY: slab, baseY: slab + this.ctx.player.restHeight() }
     const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
     if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null

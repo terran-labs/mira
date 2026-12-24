@@ -21,6 +21,7 @@ import { FLOE_BODIES, Floes } from '../../src/world/terrain/floes/Floes'
 import { FLOE_FREEBOARD, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE, overFloe } from '../../src/world/terrain/floes/tilt'
 import { harness } from './harness'
+import { reseatPosition } from '../../src/core/worldEntry'
 
 beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
@@ -137,6 +138,32 @@ describe('players can slide off', () => {
     s.step(Math.round(40 / FIXED_DT))
     expect(leanDeg(s.floes)).toBeLessThan(0.1)
   }, 120_000)
+
+  it.each(KINDS)('%s started where the link starts it stands on the widest slab, facing its nearest rim', kind => {
+    // The bug: a start with no floor under it, or one that throws the vehicle off before anyone has touched the controls.
+    const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value / 2)
+    const a = s.floes.arrival()!
+    expect(s.floes.topAt(a.x, a.z)).toBeCloseTo(a.y, 6)
+    expect(s.floes.topAt(a.x + RADIUS * 3, a.z)).toBe(-Infinity)
+    s.v.teleport(new THREE.Vector3(a.x, a.y + s.v.restHeight(), a.z), a.heading)
+    // Its nose points at the rim the start named: no other way off is shorter.
+    const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(s.v.body.rotation() as unknown as THREE.Quaternion)
+    const out = (x: number, z: number): number => { let d = 0; while (s.floes.topAt(a.x + x * d, a.z + z * d) > -Infinity) d += 0.25; return d }
+    const ahead = out(nose.x, nose.z)
+    for (let k = 0; k < 12; k++) expect(ahead).toBeLessThanOrEqual(out(Math.cos(k * Math.PI / 6), Math.sin(k * Math.PI / 6)) + 0.5)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(5 / FIXED_DT))
+    const p = s.v.body.translation()
+    expect(s.onFloe()).toBe(true)
+    expect(Math.hypot(p.x - a.x, p.z - a.z)).toBeLessThan(3)
+  }, 60_000)
+
+  it('a world rebuilt under a vehicle on a slab seats it on the slab, and one in the water beneath stays in the water', () => {
+    // The bug: seated at the water's surface, a vehicle that had been standing on a slab was put inside it.
+    const sea = { heightAt: () => 0, liquidHeightAt: () => SEA, floeTopAt: () => TOP }
+    expect(reseatPosition({ x: 0, y: TOP + 0.7, z: 0 }, sea, 0.7).y).toBeCloseTo(TOP + 0.7, 6)
+    expect(reseatPosition({ x: 0, y: SEA - 3, z: 0 }, sea, 0.7).y).toBeCloseTo(SEA + 0.7, 6)
+  })
 
   it('a buggy parked at the middle of a giant stays put', () => {
     const s = scene('buggy', new THREE.Vector3(0, TOP + 1.2, 0), seaFloeGiant.value / 2)

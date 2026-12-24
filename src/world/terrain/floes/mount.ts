@@ -36,6 +36,8 @@ export interface FloeGameHooks {
 let active: Floes | null = null
 /** The floes in play, for the terrain's `seaFloes()` and the room's sync; null with none mounted. */
 export function activeFloes(): Floes | null { return active }
+/** A start on the widest floe in play, or null with none (Floes.arrival): for a link that starts a visit there. */
+export function floeArrival(): { x: number; y: number; z: number; heading: number } | null { return active?.arrival() ?? null }
 /** The minimap's view of the floes in play, or null (Terrain.seaFloes). */
 export function activeFloeView(): FloeView | null { return active && active.count > 0 ? active.view() : null }
 

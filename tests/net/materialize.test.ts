@@ -59,6 +59,25 @@ describe('materialize hold in networking', () => {
     expect(net.arrivalPlacementPending).toBe(false)
   })
 
+  it('starts a wheeled vehicle on an ice floe over deep water, and off the floe refuses that water (#1019)', () => {
+    // The bug: only the seabed and the sea were counted, so a start on a slab was moved to the shore or sunk.
+    const { net, player } = fixture()
+    const teleport = vi.fn()
+    Object.assign(player, { teleport, restHeight: () => 1.2 })
+    Object.assign(net, {
+      kind: 'buggy', slot: 0,
+      ctx: { ...net.ctx, terrain: {
+        size: 2048, wrapSize: 2048, heightAt: () => -20, liquidKindAt: () => 'water', liquidHeightAt: () => 0, normalAt: () => ({ y: 1 }),
+        floeTopAt: (x: number, z: number) => Math.hypot(x, z) < 40 ? 0.5 : -Infinity,
+        spawnPoint: () => ({ position: { x: 300, y: 4, z: 300 }, heading: 0 }),
+      } },
+    })
+    net.placePlayerAtMaterialization({ position: { x: 2, y: 0.5, z: 3 }, heading: 0.7 }, [])
+    const [at, heading] = teleport.mock.calls[0]
+    expect([at.x, at.y, at.z, heading]).toEqual([2, 1.7, 3, 0.7])
+    expect(net.probePlayerMaterialization(60, 0)).toBeNull()
+  })
+
   it('honors offline reload pose in finishArrivalPlacement and falls back to fresh spawn otherwise', () => {
     const { net, player } = fixture()
     const teleport = vi.fn()
