@@ -1,9 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { manifestSpecimen } from './manifestation'
 import { freeRetired, retire, type RetireRenderer } from '../../core/retire'
-import { paletteFor } from '../../world/terrain/palettes'
 import { cameraInWater, liquidDaylight } from '../../world/water/daylight'
 import { visibleBounds } from '../vehicleLab/logic'
+import { LAMPS, backdrop, behind, haze, studioFloor, studioNight } from './studio'
 import type { Exhibit, Model } from './types'
 
 interface Tile {
@@ -14,11 +14,11 @@ interface Tile {
   surface: CanvasRenderingContext2D
   centre: THREE.Vector3
   radius: number
-  floor?: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>
+  floor?: THREE.Mesh<THREE.CircleGeometry, THREE.MeshLambertNodeMaterial>
   last: number
   underwater: boolean
-  /** Set the lamps and the background for the time of day the model is showing. */
-  light(): void
+  /** Set the lamps and the backdrop for the time of day the model is showing, and for where it is seen from. */
+  light(yaw: number): void
 }
 
 export class Stage {
@@ -81,6 +81,8 @@ export class Stage {
       tile.scene.clear()
     }
     if (dropped.length) retire(...dropped)
+    // Each scene has hung it up on a sphere of its own, which goes with it.
+    backdrop.dispose()
     this.tiles = []
     this.corners = []
     this.grid.replaceChildren()
@@ -115,24 +117,22 @@ export class Stage {
         return
       }
       const scene = new THREE.Scene()
-      const palette = paletteFor(look)
       const nightGlade = exhibit.id === 'fireflies'
       const underwater = (exhibit.category === 'NPCs' && !nightGlade && !model.dry) || /kelp|seagrass|seaweed|lantern-plume/.test(exhibit.id)
-      scene.background = new THREE.Color(underwater ? 0xc6dbd6 : 0xf5e7cb)
-        .lerp(new THREE.Color(underwater ? palette.seaDeep : palette.groundDark), .06)
-      const day = scene.background.clone(), dark = () => nightGlade || ((underwater || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)
-      scene.fog = new THREE.FogExp2(scene.background, .001)
-      const sky = new THREE.HemisphereLight(0xfff9ea, 0x899697, 2.15)
-      scene.add(model.object, sky)
-      const key = new THREE.DirectionalLight(0xffedcf, 2.7)
-      const light = () => {
-        const night = dark(), background = scene.background as THREE.Color
-        if (night) background.set(0x0a1418); else background.copy(day)
-        ;(scene.fog as THREE.FogExp2).color.copy(background)
+      scene.backgroundNode = backdrop
+      const dark = () => nightGlade || ((underwater || Boolean(model.dry)) && model.daylight !== undefined && model.daylight < .1)
+      const fog = scene.fog = new THREE.FogExp2(0, .001)
+      const sky = new THREE.HemisphereLight(0xfff9ea, 0x899697), key = new THREE.DirectionalLight(), rim = new THREE.DirectionalLight(0xcfe0ff)
+      scene.add(model.object, sky, rim)
+      const light = (yaw: number) => {
+        const night = studioNight.value = dark()
+        haze(night, fog.color)
         // Dry animals have only the studio's lamps to be seen by; at night those go down to moonlight.
-        if (model.dry) { sky.intensity = night ? .3 : 2.15; key.intensity = night ? .45 : 2.7; key.color.set(night ? 0xa9c4e8 : 0xffedcf) }
+        const lamps = night && model.dry ? LAMPS.night : LAMPS.day
+        sky.intensity = lamps.sky; key.intensity = lamps.key; rim.intensity = lamps.rim
+        key.color.set(lamps.colour)
+        behind(yaw, key.position, rim.position)
       }
-      light()
       key.position.set(-4, 7, 3)
       scene.add(key)
       const box = exhibit.category === 'Vegetation' ? new THREE.Box3().setFromObject(model.object) : visibleBounds(model.object)
@@ -153,7 +153,9 @@ export class Stage {
         key.castShadow = true
         Object.assign(key.shadow.camera, { left: -radius, right: radius, top: radius, bottom: -radius, far: radius * 14 })
         key.shadow.normalBias = radius * .001
-        key.shadow.mapSize.set(512, 512)
+        // Soft at its edge.
+        key.shadow.mapSize.set(1024, 1024)
+        key.shadow.radius = 2.5
       }
       const figure = document.createElement('figure')
       const canvas = document.createElement('canvas')
@@ -165,10 +167,8 @@ export class Stage {
       const surface = canvas.getContext('2d', { alpha: false })!
       const tile: Tile = { model, scene, camera, canvas, surface, centre, radius, underwater, light, last: 0 }
       if (exhibit.category === 'Structures' || exhibit.category === 'Vehicles') {
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(radius * 120, radius * 120),
-          new THREE.MeshStandardMaterial({color: new THREE.Color(0xe8d7b7), roughness: .48}))
+        const floor = new THREE.Mesh(new THREE.CircleGeometry(radius * 3.4, 96).rotateX(-Math.PI / 2), studioFloor(radius * 3.4))
         floor.receiveShadow = true
-        floor.rotation.x = -Math.PI / 2
         floor.position.y = exhibit.category === 'Structures' ? -.025 : box.min.y - .01
         scene.add(floor)
         tile.floor = floor
@@ -214,7 +214,7 @@ export class Stage {
     const rawDt = tile.last ? (now - tile.last) / 1000 : 0
     tile.model.update?.(Number.isFinite(rawDt) ? Math.max(0, Math.min(.25, rawDt)) : 0)
     tile.last = now
-    tile.light()
+    tile.light(this.yaw)
     cameraInWater.value = Number(tile.underwater)
     liquidDaylight.value = tile.underwater ? (tile.model.daylight ?? .15) : 1
     this.renderer.render(tile.scene, camera)

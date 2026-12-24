@@ -10,7 +10,6 @@
  * choice moves. Phone shapes come from building the family the way a phone does.
  */
 import * as THREE from 'three/webgpu'
-import { fract, mix, smoothstep, uv, vec3 } from 'three/tsl'
 import type { Game } from '../../core/Game'
 import { qualityProfile } from '../../core/quality'
 import { CAST, type CastMember } from '../../world/creatures/cast'
@@ -186,7 +185,7 @@ const place = new THREE.Vector3(), turn = new THREE.Quaternion(), facing = new T
 
 /** The disc of ground under an animal's feet, half a metre to a line of its grid. */
 export class Patch {
-  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertNodeMaterial>
   private static readonly RINGS = 26
   private static readonly SPOKES = 72
   constructor(private readonly radius: number, private readonly height: (x: number, z: number) => number) {
@@ -201,10 +200,7 @@ export class Patch {
     }
     const geometry = new THREE.BufferGeometry().setIndex(index)
     for (const [name, size] of [['position', 3], ['normal', 3], ['uv', 2]] as const) geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(count * size), size))
-    const material = new THREE.MeshStandardNodeMaterial({ roughness: .8 })
-    const cell = fract(uv().mul(2)).sub(.5).abs(), line = smoothstep(.485, .497, cell.x.max(cell.y))
-    material.colorNode = mix(vec3(.78, .66, .47), vec3(.5, .41, .28), line.mul(.55))
-    this.mesh = new THREE.Mesh(geometry, material)
+    this.mesh = new THREE.Mesh(geometry, studioFloor(radius, true))
     this.mesh.name = 'Stand'
     this.mesh.receiveShadow = true
     this.mesh.frustumCulled = false
