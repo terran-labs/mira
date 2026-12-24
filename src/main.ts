@@ -356,6 +356,7 @@ async function main(): Promise<void> {
     slot = new PlayerSlot(player)
     // The murk focus keeps the watched vehicle's glass and effects sharp (PostChain.focusSubject).
     post.focusSubject = () => slot.current.object
+    shell.hornVehicle = () => slot.current
     // The sea is not drawn inside the cockpit of whichever vehicle is being driven (vehicleCutout.ts).
     // Skip per-pixel SDF evaluation across the ocean whenever the vehicle is more than 5 m from any water surface.
     setCutoutSubject(() => slot.current, (x, y, z) => {

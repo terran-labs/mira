@@ -5,7 +5,7 @@ import { retire } from '../../../core/retire'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { dayNow } from '../../sky/dayCycle'
+import { currentHour, dayNow } from '../../sky/dayCycle'
 import { planCreatures, type CreatureMember, type CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
@@ -28,6 +28,8 @@ import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
+import { localHourOr } from '../../sky/localHour'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
@@ -165,6 +167,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
   feed?: number
   /** 0 to 1: how far a goat making way has turned its mind from whoever is near. */
   aloof?: number
+  /** The trip whose first steps have been heard (creatureSounds.ts). */
+  stepped?: CreatureVisit
 }
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
@@ -465,6 +469,8 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   // The room clock can step when the network first syncs. Follow it without a jump unless the
   // gap is too large to walk off.
   let shown = Number.NaN
+  /** The loon's last call slot considered (creatureSounds.ts); NaN until the first frame in view. */
+  let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
   const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
@@ -912,10 +918,14 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
     const reach = faunaRange.value
     if (!(reach > 0)) group.visible = false
     const goatsNear = gatherGoats(eye,reach,frozen)
-    if (!group.visible && !frozen) {
-      for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
-      for (const deer of herd) hideShield(deer)
-      for (const animal of small) hideShield(animal)
+    if (!group.visible) {
+      // Coming back counts as arriving: the loon's first slot in view is skipped again.
+      loonSlot = Number.NaN
+      if (!frozen) {
+        for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
+        for (const deer of herd) hideShield(deer)
+        for (const animal of small) hideShield(animal)
+      }
     }
     if (!group.visible && !goatsNear) return
     if (hasWrap && group.visible) {
@@ -941,6 +951,17 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         shown = room
       }
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
+      // The loon wails now and then at dusk and dawn, from its home water. The first slot seen
+      // is skipped, so arriving at the lake never sets one off.
+      if (freshwater.loonHome) {
+        const slot = Math.floor(shown / LOON_SLOT_SECONDS)
+        if (slot !== loonSlot) {
+          if (Number.isFinite(loonSlot) && loonCalls(slot, seed, localHourOr(currentHour(shown)))) {
+            emitCreatureSound(CREATURE_SOUND_LOON, freshwater.loonHome.x, lakeWaterY, freshwater.loonHome.z)
+          }
+          loonSlot = slot
+        }
+      }
     }
     // Offline, in the lab and in tests there is nobody but the camera.
     let people = worldPeople()
@@ -996,6 +1017,12 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       let visiting = -1
       if (deer.trip) {
         visiting = visitPose(plan.groups[group],deer.trip,shown,land,pose)
+        // Hooves as it steps off, once per trip, and not for a trip joined part way through. A goat that only
+        // stands still for a vehicle takes no step.
+        if (!frozen && deer.trip !== deer.stepped && shown >= deer.trip.start) {
+          deer.stepped = deer.trip
+          if (shown < deer.trip.start + 1.5 && deer.trip.out.path.length > .5) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
+        }
         if (!frozen && shown >= deer.trip.end) { deer.tripEnd = deer.trip.end; deer.trip = undefined }
       } else if (!frozen && !deer.pending && index === of.curious && !pose.moving && pose.since > 2 && shown > (deer.settled ?? 0)) {
         const spare = creatureStanding(plan,group,index,shown,standing)-3

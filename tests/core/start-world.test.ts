@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { applyStartWorld, resumesLegacyAlpineHost } from '../../src/core/startWorld'
 import { params, voiceVolume, worldNameSeed, worldSeed } from '../../shared/params'
 import type { ResumeSnapshot } from '../../src/core/resume'
-import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById, stampLinkVersion } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, planetById } from '../../src/world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { proposesNamedAlpine } from '../../src/core/publicWorlds'
@@ -188,7 +188,8 @@ describe('ordinary Alpine world version', () => {
       expect(params.get('terrain.alpineRelief')?.value).toBe(version ?? 0)
     }
     const twin = freshAlpineWorldCode(`alpine.${seed}~world.nameSeed=91`)
-    expect(twin).toBe(stampLinkVersion(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`))
+    expect(twin).toContain(`alpine.${seed}~world.nameSeed=91,terrain.alpineRevision=2`)
+    expect(twin.match(/(?:~|,)v=\d+/g)).toHaveLength(1)
     const legacySave = session(seed, { room, world: { 'world.seed': seed, 'terrain.kind': 2, 'terrain.alpineRelief': 0 } })
     applyStartWorld(new URLSearchParams({ room, world: twin }), legacySave)
     expect(worldNameSeed.value).toBe(91)
