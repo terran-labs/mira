@@ -16,6 +16,8 @@ interface PlannedRiver { pts: { x: number; z: number }[]; overflow?: boolean; he
 
 /** How much of its full self a stream is as it leaves its pool. */
 const LEAVES = 0.3
+/** Ground sampled further apart than this, metres, is a picture of a world and not one to drive. */
+export const COARSE = 8
 const NO_GROUND = { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), volcanic: new Float32Array(0) }
 
 /**
@@ -24,7 +26,8 @@ const NO_GROUND = { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(0), 
  */
 export function openSprings<T extends PlannedRiver>(data: TerrainData, plans: readonly T[], roadClear: number, grow: number, taken: (x: number, z: number) => number = () => Infinity): Set<T> {
   const opened = new Set<T>()
-  if (!data.settings.caves) return opened
+  // A planet's map in the lobby is this same ground sampled every 16 m: no cave would show, and each takes a phone a while.
+  if (!data.settings.caves || data.cell > COARSE) return opened
   const { cell, resolution: n, size, roadDist, heights } = data, half = size / 2
   const ground = new HeightSampler(data), heightAt = (x: number, z: number) => ground.heightAt(x, z)
   const lake = data.lava.lake

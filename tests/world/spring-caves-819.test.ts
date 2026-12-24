@@ -9,12 +9,14 @@
  *  - a saved world opened again with its roads, buildings or other caves moved, or a spring with no cave;
  *  - a shelf in the pool that is neither drawn as rock nor known to the game, which wedged a truck;
  *  - a pool the phone's water draws as dry ground;
- *  - the open face of a cliff beside a cave drawn black, as if it were under the cave's roof.
+ *  - the open face of a cliff beside a cave drawn black, as if it were under the cave's roof;
+ *  - a lobby kept waiting while its small planet maps solve caves nobody can see on them.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/core/quality'
+import { MAP_RESOLUTION } from '../../src/world/planetMap'
 import { applyPlanet } from '../../src/world/planets'
 import { type TerrainData, SPAWN_BLEND_RADIUS, defaultPasses, generateTerrain, passesForWorld } from '../../src/world/terrain/generate'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
@@ -232,6 +234,14 @@ describe('spring caves in real worlds (#819)', () => {
         for (const s of was.layout.spawns) expect(Math.hypot(x - s.x, z - s.z), `${name}, pad`).toBeGreaterThan(SPAWN_BLEND_RADIUS)
         expect(Math.min(...heads.map(h => Math.hypot(h.x - x, h.z - z))), `${name}, ground at ${x}, ${z}`).toBeLessThan(200)
       }
+    }
+  })
+
+  it('solves no cave for a planet\'s small map', () => {
+    applyPlanet('volcanic', 1, { fresh: true, nameSeed: 1 })
+    for (const springRevision of [0, 1]) {
+      const map = generateTerrain(1, { ...currentTerrainSettings(), springRevision }, { resolution: MAP_RESOLUTION })
+      expect((map.caverns ?? []).filter(c => c.solved), `revision ${springRevision}`).toEqual([])
     }
   })
 })

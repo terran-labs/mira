@@ -99,7 +99,7 @@ const NEAR = Int32Array.from(STEPS, s => s.at), LONG = Int32Array.from(STEPS, s 
 const PLAIN_STEPS: [number, number][] = [[1, CLIMB], [-1, CLIMB], [N, CLIMB], [-N, CLIMB], [N + 1, CLIMB * 1.414], [N - 1, CLIMB * 1.414], [1 - N, CLIMB * 1.414], [-1 - N, CLIMB * 1.414]]
 
 /**
- * The working memory of a solve, about six megabytes. A world solves several caves and each once
+ * The working memory of a solve, about nine megabytes. A world solves several caves and each once
  * asked for all of it afresh, which a phone spent as long clearing away as solving. What a name
  * stands for is only its first use: `time` serves the weather, the way through and the hollow in turn.
  */
@@ -107,12 +107,14 @@ interface Bench {
   cost: Uint8Array; known: Uint8Array; block: Int32Array; mark: Uint8Array
   time: Int32Array; stack: Int32Array; field: Float32Array; face: Float32Array; blur: Float32Array
   head: Int32Array; next: Int32Array; node: Int32Array
+  read: Uint8Array; hard: Float64Array; split: Float64Array
 }
 let kept: Bench | undefined
 const bench = (): Bench => kept ??= {
   cost: new Uint8Array(COUNT), known: new Uint8Array(COUNT), block: new Int32Array(COUNT), mark: new Uint8Array(COUNT),
   time: new Int32Array(COUNT), stack: new Int32Array(2 * COUNT), field: new Float32Array(COUNT), face: new Float32Array(COUNT), blur: new Float32Array(COUNT),
   head: new Int32Array(HARDEST * 17 * 6 * 5 + 1), next: new Int32Array(1 << 18), node: new Int32Array(1 << 18),
+  read: new Uint8Array(COUNT), hard: new Float64Array(COUNT), split: new Float64Array(COUNT),
 }
 /** Give the working memory back once a world's caves are solved. */
 export const clearBench = (): void => { kept = undefined }
@@ -259,8 +261,19 @@ class Rock {
   /** How far a crack has opened the rock here, 0 to 1; set by `strength`. */
   private opened = 0
   private wide = 0
+  /** What each sample's beds cost and how open it is, once read: weather, water and worn mouth all ask. */
+  private readonly read = bench().read.fill(0)
+  private readonly hard = bench().hard
+  private readonly split = bench().split
   /** What a metre of this rock costs by its beds alone. Leaves how open it is, and its place across the face, behind. */
   private strength(i: number): number {
+    if (this.read[i]) {
+      const column = i % LAYER
+      this.opened = this.split[i]
+      this.wide = (this.x0 + column % N - this.site.x) * this.a[0] + (this.z0 + Math.floor(column / N) - this.site.z) * this.a[1]
+      return this.hard[i]
+    }
+    this.read[i] = 1
     const { site, seed, crack, bed, thick, a, b } = this
     const column = i % LAYER, x = this.x0 + column % N, z = this.z0 + Math.floor(column / N), y = this.y0 + Math.floor(i / LAYER)
     const px = x - site.x, pz = z - site.z, py = y - site.y
@@ -277,7 +290,8 @@ class Rock {
     this.wide = px * a[0] + pz * a[1]
     // A strong bed is a lintel: the hollow runs wide under it and stops.
     const lintel = strongBed > 0.55 ? 1.5 + 2.6 * (strongBed - 0.55) / 0.45 : 0.3 + 0.7 * strongBed / 0.55
-    return 60 * (1 + bed * (lintel - 1)) * (1 - 0.6 * bed * parting) * (1 + (0.6 - 0.3 * bed) * noise3(x / 5.5, y / 4, z / 5.5, seed + 7))
+    this.split[i] = this.opened
+    return this.hard[i] = 60 * (1 + bed * (lintel - 1)) * (1 - 0.6 * bed * parting) * (1 + (0.6 - 0.3 * bed) * noise3(x / 5.5, y / 4, z / 5.5, seed + 7))
   }
 
   /** What the weather pays for a metre from outside: the same beds and cracks, whatever the water's level. */
@@ -385,6 +399,7 @@ function weather(rock: Rock, site: SpringSite, x0: number, y0: number, z0: numbe
 
 /** What each step costs the way through, tenths of a metre: walked from the mouth inward, so a step down is water made to climb. */
 const TOLL = Int32Array.from(STEPS, s => s.d * (s.dy < 0 ? 6 : s.dy > 0 ? 2 : 1))
+const OVER = Int32Array.from(STEPS, s => s.dx), UP = Int32Array.from(STEPS, s => s.dy), ON = Int32Array.from(STEPS, s => s.dz)
 
 /** Least cost from `from` to `to`, near the water's own level: its way through the hill. */
 function wayThrough(rock: Rock, from: number, to: number, low: number, high: number): number[] {
@@ -401,12 +416,13 @@ function wayThrough(rock: Rock, from: number, to: number, low: number, high: num
     const now = queue.time
     if (best[i] !== now) continue
     if (i === to) break
+    const iy = Math.floor(i / LAYER), iz = Math.floor((i - iy * LAYER) / N), ix = i - (iy * N + iz) * N
     for (let k = 0; k < NEAR.length; k++) {
       const j = i + NEAR[k]
       if (best[j] <= now) continue
-      const jy = Math.floor(j / LAYER), column = j - jy * LAYER, jz = Math.floor(column / N), jx = column - jz * N
+      const jy = iy + UP[k], jz = iz + ON[k], jx = ix + OVER[k]
       if (jx < 4 || jz < 4 || jy < low || jx > N - 5 || jz > N - 5 || jy > high) continue
-      const t = now + Math.max(6, known[j] ? cost[j] : rock.at(j)) * TOLL[k] * (jy > lid[column] ? 5 : 1)
+      const t = now + Math.max(6, known[j] ? cost[j] : rock.at(j)) * TOLL[k] * (jy > lid[jz * N + jx] ? 5 : 1)
       if (t < best[j] && t <= best[to]) { best[j] = t; back[j] = i; queue.add(j, t) }
     }
   }
@@ -689,19 +705,32 @@ function away(marked: Uint8Array, nx: number, ny: number, nz: number, cap = BELL
     for (let k = 0, d = cap; k < nx; k++) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); out[row + k] = d * d }
     for (let k = nx - 1, d = cap; k >= 0; k--) { d = marked[row + k] ? 0 : Math.min(cap, d + 1); if (d * d < out[row + k]) out[row + k] = d * d }
   }
-  const line = new Float32Array(Math.max(ny, nz))
+  // Along each line the nearest is the lowest of the curves standing on its samples; each curve is
+  // lowest over one stretch, so one walk finds the stretches and a second reads them.
+  const none = cap * cap, most = Math.max(ny, nz), at = new Int32Array(most), high = new Float64Array(most), from = new Float64Array(most + 1)
   const sweep = (start: number, step: number, n: number) => {
-    let low = cap * cap
-    for (let k = 0; k < n; k++) { const d = line[k] = out[start + k * step]; if (d < low) low = d }
-    // Most lines pass nothing marked, and no line can better its own best by more than the way there.
-    if (low >= cap * cap) return
-    for (let k = 0; k < n; k++) {
-      let least = line[k]
-      for (let r = 1; r * r + low < least; r++) {
-        const a = k >= r ? line[k - r] : cap * cap, b = k + r < n ? line[k + r] : cap * cap, m = Math.min(a, b) + r * r
-        if (m < least) least = m
+    let held = 0
+    for (let k = 0, i = start; k < n; k++, i += step) {
+      const d = out[i]
+      // Most lines pass nothing marked.
+      if (d >= none) continue
+      const h = d + k * k
+      let s = -Infinity
+      while (held) {
+        s = (h - high[held - 1]) / (2 * (k - at[held - 1]))
+        if (s > from[held - 1]) break
+        held--
+        s = -Infinity
       }
-      out[start + k * step] = least
+      at[held] = k; high[held] = h; from[held] = s
+      held++
+    }
+    if (!held) return
+    from[held] = Infinity
+    for (let k = 0, i = start, e = 0; k < n; k++, i += step) {
+      while (from[e + 1] < k) e++
+      const r = k - at[e], d = high[e] - at[e] * at[e] + r * r
+      out[i] = d < none ? d : none
     }
   }
   for (let iy = 0; iy < ny; iy++) for (let ix = 0; ix < nx; ix++) sweep(iy * layer + ix, nx, nz)
@@ -749,46 +778,53 @@ function openBell(rock: Rock, field: Float32Array, worn: Float32Array, before: F
   bx = Math.min(N - 2, bx + BELL); bz = Math.min(N - 2, bz + BELL); by = Math.min(M - 2, by + BELL)
   const nx = bx - ax + 1, ny = by - ay + 1, nz = bz - az + 1, layer = nx * nz
   const at = (i: number): number => { const iy = Math.floor(i / LAYER), c = i - iy * LAYER; return ((iy - ay) * nz + Math.floor(c / N) - az) * nx + c % N - ax }
-  const day = new Uint8Array(layer * ny), hollow = new Uint8Array(layer * ny), mouth = new Uint8Array(layer * ny)
+  const size = layer * ny, day = new Uint8Array(size), hollow = new Uint8Array(size), mouth = new Uint8Array(size), sky = new Uint8Array(size)
   for (const i of door) mouth[at(i)] = 1
-  const each = (visit: (i: number, k: number) => void) => {
-    for (let iy = 0, k = 0; iy < ny; iy++) for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++, k++) visit(((iy + ay) * N + iz + az) * N + ix + ax, k)
+  // The box is walked by hand below: `i` is a sample of the block and `k` the same one in the box.
+  for (let iy = 0, k = 0; iy < ny; iy++) for (let iz = 0; iz < nz; iz++) {
+    const c = (iz + az) * N + ax, high = y0 + iy + ay
+    for (let ix = 0, i = (iy + ay) * LAYER + c; ix < nx; ix++, i++, k++) {
+      if (high > before[c + ix]) sky[k] = day[k] = 1
+      else if (worn[i] < 0) day[k] = 1
+      else if (field[i] < 0) hollow[k] = 1
+    }
   }
-  each((i, k) => { if (outside(i)) day[k] = 1; else if (field[i] < 0) hollow[k] = 1 })
   const face = away(day, nx, ny, nz, WIDEST + 1), wall = away(hollow, nx, ny, nz, WIDEST + 1), far = away(mouth, nx, ny, nz)
   softenBox(face, nx, ny, nz); softenBox(wall, nx, ny, nz)
   // Some mouths open like a shell and others hardly at all, and one side goes further than the other.
   const round = 5.5 + 4.5 * one(44), reach = BELL - 4 * one(45)
-  each((i, k) => {
+  for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
     // Half a metre of each distance is the way to the surface between two samples.
     const a = face[k] - 0.5, b = wall[k] - 0.5
-    if (hollow[k] || open(i) || a >= WIDEST || b >= WIDEST || far[k] >= reach) return
-    const c = i % LAYER, x = c % N, z = Math.floor(c / N), y = Math.floor(i / LAYER)
+    if (hollow[k] || sky[k] || a >= WIDEST || b >= WIDEST || far[k] >= reach) continue
     const uneven = 1 + 0.55 * noise3((ax + x) / 7, y / 6, (az + z) / 7, seed + 91)
     const r = Math.min(WIDEST, round * uneven * rock.gives(i) * smoothstep(reach, 0, far[k]))
-    if (r <= 0.5 || a >= r || b >= r) return
+    if (r <= 0.5 || a >= r || b >= r) continue
     const v = r - Math.sqrt((r - a) * (r - a) + (r - b) * (r - b))
     if (v < field[i]) field[i] = Math.max(-3, v)
-  })
+  }
   // Round what still stands sharp: what a ball rolled inside the rock cannot reach is taken off.
-  const ball = 2 + 1.2 * one(46), air = new Uint8Array(layer * ny), core = new Uint8Array(layer * ny)
-  each((i, k) => { if (day[k] || field[i] < 0) air[k] = 1 })
+  const ball = 2 + 1.2 * one(46), air = new Uint8Array(size), core = new Uint8Array(size)
+  for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) if (day[k] || field[i] < 0) air[k] = 1
   const cover = away(air, nx, ny, nz, 5)
-  for (let k = 0; k < core.length; k++) if (cover[k] > ball + 0.5) core[k] = 1
+  for (let k = 0; k < size; k++) if (cover[k] > ball + 0.5) core[k] = 1
   const off = away(core, nx, ny, nz, 7)
   softenBox(off, nx, ny, nz)
-  each((i, k) => {
-    if (air[k]) return
+  for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
+    if (air[k]) continue
+    const most = ball + 1.35 - off[k] + 0.3 * Math.max(0, far[k] - 6)
+    // The rock's own say can only take from this.
+    if (most - 0.6 >= field[i]) continue
     const v = ball + 1.35 - 0.6 * Math.min(1, rock.gives(i)) - off[k] + 0.3 * Math.max(0, far[k] - 6)
     if (v < field[i]) field[i] = Math.max(-3, v)
-  })
+  }
   // Carry it all out into the open air beside it, or the hill keeps a torn rim there (as wearEdge).
-  each(i => {
-    if (!open(i)) return
+  for (let y = ay, k = 0; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax, i = (y * N + z) * N + ax; x <= bx; x++, i++, k++) {
+    if (!sky[k]) continue
     let near = 0
     for (let n = 0; n < NEAR.length; n++) { const j = i + NEAR[n]; if (field[j] < near && !open(j)) near = field[j] }
     if (near < 0 && near < field[i]) field[i] = near
-  })
+  }
 }
 
 /** The hollow and the worn face as one rock, rounded where they meet. */

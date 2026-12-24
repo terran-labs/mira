@@ -19,6 +19,7 @@ import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import type { Road } from '../roads'
 import { captureGround } from './cavernLayout'
 import { CAVERN_REACH, planDistance, toLocal } from './cavernShape'
+import { COARSE } from './springCaves'
 
 /** The passes that cut a river's bed, its falls and its spring. */
 const CUTS = ['lava', 'archipelagoCascades', 'springCaves']
@@ -91,7 +92,7 @@ function standing(data: TerrainData): (x: number, z: number) => number {
 
 function layAgain(data: TerrainData, before: Before): void {
   const { rivers, pools } = data.lava
-  if (rivers.length !== before.rivers.length || !rivers.some(r => !r.overflow)) return
+  if (data.cell > COARSE || rivers.length !== before.rivers.length || !rivers.some(r => !r.overflow)) return
   const others = (data.caverns ?? []).filter(c => c.kind !== 'spring-outlet')
   data.caverns = others
   const again: TerrainData = {
