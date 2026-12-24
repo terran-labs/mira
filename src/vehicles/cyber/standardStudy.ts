@@ -1,5 +1,5 @@
 // Three matched development studies. Arch band and step are metres.
-const take = import.meta.env.DEV && typeof location !== 'undefined'
+const take = typeof location !== 'undefined'
   ? new URLSearchParams(location.search).get('study1065') : null
 const designs = {
   // Turbine. Wide twisted blades and a fine polished arch return.
