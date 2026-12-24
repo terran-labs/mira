@@ -228,6 +228,8 @@ export class FarView {
     this.sheet.frustumCulled = false
     this.sheet.renderOrder = 1
     this.dome = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 3), this.domeMaterial())
+    // Far enough out to clear the window camera's near plane, which is the eye's whole distance from the arch.
+    this.dome.scale.setScalar(FAR_PLANE * 0.5)
     this.dome.frustumCulled = false
     this.dome.renderOrder = 0
     this.scene.add(this.dome, this.sheet, this.ground)
