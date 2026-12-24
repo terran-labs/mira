@@ -7,14 +7,15 @@
  *  - a vehicle on the dome's floor being floated, dragged or wetted by the sea outside the glass;
  *  - a vehicle that is inside, by driving in or by a resume that puts it there, unable to leave by
  *    physics (AGENTS.md: nothing moves a vehicle for where it is, so every way in has a way out);
- *  - the dome's floor or ramp failing to carry a vehicle up out of the moonpool.
+ *  - the dome's floor or ramp failing to carry a vehicle up out of the moonpool;
+ *  - the glass passing a body through it from either side (a floater pushed in, a vehicle thrown out).
  *
  * The world here is a flat sea floor at y 0 under open water deep enough for the dome, with the
  * dome's real collider. The liquid queries go through the real pocket code (dryPocket.ts).
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { canonicalVehicleKind, createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
@@ -215,8 +216,46 @@ describe('a vehicle driven into the glass backs off it under its own power', () 
     const back = v.body.translation()
     h.world.free()
     expect([back.x, back.y, back.z].every(Number.isFinite)).toBe(true)
-    // Still inside the glass, and backed away from where it pressed.
-    expect(Math.hypot(back.x, back.z)).toBeLessThan(SEABED.domeR)
-    expect(pressed - back.x, `pressed at x ${pressed.toFixed(2)}, backed to ${back.x.toFixed(2)}`).toBeGreaterThan(1.5)
+    // Every vehicle is still inside the glass. One that can be here (it sinks or dives: the swap
+    // refuses the rest) has also backed away from where it pressed.
+    expect(Math.hypot(back.x, back.z), `pressed at x ${pressed.toFixed(2)}, ended at x ${back.x.toFixed(2)}`).toBeLessThan(SEABED.domeR)
+    if (canLeaveAirPocket(canonicalVehicleKind(kind))) {
+      expect(pressed - back.x, `pressed at x ${pressed.toFixed(2)}, backed to ${back.x.toFixed(2)}`).toBeGreaterThan(1.5)
+    }
   }, 30_000)
+})
+
+describe('the dome\'s glass holds a body on the side it came from', () => {
+  // The glass is a thin shell: pressed from inside it must keep a vehicle in, and pressed from
+  // outside it must keep a floater out. A one-sided collider pushes a body touching a face from
+  // behind out through its front, which threw every vehicle inside out through the glass.
+  const cases = [
+    ['inside, walking pace', 13, 6], ['inside, flat out', 13, 30],
+    ['outside, walking pace', 21, -6], ['outside, flat out', 21, -30],
+  ] as const
+  it.each(cases)('%s', (_name, startX, speed) => {
+    params.set(seabedDome.def.id, true)
+    const placement = new PlacementCache().placements(DOME, { look: 0, ground: () => 0 })[0]
+    const built = buildSpaceBaseGeometry(placement.plan!, 1, true, () => 0)
+    const world = createWorld(0)
+    attachSpaceBaseCollider(world, built, { x: 0, y: 0, z: 0 }, 0)
+    // A vehicle-sized box at mid height on the glass, held against it for five seconds.
+    const y = FLOOR + 6
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(startX, y, 0).setCcdEnabled(true))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(1.2, 0.6, 0.9).setDensity(300), body)
+    const glassAt = Math.sqrt(SEABED.domeR ** 2 - (y - FLOOR) ** 2)
+    const inside = startX < glassAt
+    let crossed = false
+    for (let i = 0; i < 300; i++) {
+      const v = body.linvel()
+      body.setLinvel({ x: speed, y: v.y, z: v.z }, true)
+      world.step()
+      const p = body.translation()
+      if ((Math.hypot(p.x, p.y - FLOOR, p.z) < SEABED.domeR) !== inside) crossed = true
+    }
+    const p = body.translation()
+    world.free()
+    expect([p.x, p.y, p.z].every(Number.isFinite)).toBe(true)
+    expect(crossed, `glass at x ${glassAt.toFixed(2)}, ended at x ${p.x.toFixed(2)}`).toBe(false)
+  })
 })
