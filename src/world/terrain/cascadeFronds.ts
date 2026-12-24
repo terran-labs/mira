@@ -92,8 +92,8 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
         const reach = span * (1 + .065 * side * Math.sin(i * 2.4 + f.angle))
         function edge(s: number, v: number) {
           const q = p.clone().addScaledVector(across, side * reach * s)
-          q.addScaledVector(along, reach * (.24 + .26 * t + .07 * s) * s + width * v)
-          q.addScaledVector(up, reach * s * (.135 - .245 * s + (level === 'far' ? .054 * (1 - s) : 0)))
+          q.addScaledVector(along, reach * (.25 + .26 * t + .05 * s) * s + width * v)
+          q.addScaledVector(up, reach * s * (.02 - .13 * s + (level === 'far' ? .02 * (1 - s) : 0)))
           return vertex(q, light * (.93 + .12 * s + .03 * Math.abs(v)), f.young)
         }
         function face(a: number, b: number, c: number) {
@@ -108,8 +108,8 @@ export function buildFernGeometry(detail: FernLevel | boolean): THREE.BufferGeom
           continue
         }
         if (level === 'middle') {
-          const a = edge(.34, -.91), b = edge(.56, -.99)
-          const c = edge(.56, .99), d = edge(.34, .91)
+          const a = edge(.36, -.99), b = edge(.54, -.99)
+          const c = edge(.54, .99), d = edge(.36, .99)
           face(base, a, d)
           face(a, b, d)
           face(d, b, c)
