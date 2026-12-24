@@ -39,6 +39,7 @@ import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { landInPlay } from './build/landStore'
 import { pathsInPlay } from './build/pathStore'
+import { groundIsHeld } from './world/terrain/heldGround'
 import { setSculptSource } from './world/terrain/sculpt'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource } from './world/terrain/scatter'
 import { hasGroundFlora } from './world/terrain/flora'
@@ -1150,6 +1151,7 @@ async function main(): Promise<void> {
     camera: game.camera,
     heightAt: (x, z) => terrain.heightAt(x, z),
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
+    groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,

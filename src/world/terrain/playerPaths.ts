@@ -19,6 +19,7 @@
 import { defineParam } from '../../../shared/params'
 import { wrapCoord as intoTile } from '../../../shared/wrap'
 import { ROAD_DIST_CAP, type TerrainData, type TerrainPass } from './generate'
+import { HELD, freeSource, holdAt, riverHold, structureHold } from './heldGround'
 import { carveLake } from './inlandLakes'
 import { findDrops, lavaSurfaceAt, type LavaPool, type LavaRiver, type LavaRiverPoint } from './lava'
 import { withinPolyline } from './raster'
@@ -241,6 +242,9 @@ export function walkCourse(probe: CourseProbe, sx: number, sz: number, maxLength
   return { points: pts, end: 'length' }
 }
 
+/** How much higher held ground reads to a river, m: more than any lip it will cut. */
+export const HELD_WALL = 400
+
 /** The course a river takes in a world being generated: to the sea, standing water or another river. */
 export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: PathTuning = DEFAULT_TUNING()): CourseResult {
   const g = gridOf(data)
@@ -248,8 +252,10 @@ export function traceCourse(data: TerrainData, sx: number, sz: number, tuning: P
   const lava = data.lava
   // Rivers that existed before this one, to join; never itself.
   const others = lava.rivers.slice()
+  const hold = structureHold(data)
   return walkCourse({
-    ground: (x, z) => groundAt(g, x, z),
+    // Ground a base, a landmark or a pad stands on is a wall to the water: it finds its way round.
+    ground: (x, z) => groundAt(g, x, z) + (holdAt(data, hold, x, z) > HELD ? HELD_WALL : 0),
     stop(x, z, here) {
       if (here <= sea + 0.2) return { end: 'sea' }
       const liquid = lavaSurfaceAt(lava, x, z, -Infinity)
@@ -425,9 +431,18 @@ export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning:
   // A dry planet pours nothing; build mode says so.
   if (data.settings.dry > 0 || !paths.s.length) return 0
   const laid: LavaRiver[] = []
+  const hold = structureHold(data)
+  const before = hold ? data.heights.slice() : null
   for (const [x, z] of paths.s.slice(0, MAX_RIVERS)) {
-    const river = layRiver(data, x, z, tuning)
+    const from = freeSource((px, pz) => holdAt(data, hold, px, pz) > HELD, x, z)
+    const river = from && layRiver(data, from.x, from.z, tuning)
     if (river) laid.push(river)
+  }
+  // The course keeps off held ground; its banks and its pond stop short of it too.
+  if (hold && before) {
+    for (let i = 0; i < before.length; i++) {
+      if (hold[i] > HELD && data.heights[i] !== before[i]) data.heights[i] = before[i] + (data.heights[i] - before[i]) * smooth(1, HELD, hold[i])
+    }
   }
   markFords(data, laid)
   return laid.length
@@ -437,12 +452,12 @@ export function applyPlayerRivers(data: TerrainData, paths: PlayerPaths, tuning:
  * Record where a player's river runs over a road, as lava.ts records the world's own crossings,
  * so drivers and bots (bots/nav/fords.ts) know a ford from a river. Only on worlds that have
  * fords (lava does not ford), and only the stretches under these rivers: the world's own fords
- * are kept as they are.
+ * are kept as they are. A player's own road is marked the same way where it crosses the world's rivers.
  */
-function markFords(data: TerrainData, rivers: readonly LavaRiver[]): void {
-  if (!rivers.length || !(data.settings.fords > 0) || data.settings.kind === KIND_VOLCANIC) return
+function markFords(data: TerrainData, rivers: readonly LavaRiver[], roads: readonly Road[] = data.roads): void {
+  if (!rivers.length || !fordsOn(data)) return
   const g = gridOf(data)
-  for (const road of data.roads) {
+  for (const road of roads) {
     const added: RoadFord[] = []
     let open: RoadFord | null = null
     road.points.forEach((p, i) => {
@@ -476,9 +491,10 @@ function markFords(data: TerrainData, rivers: readonly LavaRiver[]): void {
  */
 /** How far above standing water the ground must be for a road on it, m. */
 const SHORE_CLEAR = 0.4
-/** The standing water at (x, z) when the roads are laid: the sea, and any lake or pool already made. */
-function waterAt(data: TerrainData, x: number, z: number): number {
-  return lavaSurfaceAt(data.lava, x, z, isLandlocked(data.settings) ? -Infinity : 0)
+
+/** Fords exist only where a world has them, and lava never fords (lava.ts fordsOn). */
+function fordsOn(data: TerrainData): boolean {
+  return data.settings.fords > 0 && data.settings.kind !== KIND_VOLCANIC
 }
 
 export function playerRoad(data: TerrainData, line: readonly number[]): Road | null {
@@ -490,8 +506,11 @@ export function playerRoad(data: TerrainData, line: readonly number[]): Road | n
     for (let k = 0; k < steps; k++) pts.push({ x: ax + (bx - ax) * (k / steps), z: az + (bz - az) * (k / steps) })
   }
   pts.push({ x: line[line.length - 2], z: line[line.length - 1] })
-  // A road does not run underwater: it starts at its first dry point and stops at the shore.
-  const wet = (p: { x: number; z: number }): boolean => groundAt(g, p.x, p.z) < waterAt(data, p.x, p.z) + SHORE_CLEAR
+  // A road does not run underwater: it starts at its first dry point and stops at the shore. Where
+  // the world has fords it runs on through a river, as the world's own roads do.
+  const standing = fordsOn(data) ? { ...data.lava, rivers: [] } : data.lava
+  const sea = isLandlocked(data.settings) ? -Infinity : 0
+  const wet = (p: { x: number; z: number }): boolean => groundAt(g, p.x, p.z) < lavaSurfaceAt(standing, p.x, p.z, sea) + SHORE_CLEAR
   const first = pts.findIndex(p => !wet(p))
   if (first < 0) return null
   let end = first
@@ -539,7 +558,9 @@ export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number 
   // flattenRoads keeps its targets per call but reads data.roadDist, so the new roads are graded
   // on their own distance field and a copy of the ground, then blended in. Near a world road the
   // blend fades out (as the monument approach does), so its bed is left as it was and the new
-  // road, whose end already takes that road's height, meets it level.
+  // road, whose end already takes that road's height, meets it level. It fades out the same way on
+  // ground a base or a landmark stands on, and at a river's banks, so the road runs up to the one and
+  // fords the other without moving either.
   const before = data.heights.slice()
   const oldDist = data.roadDist
   const fresh = new Float32Array(oldDist.length).fill(ROAD_DIST_CAP)
@@ -547,10 +568,19 @@ export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number 
   flattenRoads(data, roads)
   data.roadDist = oldDist
   const h = data.heights
+  const standing = structureHold(data), river = riverHold(data)
+  const fords = fordsOn(data), onlyRivers = { ...data.lava, lake: null, pools: [] }
   for (let i = 0; i < h.length; i++) {
     if (fresh[i] >= ROAD_DIST_CAP) continue
-    const join = smooth(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, oldDist[i])
+    const held = Math.max(standing ? standing[i] : 0, river ? river[i] : 0)
+    const join = smooth(ROAD_FLAT_HALF, ROAD_FLAT_HALF + ROAD_SHOULDER, oldDist[i]) * (1 - held)
     h[i] = before[i] + (h[i] - before[i]) * join
+    // Where it crosses one of the world's rivers the bed comes up to a ford under it (lava does not ford).
+    if (fords && river && river[i] > 0 && fresh[i] < ROAD_FLAT_HALF + 6) {
+      const n = data.resolution
+      const floor = lavaSurfaceAt(onlyRivers, (i % n) * data.cell - data.size / 2, Math.floor(i / n) * data.cell - data.size / 2, -Infinity) - FORD_DEPTH
+      if (floor > h[i]) h[i] += (floor - h[i]) * smooth(ROAD_FLAT_HALF + 6, ROAD_FLAT_HALF, fresh[i])
+    }
     if (fresh[i] < oldDist[i]) oldDist[i] = fresh[i]
   }
   sealEdges(gridOf(data))
@@ -559,15 +589,22 @@ export function applyPlayerRoads(data: TerrainData, paths: PlayerPaths): number 
     oldDist[i * g.n + g.m] = oldDist[i * g.n]
     oldDist[g.m * g.n + i] = oldDist[i]
   }
+  // Where the ground was held, wholly or in part, the road's line is the ground as it now lies.
+  for (const road of roads) {
+    for (const p of road.points) {
+      if (holdAt(data, standing, p.x, p.z) > 0 || holdAt(data, river, p.x, p.z) > 0) p.y = groundAt(g, p.x, p.z)
+    }
+  }
   data.roads.push(...roads)
+  markFords(data, data.lava.rivers, roads)
   return roads.length
 }
 
-/** Roads: straight after the world's own roads, before water, so rivers ford them. */
+/** Roads: on the finished planet and the player's shaping, before the player's water, so rivers ford them. */
 export function playerRoadsPass(paths: PlayerPaths): TerrainPass {
   return { name: 'player-roads', run: data => { applyPlayerRoads(data, paths) } }
 }
-/** Rivers: once the world's own rivers, lakes and pools exist, before anything grows. */
+/** Rivers: once every other river, lake and pond exists, before anything grows. */
 export function playerRiversPass(paths: PlayerPaths, tuning?: PathTuning): TerrainPass {
   return { name: 'player-rivers', run: data => { applyPlayerRivers(data, paths, tuning) } }
 }

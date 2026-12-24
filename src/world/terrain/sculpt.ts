@@ -5,9 +5,12 @@
  * raise hills, carve valleys".
  *
  * A world's ground is generated from its seed, so a player's shaping is kept as a short list of
- * brush stamps and applied as one more generation pass, straight after the planet's own shape.
- * Everything that follows reads the shaped ground: the sea floods what is carved below it, roads
- * route across it, lakes, bases and plants are placed on it. Nothing downstream needs to know.
+ * brush stamps and applied as one more generation pass, once the planet has made its ground and
+ * placed its roads, lakes, landmarks and bases (generate.ts playerPasses). So a brush changes the
+ * ground it touches and nothing else: no lake or base picks another site because a hollow was dug.
+ * What stands at a fixed height keeps the ground under it (heldGround.ts), the planet's rivers and
+ * lake shores keep theirs, and roads ride over what is raised or dug beneath them. Plants grow last,
+ * on the shaped ground, and the sea floods what is carved below it.
  *
  * The stamps travel with the request to the terrain worker, so a shaped world still generates
  * off the main thread.
@@ -19,6 +22,8 @@
  * surface, the swimming, the wakes and the maps already know it. On a lava planet it is lava.
  */
 import type { TerrainData, TerrainPass } from './generate'
+import { zoneTop } from './elevationZones'
+import { HELD, riverHold, structureHold } from './heldGround'
 import { carveLake } from './inlandLakes'
 import { wrapCoord } from '../../../shared/wrap'
 import { PAD_VEGETATION_CLEAR } from './roadConstants'
@@ -168,7 +173,8 @@ export function applySculpt(data: TerrainData, stamps: readonly SculptStamp[]): 
 /**
  * Pour the ponds: for each pond stamp, find the level the hollow under it can hold, deepen the
  * hollow's bed a little so there is always water to see, and add it to the world's pools.
- * A dry planet has nothing to pour. A pond that would reach a road is left out.
+ * A dry planet has nothing to pour. A pond that would reach a road, or ground a base or a landmark
+ * stands on, is left out.
  */
 export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): void {
   if (data.settings.dry > 0) return
@@ -177,6 +183,7 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
   const half = size / 2
   const wrap = (i: number): number => ((i % m) + m) % m
   const cellAt = (x: number, z: number): number => wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))
+  const held = structureHold(data)
   let made = 0
   for (const stamp of stamps) {
     if (stamp.t !== SCULPT.pond) continue
@@ -193,14 +200,15 @@ export function applyPonds(data: TerrainData, stamps: readonly SculptStamp[]): v
     if (!Number.isFinite(rim)) continue
     const reach = Math.ceil(radius / cell)
     const ci = Math.round((s.x + half) / cell), cj = Math.round((s.z + half) / cell)
-    let road = false
-    for (let dj = -reach; dj <= reach && !road; dj++) {
+    let taken = false
+    for (let dj = -reach; dj <= reach && !taken; dj++) {
       for (let di = -reach; di <= reach; di++) {
         if (Math.hypot(di, dj) * cell > radius) continue
-        if (data.roadDist[wrap(cj + dj) * n + wrap(ci + di)] < POND_ROAD_CLEAR) { road = true; break }
+        const i = wrap(cj + dj) * n + wrap(ci + di)
+        if (data.roadDist[i] < POND_ROAD_CLEAR || (held && held[i] > HELD)) { taken = true; break }
       }
     }
-    if (road) continue
+    if (taken) continue
     // Nor over an arrival pad: its water stays clear of the pad's staging surface by POND_PAD_CLEAR (#542).
     // Near home is fine; on the pad, where a player arrives, it is not.
     if (pondCoversPad(data, s.x, s.z, s.r)) continue
@@ -229,7 +237,88 @@ export function pondPass(stamps: readonly SculptStamp[]): TerrainPass {
   return { name: 'ponds', run: data => applyPonds(data, stamps) }
 }
 
-/** The pass: runs straight after the planet's own shape, before anything is placed on it. */
+/** Ground round a lake keeps at least this far over its water, m, out to this far past the lake's edge, m. */
+const SHORE_KEEP = 0.5
+const SHORE_REACH = 12
+
+/**
+ * Give back what the brushes may not take: the ground under what stands on it, the beds and banks of
+ * the planet's rivers, and the shores that hold its lakes in. `before` is the ground as the planet made it.
+ */
+function keepNatural(data: TerrainData, before: Float32Array): void {
+  const { heights, resolution: n, cell, size } = data
+  const standing = structureHold(data), river = riverHold(data)
+  if (standing || river) {
+    for (let i = 0; i < heights.length; i++) {
+      if (heights[i] === before[i]) continue
+      const hold = Math.max(standing ? standing[i] : 0, river ? river[i] : 0)
+      if (hold > 0) heights[i] = before[i] + (heights[i] - before[i]) * (1 - hold)
+    }
+  }
+  const m = n - 1, half = size / 2
+  const wrap = (i: number): number => ((i % m) + m) % m
+  for (const lake of data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools) {
+    const inner = lake.radius * 0.8, outer = lake.radius + SHORE_REACH
+    const cx = (lake.x + half) / cell, cz = (lake.z + half) / cell
+    const span = Math.min(m >> 1, Math.ceil(outer / cell))
+    for (let iz = Math.floor(cz) - span; iz <= Math.ceil(cz) + span; iz++) {
+      const row = wrap(iz) * n
+      for (let ix = Math.floor(cx) - span; ix <= Math.ceil(cx) + span; ix++) {
+        const d = Math.hypot(ix - cx, iz - cz) * cell
+        if (d < inner || d > outer) continue
+        const i = row + wrap(ix)
+        const least = Math.min(before[i], lake.surface + SHORE_KEEP)
+        if (heights[i] < least) heights[i] = least
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    heights[i * n + m] = heights[i * n]
+    heights[m * n + i] = heights[i]
+  }
+}
+
+/** Set what lies on the ground back on it: road lines (drivers and bots read their heights) and ground fires. */
+function settleOnGround(data: TerrainData, before: Float32Array): void {
+  const { heights, resolution: n, cell, size } = data
+  const m = n - 1, half = size / 2
+  const wrap = (i: number): number => ((i % m) + m) % m
+  const lift = (x: number, z: number): number => {
+    const fx = (x + half) / cell, fz = (z + half) / cell
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
+    let sum = 0
+    for (const [i, j, w] of [[ix, iz, (1 - tx) * (1 - tz)], [ix + 1, iz, tx * (1 - tz)], [ix, iz + 1, (1 - tx) * tz], [ix + 1, iz + 1, tx * tz]] as const) {
+      const k = wrap(j) * n + wrap(i)
+      sum += (heights[k] - before[k]) * w
+    }
+    return sum
+  }
+  const moved = new Set<object>()
+  for (const road of data.roads) {
+    for (const p of road.points) {
+      // Two roads can share a point where they meet: it moves once.
+      if (moved.has(p)) continue
+      moved.add(p)
+      p.y += lift(p.x, p.z)
+    }
+  }
+  const ground = (x: number, z: number): number => before[wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))]
+  // A flame on a lava lake stays on the lake; one on the ground rises and falls with it.
+  for (const v of data.vents) if (Math.abs(v.y - ground(v.x, v.z)) < 3) v.y += lift(v.x, v.z)
+}
+
+/** The pass: runs once the planet has placed everything of its own but its plants. */
 export function sculptPass(stamps: readonly SculptStamp[]): TerrainPass {
-  return { name: 'sculpt', run: data => applySculpt(data, stamps) }
+  return {
+    name: 'sculpt',
+    run(data) {
+      // The bands of forest, rock and snow are measured against the planet's own high ground. Read
+      // from the shaped ground they would all shift a little, everywhere, at every brush stroke.
+      data.layout = { ...data.layout, zoneTop: zoneTop(data) }
+      const before = data.heights.slice()
+      applySculpt(data, stamps)
+      keepNatural(data, before)
+      settleOnGround(data, before)
+    },
+  }
 }

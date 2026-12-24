@@ -16,6 +16,7 @@ import { SCULPT, pondCoversPad } from '../../src/world/terrain/sculpt'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { groundIsHeld } from '../../src/world/terrain/heldGround'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -37,13 +38,15 @@ const treesOf = (d: TerrainData) => {
   for (let i = 0; i < d.trees.length; i += TREE_STRIDE) out.set(`${d.trees[i].toFixed(2)},${d.trees[i + 2].toFixed(2)}`, d.trees[i + 4])
   return out
 }
-/** Dry ground with trees about it, well clear of roads and water. */
+/** Dry ground with trees about it, clear of roads (roadDist stops counting at 64 m), water and whatever stands. */
 function site(d: TerrainData): { x: number; z: number } {
   const half = d.size / 2
   for (let i = 0; i < d.trees.length; i += TREE_STRIDE * 3) {
     const x = d.trees[i], z = d.trees[i + 2]
     const gi = Math.round((z + half) / d.cell) * d.resolution + Math.round((x + half) / d.cell)
-    if (d.roadDist[gi] > 80 && d.trees[i + 1] > 10) return { x, z }
+    if (d.roadDist[gi] < 60 || d.trees[i + 1] < 10 || groundIsHeld(d, x, z)) continue
+    if (d.lava.pools.some(p => far(d, x, z, p.x, p.z) < p.radius + 120)) continue
+    return { x, z }
   }
   throw new Error('no wooded dry site on the test world')
 }

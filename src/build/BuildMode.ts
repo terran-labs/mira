@@ -49,6 +49,8 @@ export interface BuildHost {
   /** Ground height, and the liquid surface above it (-Infinity where there is none). */
   heightAt(x: number, z: number): number
   liquidHeightAt(x: number, z: number): number
+  /** True where a base, a landmark or an arrival pad stands: that ground keeps its shape (heldGround.ts). */
+  groundHeld?(x: number, z: number): boolean
   /** The world's architectural look. */
   look(): number
   /** Names the world, so each world keeps its own save. */
@@ -748,7 +750,7 @@ export class BuildMode {
       const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
       this.host.setPreview({
         ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z)) : [])] },
+        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])] },
       })
       this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
@@ -1077,7 +1079,8 @@ export class BuildMode {
       action = 'Shape'
       can = !!hit && this.land.length < MAX_STAMPS
       text = this.land.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
-        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads.`
+        : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
+        : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap a hollow, then press Shape.' : 'Click a hollow.'} Carve one first on high ground. Ponds keep clear of roads, bases and landmarks.`
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
     } else if (this.tool === 'erase') {
       action = 'Remove'

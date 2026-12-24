@@ -304,7 +304,7 @@ describe('paths in a generated world', () => {
     for (const p of road.points) {
       const k = Math.round((p.z + half) / a.cell) * n + Math.round((p.x + half) / a.cell)
       expect(a.roadDist[k]).toBeLessThan(a.cell)
-      expect(Math.abs(a.heights[k] - p.y)).toBeLessThan(1.5)
+      expect(Math.abs(groundAt(a, p.x, p.z) - p.y), `road at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeLessThan(1.5)
     }
   })
 })

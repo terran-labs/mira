@@ -24,7 +24,7 @@
  */
 import { hasPonds, pondPass, sculptPass, type SculptStamp } from './sculpt'
 import { keepOffPass, scatterPass, type KeepOut, type ScatterStamp } from './scatter'
-import { hasPaths, playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
+import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } from './playerPaths'
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestPass } from './forest'
@@ -296,6 +296,8 @@ export interface TerrainLayout {
   spawnRadius: number
   /** Height of the flat summit the rim road runs on. */
   summitHeight: number
+  /** On a world a player has shaped, what the elevation bands were measured against before (elevationZones.ts zoneTop). */
+  zoneTop?: number
   /** Arrival and scenic endpoints used to route the outer road network. */
   routeAnchors: SpawnPad[]
   /** Only the arrival endpoint has a graded pad. */
@@ -1599,56 +1601,31 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
 }
 
 /**
- * A world's passes with what the player made by hand inserted where each belongs (#542): sculpting
- * and ponds (sculpt.ts), roads and rivers (playerPaths.ts), painted plants (scatter.ts). With none
- * of these the list is returned unchanged.
+ * A world's passes with what the player made by hand inserted (#542): sculpting and ponds
+ * (sculpt.ts), roads and rivers (playerPaths.ts), painted plants (scatter.ts). With none of these the
+ * list is returned unchanged.
+ *
+ * The planet comes first and whole: its ground, roads, water, landmarks, caves and bases. Only then
+ * does the player's work go on, and the forest last, on the ground as it now is. So an edit changes
+ * the ground it touches: nothing the planet placed can move because of it (heldGround.ts). It also
+ * means everything before the first player pass is the same at every edit of one world.
  */
 export function playerPasses(base: TerrainPass[], options: Pick<GenerateOptions, 'sculpt' | 'paths' | 'pathTuning' | 'scatter' | 'scatterKeepOut'>): TerrainPass[] {
-  let passes = base
-  if (options.sculpt?.length) {
-    // Before the roads where a world lays them, else straight after its first shaping pass.
-    const roads = passes.indexOf(roadsPass)
-    const at = roads > 0 ? roads : 1
-    passes = [...passes.slice(0, at), sculptPass(options.sculpt), ...passes.slice(at)]
-    if (hasPonds(options.sculpt)) {
-      // After the world's own lakes and pools, which reset and fill the list a pond joins.
-      const after = Math.max(passes.indexOf(lavaPass), passes.indexOf(inlandLakesPass))
-      const forest = passes.indexOf(forestPass)
-      const pour = after >= 0 ? after + 1 : forest >= 0 ? forest : passes.length
-      passes = [...passes.slice(0, pour), pondPass(options.sculpt), ...passes.slice(pour)]
-    }
-  }
-  if (hasPaths(options.paths)) {
-    const paths = options.paths
-    if (paths.r.length) {
-      // Straight after the world's own roads, so they are graded and painted with them and the
-      // water, bases and forest that follow keep clear of them; else after the first shaping.
-      const roads = passes.indexOf(roadsPass)
-      // With no road pass of its own (the glacial basin), straight after the player's sculpting, so it never reshapes them.
-      const sculpted = passes.findIndex(p => p.name === 'sculpt')
-      const at = roads >= 0 ? roads + 1 : sculpted >= 0 ? sculpted + 1 : 1
-      passes = [...passes.slice(0, at), playerRoadsPass(paths), ...passes.slice(at)]
-    }
-    if (paths.s.length) {
-      // Once the world's own rivers, lakes, cascades and the player's ponds exist (a river ends in
-      // them), and before anything is built or grown beside it.
-      const after = Math.max(...[lavaPass, inlandLakesPass, archipelagoCascadesPass].map(p => passes.indexOf(p)), ...passes.map((p, i) => p.name === 'ponds' ? i : -1))
-      const forest = passes.indexOf(forestPass)
-      const at = after >= 0 ? after + 1 : forest >= 0 ? forest : passes.length
-      passes = [...passes.slice(0, at), playerRiversPass(paths, options.pathTuning), ...passes.slice(at)]
-    }
-  }
-  if (options.scatterKeepOut?.some(k => !k.vehicle)) {
-    // The world's own trees keep off the player's built pieces: straight after the forest.
-    const forest = passes.indexOf(forestPass)
-    const at = forest >= 0 ? forest + 1 : passes.length
-    passes = [...passes.slice(0, at), keepOffPass(options.scatterKeepOut), ...passes.slice(at)]
-  }
-  if (options.scatter?.length) {
-    // Last: after the forest (every world ends with it) and the keep-off, once every generated plant stands.
-    passes = [...passes, scatterPass(options.scatter, options.scatterKeepOut ?? [])]
-  }
-  return passes
+  const ground: TerrainPass[] = []
+  if (options.sculpt?.length) ground.push(sculptPass(options.sculpt))
+  // Roads before anything is poured: a pond keeps clear of them and a river fords them.
+  if (options.paths?.r.length) ground.push(playerRoadsPass(options.paths))
+  if (options.sculpt?.length && hasPonds(options.sculpt)) ground.push(pondPass(options.sculpt))
+  // Rivers last: one ends in the lakes, ponds and rivers already there.
+  if (options.paths?.s.length) ground.push(playerRiversPass(options.paths, options.pathTuning))
+  // The world's own trees keep off the player's built pieces: straight after the forest.
+  const plants: TerrainPass[] = options.scatterKeepOut?.some(k => !k.vehicle) ? [keepOffPass(options.scatterKeepOut)] : []
+  // Painted plants after every generated one stands.
+  if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
+  if (!ground.length && !plants.length) return base
+  const forest = base.indexOf(forestPass)
+  const at = forest >= 0 ? forest : base.length
+  return [...base.slice(0, at), ...ground, ...base.slice(at), ...plants]
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */

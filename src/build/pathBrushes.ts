@@ -10,7 +10,8 @@
  * its colliders, roads, water and maps all follow them.
  */
 import { hasMarsOceans, KIND_VOLCANIC, currentTerrainSettings } from '../world/terrain/settings'
-import { MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, pathTuning, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
+import { freeSource } from '../world/terrain/heldGround'
+import { HELD_WALL, MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, pathTuning, walkCourse, type PlayerPaths } from '../world/terrain/playerPaths'
 import type { DeckSpec } from '../world/architecture/grammar'
 import { pathsFor, savePaths } from './pathStore'
 
@@ -135,12 +136,15 @@ export function courseKey(x: number, z: number): string {
 
 export function coursePreview(
   x: number, z: number, ground: (x: number, z: number) => number, liquid: (x: number, z: number) => number,
+  held: (x: number, z: number) => boolean = () => false,
 ): DeckSpec[] {
   const y0 = ground(x, z)
+  const from = freeSource(held, x, z)
+  if (!from) return []
   const course = walkCourse({
-    ground,
+    ground: (cx, cz) => ground(cx, cz) + (held(cx, cz) ? HELD_WALL : 0),
     stop: (cx, cz, here) => liquid(cx, cz) > here + 0.2 ? { end: 'water' } : null,
-  }, x, z, pathTuning().length)
+  }, from.x, from.z, pathTuning().length)
   const primitives: DeckSpec[] = []
   let since = Infinity
   for (let i = 0; i < course.points.length; i++) {
