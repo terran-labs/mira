@@ -29,7 +29,9 @@ import {
   onHeroCliffKitReady, registerHeroCliffRenderer,
   type HeroCliffKitId, type HeroCliffMaterialBundle, type LoadedHeroCliffKit,
 } from './heroCliffKit'
+import { sameValue, type GroundTiles } from './groundTiles'
 import type { HeightSampler } from './sampler'
+import { snowKey } from './snowKey'
 import { composeBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
@@ -157,6 +159,9 @@ export class TerrainOutcroppings implements System {
   private batches: ArchetypeBatch[] = []
   private readonly candidates: MobilePick[] = []
   private talus?: ShoreBoulders
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
+  private items: readonly TerrainOutcropping[] = []
+  private snow = ''
   /** The talus as drawn, collided and listed for bots: one array feeds all three (#821). */
   talusStones: readonly GraniteInstance[] = []
   private cliffView: CliffView | null = null
@@ -261,17 +266,38 @@ export class TerrainOutcroppings implements System {
     return assets
   }
 
-  rebuild(): void {
-    this.clear()
-    const data = this.sampler.data
-    this.size = data.size
-    const recipe = this.recipes.find(r => r.matches(data)) ?? null
-    this.activeRecipe = recipe
-    if (!recipe) return
+  rebuild(changed: GroundTiles | null = null): void {
+    for (const _ of this.rebuildSteps(changed)) { /* All of it now. */ }
+  }
 
-    const anchors = recipe.plant(data, this.sampler)
-    const procedural = usesButtresses(recipe)
+  /**
+   * The same, a piece at a time: laying the cliffs out is most of the work, and touches nothing that
+   * stands. `changed` is where a reshape moved the ground (null: another world). Cliffs and talus that
+   * come out as they are, on ground that did not move, keep their meshes and colliders (#542).
+   */
+  *rebuildSteps(changed: GroundTiles | null = null): Generator<undefined> {
+    const data = this.sampler.data
+    const recipe = this.recipes.find(r => r.matches(data)) ?? null
+    const procedural = !!recipe && usesButtresses(recipe)
+    const anchors = recipe ? recipe.plant(data, this.sampler) : []
+    yield
     const items = procedural ? composeBands(this.sampler, anchors) : anchors
+    yield
+    const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
+    // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
+    const debris = procedural && assets ? outsideCliffs(plantTalus(data, this.sampler, items), items, assets.geometries[0], data.size) : []
+    const snow = snowKey(data)
+    if (changed && recipe === this.activeRecipe && data.size === this.size && snow === this.snow && this.stands(items, debris, changed)) {
+      assets?.matBundle.syncTerrain?.(data)
+      return
+    }
+    yield
+    this.clear()
+    this.size = data.size
+    this.activeRecipe = recipe
+    this.items = items
+    this.snow = snow
+    if (!recipe) return
     this.lastActive = items.length > 0
     if (!items.length) return
 
@@ -295,8 +321,6 @@ export class TerrainOutcroppings implements System {
     }
 
     if (procedural) {
-      // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses.
-      const debris = outsideCliffs(plantTalus(data, this.sampler, items), items, geometries[0], data.size)
       this.talusStones = debris
       if (debris.length) {
         this.talus ??= new ShoreBoulders(this.scene, true)
@@ -368,6 +392,12 @@ export class TerrainOutcroppings implements System {
       if (loaded) this.applyHeroCliffKit(loaded)
       else void ensureHeroCliffKitLoaded(recipe.heroCliffKitId)
     }
+  }
+
+  private stands(items: readonly TerrainOutcropping[], debris: readonly GraniteInstance[], changed: GroundTiles): boolean {
+    return sameValue(this.items, items, true) && sameValue(this.talusStones, debris, true)
+      && !items.some(it => changed.touches(it.x, it.z, Math.max(it.radius, it.sx, it.sz) * 1.5 + 8))
+      && !debris.some(s => changed.touches(s.x, s.z, s.radius + 8))
   }
 
   /**
@@ -785,6 +815,7 @@ export class TerrainOutcroppings implements System {
   private clear(): void {
     this.talus?.clear()
     this.talusStones = []
+    this.items = []
     this.cliffView = null
     for (let i = 0; i < this.solidSpecs.length; i++) {
       const c = this.solidSpecs[i].collider

@@ -19,6 +19,7 @@ import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
 import { worldGravity } from '../../../shared/params'
 import { seaLevel, seaSettled } from '../seaLevel'
+import { type GroundTiles, sameValue } from './groundTiles'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { Emitters } from '../../fx/Emitters'
@@ -137,6 +138,24 @@ export function apronGeometry(ground: Ground, hole = ground.size / 2): THREE.Buf
   geometry.setIndex(new THREE.BufferAttribute(index, 1))
   geometry.computeBoundingSphere()
   return geometry
+}
+
+/** Everything that says where a world's lakes, rivers and pools are. */
+const waterPlan = (data: TerrainData) => ({ lava: data.lava, caves: data.caves, caverns: data.caverns, ascent: data.alpineAscent })
+
+/** Metres of bank a lake or a river is fitted to. */
+const BANK_REACH = 16
+/** True when any inland water, or the bank it is fitted to, may stand on changed ground. */
+function waterOn(changed: GroundTiles, data: TerrainData): boolean {
+  const { lake, pools, rivers } = data.lava
+  const disc = (d: { x: number; z: number; radius: number } | null | undefined) => !!d && changed.touches(d.x, d.z, d.radius + BANK_REACH)
+  return disc(lake) || pools.some(disc)
+    || rivers.some(r => disc(r.source) || r.points.some((p, i) => {
+      const q = r.points[i + 1] ?? p, reach = r.width / 2 + BANK_REACH
+      return changed.touchesBox(Math.min(p.x, q.x) - reach, Math.min(p.z, q.z) - reach, Math.max(p.x, q.x) + reach, Math.max(p.z, q.z) + reach)
+    }))
+    || (data.caves ?? []).some(c => c.poolRadius > 0 && changed.touches(c.poolX, c.poolZ, c.poolRadius + BANK_REACH))
+    || (data.caverns ?? []).some(c => disc(c.magmaPool))
 }
 
 /** Shift a mesh by whole tiles in x and z, keeping its world-metre uvs continuous. */
@@ -779,9 +798,30 @@ export class Volcanics implements System {
     return bed
   }
 
-  /** Explicit rebuilds always replace the ground, even if the sampler is unchanged. */
-  rebuild(): void {
+  /** What the lakes and rivers standing were made from, besides the ground itself. */
+  private laid: { water: ReturnType<typeof waterPlan>; gravity: number; speed: number; level: number; sea: number } | null = null
+
+  /**
+   * Explicit rebuilds always replace the ground, even if the sampler is unchanged. `changed`: where a
+   * reshape moved it (null: another world). Water on ground that did not move stays as it is, over a new
+   * bed (#542). True when it stayed.
+   */
+  rebuild(changed: GroundTiles | null = null): boolean {
+    const data = this.sampler.data, was = this.laid
+    if (changed && was && this.bed && !this.pendingInland && was.gravity === worldGravity.value && was.speed === waterRiverMaxSpeed.value
+      && was.level === Math.round(qualityLevel.value) && Object.is(was.sea, seaLevel()) && seaSettled()
+      && sameValue(was.water, waterPlan(data), true) && !waterOn(changed, data)) {
+      this.bed = this.groundFor(data, false)
+      for (const w of [this.newSea, this.newRiver, this.lavaSea, this.lavaRiver, this.calmLake, this.ascentLake]) w?.setBed(this.bed)
+      this.newSea.setCanopy?.(data)
+      if (this.hasCalmLake) this.calmLake?.setCanopy?.(data)
+      setWaterSplitBed(this.bed)
+      this.ambient.setBed(this.bed)
+      return true
+    }
     this.rebuildSurfaces(false)
+    this.laid = { water: waterPlan(data), gravity: worldGravity.value, speed: waterRiverMaxSpeed.value, level: Math.round(qualityLevel.value), sea: this.builtSea }
+    return false
   }
 
   private addMesh(

@@ -314,6 +314,8 @@ export class ClipmapField {
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   private _cavityPending = false
+  /** Packed by prepareSteps, waiting for its update(). */
+  private ready: { data: TerrainData; cavity: boolean; holes: boolean; packed: { rgba: Float32Array; relief: number } } | null = null
   private revision = 0
   private disposed = false
   constructor() {
@@ -326,6 +328,15 @@ export class ClipmapField {
     return this._cavityPending
   }
 
+  /** Pack `data` before it is the ground, a part a step: the update() that follows only hands it over (#542). */
+  *prepareSteps(data: TerrainData): Generator<void> {
+    const cavity = this.cavity.value > 0.5 || this._cavityPending, holes = this.holes.value > 0.5
+    bakeCanopyCover(data)
+    yield
+    if (cavity) { cachedCavity(data); yield }
+    this.ready = { data, cavity, holes, packed: packClipmapWithRelief(data, cavity, holes) }
+  }
+
   update(data: TerrainData, options?: ClipmapUpdateOptions) {
     if (this.disposed) return
     const n = data.resolution - 1
@@ -336,7 +347,10 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const packed = packClipmapWithRelief(data, wantCavity, this.holes.value > 0.5)
+    const holes = this.holes.value > 0.5, ready = this.ready
+    this.ready = null
+    const packed = ready && ready.data === data && ready.cavity === wantCavity && ready.holes === holes
+      ? ready.packed : packClipmapWithRelief(data, wantCavity, holes)
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n

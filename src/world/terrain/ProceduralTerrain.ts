@@ -26,7 +26,8 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
-import { createTerrainColliders, recenterTerrainColliders } from './collider'
+import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders } from './collider'
+import { type GroundTiles, NotingSampler, changedGround, movedShore, movedThings, sameValue } from './groundTiles'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
@@ -115,7 +116,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 const CONIFER_PREP_WAIT_MS = 2500
 import { createWorldFauna, hasWorldFaunaRecipe, type WorldFaunaHandle } from '../creatures/worldFauna'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
+import { TREE_STRIDE, forestOccupancy, plannedTrees } from './forest'
 import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles } from '../../vehicles/Vehicle'
@@ -218,6 +219,8 @@ export class ProceduralTerrain implements Terrain {
   private disposed = false
   private waterLevelMapVersion = -1
   private waterLevelMapBuild = 0
+  /** The map drawn is a finished one for the water standing: a reshape elsewhere may leave it. */
+  private waterLevelMapWhole = false
   private readonly unsubscribeSeaLevel: () => void
 
   /**
@@ -293,31 +296,41 @@ export class ProceduralTerrain implements Terrain {
   }
   private fauna?: WorldFaunaHandle
 
-  private refreshFauna(): void {
+  /** What the animals living here planned their rounds from. Their ground keeps following the world. */
+  private faunaPlan: { ground: NotingSampler; data: TerrainData; trees: ArrayLike<number>; rocks: number[]; habitat: unknown } | null = null
+
+  /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
+  private refreshFauna(changed: GroundTiles | null = null): void {
+    const data = this.data, trees = plannedTrees(data), habitat = this.lakeFloor?.habitat()
+    const rocks = [this.marsRocks, this.outcroppings, this.lakeFloor].flatMap(s => s ? [...s.obstacles()].flatMap(o => [o.x, o.radius, o.z]) : [])
+    const plan = this.faunaPlan
+    if (changed && this.fauna && plan && sameValue(plan.data.lava, data.lava, true) && sameValue(plan.data.caves, data.caves, true)
+      && sameValue(plan.habitat, habitat) && !changed.meets(plan.ground.asked)
+      && !movedThings(plan.trees, trees, TREE_STRIDE, data.size).meets(plan.ground.asked)
+      && !movedThings(plan.rocks, rocks, 3, data.size).meets(plan.ground.asked)) {
+      this.faunaPlan = { ground: plan.ground, data, trees, rocks, habitat }
+      return
+    }
     this.fauna?.dispose()
-    if (!hasWorldFaunaRecipe(this.data)) {
+    this.faunaPlan = null
+    if (!hasWorldFaunaRecipe(data)) {
       this.fauna = undefined
       return
     }
-    const forest = forestOccupancy(this.data)
-    const rocks = new SceneryOccupancy(this.data.size)
-    for (const o of this.marsRocks.obstacles()) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.outcroppings?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.lakeFloor?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
+    const forest = forestOccupancy(data)
+    const solid = new SceneryOccupancy(data.size)
+    for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
+    const ground = new NotingSampler(data)
     this.fauna = createWorldFauna({
-      data: this.data,
+      data,
       game: this.game,
-      sampler: this.sampler,
-      liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
-      lakeHabitat: this.lakeFloor?.habitat(),
+      sampler: ground,
+      liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
+      clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) },
+      lakeHabitat: habitat,
     })
+    ground.settle()
+    this.faunaPlan = { ground, data, trees, rocks, habitat }
   }
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private readonly volcanics: Volcanics
@@ -682,6 +695,7 @@ export class ProceduralTerrain implements Terrain {
       if (id === worldSeaKind.def.id || id === waterSeaFrozen.def.id) {
         if (id === worldSeaKind.def.id) this.lightLake()
         this.waterLevelMapVersion = -1
+        this.waterLevelMapWhole = false
         this.waterLevelMapBuild++
         clearWaterLevelMap()
         this.ensureWaterLevelMap()
@@ -700,6 +714,7 @@ export class ProceduralTerrain implements Terrain {
     })
     this.unsubscribeSeaLevel = onSeaSettled(() => {
       this.waterLevelMapVersion = -1
+      this.waterLevelMapWhole = false
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
     })
@@ -1150,21 +1165,26 @@ export class ProceduralTerrain implements Terrain {
   skyAccessBootMs = 0
   skyAccessBytes = 0
   skyAccessBuilt = 0
+  /** The caves whose darkness is laid out: the grids building stop when it is another world's. */
+  private skyAccessOf: object | null = null
   /**
    * Lay out every enclosed space's sky access grid at world build (cheap: an allocation and an
    * upload of zeros, which reads as open sky), then build the grids in 3 ms slices from the first
    * frames, nearest the camera first. Each cave's darkness fades in as its grid lands (#715).
    */
-  private buildSkyAccess(): void {
+  private buildSkyAccess(changed: GroundTiles | null = null): void {
     const start = performance.now()
     const enclosures: Enclosure[] = this.data.settings?.caves ? worldEnclosures(this.data) : []
-    this.skyAccessBytes = beginSkyAccess(enclosures.map(enclosureFrame), this.data.size)
+    const frames = enclosures.map(enclosureFrame), spaces = { caves: this.data.caves, caverns: this.data.caverns, frames }
+    // A reshape that left every cave alone keeps their darkness, built or still building (#542).
+    if (changed && sameValue(this.skyAccessOf, spaces, true) && !frames.some(f => changed.touches(f.centreX, f.centreZ, f.radius + 32))) return
+    this.skyAccessOf = spaces
+    this.skyAccessBytes = beginSkyAccess(frames, this.data.size)
     this.skyAccessBootMs = performance.now() - start
     this.skyAccessMs = 0
     this.skyAccessBuilt = 0
     if (enclosures.length === 0) return
-    const ver = this.version
-    const live = () => !this.disposed && this.version === ver
+    const live = () => !this.disposed && this.skyAccessOf === spaces
     const self = this
     function* steps(): Generator<undefined, void, unknown> {
       const started = new Set<number>()
@@ -1244,10 +1264,19 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       mark = performance.now()
     }
-    // New ground under the sea: no glide across it, the sea simply stands at the setting.
-    snapSeaLevel()
     const old = this.data
     const ready = this.prepared.get(key)
+    const asked = token !== 0 && token === this.reshapeToken
+    if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
+      // The drawn ground is packed before it is stood on, so both change in the same frame (#542).
+      if (ready.realHoles) adoptRealHoleState(ready.data, ready.realHoles)
+      for (const _ of this.clip.field.prepareSteps(ready.data)) { yield; if (superseded()) return }
+      yield
+      if (superseded()) return
+      mark = performance.now()
+    }
+    // New ground under the sea: no glide across it, the sea simply stands at the setting.
+    snapSeaLevel()
     if (ready) {
       const spanStart = longFrames.start()
       try {
@@ -1279,6 +1308,7 @@ export class ProceduralTerrain implements Terrain {
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     this.mireFlora?.clear()
     this.sampler.data = this.data
+    if (this.faunaPlan) this.faunaPlan.ground.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
     this.look.setSummit(this.summitHeight())
@@ -1293,13 +1323,18 @@ export class ProceduralTerrain implements Terrain {
         this.clip.look.material.needsUpdate = true
       }
     }
+    // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
+    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
-      if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
-      this.colliderX = 0
-      this.colliderZ = 0
-      this.colliders = createTerrainColliders(this.game.world, this.data)
+      if (reshaping) this.colliders = reshapeTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
+      else {
+        if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
+        this.colliderX = 0
+        this.colliderZ = 0
+        this.colliders = createTerrainColliders(this.game.world, this.data)
+      }
       this.iceDirty = true; this.syncIce()
     } finally {
       longFrames.end('terrain.collider.replace', colliderStart)
@@ -1307,10 +1342,12 @@ export class ProceduralTerrain implements Terrain {
     stage('collider')
     this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
-    // A reshape of the same world is told apart from a rebuild, with the ground it replaced
-    // (regeneratedByReshape, groundRiseAt).
-    this.byReshape = token !== 0 && token === this.reshapeToken && !!old && old.seed === this.data.seed && old.size === this.data.size
-    this.before = this.byReshape && old ? new HeightSampler(old) : null
+    // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
+    this.byReshape = reshaping
+    this.before = reshaping ? new HeightSampler(old) : null
+    // What stands on this ground from here on compares itself with everything that moved since all of it last did.
+    const moved = reshaping ? changedGround(old, this.data) : null
+    const changed = this.owed = this.owed === undefined ? moved : moved && this.owed ? moved.add(this.owed) : null
     const listenersStart = longFrames.start()
     try {
       for (const l of this.listeners) l()
@@ -1319,8 +1356,10 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
     stage('listeners')
-    yield
-    if (superseded()) return
+    if (!reshaping) {
+      yield
+      if (superseded()) return
+    }
     mark = performance.now()
     if (this.data.size === old.size && this.data.resolution === old.resolution) {
       this.clip?.look.setSummit(this.summitHeight())
@@ -1341,8 +1380,9 @@ export class ProceduralTerrain implements Terrain {
     if (superseded()) return
     mark = performance.now()
     const volcanicsStart = longFrames.start()
+    let waterStands = false
     try {
-      this.volcanics.rebuild()
+      waterStands = this.volcanics.rebuild(changed)
     } finally {
       longFrames.end('terrain.rebuild.volcanics', volcanicsStart)
     }
@@ -1351,11 +1391,13 @@ export class ProceduralTerrain implements Terrain {
     if (superseded()) return
     mark = performance.now()
     // Build the local water field from the bodies just built, inside the covered rebuild.
-    this.waterLevelMapVersion = -1
-    const needWaterMap = this.needsWaterLevelMap()
+    // The same water with no shore moved has the same field: it stays.
+    const fieldStands = !!changed && waterStands && this.waterLevelMapWhole && !movedShore(changed, this.data, this.seaHere() + 1)
+    this.waterLevelMapVersion = fieldStands ? this.version : -1
+    const needWaterMap = this.needsWaterLevelMap() && !fieldStands
     const levelStart = longFrames.start()
     try {
-      if (!needWaterMap) clearWaterLevelMap()
+      if (!needWaterMap && !fieldStands) clearWaterLevelMap()
     } finally {
       longFrames.end('terrain.rebuild.waterLevel', levelStart)
     }
@@ -1382,36 +1424,22 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       mark = performance.now()
     }
-    const treesStart = longFrames.start()
-    try {
-      this.trees.rebuild()
-      this.monument.rebuild()
-      this.spaceBases.rebuild()
-      this.spawnPad.rebuild()
-      this.benthic.rebuild()
-      this.seabed.rebuild()
-      this.sunken.rebuild()
-      this.caves.rebuild()
-      this.arches.rebuild()
-      this.caverns.rebuild()
-      this.rtin.rebuild()
-      this.buildSkyAccess()
-      this.cascadeFerns.rebuild()
-      this.tropicFlora.rebuild()
-      this.grottos.rebuild()
-      this.mireFlora.rebuild()
-      this.starBlooms = undefined
-      this.biomeFlora.rebuild()
-      this.marsRocks.rebuild()
-      this.outcroppings.rebuild()
-      this.lakeFloor.rebuild()
-      this.glacialFlora.rebuild()
-      this.fireFlora = undefined
-      this.refreshFauna()
-      this.marsPebbles.rebuild()
-    } finally {
-      longFrames.end('terrain.rebuild.trees', treesStart)
+    // Under cover everything on the ground is made in one step. A reshape is watched, so it takes them one by one.
+    for (const standing = this.standingSteps(changed); ;) {
+      const treesStart = longFrames.start()
+      let done: boolean | undefined
+      try {
+        done = standing.next().done
+      } finally {
+        longFrames.end('terrain.rebuild.trees', treesStart)
+      }
+      if (done) break
+      if (!reshaping) continue
+      yield
+      if (superseded()) return
     }
+    // Lists of what stands, asked for while some of it was still being made, are made again.
+    this.staticObstacleVer = this.solidObstacleGridVer = this.landmarksVer = -1
     stage('trees')
     yield
     if (superseded()) return
@@ -1423,6 +1451,39 @@ export class ProceduralTerrain implements Terrain {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }
     stage('cover')
+    this.owed = undefined
+  }
+
+  /** The ground moved since everything on it was last made to match: undefined for none, null for all of it. */
+  private owed: GroundTiles | null | undefined
+
+  /** Everything that stands on the ground, one system a step. `changed`: see SpaceBaseSystem.rebuild. */
+  private *standingSteps(changed: GroundTiles | null): Generator<void> {
+    this.trees.rebuild(); yield
+    this.monument.rebuild(); yield
+    this.spaceBases.rebuild(changed); yield
+    this.spawnPad.rebuild(); yield
+    this.benthic.rebuild(); yield
+    this.seabed.rebuild(); yield
+    this.sunken.rebuild(); yield
+    this.caves.rebuild(); yield
+    this.arches.rebuild(); yield
+    this.caverns.rebuild(); yield
+    this.rtin.rebuild(); yield
+    this.buildSkyAccess(changed); yield
+    this.cascadeFerns.rebuild(); yield
+    this.tropicFlora.rebuild(); yield
+    this.grottos.rebuild(); yield
+    this.mireFlora.rebuild()
+    this.starBlooms = undefined; yield
+    this.biomeFlora.rebuild(); yield
+    this.marsRocks.rebuild(changed); yield
+    yield* this.outcroppings.rebuildSteps(changed); yield
+    this.lakeFloor.rebuild(undefined, changed); yield
+    this.glacialFlora.rebuild()
+    this.fireFlora = undefined; yield
+    this.refreshFauna(changed); yield
+    this.marsPebbles.rebuild()
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
@@ -2310,13 +2371,14 @@ export class ProceduralTerrain implements Terrain {
     return isLandlocked(this.data.settings) ? LANDLOCKED_SEA : seaLevel()
   }
 
-  private waterLevelMapSteps(version: number): Generator<void, number> {
+  private *waterLevelMapSteps(version: number): Generator<void, number> {
     const sea = this.seaHere()
     const wetSea = this.hasWaterSea()
     const lavaFlows = this.volcanics.flowsAreLava
     const build = ++this.waterLevelMapBuild
+    this.waterLevelMapWhole = false
     const isCurrent = () => !this.disposed && this.version === version && this.waterLevelMapBuild === build
-    return buildWaterLevelMapSteps(
+    const work = yield* buildWaterLevelMapSteps(
       this.data.size,
       wetSea ? sea : -Infinity,
       (x, z, ground) => {
@@ -2330,6 +2392,8 @@ export class ProceduralTerrain implements Terrain {
       undefined,
       isCurrent,
     )
+    if (isCurrent()) this.waterLevelMapWhole = true
+    return work
   }
 
   private ensureWaterLevelMap(): void {

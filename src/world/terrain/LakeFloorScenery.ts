@@ -41,6 +41,7 @@ import {
 } from '../creatures/worldFauna/lakeHabitat'
 import { swimHome } from '../creatures/worldFauna/speciesSmall'
 import type { TerrainData } from './generate'
+import { sameValue, type GroundTiles } from './groundTiles'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { hash2, smoothstep, subSeed } from './noise'
 import type { HeightSampler } from './sampler'
@@ -1230,6 +1231,8 @@ export class LakeFloorScenery implements System {
   private lodgeMeshes: Array<{ mesh: THREE.Mesh; x: number; y: number; z: number; radius: number }> = []
   private bubbleMat: THREE.MeshBasicNodeMaterial | null = null
   private bubbleMesh: THREE.Mesh | null = null
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
+  private laid: { layout: LakeFloorLayout; basins: readonly LakeBasinDescriptor[]; mobile: boolean } | null = null
   private layout: LakeFloorLayout = { waterY: 0, logs: [], lodges: [], bubbles: [], habitat: {} }
   private obstacleList: LakeFloorObstacle[] = []
   private colliders: RAPIER.Collider[] = []
@@ -1308,6 +1311,7 @@ export class LakeFloorScenery implements System {
   }
 
   private clear(): void {
+    this.laid = null
     for (const c of this.colliders) this.world.removeCollider(c, true)
     this.colliders = []
     this.colliderSyncX = NaN
@@ -1336,13 +1340,18 @@ export class LakeFloorScenery implements System {
     this.obstacleList = []
   }
 
-  rebuild(customBasins?: readonly LakeBasinDescriptor[]): void {
+  /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
+  rebuild(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): void {
     if (this.disposed) return
-    this.clear()
     const data = this.sampler.data
     const mobile = resolvedQualityProfile() === 'mobile'
     const resolvedBasins = customBasins ?? resolveLakeBasins(data)
-    this.layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
+    const layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
+    const laid = { layout, basins: resolvedBasins, mobile }
+    if (changed && sameValue(this.laid, laid) && !layout.lodges.some(l => changed.touches(l.anchor.lodgeCenter.x, l.anchor.lodgeCenter.z, l.damRadius + 16))) return
+    this.clear()
+    this.laid = laid
+    this.layout = layout
     if (!this.active) {
       this.group.visible = false
       return

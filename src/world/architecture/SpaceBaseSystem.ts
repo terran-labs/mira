@@ -22,6 +22,8 @@ import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import type { TerrainData } from '../terrain/generate'
+import { sameValue, type GroundTiles } from '../terrain/groundTiles'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -114,7 +116,9 @@ const reducedMotion = (): boolean =>
   typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
 interface BaseEntry {
-  readonly placement: SpaceBasePlacement
+  placement: SpaceBasePlacement
+  /** The ground it was last seated on, or found unchanged against. */
+  ground: TerrainData
   readonly isArrival: boolean
   /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
   readonly player: boolean
@@ -520,7 +524,13 @@ export class SpaceBaseSystem implements System {
     if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
-  rebuild(): void {
+  /**
+   * Build this world's bases. `changed` is where a reshape moved the ground (null: another world, so
+   * everything): a base with the same plan on untouched ground keeps its meshes and its collider, so a
+   * vehicle parked on its deck never feels a stroke made somewhere else (#542).
+   */
+  rebuild(changed: GroundTiles | null = null): void {
+    const old = changed ? this.entries.splice(0) : []
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
@@ -530,15 +540,41 @@ export class SpaceBaseSystem implements System {
     const look = this.sampler.data.settings.look
     this.glassTint.value.set(paletteForLook(look).glass)
     if (placements.length === 0 && this.playerBases.length === 0) {
+      for (const entry of old) this.disposeEntry(entry)
       this.group.visible = false
       return
     }
     this.group.visible = true
 
-    for (let i = 0; i < placements.length; i++) this.buildEntry(placements[i], i, placements[i] === arrival, false)
-    this.playerBases.forEach((p, i) => this.buildEntry(p, i, false, true))
+    const stood: (BaseEntry | undefined)[] = []
+    const stand = (p: SpaceBasePlacement, isArrival: boolean, player: boolean): BaseEntry | undefined => {
+      const at = old.findIndex(e => e.player === player && e.isArrival === isArrival && this.stands(e, p, changed!))
+      return at < 0 ? undefined : old.splice(at, 1)[0]
+    }
+    if (changed) {
+      for (const p of placements) stood.push(stand(p, p === arrival, false))
+      for (const p of this.playerBases) stood.push(stand(p, false, true))
+    }
+    // Whatever moved goes before its replacement comes, so two colliders never share a place.
+    for (const entry of old) this.disposeEntry(entry)
+    const put = (p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean, kept?: BaseEntry): void => {
+      if (!kept) { this.buildEntry(p, i, isArrival, player); return }
+      kept.placement = p
+      kept.ground = this.sampler.data
+      this.entries.push(kept)
+    }
+    placements.forEach((p, i) => put(p, i, p === arrival, false, stood[i]))
+    this.playerBases.forEach((p, i) => put(p, i, false, true, stood[placements.length + i]))
+    this.resetPlacementCache()
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /** True when what stands for `entry` is what `p` would build now: the same plan, on ground that did not move. */
+  private stands(entry: BaseEntry, p: SpaceBasePlacement, changed: GroundTiles): boolean {
+    if (entry.placement !== p && !sameValue(entry.placement, p)) return false
+    const reach = Math.max(p.plan?.footprintRadius ?? 0, p.footprintRadius, p.gradeRadius ?? 0) + 24
+    return entry.ground === this.sampler.data || !changed.touches(p.x, p.z, reach)
   }
 
   private buildEntry(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): void {
@@ -692,6 +728,7 @@ export class SpaceBaseSystem implements System {
 
     this.entries.push({
       placement: p,
+      ground: this.sampler.data,
       isArrival,
       player,
       root,
