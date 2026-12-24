@@ -24,7 +24,7 @@
  * To add a planet, add a `Flora` to FLORA under its look (terrain.look). Layers are plain
  * data: a shape, a grid and a `grow` rule that reads the ground at a cell.
  */
-import { fireflyGlades, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, mireWetland, wildflowers } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
@@ -131,6 +131,12 @@ export interface LayerSpec {
   maxRoll22?: number
   /** Early-reject elevation ceiling: cells above this never grow. */
   maxHeight?: number
+  /**
+   * The lowest ground this layer grows on, in metres over the water (below it when negative):
+   * a marsh's reeds stand at the waterline and in its shallows (#919). Without it nothing
+   * grows within the ground cover's own shore margin of the sea.
+   */
+  shoreMargin?: number
 }
 
 export interface Flora {
@@ -1051,6 +1057,41 @@ export function reeds(): THREE.BufferGeometry {
 }
 
 /**
+ * A reed bed's tussock (#919): a broad stand of stiff upright leaves, a few broken over, with
+ * dark seed heads standing among them. Broad enough that neighbouring cells close into one
+ * bed along a waterline. `far` is the cheaper shape for the distance: fewer, wider leaves and
+ * two heads. Leaves take the plant's tint.
+ */
+export function reedBed(far = false): THREE.BufferGeometry {
+  const b = new Builder(0.2)
+  const root = C(0x23260f), mid = C(0x5c6428), tip = C(0xa89c58), head = C(0x3e2614)
+  const leaves = far ? 7 : 18, wide = far ? 2.1 : 1
+  for (let i = 0; i < leaves; i++) {
+    const a = i * 2.4 + 0.2, ring = far ? 0.1 + 0.3 * r01(i, 13) : 0.06 + 0.4 * r01(i, 13)
+    const ox = Math.cos(a + 1.3 * r01(i, 71)) * ring, oz = Math.sin(a + 1.3 * r01(i, 71)) * ring
+    const dx = Math.cos(a), dz = Math.sin(a)
+    const h = 0.62 + 0.38 * r01(i, 37)
+    // One leaf in five has broken over part way up, as old reeds do.
+    const broken = !far && i % 5 === 3
+    const lean = broken ? 0.55 : 0.05 + 0.14 * r01(i, 59)
+    const p0 = [ox, 0, oz]
+    const p1 = [ox + dx * h * lean * 0.25, h * 0.55, oz + dz * h * lean * 0.25]
+    const p2 = [ox + dx * h * lean, broken ? h * 0.72 : h, oz + dz * h * lean]
+    ribbon(b, p0, p1, 0.017 * wide, 0.014 * wide, root, mid, 0, 0.5, { tint: 1 })
+    ribbon(b, p1, p2, 0.014 * wide, 0.003 * wide, mid, tip, 0.5, 1, { tint: 1 })
+  }
+  const heads = far ? 2 : 5
+  for (let i = 0; i < heads; i++) {
+    const a = i * 2.1 + 1, r = 0.05 + 0.26 * r01(i, 23)
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    const h = 0.84 + 0.16 * r01(i, 17)
+    stem(b, [[x, 0, z], [x + 0.012, h - 0.17, z]], 0.005 * wide, 0.004 * wide, root, mid, { s1: 0.8 })
+    stem(b, [[x + 0.012, h - 0.17, z], [x + 0.015, h, z]], 0.017 * wide, 0.013 * wide, head, head, { s0: 0.8, s1: 0.95 })
+  }
+  return b.build()
+}
+
+/**
  * Glowcaps: a cluster of short soil-coloured stalks, each topped with a flat cap that is lit
  * from beneath in the plant's colour. Faint by day, the swamp's lanterns at night.
  */
@@ -1792,12 +1833,19 @@ function archipelagoLayers(): LayerSpec[] {
 }
 
 function swampLayers(): LayerSpec[] {
+  // The wetland look (#919, terrain.mireWetland): 0 leaves every layer as shipped.
+  const wetland = mireWetland.value > 0
   return [
     {
       // Low olive sedge in clumps over the mud.
       n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
+        // Wetland: the mud flats by the water lie open, with sedge only in drifts across them.
+        if (wetland && c.flow > 0.3) {
+          const flats = smooth(0.3, 0.85, c.flow), drift = 0.08 + 0.92 * smooth(0.5, 0.64, c.patch)
+          if (unit(h, 14) > 1 - flats * (1 - drift)) return
+        }
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
         const k = clumped(c, h, out, 2.2)
         if (!k) return
@@ -1832,7 +1880,36 @@ function swampLayers(): LayerSpec[] {
     },
     // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
     nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }, { region: false }),
+    ...(wetland ? [mireReedBeds()] : []),
   ]
+}
+
+/** How far below the water a Mire reed bed roots, and how far up the bank it thins out and ends (m). */
+export const MIRE_REED_BAND = { wade: 0.28, full: 0.9, top: 2.3 } as const
+
+/**
+ * The Mire's reed beds (#919): tussocks massed along the wet margin, from the shallows to a
+ * little way up the bank, in stands with open mud between them. One cell in 0.8 m, so a bed
+ * closes up; at most MIRE_REED_SLOTS squared cells round the camera hold one.
+ */
+export const MIRE_REED_SLOTS = 128
+function mireReedBeds(): LayerSpec {
+  return {
+    n: MIRE_REED_SLOTS, spacing: 0.8, geometry: reedBed(), far: reedBed(true),
+    clumps: false, region: false, flow: false, shoreMargin: -MIRE_REED_BAND.wade, maxHeight: seaLevel() + MIRE_REED_BAND.top,
+    grow(c, h, out) {
+      const rise = c.y - seaLevel()
+      if (rise > MIRE_REED_BAND.top) return
+      // Stands some tens of metres long with gaps between: the patch noise opens the bed.
+      const stand = smooth(0.34, 0.52, c.patch)
+      const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
+      if (unit(h, 22) > 0.92 * stand * band) return
+      // Tallest at the water's edge, shorter up the bank and at a stand's ragged rim.
+      out.scale = (1.5 + 0.9 * unit(h, 2)) * (0.6 + 0.4 * band) * (0.7 + 0.3 * stand)
+      out.lx = 0.1 * (unit(h, 7) - 0.5); out.lz = 0.1 * (unit(h, 9) - 0.5)
+      setTint(out, unit(h, 4) < 0.3 ? 0xd8c078 : 0xffffff, 0.22, h)
+    },
+  }
 }
 
 /** Nothing grows: ice and the moon. */

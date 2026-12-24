@@ -135,6 +135,20 @@ export const PALETTES: readonly Palette[] = [
  */
 export const SEA_ICE = { floe: 0xd6e2ea, old: 0xb8c9d6, scour: 0x8eaec4, crack: 0x3a6688 } as const
 
+/** The Mire's look number. */
+export const LOOK_MIRE = 8
+
+/**
+ * The Mire's wetland ground (#919, terrain.mireWetland). While the look is on these replace the
+ * same entries of palette 8: `shore` becomes mud, which the ground's own strand blend already
+ * lays over the low flats and the bed, and the soil above it turns a drier, browner olive.
+ * `damp` and `crust` multiply the mud: standing damp in its hollows, a paler drying crust on its rises.
+ */
+export const MIRE_WETLAND = {
+  groundDark: 0x4e4a24, groundLight: 0x8e7c3e, shore: 0x4a3c28,
+  damp: [0.58, 0.58, 0.6], crust: [1.24, 1.2, 1.08],
+} as const
+
 export function paletteFor(look: number): Palette {
   return PALETTES[look] ?? PALETTES[0]
 }

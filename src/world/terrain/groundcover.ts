@@ -85,7 +85,7 @@ import { SWISH_CELL, SWISH_N, SwishField, coverSwishBend, coverSwishRise, trackF
 import { coverTrackTurn, coverWheelPrints, wheelFootprints, wheelTrail, type PrintWheel, type WheelTrail } from '../flora/wheelPrints'
 import { retire } from '../../core/retire'
 import { deviceClassSync } from '../../core/device'
-import { fireflyGlades, hoverJumpGrassRadius, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
+import { fireflyGlades, hoverJumpGrassRadius, mireWetland, vegBlend, vegContactShade, wildflowers } from '../../../shared/previewParams'
 import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
@@ -2029,7 +2029,7 @@ class Layer {
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
-    const dryMargin = this.glacialRevised
+    const dryMargin = this.spec.shoreMargin !== undefined ? this.spec.shoreMargin : this.glacialRevised
       ? (this.glacialEdge ? 0.05
         : this.glacialStone || this.spec.forestFloor === 'sward' || this.spec.forestFloor === 'bankSward' || this.spec.forestFloor === 'under' || this.glacialGrass ? 0.16
         : !this.spec.motes ? 0.20 : SHORE_MARGIN)
@@ -2817,6 +2817,7 @@ export class GroundCover implements System {
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
+  private plantedMireWetland = Number.NaN
   private lastHue = Number.NaN
   /** The budget in force: a copy of the cover.* settings, refreshed every frame. */
   private budget: CoverBudget = { ...COVER_LEVELS[4] }
@@ -3923,6 +3924,7 @@ export class GroundCover implements System {
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
+    this.plantedMireWetland = mireWetland.value
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
     this.plantedSierraSea = glacial ? seaLevel() : undefined
@@ -4002,6 +4004,7 @@ export class GroundCover implements System {
       || terrainFloraSeed.value !== this.plantedSeed
       || fireflyGlades.value !== this.plantedGlades
       || wildflowers.value !== this.plantedWildflowers
+      || mireWetland.value !== this.plantedMireWetland
       || bankMarginNow() !== this.plantedBankMargin
       || captureGroundCoverReach.value !== this.plantedCaptureReach
       || coverUndergrowth.value !== this.plantedUndergrowth

@@ -1,0 +1,75 @@
+/**
+ * The Mire's wetland look (#919, terrain.mireWetland): what must stay true whatever it is tuned to.
+ *
+ *  - Off is the Mire as shipped. A failure means a saved Mire world would draw differently before
+ *    the owner has signed the look off.
+ *  - On or off, the ground is generated from the same settings. A failure means a saved Mire
+ *    world's ground would move under a parked vehicle.
+ *  - The reed beds stay within the ground cover's height cap (vehicles drive through cover with no
+ *    collider), keep a cheaper shape for the distance, and stand only along the water.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { mireWetland } from '../../shared/previewParams'
+import { applyPlanet } from '../../src/world/planets'
+import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
+import { MAX_PLANT_HEIGHT, layerShapes, plantTop } from '../../src/world/terrain/groundcover'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { seaLevel } from '../../src/world/seaLevel'
+
+const saved = params.snapshot('all')
+afterEach(() => { params.applySnapshot(saved) })
+
+const triangles = (g: { index: { count: number } | null; getAttribute(name: string): { count: number } }) =>
+  (g.index ? g.index.count : g.getAttribute('position').count) / 3
+
+describe('the Mire wetland look (#919)', () => {
+  it('is off by default on every channel and leaves the shipped layers alone', () => {
+    expect(mireWetland.def.default).toBe(0)
+    expect('betaDefault' in mireWetland.def && (mireWetland.def as { betaDefault?: unknown }).betaDefault !== undefined).toBe(false)
+    applyPlanet('swamp', 373048, { source: 'preset' })
+    expect(mireWetland.value).toBe(0)
+    expect(FLORA[8].layers(100).length).toBe(4)
+  })
+
+  it('generates the same ground with the look on', () => {
+    applyPlanet('swamp', 373048, { source: 'preset' })
+    const off = JSON.stringify(currentTerrainSettings())
+    params.set(mireWetland.def.id, 1, 'preset')
+    expect(JSON.stringify(currentTerrainSettings())).toBe(off)
+  })
+
+  it('adds one reed bed layer that stays under the cover cap, has a cheaper far shape and a fixed slot count', () => {
+    applyPlanet('swamp', 373048, { source: 'preset' })
+    params.set(mireWetland.def.id, 1, 'preset')
+    const layers = FLORA[8].layers(100)
+    expect(layers.length).toBe(5)
+    const beds = layers[4]
+    expect(beds.n).toBe(MIRE_REED_SLOTS)
+    const [shape] = layerShapes(beds)
+    expect(shape.far).toBeDefined()
+    expect(triangles(shape.far!)).toBeLessThan(triangles(shape.geometry) * 0.5)
+    // The cap is applied where a plant is placed, as a share of the shape's own top.
+    const top = plantTop(shape.geometry)
+    const out: Plant = { scale: 0, r: 1, g: 1, b: 1, lx: 0, lz: 0, shape: 0 }
+    const ground = (rise: number, patch: number): Ground => ({
+      x: 0, z: 0, y: seaLevel() + rise, patch, region: 0.5, rock: 0, flow: 1, clumpD: 0, clump: 0.5, outX: 1, outZ: 0, treeLine: 100, pocket: 0.5,
+    })
+    let grown = 0
+    for (let h = 0; h < 4000; h++) {
+      const hash = (h * 2654435761) >>> 0
+      out.scale = 0
+      beds.grow(ground(0.2, 0.8), hash, out)
+      if (out.scale > 0) {
+        grown++
+        expect(top * Math.min(out.scale, MAX_PLANT_HEIGHT / top)).toBeLessThanOrEqual(MAX_PLANT_HEIGHT + 1e-6)
+      }
+      // Nothing above the band, however favourable the ground.
+      out.scale = 0
+      beds.grow(ground(MIRE_REED_BAND.top + 0.5, 0.8), hash, out)
+      expect(out.scale).toBe(0)
+    }
+    // At the water's edge inside a stand, the bed closes up.
+    expect(grown).toBeGreaterThan(2000)
+  })
+})

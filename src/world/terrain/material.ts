@@ -21,7 +21,7 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
-import { paletteFor } from './palettes'
+import { LOOK_MIRE, MIRE_WETLAND, paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
 import { glacialSurface } from './glacialMaterial'
 import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
@@ -43,7 +43,7 @@ import {
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
 import { defineParam, params } from '../../../shared/params'
-import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
+import { alpineGranite, alpineRoadLook, mireWetland, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
@@ -1068,6 +1068,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     darkRockA: U(0), darkRockB: U(0), shore: U(0), roadDark: U(0), roadLight: U(0), roadLine: U(0),
   }
   const glow = uniform(1)
+  /** The Mire's wetland ground (#919): 1 on the Mire with terrain.mireWetland on, 0 everywhere else. */
+  const mireOn = uniform(0)
   const snowLine = uniform(1e6)
   // Elevation zones (#762, elevationZones.ts): the live snow and ice settings, shares of the summit height.
   // The highest ground: zones are shares of it (setZoneTop; until set, the summit).
@@ -1366,6 +1368,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })() as GroundNode).toVar()
     col = basaltShoreMacro.xyz
     const rockAmount = basaltShoreMacro.w
+
+    // The Mire's mud (#919, terrain.mireWetland). The strand blend above has already laid the mud
+    // colour over the low flats; this breaks it into standing damp and a paler drying crust with
+    // the noises the ground already has. One uniform test on every other world and with the look off.
+    if (rockOnly !== true) {
+      const preMire = col
+      col = Fn(() => {
+        const out = vec3(preMire).toVar()
+        If(mireOn.greaterThan(0.5), () => {
+          const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+          If(strand.lessThan(uBlendHi.y), () => {
+            const flats = float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(float(1).sub(cliff))
+            const drying = smoothstep(-0.45, 0.5, mid.mul(0.7).add(grit.mul(0.45)).sub(big.mul(0.3)))
+            out.mulAssign(mix(vec3(1), mix(vec3(...MIRE_WETLAND.damp), vec3(...MIRE_WETLAND.crust), drying), flats))
+          })
+        })
+        return out
+      })().toVar()
+    }
 
     if (rich && opts.accent !== false) col = mineralAccent(at, col, cliff, big, mid, slow, opts.volcanicBands !== false)
 
@@ -3873,6 +3894,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     [0.10, 0.45, 0.08, 0.78], // 9 Mars: compacted iron-oxide regolith rover tracks
   ]
 
+  // The Mire's wetland ground (#919): three palette entries and one switch, so turning it on or
+  // off never compiles a shader.
+  let mireLook = false
+  const applyMireWetland = () => {
+    const on = mireLook && mireWetland.value > 0
+    mireOn.value = on ? 1 : 0
+    if (!mireLook) return
+    const from = on ? MIRE_WETLAND : paletteFor(LOOK_MIRE)
+    pal.groundDark.value.setHex(from.groundDark)
+    pal.groundLight.value.setHex(from.groundLight)
+    pal.shore.value.setHex(from.shore)
+  }
+  const stopMireWetland = params.onChange((id) => { if (id === mireWetland.def.id) applyMireWetland() })
+
   let lastSunX = NaN, lastSunY = NaN, lastSunZ = NaN, lastDaylight = NaN
 
   return {
@@ -3925,6 +3960,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
+      mireLook = look === LOOK_MIRE && !lavaSea
+      applyMireWetland()
       glow.value = lavaSea || lavaLake ? 1 : 0
       snowLine.value = nextGlacial ? 1e6 : snowHeight
       applyBlendAndSnow()
@@ -4304,6 +4341,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       stopPbrReady()
       stopPbrState()
       stopRoadStyle()
+      stopMireWetland()
       stopMicroEnable?.()
       snowListeners.clear()
       groundBiomeListeners.clear()

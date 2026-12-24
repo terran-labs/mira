@@ -1463,3 +1463,16 @@ export const fxLuminousEnergy = defineParam<number>({
   id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
   group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
 })
+
+/**
+ * Issue 919. The Mire's wetland look: mud flats along the water with a darker silt bed, drier
+ * olive turf above them, sedge that thins over the mud, reed beds massed along the waterline,
+ * and haze that lies on the water and flats and thins with height. 0 is the Mire as shipped,
+ * so a saved Mire world draws as it did until the owner signs the look off. It changes colour,
+ * plants and air only: ground heights are the same either way. A world setting: everyone in a
+ * room sees the same shore. No effect on any other planet.
+ */
+export const mireWetland = defineParam<number>({
+  id: 'terrain.mireWetland', label: 'Mire mud flats, reed beds and lifting haze', group: 'Terrain', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1,
+})
