@@ -199,7 +199,7 @@ export interface RoomSnapshot {
    * places. `at` is server ms when the entry was written. `state` carries the last binary
    * vehicle state in base64 so newcomers still see parked players after eviction.
    */
-  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord; alpineRelief4?: true; terrainRevision?: number; springRevision?: number }[]
+  roster?: { token: string; info: PlayerInfo; at: number; paused?: boolean; state?: string; session?: SessionRecord; alpineRelief4?: true; terrainRevision?: number }[]
   race?: { state: RaceState | null; deadline: number; cooldownUntil: number; lastId: string }
 }
 
@@ -207,10 +207,9 @@ interface Player {
   alpineRelief4?: true
   /**
    * The highest terrain generation revision this client can build for its world's biome (hello.terrainRevision;
-   * 0 when absent). Spring cuts have a separate revision on every biome.
+   * 0 when absent). Only Alpine is versioned so far (terrain.alpineRevision, #762).
    */
   terrainRevision?: number
-  springRevision?: number
   /** The anonymous id the client sent (server/banish.ts identifies a banished person by it). */
   aid?: string
   populationKey?: string
@@ -1134,7 +1133,6 @@ export class Room {
       ...(p.session ? { session: sessionSnapshot(p.session, p.droppedAt ?? at) } : {}),
       ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
       ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
-      ...(p.springRevision ? { springRevision: p.springRevision } : {}),
     }))
   }
 
@@ -1225,13 +1223,12 @@ export class Room {
   }
 
   /** Client world-generation capabilities for hibernation recovery (adopt). */
-  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number; springRevision?: number } {
+  capabilitiesOf(peer: Peer): { alpineRelief4?: true; terrainRevision?: number } {
     const p = this.players.get(peer)
     if (!p) return {}
     return {
       ...(p.alpineRelief4 ? { alpineRelief4: true as const } : {}),
       ...(p.terrainRevision ? { terrainRevision: p.terrainRevision } : {}),
-      ...(p.springRevision ? { springRevision: p.springRevision } : {}),
     }
   }
 
@@ -1314,7 +1311,6 @@ export class Room {
         player.joinedAt = 0
         if (entry.alpineRelief4 === true) player.alpineRelief4 = true
         player.terrainRevision = cleanRevision(entry.terrainRevision)
-        player.springRevision = cleanRevision(entry.springRevision)
         if (entry.paused === true) player.pausedBefore = true
         const restoredState = typeof entry.state === 'string' ? decodeStoredBase64(entry.state, entry.info.id) : null
         if (restoredState) {
@@ -1346,7 +1342,7 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number; springRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
     this.peerChannels.set(peer, channel)
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
@@ -1362,7 +1358,6 @@ export class Room {
       held.page = isToken(page) ? page : null
       if (caps?.alpineRelief4) held.alpineRelief4 = true
       if (caps?.terrainRevision !== undefined) held.terrainRevision = cleanRevision(caps.terrainRevision)
-      if (caps?.springRevision !== undefined) held.springRevision = cleanRevision(caps.springRevision)
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
@@ -1385,7 +1380,6 @@ export class Room {
     player.joinedAt = 0
     if (caps?.alpineRelief4) player.alpineRelief4 = true
     if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
-    if (caps?.springRevision !== undefined) player.springRevision = cleanRevision(caps.springRevision)
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
@@ -1488,12 +1482,11 @@ export class Room {
     // A world built at a later terrain revision than this client knows would give it different ground and
     // scenery. A world this join creates afresh is stamped at the client's revision instead (stampRevision).
     const clientRevision = terrainRevisionOf(msg)
-    const springCapability = cleanRevision(msg.springRevision)
     const storedSpring = cleanRevision(this.values.get(SPRING_REVISION))
     const keepsStoredWorld = !(bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra))
     // Restored worlds keep their spring cuts even if the first visitor offers a different recipe.
     const wantedSpring = this.establishedWorld || keepsStoredWorld ? storedSpring : cleanRevision(supplied(SPRING_REVISION))
-    if ((keepsStoredWorld && clientRevision < this.storedRevision()) || springCapability < wantedSpring) {
+    if (keepsStoredWorld && clientRevision < this.storedRevision()) {
       this.sendTo(peer, { type: 'error', message: 'protocol update required for this terrain revision' })
       this.pending.delete(peer)
       peer.close(4000, 'protocol')
@@ -1505,7 +1498,6 @@ export class Room {
       const [key, player] = held
       player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
       player.terrainRevision = clientRevision
-      player.springRevision = springCapability
       if (aid && !player.populationKey) player.populationKey = sha256Hex(`lobby-browser:${aid}`)
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
@@ -1615,7 +1607,6 @@ export class Room {
     const player = this.newPlayer(info)
     player.alpineRelief4 = msg.alpineRelief4 === true ? true : undefined
     player.terrainRevision = clientRevision
-    player.springRevision = springCapability
     player.aid = aid
     if ((msg as { auto?: unknown }).auto === 1) player.automated = true
     player.shareLocation = msg.shareLocation !== false
@@ -1991,8 +1982,7 @@ export class Room {
     const sierra = ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const writesSierra = id === 'terrain.alpineRelief' && next === sierra && this.values.get('terrain.kind') === KIND_ALPINE
     // Nobody may raise the terrain revision past what every player here can build.
-    const revisionTooHigh = (id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision())
-      || (id === SPRING_REVISION && Array.from(this.players.values()).some(p => (p.springRevision ?? 0) < Number(raw)))
+    const revisionTooHigh = id === REVISION_ID && Number(this.validateParam(id, raw) ?? 0) > this.lowestRevision()
     const incompatible = ((writesSierra || prospective === sierra) && !this.allPlayersSupportSierra()) || revisionTooHigh
     if (pinned || incompatible || ((this.locked || hostOnly) && player.info.id !== this.host)) {
       // Snap the sender's slider back to the room's value.
