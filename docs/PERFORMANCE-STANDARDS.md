@@ -563,6 +563,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
+  On the same phone, entering a room that already held a Behemoth, its body was mounted 7.6 to 8.6
+  seconds before the cover lifted, on two entries with each build (`b35fa2175` and `ad3543780`), so no
+  box build was in view.
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
