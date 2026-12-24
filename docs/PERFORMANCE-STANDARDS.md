@@ -127,6 +127,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `fauna.detail` | 0 | 0 | 0 | 1 | 1 | 1 |
 | `water.mireNightGlow` | 0 | 0 | default | default | default | default |
 | `water.rippleSize` | 64 | 64 | 96 | 128 | 128 | 256 |
+| `water.riverStones` | 1 | 2 | default | default | default | default |
 | `sky.limbShafts` | 0 | 0 | 0 | default | default | default |
 | `post.clouds` | 0 | 0 | 0 | default | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
