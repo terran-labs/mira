@@ -2381,16 +2381,14 @@ void main() {
       // On a marched world the tufts carry the cloud: the flat deck gives way as they come in.
       cloud *= 1.0 - deckFade;
     }
-    // Light: one curve from day to night (#1057, the note on lobby.twilight above). Sunlight is
-    // Lambert's, its edge rounded over a twilight band as wide as the air is deep; airless, a sharp line.
+    // Light: one curve from day to night (#1057, see lobby.twilight). Twilight is as wide as the air is deep.
     float facing = dot(shadeN, light), soft = 0.06 * min(airOf.w, 1.5);
     float band = (airOf.w > 0.0 ? 0.04 + 0.1 * min(airOf.w, 1.5) : 0.015) * uTwilight + 1e-4;
     float sunUp = (facing + soft) / (1.0 + soft);
     float day = sunUp >= band ? sunUp : (sunUp <= -band ? 0.0 : (sunUp + band) * (sunUp + band) / (4.0 * band));
     if (airOf.w > 0.0) day = pow(day, 0.85);
     day *= 1.0 - tuftShadow;
-    // The night side (lobby.nightSide): a cool fill from the camera's side, strongest where the
-    // surface faces the viewer. It fades only by the sunlight's own curve, never a ramp of its own.
+    // The night side's fill (lobby.nightSide) fades only by that curve, never by a ramp of its own.
     vec3 fill = vec3(0.72, 0.82, 1.0) * uNight * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
     // Glints: water always, glassy or icy ground by its gloss. Lava is too rough to mirror the sun.
     float shine = wet * (uKind[found].x > 0.5 ? 0.0 : 0.55) + look.y * (1.0 - wet) * 0.8;
