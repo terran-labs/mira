@@ -37,7 +37,22 @@ export interface Doing {
   afoot?: boolean
 }
 /** An animal's round, read from the plan its family follows: how long until it repeats, and what it does when. */
-export interface Life { cycle: number; at(t: number): Doing }
+export interface Life {
+  cycle: number
+  at(t: number): Doing
+  /** Also shown from end to end, seconds, for one whose best moments nobody has named. */
+  whole?: number
+}
+/** A family mounted and running, and the body asked for. */
+export interface Mounted {
+  cast: CastMember
+  ground: Pick<HeightSampler, 'heightAt'>
+  data: TerrainData
+  root: THREE.Object3D
+  camera: THREE.Object3D
+  /** Bring the whole family to a moment of the room's clock, for one whose animals have to be watched to know what they do. */
+  run(t: number): void
+}
 
 export interface Animal {
   id: string
@@ -48,16 +63,16 @@ export interface Animal {
   family: string
   body: string
   lives: 'land' | 'water' | 'air'
-  /** Others that belong in the picture with it: whoever carries it. */
+  /** Others that belong in the picture with it: whoever carries it, the den it lives in. The picture is still framed on the animal. */
   beside?: readonly string[]
-  /** `run` brings the whole family to a moment of the room's clock, for one that says itself what its animals are doing. */
-  life(cast: CastMember, ground: Pick<HeightSampler, 'heightAt'>, run: (t: number) => void): Life
+  life(family: Mounted): Life
 }
 
 /** One thing it does, from when and for how long. */
 export interface Moment { name: string; at: number; lasts: number; level?: number; afoot?: boolean }
 
-export const SEED = 894493
+/** One world of each kind serves them all: on this seed every animal has found itself a home. */
+export const SEED = 373048
 const EPOCH = 1_800_000_000
 /** How long one thing is shown before the next, seconds, and how long before it the family is woken to settle into it. */
 const SHOWN = 9, LEAD = 2
@@ -94,7 +109,6 @@ export function mountFamily(id: string, world: string, phone: boolean) {
   try {
     const cast: CastMember = family.create({
       data, sampler, game, liquidHeightAt: () => 0,
-      grove: { waterAt: (x, z) => sampler.heightAt(x, z) < 0 ? 0 : NaN, grottos: [] },
     })
     let clock = EPOCH, seconds = 0
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
@@ -103,7 +117,7 @@ export function mountFamily(id: string, world: string, phone: boolean) {
   } finally { profile.value = before }
 }
 
-/** The longest stretch of each thing an animal does in its round, standing and walking first. */
+/** The longest stretch of each thing an animal does in its round: standing first, or on the wing, or under way in the water. */
 export function momentsOf(life: Life): Moment[] {
   const found = new Map<string, Moment>()
   let run: Moment | undefined
@@ -118,9 +132,10 @@ export function momentsOf(life: Life): Moment[] {
   }
   close(life.cycle)
   const first = [...found.values()].sort((a, b) => rank(a.name) - rank(b.name) || a.at - b.at)
-  return first.map(each => ({ ...each, lasts: Math.min(SHOWN, each.lasts) }))
+  const shown = first.map(each => ({ ...each, lasts: Math.min(SHOWN, each.lasts) }))
+  return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole }] : shown
 }
-const ORDER = ['Flying', 'Looking about', 'Sitting', 'Walking', 'Swimming']
+const ORDER = ['Flying', 'Swimming', 'Looking about', 'Keeping watch', 'Sitting', 'Resting', 'Walking']
 /** A thing it does, as an address spells it. */
 const slug = (name: string) => name.toLowerCase().replace(/ /g, '-')
 const rank = (name: string) => { const i = ORDER.indexOf(name); return i < 0 ? ORDER.length : i }
@@ -148,7 +163,7 @@ function called(scene: THREE.Object3D, name: string): THREE.Object3D | undefined
 }
 
 function mount(animal: Animal, phone: boolean): Live {
-  const { cast, scene, camera, sampler, run } = mountFamily(animal.family, animal.world, phone)
+  const { cast, scene, camera, sampler, data, run } = mountFamily(animal.family, animal.world, phone)
   const bodies = [animal.body, ...animal.beside ?? []].map(name => {
     const node = called(scene, name)
     if (!node) { cast.dispose(); throw new Error(`${animal.family} has nobody called ${name}`) }
@@ -161,7 +176,7 @@ function mount(animal: Animal, phone: boolean): Live {
     const skin = node as THREE.SkinnedMesh
     drawn.push({ node, ours: node.name !== 'Wildlife warm-up' && within(skin.isSkinnedMesh ? skin.skeleton.bones[0] : node) })
   })
-  const life = animal.life(cast, sampler, run)
+  const life = animal.life({ cast, ground: sampler, data, root: bodies[0], camera, run })
   return { cast, run, scene, camera, sampler, root: bodies[0], bodies, drawn, life, moments: momentsOf(life) }
 }
 
@@ -238,11 +253,15 @@ export function standAnimal(animal: Animal): Model {
     live.camera.position.set(place.x, place.y + height + bob, place.z)
     live.camera.updateMatrixWorld()
   }
+  /** Whether the family draws the animal at the level asked for from this high up. */
+  const shows = (from: number) => {
+    height = from; watch(.01); step(.01)
+    return live.root.visible && (live.root.userData.level ?? 0) === level
+  }
   const settleLevel = () => {
-    for (const each of HEIGHTS) {
-      height = each; watch(.01); step(.01)
-      if (live.root.visible && (live.root.userData.level ?? 0) === level) break
-    }
+    // Well inside the level's band: a bird that climbs a little must not cross into the next.
+    const inside = HEIGHTS.find(each => shows(each) && shows(1.12 * each))
+    shows(inside ? 1.06 * inside : HEIGHTS.find(shows) ?? HEIGHTS[0])
     pose()
   }
   /** Go to what it does at `moment`, a little before it, and let it settle into it. */
@@ -287,7 +306,7 @@ export function standAnimal(animal: Animal): Model {
   const into = shift.matrixWorld.clone()
   for (const { node, ours } of live!.drawn) {
     const mesh = node as THREE.SkinnedMesh
-    if (!ours || !mesh.isSkinnedMesh || !mesh.visible) continue
+    if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !mesh.name.startsWith(animal.body + ',')) continue
     const at = skinPlacer(mesh, new THREE.Matrix4())
     for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
   }
