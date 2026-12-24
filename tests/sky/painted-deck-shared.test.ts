@@ -9,9 +9,10 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { paintedDeckBuildId, paintedDeckKey, paintedDeckShared } from '../../src/world/sky/paintedDeck'
+import { deckChurn, paintedDeckBuildId, paintedDeckKey, paintedDeckShared } from '../../src/world/sky/paintedDeck'
 import { skyPaintedDeck } from '../../src/world/sky/skyParams'
 import { adoptSharedWeather, weatherShared } from '../../src/world/weather/params'
+import { cloudTurnAt } from '../../src/world/weather/weatherState'
 
 const shared = (on: boolean) => { params.set(weatherShared.def.id, on ? 1 : 0); adoptSharedWeather() }
 
@@ -42,6 +43,24 @@ describe('painted deck on the shared weather clock', () => {
     params.set(weatherShared.def.id, 1)
     expect(paintedDeckKey()).toBe(key)
     expect(paintedDeckShared()).toBe(false)
+  })
+
+  it('gives two pages the same churn at the same room second, and reads the same texel across the turn\'s wrap', () => {
+    // The page's own time plays no part: the churn is the room's turn alone (deckChurn is what the shader's term is built from).
+    for (const speed of [0.002, 0.01, 0.05]) {
+      for (const t of [0, 17.25, 419.9, 5000.5, 86400]) expect(deckChurn(cloudTurnAt(speed, t))).toBe(deckChurn(cloudTurnAt(speed, t)))
+      // Walk across at least one wrap of the turn. What the wrap takes off the churn must be a whole number of
+      // tiles, or every painted cloud would change shape at once each time the room's turn came round.
+      let wraps = 0
+      const dt = 0.5 / (speed * 300)
+      for (let i = 0; i < 1200; i++) {
+        const before = cloudTurnAt(speed, i * dt), after = cloudTurnAt(speed, (i + 1) * dt)
+        const taken = deckChurn(before) + deckChurn(speed * 300 * dt) - deckChurn(after)
+        expect(Math.abs(taken - Math.round(taken))).toBeLessThan(1e-9)
+        if (Math.round(taken) !== 0) wraps++
+      }
+      expect(wraps).toBeGreaterThan(0)
+    }
   })
 
   it('leaves the shipped keys alone at look 0, shared or not', () => {
