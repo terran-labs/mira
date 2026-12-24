@@ -1080,6 +1080,8 @@ export class ProceduralTerrain implements Terrain {
    * world, where a half-built world cannot be seen. See regenerateStaged.
    */
   staged = false
+  /** Milliseconds of a staged rebuild's work a frame; unset, 5. A crossing holding a vehicle gives it more. */
+  stagedBudgetMs: number | undefined
   /** The rebuild in progress, if any. A newer one supersedes it. */
   private building = 0
   private built: Promise<void> = Promise.resolve()
@@ -1219,7 +1221,7 @@ export class ProceduralTerrain implements Terrain {
     this.building = token
     // A rebuild that throws must still end: otherwise the ground never reports ready and every
     // later descent's whenReady() would wait on, and reject from, the failed one.
-    this.built = runSliced(this.rebuildSteps(token), 5)
+    this.built = runSliced(this.rebuildSteps(token), this.stagedBudgetMs ?? 5)
       .catch(error => { console.warn('Terrain rebuild failed', error) })
       .finally(() => { if (this.building === token) this.building = 0 })
     return this.built
