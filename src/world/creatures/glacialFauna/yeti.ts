@@ -90,6 +90,8 @@ export interface YetiLook {
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
   glance?: number
+  /** On the snow the parent looks down to the right, the baby up to the left. */
+  meet?: number
   /** A seated child exploring the snow. */
   pat?: boolean
 }
