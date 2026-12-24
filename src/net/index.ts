@@ -3170,6 +3170,7 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        roomBuild.onReset()
         // The room forgot the old world's animal trips with it.
         resetCreatureEvents()
         this.zoneTimer = 0
