@@ -336,6 +336,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
+  // Snow, rain and ash round the camera (src/world/weather/fall/, issue 954), read only with weather.fall
+  // on. Flakes are small and many; the far curtains are few and wide, so they are the dearer half.
+  // None at Minimal and Low.
+  'weather.fallCount': [0, 0, 900, 2200, 4200, D],
+  'weather.fallVeils': [0, 0, 0, 8, 14, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
@@ -440,6 +445,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
+  // Falling weather: Cinematic and Ultra only. High on a phone is over its frame already (Pixel 11 Pro, 24
+  // December 2026: 23.5 to 27 ms), and the curtains cover the screen, so Ultra alone draws them.
+  'weather.fallCount': [0, 0, 0, 0, 900, 1800],
+  'weather.fallVeils': [0, 0, 0, 0, 0, 10],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],

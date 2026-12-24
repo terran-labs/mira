@@ -70,6 +70,7 @@ import { Score, biomeSoundscapes, lobbyStyle, scoreConvoy, scoreReportLine, scor
 import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes'
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
+import { type FallVoice, stepFallVoice } from './fallVoice'
 import { LandmarkVoice } from './landmarkVoice'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
@@ -187,6 +188,8 @@ export class GameAudio implements System {
   private biomeAmbience?: BiomeAmbience
   private world?: WorldAudio
   private weatherWind?: WeatherWind
+  /** Snow, rain and ash (#954). Absent unless `weather.fall` is on and something has fallen. */
+  private fallVoice?: FallVoice
   /** The landmark's chord (landmarkVoice.ts). */
   private landmark?: LandmarkVoice
   private score?: Score
@@ -547,7 +550,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.fallVoice?.dispose();this.fallVoice=undefined;this.landmark?.dispose();this.landmark=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -1705,6 +1708,7 @@ export class GameAudio implements System {
     }
     if(this.senseFrame++%10===0)this.sense(now,localAlive?this.localVel:undefined)
     const wind=this.weatherWind!.update(this.position,this.rotation,now,this.enabled&&submerged<=0,density,cav.enclosure,worldExtras.ascent,this.worldSize())
+    this.fallVoice=stepFallVoice(this.fallVoice,this.context,this.worldOut!,this.enabled&&submerged<=0,now)
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)

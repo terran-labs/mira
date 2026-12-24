@@ -1,0 +1,227 @@
+/**
+ * Falling snow, rain and ash (#954, src/world/weather/fall/). Each case names the fault a player would see.
+ * How hard, how fast and how many are tuned by eye and are not held here.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { RECIPE_IDS } from '../../shared/recipes'
+import { stepFallVoice } from '../../src/audio/fallVoice'
+import { PLANET_LORE } from '../../src/world/planetFacts'
+import type { Terrain } from '../../src/world/Terrain'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { type FallSky, FallingWeather } from '../../src/world/weather/fall/FallingWeather'
+import { CARRY_TALL, CARRY_WIDE, FAR_BOXES, GRADES, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from '../../src/world/weather/fall/fallMath'
+import { FALL_LOOKS, type FallPlace, fallAmount, fallLookFor } from '../../src/world/weather/fall/looks'
+import { fallHold, weatherFall } from '../../src/world/weather/fall/params'
+import { fallNow } from '../../src/world/weather/fall/weatherHere'
+
+const ALPINE = RECIPE_IDS.indexOf('alpine'), MOON = RECIPE_IDS.indexOf('moon')
+const open: FallPlace = { rain: 1, cover: 0.9, base: 300, y: 40, snowLine: Infinity, enclosure: 0, submerged: false }
+
+const made: FallingWeather[] = []
+function world(options: { prepare?: (label: string, apply: () => void) => void; liquid?: number; vehicle?: unknown } = {}) {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  camera.position.set(10, 40, -20)
+  const terrain = { size: 2048, wrapSize: 2048, heightAt: () => 0, liquidHeightAt: () => options.liquid ?? -Infinity } as unknown as Terrain
+  const sky = {
+    clouds: { coverage: 0.6, density: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, atmosphere: 1, worldSize: 2048 },
+    horizonColor: new THREE.Color(0.4, 0.5, 0.6), sunColor: new THREE.Color(3, 3, 3), lightDirection: new THREE.Vector3(0, 1, 0),
+  } as unknown as FallSky
+  const game = { scene, camera, ...options.prepare ? { quality: { preparePostChange: options.prepare } } : {} }
+  const fall = new FallingWeather(game as never, terrain, sky, () => (options.vehicle ?? null) as never)
+  made.push(fall)
+  return { scene, camera, fall }
+}
+
+afterEach(() => {
+  for (const fall of made.splice(0)) fall.dispose()
+  for (const param of [weatherFall, fallHold]) params.set(param.def.id, param.def.default)
+  params.set('terrain.look', params.get('terrain.look')!.def.default)
+})
+
+describe('falling weather switched off', () => {
+  it('is off unless asked for, and then makes nothing at all', () => {
+    expect(weatherFall.def.default).toBe(0)
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1)
+    const tracked = trackedAcrossWater().size
+    const { scene, fall } = world()
+    fall.update(1 / 60)
+    expect(scene.children).toHaveLength(0)
+    expect([...fall.precompileMeshes(), ...fall.precompileQualityMeshes()]).toHaveLength(0)
+    expect(trackedAcrossWater().size).toBe(tracked)
+    // Not one audio node either: the context is never touched.
+    const context = new Proxy({}, { get() { throw new Error('an audio node was made') } }) as BaseAudioContext
+    expect(stepFallVoice(undefined, context, {} as AudioNode, true, 1)).toBeUndefined()
+  })
+
+  it('takes everything with it when it is switched off in play', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 2)
+    const tracked = trackedAcrossWater().size
+    const { scene, fall } = world()
+    fall.update(1 / 60)
+    expect(scene.children).toHaveLength(2)
+    params.set(weatherFall.def.id, 0)
+    fall.update(1 / 60)
+    expect(scene.children).toHaveLength(0)
+    expect(trackedAcrossWater().size).toBe(tracked)
+    expect(fallNow).toMatchObject({ amount: 0, built: false })
+  })
+
+  it('waits for the settings veil, so no shader is built in view', () => {
+    params.set('terrain.look', ALPINE)
+    const waiting: (() => void)[] = []
+    const prepare = vi.fn((_label: string, apply: () => void) => { waiting.push(apply) })
+    const { scene, fall } = world({ prepare })
+    params.set(weatherFall.def.id, 1)
+    fall.update(1 / 60); fall.update(1 / 60)
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(scene.children).toHaveLength(0)
+    waiting.pop()!()
+    expect(scene.children).toHaveLength(1)
+    params.set(weatherFall.def.id, 0)
+    fall.update(1 / 60)
+    waiting.pop()!()
+    expect(scene.children).toHaveLength(0)
+  })
+})
+
+describe('falling weather', () => {
+  it('is already falling on the first frame of a scene', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 1)
+    const { fall } = world()
+    fall.update(1 / 60)
+    const first = fallNow.amount
+    expect(fall.meshes[0].visible).toBe(true)
+    for (let i = 0; i < 120; i++) fall.update(1 / 60)
+    expect(first).toBeGreaterThan(0)
+    expect(fallNow.amount).toBeCloseTo(first, 6)
+  })
+
+  it('comes on from nothing when the weather turns', () => {
+    params.set('terrain.look', ALPINE); params.set(fallHold.def.id, 0); params.set(weatherFall.def.id, 1)
+    const { fall } = world()
+    fall.update(1 / 60)
+    expect(fall.meshes[0].visible).toBe(false)
+    params.set(fallHold.def.id, 0.1)
+    for (let i = 0; i < 600; i++) fall.update(1 / 60)
+    expect(fall.meshes[0].visible).toBe(true)
+  })
+
+  it('draws behind the water when the lens is under it, and leaves nothing registered', () => {
+    params.set('terrain.look', ALPINE); params.set(weatherFall.def.id, 3)
+    const { fall } = world()
+    const meshes = fall.meshes
+    expect(meshes).toHaveLength(2)
+    for (const mesh of meshes) {
+      expect((mesh.material as THREE.Material).transparent).toBe(true)
+      expect(trackedAcrossWater().get(mesh)).toBe('above')
+      expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+      expect(orderFor(mesh.renderOrder, true)).toBeLessThan(WATER_RENDER_ORDER)
+    }
+    fall.dispose()
+    for (const mesh of meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
+  })
+
+  it('never falls under water or on an airless world', () => {
+    params.set(fallHold.def.id, 1); params.set(weatherFall.def.id, 1)
+    params.set('terrain.look', ALPINE)
+    const sunk = world({ liquid: 60 })
+    sunk.fall.update(1 / 60)
+    expect(sunk.fall.meshes[0].visible).toBe(false)
+    params.set('terrain.look', MOON)
+    const moon = world()
+    moon.fall.update(1 / 60)
+    expect(moon.fall.meshes[0].visible).toBe(false)
+    expect(fallNow.amount).toBe(0)
+  })
+
+  it('keeps out of the driven cockpit on dry land, where the water cutout is switched off', () => {
+    params.set('terrain.look', ALPINE); params.set(weatherFall.def.id, 1)
+    const { fall } = world({ vehicle: { kind: 'buggy', object: { matrixWorld: new THREE.Matrix4().makeTranslation(5, 1, 5) } } })
+    const inside = fall as unknown as { refreshCockpit(): void; dryBox: THREE.Vector4 }
+    inside.refreshCockpit()
+    expect(inside.dryBox.w).toBe(1)
+  })
+})
+
+describe('what falls where', () => {
+  it('is what the planet card says', () => {
+    for (const id of ['alpine', 'archipelago', 'volcanic', 'ice', 'obsidian'] as const) {
+      expect(PLANET_LORE[id].weather[0]).toMatch(/fall|rain|dust/i)
+      expect(fallLookFor(id), id).not.toBeNull()
+    }
+    // "Bone dry" and "None".
+    expect(fallLookFor('desert')).toBeNull()
+    expect(fallLookFor('moon')).toBeNull()
+  })
+
+  it('stops in a cave, under water, above the clouds and under a clear sky', () => {
+    for (const [id, look] of Object.entries(FALL_LOOKS)) {
+      expect(fallAmount(look, { ...open, enclosure: 1 }, 1), id).toBe(0)
+      expect(fallAmount(look, { ...open, submerged: true }, 1), id).toBe(0)
+      if (look.source !== 'cloud') continue
+      expect(fallAmount(look, open), id).toBeGreaterThan(0)
+      expect(fallAmount(look, { ...open, y: open.base + 1 }), id).toBe(0)
+      expect(fallAmount(look, { ...open, cover: 0 }), id).toBe(0)
+    }
+    // Ice crystals are the other way about: they need the clear sky.
+    expect(fallAmount(FALL_LOOKS.ice!, { ...open, rain: 0, cover: 0 })).toBeGreaterThan(0)
+    expect(fallAmount(FALL_LOOKS.ice!, open)).toBe(0)
+  })
+
+  it('snows harder above the snow line, and a broken value draws nothing', () => {
+    const snow = FALL_LOOKS.alpine!
+    expect(fallAmount(snow, { ...open, snowLine: 100, y: 220 })).toBeGreaterThan(fallAmount(snow, { ...open, snowLine: 100, y: 5 }))
+    for (const key of ['rain', 'cover', 'y'] as const) {
+      const v = fallAmount(snow, { ...open, snowLine: 100, [key]: NaN })
+      expect(Number.isFinite(v) && v >= 0 && v <= 1, key).toBe(true)
+    }
+  })
+})
+
+describe('where the flakes are', () => {
+  const place = (home: number, carried: number, camera: number, box: number) => {
+    const v = (home * box + carried - camera) / box
+    return v - Math.floor(v)
+  }
+  /** How far apart two places in a repeating box are. */
+  const apart = (a: number, b: number) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d) }
+
+  it('stay put as the camera crosses the seam of the world', () => {
+    for (const wrap of [500, 1024, 2048, 4096]) {
+      const box = fittedBox(wrap)
+      for (const boxes of [1, FAR_BOXES, VEIL_WIDE]) {
+        expect(apart(place(0.37, 5.1, wrap / 2, boxes * box), place(0.37, 5.1, -wrap / 2, boxes * box))).toBeLessThan(1e-6)
+      }
+    }
+  })
+
+  it('do not jump when the carried distance starts again', () => {
+    const box = fittedBox(2048)
+    for (const boxes of [1, FAR_BOXES, VEIL_WIDE]) {
+      expect(apart(place(0.2, 0, 3, boxes * box), place(0.2, CARRY_WIDE * box, 3, boxes * box))).toBeLessThan(1e-6)
+    }
+    for (let grade = 2; grade < 2 + GRADES; grade++) for (const boxes of [1, FAR_BOXES]) {
+      expect(apart(place(0.2, 0, 3, boxes * box), place(0.2, -CARRY_TALL * box * grade / GRADES, 3, boxes * box))).toBeLessThan(1e-6)
+    }
+    // The curtains sink at a third.
+    expect(apart(place(0.2, 0, 3, VEIL_TALL * box), place(0.2, -CARRY_TALL * box / GRADES, 3, VEIL_TALL * box))).toBeLessThan(1e-6)
+    const at = { x: 1, y: 1, z: 1 }
+    carry(at, NaN, Infinity, 2, 0.016, box)
+    expect(Number.isFinite(at.x + at.y + at.z)).toBe(true)
+  })
+
+  it('squalls are the same for two players and match across the seam', () => {
+    const wrap = 2048, make = () => squallsAt(wrap, 1.1, 90, 5000, { ax: 0, az: 0, bx: 0, bz: 0, phaseA: 0, phaseB: 0 })
+    const a = make(), b = make()
+    expect(a).toEqual(b)
+    expect(squallShare(a, -wrap / 2, 40, 0.8)).toBeCloseTo(squallShare(a, wrap / 2, 40, 0.8), 6)
+    for (let x = 0; x < 400; x += 7) {
+      const v = squallShare(a, x, 3 * x, 0.8)
+      expect(v).toBeGreaterThanOrEqual(0.2 - 1e-9)
+      expect(v).toBeLessThanOrEqual(1)
+    }
+  })
+})

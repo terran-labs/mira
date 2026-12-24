@@ -1,0 +1,451 @@
+/**
+ * Snow, rain, ash and ice crystals falling round the camera (#954).
+ *
+ * One instanced draw and no uploads in play, as the motes under water are (water/motes.ts). Each flake
+ * has a fixed place in a box of the world that repeats round the lens, so it stays put as you move and
+ * the air is full from the first frame: nothing has to fall in from above before a film can start. Two
+ * boxes, one inside the other, put some flakes close enough to see singly and the rest out to 18 m.
+ * Previews 2 and 3 add a second draw, a few wide soft curtains 25 to 70 m off, which is what makes a far
+ * valley side go dim.
+ *
+ * What falls is a row of looks.ts. The numbers that differ between worlds are uniforms, so every world
+ * draws with the same two shaders and a change of planet builds nothing.
+ *
+ * It answers the weather at the camera (weatherHere.ts) and never pushes back: no force, no grip, no
+ * change to water or ground. With `weather.fall` at 0 there is no mesh and no material.
+ */
+import * as THREE from 'three/webgpu'
+import {
+  Fn, If, abs, attribute, cameraPosition, cross, dot, float, fract, length, max, min, mix, normalize, positionGeometry,
+  renderGroup, sin, smoothstep, step, time, uniform, uv, vec2, vec3, vec4,
+} from 'three/tsl'
+import { worldSeed } from '../../../../shared/params'
+import { recipeIdForLook } from '../../../../shared/recipes'
+import { nearestImage } from '../../../../shared/wrap'
+import { type CavernSample, cavernAcousticsAt } from '../../../audio/CavernAcoustics'
+import type { AudioTerrain } from '../../../audio/WorldAudio'
+import type { Game, System } from '../../../core/Game'
+import { retire } from '../../../core/retire'
+import { applyCurve } from '../../curve'
+import type { Environment } from '../../Environment'
+import { seaLevel } from '../../seaLevel'
+import type { Terrain } from '../../Terrain'
+import { terrainSnowHeight } from '../../terrain/alpineIce'
+import type { TerrainData } from '../../terrain/generate'
+import { terrainLook } from '../../terrain/settings'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { type CockpitVolume, type CutoutSubject, cockpitVolumeOf } from '../../water/vehicleCutout'
+import { prevailingWindBaseHeading, weatherTime } from '../wind'
+import { FAR_BOXES, GRADES, type Squalls, VEIL_TALL, VEIL_WIDE, carry, fittedBox, squallShare, squallsAt } from './fallMath'
+import { type FallLook, type FallPlace, fallAmount, fallLookFor } from './looks'
+import {
+  fallCount, fallHold, fallOpacity, fallSize, fallSpeed, fallSquall, fallSquallLength, fallStreak, fallVeilOpacity, fallVeils, weatherFall,
+} from './params'
+import { emptyWeatherHere, fallNow, weatherHere } from './weatherHere'
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type N = any // TSL node
+
+/** Share of the flakes that keep to the near box. */
+const NEAR_SHARE = 0.45
+/** Smallest a flake is drawn, as an angle: about a pixel. A smaller one is drawn this wide and dimmed for it. */
+const PIXEL = 0.0014
+/** Longest streak, metres. */
+const STREAK_MOST = 1.6
+/** Seconds the fall takes to follow the weather, and the camera's speed to settle. */
+const EASE_SECONDS = 1.5, CAMERA_SECONDS = 0.08
+/** A camera that moves faster than this was carried or cut, metres a second. */
+const CAMERA_MOST = 400
+export const FLAKE_ORDER = 5, VEIL_ORDER = 4
+
+/** What the system reads of the sky. */
+export type FallSky = Pick<Environment, 'clouds' | 'horizonColor' | 'sunColor' | 'lightDirection'>
+type FallGame = Pick<Game, 'scene' | 'camera'> & { quality?: Pick<Game['quality'], 'preparePostChange'> }
+
+/** A quad drawn many times. `kind`: rank, layer, speed grade, and one number of its own. */
+function instances(count: number, seedFrom: number, layers: boolean): THREE.InstancedBufferGeometry {
+  const plane = new THREE.PlaneGeometry(1, 1)
+  const g = new THREE.InstancedBufferGeometry().copy(plane as unknown as THREE.InstancedBufferGeometry)
+  plane.dispose()
+  const place = new Float32Array(count * 4), kind = new Float32Array(count * 4)
+  let s = seedFrom >>> 0
+  const next = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
+  for (let i = 0; i < count; i++) {
+    for (let k = 0; k < 4; k++) place[i * 4 + k] = next()
+    // Ranked evenly, so a light fall is fewer flakes all through the air, whatever the count drawn.
+    kind[i * 4] = (i * 0.61803398875) % 1
+    kind[i * 4 + 1] = layers && next() >= NEAR_SHARE ? 1 : 0
+    kind[i * 4 + 2] = (2 + Math.min(GRADES - 1, Math.floor(next() * GRADES))) / GRADES
+    kind[i * 4 + 3] = next()
+  }
+  g.setAttribute('fallPlace', new THREE.InstancedBufferAttribute(place, 4))
+  g.setAttribute('fallKind', new THREE.InstancedBufferAttribute(kind, 4))
+  g.instanceCount = 1
+  return g
+}
+
+export class FallingWeather implements System {
+  private flakes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
+  private veils: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial> | null = null
+  /** The preview that is built: `weather.fall` as it was read. */
+  private step = 0
+  /** The preview waiting behind the veil, or -1. */
+  private queued = -1
+  private amount = 0
+  private started = false
+  private disposed = false
+  private readonly last = { x: 0, y: 0, z: 0 }
+  private readonly carried = { x: 0, y: 0, z: 0 }
+  private readonly weather = emptyWeatherHere()
+  private readonly place: FallPlace = { rain: 0, cover: 0, base: 0, y: 0, snowLine: Infinity, enclosure: 0, submerged: false }
+  private readonly cavern: CavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 }
+  private readonly squalls: Squalls = { ax: 0, az: 0, bx: 0, bz: 0, phaseA: 0, phaseB: 0 }
+  private readonly inverse = new THREE.Matrix4()
+  private readonly dryBox = new THREE.Vector4()
+  private readonly dryOffset = new THREE.Vector4()
+  private readonly u = {
+    /** Amount, near box edge, opacity, curtain opacity. */
+    fall: uniform(new THREE.Vector4(0, 12, 1, 0)),
+    carried: uniform(new THREE.Vector3()),
+    /** The air's motion as the flakes follow it, less the camera's own; w the fall speed. */
+    flow: uniform(new THREE.Vector4()),
+    /** Diameter, how much it varies, sideways wander, its rate. */
+    form: uniform(new THREE.Vector4(0.02, 1, 0.3, 1)),
+    /** Seconds of streak, glint, share that glow, and brightness toward the light. */
+    shine: uniform(new THREE.Vector4()),
+    colour: uniform(new THREE.Vector3(1, 1, 1)),
+    ember: uniform(new THREE.Vector3()),
+    /** The light the flakes return: the sky's, and the sun or moon's. */
+    sky: uniform(new THREE.Vector3()),
+    sun: uniform(new THREE.Vector3()),
+    toLight: uniform(new THREE.Vector3(0, 1, 0)),
+    /** Nothing falls under the liquid's surface (x) or over the cloud's base (y). */
+    between: uniform(new THREE.Vector2(-1e9, 1e9)),
+    waves: uniform(new THREE.Vector4()),
+    /** Phases of the two waves, and how far it clears between them. */
+    phases: uniform(new THREE.Vector3()),
+    /** The curtains' lean: which way they fall, a unit vector. */
+    lean: uniform(new THREE.Vector3(0, -1, 0)),
+  }
+  private readonly dry: { inverse: N; box: N; offset: N }
+
+  constructor(
+    private readonly game: FallGame,
+    private readonly terrain: Terrain,
+    private readonly sky: FallSky,
+    /** The vehicle the player drives, whose closed cockpit nothing falls into. */
+    private readonly vehicle: () => CutoutSubject | null | undefined = () => null,
+  ) {
+    for (const node of Object.values(this.u)) (node as N).setGroup(renderGroup)
+    // Read as the frame is drawn, after the vehicle has moved: a frame late, a fast cockpit lets flakes in.
+    const live = (value: THREE.Matrix4 | THREE.Vector4): N => (uniform(value as THREE.Vector4) as N).setGroup(renderGroup).onRenderUpdate(() => { this.refreshCockpit() })
+    this.dry = { inverse: live(this.inverse), box: live(this.dryBox), offset: live(this.dryOffset) }
+    this.build(Math.round(weatherFall.value))
+  }
+
+  /** What is drawn now, for tools and tests. */
+  get meshes(): THREE.Mesh[] { return [this.flakes, this.veils].filter((m): m is NonNullable<typeof m> => m !== null) }
+
+  // ---------------------------------------------------------------------------------------
+  // Built only when asked for
+  // ---------------------------------------------------------------------------------------
+
+  private build(step: number): void {
+    this.clear()
+    this.step = step
+    fallNow.built = step > 0
+    if (step <= 0) return
+    const seed = (worldSeed.value | 0) * 7919 + 977
+    this.flakes = this.add('falling-flakes', instances(fallCount.def.max ?? 8000, seed, true), this.flakeMaterial(step), FLAKE_ORDER)
+    if (step >= 2) this.veils = this.add('falling-curtains', instances(fallVeils.def.max ?? 32, seed + 1, false), this.veilMaterial(step), VEIL_ORDER)
+    this.started = false
+  }
+
+  private add(name: string, geometry: THREE.InstancedBufferGeometry, material: THREE.MeshBasicNodeMaterial, order: number) {
+    applyCurve(material)
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.name = name
+    mesh.frustumCulled = false
+    mesh.castShadow = mesh.receiveShadow = false
+    mesh.renderOrder = order
+    mesh.visible = false
+    registerAcrossWater(mesh, 'above')
+    this.game.scene.add(mesh)
+    return mesh
+  }
+
+  private clear(): void {
+    for (const mesh of this.meshes) {
+      unregisterAcrossWater(mesh)
+      mesh.removeFromParent()
+      mesh.geometry.dispose()
+      ;(mesh.material as THREE.Material).dispose()
+      retire(mesh)
+    }
+    this.flakes = this.veils = null
+    fallNow.amount = 0
+    fallNow.look = null
+    fallNow.built = false
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Shaders
+  // ---------------------------------------------------------------------------------------
+
+  /** 1 outside the driven vehicle's closed cockpit, 0 in it (vehicleCutout.ts cockpitDistance, which keeps to liquid). */
+  private outsideCockpit(at: N): N {
+    const { inverse, box, offset } = this.dry
+    return Fn(() => {
+      const keep = float(1).toVar()
+      If(box.w.greaterThan(0.5), () => {
+        const local = inverse.mul(vec4(at, 1)).xyz
+        const q = abs(local.sub(offset.xyz)).sub(box.xyz.sub(offset.w)).toVar()
+        const d = length(max(q, vec3(0))).add(min(max(q.x, max(q.y, q.z)), 0)).sub(offset.w)
+        keep.assign(smoothstep(0, 0.1, d))
+      })
+      return keep
+    })()
+  }
+
+  /** The fall at a place: all of it, or thick and thin with the squalls. fallMath.ts squallShare is this. */
+  private amountAt(at: N, step: number): N {
+    const amount = this.u.fall.x as N
+    if (step < 3) return amount
+    const w = this.u.waves as N, p = this.u.phases as N
+    const wave = sin(at.x.mul(w.x).add(at.z.mul(w.y)).sub(p.x)).add(sin(at.x.mul(w.z).add(at.z.mul(w.w)).sub(p.y)).mul(0.4))
+    return amount.mul(float(1).sub(p.z.mul(float(1).sub(smoothstep(-0.6, 0.8, wave)))))
+  }
+
+  /** Light a small white thing sends the lens from `view`, the way the lens looks at it. */
+  private lit(view: N): N {
+    const u = this.u
+    const toward = max(dot(view, u.toLight as N), 0).toVar()
+    const toward2 = toward.mul(toward).toVar()
+    const halo = toward2.mul(toward2).mul(toward2).mul((u.shine as N).w)
+    return (u.sky as N).add((u.sun as N).mul(halo.add(1)))
+  }
+
+  private flakeMaterial(step: number): THREE.MeshBasicNodeMaterial {
+    const u = this.u as Record<string, N>
+    const seat = attribute('fallPlace', 'vec4') as N, kind = attribute('fallKind', 'vec4') as N
+    const box = u.fall.y.mul(kind.y.mul(FAR_BOXES - 1).add(1))
+    // Where it is: its home in the box, carried by the air, wrapped into the box round the lens.
+    const moved = seat.xyz.mul(box).add(vec3(u.carried.x, u.carried.y.mul(kind.z).negate(), u.carried.z))
+    const wander = vec3(sin(time.mul(u.form.w).add(seat.w.mul(43))), 0, sin(time.mul(u.form.w).mul(0.83).add(seat.w.mul(71)))).mul(u.form.z)
+    const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).add(wander).toVar()
+    const away = max(length(local), 0.001).toVar()
+    const at = cameraPosition.add(local).toVar()
+    // How much of it shows: gone before the box's edge and at the lens, and only its share of a light fall.
+    const show = Fn(() => {
+      const out = float(0).toVar()
+      const edge = smoothstep(0.5, 1.3, away).mul(float(1).sub(smoothstep(box.mul(0.34), box.mul(0.5), away))).toVar()
+      If(edge.greaterThan(0.001), () => {
+        const amount = this.amountAt(at, step).mul(1.12).toVar()
+        const ranked = smoothstep(kind.x, kind.x.add(0.12), amount)
+        out.assign(edge.mul(ranked).mul(step01(u.between.x, at.y)).mul(step01(at.y, u.between.y)).mul(this.outsideCockpit(at)))
+      })
+      return out
+    })().toVar()
+    // Its own size, or a pixel with the light spread over it, and the streak its motion past the lens draws.
+    const own = u.form.x.mul(kind.w.mul(u.form.y).add(1))
+    const wide = max(own, away.mul(PIXEL)).toVar()
+    const past = vec3(u.flow.x, u.flow.y.sub(u.flow.w.mul(kind.z)), u.flow.z).toVar()
+    const pace = max(length(past), 0.0001).toVar()
+    const path = past.div(pace)
+    const toLens = local.div(away).negate().toVar()
+    const side = normalize(cross(path, toLens).add(vec3(1e-4, 0, 1e-4))).toVar()
+    const along = cross(toLens, side).toVar()
+    const run = min(pace.mul(u.shine.x), STREAK_MOST).mul(abs(dot(path, along))).toVar()
+
+    const material = soft()
+    // One that does not show has no area, so it costs no fragment.
+    const drawn = step01(0.002, show)
+    const corner = positionGeometry as N
+    material.positionNode = at
+      .add(side.mul(corner.x.mul(wide).mul(2)).mul(drawn))
+      .add(along.mul(corner.y.mul(wide.mul(2).add(run))).mul(drawn))
+    const colour = Fn(() => {
+      const light = this.lit(toLens.negate()).toVar()
+      const rgb = u.colour.mul(light).toVar()
+      const alpha = show.mul(u.fall.z).mul(own.div(wide)).mul(wide.div(wide.add(run)).sqrt().sqrt()).toVar()
+      If(u.shine.y.greaterThan(0), () => {
+        // A flash as a flat crystal turns through the light: brief, and never two in step.
+        const turn = max(sin(time.mul(seat.w.mul(2.6).add(1.7)).add(kind.w.mul(97))), 0).toVar()
+        const t2 = turn.mul(turn), t4 = t2.mul(t2).toVar(), flash = t4.mul(t4).mul(t4).mul(u.shine.y).toVar()
+        rgb.addAssign(light.mul(flash))
+        alpha.assign(alpha.mul(flash.add(1)).min(1))
+      })
+      If(kind.w.lessThan(u.shine.z), () => { rgb.addAssign(u.ember.mul(sin(time.mul(1.7).add(seat.w.mul(60))).mul(0.3).add(0.7))) })
+      return vec4(min(rgb, vec3(8)), alpha.min(1))
+    })().toVarying('vFall') as N
+    // A soft round, or drawn out, with no edge.
+    const r = length(uv().sub(0.5)).mul(2)
+    material.colorNode = colour.xyz
+    material.opacityNode = colour.w.mul(float(1).sub(smoothstep(0.08, 1, r)))
+    return material
+  }
+
+  private veilMaterial(step: number): THREE.MeshBasicNodeMaterial {
+    const u = this.u as Record<string, N>
+    const seat = attribute('fallPlace', 'vec4') as N, kind = attribute('fallKind', 'vec4') as N
+    const box = vec3(u.fall.y.mul(VEIL_WIDE), u.fall.y.mul(VEIL_TALL), u.fall.y.mul(VEIL_WIDE))
+    // Curtains sink at a third of the pace of what is in them: a far sheet of snow is seen to drift.
+    const moved = seat.xyz.mul(box).add(vec3(u.carried.x, u.carried.y.mul(1 / GRADES).negate(), u.carried.z))
+    const local = fract(moved.sub(cameraPosition).div(box)).sub(0.5).mul(box).toVar()
+    const flat = max(length(local.xz), 0.001).toVar()
+    const at = cameraPosition.add(local).toVar()
+    const show = Fn(() => {
+      const ring = smoothstep(20, 34, flat).mul(float(1).sub(smoothstep(54, 72, flat))).mul(float(1).sub(smoothstep(10, 24, abs(local.y))))
+      const amount = this.amountAt(at, step)
+      return ring.mul(amount).mul(u.fall.w).mul(step01(at.y, u.between.y)).mul(step01(u.between.x, at.y.add(12)))
+    })().toVar()
+    const toLens = vec3(local.x.div(flat).negate(), 0, local.z.div(flat).negate()).toVar()
+    const side = normalize(cross(u.lean, toLens).add(vec3(1e-4, 0, 1e-4)))
+    const corner = positionGeometry as N, drawn = step01(0.002, show)
+    const material = soft()
+    material.positionNode = at
+      .add(side.mul(corner.x.mul(kind.w.mul(16).add(30))).mul(drawn))
+      .sub(u.lean.mul(corner.y.mul(seat.w.mul(16).add(36))).mul(drawn))
+    const colour = vec4(u.colour.mul(this.lit(toLens.negate())), show).toVarying('vCurtain') as N
+    const own = vec2(kind.w, seat.w).toVarying('vCurtainOwn') as N
+    material.colorNode = colour.xyz
+    material.opacityNode = Fn(() => {
+      const q = uv().sub(0.5).mul(2).toVar()
+      const body = float(1).sub(smoothstep(0.15, 1, length(q)))
+      // Long soft wisps down the fall that bend and part: two waves across it, the wider one bent along its length.
+      const bend = sin(q.y.mul(2.3).add(own.x.mul(17)).add(time.mul(0.3))).mul(1.4)
+      const wisps = sin(q.x.mul(6.5).add(own.y.mul(40)).add(bend)).add(sin(q.x.mul(15).sub(q.y.mul(1.7)).add(own.x.mul(90)).add(time.mul(0.45))).mul(0.55))
+      return body.mul(mix(0.35, 1, smoothstep(-0.7, 1.4, wisps))).mul(colour.w)
+    })()
+    return material
+  }
+
+  private refreshCockpit(): void {
+    const vehicle = this.vehicle()
+    const volume: CockpitVolume | null = !vehicle ? null : typeof vehicle.cockpitCutout === 'function' ? vehicle.cockpitCutout() : cockpitVolumeOf(vehicle.kind)
+    this.dryBox.w = 0
+    if (!vehicle || !volume) return
+    this.inverse.copy(vehicle.object.matrixWorld).invert()
+    let sum = 0
+    for (const e of this.inverse.elements) sum += Math.abs(e)
+    if (!Number.isFinite(sum) || sum === 0) return
+    this.dryBox.set(volume.half[0], volume.half[1], volume.half[2], 1)
+    this.dryOffset.set(volume.centre[0], volume.centre[1], volume.centre[2], volume.radius)
+  }
+
+  // ---------------------------------------------------------------------------------------
+  // Each frame
+  // ---------------------------------------------------------------------------------------
+
+  update(dt: number): void {
+    if (this.disposed) return
+    const wanted = Math.round(weatherFall.value)
+    if (wanted !== this.step && wanted !== this.queued) {
+      this.queued = wanted
+      const apply = () => { this.queued = -1; if (!this.disposed) this.build(Math.round(weatherFall.value)) }
+      const veil = this.game.quality?.preparePostChange
+      if (veil) veil.call(this.game.quality, 'Applying falling weather', apply)
+      else apply()
+    }
+    if (!this.flakes) return
+    const look = fallLookFor(recipeIdForLook(terrainLook.value))
+    const cam = this.game.camera.position
+    if (!look || !Number.isFinite(cam.x) || !Number.isFinite(cam.y) || !Number.isFinite(cam.z)) { this.hide(); return }
+    const frame = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.1) : 0
+    const wrap = this.terrain.wrapSize
+    const w = weatherHere(this.sky.clouds, cam.x, cam.y, cam.z, this.weather)
+
+    // The camera's own speed, which draws the flakes out as it drives through them.
+    const dx = cam.x - (wrap ? nearestImage(this.last.x, cam.x, wrap) : this.last.x), dy = cam.y - this.last.y
+    const dz = cam.z - (wrap ? nearestImage(this.last.z, cam.z, wrap) : this.last.z)
+    // By the frame's real length: a slow frame moves the camera further, not faster.
+    const took = frame ? dt : 0
+    const cut = !this.started || took > 0 && Math.hypot(dx, dy, dz) > CAMERA_MOST * took
+    this.last.x = cam.x; this.last.y = cam.y; this.last.z = cam.z
+    const flow = this.u.flow.value, pace = look.speed * fallSpeed.value
+    const still = cut || !took, ex = w.windX * look.drift - (still ? 0 : dx / took), ey = still ? 0 : -dy / took, ez = w.windZ * look.drift - (still ? 0 : dz / took)
+    if (cut) flow.set(ex, ey, ez, pace)
+    else if (frame) { const k = 1 - Math.exp(-frame / CAMERA_SECONDS); flow.set(flow.x + (ex - flow.x) * k, flow.y + (ey - flow.y) * k, flow.z + (ez - flow.z) * k, pace) }
+
+    const box = fittedBox(wrap)
+    carry(this.carried, w.windX * look.drift, pace, w.windZ * look.drift, frame, box)
+    this.u.carried.value.set(this.carried.x, this.carried.y, this.carried.z)
+
+    const surface = this.terrain.liquidHeightAt?.(cam.x, cam.z) ?? -Infinity
+    const p = this.place, land = this.terrain as AudioTerrain, ground = land.data
+    p.rain = w.rain; p.cover = w.cover; p.base = w.base; p.y = cam.y
+    const line = ground?.settings && ground.layout ? terrainSnowHeight(ground as Pick<TerrainData, 'settings' | 'layout'>) : Infinity
+    // A world with no snow line gives a height nothing reaches: there it falls the same everywhere.
+    p.snowLine = line < 1e5 ? line : Infinity
+    p.enclosure = cavernAcousticsAt(land, cam, this.cavern).enclosure
+    p.submerged = surface > cam.y
+    const count = Math.min(fallCount.def.max ?? 0, Math.round(fallCount.value))
+    const target = count > 0 ? fallAmount(look, p, fallHold.value) : 0
+    // Full at once when a scene opens or the view is cut; otherwise it comes on and dies away. Under water it is gone.
+    this.amount = cut || p.submerged ? target : this.amount + (target - this.amount) * (1 - Math.exp(-frame / EASE_SECONDS))
+    this.started = true
+    if (!(this.amount > 0.003) && !(target > 0.003)) { this.hide(); return }
+
+    let here = this.amount
+    if (this.step >= 3) {
+      const s = squallsAt(wrap ?? this.terrain.size, prevailingWindBaseHeading(), fallSquallLength.value, weatherTime(), this.squalls)
+      this.u.waves.value.set(s.ax, s.az, s.bx, s.bz)
+      this.u.phases.value.set(s.phaseA, s.phaseB, fallSquall.value)
+      here *= squallShare(s, cam.x, cam.z, fallSquall.value)
+    }
+    this.write(look, box, Math.max(surface, seaLevel()), w.base)
+    this.flakes.geometry.instanceCount = Math.max(1, count)
+    this.flakes.visible = true
+    if (this.veils) {
+      const veils = look.veil > 0 ? Math.min(fallVeils.def.max ?? 0, Math.round(fallVeils.value)) : 0
+      this.veils.geometry.instanceCount = Math.max(1, veils)
+      this.veils.visible = veils > 0
+    }
+    fallNow.amount = here
+    fallNow.look = look
+  }
+
+  private write(look: FallLook, box: number, floor: number, base: number): void {
+    const u = this.u, sky = this.sky.horizonColor, sun = this.sky.sunColor, light = this.sky.lightDirection
+    u.fall.value.set(this.amount, box, look.opacity * fallOpacity.value, look.veil * fallVeilOpacity.value)
+    u.form.value.set(look.size * fallSize.value, look.vary, look.flutter, look.flutterRate)
+    u.shine.value.set(look.exposure * fallStreak.value, look.glint, look.embers, look.forward)
+    u.colour.value.set(...look.colour)
+    u.ember.value.set(...look.emberColour)
+    if (Number.isFinite(sky.r + sky.g + sky.b)) u.sky.value.set(sky.r, sky.g, sky.b).multiplyScalar(look.sky)
+    if (Number.isFinite(sun.r + sun.g + sun.b)) u.sun.value.set(sun.r, sun.g, sun.b).multiplyScalar(look.sun)
+    if (Number.isFinite(light.x + light.y + light.z) && light.lengthSq() > 0) u.toLight.value.copy(light).normalize()
+    u.between.value.set(Number.isFinite(floor) ? floor : -1e9, look.source === 'cloud' && Number.isFinite(base) ? base : 1e9)
+    u.lean.value.set(this.weather.windX * look.drift, -Math.max(0.5, look.speed * fallSpeed.value) * 2, this.weather.windZ * look.drift).normalize()
+  }
+
+  private hide(): void {
+    if (this.flakes) this.flakes.visible = false
+    if (this.veils) this.veils.visible = false
+    this.amount = 0
+    fallNow.amount = 0
+  }
+
+  // ---------------------------------------------------------------------------------------
+
+  /** Both shaders are built during the covered entry and behind the veil, whatever the weather is doing. */
+  precompileMeshes(): Iterable<THREE.Mesh> { return this.meshes }
+  precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.meshes }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.clear()
+  }
+}
+
+/** See-through, unlit and out of the fog, and drawn once: three draws a two-sided see-through mesh twice unless told. */
+function soft(): THREE.MeshBasicNodeMaterial {
+  const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  material.forceSinglePass = true
+  material.fog = false
+  return material
+}
+
+/** 1 where `v` is at or over `edge`. */
+const step01 = (edge: N | number, v: N | number): N => step(edge as N, v as N)

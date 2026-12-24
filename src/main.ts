@@ -85,6 +85,7 @@ import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { DustDevils } from './world/weather/dustDevils'
+import { FallingWeather } from './world/weather/fall/FallingWeather'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { setDayClock } from './world/sky/dayCycle'
@@ -408,6 +409,7 @@ async function main(): Promise<void> {
     }), 'Weather')
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
+    game.add(new FallingWeather(game, terrain, environment, () => slot.current), 'Falling weather')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
