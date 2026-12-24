@@ -29,6 +29,12 @@ export interface BenchPatch {
   drivable: boolean
   /** Step up the mountain: whole bandHeights above the meadow line. */
   band: number
+  /**
+   * Grassy alp, not rock: the patch stands no more than alpRise above the lowest ground around it (the
+   * local valley floor). Goats never settle on one (the owner, 24 December 2026: goats "standing in a
+   * meadow eating grass"); a Buggy route may still cross it.
+   */
+  alp: boolean
 }
 
 export interface BenchLink {
@@ -68,6 +74,13 @@ export const BENCH_PATCHES = {
   minLinkRise: 4,
   /** How near a ramp's foot the standing spot moves when the patch is wide enough there (m). */
   herdReach: 40,
+  /**
+   * Height above the local valley floor (the lowest ground within valleyReach) up to which a patch is
+   * an alp. The glaciated range's alps rise to about 48 m before the rock begins (#1009); read here from
+   * the ground, not from that pass's tuning.
+   */
+  alpRise: 48,
+  valleyReach: 300,
 } as const
 
 export interface BenchPatchOptions {
@@ -247,9 +260,18 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
     const p = world(spot)
     let isDriven = false
     for (const k of list) if (driven[k]) { isDriven = true; break }
+    // The local valley floor: the lowest ground on rings out to valleyReach.
+    let floor = Infinity
+    const ci = (spot % m), cj = Math.floor(spot / m)
+    for (let r = 60; r <= T.valleyReach; r += 60) for (let a = 0; a < 24; a++) {
+      const ang = a / 24 * 2 * Math.PI
+      const y = at(ci + Math.round(Math.cos(ang) * r / c), cj + Math.round(Math.sin(ang) * r / c))
+      if (y < floor) floor = y
+    }
     return {
       x: p.x, z: p.z, y: yOf(spot), area: list.length * c * c, minWidth: widthAt(spot),
       drivable: isDriven, band: Math.max(0, Math.floor((meanY[id] - meadow) / T.bandHeight)),
+      alp: meanY[id] - Math.min(floor, meanY[id]) <= T.alpRise,
     }
   })
   return { patches, links }

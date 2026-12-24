@@ -45,6 +45,8 @@ describe('bench patches (#820)', () => {
     expect(patches.map(p => Math.round(p.y)).sort((a, b) => a - b)).toEqual([24, 44])
     expect(patches.every(p => p.drivable)).toBe(true)
     expect(patches.every(p => p.minWidth >= BENCH_PATCHES.minWidth)).toBe(true)
+    // Both treads stand within an alp's rise of the meadow: grass, not rock, so no goat settles there.
+    expect(patches.every(p => p.alp)).toBe(true)
     expect(links).toHaveLength(1)
     expect(links[0]).toMatchObject({ walk: true, bound: true, drive: true })
     expect(patches[links[0].a].y).toBeLessThan(patches[links[0].b].y)
@@ -63,6 +65,15 @@ describe('bench patches (#820)', () => {
     const { patches, links } = findBenchPatches(staircase(1.5), { pad })
     expect(patches).toHaveLength(2)
     expect(links).toHaveLength(0)
+  })
+
+  it('marks a tread high above the valley as rock, not alp', () => {
+    const grid = staircase(0.2)
+    // Lift the upper tread and its ramp's top 60 m: it now stands far above the meadow around it.
+    for (let j = 0; j < RES; j++) for (let i = 100; i < 120; i++) grid.heights[j * RES + i] += 60
+    const { patches } = findBenchPatches(grid, { pad })
+    const high = patches.find(p => p.y > 80)!
+    expect(high.alp).toBe(false)
   })
 
   it('lists nothing on blocked ground', () => {
