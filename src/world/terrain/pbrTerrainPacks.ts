@@ -408,6 +408,8 @@ export function pbrAlpineSurface(
    * lake they follow its own surface, so a lake at 10 or 72 m has a cobble bed, not meadow.
    */
   inlandWater?: GroundNode,
+  /** A granite fissure's broken bed 0..1 (#820, elevationZonesShader.ts fissureBedAmount): talus whatever the slope. */
+  fissureBed?: GroundNode,
 ): PbrAlpineSurfaceResult {
   const packNode = runtimeFor('alpine').node
   const up = vec3(normal).normalize().toVar()
@@ -448,10 +450,12 @@ export function pbrAlpineSurface(
   const screeSlope = smoothstep(0.10, 0.22, slope).mul(float(1).sub(smoothstep(0.36, 0.52, slope)))
   const highBand = smoothstep(top.mul(0.24), top.mul(0.48), y.add(float(broad).mul(24)))
   const windScour = zoneSnowCover ? vec4(zoneSnowCover).z : float(0)
-  const talusAmt = max(
+  const slopeTalus = max(
     screeSlope.mul(highBand).mul(float(1).add(hollow.mul(0.25))),
     alpineBand.mul(float(1).sub(smoothstep(0.10, 0.22, slope))).mul(max(windScour, smoothstep(top.mul(0.55), top.mul(0.72), y))),
-  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92).toVar()
+  ).mul(float(talusSetting)).mul(float(zoneTintSetting).mul(0.5).add(0.5)).mul(float(bareGround)).mul(float(1).sub(cliffExposure.mul(0.35))).clamp(0, 0.92)
+  // A cleft's floor and a gully's bed (#820) are broken rock and scree on level ground too.
+  const talusAmt = (fissureBed ? max(slopeTalus, float(fissureBed).mul(float(bareGround)).mul(0.92)) : slopeTalus).toVar()
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 

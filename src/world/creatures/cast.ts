@@ -12,6 +12,8 @@
  */
 import type { TerrainData } from '../terrain/generate'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
+import type { GoatBands } from './worldFauna/goatHabitat'
+import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ICE_FAMILY } from './iceFauna'
@@ -38,8 +40,8 @@ export interface CastFamily {
 
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, OLD_BADLANDS_SEA_FAMILY,
-  ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_COUNTRY_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY,
+  OLD_BADLANDS_SEA_FAMILY, ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_COUNTRY_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
 ]
 
 export interface CastHandle extends CastMember {
@@ -47,6 +49,10 @@ export interface CastHandle extends CastMember {
   readonly ids: readonly string[]
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
   readonly alpine?: WorldFaunaHandle
+  /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
+  readonly glacial?: GlacialResidentsHandle
+  /** The mountain goats' bands (#820), where a world has them. */
+  goats(): GoatBands | undefined
 }
 
 /** True when any family suits this world. */
@@ -62,7 +68,7 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): CastHandle | undefined {
   const members: CastMember[] = []
   const ids: string[] = []
-  let alpine: WorldFaunaHandle | undefined
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
   for (let i = 0; i < cast.length; i++) {
     const family = cast[i]
     if (!family.matches(ctx.data)) continue
@@ -71,13 +77,15 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
       members.push(member)
       ids.push(family.id)
       if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
+      if (family === GLACIAL_RESIDENTS_RECIPE) glacial = member as GlacialResidentsHandle
     } catch (error) {
       console.error(`[cast] ${family.id} failed to mount`, error)
     }
   }
   if (!members.length) return undefined
   return {
-    ids, alpine,
+    ids, alpine, glacial,
+    goats: () => alpine?.goats(),
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
   }
