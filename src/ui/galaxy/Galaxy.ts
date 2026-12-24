@@ -4063,9 +4063,10 @@ export class Galaxy {
         const making = makingNow()
         const real = making && making.key === this.watching ? making.made : 1
         // The stages wait for the view to come round to the world's lit side and close on it
-        // (about a third of the way in), and are done before the streaks cover it: on film the
-        // earlier, longer ramp spent itself on a small disc seen from its night side.
-        const want = Math.min(real, smootherstep((t - 0.30) / 0.26))
+        // (from 0.45 of the flight), and finish at 0.74 with the world filling the view and the
+        // dive's light only a tenth up. On film an earlier ramp spent itself on a small disc
+        // seen from its night side, and a shorter one was over in three frames.
+        const want = Math.min(real, smootherstep((t - 0.45) / 0.29))
         this.madeShown = Math.max(this.madeShown, mix(this.madeShown, want, 1 - Math.exp(-14 * Math.max(0, this.step))))
         if (want >= 1 && this.madeShown > 0.999) this.madeShown = 1
       }
