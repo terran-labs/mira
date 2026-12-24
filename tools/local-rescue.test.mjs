@@ -126,7 +126,8 @@ function setUp(name) {
   git('push', '-q', 'origin', 'main')
   const record = join(at, 'record.json')
   const tool = (...args) => {
-    const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args], { cwd: repo, env, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args, ...(args.includes('--load') ? [] : ['--load', '1000'])], { // however busy the machine is that tests it
+      cwd: repo, env, encoding: 'utf8' })
     assert.ok(existsSync(record), `the tool wrote no record: ${r.stderr}`)
     return { ...r, record: JSON.parse(readFileSync(record, 'utf8')) }
   }
@@ -346,4 +347,110 @@ test('backup copies uncommitted files, leaves secrets unread, and sends only wha
   assert.equal(tool('--backup').status, 0)
   assert.equal(tars().length, 2)
   assert.deepEqual(inside(tars()[1]), ['src/a.ts'])
+})
+
+// Bug: --backup copied files only, so 104 of 141 rows had commits that one disk failure would have ended (24 December 2026).
+test('backup saves the commits origin lacks, and a clone of origin gets them back from the bundle alone', () => {
+  const { at, nexus, bin, env, git, commit, tool, remote } = setUp('bundle')
+  const main = git('rev-parse', 'main'), branch = (name, path, text = 'x\n', from = main) => { git('checkout', '-q', '-b', name, from); return commit(path, text) }
+  branch('fix/50-two', 'src/b.ts')
+  const two = commit('docs/shot.png', 'a picture may go to the private folder, though never to GitHub\n')
+  const base = branch('feat/51-base', 'src/c.ts')
+  git('push', '-q', 'origin', 'feat/51-base')
+  const onBase = branch('fix/52-on-base', 'src/d.ts', 'x\n', base)
+  git('branch', '-qD', 'feat/51-base')
+  // A bundle carries every file of its commits, so one that was deleted again is still in it, and in what stands on top.
+  const token = branch('fix/53-token', 'src/key.ts', `const k = '${FAKE_TOKEN}'\n`)
+  git('checkout', '-q', '-b', 'fix/54-on-token')
+  git('rm', '-q', 'src/key.ts')
+  const onToken = commit('src/clean.ts', 'x\n')
+  const told = branch('fix/55-told', 'src/e.ts')
+  git('commit', '-q', '--amend', '-m', `use ${FAKE_TOKEN}`)
+  git('worktree', 'add', '-q', '--detach', join(at, 'loose'), main)
+  const inLoose = (...a) => execFileSync('git', ['-C', join(at, 'loose'), ...a], { env, encoding: 'utf8' }).trim()
+  inLoose('commit', '-q', '--allow-empty', '-m', 'on no branch')
+  const loose = inLoose('rev-parse', 'HEAD')
+  git('checkout', '-q', 'main')
+
+  const refs = git('for-each-ref'), before = remote(), folder = join(nexus, 'mira-rescue')
+  const bundles = () => (existsSync(folder) ? readdirSync(folder, { recursive: true }).filter((f) => f.endsWith('.bundle')).sort() : [])
+  const row = (r, name) => r.record.rows.find((x) => x.branch === name || x.path?.endsWith(`/${name}`))
+  const restore = (r, name) => {
+    const clone = join(at, `clone-${name.replace('/', '-')}-${bundles().length}`), g = (...a) => execFileSync('git', ['-C', clone, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    execFileSync('git', ['clone', '-q', '--no-local', join(at, 'origin.git'), clone], { env, stdio: 'ignore' })
+    g('fetch', '-q', join(nexus, row(r, name).bundledTo), 'rescued:refs/heads/back')
+    g('fsck', '--connectivity-only')
+    return g('rev-parse', 'back')
+  }
+  const plain = tool()
+  assert.deepEqual([bundles(), row(plain, 'fix/50-two').bundledAt, row(plain, 'fix/50-two').bundledTo], [[], null, null], 'a plain run saved something')
+
+  const first = tool('--backup')
+  for (const [name, head] of [['fix/50-two', two], ['fix/52-on-base', onBase], ['loose', loose]]) {
+    assert.ok(row(first, name).bundledAt, name)
+    assert.equal(restore(first, name), head, name)
+    const beside = JSON.parse(readFileSync(join(nexus, `${row(first, name).bundledTo}.json`), 'utf8'))
+    assert.deepEqual([beside.head, beside.base], [head, [name === 'fix/52-on-base' ? base : main]], name)
+  }
+  // Bug: a commit with a token in it went to Nexus inside a bundle, or was left out and nobody was told.
+  assert.equal(bundles().length, 3)
+  assert.equal(first.status, 1)
+  for (const name of ['fix/53-token', 'fix/54-on-token', 'fix/55-told']) {
+    assert.match(row(first, name).bundleHeld, /looks like a secret/, name)
+    assert.equal(row(first, name).bundledAt, null, name)
+    assert.match(first.stderr, new RegExp(`the commits of ${name} were not saved`), name)
+  }
+  for (const h of [token, onToken, told]) assert.ok(!bundles().some((f) => f.includes(h.slice(0, 9))))
+  assert.ok(!(first.stdout + first.stderr + JSON.stringify(first.record)).includes(FAKE_TOKEN))
+  // It publishes nothing, leaves no ref behind and does not send the same commits twice.
+  assert.deepEqual([remote(), git('for-each-ref')], [before, refs])
+  tool('--backup')
+  assert.equal(bundles().length, 3)
+
+  // Bug: a branch counted as saved after a new commit, or after origin had lost what its bundle stands on.
+  git('checkout', '-q', 'fix/50-two')
+  const three = commit('src/g.ts', 'x\n')
+  execFileSync('git', ['-C', join(at, 'origin.git'), 'update-ref', '-d', 'refs/heads/feat/51-base'], { env })
+  const later = tool()
+  assert.deepEqual([row(later, 'fix/50-two').bundledAt, row(later, 'fix/52-on-base').bundledAt], [null, null])
+
+  // Bug: a backup went on while the owner needed the machine, or stopped and said nothing.
+  const busy = tool('--backup', '--load', '-1')
+  assert.equal(busy.status, 1)
+  assert.match(busy.stderr, /the backup stopped, because the load of this Mac is/)
+  assert.equal(bundles().length, 3)
+
+  // Bug: a bundle that git could not write was passed over.
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" bundle create "*) echo "no room" >&2; exit 1 ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
+  const failed = tool('--backup')
+  assert.deepEqual([failed.status, failed.record.ok, bundles().length], [1, false, 3])
+  assert.match(failed.stderr, /NOT READ {2}.*its commits could not be saved: .*no room/)
+  assert.equal(row(failed, 'fix/50-two').bundledAt, null)
+  // Bug: the search for secrets was stopped, and everything was saved unseen.
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" grep "*) kill -TERM $$ ;; esac\nexec "${real}" "$@"\n`)
+  assert.match(tool('--backup').stderr, /no commits were saved, because they could not be checked/)
+  assert.equal(bundles().length, 3)
+  rmSync(join(bin, 'git'))
+  assert.ok(!readdirSync(folder, { recursive: true }).some((f) => f.endsWith('.part')))
+  // Bug: a bundle that was damaged on the way, or on the disk there, counted as saved.
+  const ssh = readFileSync(join(bin, 'ssh'), 'utf8')
+  for (const [what, how] of [['on the way', 's/cat >/head -c 20 >/'], ['on the disk', 's/&& (cd/\\&\\& for f in $(find mira-rescue -name "*.bundle" -newer mira-rescue\\/then); do echo x >> $f; done \\&\\& (cd/']]) {
+    writeFileSync(join(folder, 'then'), '')
+    spawnSync('sleep', ['1.1']) // bundles are named by the second
+    writeFileSync(join(bin, 'ssh'), ssh.replace('exec sh -c "$*"', `sh -c "$(printf %s "$*" | sed '${how}')"`))
+    const damaged = tool('--backup')
+    assert.equal(damaged.status, 1, what)
+    assert.match(damaged.stderr, /the commits of 2 branches or worktrees were not saved/, what)
+    assert.equal(row(damaged, 'fix/50-two').bundledAt, null, what)
+  }
+  writeFileSync(join(bin, 'ssh'), ssh)
+  const damaged = bundles().length
+
+  spawnSync('sleep', ['1.1']) // bundles are named by the second
+  const second = tool('--backup')
+  assert.equal(restore(second, 'fix/50-two'), three)
+  assert.equal(restore(second, 'fix/52-on-base'), onBase) // now with the commit that origin lost
+  assert.equal(bundles().length, damaged + 2)
 })
