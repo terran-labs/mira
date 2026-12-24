@@ -60,7 +60,7 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
     }
     const bib = smooth(t,.26,.4)
     const streak = smooth(-h,.44,.93)*smooth(Math.cos(f*16),.18,.93)
-    const throat = mix(mix(tan,snow,smooth(-h,-.55,.77)),ink,streak*(.48+.28*Math.cos(63*p.y)))
+    const throat = mix(mix(tan,snow,smooth(-h,-.55,.77)),ink,streak*(.28+.14*Math.cos(63*p.y+7*Math.abs(f))))
     return mix(mix(silver,slate,smooth(h,-.7,.69)),throat,bib)
   },{rings:12,nearRings:16,steps:3,grain:.32,sockets:[...legs,...wings].map(l=>l.socket)})
 
@@ -103,14 +103,23 @@ export function greatBlueHeron(ctx: Coat,root: Group): HeronModel {
       const x = .127-.036*j, reach = .952-.008*(j-2)**2
       coat.loft([[x,.031,.647*s,.006,.021],[x-.031,.032,.797*s,.006,.02],
         [x-.07-.008*j,.046,reach*s,.002,.012]],mix(ink,slate,.27-.03*j),
-      {axis,rings:6,steps:2,near:true,grain:.2})
+      {axis,rings:6,steps:1,near:j%2 ? 'only' : true,grain:.2})
     }
   }
   coat.over(fixed(root,tail))
   coat.loft([[-.386,.004,0,.006,.054],[-.326,.019,0,.019,.092],[-.196,.03,0,.043,.08]],
     (_p,h,f)=>mix(ink,slate,.19+.24*h+.17*Math.cos(14*f)),{rings:8,steps:3,grain:.18})
   coat.over(fixed(root,body))
-  for (const s of sides) for(let i=0;i<2;i++) {
+  // Scapular feathers lie over the folded wrist. They stay on the back
+  // when the arm opens, leaving the darker flight feathers visible below.
+  for (const s of sides) {
+    coat.loft([[-.277,.004,.111*s,.01,.007],[-.202,.026,.129*s,.048,.026],
+      [-.099,.032,.135*s,.076,.038],[-.004,.031,.113*s,.079,.041],
+      [.084,.036,.092*s,.046,.027],[.13,.037,.059*s,.016,.011]],
+    (p,h)=>mix(slate,silver,.23+.23*h+.08*Math.cos(112*p.y-17*p.x)),
+    {rings:8,steps:2,grain:.25,near:true,fixedUp:[0,1,0]})
+  }
+  for (const s of sides) for (let i=0;i<2;i++) {
     coat.tube([[.19,.034,s*(.014+.019*i),.005],[.217,-.046,s*(.019+.019*i),.008],
       [.148-.011*i,-.144+i*.015,s*(.024+.022*i),.001]],i===1 ? slate : snow,6,2)
   }

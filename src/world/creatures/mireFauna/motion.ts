@@ -29,6 +29,9 @@ const rise = (t: number, start: number, end: number) => ease((t-start)/(end-star
 const bout = (t: number, start: number, end: number, ramp: number) =>
   rise(t,start,start+ramp)*(1-rise(t,end-ramp,end))
 const blink = (t: number) => bout(mod(t,7.5),0,.31,.15)
+// The visit straddles the end of the round. Ride from the loaf back to
+// the pool and leave before the first wading step of the next round.
+const visitAt = (t: number) => bout(mod(t-60,ROUND),0,65,4)
 const sun: [number, number, number] = [0,0,0]
 
 /** How far into its night the bank at `x` is, 0 to 1: the frogs sing in their own dark. */
@@ -130,7 +133,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.doze = bout(t,58,65,2.2) + bout(t,70,76,2)
     p.float = rise((water-ground)/scale,.16,.46)
     p.stride = stride*tau
-    p.passenger = i===1 ? bout(frame.t,63.72,70.28,.34) : 0
+    p.passenger = i===1 ? rise(visitAt(frame.t),.985,1) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
     root.position.y = onFoot+(afloat-onFoot)*p.float
@@ -146,6 +149,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
 
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
   const root = new Group()
+  root.rotation.order = 'YXZ'
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
   const {bank} = plan
@@ -164,9 +168,7 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     const v = edge(i)+1.4*(forward-back)-.7
     bankPoint(bank,bank.wades[i],v,root.position)
     root.position.y = frame.ground(root.position.x,root.position.z)
-    const approach = i ? 0 : rise(t,60,64)
-    const leave = i ? 0 : rise(t,70,74)
-    const visit = approach-leave
+    const visit = i ? 0 : visitAt(t)
     const flight = 4*visit*(1-visit)
     // The host is posed first. Landing and takeoff use the very same
     // point on its back, even when the family straddles the map seam.
@@ -202,7 +204,7 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     p.tail = flight
     p.step = bout(t,6,19,1.3)+bout(t,33,46,1.3)
     p.stride = (forward+back)*tau*4
-    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))
+    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))*(1-visit)
     p.ruffle = bout(t,90,93,1)
     p.shake = bout(t,91,92,.46)
     p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)

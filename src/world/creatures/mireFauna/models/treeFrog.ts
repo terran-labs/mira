@@ -98,12 +98,12 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     mask.oval([.007,.006,.012*s],[.0094,.0096,.0084],fern,0,10)
     mask.oval([.018,.004,.005*s],[.0011,.0007,.001],moss,0,6)
     mask.tube([[.011,-.002,.0189*s,.00041],[.018,-.001,.0132*s,.00039],
-      [.022,0,0,.0002]],moss,5)
+      [.0212,.00022,.0072*s,.00034],[.02243,.00046,0,.00032]],moss,5)
     gaze.loft([[.002,.009,.016*s,.001],[.005,.009,.016*s,.0057,.0054],
       [.009,.009,.016*s,.0069,.0064],[.013,.009,.016*s,.0056,.0052],[.016,.009,.016*s,.001]],
     (_p,h,f)=>mix(honey,cream,.14+.36*h+.085*Math.cos(16*f)),{rings:11,steps:2})
-    gaze.oval([.01,.009,.0194*s],[.0054,.0026,.00365],black,0,9)
-    gaze.oval([.012,.011,.0224*s],[.00087,.00087,.00044],0xfffbe4,0,5)
+    gaze.oval([.01,.009,.01987*s],[.0052,.0026,.0038],black,0,9)
+    gaze.oval([.012,.011,.02291*s],[.0008,.0008,.00041],0xfffbe4,0,5)
     // The translucent-looking rim rises from below, leaving the iris round.
     mask.over(fixed(root,lids))
     mask.oval([.009,.002,.0148*s],[.0078,.00165,.0077],fern,0,10)
@@ -135,7 +135,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
       head.position.y = .004+.004*voice
       const blink = unit(p.blink)
       lids.position.y = .002+.0069*blink
-      lids.scale.set(1,1+4.22*blink,1+.08*blink)
+      lids.scale.set(1,1+4.22*blink,1+.168*blink)
       throat.scale.setScalar(.42+.056*breath+.58*voice)
       for (const {fore,s,goal,pad,solve} of legs) {
         // The hands peel first and reach the new leaf ahead of the feet.
