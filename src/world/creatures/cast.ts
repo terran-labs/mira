@@ -20,6 +20,9 @@ import { OBSIDIAN_CAST } from './obsidianFauna'
 import { DESERT_SEA_FAMILY } from './seaFauna/desert'
 import { MIRE_SEA_FAMILY } from './seaFauna/mire'
 import { BADLANDS_SEA_FAMILY } from './seaFauna/badlands'
+import { DRYLANDS_CAST } from './drylandFauna'
+import { MIRE_CAST } from './mireFauna'
+import { ALPINE_BIG_CAST } from './alpineBig'
 
 export interface CastMember {
   update(seconds: number): void
@@ -35,7 +38,7 @@ export interface CastFamily {
 /** Every family, in mount order. A new family adds its import above and one entry here. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
-  ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST,
+  ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST,
 ]
 
 export interface CastHandle extends CastMember {

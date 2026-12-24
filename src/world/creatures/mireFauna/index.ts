@@ -182,7 +182,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true)
   })
   // The cast mount adds the capybara glyph to the shared kind union.
-  const mark: WildlifeMark = {kind:'capybara' as WildlifeMark['kind'],groupId:data.seed,x:0,z:0}
+  const mark: WildlifeMark = {kind:'capybara',groupId:data.seed,x:0,z:0}
   const unmark = registerWildlifeMarkSource(emit => {
     if (!top.visible) return
     for (const {root} of family) {
