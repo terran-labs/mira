@@ -34,7 +34,7 @@ export interface CreatureRig {
   legs: readonly LegJoints[]
   /** How far the cannon folds in the air, radians, for fore and hind legs. */
   fold: readonly [number, number]
-  /** The ground its feet lie flat on, up to `TREAD_LIMIT`. Without it a planted foot stays level. */
+  /** The ground its feet lie flat on, up to `TREAD_LIMIT`, and across the foot of a rise. Without it a planted foot stays level. */
   tread?: CreatureGround
 }
 
@@ -49,29 +49,45 @@ export const TREAD_LIMIT = 24 * Math.PI / 180
 /** How far from the middle of the sole the slope is felt, metres at unit scale. */
 const TREAD = .06
 const seat = new THREE.Vector3(), heel = new THREE.Vector3(), tilt = new THREE.Quaternion(), IDENTITY = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1)
+interface Footing { ground?: CreatureGround; x: number; z: number; up: THREE.Vector3; lift: number }
 /** The slope last felt under each foot. A planted foot stays where it is, and so does its slope. */
-const felt = new WeakMap<LegJoints, { ground?: CreatureGround; x: number; z: number; up: THREE.Vector3 }>()
+const felt = new WeakMap<LegJoints, Footing>()
 
-/** The gentler of the slopes to either side: at the lip of a ledge a foot lies on the ledge, not over the drop. */
-const slope = (before: number, here: number, after: number, reach: number) => {
+const footing = { slope: 0, lift: 0 }
+/**
+ * How a stiff sole lies along one line over the ground: its slope, and how far its middle is held off the ground.
+ * At the lip of a ledge it lies on the gentler side, on the ledge and not over the drop. At the foot of a rise it
+ * rests on both sides, or its edge would go into the rise. What rises like a wall, by 45 to 63 degrees more than
+ * the ground before it, is nothing to rest on, and the sole goes back to the gentler side.
+ */
+function layAcross(before: number, here: number, after: number, reach: number): void {
   const a = (here - before) / reach, b = (after - here) / reach
-  return a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b
+  const gentle = a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b
+  const both = b > a ? 1 - THREE.MathUtils.smoothstep(b - a, 1, 2) : 0
+  footing.slope = both ? gentle + both * ((a + b) / 2 - gentle) : gentle
+  footing.lift = both ? both * (b - a) / 2 * reach : 0
 }
 
 /**
- * Which way the ground faces under a foot, in the world. Remembered for as long as the foot stays where it is and
- * `ground` is the same function: heights that change under a standing animal are not felt until it steps, or until
- * the rig is handed a new function.
+ * Which way a sole faces on the ground under it, in the world, and how far its middle is held off that ground.
+ * Remembered for as long as the foot stays where it is and `ground` is the same function: heights that change under
+ * a standing animal are not felt until it steps, or until the rig is handed a new function.
  */
-function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number, reach: number): THREE.Vector3 {
+function underfoot(leg: LegJoints, ground: CreatureGround, x: number, z: number, reach: number): Footing {
   let at = felt.get(leg)
-  if (!at) felt.set(leg, at = { x: NaN, z: NaN, up: new THREE.Vector3(0, 1, 0) })
-  if (at.ground === ground && at.x === x && at.z === z) return at.up
+  if (!at) felt.set(leg, at = { x: NaN, z: NaN, up: new THREE.Vector3(0, 1, 0), lift: 0 })
+  if (at.ground === ground && at.x === x && at.z === z) return at
   at.ground = ground; at.x = x; at.z = z
   const here = ground(x, z)
-  at.up.set(-slope(ground(x - reach, z), here, ground(x + reach, z), reach), 1, -slope(ground(x, z - reach), here, ground(x, z + reach), reach))
-  if (!Number.isFinite(at.up.x + at.up.z)) at.up.copy(UP)
-  return at.up.normalize()
+  layAcross(ground(x - reach, z), here, ground(x + reach, z), reach)
+  const along = footing.slope
+  at.lift = footing.lift
+  layAcross(ground(x, z - reach), here, ground(x, z + reach), reach)
+  at.up.set(-along, 1, -footing.slope)
+  at.lift = Math.max(at.lift, footing.lift)
+  if (!Number.isFinite(at.up.x + at.up.z + at.lift)) { at.up.copy(UP); at.lift = 0 }
+  at.up.normalize()
+  return at
 }
 
 /** Aim a segment's -Y from `a` to `b`, keeping its +X as near forward as the bone allows. */
@@ -324,7 +340,8 @@ function solveLegs(rig: CreatureRig, member: CreatureMember, pose: CreaturePose,
     const lies = tread ? 1 - THREE.MathUtils.smoothstep(foot.swing, 0, .3) + THREE.MathUtils.smoothstep(foot.swing, .7, 1) : 0
     heel.copy(UP)
     if (tread && lies > 0) {
-      const face = underfoot(leg, tread, foot.x, foot.z, TREAD * scale)
+      const { up: face, lift } = underfoot(leg, tread, foot.x, foot.z, TREAD * scale)
+      sole.y += lift * inv * lies
       heel.set(face.x * pose.hx + face.z * pose.hz, face.y, face.z * pose.hx - face.x * pose.hz)
       limitTurn(tilt.setFromUnitVectors(UP, heel), TREAD_LIMIT)
       if (lies < 1) tilt.slerp(IDENTITY, 1 - lies)

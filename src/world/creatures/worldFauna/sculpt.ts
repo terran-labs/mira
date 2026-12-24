@@ -1,9 +1,11 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
 import type { FaunaBatch } from './batch'
+import { useCoatLight } from './coatLight'
 import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
@@ -60,6 +62,8 @@ interface LoftOptions {
 }
 
 export function scenery<T extends THREE.Material>(material: T, mobile: boolean): T {
+  // An animal is as dark as it is painted, by headlight too: its pupils and its nose, a raven's back.
+  if (material instanceof THREE.MeshStandardNodeMaterial) lampsAsPainted(material)
   if (mobile) material.userData.leanFog = 'fx'
   applyCurve(material)
   return material
@@ -157,6 +161,7 @@ export function materials(mobile: boolean) {
     bumpMap: mobile ? null : map, bumpScale: .00043,
   }), mobile)
   useRoughEnvironment(fur)
+  useCoatLight(fur)
   const polished = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
@@ -359,8 +364,9 @@ export class Sculpt {
     if (sockets) this.b.open(faces, sockets, count)
     if (from) this.graft(from, first, count, wraps, grain)
     // A rigid part with long hair closes its far end over its last hairs and not over its last ring. That is how the
-    // Yeti looks today, so it stays until they are rebuilt. A skin closes over its ring.
-    const last = this.hold ? previousRing : this.b.positions.length / 3 - count - 1
+    // Yeti looks today, so it stays until they are rebuilt. A skin closes over its ring, and so does a limb, held or
+    // rigid: the points laid last for it are its copy of the socket's rim, back at the shoulder.
+    const last = this.hold || from ? previousRing : this.b.positions.length / 3 - count - 1
     for (let i = 1; i < count - 1; i++) {
       if (!from) this.b.indices.push(first, first+i+1, first+i)
       this.b.indices.push(last, last+i, last+i+1)
