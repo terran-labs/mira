@@ -40,7 +40,7 @@ export interface ShaftLook {
 
 export const SHAFT_LOOKS: readonly ShaftLook[] = [
   { glow: 1, forward: 0, phaseCap: 0.6, open: 1, rays: 0, mist: 1, trough: 1, troughMost: 0.7, tint: [1, 1, 1], fill: 1, land: 1 },
-  { glow: 0.8, forward: 0.12, phaseCap: 0.9, open: 0.4, rays: 0.7, mist: 0.8, trough: 1.5, troughMost: 0.8, tint: [1, 1, 1], fill: 0.7, land: 1 },
+  { glow: 0.8, forward: 0.12, phaseCap: 0.9, open: 0.1, rays: 0.7, mist: 0.8, trough: 1.5, troughMost: 0.8, tint: [1, 1, 1], fill: 0.7, land: 1 },
   { glow: 1, forward: -0.08, phaseCap: 0.75, open: 0.55, rays: 0.45, mist: 1.6, trough: 0.9, troughMost: 0.7, tint: [1.2, 0.92, 0.6], fill: 1.1, land: 0.95 },
   { glow: 1.3, forward: 0.04, phaseCap: 1.1, open: 0.32, rays: 0.95, mist: 1.2, trough: 2.2, troughMost: 0.88, tint: [1.06, 0.98, 0.86], fill: 0.6, land: 1.1 },
 ]
