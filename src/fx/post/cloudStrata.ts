@@ -53,12 +53,12 @@ import {
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudSelfShadow, postCloudSilverEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CELL_MIDDLE, CLOUD_EXTINCTION, DOME_CUT, DOME_TOP, FILL_LESS, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
   LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, LUMP_CUT, LUMP_TOP, LUMP_WEIGHTS, NEAR_LEAST, NEAR_MOST, NEAR_TAP, OVER_LESS, RIM_BODY, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SUN_TAPS, UNDER_LESS,
-  cloudBodyDensity, cloudShapeStep, cloudSunBody,
+  cloudBodyDensity, cloudShapeStep,
 } from './cloudRelief'
 
 type N = any
@@ -485,7 +485,7 @@ export function cloudVolumeStrata(
     if (relief) {
       const air = atmoCap * Math.min(1, postCloudVal), body = postCloudBody.value
       s.deckDensity = cloudBodyDensity(s.density, body, air)
-      s.sunDensity = cloudBodyDensity(s.density, cloudSunBody(body, source.sunDirection.y), air)
+      s.sunDensity = cloudBodyDensity(s.density, body * Math.max(0, Math.min(1, postCloudBodySun.value)), air)
     }
     s.threshold = 0.85 - s.cover * 0.65
     s.frequency = s.cells * s.invTileSize

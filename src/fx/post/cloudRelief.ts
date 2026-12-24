@@ -51,17 +51,6 @@ export function cloudBodyDensity(density: number, body: number, air = 1): number
   return density + Math.max(0, solid - density) * Math.min(1, body)
 }
 
-/**
- * The share of cloudBody the way to the sun takes, for a sun of this height (its sine). The eye's body in full
- * would make that way six times as deep over Alpine, and at dusk, when the light crosses the deck at a slant,
- * each cloud would put out the ones behind it: the sky's pink underlighting with them.
- */
-export const SUN_BODY = 0.45, SUN_BODY_LOW = 0.15
-export function cloudSunBody(body: number, sunY: number): number {
-  const t = Math.max(0, Math.min(1, (sunY - LOW_SUN_FROM) / (LOW_SUN_TO - LOW_SUN_FROM)))
-  return body * (SUN_BODY_LOW + (SUN_BODY - SUN_BODY_LOW) * (t > 0 ? t * t * (3 - 2 * t) : 0))
-}
-
 // Shape ---------------------------------------------------------------------------------------
 
 /**
