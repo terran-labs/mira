@@ -5,6 +5,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
+import { withSpaceBaseDistrict } from '../../src/world/architecture/districtLayout'
+import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { auditStructureClearance, isClearOfDrivables, LEVIATHAN_MIN_CEILING } from '../../src/world/architecture/grammar'
 import { HARBOUR_MAX_DEPTH, HARBOUR_SCALES, lagoonHasShore } from '../../src/world/architecture/harbourSite'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
@@ -82,4 +85,27 @@ describe('Trade Wind Harbour', () => {
     expect(beds.filter(y => y < SEA).length).toBeGreaterThan(beds.length / 2)
     expect(lagoonHasShore(ground, SEA, plan.footprintRadius / 2)).toBe(true)
   }, 60_000)
+
+  // Report only: HARBOUR_SEEDS=lobby,1,2,3 prints which worlds have a beach, and how large a crescent.
+  it.skipIf(!process.env.HARBOUR_SEEDS)('reports how many worlds have a beach that fits', () => {
+    const recipe = lobbyOrbitPlanets().find(p => p.id === 'archipelago')!
+    const seeds = process.env.HARBOUR_SEEDS!.split(',').map(s => s === 'lobby' ? canonicalSeed('archipelago') : Number(s))
+    let fits = 0
+    for (const seed of seeds) {
+      const start = performance.now()
+      const data = generateTerrain(seed, { ...settingsForRecipe(recipe), spaceBases: 2 })
+      const base = data.spaceBases?.[0]
+      if (base) fits++
+      const seconds = ((performance.now() - start) / 1000).toFixed(1)
+      console.log(`harbour seed ${seed}: ${base ? `fits, footprint ${base.footprintRadius} m` : 'no beach'}, ${seconds} s`)
+    }
+    console.log(`harbour fits ${fits} of ${seeds.length}`)
+    for (const design of ['tropic-harbour', 'geodesic-overpass'] as const) {
+      const base = generateWorldSpaceBase(design, 3, 42)
+      const plan = withSpaceBaseDistrict(base, design, () => 0)
+      const { detail } = gardenDesign('archipelago', plan)
+      console.log(design, 'triangles', [0, 1, 2, 3].map(lod =>
+        buildSpaceBaseGeometry(plan, lod as 0 | 1 | 2 | 3, false, undefined, detail).triangleCount).join(' '))
+    }
+  }, 900_000)
 })
