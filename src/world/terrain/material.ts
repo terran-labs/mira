@@ -2907,6 +2907,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
         // crushed-obsidian slate roads where routes cross veins.
         const obs = curKalraithObs.toVar()
+        const bedTone: GroundNode | null = curBed ? float(curBed.z).sub(0.5).toVar() : null
         If(obs.greaterThan(0.005), () => {
           const edgeMask = obs.mul(float(1).sub(obs)).mul(4)
           const marginTongue = mid.mul(0.15).add(fine.mul(0.08)).mul(edgeMask)
@@ -2918,9 +2919,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const obsGround = mix(obsApron, color(KALRAITH_OBSIDIAN_COLORS.rockDark), veinCore.mul(0.42))
           const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
           // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
-          const facetWave = sin(p.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)
-          const facetBand = smoothstep(0.58, 0.90, facetWave).mul(cliff)
-          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(0.38))
+          // With the bed breakup (#898) a band is one of the beds and ends with it: a massive bed pale, a run of thin ones
+          // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland.
+          const facetBand: GroundNode = bedTone
+            ? smoothstep(0.1, 0.5, bedTone).mul(cliff)
+            : smoothstep(0.58, 0.90, sin(p.y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff)
+          const deep: GroundNode = bedTone ? smoothstep(0.1, 0.5, bedTone.negate()).mul(0.4).add(0.38) : float(0.38)
+          const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(deep))
           const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
           const obsTerrain = mix(obsGround, obsCliff, max(cliff, base.rockAmount.mul(0.75)))
           const obsRoadRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.roadDark), color(KALRAITH_OBSIDIAN_COLORS.roadLight), shadeT).toVar()
@@ -2958,8 +2963,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(routeKeepB)))
         })
         const hoodooAmt = bp.w.toVar()
+        // Badlands is banded rock, so its cream and rose bands stay; with the bed breakup they follow its faults and dip (#898).
+        const bandY: GroundNode = curBed ? p.y.add(curBed.x).toVar() : p.y
         If(hoodooAmt.greaterThan(0.005), () => {
-          const bandPhase = p.y.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
+          const bandPhase = bandY.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
           const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
           const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
           const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
@@ -3732,6 +3739,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curLookPat,
     curLookAux,
     curGeo,
+    curBed,
     curMarsSignal,
     curKalraithObs,
     curBadlandsProv,
@@ -3771,6 +3779,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curLookPat = saved.curLookPat
       curLookAux = saved.curLookAux
       curGeo = saved.curGeo
+      curBed = saved.curBed
       curMarsSignal = saved.curMarsSignal
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
