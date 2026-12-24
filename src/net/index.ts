@@ -3008,7 +3008,10 @@ export class NetClient implements System {
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
         this.roomPortals = msg.portalSync === true
-        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => this.send(m), isHost: () => this.isHost, me: () => this.id })
+        roomBuild.onWelcome(msg.buildSync === true, msg.buildWorld, {
+          send: m => this.send(m), me: () => this.id,
+          builder: () => this.connected ? this.game.builder ?? this.game.host : 0,
+        })
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {
@@ -3775,7 +3778,7 @@ function reloadForNewProtocol(): void {
 /** Fill fields an older room server does not send, so a mismatch degrades instead of throwing. */
 function normalizeGame(g: Partial<GameState>): GameState {
   return {
-    it: g.it ?? 0, scores: g.scores ?? {}, host: g.host ?? 0, locked: Boolean(g.locked), mode: g.mode ?? MODE_EXPLORE,
+    it: g.it ?? 0, scores: g.scores ?? {}, host: g.host ?? 0, ...(typeof g.builder === 'number' ? { builder: g.builder } : {}), locked: Boolean(g.locked), mode: g.mode ?? MODE_EXPLORE,
     koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {}, ...g.koth },
   }
 }

@@ -2,8 +2,8 @@
  * A room carries what its host built, shaped, painted and laid (#542). What must stay true:
  *  - a guest, and someone who joins later, holds the same pieces, stamps, plants and paths as the host;
  *  - a client that never said it reads builds is sent none, and is not told the room carries them;
- *  - only the host changes the room's build; anyone else's send changes nothing and is answered
- *    with the room's own;
+ *  - only whoever started the world changes its build, and that right never passes on with the host
+ *    seat; anyone else's send changes nothing and is answered with the room's own;
  *  - nothing a client sends reaches the room unchecked: unknown kinds, broken numbers and
  *    oversized lists are dropped;
  *  - the room's list of kinds and finishes is the game's (the room cannot import the mesh code).
@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { REJOIN_GRACE } from '../../src/modes/params'
 import {
   BUILD_FINISHES, BUILD_KINDS, BUILD_SENDS_PER_10S, MAX_BUILD_PARKED, MAX_BUILD_PIECES, MAX_BUILD_PONDS, MAX_BUILD_RIVERS, MAX_BUILD_ROAD_POINTS, MAX_BUILD_ROADS,
   MAX_BUILD_SCATTER, MAX_BUILD_STAMPS, buildParts, cleanBuildPaths, cleanBuildPieces, cleanBuildScatter, cleanBuildStamps,
@@ -39,23 +40,26 @@ let clock = 0
 let room: Room
 
 /** A client in the room: its socket, and its copy of the room's build fed by what the room sends. */
-function join(name: string, reads = true, resume = '', copy = new RoomBuild()) {
+function join(name: string, reads = true, resume = '', copy = new RoomBuild(), aid = '') {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}) }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}), ...(aid ? { aid } : {}) }))
   const welcome = peer.of('welcome')[0]
-  let host = welcome.game.host === welcome.id
+  let builder = welcome.game.builder ?? 0
+  let lies = false
   let read = 0
   const pump = () => {
     for (; read < peer.json.length; read++) {
       const msg = peer.json[read]
       if (msg.type === 'welcome') {
-        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), isHost: () => host, me: () => msg.id })
+        copy.onWelcome(msg.buildSync === true, msg.buildWorld, { send: m => room.receive(peer, JSON.stringify(m)), builder: () => lies ? msg.id : builder, me: () => msg.id })
       } else if (msg.type === 'build') copy.onPart(msg)
+      else if (msg.type === 'game') builder = msg.game.builder ?? 0
     }
   }
   pump()
-  return { peer, copy, pump, welcome, setHost: (v: boolean) => { host = v } }
+  return { peer, copy, pump, welcome, /** A client that ignores what the room says about who builds. */
+    lie: () => { lies = true } }
 }
 
 const pieces = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, k: i % 2 ? 'dome' : 'pad', x: i * 3.25, y: 40, z: -i, r: 0.5, s: 1, g: 1 as const }))
@@ -115,19 +119,79 @@ describe('a room carries its host\'s build', () => {
     expect(lateOld.peer.of('build')).toEqual([])
   })
 
-  it('lets only the host change it, and answers anyone else with its own', () => {
+  it('lets only whoever started the world change it, and answers anyone else with its own', () => {
     const host = join('Host')
     const guest = join('Guest')
     host.copy.push('p', KEY, pieces(2))
     guest.pump()
     const before = guest.peer.of('build').length
     // A guest's client that believes it may edit: the room is what refuses.
-    guest.setHost(true)
+    guest.lie()
     guest.copy.push('p', KEY, pieces(9))
     guest.pump()
     expect(guest.peer.of('build').length).toBeGreaterThan(before)
     expect(guest.copy.pieces(KEY)!.length).toBe(2)
     expect(join('Late').copy.pieces(KEY)!.length).toBe(2)
+  })
+
+  // The room hands the host seat to a guest when the host's tab has been hidden for a few seconds.
+  it('does not let a guest who is handed the host seat replace the build, or empty it by naming another world', () => {
+    const owner = join('Owner')
+    const guest = join('Guest')
+    owner.copy.push('p', KEY, pieces(4))
+    ;(room as unknown as { host: number }).host = guest.welcome.id
+    expect(join('Watcher').welcome.game).toMatchObject({ host: guest.welcome.id, builder: owner.welcome.id })
+    for (const [q, w, d] of [[1, KEY, []], [2, 'mira:9:9', pieces(1)]] as const)
+      room.receive(guest.peer, JSON.stringify({ type: 'build', h: 'p', w, q, i: 0, n: 1, d }))
+    const seen = join('Late')
+    expect(seen.welcome.buildWorld).toBe(KEY)
+    expect(seen.copy.pieces(KEY)!.length).toBe(4)
+    // Back at the tab, no longer the host, and still the one who builds.
+    clock += 3000
+    room.receive(owner.peer, JSON.stringify({ type: 'build', h: 'p', w: KEY, q: 90, i: 0, n: 1, d: pieces(6) }))
+    expect(join('Later').copy.pieces(KEY)!.length).toBe(6)
+  })
+
+  it('leaves the build closed while whoever started the world is gone, and theirs again when they return', () => {
+    const aid = 'a'.repeat(32)
+    const owner = join('Owner', true, 'owner-token-0123456789abcdef', new RoomBuild(), aid)
+    const guest = join('Guest', true, 'guest-token-0123456789abcdef', new RoomBuild(), 'b'.repeat(32))
+    owner.copy.push('p', KEY, pieces(4))
+    room.disconnect(owner.peer)
+    clock += REJOIN_GRACE * 1000 + 1000
+    room.tick()
+    guest.pump()
+    expect(guest.peer.of('game').at(-1)!.game).toMatchObject({ host: guest.welcome.id, builder: 0 })
+    expect(guest.copy.builderHere).toBe(false)
+    expect(guest.copy.mayEdit).toBe(false)
+    expect(guest.copy.pieces(KEY)!.length).toBe(4)
+    // The same browser in a new tab: a new player to the room, and the same builder.
+    const back = join('Owner', true, 'other-token-0123456789abcdef', new RoomBuild(), aid)
+    guest.pump()
+    expect(back.welcome.id).not.toBe(owner.welcome.id)
+    expect(back.copy.mayEdit).toBe(true)
+    expect(back.copy.pieces(KEY)!.length).toBe(4)
+    expect(guest.copy.builderHere).toBe(true)
+    expect(guest.copy.mayEdit).toBe(false)
+  })
+
+  it('remembers who started the world through a restart, whoever is back first', () => {
+    const tokens = ['owner-token-0123456789abcdef', 'guest-token-0123456789abcdef']
+    join('Owner', true, tokens[0])
+    join('Guest', true, tokens[1])
+    const saved = JSON.parse(JSON.stringify(room.snapshot()))
+    room = new Room('t', { now: () => clock })
+    room.restore(saved)
+    clock += 1000
+    expect(join('Guest', true, tokens[1]).copy.mayEdit).toBe(false)
+    expect(join('Owner', true, tokens[0]).copy.mayEdit).toBe(true)
+  })
+
+  it('gives an emptied world to whoever starts it next', () => {
+    const owner = join('Owner')
+    room.disconnect(owner.peer)
+    expect(join('Next').copy.mayEdit).toBe(true)
+    expect(join('Guest').copy.mayEdit).toBe(false)
   })
 
   it('keeps the last whole half sent and drops sends past its limit', () => {
@@ -207,7 +271,7 @@ describe('a room carries its host\'s build', () => {
   it('takes the room\'s after a dropped connection where someone else built meanwhile', () => {
     const copy = new RoomBuild()
     const sent: unknown[] = []
-    const link = { send: (m: unknown) => { sent.push(m) }, isHost: () => true, me: () => 1 }
+    const link = { send: (m: unknown) => { sent.push(m) }, builder: () => 1, me: () => 1 }
     copy.onWelcome(true, undefined, link)
     copy.push('p', KEY, pieces(3))
     copy.onWelcome(true, KEY, link)
@@ -328,12 +392,12 @@ describe('joining a room that has been built in', () => {
     guest.pump()
     expect(guest.copy.joined).toBe(guest.copy.epoch)
     // Welcomed again to the room still holding this world: nothing vanishes, and it is no join.
-    guest.copy.onWelcome(true, KEY, { send: () => {}, isHost: () => false, me: () => 2 })
+    guest.copy.onWelcome(true, KEY, { send: () => {}, builder: () => 1, me: () => 2 })
     expect(guest.copy.pieces(KEY)!.length).toBe(3)
     expect(guest.copy.ready(KEY)).toBe(true)
     expect(guest.copy.joined).not.toBe(guest.copy.epoch)
     // Welcomed to a room holding nothing, or another world: the old build goes.
-    guest.copy.onWelcome(true, undefined, { send: () => {}, isHost: () => false, me: () => 2 })
+    guest.copy.onWelcome(true, undefined, { send: () => {}, builder: () => 1, me: () => 2 })
     expect(guest.copy.pieces(KEY)).toBeNull()
     expect(guest.copy.joined).toBe(guest.copy.epoch)
   })

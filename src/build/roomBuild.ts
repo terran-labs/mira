@@ -4,8 +4,8 @@
  * whoever joins (server/room.ts, shared/buildState.ts); this is the client's end of that.
  *
  * Each half (pieces, stamps, plants, paths) is sent whole and replaces the room's half outright,
- * so when two sends cross the last one the room finishes reading wins. Only the room's host may
- * send, so in practice that happens only across a change of host.
+ * so when two sends cross the last one the room finishes reading wins. Only whoever started the
+ * world may send, so in practice that happens only when they have it open in two tabs.
  *
  * Nothing here touches local storage: what a guest receives is shown, never saved over their own
  * builds.
@@ -21,7 +21,8 @@ import type { SculptStamp } from '../world/terrain/sculpt'
 
 export interface BuildLink {
   send(msg: { type: 'build'; h: BuildHalf; w: string; q: number; i: number; n: number; d: unknown[] }): void
-  isHost(): boolean
+  /** The id of whoever builds in this world: the player who started it, or 0 while they are away or this page is cut off. */
+  builder(): number
   /** This player's id in the room. It stays the same through a dropped connection. */
   me(): number
 }
@@ -70,7 +71,7 @@ export class RoomBuild {
   /** Halves whose newest content was made here. */
   private mine = new Set<BuildHalf>()
   /**
-   * Halves to settle after a reconnect. The host's last edits may have been waiting out the gap, or
+   * Halves to settle after a reconnect. The builder's last edits may have been waiting out the gap, or
    * on the wire, when the connection dropped, so the room's replay is not the newest: where this
    * player was the last to set it, it is sent theirs again instead of being taken.
    */
@@ -86,8 +87,10 @@ export class RoomBuild {
 
   /** True while connected to a room that carries builds. */
   get live(): boolean { return this.link !== null }
-  /** True when this player may change the room's build: the room is live and they host it. */
-  get mayEdit(): boolean { return this.link?.isHost() === true }
+  /** True when this player may change the room's build: the room is live and they started its world. */
+  get mayEdit(): boolean { return this.link !== null && this.link.me() !== 0 && this.link.builder() === this.link.me() }
+  /** False while whoever builds in this world is not in the room, so nobody can. */
+  get builderHere(): boolean { return this.link !== null && this.link.builder() !== 0 }
   /** The world the room holds a build for, if any. */
   get heldWorld(): string | null { return this.world }
 

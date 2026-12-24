@@ -160,8 +160,13 @@ export interface RoomOptions {
   reportPlayer?: ReportSender | null
 }
 
+/** Who started a world, by everything that can tell them again: see Room.builder. */
+interface BuilderRecord { id: number; token: string | null; aid: string | null }
+
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
+  /** Who started this world and so builds in it (#542). */
+  builder?: BuilderRecord
   /** Defaults for the current world, even if a socket joins through a different hostname. */
   channel?: Channel
   createdWorld?: CreatedPublicWorld
@@ -518,6 +523,14 @@ export class Room {
   private activeLeft = false
   /** Reset for idleness: the next hello brings its world, as into an empty room. */
   private vacant = false
+  /**
+   * Who started this world: the first player into it while it was empty. Only they build in it (#542).
+   * It is not the host: the host seat goes to a guest when the host's tab has been hidden for
+   * HOST_AWAY_MS, and nobody may win somebody's base by waiting for that. While they are away nobody
+   * builds. They are known again by their id while they hold a place, and afterwards by the tab's
+   * rejoin secret or the browser's anonymous id, neither of which any other player is ever sent.
+   */
+  private builder: BuilderRecord | null = null
   /** Once established, a vacant Alpine address still denotes the same world version. */
   private establishedWorld = false
   private readonly publicPlanet: PlanetRecipe | undefined
@@ -1067,10 +1080,13 @@ export class Room {
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
     else this.withdrawRace(player.info.id)
     const wasActive = this.isActive(player, this.now())
+    const built = this.builderId()
     this.dropCord(player)
     this.endCarry(player)
     this.clearPortals(player, true)
     this.players.delete(peer)
+    // Ids are handed out again in time, so one that has left stops meaning the builder.
+    if (this.builder?.id === player.info.id) this.builder.id = 0
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
     if (wasActive && !this.anyActive(this.now())) {
@@ -1094,6 +1110,7 @@ export class Room {
       // The last player's build leaves with them (#542): whoever comes next must not find a
       // stranger's base, or save it as their own. Its maker keeps it, and brings it back.
       this.build = null
+      this.builder = null
     }
     this.broadcast({ type: 'leave', id })
     const now = this.now()
@@ -1115,6 +1132,8 @@ export class Room {
     const nextIt = wasIt ? this.nextItHolder(now) : 0
     if (wasIt) this.it = nextIt
     if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
+    // Nobody builds until whoever started this world is back: news of its own only where a new host's does not carry it.
+    if (!(hostLeft && next) && this.players.size > 0 && this.builderId() !== built) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 })
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
     else if (!wasIt || this.mode !== MODE_TAG) this.persist()
   }
@@ -1128,7 +1147,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1291,6 +1310,9 @@ export class Room {
     }
     this.host = s.host ?? 0
     this.locked = Boolean(s.locked)
+    this.builder = s.builder && Number.isInteger(s.builder.id) ? {
+      id: s.builder.id, token: isToken(s.builder.token) ? s.builder.token : null, aid: cleanFacts({ aid: s.builder.aid }).aid || null,
+    } : null
     this.mode = this.paramNumber(gameMode.def)
     this.koth.zone = s.zone ? cleanZone(s.zone) : null
     if (this.mode === MODE_EXPLORE) this.resetRound()
@@ -1556,6 +1578,7 @@ export class Room {
 
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
+    let startsWorld = this.players.size === 0
     if (bringsWorld && !keepTerrain && (incoming || freshChannel || this.createdWorld || freshSierra)) {
       const prevValues = this.players.size > 0 ? new Map(this.values) : null
       this.worldChannel = peerChannel
@@ -1588,6 +1611,7 @@ export class Room {
         logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
       }
       this.vacant = false
+      startsWorld = true
       if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
     }
     if (keepTerrain) this.vacant = false
@@ -1627,6 +1651,10 @@ export class Room {
     this.players.set(peer, player)
     this.scores[info.id] = 0
     this.beginSession(peer, player, msg)
+    if (startsWorld) {
+      this.builder = { id: info.id, token: player.token, aid: aid ?? null }
+      this.build = null
+    }
 
     if (!this.it || !this.byId(this.it)) this.it = info.id
     if (!this.host || !this.byId(this.host)) {
@@ -2038,16 +2066,17 @@ export class Room {
   private buildInbox = new WeakMap<Player, { parts: BuildAssembler; sends: number[] }>()
 
   /**
-   * A part of a whole half from a client. Only the host may set the room's build. Each send
-   * replaces that half outright, so the last complete send wins. Everything is validated here;
-   * what does not pass is dropped, and a send that is not the host's is answered with the room's
-   * own state so the sender's view snaps back.
+   * A part of a whole half from a client. Only whoever started the world may set its build, host or
+   * not (see builder), so nobody else can replace a half, or empty the build by naming another
+   * world. Each send replaces that half outright, so the last complete send wins. Everything is
+   * validated here; what does not pass is dropped, and anyone else's send is answered with the
+   * room's own state so the sender's view snaps back.
    */
   private onBuild(peer: Peer, player: Player, msg: Extract<ClientMessage, { type: 'build' }>): void {
     const half = isBuildHalf(msg.h) ? msg.h : null
     const w = cleanBuildKey(msg.w)
     if (!half || !w || typeof msg.q !== 'number') return
-    if (player.info.id !== this.host) {
+    if (player.info.id !== this.builderId()) {
       if (msg.i === 0) this.sendBuild(peer, player)
       return
     }
@@ -2065,6 +2094,22 @@ export class Room {
     build.d[half] = cleanBuildHalf(half, raw)
     build.rev[half]++
     for (const [other, p] of this.players) if (other !== peer) this.sendBuildHalf(other, p, half)
+  }
+
+  /**
+   * The id of whoever started this world, or 0 while they are away. Somebody with two tabs here
+   * builds in one of them: the first that is connected.
+   */
+  private builderId(): number {
+    const b = this.builder
+    if (!b) return 0
+    let held = 0
+    for (const p of this.players.values()) {
+      if (p.info.bot || !(p.info.id === b.id || (b.token && p.token === b.token) || (b.aid && p.aid === b.aid))) continue
+      if (!p.heldUntil) return p.info.id
+      held ||= p.info.id
+    }
+    return held
   }
 
   private sendBuildHalf(peer: Peer, player: Player, half: BuildHalf): void {
@@ -3577,7 +3622,7 @@ export class Room {
     return {
       // "It" exists only in tag. The room keeps track of a player for the role all the time,
       // so choosing Tag has somebody to start with, but tells nobody outside a game of tag.
-      it: this.mode === MODE_TAG ? this.it : 0, scores: { ...this.scores }, host: this.host, locked: this.locked,
+      it: this.mode === MODE_TAG ? this.it : 0, scores: { ...this.scores }, host: this.host, builder: this.builderId(), locked: this.locked,
       mode: this.mode, koth: { ...this.koth, out: { ...this.koth.out } },
     }
   }

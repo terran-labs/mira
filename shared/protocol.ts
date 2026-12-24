@@ -446,6 +446,12 @@ export interface GameState {
   scores: Record<number, number>
   /** Player id of the host: the first player in, then the longest connected. */
   host: number
+  /**
+   * Player id of whoever started this world, the only one who may build in it (#542), or 0 while
+   * they are away. It does not follow `host`, which moves on when the host looks at another tab.
+   * Absent from a room that predates it.
+   */
+  builder?: number
   /** While true only the host may change 'world' parameters. */
   locked: boolean
 }

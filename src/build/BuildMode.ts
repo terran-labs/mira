@@ -319,10 +319,10 @@ export class BuildMode {
 
   /**
    * Work out where this world's build comes from and take it up, whenever that could have changed:
-   * another world, joining or leaving a room, the room's build arriving, a change of host, company.
-   *  - A room that carries builds holding this world's: that is the build, for everyone. Only the
-   *    host changes it.
-   *  - Such a room holding nothing for this world: the host's own save becomes the room's.
+   * another world, joining or leaving a room, the room's build arriving, its builder coming or going, company.
+   *  - A room that carries builds holding this world's: that is the build, for everyone. Only whoever
+   *    started the world changes it.
+   *  - Such a room holding nothing for this world: that player's own save becomes the room's.
    *    A guest sees the world as its seed makes it.
    *  - No such room: the player's own save, alone only.
    */
@@ -740,7 +740,7 @@ export class BuildMode {
 
   /**
    * Every vehicle a solid must not appear around: the player's own and every other this client
-   * knows of (the room's other drivers and the bots). In a room only the host builds, so this is
+   * knows of (the room's other drivers and the bots). In a room only its builder builds, so this is
    * the one place the guard runs for everyone: a guest's client shows what the host built as it
    * arrives and holds nothing back, or host and guest would drive on different worlds.
    */
@@ -1324,7 +1324,8 @@ export class BuildMode {
     if (!this.canEdit) {
       text = !this.live ? 'Building is for solo worlds for now. Your base comes back when you have this world to yourself.'
         : this.host.room?.mayEdit ? 'Fetching what is built in this world.'
-          : 'Only the host of this world builds here. What they build and shape, you see and drive on.'
+          : this.host.room?.builderHere ? 'Only the player who started this world builds here. What they build and shape, you see and drive on.'
+            : 'Only the player who started this world builds here, and they are away. What they built stays.'
     } else if (this.tool === 'land' && this.brush.path) {
       action = 'Shape'
       const hint = pathHint(this.brush.path, this.paths.paths, this.paths.drawing, touch)
