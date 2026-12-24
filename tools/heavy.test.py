@@ -335,7 +335,7 @@ runpy.run_path({script!r}, run_name='__main__')
     def test_what_nexus_runs_is_refused_here_with_the_line_to_queue_it(self):
         # #1050: suites, builds and captures on the Host made the owner's answers take 10 to 30 seconds.
         bin_dir = self.root / 'bin'; bin_dir.mkdir()
-        for tool in ('vitest', 'npx', 'npm', 'vite', 'node'):
+        for tool in ('vitest', 'npx', 'npm', 'vite', 'node', 'tsx'):
             (bin_dir / tool).write_text('#!/bin/sh\necho ran-$0\n'); (bin_dir / tool).chmod(0o755)
         capture = self.root / 'shots.mjs'; capture.write_text("import { chromium } from 'playwright-core'\n")
         report = self.root / 'report.mjs'; report.write_text("console.log('no browser')\n")
@@ -348,6 +348,7 @@ runpy.run_path({script!r}, run_name='__main__')
                 (['env', 'CI=1', 'vitest', 'run', 'tests/'], 'nexus-queue.py add suite '),
                 (['npm', 'run', 'build'], 'nexus-queue.py add run '),
                 (['npx', 'vite', 'build'], 'nexus-queue.py add run '),
+                (['npx', 'tsx', 'tools/cave-drive-report.ts'], "cave-drive-report --limit 1200 -- 'bash "),
                 (['node', str(capture), '--out', '/tmp/x'], 'nexus-queue.py add capture ')):
             out = run(command)
             self.assertEqual(out.returncode, 2, f'{command}: {out.stdout}{out.stderr}')

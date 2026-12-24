@@ -415,8 +415,9 @@ def _script_opens_a_browser(args):
 
 
 def nexus_kind(argv):
-    """'suite', 'build' or 'capture' for a job that must run on Nexus, else None. A full Vitest suite
-    (whatever names the heavy lane gives it), a Vite build, or a script that opens a browser."""
+    """'suite', 'build', 'cave' or 'capture' for a job that must run on Nexus, else None. A full Vitest suite
+    (whatever names the heavy lane gives it), a Vite build, the cave driving sweep, or a script that opens a
+    browser."""
     args = unwrap_env(argv)
     if not args:
         return None
@@ -443,6 +444,8 @@ def nexus_kind(argv):
             return 'build' if j >= 0 and rest[j] == 'build' else None
         return None
     if cmd in ('node', 'tsx'):
+        if any(os.path.basename(a) == 'cave-drive-report.ts' for a in rest):
+            return 'cave'  # minutes of physics on every core: Nexus makes the report, a promotion reads it
         return 'capture' if _script_opens_a_browser(rest) else None
     return None
 
@@ -456,6 +459,8 @@ def nexus_line(kind, argv):
         return f'{queue} suite {head}'
     if kind == 'build':
         return f"{queue} run {head} build-{head[:9]} -- '~/mira-runner/nexus-build.sh {head}'"
+    if kind == 'cave':
+        return f"{queue} run {head} cave-drive-report --limit 1200 -- 'bash \"$HOME/mira-runner/nexus-cave.sh\"'"
     return f'{queue} capture {head} <name> -- {shlex.quote(shlex.join(unwrap_env(argv)))}'
 
 
@@ -470,7 +475,7 @@ def refuse_what_nexus_runs(argv):
         with log.open('a') as out:
             out.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()} runs a {kind} here, MIRA_HEAVY_NEEDS_MAC={why}: {' '.join(argv)[:200]}\n")
         return
-    what = {'suite': 'a full unit suite', 'build': 'a build', 'capture': 'a browser capture'}[kind]
+    what = {'suite': 'a full unit suite', 'build': 'a build', 'cave': 'the cave driving sweep', 'capture': 'a browser capture'}[kind]
     names = ', '.join(f'{name} ({text})' for name, text in NEEDS_MAC.items())
     print(f"heavy: refused: {what} does not run on this machine. It is the Host the owner talks to and must stay "
              f"responsive (#1050).\nQueue it on Nexus, after shipping the commit there (tools/nexus/nexus-ship.sh):\n  {nexus_line(kind, argv)}\n"

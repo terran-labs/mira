@@ -31,6 +31,9 @@ import {
   validateProductionReceipt,
   checkNexusSuite,
   nexusSuiteHowTo,
+  readNexusCaveReport,
+  nexusCaveHowTo,
+  formatReportRow,
 } from './release-tiers.mjs'
 
 test('failureExcerpt keeps every Vitest failure name and the output tail', () => {
@@ -487,4 +490,37 @@ test('a command given a time limit is stopped at it and says so', async () => {
   const quick = await runCommand('true', [])
   assert.equal(quick.timedOut, false)
   assert.equal(quick.exitCode, 0)
+})
+
+// The bug these catch (#1050): a promotion prints a clean cave driving line for a commit Nexus never
+// drove, or a missing or wrong report stops a promotion that a report must never stop.
+test('a promotion reads the cave driving report Nexus made of the exact commit and never decides on it', async () => {
+  const commit = 'a'.repeat(40), tree = 'b'.repeat(40)
+  const table = '| World | Gravity | Mouths | Drives | Stopped short | Seconds |\n| --- | --- | --- | --- | --- | --- |\n| alpine 7 | 9.81 | 12 | 60 | 0 | 31 |\n'
+  const result = { kind: 'nexus-report', name: 'cave-drive-report', version: 1, commit, tree, exit: 0, output: table, wallS: 190, load: 12.4, cores: 32, queueJob: '1224-120000-run-aaaaaaaaa', finished: '2026-12-24T12:00:00-0800' }
+  const clean = await runCaveDriveReport(async () => readNexusCaveReport(result, { commit, tree }), 5)
+  assert.equal(clean.ok, true)
+  assert.equal(clean.counted, '1 worlds, 60 drives, 0 stopped short')
+  assert.match(formatReportRow(clean), /^  NOTE  cave-drive-report\s+1 worlds, 60 drives, 0 stopped short \(190\.0 s\)  \[Nexus job 1224-120000-run-aaaaaaaaa, .*load 12 on 32 cores\]  \(report only\)$/)
+  // Another commit, another tree, or a file that is something else: LOOK, in words, and the tier still passes.
+  for (const [wrong, words] of [
+    [{ ...result, commit: 'c'.repeat(40) }, /is for commit cccccccccccc, not aaaaaaaaaaaa/],
+    [{ ...result, tree: 'd'.repeat(40) }, /tree dddddddddddd is not this commit's bbbbbbbbbbbb/],
+    [{ ...result, kind: 'nexus-suite' }, /not a Nexus cave driving report/],
+    [{ ...result, exit: undefined }, /no exit code/],
+  ]) {
+    const entry = await runCaveDriveReport(async () => readNexusCaveReport(wrong, { commit, tree }), 5)
+    assert.equal(entry.ok, false)
+    assert.equal(entry.counted, 'did not run')
+    assert.match(entry.reason, words)
+    assert.match(formatReportRow(entry), /^  LOOK /)
+  }
+  const passing = { tier: 'production', passed: true, checks: [{ name: 'typecheck', ok: true, counted: '0 errors' }] }
+  assert.equal(await finishProductionTier({ report: passing, runReport: async () => readNexusCaveReport({ ...result, commit: 'c'.repeat(40) }, { commit, tree }), log: () => {} }), 0)
+  // Drives that stopped short on Nexus read LOOK here and still do not stop the promotion.
+  const short = { ...result, exit: 1, output: table.replace('| 60 | 0 |', '| 60 | 2 |') }
+  const lines = []
+  assert.equal(await finishProductionTier({ report: { ...passing }, runReport: async () => readNexusCaveReport(short, { commit, tree }), log: (line) => lines.push(line) }), 0)
+  assert.match(lines.join('\n'), /LOOK  cave-drive-report\s+1 worlds, 60 drives, 2 stopped short/)
+  assert.match(nexusCaveHowTo(commit, '/x/cave.json'), /add run a{40} cave-drive-report --limit 1200 -- 'bash "\$HOME\/mira-runner\/nexus-cave\.sh"'/)
 })

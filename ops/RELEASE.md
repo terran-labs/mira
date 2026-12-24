@@ -20,16 +20,22 @@ shared heavy slots, not the unit suite, were what made releases slow.
 - **Production:** all of that plus the core browser checks (`ops/browser-core.json`, run by
   `node tools/browser-checks.mjs`), the nothing-built-in-play probe (and a report of the same probe at Ultra, about two minutes), the GL error probe on WebGL 2, the per-frame
   cost probe, the latency smoke, the runtime assets check and the reconnect check. Run once,
-  on the exact beta build. When those pass it also runs the cave drive sweep
-  (`npx tsx tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14
-  worlds, #720) from the frozen release's commit and prints the result under the tier summary.
-  That line is a report: `NOTE` means every drive got in. `LOOK` means somebody should read it
-  before promoting: a vehicle stopped short of a mouth, or the report could not run, or it did
-  not finish inside its time limit (900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`). It never fails the
-  tier, the tier's receipt is written before it starts, and it is skipped when the tier is run
-  with `--only`. If a tier is stopped while the report runs, its temporary checkout under `/tmp`
-  can stay listed by `git worktree list`; the next report run prunes it, and `git worktree prune`
-  does the same by hand.
+  on the exact beta build. When those pass it also reads the cave drive sweep
+  (`tools/cave-drive-report.ts`: every wheeled vehicle into every cave mouth on 14 worlds, #720)
+  of the frozen release's commit and prints the result under the tier summary. The sweep is
+  minutes of physics and runs on Nexus, never on the release Mac (#1050): queue it before the
+  promotion with `python3 ~/mira-runner/nexus-queue.py add run <commit> cave-drive-report
+  --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`, then pull
+  `~/mira-queue/suites/cave-drive-report-<commit>.json` to `../Syn3h-stable/nexus-suites/` (or
+  name the file with `--nexus-cave` or `MIRA_NEXUS_CAVE_REPORT`). The tier prints these lines
+  itself when it finds no report. The line is a report: `NOTE` means every drive got in, and it
+  names the Nexus job. `LOOK` means somebody should read it before promoting: a vehicle stopped
+  short of a mouth, or there is no report for this exact commit. It never fails the tier, the
+  tier's receipt is written before it is read, and it is skipped when the tier is run with
+  `--only`. `MIRA_CAVE_REPORT_ON_MAC=<reason>` runs the sweep on the Mac instead, with a
+  warning in the record (limit 900 s, `MIRA_CAVE_REPORT_TIMEOUT_S`); a tier stopped during such
+  a run can leave a checkout under `/tmp` listed by `git worktree list`, which the next run or
+  `git worktree prune` clears.
 
 **The beta's typecheck, unit suite and tool tests run on Nexus, not on the release Mac** (`#1050`,
 the owner, 24 December 2026: "This box needs to be responsive at all times."). Before `--beta`, the

@@ -1,6 +1,7 @@
 #!/bin/bash
 # result.sh <nexus-queue.py>: what nexus-result.py writes for a suite is what the release accepts
-# (tools/release-tiers.mjs checkNexusSuite), for the exact commit and no other. In a throwaway home folder.
+# (tools/release-tiers.mjs checkNexusSuite), for the exact commit and no other, and what it writes for the
+# cave driving report is what a promotion reads (readNexusCaveReport). In a throwaway home folder.
 SRC="$(cd "$(dirname "$1")" && pwd)"; TIERS="$SRC/../release-tiers.mjs"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" NEXUS_QUEUE_JOB=test-job; mkdir -p "$H/mira-runner" "$H/logs"
 git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
@@ -34,5 +35,27 @@ ok "a pass for the exact commit is accepted, with its counts" '[[ "$OK" == "ACCE
 ok "the same result is refused for another commit" '[[ "$OTHER" == REFUSED*"it is for commit"* ]]'
 ok "a failed suite is refused" '[[ "$BAD" == REFUSED*"its verdict is FAIL"*"2 failed tests"* ]]'
 ok "the earlier result of that commit is kept beside the new one" '[ "$(ls "$H/mira-queue/suites" | wc -l)" -eq 2 ]'
+# The second form: a report a promotion reads (the cave driving report). Written for the commit, read back by
+# the release's own reader, refused for another commit, and a report with a stopped drive reads as not clean.
+CAVE="$H/logs/cave.log"
+printf '| World | Gravity | Mouths | Drives | Stopped short | Seconds |\n| --- | --- | --- | --- | --- | --- |\n| alpine 7 | 9.81 | 12 | 60 | 0 | 31 |\n| mars 4 | 3.71 | 8 | 40 | 0 | 22 |\n' > "$CAVE"
+python3 -I "$SRC/nexus-result.py" report cave-drive-report "$A" 0 "$CAVE" 53 | tee "$H/out2.txt"
+C="$H/mira-queue/suites/cave-drive-report-$A.json"
+cave() { node --input-type=module -e '
+import { readFileSync } from "node:fs"
+const [, , tiers, file, commit, tree] = process.argv
+const { readNexusCaveReport, runCaveDriveReport, formatReportRow } = await import(tiers)
+const entry = await runCaveDriveReport(async () => readNexusCaveReport(JSON.parse(readFileSync(file, "utf8")), { commit, tree }), 5)
+console.log(formatReportRow(entry).trim())
+' result-test "$TIERS" "$C" "$1" "$2" 2>&1; }
+CAVE_OK="$(cave "$A" "$TREE")"; CAVE_OTHER="$(cave "$(printf 'c%.0s' $(seq 1 40))" "$TREE")"
+printf '| alpine 7 | 9.81 | 12 | 60 | 3 | 31 |\n' >> "$CAVE"
+python3 -I "$SRC/nexus-result.py" report cave-drive-report "$A" 1 "$CAVE" 55 > /dev/null
+CAVE_BAD="$(cave "$A" "$TREE")"
+echo "$CAVE_OK"; echo "$CAVE_OTHER"; echo "$CAVE_BAD"
+ok "a report is written under its own name for the commit" '[ -f "$C" ] && grep -q "NEXUS REPORT RESULT $C" "$H/out2.txt"'
+ok "the promotion reads it as NOTE, counted from its table, with the job" '[[ "$CAVE_OK" == "NOTE  cave-drive-report"*"2 worlds, 100 drives, 0 stopped short (53.0 s)"*"[Nexus job test-job, "*"(report only)" ]]'
+ok "a report for another commit reads LOOK and is not counted" '[[ "$CAVE_OTHER" == "LOOK  cave-drive-report"*"did not run"*"the Nexus report is for commit"* ]]'
+ok "a report with drives that stopped short reads LOOK" '[[ "$CAVE_BAD" == "LOOK  cave-drive-report"*"3 stopped short"* ]]'
 echo "RESULT TEST $([ $FAILED = 0 ] && echo PASS || echo FAIL)"
 export HOME="$REAL_HOME"

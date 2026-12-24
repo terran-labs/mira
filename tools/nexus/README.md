@@ -49,6 +49,19 @@ tool tests. A beta release on the Mac does not run its unit suite there (#1050, 
 results again from the lines in the file (`ops/RELEASE.md`). An older result for the same commit is kept
 beside the new one with its time in the name.
 
+## The cave driving report, for a promotion
+
+A production promotion prints the cave driving report (`tools/cave-drive-report.ts`, about 190 s of
+physics) under its tier summary. It does not run it on the Mac. Queue it on the commit being promoted:
+
+    python3 ~/mira-runner/nexus-queue.py add run <commit> cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'
+
+`nexus-cave.sh` runs the report in the job's worktree and `nexus-result.py report` writes
+`~/mira-queue/suites/cave-drive-report-<commit>.json`: the commit, its tree, the report's exit code and
+its table. Pull that file to `../Syn3h-stable/nexus-suites/` on the Mac. The tier reads it, counts the
+table itself and prints `NOTE` or `LOOK` with the job id. A report for another commit is not counted.
+The report never decides a promotion; somebody reads its line first. Held by `tests/result.sh`.
+
 ## The word beside a waiting job
 
 `list` prints one word for where a job stands. None of them is a hold: every job runs when its turn comes.

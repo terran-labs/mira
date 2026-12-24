@@ -6,7 +6,7 @@
  *
  *   node tools/release-tiers.mjs branch [--tests <path>...] [--tools]
  *   node tools/release-tiers.mjs beta [--extra <cmd>]...
- *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>]
+ *   node tools/release-tiers.mjs production --frozen <dir> [--fingerprint <sha256>] [--receipt <file>] [--nexus-cave <file>]
  *   node tools/release-tiers.mjs summarize-beta-live <staging-smoke.log> <beta-domain.log>
  */
 import './lib/legacy-env.mjs'
@@ -83,6 +83,39 @@ export function resolveTierTimeout(tier, env = process.env, { allowShortTimeout 
 /** Where a Nexus suite result is looked for when no path is given: beside the frozen copies. */
 export function nexusSuiteResultPath(commit, repoDir = REPO_ROOT) {
   return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `suite-${commit}.json`)
+}
+
+/** Where a promotion looks for the cave driving report Nexus made of a commit (tools/nexus/nexus-cave.sh). */
+export function nexusCaveReportPath(commit, repoDir = REPO_ROOT) {
+  return resolve(repoDir, '..', 'Syn3h-stable', 'nexus-suites', `cave-drive-report-${commit}.json`)
+}
+
+/** The commands that produce the cave driving report, for the lines a promotion prints when it has none. */
+export function nexusCaveHowTo(commit, path) {
+  return [
+    `  on Nexus:   python3 ~/mira-runner/nexus-queue.py add run ${commit} cave-drive-report --limit 1200 -- 'bash "$HOME/mira-runner/nexus-cave.sh"'`,
+    '              python3 ~/mira-runner/nexus-queue.py wait <the id it prints>',
+    `  then pull:  ~/mira-queue/suites/cave-drive-report-${commit}.json from Nexus (node_transfer) to`,
+    `              ${path}`,
+    '  or name the pulled file: --nexus-cave <file> or MIRA_NEXUS_CAVE_REPORT=<file>',
+    '  The promotion does not wait for it. Read its NOTE or LOOK line before you promote.',
+  ].join('\n')
+}
+
+/**
+ * Turn the cave driving report Nexus wrote into what running the report here would have returned,
+ * so the same parser counts it. A report for another commit, or one that is not this report,
+ * throws with the reason in words: the tier then prints LOOK, since it never decides on a report.
+ */
+export function readNexusCaveReport(result, { commit, tree = '' }) {
+  if (result?.kind !== 'nexus-report' || result?.name !== 'cave-drive-report') throw new Error('the file is not a Nexus cave driving report')
+  if (result.commit !== commit) throw new Error(`the Nexus report is for commit ${String(result.commit).slice(0, 12)}, not ${String(commit).slice(0, 12)}`)
+  if (tree && result.tree !== tree) throw new Error(`the Nexus report's tree ${String(result.tree).slice(0, 12)} is not this commit's ${tree.slice(0, 12)}`)
+  if (!Number.isInteger(result.exit)) throw new Error('the Nexus report has no exit code')
+  return {
+    output: String(result.output ?? ''), exitCode: result.exit, durationS: Number(result.wallS) || 0,
+    from: `Nexus job ${result.queueJob || '?'}, ${result.finished ?? '?'}, load ${Number(result.load ?? 0).toFixed(0)} on ${result.cores ?? '?'} cores`,
+  }
 }
 
 /** The commands that produce a result, for the message a release prints when it has none. */
@@ -476,7 +509,7 @@ export function formatSummary(report) {
 /** One report's line under a tier summary: NOTE when it is clean, LOOK when somebody should read it. */
 export function formatReportRow(r) {
   const dur = r.durationS !== undefined ? ` (${r.durationS.toFixed(1)} s)` : ''
-  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}  (report only)`
+  return `  ${(r.ok ? 'NOTE' : 'LOOK').padEnd(5)} ${r.name.padEnd(22)} ${r.counted}${dur}${r.reason ? `  [${r.reason}]` : ''}${r.from ? `  [${r.from}]` : ''}  (report only)`
 }
 
 // --- Process execution & frozen-copy helpers ------------------------------------------------
@@ -656,6 +689,30 @@ async function runWithLatencyProxy(target, fn, { rtt = 150, jitter = 30 } = {}) 
 }
 
 /**
+ * The cave driving report for a promotion (#1050). The sweep is minutes of physics on every core it can
+ * get, and the owner ruled on 24 December 2026 that nothing heavy runs on the release Mac. So the
+ * promotion reads the report Nexus made of the exact commit (tools/nexus/nexus-cave.sh) and runs
+ * nothing here. With no report it prints the lines that produce one and the tier says LOOK: a report
+ * never stops a promotion, and somebody reads its line before promoting. It runs on this Mac only
+ * when MIRA_CAVE_REPORT_ON_MAC names a reason.
+ */
+async function caveDriveReportFor(commit, frozenId, timeoutMs, given = '') {
+  const onMac = (process.env.MIRA_CAVE_REPORT_ON_MAC || '').trim()
+  if (onMac) {
+    console.log(`   WARNING: the cave driving report runs on this Mac (MIRA_CAVE_REPORT_ON_MAC=${onMac}). The rule is Nexus (#1050).`)
+    return runCaveDriveReportForCommit(commit, frozenId, timeoutMs)
+  }
+  const of = commit || gitHeadCommit(REPO_ROOT)
+  const path = given || process.env.MIRA_NEXUS_CAVE_REPORT || nexusCaveReportPath(of)
+  if (!existsSync(path)) {
+    console.log(`   No Nexus cave driving report for ${of} at ${path}. To get one:\n${nexusCaveHowTo(of, path)}`)
+    throw new Error(`no Nexus report for ${of.slice(0, 9)}: queue it with the lines above`)
+  }
+  const tree = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', `${of}^{tree}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
+  return readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' })
+}
+
+/**
  * Run the cave drive sweep (tools/cave-drive-report.ts) from the frozen release's own commit.
  * It drives the source, not the built copy, so it needs that commit checked out.
  */
@@ -706,7 +763,7 @@ export async function runCaveDriveReport(run, timeoutS = CAVE_REPORT_TIMEOUT_S, 
     if (res?.timedOut) {
       return { name, ok: false, counted: 'did not finish', reason: `stopped at its ${timeoutS} s limit`, durationS: (Date.now() - t0) / 1000 }
     }
-    return { name, ...parseCaveDriveReport(res.output, res.exitCode), durationS: res.durationS, output: res.output }
+    return { name, ...parseCaveDriveReport(res.output, res.exitCode), durationS: res.durationS, output: res.output, ...(res.from ? { from: res.from } : {}) }
   } catch (error) {
     return { name, ok: false, counted: 'did not run', reason: String(error?.message ?? error) }
   } finally {
@@ -1031,15 +1088,15 @@ async function runProductionTier(opts) {
     checks,
     reports: [],
   }
-  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. It runs
+  // The cave drive sweep (#720, #933): every vehicle into every cave mouth on 14 worlds. It is read
   // only after a full passing tier (never with --only), after the receipt is written, and it is
-  // reported and never part of the verdict.
+  // reported and never part of the verdict. Nexus runs it; this reads the result (#1050).
   const reportTimeoutS = Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) > 0 ? Number(process.env.MIRA_CAVE_REPORT_TIMEOUT_S) : CAVE_REPORT_TIMEOUT_S
   return finishProductionTier({
     report,
     receiptPath: allRequired && opts.receipt ? resolve(opts.receipt) : null,
     frameCostMarkdown,
-    runReport: !opts.only.length && report.passed ? (timeoutMs) => runCaveDriveReportForCommit(commit, id || 'frozen', timeoutMs) : null,
+    runReport: !opts.only.length && report.passed ? (timeoutMs) => caveDriveReportFor(commit, id || 'frozen', timeoutMs, opts.nexusCave) : null,
     reportTimeoutS,
   })
 }
@@ -1069,6 +1126,7 @@ function parseArgs(argv) {
     fingerprint: '',
     receipt: '',
     nexusResult: '',
+    nexusCave: '',
     switchLevels: '3',
     positional: [],
   }
@@ -1082,6 +1140,7 @@ function parseArgs(argv) {
     else if (a === '--fingerprint') opts.fingerprint = argv[++i] ?? ''
     else if (a === '--receipt') opts.receipt = argv[++i] ?? ''
     else if (a === '--nexus-result') opts.nexusResult = argv[++i] ?? ''
+    else if (a === '--nexus-cave') opts.nexusCave = argv[++i] ?? ''
     else if (a === '--switch-levels') opts.switchLevels = argv[++i] ?? '3'
     else if (a === '--extra') opts.extra.push(argv[++i] ?? '')
     else if (a === '--only') opts.only.push(...(argv[++i] ?? '').split(',').map((s) => s.trim()).filter(Boolean))
