@@ -56,7 +56,6 @@ import {
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
-import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 
 export {
   resolveFreshwaterHabitat,
