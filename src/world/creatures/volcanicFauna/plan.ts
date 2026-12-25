@@ -1,0 +1,127 @@
+import type { TerrainData } from '../../terrain/generate'
+import { lavaSurfaceAt } from '../../terrain/lava'
+import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
+import { hash2 } from '../../terrain/noise'
+import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } from '../plan'
+import type { CreatureGround } from '../pose'
+import type { Arrival } from '../arrival'
+import { tortoiseLegs } from './models/basaltTortoise'
+
+interface Point { x: number; z: number }
+const square = (x: number) => x * x
+const distance2 = (a: Point, b: Point) => square(a.x - b.x) + square(a.z - b.z)
+const diagonal = Math.sqrt(.5)
+const compass = [[1,0],[diagonal,diagonal],[0,1],[-diagonal,diagonal],
+  [-1,0],[-diagonal,-diagonal],[0,-1],[diagonal,-diagonal]]
+const walk: GaitSpec = {
+  phases: [0, .5, .75, .25], duty: .76, stride: .34, speed: .31, lift: .06, bob: .009, bobRate: 2, rock: 0,
+}
+const species = { legs: tortoiseLegs, radius: 1.47, walk, fast: walk, turnRadius: 1, hurryOver: Infinity }
+
+/** The largest of them from its beak to its tail, metres. */
+export const TORTOISE_SIZE = 1.7
+/** Half the way from one end of a bank to the other, when it is not a vent that sets it. */
+const HALF_BANK = 6.5
+/** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
+const ABREAST = 3.55
+
+// Two ends of a warm bank. Leave room for the ring, fully stretched necks, and
+// the whole flight envelope, including the turn at each end of the walk.
+function warmBank(data: TerrainData, land: CreatureGround, sea: number,
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): [Point, Point] | undefined {
+  const { resolution, cell, seed, size, vents } = data
+  const half = size * .5, margin = 5
+  const allowed = (p: Point, offRoad = 12 + margin) => {
+    if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - margin - cell) return false
+    const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
+    if (road < offRoad + cell * diagonal) return false
+    for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + margin)) return false
+    for (const base of data.spaceBases ?? []) {
+      if (distance2(p, base) < square(margin + Math.max(base.footprintRadius, base.plinthRadius, base.gradeRadius ?? 0))) return false
+    }
+    return !clear || clear(p.x, p.z, margin)
+  }
+  const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
+  const safe = (a: Point, b: Point, offRoad?: number) => {
+    const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
+    const previous = new Float64Array(11)
+    for (let i = -margin; i <= length + margin; i++) {
+      const x = a.x + hx * i, z = a.z + hz * i
+      if (!allowed({ x, z }, offRoad)) return false
+      let last = 0
+      for (let j = -margin; j <= margin; j++) {
+        const px = x - hz * j, pz = z + hx * j, y = land(px, pz)
+        if ((j > -margin && Math.abs(last - y) > .31) ||
+            (i > -margin && Math.abs(previous[j + margin] - y) > .31) || !dry(px, pz, y)) return false
+        previous[j + margin] = last = y
+      }
+    }
+    return true
+  }
+  // In the first view when level ground lies there (#863), by a vent or not, and as near a road as their shells keep off it.
+  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 60 }, place => {
+    const turn = hash2(1, 4, seed), offRoad = ROAD_FLAT_HALF + ABREAST
+    for (let j = 0; j < 4; j++) {
+      const [dx, dz] = compass[(turn + j) & 7]
+      const a = { x: place.x - dx * HALF_BANK, z: place.z - dz * HALF_BANK }, b = { x: place.x + dx * HALF_BANK, z: place.z + dz * HALF_BANK }
+      if (safe(a, b, offRoad)) return [a, b] as [Point, Point]
+    }
+  })
+  if (first) return first
+  const pad = data.layout.spawns[0]
+  const sources = vents.slice()
+  if (pad) sources.sort((a, b) => distance2(a, pad) - distance2(b, pad))
+  // Prefer neighbouring vents. A solitary pool can warm both ends of its own bank.
+  for (const paired of [true, false]) {
+    for (let i = 0; i < sources.length; i++) {
+      const vent = sources[i]
+      const neighbour = paired && sources.find(v => distance2(v, vent) >= 100 && distance2(v, vent) <= 900)
+      if (paired && !neighbour) continue
+      const first = hash2(i, 1, seed)
+      for (const radius of [6, 11, 17, 24, 32, 43, 58]) for (let j = 0; j < 8; j++) {
+        const [dx, dz] = compass[(first + j) & 7]
+        const a = { x: vent.x + radius * dx, z: vent.z + radius * dz }
+        if (!dry(a.x, a.z, land(a.x, a.z)) || !allowed(a)) continue
+        const b = neighbour ? { x: neighbour.x + radius * dx, z: neighbour.z + radius * dz }
+          : { x: a.x - dz * 13, z: a.z + dx * 13 }
+        if (allowed(b) && dry(b.x, b.z, land(b.x, b.z)) && safe(a, b)) return [a, b]
+      }
+    }
+  }
+}
+
+function traverse(spec: MemberSpec, a: Point, b: Point, to: number) {
+  const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
+  const n = Math.ceil(length * 4) + 1, ds = length / (n - 1)
+  const samples = (start: number, h: number) => Float64Array.from({ length: n }, (_, i) => start + i * ds * h)
+  const leg = legOn({ n, ds, length, x: samples(a.x, hx), z: samples(a.z, hz),
+    hx: new Float64Array(n).fill(hx), hz: new Float64Array(n).fill(hz), u: new Float64Array(n) },
+  walk, spec.scale, walk.speed, to)
+  const turn = turnOnSpot(spec, a.x, a.z, -hx, -hz, hx, hz, 1 - to)!
+  turn.start = spec.lag
+  leg.turn = turn
+  leg.start = turn.start + turn.pre + turn.move + turn.post
+  return leg
+}
+
+export function planVolcanic(data: TerrainData, land: CreatureGround, sea: number,
+  clear?: (x: number, z: number, radius: number) => boolean, arrival?: Arrival): CreaturePlan | undefined {
+  const bank = warmBank(data, land, sea, clear, arrival)
+  if (!bank) return
+  const [a, b] = bank, length = Math.sqrt(distance2(a, b))
+  const hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
+  const members = [[1.95, 0, 1], [-1.1, -2.16, .91], [-.86, 2.22, .83]].map(([along, side, scale], i) => {
+    const spec = { species, scale, side, lag: i * .76 }
+    const offset = (p: Point) => ({ x: p.x + hx * along - hz * side, z: p.z + hz * along + hx * side })
+    const start = offset(a), end = offset(b)
+    const legs = [traverse(spec, start, end, 1), traverse(spec, end, start, 0)]
+    return { spec, legs, ...start, hx, hz, seed: hash2(i, 2, data.seed) }
+  })
+  const half = Math.max(...members.map(({ legs: [l] }) => l.start + l.pre + l.move + l.post)) + 27
+  for (const { legs: [, back] } of members) {
+    back.start += half
+    back.turn!.start += half
+  }
+  const stops = bank.map(p => ({ ...p, activity: 'rest' as const }))
+  return { groups: [{ id: 0, stops, members, cycle: 2 * half, phase: hash2(0, 3, data.seed) / 0x100000000 * half }] }
+}
