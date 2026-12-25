@@ -256,7 +256,11 @@ function footing(ground: MeetGround, x: number, z: number, least: number, room: 
   if (!(ground.upAt(x, z) >= least) || ground.clear?.(x, z, room) === false) return NaN
   // Nor a lip or the foot of a wall: no steeper than that across the length of a vehicle.
   const step = 3 * Math.sqrt(1 - least * least) / least + .2
-  for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) if (!(Math.abs(ground.heightAt(x + dx, z + dz) - y) < step)) return NaN
+  for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
+    const h = ground.heightAt(x + dx, z + dz)
+    // Nor with its nose over the edge of an open lead (#892), whose ice slopes down under the water.
+    if (!(Math.abs(h - y) < step) || ground.liquidHeightAt(x + dx, z + dz) > h + .15) return NaN
+  }
   return y
 }
 
