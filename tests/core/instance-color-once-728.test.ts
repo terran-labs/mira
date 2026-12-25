@@ -23,6 +23,8 @@ import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
 import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
 import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
 import { createPulseGlowMaterial } from '../../src/gear/pulse'
+import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
+import { grow } from '../../src/world/terrain/biomeFlora/desertSpecies'
 import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
@@ -194,6 +196,23 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
       material.dispose()
       geo.dispose()
       atlas.texture.dispose()
+    }
+  })
+
+  // Bug: a Desert plant's tint, or the ground colour of its bark, squared.
+  it('tints a Desert plant once, and not at all in its light', () => {
+    const geo = grow('Sunvault', 2, 802)
+    const { mat } = desertSurface(new T.DataTexture(new Uint8Array(4), 1, 1), false)
+    const mesh = new T.InstancedMesh(geo, mat, 1)
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    try {
+      const { fragment } = buildStages(mesh, WGSLNodeBuilder)
+      const diffuse = statementFor(fragment, 'DiffuseColor')
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'Desert DiffuseColor').toBe(1)
+      expect(countOccurrences(fragment, 'vInstanceColor'), 'the whole fragment stage: its input and the diffuse').toBe(2)
+    } finally {
+      mat.dispose()
+      geo.dispose()
     }
   })
 

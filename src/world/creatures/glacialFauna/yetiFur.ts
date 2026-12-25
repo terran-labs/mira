@@ -13,6 +13,7 @@ interface YetiFur {
   arm: number
   pack?: YetiPack
   detail: number
+  seat: number
   chest: number
   width: number
   length: number
@@ -154,7 +155,11 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       // Short locks on the lower rim soften the brow without hanging over the eye.
       if (brow) return density * (.28 + 2.8 * smooth(p.x, .17, .29))
       const sleeve = level ? 0 : forearm(p, n)
-      return density > .08 ? Math.max(density, .76 * sleeve) * (1 + .86 * leg(p) + 1.18 * arm(p) + 1.25 * sleeve) : 0
+      // At middle distance the whole body shares 200 locks. Keep a few
+      // together over the middle of the seat where the feet show through.
+      const seat = smooth(-p.x, .14, .29) * (1 - smooth(Math.abs(p.y - fit.seat - .105), .05, .16))
+      return density > .08 ? Math.max(density, .76 * sleeve) *
+        (1 + .86 * leg(p) + 1.18 * arm(p) + 1.25 * sleeve + (level ? 12 : 1.4) * seat) : 0
     },
     under(p, uv, n, shade, level) {
       const { x, y, z } = p
@@ -252,7 +257,30 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         if (fringe) trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58) * fringe * (1 - .78 * sleeve))
       }
       next++
-      return len * (1 + .24 * guard - .26 * cap - .22 * down)
+      const reach = len * (1 + .24 * guard - .26 * cap - .22 * down)
+      if (brow) return reach
+      // The short down of the heel and underside presses against the snow.
+      // Lay the last locks out across the seat, with a broken edge.
+      if (p.y < .4) return Math.min(reach, .008 + .55 * Math.max(0, p.y - .205))
+      if (p.x < 0 && p.y > .54 && p.y < fit.seat + .33 && Math.abs(p.z) < .58 * girth) {
+        const gap = p.y - fit.seat + .12 * p.x
+        if (gap > 0 && gap < .19 && p.x < -.14) {
+          // Fan the tips along the snow. Neighbouring locks share a sweep
+          // but their lengths vary, especially along the outside edge.
+          const fan = 1 - smooth(gap, .065, .19)
+          const side = Math.tanh(6 * p.z)
+          const drop = Math.max(0, gap + .009 * curl - .003)
+          const out = .047 + .018 * variation + .019 * curl
+          along.set(-out * (1 - .44 * Math.abs(side)), -drop, side * out)
+          const run = along.length()
+          along.normalize()
+          hair.lift *= 1 - .88 * fan
+          hair.spread *= 1 + (hair.level ? 1.65 : .42) * fan
+          return Math.min(run, reach * (1 + .7 * fan))
+        }
+        return Math.min(reach, .014 + .008 * curl + .76 * Math.abs(gap))
+      }
+      return reach
     },
   })
   return (surface: THREE.BufferGeometry, level: number) => {

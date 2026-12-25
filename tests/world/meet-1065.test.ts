@@ -118,7 +118,7 @@ describe('the link', () => {
 })
 
 describe('on Glacial', () => {
-  const SEEDS = [MEET.yeti.seed, 373048, 1]
+  const SEEDS = [canonicalSeed(MEET.yeti.planet), 373048, 1]
   type Family = ReturnType<typeof createGlacialResidents>
   const worlds: { seed: number; family: Family; ground: MeetGround; size: number }[] = []
   const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
@@ -215,6 +215,7 @@ describe('on Glacial', () => {
 
   it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
+      if (MEET[animal].planet !== 'ice') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
@@ -233,17 +234,19 @@ describe('the camera of a link', () => {
       let held = false, freed = 0
       const camera = { holdArm: () => { held = true }, holdLine: () => { held = true }, releaseArm: () => { held = false; freed++ }, get armHeld() { return held }, holdPose: (pose: MeetPose | undefined) => { if (pose) poses.push({ ...pose }) } }
       const hold = linkCameraHold(camera, () => 0, { ground: () => 0 })
-      hold.take({ heading: 0, pose: { x: 1, y: .1, z: 0, yaw: 0, pitch: 0, near: .1 }, animal: { x: 0, y: 0, z: 0 } }, 0)
+      hold.take({ heading: 0, pose: { x: 1, y: LINK_POSE_CLEAR + .05, z: 0, yaw: 0, pitch: 0, near: .1 }, animal: { x: 0, y: 0, z: 0 } }, 0)
       // At the pad still, with a key down from the lobby: held. Then put at the start.
       hold.step(.02, 0, 300, 0, true, { x: 0, y: 0, z: 0 })
       hold.step(.02, 1, 9, 0, false, { x: 0, y: 0, z: 0 })
       return { poses, hold, freed: () => freed }
     }
     const walked = made()
-    for (let i = 1; i <= 100; i++) walked.hold.step(.02, 1, 9 + .008 * i, 0, false, { x: .02 * i, y: 0, z: 0 })
+    // Down a slope that the lens, over level ground, may not follow it down: it stays clear of the ground.
+    for (let i = 1; i <= 100; i++) walked.hold.step(.02, 1, 9 + .008 * i, 0, false, { x: .02 * i, y: -.002 * i, z: 0 })
     expect(walked.hold.held).toBe(true)
     expect(walked.poses.at(-1)!.x).toBeGreaterThan(2.8)
     for (const pose of walked.poses) expect(pose.y).toBeGreaterThanOrEqual(LINK_POSE_CLEAR - 1e-9)
+    expect(walked.poses.at(-1)!.y).toBeLessThan(LINK_POSE_CLEAR + .01)
     walked.hold.step(.02, 1, 9.8, 0, true)
     expect([walked.hold.held, walked.freed()]).toEqual([false, 1])
     const driven = made()

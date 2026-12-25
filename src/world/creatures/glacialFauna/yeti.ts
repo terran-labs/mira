@@ -9,7 +9,7 @@ import { Sculpt, sides, color, mix, smooth, type Coat, type Paint, type Socket }
 import { strand, fixed, type Hold } from '../worldFauna/skin'
 import { shapeLids } from './yetiLids'
 import { yetiSkeleton, type YetiSkeleton } from './yetiSkeleton'
-import { makePack, type YetiPack } from './yetiPack'
+import { makePack, packPressure, type YetiPack } from './yetiPack'
 import { combYeti } from './yetiFur'
 import { yetiMotion } from './yetiPose'
 import type { YetiAge } from './yetiSpecies'
@@ -94,6 +94,8 @@ export interface YetiLook {
   lower?: number
   /** Meet the other’s eyes during pickup. Positive is up towards the rider. */
   glance?: number
+  /** Shoulder roll in radians while the child stays in the sling. */
+  rock?: number
   /** Keep the child's eyes open and down while finding a footing. */
   watchSnow?: number
   /** On the snow the parent looks down to the right, the baby up to the left. */
@@ -151,7 +153,10 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     bones: [...back.bones, ...b.limbs.map(l => l.upper), ...b.arms.flatMap(a => [a.clavicle, a.upper])],
     weigh(p, amount, shares) {
       const outer = Math.abs(p.z) / g
-      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, -.26, .075) * (1-smooth(p.x, .29, .515))
+      // Let the outside of the rump turn with the seated thigh, keeping
+      // the centre on the pelvis and the mantle on the rib cage.
+      const rear = build.forest ? -.26 : -.26 + .24 * smooth(outer, .28, .59)
+      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, rear, .075) * (1-smooth(p.x, .29, .515))
       const arm = b.arms[p.z > 0 ? 1 : 0]
       const shoulder = smooth(outer, .25, .565) * smooth(p.y, y(1.55), y(1.96)) * (1-smooth(p.y, y(2.14), y(2.38)))
       const sleeve = .46 * smooth(outer, .36, .62) * (1-smooth(p.y, y(1.94), y(2.21)))
@@ -160,7 +165,19 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
         shares.set(arm.upper, amount*shoulder*sleeve)
       }
       if (hip) shares.set(b.limbs[p.z > 0 ? 0 : 1].upper, amount*hip)
-      back.weigh(p, amount*(1-hip-shoulder), shares)
+      // The soft belly spans the bend in the spine. Carry its front straight
+      // from pelvis to breastbone so the rib hinge never folds the coat.
+      const trunk = amount * (1 - hip - shoulder)
+      const belly = build.forest ? 0 : smooth(p.x / g, -.01, .205) * (1 - smooth(p.y, y(1.73), y(2)))
+      back.weigh(p, trunk * (1 - belly), shares)
+      if (!build.forest) {
+        // The waist lifts the belly clear of a folded thigh. Let the
+        // coat behind it stay on the pelvis while that joint rises.
+        const upper = smooth(p.y, y(1.22), y(1.92))
+        shares.set(b.pelvis, (shares.get(b.pelvis) ?? 0) + (shares.get(b.lumbar) ?? 0))
+        shares.set(b.lumbar, trunk * belly * (1 - upper))
+        if (belly) shares.set(b.chest, (shares.get(b.chest) ?? 0) + trunk * belly * upper)
+      }
     },
   }
   const skin = new Sculpt(ctx, root, 'Yeti skin', false, flank)
@@ -168,7 +185,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   const frost = mix(mix(look.fur, look.pale, forest ? .23 : .58), color(0xb1bac3), .63 * build.grey)
   const hips: Socket[] = b.limbs.map(l => {
     const z = l.upper.position.z
-    return { at: new V(0, y(.985), z * 1.19), way: new V(0, -1, z * 4), along: .331, across: .232 }
+    return { at: new V(forest ? 0 : .06, y(.985), z * 1.19), way: new V(0, -1, z * 4), along: .331, across: .232 }
   })
   const shoulders: Socket[] = b.arms.map(({ s }) => ({
     at: new V(0, y(2.02) - (forest?.drop ?? 0), s * .555 * g), way: new V(0, -.42, s), along: .255 * g, across: .256 * build.tall,
@@ -176,8 +193,33 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   const body: Paint = (p, h) => {
     // Lift only the front of the lowest rings into the arch between the thighs.
     // Leave the back low and round so it can take the weight in a sit.
-    const arch = smooth(p.x, -.235, .155) * (1 - smooth(Math.abs(p.z), .055, .3))
+    if (!forest) {
+      // Leave a low pad behind the thigh openings. The last visible ring
+      // is about seven tenths of the width across the haunches.
+      const pad = 1 - smooth(p.y, y(.868), y(1.12))
+      p.x -= .13 * g * pad * smooth(Math.abs(p.z) / g, .06, .245)
+      p.z *= 1 + pad * (.32 + .37 * (1 - smooth(p.y, y(.867), y(.95))))
+    }
+    const arch = smooth(p.x, forest ? -.235 : -.16, .155) * (1 - smooth(Math.abs(p.z), .055, .3))
     p.y += .193 * build.tall * arch * (1 - smooth(p.y, y(.83), y(1.22)))
+    if (!forest) {
+      // The mantle runs into the nape in one arc. Shape only the back
+      // of each section so the front of the chest stays under the chin.
+      const rear = smooth(-p.x / g, .01, .35)
+      const shoulder = smooth(p.y, y(1.70), y(2.29)) * (1 - smooth(p.y, y(2.21), y(2.48)))
+      const rump = smooth(p.y, y(.84), y(1.19)) * (1 - smooth(p.y, y(1.35), y(1.93)))
+      // Keep the original support under the sling. The baby leans
+      // against this patch during both the stride and the crouch.
+      const support = ctx.carries ? packPressure(p.x, p.y, p.z, g) : 0
+      p.x += g * rear * (.155 * shoulder * (1 - .85 * support) - .095 * rump)
+      // The haunch is fullest a palm above the snow. Pull the low rings
+      // back under it and let the waist narrow below the rib cage.
+      const haunch = smooth(p.y, y(.867), y(1.08)) * (1 - smooth(p.y, y(1.08), y(1.48)))
+      const waist = smooth(p.y, y(1.24), y(1.47)) * (1 - smooth(p.y, y(1.47), y(1.81)))
+      p.z *= 1 + (.312 * haunch - .068 * waist) * (1 - smooth(p.x / g, -.025, .16))
+      // Leave room for the rolled pelvis at the bottom of the seat.
+      p.y += .025 * rear * (1 - smooth(p.y, y(.85), y(1.01)))
+    }
     const flank = mix(look.fur, look.pale, .45 * smooth(h, .12, 1))
     const base = mix(flank, look.under, .18 + .21 * (1 - smooth(p.y, y(.83), y(1.6))))
     const saddle = mix(base, look.mantle, look.mantled * smooth(p.y, y(1.68), y(2.14)) * smooth(h, -.72, .59))
@@ -279,11 +321,25 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   }
   const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
-    pack, detail, arm, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    pack, detail, arm, seat: y(.825), chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)
   skin.finish(true, (surface, level) => {
+    if (level === 2 && !forest) {
+      // The far loft skips the widest ring. Lower the next one at the
+      // sides, keeping the wrists clear by following the pelvis weight.
+      const { position, skinIndex, skinWeight } = surface.attributes
+      const pelvis = flank.bones.indexOf(b.pelvis)
+      for (let i = 0; i < position.count; i++) {
+        const h = position.getY(i)
+        if (h < y(1.2) || h > y(1.4)) continue
+        if (skinIndex.getX(i) !== pelvis && !(skinIndex.getY(i) === pelvis && skinWeight.getY(i))) continue
+        const x = position.getX(i), z = position.getZ(i)
+        const outer = smooth(Math.abs(z) / g, .36, .5) * (1 - smooth(x / g, .02, .19))
+        position.setXYZ(i, x, h - .208 * build.tall * outer, z * (1 + .126 * outer))
+      }
+    }
     pack?.fit(surface, level)
     groom?.(surface, level)
   })

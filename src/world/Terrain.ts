@@ -126,6 +126,8 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
+  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  groundOnly?: boolean
 }
 
 /** Render detail request from the graphics level system. Never changes heights or physics. */
@@ -302,6 +304,13 @@ export interface Terrain {
     queryRadius: number,
     visit: (ox: number, oz: number, radius: number) => void,
   ): void
+  /**
+   * Every solid a tree within `reach` of (x, z) puts in the physics world (trunks, a giant's foot,
+   * fallen logs, stumps), read from the planted trees at the sizes their colliders have
+   * (terrain/trees.ts `treeSolidsOf`). `visit` gets one shared object. A pass over every tree: for a
+   * saved spot at entry (terrain/treeClearance.ts), not for each frame.
+   */
+  forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**
