@@ -7,6 +7,7 @@
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> entry <before> <after> [alpine|volcanic] [level] [--loads 3] [--rest 5]
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> worlds <before> [webgl]
  *
  * All but `entry` need a server at $NEXUS_URL and start none: own-after-job.sh builds, serves, runs these and stops it.
  *
@@ -49,6 +50,14 @@
  *   is not counted, for the graphics driver keeps what it compiled; then `--loads` of each by turns, `--rest` seconds before each.
  *   On a phone, with NEXUS_CDP at its Chrome and two addresses it can reach, the same arguments work: it opens tabs of its own there.
  *   A phone at level 3 has no maps, so there the wait is near nothing on purpose; at 4 it has them.
+ * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
+ *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
+ *   In Fire every ash plate stands in the scene, its solids are awake and inside the shape that is drawn, and the physics world holds
+ *   no slab and no foot but theirs. In Ice there are none of either. There the leads are open water with a hole in the solid ice, the
+ *   ice between them is whole, and every bear stands on ice or land, by the water's own answer, and meets no water on its round.
+ *   <build>-<1 to 3>-<world>.png: a row of plates; open water with a bear, or one of each where no bear is near any. How much of a thing
+ *   can be seen is measured and not worked out: the pixels that change when it is taken out of the scene and change back with it.
+ *   It fails on an uncaught error and on a graphics warning about something deleted. `webgl` runs both on WebGL 2, where that warning is Chrome's own.
  *
  * Only the game's canvas is copied, behind a draw, so no frame shows the interface. One PASS or FAIL line for each check,
  * and a non-zero exit when one failed. Every wait has a limit.
@@ -64,6 +73,8 @@ import { installShots, readPicture } from './drive-on.mjs'
 
 const RECORD = process.env.OWN_AFTER_RECORD
 const MARKS = [0, 0.25, 0.5, 1, 2]
+/** What the browser says when something is drawn with what has been thrown away, on either graphics interface. */
+const GONE = /deleted object|destroyed (buffer|texture)|used in a? ?submit|INVALID_OPERATION/i
 /** The most a thing in the sky may be out of its place as the picture gives way, pixels; and the least it must differ from the sky beside it to be called seen, of 255. */
 const JUMP = 3, SEEN = 6
 /** The eye of `pair`: the places it may stand, metres before the ring and to the right of its middle, and how high over its deck; and how tall a view, degrees. */
@@ -588,6 +599,209 @@ function countWork(readSky) {
   requestAnimationFrame(start)
 }
 
+/**
+ * In the page, for `worlds`: what stands of Fire's ash plates and of Ice's leads, ice and bears, read off the running game, and pictures of them.
+ */
+function installWorlds() {
+  const { __stage: stage, __archShots: shots, mira } = window, { game, terrain } = mira, lens = game.camera, V = lens.position.constructor
+  const near = (d, size = terrain.data.size) => d - Math.round(d / size) * size, round = v => Math.round(v * 100) / 100
+  const inScene = o => { for (; o; o = o.parent) if (o === game.scene) return true; return false }
+  const chime = () => game.systems.find(s => s.root?.name === 'chime-plates')
+
+  /** The shape a plate is drawn with near by, as a box in the world. */
+  const boxOf = ({ plate: { near: mesh } }) => {
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    mesh.updateWorldMatrix(true, false)
+    return mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld)
+  }
+  const plates = () => {
+    const { standing, root } = chime(), is = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-3
+    let slabs = 0, feet = 0
+    // A slab and a foot have a size of their own (chime/ChimePlates.ts), so one that another world left behind is counted too.
+    game.world.forEachCollider(c => {
+      const half = c.halfExtents()
+      if (half) slabs += is(half.x, 1.14) && is(half.y, 0.06) && is(half.z, 1.14)
+      else feet += is(c.halfHeight(), 0.21) && is(c.radius(), 0.5)
+    })
+    const list = standing.map(s => {
+      const box = boxOf(s), middle = box.getCenter(new V()), half = box.getSize(new V()).multiplyScalar(0.5)
+      // How far the middle of a solid lies outside the shape.
+      const off = s.colliders.map(c => { const t = c.translation(); return Math.max(Math.abs(near(t.x - middle.x)) - half.x, Math.abs(t.y - middle.y) - half.y, Math.abs(near(t.z - middle.z)) - half.z) })
+      return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: s.colliders.length === 2 && s.colliders.every(c => c.isValid() && c.isEnabled()), off: Math.max(...off) }
+    })
+    return { list, kept: root.children.length, slabs, feet, ice: !!terrain.ice, leads: terrain.leads.plan.count }
+  }
+
+  const sea = () => terrain.iceSurfaceLevel
+  /** The leads' pieces, `[x, z, x, z, r]`, the second end in the image of the world nearest the first. */
+  const pieces = () => { const { caps, count } = terrain.leads.plan; return Array.from({ length: count }, (_, i) => { const [ax, az, bx, bz, r] = caps.subarray(i * 5, i * 5 + 5); return [ax, az, ax + near(bx - ax), az + near(bz - az), r] }) }
+  /** Metres from a place to the nearest edge of a lead, less than none inside one; and the nearest place on its middle, in the image nearest the place. */
+  const leadBy = (x, z, all) => {
+    let best = { edge: Infinity }
+    for (const [ax, az, bx, bz, r] of all) {
+      const px = near(x - ax), pz = near(z - az), vx = bx - ax, vz = bz - az, t = Math.max(0, Math.min(1, (px * vx + pz * vz) / (vx * vx + vz * vz || 1)))
+      const dx = vx * t - px, dz = vz * t - pz, edge = Math.hypot(dx, dz) - r
+      if (edge < best.edge) best = { edge, x: x + dx, z: z + dz, r }
+    }
+    return best
+  }
+  /** How high over the sea the solid ice is at a place, asked of the physics' own ice; far under it where there is none. */
+  const iceAt = (x, z) => {
+    const by = 20, cx = terrain.colliderX, cz = terrain.colliderZ
+    const far = terrain.ice?.castRay({ origin: { x: cx + near(x - cx), y: sea() + by, z: cz + near(z - cz) }, dir: { x: 0, y: -1, z: 0 } }, 400, true) ?? -1
+    return far < 0 ? -400 : by - far
+  }
+  const ice = () => {
+    const all = pieces(), { size } = terrain.data, open = { asked: 0, water: 0, holes: 0 }, whole = { asked: 0, dry: 0, solid: 0, worst: 0 }
+    for (const [ax, az, bx, bz] of all) for (const t of [0, 0.5, 1]) {
+      const x = near(ax + (bx - ax) * t), z = near(az + (bz - az) * t)
+      open.asked++; open.water += terrain.liquidKindAt(x, z) === 'water'; open.holes += iceAt(x, z) < -0.3
+    }
+    // Over the sea and well away from every lead, their ragged edges and the ice's own four metre grid.
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 40; j++) {
+      const x = (i + 0.5) / 40 * size - size / 2, z = (j + 0.5) / 40 * size - size / 2
+      if (terrain.sampler.heightAt(x, z) > sea() - 2 || leadBy(x, z, all).edge < 14) continue
+      const off = Math.abs(iceAt(x, z))
+      whole.asked++; whole.dry += terrain.liquidKindAt(x, z) === null; whole.solid += off < 0.05; whole.worst = Math.max(whole.worst, off)
+    }
+    return { awake: terrain.ice?.isEnabled() === true, pieces: all.length, sum: round(all.flat().reduce((a, b) => a + b, 0)), open, whole }
+  }
+
+  const residents = () => terrain.fauna?.glacial ?? null
+  /** The eye goes to each group's home first: a bear is only put in its place with somebody near. */
+  const bears = async () => {
+    const life = residents(), all = pieces(), told = []
+    for (const [group, home] of (life?.plans.bears ?? []).entries()) {
+      if (!home) continue
+      const y = Math.max(terrain.heightAt(home.x, home.z), sea())
+      stage.pose = () => ({ eye: new V(home.x + 25, y + 35, home.z + 25), target: new V(home.x, y, home.z), fov: 50 })
+      await stage.frames(40)
+      for (const one of life.residents.bears.filter(b => b.group === group)) {
+        const { pose: { x, y, z }, member: { legs } } = one, on = terrain.sampler.heightAt(x, z) > sea() ? 'land' : 'ice'
+        let asked = 0, wet = 0
+        for (const { path } of legs) for (let i = 0; i < path.n; i += 2) { asked++; wet += terrain.liquidKindAt(path.x[i], path.z[i]) === 'water' }
+        told.push({ bear: `${group + 1}.${one.index + 1}`, home: [home.x, home.z].map(round), on, over: round(y - terrain.heightAt(x, z)), water: terrain.liquidKindAt(x, z), ice: on === 'ice' ? round(iceAt(x, z)) : null, lead: round(leadBy(x, z, all).edge), asked, wet })
+      }
+    }
+    return told
+  }
+
+  // ---- Pictures ----
+
+  const grab = async name => {
+    let found
+    stage.wanted.push(name)
+    for (let i = 0; i < 300 && !(found = shots.pictures.find(p => p.name === name)); i++) await stage.frames(1)
+    await found?.ready
+    if (!found?.bitmap) throw new Error(`no picture for ${name}: ${found?.error ?? 'nothing was drawn'}`)
+    return found
+  }
+  const drop = picture => { shots.pictures.splice(shots.pictures.indexOf(picture), 1); picture.bitmap.close() }
+  const colours = ({ bitmap: b }) => { const ink = new OffscreenCanvas(b.width, b.height).getContext('2d', { willReadFrequently: true }); ink.drawImage(b, 0, 0); return ink.getImageData(0, 0, b.width, b.height).data }
+  /** No ground and nothing solid between an eye and a place but what stands there. */
+  const sight = (eye, to) => {
+    const NO_SENSORS = 8, way = new V(to.x - eye.x, to.y - eye.y, to.z - eye.z), far = way.length()
+    way.divideScalar(far)
+    for (let at = 1; at < far - 1; at += 0.5) if (terrain.heightAt(eye.x + way.x * at, eye.z + way.z * at) > eye.y + way.y * at) return false
+    return !game.world.castRay({ origin: eye, dir: way }, Math.max(0.1, far - 3), true, NO_SENSORS)
+  }
+  /**
+   * A picture, and how many pixels of it each of `things` is: `{ what, root, least, places }`. Its `root` is taken out of the scene and
+   * put back, and a pixel is the thing's when it changes both ways and is then as it was. `places()`: a box for each one of them; without, all of it.
+   */
+  const picture = async (name, { eye, target, things }) => {
+    stage.pose = () => ({ eye, target, fov: 50 })
+    await stage.frames(45)
+    const first = await grab(name), { width: w, height: h } = first.bitmap, without = []
+    const rects = things.map(({ places }) => places?.().map(({ min, max }) => {
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new V(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).project(lens)), xs = corners.map(c => (c.x + 1) / 2 * w), ys = corners.map(c => (1 - c.y) / 2 * h)
+      const within = (v, most) => Math.round(Math.max(0, Math.min(most, v)))
+      return corners.some(c => c.z > 1) ? [0, 0, 0, 0] : [within(Math.min(...xs), w), within(Math.min(...ys), h), within(Math.max(...xs), w), within(Math.max(...ys), h)]
+    }) ?? [[0, 0, w, h]])
+    for (const [i, { root }] of things.entries()) {
+      const { parent } = root
+      root.removeFromParent()
+      try { await stage.frames(16); without.push(await grab(`${name}-without-${i}`)) } finally { parent.add(root) }
+    }
+    await stage.frames(16)
+    const again = await grab(`${name}-again`), a = colours(first), c = colours(again)
+    const apart = (p, q, i) => Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2]))
+    const seen = things.map((_, k) => {
+      const b = colours(without[k])
+      return rects[k].map(([x0, y0, x1, y1]) => {
+        let count = 0
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * w + x) * 4, by = Math.min(apart(a, b, i), apart(c, b, i)); if (by > 12 && apart(a, c, i) * 2 < by) count++ }
+        return count
+      })
+    })
+    for (const p of [...without, again]) drop(p)
+    first.about.said = things.map(({ what, least }, k) => `${what} ${seen[k].join(', ')} pixels (at least ${least} wanted)`).join('; ')
+    const right = things.map(({ least, all }, k) => (all ? seen[k].every(n => n >= least) : seen[k].some(n => n >= least)))
+    return { first, right, score: seen.flat().filter((n, i) => n > 0).length + right.filter(Boolean).length * 100 }
+  }
+  /** The first of `views` with all in it that is wanted, or else the best of them, under `name`. Each is made when its turn comes, for a bear walks. */
+  const show = async (name, views) => {
+    let best = null, tried = 0
+    for (const view of views) {
+      const seen = view()
+      if (!seen) continue
+      const got = await picture(`${name}-try-${++tried}`, seen)
+      if (best && best.score >= got.score) { drop(got.first); continue }
+      if (best) drop(best.first)
+      best = got
+      if (got.right.every(Boolean) || tried >= 8) break
+    }
+    stage.pose = null
+    if (!best) return { ok: false, said: 'no place to stand with a clear sight of it' }
+    best.first.name = name
+    return { ok: best.right.every(Boolean), said: best.first.about.said }
+  }
+
+  const platesPicture = name => {
+    const { standing, root } = chime(), sites = Map.groupBy(standing, s => s.site), views = []
+    for (const four of sites.values()) {
+      const mean = key => four.reduce((n, s) => n + s[key], 0) / four.length, yaw = four[0].plate.group.rotation.y, top = Math.max(...four.map(s => s.y))
+      const made = []
+      for (const [out, up] of [[12, 3.5], [9, 3], [15, 6]]) for (const turn of [0, 0.5, -0.5, 1, -1, Math.PI]) {
+        const x = mean('x') + Math.sin(yaw + turn) * out, z = mean('z') + Math.cos(yaw + turn) * out, eye = new V(x, Math.max(terrain.heightAt(x, z), top) + up, z)
+        if (four.every(s => sight(eye, { x: s.x, y: s.y + 0.8, z: s.z }))) made.push(() => ({ eye, target: new V(mean('x'), mean('y') + 0.7, mean('z')), things: [{ what: 'plates', root, least: 120, all: true, places: () => four.map(boxOf) }] }))
+      }
+      views.push(...made.slice(0, 3))
+    }
+    return show(name, views)
+  }
+
+  const waterThing = () => { const root = terrain.volcanics.leadClip?.group; return root?.parent ? { what: 'open water', root, least: 1500 } : null }
+  const icePictures = async name => {
+    const life = residents(), all = pieces(), water = waterThing(), told = [], lone = []
+    const rank = life ? life.residents.bears.filter(b => b.index === 0).map(b => ({ b, lead: leadBy(b.pose.x, b.pose.z, all) })).sort((p, q) => p.lead.edge - q.lead.edge) : []
+    /** From behind a bear, with the nearest open water beyond it. */
+    const behind = ({ b }, out, up, turn, things) => () => {
+      const { x, y, z } = b.pose, lead = leadBy(x, z, all), far = Math.hypot(lead.x - x, lead.z - z) || 1, way = Math.atan2(lead.x - x, lead.z - z) + turn
+      const ex = x - Math.sin(way) * out, ez = z - Math.cos(way) * out, eye = new V(ex, Math.max(terrain.heightAt(ex, ez), y) + up, ez), on = Math.min(far * 0.4, 25)
+      if (!sight(eye, { x, y: y + 1, z }) || (things.length > 1 && !sight(eye, { x: lead.x, y: sea() + 0.3, z: lead.z }))) return null
+      return { eye, target: new V(x + (lead.x - x) / far * on, y + 0.6, z + (lead.z - z) / far * on), things }
+    }
+    const group = ({ b }) => life.residents.bears.filter(o => o.group === b.group)
+    const bearThing = one => ({ what: 'bears', root: life.group, least: 80, places: () => group(one).map(({ pose: { x, y, z } }) => ({ min: { x: x - 1.4, y, z: z - 1.4 }, max: { x: x + 1.4, y: y + 1.9, z: z + 1.4 } })) })
+    const angles = [[9, 5, 0.3], [9, 5, -0.3], [12, 9, 0.3], [12, 9, -0.3], [16, 14, 0.4], [16, 14, -0.4], [12, 9, 0], [20, 20, 0]]
+    for (const one of rank) lone.push(...angles.slice(0, 4).map(a => behind(one, ...a, [bearThing(one)])))
+    if (water && rank[0]?.lead.edge < 140) {
+      told.push({ name, ...await show(name, angles.map(a => behind(rank[0], ...a, [bearThing(rank[0]), water]))) })
+      if (told[0].ok) return told
+    }
+    // Not in one picture: one of each.
+    const wide = [...all].sort((p, q) => q[4] - p[4]).slice(0, 4), shores = !water ? [] : wide.flatMap(([ax, az, bx, bz, r]) => [1, -1].map(side => () => {
+      const x = (ax + bx) / 2, z = (az + bz) / 2, along = Math.hypot(bx - ax, bz - az) || 1, out = (r + 12) * side, ex = x - (bz - az) / along * out, ez = z + (bx - ax) / along * out, eye = new V(ex, Math.max(terrain.heightAt(ex, ez), sea()) + 9, ez)
+      return sight(eye, { x, y: sea() + 0.3, z }) ? { eye, target: new V(x, sea(), z), things: [water] } : null
+    }))
+    told.push({ name: `${name}-water`, ...await show(`${name}-water`, shores) })
+    if (rank.length) { stage.pose = () => ({ eye: new V(rank[0].b.pose.x + 20, rank[0].b.pose.y + 20, rank[0].b.pose.z), target: new V(rank[0].b.pose.x, rank[0].b.pose.y, rank[0].b.pose.z), fov: 50 }); await stage.frames(30); told.push({ name: `${name}-bear`, ...await show(`${name}-bear`, lone) }) }
+    return told
+  }
+  window.__own = { plates, ice, bears, platesPicture, icePictures }
+}
+
 // ---- Beside first-drive.mjs ----
 
 /** Loaded before first-drive.mjs (`--import`): its first page is of the size asked for and at High, counts its work, and says so as the browser is closed. */
@@ -630,26 +844,27 @@ else process.exit(await main())
 
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
-  if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film or entry; and set NEXUS_URL for all but entry'); return 2 }
+  if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry', 'worlds'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film, entry or worlds; and set NEXUS_URL for all but entry'); return 2 }
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.once(signal, () => { console.log(`FAIL ended by ${signal}, past its limit`); for (const child of started) if (child.exitCode === null) child.kill(); process.exit(124) })
-  const out = path.resolve(dir), checks = [], errors = new Set()
+  /** `faults`: of what the pages said, the errors nobody caught and the graphics warnings about something thrown away. */
+  const out = path.resolve(dir), checks = [], errors = new Set(), faults = new Set()
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
-  if (!['sky', 'pair', 'wet'].includes(kind)) {
+  if (!['sky', 'pair', 'wet', 'worlds'].includes(kind)) {
     if (kind === 'entry') await entry(out, rest, check).catch(error => check(false, `entry: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check)
     return checks.every(Boolean) && checks.length ? 0 : 1
   }
   const browser = await openBrowser()
 
-  /** A page of its own in `world`, a world link's code, at quality `level`, once its player has control. `first`: the eye's planet from under the cover on. */
-  const enter = async (name, world, size, level, first = null) => {
+  /** A page of its own in `world`, a world link's code, at quality `level`, once its player has control. `first`: the eye's planet from under the cover on. `at` another server, with `more` in the link. */
+  const enter = async (name, world, size, level, first = null, { at: from = base, more = {} } = {}) => {
     const page = await (await browser.newContext(SIZES[size])).newPage()
-    page.on('pageerror', e => errors.add(`${name}: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error') errors.add(`${name}: ${m.text().slice(0, 300)}`) })
+    page.on('pageerror', e => { errors.add(`${name}: ${e.message}`); faults.add(`${name}: ${e.message}`) })
+    page.on('console', m => { const said = `${name}: ${m.text().slice(0, 300)}`; if (m.type() === 'error') errors.add(said); if (GONE.test(said)) faults.add(said) })
     await page.addInitScript({ content: `(${installStage})(${installShots}, ${skyPlanets}, ${JSON.stringify(MARKS)}, ${JSON.stringify(first && { body: first, name })})` })
     const room = `own${Date.now().toString(36)}`
-    await page.goto(`${base}/?${new URLSearchParams({ world, room, gfx: level, vehicle: 'buggy', autoplay: 1, daydream: 0 })}`, { timeout: 60000 })
+    await page.goto(`${from}/?${new URLSearchParams({ world, room, gfx: level, vehicle: 'buggy', autoplay: 1, daydream: 0, ...more })}`, { timeout: 60000 })
     await page.waitForFunction(() => window.mira?.shell?.playing === true && !window.mira.shell.transitioning && (window.__stage.up || window.__stage.error), null, { timeout: ENTER_LIMIT_MS, polling: 100 })
       .catch(() => { throw new Error(`NOT IN PLAY ${ENTER_LIMIT_MS / 1000} s after ${name} opened`) })
     const at = await page.evaluate(() => {
@@ -712,6 +927,7 @@ async function main() {
   try {
     if (kind === 'sky') await sky(...rest)
     else if (kind === 'pair') await pair(...rest)
+    else if (kind === 'worlds') await worlds(...rest)
     else await wet(rest[0])
   } catch (error) { check(false, String(error?.message ?? error)) } finally {
     for (const line of [...errors].slice(0, 12)) console.log(`PAGE ERROR ${line}`)
@@ -788,6 +1004,81 @@ async function main() {
       await sheet(page, name, names(name))
       judge(name, await save(page, said), pick.id, level, !(size === 'phone' && level === 3))
     }
+  }
+
+  async function worlds(before, how) {
+    // The public worlds' own seeds, which the lobby's globes show in a private room too.
+    const SEEDS = { volcanic: 982014, ice: 526290 }, told = {}
+    if (!before || (how && how !== 'webgl')) throw new Error('worlds wants the build before, a commit or an address, and then webgl or nothing')
+    /** As the host picks another world: the lobby, a tap on its globe, the flight down. Then until the ground has stood for three seconds with no veil. */
+    const changeTo = async (page, called, recipe) => {
+      await page.evaluate(() => { window.__stage.pose = null; window.mira.shell.openMenu() })
+      await sleep(3000)
+      const begun = Date.now(), dive = await page.evaluate(id => { const { shell } = window.mira; return shell.tapWorld(id) && shell.dropping === true }, recipe)
+      await page.waitForFunction(id => { const { shell, planets, terrain } = window.mira; return planets.currentPlanet().id === id && shell.playing && !shell.transitioning && terrain.ready !== false }, recipe, { timeout: ENTER_LIMIT_MS, polling: 200 })
+        .catch(() => { throw new Error(`${called}: not in play there ${ENTER_LIMIT_MS / 1000} s after the tap`) })
+      console.log(`CHANGE ${called}: in play ${((Date.now() - begun) / 1000).toFixed(1)} s after the tap${dive ? '' : ', without the flight'}; load ${load().toFixed(1)}`)
+      await page.waitForFunction(() => {
+        const { terrain, shell } = window.mira, now = performance.now()
+        if (window.ownGround !== terrain.data || terrain.ready === false || shell.qualityVeil) { window.ownGround = terrain.data; window.ownSince = now }
+        return now - window.ownSince > 3000
+      }, null, { timeout: PICTURE_LIMIT_MS, polling: 200 }).catch(() => { throw new Error(`${called}: the ground did not come to rest in ${PICTURE_LIMIT_MS / 1000} s`) })
+      const seed = await page.evaluate(() => window.mira.params.get('world.seed').value)
+      check(seed === SEEDS[recipe], `${called}: the public world's own seed, ${SEEDS[recipe]}${seed === SEEDS[recipe] ? '' : `, and not ${seed}`}`)
+      await light(page, DAY)
+    }
+    const fire = async (page, called) => {
+      const p = await page.evaluate(() => window.__own.plates()), n = p.list.length, asleep = p.list.filter(s => !s.solid).length, off = Math.max(...p.list.map(s => s.off))
+      check(n > 0 && n % 4 === 0, `${called}: ${n} plates stand, at ${new Set(p.list.map(s => s.site)).size} places`)
+      check(n > 0 && p.list.every(s => s.there) && p.kept === n, `${called}: every one of them is in the scene, and nothing else is kept with them (${p.kept})`)
+      check(n > 0 && !asleep && off <= 0, `${called}: both solids of every plate are awake and inside the shape that is drawn (${asleep} asleep or gone, ${off <= 0 ? 'none outside' : `one ${off.toFixed(2)} m outside`})`)
+      check(p.slabs === n && p.feet === n, `${called}: the physics world holds the slab and the foot of each and no others (${p.slabs} and ${p.feet})`)
+      check(!p.ice && !p.leads, `${called}: nothing of the ice and its leads is left`)
+      const seen = await page.evaluate(name => window.__own.platesPicture(name), called)
+      check(seen.ok, `${called}: a row of plates can be seen: ${seen.said}`)
+      return p.list.map(s => s.at)
+    }
+    const frozen = async (page, called) => {
+      const p = await page.evaluate(() => window.__own.plates()), i = await page.evaluate(() => window.__own.ice()), bears = await page.evaluate(() => window.__own.bears()), { open, whole } = i
+      check(!p.list.length && !p.kept && !p.slabs && !p.feet, `${called}: nothing of the plates is left (${p.kept} drawn, ${p.slabs} slabs and ${p.feet} feet solid)`)
+      check(i.awake && i.pieces > 0, `${called}: the ice is solid, and has leads (${i.pieces} pieces)`)
+      check(open.asked > 0 && open.water === open.asked && open.holes === open.asked, `${called}: down the middle of the leads ${open.water} of ${open.asked} places are open water, and the solid ice has its hole at ${open.holes}`)
+      check(whole.asked > 0 && whole.dry === whole.asked && whole.solid === whole.asked, `${called}: away from them the ice is whole at ${whole.solid} of ${whole.asked} places, with no water at ${whole.dry} (at most ${whole.worst.toFixed(2)} m off the sea's level)`)
+      for (const b of bears) console.log(`BEAR ${called}: ${b.bear} on ${b.on}, ${b.over} m over the ground there${b.ice === null ? '' : `, the solid ice ${b.ice} m over the sea`}, ${b.lead} m from the nearest lead; ${b.wet} of ${b.asked} places on its round in open water`)
+      check(bears.length > 0 && bears.every(b => b.water === null && Math.abs(b.over) < 0.35 && (b.ice === null || Math.abs(b.ice) < 0.35)), `${called}: every one of ${bears.length} bears stands on solid ice or on land`)
+      check(bears.length > 0 && bears.every(b => !b.wet), `${called}: and none walks through open water on its round`)
+      const pictures = await page.evaluate(name => window.__own.icePictures(name), called)
+      if (pictures.length > 1) console.log(`NOTE ${called}: open water and a bear are not in one picture, so there is one of each`)
+      const [both] = pictures
+      check(both.ok || (pictures.length > 1 && pictures.filter(s => s.name !== called).every(s => s.ok)), `${called}: open water and a bear can be seen: ${pictures.map(s => `${s.name}: ${s.said}`).join(' | ')}`)
+      return { pieces: i.pieces, sum: i.sum, bears: bears.map(b => b.home) }
+    }
+    const visit = async build => {
+      const { page } = await enter(build.name, 'alpine.373048~v=1,terrain.alpineRevision=2', 'desktop', 3, null, { at: build.url, more: how ? { webgl: 1 } : {} })
+      try {
+        await page.evaluate(installWorlds)
+        const start = await page.evaluate(() => ({ ...window.__own.plates(), gl: window.mira.game.renderer.backend.isWebGLBackend === true, arch: window.mira.params.get('world.arch')?.value === true || !!window.mira.worldArch.standing }))
+        console.log(`START ${build.name}: ${start.gl ? 'WebGL 2' : 'WebGPU'}`)
+        check(!start.arch && start.gl === !!how, `${build.name}: no world arch, and the graphics asked for`)
+        told[build.name] = []
+        for (const [i, recipe] of ['volcanic', 'ice', 'volcanic'].entries()) {
+          const called = `${build.name}-${i + 1}-${recipe}`
+          await changeTo(page, called, recipe)
+          told[build.name].push(await (recipe === 'ice' ? frozen : fire)(page, called))
+        }
+      } finally { await save(page, about => about.said) }
+      const own = [...faults].filter(line => line.startsWith(`${build.name}: `))
+      check(!own.length, `${build.name}: no error left uncaught and no warning about anything deleted${own.length ? `: ${own.slice(0, 4).join(' | ')}` : ''}`)
+    }
+    try {
+      for (const make of [() => ({ name: 'after', url: base }), () => serveBuild('before', before)]) {
+        // One build that fails does not keep the other from its turn.
+        try { await visit(await make()) } catch (error) { check(false, String(error?.message ?? error)) }
+      }
+      const [a, b] = [told.before, told.after]
+      check(a?.length === 3 && JSON.stringify(a) === JSON.stringify(b), 'the same plates, the same leads and the same homes of the bears in both builds')
+      if (JSON.stringify(a) !== JSON.stringify(b)) console.log(`APART before ${JSON.stringify(a)}\nAPART after ${JSON.stringify(b)}`)
+    } finally { for (const child of started) if (child.exitCode === null) child.kill() }
   }
 
   async function pair(size, ...asked) {
@@ -1079,6 +1370,27 @@ function entryTimes() {
   return { reveal: since(t.firstRevealMs), playable: since(t.firstPlayableFrameMs), steps: (t.entrySteps ?? []).map(({ name, ms }) => ({ name, ms })) }
 }
 
+/** A commit built and served, as entry-cost.mjs does it; an address as it is. */
+async function serveBuild(name, what) {
+  if (/^https?:/.test(what)) return { name, url: what.replace(/\/$/, '') }
+  console.log(`BUILD ${name} ${what}`)
+  const made = spawnSync('bash', [path.join(os.homedir(), 'mira-runner/nexus-build.sh'), what], { encoding: 'utf8', timeout: 1200000, env: { ...process.env, NEXUS_NESTED: '1' } })
+  if (made.status !== 0) throw new Error(`the ${name} build failed: ${(made.stderr || made.stdout || String(made.error)).slice(-1500)}`)
+  const dir = made.stdout.trim().split('\n').at(-1), port = await new Promise((ok, fail) => { const s = createServer(); s.once('error', fail); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
+  let log = ''
+  const child = spawn(process.execPath, ['tools/dry-run-server.mjs', '--dir', dir, '--port', String(port), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
+  for (const from of [child.stdout, child.stderr]) from.on('data', d => { log += d })
+  started.add(child)
+  const url = `http://127.0.0.1:${port}`
+  for (const by = Date.now() + 90000; ;) {
+    try { if ((await fetch(`${url}/status`, { signal: AbortSignal.timeout(5000) })).ok) break } catch { /* not up yet */ }
+    if (child.exitCode !== null || Date.now() > by) throw new Error(`the ${name} server did not answer: ${log.slice(-1500)}`)
+    await sleep(500)
+  }
+  console.log(`SERVED ${name} from ${dir}, pid ${child.pid}`)
+  return { name, url }
+}
+
 /** One ordinary entry from the lobby, no arch, in two builds by turns: from the choice to play to play, and what the cover waited at its end. */
 async function entry(out, args, check) {
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
@@ -1088,26 +1400,6 @@ async function entry(out, args, check) {
   const runs = [], errors = new Set()
   let browser = null, phone = false
   const median = list => { const l = [...list].sort((a, b) => a - b), m = l.length >> 1; return l.length ? (l.length % 2 ? l[m] : (l[m - 1] + l[m]) / 2) : null }
-  /** A commit built and served, as entry-cost.mjs does it; an address as it is. */
-  const serve = async (name, what) => {
-    if (/^https?:/.test(what)) return { name, url: what.replace(/\/$/, '') }
-    console.log(`BUILD ${name} ${what}`)
-    const made = spawnSync('bash', [path.join(os.homedir(), 'mira-runner/nexus-build.sh'), what], { encoding: 'utf8', timeout: 1200000, env: { ...process.env, NEXUS_NESTED: '1' } })
-    if (made.status !== 0) throw new Error(`the ${name} build failed: ${(made.stderr || made.stdout || String(made.error)).slice(-1500)}`)
-    const dir = made.stdout.trim().split('\n').at(-1), port = await new Promise((ok, fail) => { const s = createServer(); s.once('error', fail); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
-    let log = ''
-    const child = spawn(process.execPath, ['tools/dry-run-server.mjs', '--dir', dir, '--port', String(port), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
-    for (const from of [child.stdout, child.stderr]) from.on('data', d => { log += d })
-    started.add(child)
-    const url = `http://127.0.0.1:${port}`
-    for (const by = Date.now() + 90000; ;) {
-      try { if ((await fetch(`${url}/status`, { signal: AbortSignal.timeout(5000) })).ok) break } catch { /* not up yet */ }
-      if (child.exitCode !== null || Date.now() > by) throw new Error(`the ${name} server did not answer: ${log.slice(-1500)}`)
-      await sleep(500)
-    }
-    console.log(`SERVED ${name} from ${dir}, pid ${child.pid}`)
-    return { name, url }
-  }
   const visit = async (build, called) => {
     await sleep(rest * 1000)
     // A browser of its own for each load. One that is there already, as a phone's, is used as it is, in a new tab.
@@ -1141,7 +1433,7 @@ async function entry(out, args, check) {
     }
   }
   try {
-    const builds = [await serve('before', before), await serve('after', after)]
+    const builds = [await serveBuild('before', before), await serveBuild('after', after)]
     for (const build of builds) await visit(build, 'first, not counted')
     // Before and after, then the other way about, so that a machine growing warmer or busier falls on both.
     for (let i = 0; i < loads; i++) for (const build of i % 2 ? [...builds].reverse() : builds) await visit(build, `load ${i + 1}`)
