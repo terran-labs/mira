@@ -24,7 +24,7 @@ export const flight = (): Flight => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ax
 /** Nobody that flies here leaves this circle, metres. */
 export const skySweep = 12
 /** The lowest and the highest any of them flies over `Shore.sky`, metres. */
-export const skyHeights = [6.5, 7.7] as const
+export const skyHeights = [6.5, 13.5] as const
 
 /** Radius in metres and seconds a round. */
 const rounds = [[3.5, 5.5], [1.2, 3.7]] as const
@@ -44,6 +44,30 @@ export function weave(t: number, out: Flight): Flight {
   out.y = 7.1 + .6 * Math.sin(b)
   out.vy = .6 * w * Math.cos(b)
   out.ay = -.6 * w * w * Math.sin(b)
+  out.heading = Math.atan2(out.vz, out.vx)
+  out.attention = 0
+  return out
+}
+
+/** How many frigatebirds ride the wind over the tern's air. */
+export const gliders = 3
+/** Half the length and half the width of each one's round, metres. */
+const ovals = [[10, 6], [11, 6.5], [10.5, 6.2]] as const
+/** Seconds a round, the same for all, so that they keep their distance and one is always on its way in. */
+const round = 12.6
+
+/** A slow oval on still wings, long the way `facing` looks (a heading): so the birds mostly come and go before the
+ * arrival, with both wings open to the driver, and turn high up at the near end and small at the far one. They
+ * follow one another round, and rise a little on the way out. */
+export function glide(i: number, t: number, facing: number, out: Flight): Flight {
+  const [far, wide] = ovals[i], w = turn / round, a = turn * (mod(t, round) / round + i / gliders)
+  const c = Math.cos(a), s = Math.sin(a), fx = -Math.sin(facing), fz = -Math.cos(facing)
+  // `n` metres on the way ahead and `m` to its right.
+  const set = (n: number, m: number) => [n * fx - m * fz, n * fz + m * fx]
+  ;[out.x, out.z] = set(far * c, wide * s)
+  ;[out.vx, out.vz] = set(-far * w * s, wide * w * c)
+  ;[out.ax, out.az] = set(-far * w * w * c, -wide * w * w * s)
+  out.y = 9 + 1.5 * i + 1.5 * c; out.vy = -1.5 * w * s; out.ay = -1.5 * w * w * c
   out.heading = Math.atan2(out.vz, out.vx)
   out.attention = 0
   return out
@@ -82,11 +106,12 @@ export const comes = [5, 14] as const
 /** How high over the ground round it a tern hovers, metres: under the lens behind the car, so that a white bird has
  * the land behind it. Before the pale sky nobody saw it. */
 export const hoverHeight = 1.8
-/** Where it hovers, seen from the visitor: so many radians left of the way ahead. There it hides neither the way nor
- * the buttons, which are on the right. */
-export const beside = 1.76
-/** It faces a place this far behind the visitor, metres, where the lens is: with both wings open toward the driver. */
-const behind = 6
+/** Where it hovers, seen from the visitor: so many radians left of the way ahead. That is behind the car and a little
+ * left, near the lens. It hides neither the way nor the buttons, which are on the right. */
+export const beside = 2.83
+/** It faces a place this much further back than it hangs, metres, about where the lens is: with both wings open toward
+ * the driver. */
+const behind = 5
 const inward = 1.2
 /** The most a tern climbs over the straight way to pass over the trees, metres. */
 const climb = 14
@@ -112,7 +137,7 @@ export function lookFrom(
   // The way ahead of the visitor follows from where the tern was asked to hover.
   const c = Math.cos(beside), n = Math.sin(beside), ox = -gx / off, oz = -gz / off
   const ahead = { x: ox * c - oz * n, z: oz * c + ox * n }
-  const lx = gx - behind * ahead.x, lz = gz - behind * ahead.z, long = Math.hypot(lx, lz)
+  const back = off + behind, lx = gx - back * ahead.x, lz = gz - back * ahead.z, long = Math.hypot(lx, lz)
   const fx = lx / long, fz = lz / long, facing = Math.atan2(fz, fx)
   // How much higher a way must go to pass a metre over the trees below it, the room the look asks for as well. Not
   // near its ends, where a climb hardly raises it. Asked of the shared record alone, not of the visitor's own pose,

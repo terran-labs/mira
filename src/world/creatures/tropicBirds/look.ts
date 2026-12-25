@@ -3,7 +3,7 @@ import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureRoom, takeCreatureEvent } from '../events'
-import { beside, comes, flight, hoverHeight, lingers, lookFrom, type Look } from './flight'
+import { beside, comes, flight, glide, gliders, hoverHeight, lingers, lookFrom, type Look } from './flight'
 import { crownsAround, openAround, type Shore } from './shore'
 
 const plan = CREATURE_PLANS.tropicTerns
@@ -21,7 +21,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
   let parked: { id: number; x: number; z: number; since: number; tried: number } | undefined
   // When this client last knew the terns to look at somebody, and when it last asked.
   let last = -Infinity, asked = -Infinity
-  const probe = flight()
+  const probe = flight(), other = flight()
 
   /** The highest ground within a wingspan or two of the place, or the sea. */
   function ground(shore: Shore, x: number, z: number) {
@@ -41,6 +41,10 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       const speed = Math.hypot(p.vx, p.vz), under = Math.max(shore.sea, heightAt(x, z))
       if (speed > 14 || Math.abs(p.vy) > steep || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
       if (y < under + 1.6 || (open && !open(x, z, 1, y))) return false
+      for (let i = 0; i < gliders; i++) {
+        glide(i, t, shore.sky.facing, other)
+        if (Math.hypot(other.x - p.x, other.y - p.y, other.z - p.z) < 2) return false
+      }
       if (Math.hypot(wrapDelta(x, guest.x, size), y - guest.y, wrapDelta(z, guest.z, size)) < 2.8) return false
     }
     return true
@@ -59,7 +63,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
     if (now - parked.since < waits || now < last + rests || now < asked + 30 || parked.tried >= 6) return
     // One try a frame, each in less of a hurry and a little further off. Always on the left: the buttons are on the right.
     const n = parked.tried++, h = guest.heading!, a = h + beside
-    const off = Math.min(5, Math.max(2.65, (guest.hull ?? 2.1) + .55) + .3 * (n % 2))
+    const off = Math.min(7, Math.max(4.5, (guest.hull ?? 2.1) + 1) + .3 * (n % 2))
     const x = toQuarters(wrapCoord(guest.x - off * Math.sin(a), size)), z = toQuarters(wrapCoord(guest.z - off * Math.cos(a), size))
     const far = wrapDistance(shore.sky.x, shore.sky.z, x / 4, z / 4, size)
     const travel = Math.min(comes[1], Math.max(comes[0], Math.round(2 * far / 6) / 2) * [1, 1.3, 1.6][n >> 1])

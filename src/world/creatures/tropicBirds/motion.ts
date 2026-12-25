@@ -9,7 +9,8 @@ import type { Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { flight, weave, type Look } from './flight'
+import { flight, glide, weave, type Look } from './flight'
+import { frigatebird } from './frigatebird'
 import type { SandSeat, Shore } from './shore'
 import { whiteTern, type TernPose } from './whiteTern'
 
@@ -159,5 +160,24 @@ export function tern(coat: Coat, flying = false) {
       else winging(t, size, people, look)
       model.pose(p, t)
     },
+  }
+}
+
+/** A frigatebird, high over the shore. It never comes down and takes no notice of anybody. */
+export function glider(coat: Coat, bird: number) {
+  const root = new Group()
+  root.name = 'Frigatebird'
+  const model = frigatebird(coat, root, bird), f = flight()
+  return {
+    root, model, kind: 'frigatebird', label: root.name, fit: model.fit,
+    place(shore: Shore, t: number, size: number) {
+      const { sky } = shore
+      glide(bird, t, sky.facing, f)
+      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y, wrapCoord(sky.z + f.z, size))
+      const pull = f.az * Math.cos(f.heading) - f.ax * Math.sin(f.heading)
+      root.rotation.set(Math.atan(pull / 9.81), -f.heading, Math.atan(f.vy / Math.hypot(f.vx, f.vz)), 'YZX')
+      return true
+    },
+    pose(_shore: Shore, t: number) { model.pose(t) },
   }
 }

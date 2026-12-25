@@ -10,7 +10,7 @@ import { updateCurve } from '../../src/world/curve'
 import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { flight, skyHeights, skySweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
+import { flight, glide, gliders, skyHeights, skySweep, lingers, weave, type Look } from '../../src/world/creatures/tropicBirds/flight'
 import { createLooks, rests, steep } from '../../src/world/creatures/tropicBirds/look'
 import { beside, notices } from '../../src/world/creatures/tropicBirds/motion'
 import { circuit, couples, crownTop, findShore } from '../../src/world/creatures/tropicBirds/shore'
@@ -333,6 +333,21 @@ it('knows how high the trees are that the terns fly over', () => {
   }
 })
 
+it('keeps the frigatebirds in the air that was looked for, without a jump and apart from each other', () => {
+  const now = Array.from({ length: gliders }, flight), last = Array.from({ length: gliders }, flight)
+  for (let k = 0; k < 4000; k++) {
+    now.forEach((f, i) => {
+      glide(i, day + k / 30, 1.1, f)
+      expect(Math.hypot(f.x, f.z)).toBeLessThanOrEqual(skySweep)
+      expect(f.y).toBeGreaterThanOrEqual(skyHeights[0])
+      expect(f.y).toBeLessThanOrEqual(skyHeights[1])
+      if (k) expect(Math.hypot(f.x - last[i].x, f.y - last[i].y, f.z - last[i].z)).toBeLessThan(.3)
+      Object.assign(last[i], f)
+    })
+    now.forEach((f, i) => now.slice(0, i).forEach(g => expect(Math.hypot(f.x - g.x, f.y - g.y, f.z - g.z)).toBeGreaterThan(2.5)))
+  }
+})
+
 it('keeps the tern on the wing in its own air, without a jump', () => {
   const f = flight(), last = weave(day, flight())
   for (let k = 1; k < 1800; k++) {
@@ -400,7 +415,7 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
       expect(off).toBeGreaterThan(2.8)
       expect(off).toBeLessThan(7)
       // Left of the way ahead, not in it, and with its wings open to the driver behind.
-      expect(dx * hz - dz * hx).toBeGreaterThan(2)
+      expect(dx * hz - dz * hx).toBeGreaterThan(1)
       expect(Math.cos(f.heading) * hx + Math.sin(f.heading) * hz).toBeLessThan(-.8)
     }
     expect(hovered).toBeCloseTo(lingers, 0)

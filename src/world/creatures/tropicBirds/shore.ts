@@ -27,7 +27,7 @@ export interface Shore {
   perch: SandSeat
   lagoon: { x: number; z: number }
   /** The middle of the air the birds on the wing keep to. `y` is the ground or the water it flies over, or higher where trees stand. */
-  sky: { x: number; y: number; z: number }
+  sky: { x: number; y: number; z: number; /** The way an arriving driver looks there, a heading. */ facing: number }
   sea: number
 }
 
@@ -187,7 +187,7 @@ export function* findShore(
   function* airspace(lagoon: Shore['lagoon']) {
     const view = materializationPointOf(sampler).heading, from = height(start.x, start.z)
     let best: Shore['sky'] | undefined, least = Infinity
-    for (const d of [36, 44, 30, 54, 66]) for (let i = 0; i < 36; i++) {
+    for (const d of [30, 26, 36, 44, 54, 66]) for (let i = 0; i < 36; i++) {
       if (i % 12 === 0) yield
       const off = (i + 1 >> 1) * (i % 2 ? 1 : -1), h = view + off * Math.PI / 18
       const x = start.x - d * Math.sin(h), z = start.z - d * Math.cos(h)
@@ -198,17 +198,18 @@ export function* findShore(
         land += +(y >= sea)
       }
       // Straight ahead before aside, and sea before sand.
-      let cost = Math.abs(off) + Math.abs(d - 36) / 9 + 2 * land / 9
+      let cost = Math.abs(off) + Math.abs(d - 30) / 9 + 2 * land / 9
       if (cost >= least || tall.overlaps(x, z, skySweep + 1) || !clear(x, z, skySweep + 1)) continue
-      // The lowest of them passes a metre and a half over the leaves. Not so high that a phone held upright loses
-      // the highest over its upper edge: about 31 degrees up from a camera 9 m behind the car.
-      const y = Math.max(top, from - 3, crown(x, z, skySweep + 1) + 1.5 - skyHeights[0])
+      // The lowest of them passes a metre and a half over the leaves. They fly as high as a phone held upright still
+      // shows them, for there they stand before the sky and not before palms, but not over its upper edge: the
+      // highest about 30 degrees up from a camera 9 m behind the car.
+      const y = Math.max(top, from + .6 * (d + 9) - skyHeights[1], crown(x, z, skySweep + 1) + 1.5 - skyHeights[0])
       cost += Math.max(0, y - top) / 9 + Math.max(0, y + skyHeights[1] - from - .6 * (d + 9))
       if (cost >= least) continue
       least = cost
-      best = { x: wrapCoord(x, size), y, z: wrapCoord(z, size) }
+      best = { x: wrapCoord(x, size), y, z: wrapCoord(z, size), facing: h }
     }
-    return best ?? { ...lagoon, y: sea }
+    return best ?? { ...lagoon, y: sea, facing: view }
   }
 
   function water(x: number, z: number) {
