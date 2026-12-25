@@ -24,6 +24,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
+import type { TerrainData } from '../../terrain/generate'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
@@ -35,6 +36,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
+import { alpineAir } from './ridge'
 import { goldenEagle } from './birds/goldenEagle'
 import { peregrine } from './birds/peregrine'
 import { raven } from './birds/raven'
@@ -58,6 +60,7 @@ interface Kind {
 }
 
 const EAGLE: FlightSpec = { style: 'eagle', speed: 14, climb: 1.5, glide: 13, circle: 46 }
+const NOTICE = 35
 const RAVEN: FlightSpec = { style: 'raven', speed: 11, climb: 1, glide: 8, circle: 24 }
 
 /** The cast, in plan order. A follower comes straight after the bird it flies beside. */
@@ -67,13 +70,15 @@ export const ALPINE_SKY_CAST: readonly Kind[] = [
   { name: 'Red-tailed hawk', build: redTailedHawk, spec: { style: 'hawk', speed: 12, climb: 1.3, glide: 10, circle: 30 }, beat: 3.2, scale: 1.3, dihedral: .06 },
   { name: 'Peregrine', build: peregrine, spec: { style: 'falcon', speed: 17, climb: 1.8, glide: 9, circle: 34 }, beat: 4.6, scale: 1.35, dihedral: .02 },
   { name: 'Raven', build: raven, spec: RAVEN, beat: 3.4, scale: 1.25, dihedral: .04 },
-  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7 } }, beat: 3.5, scale: 1.2, dihedral: .04 },
-  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1 } }, beat: 3.3, scale: 1.15, dihedral: .04 },
+  { name: 'Raven second', build: raven, spec: { ...RAVEN, follows: { side: 6, below: -2, behind: 1.7, seat: { back: 1.35, yaw: .86 } } }, beat: 3.5, scale: 1.2, dihedral: .04 },
+  { name: 'Raven third', build: raven, spec: { ...RAVEN, follows: { side: -7, below: 1.5, behind: 3.1, seat: { back: 1.12, yaw: -.65 } } }, beat: 3.3, scale: 1.15, dihedral: .04 },
 ]
 
 /** The plan for a world, for the family, tools and tests alike. */
-export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }): FlightPlan {
-  return planFlight(world, { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }, ALPINE_SKY_CAST.map(kind => kind.spec))
+export function planAlpineSky(world: FlightWorld, home: { x: number; z: number }, terrain?: TerrainData): FlightPlan {
+  const area = { x: home.x, z: home.z, range: ALPINE_SKY_RANGE }
+  const air = terrain && alpineAir(world, area, terrain)
+  return planFlight(world, area, ALPINE_SKY_CAST.map(kind => kind.spec), air)
 }
 
 /** Turn where a bird is in its circuit into how its model holds itself. */
@@ -129,7 +134,7 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
     clear: ctx.clear,
     bare: ctx.bare,
     grassy: ctx.grassy,
-  }, home)
+  }, home, ctx.data)
 
   const group = joint(scene, 'Alpine sky')
   freezeMatrix(group)
@@ -207,7 +212,15 @@ export function createAlpineSky(ctx: WorldFaunaContext): CastMember & { plan: Fl
       // Sitting, the feet are on the perch point; flying, the body is on the path.
       if (f.perched > 0) bird.root.position.y -= bird.model.perch.y * bird.kind.scale * f.perched
       bird.root.userData.level = d < 16 ? 0 : d < 110 ? 1 : 2
-      bird.model.pose(birdPoseFrom(f, shown, bird.kind.beat, bird.kind.dihedral, bird.seed, pose), shown)
+      birdPoseFrom(f, shown, bird.kind.beat, bird.kind.dihedral, bird.seed, pose)
+      if (bird.kind.spec === RAVEN && f.perched && d < NOTICE) {
+        const dx = eye.x - group.position.x - f.x, dz = eye.z - group.position.z - f.z
+        const angle = f.yaw + Math.atan2(dz, dx)
+        // Lose interest behind the shoulder, before the bearing wraps.
+        const attention = f.perched * Math.min(1, (NOTICE - d) / 12) * Math.min(1, Math.max(0, Math.cos(angle) + .5))
+        pose.headYaw += (Math.atan2(Math.sin(angle), Math.cos(angle)) - pose.headYaw) * attention
+      }
+      bird.model.pose(pose, shown)
     }
     batch.sync()
   }

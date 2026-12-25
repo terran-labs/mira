@@ -143,7 +143,7 @@ function companionAt(path: FlightPath, t: number): typeof at {
   ux /= ul; uz /= ul
   // Closer in near a seat, as the plan sets the companion's knots.
   let near = Infinity
-  for (const s of path.perches) { const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < near) near = d }
+  for (const s of lead.perches) { const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < near) near = d }
   const o = Math.min(1, Math.sqrt(near) / 120), open = o * o * (3 - 2 * o)
   const close = Math.min(1.1, Math.abs(f.side))
   let side = close + (Math.abs(f.side) - close) * open
@@ -302,7 +302,12 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   // around or roll it onto its side. Its own velocity still sets the pitch.
   const turn = path.follow?.lead ?? path
   const tangent = path.follow ? sampleSegment(turn.knots, i, t, leadSample) : p
-  const yaw = turnHeading(turn, i, tangent, e, t)
+  let yaw = turnHeading(turn, i, tangent, e, t)
+  // Turn to face the group only after landing, then line up before departure.
+  if (path.follow?.seatYaw && a.mode === MODE_PERCH && b.mode === MODE_PERCH) {
+    const s = Math.min(1, t - a.t, b.t - t)
+    yaw += path.follow.seatYaw * s * s * (3 - 2 * s)
+  }
   const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w

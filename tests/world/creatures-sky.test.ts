@@ -185,6 +185,41 @@ describe('creatures-sky', () => {
     })
   })
 
+  it('keeps the eagles soaring when all the summits have something overhead', () => {
+    const { flight, home, terrain } = skyWorld(90210, 1)
+    const plan = planAlpineSky({ ...flight, bare: (_x, _z, radius) => radius < 6 }, home, terrain)
+    for (const path of plan.paths.slice(0, 2)) {
+      expect(path.perches).toHaveLength(0)
+      expect(path.knots.some(k => k.mode === MODE_PERCH)).toBe(false)
+      const a = flightPose(path, -path.phase - .001, newFlightPose())
+      const b = flightPose(path, -path.phase + .001, newFlightPose())
+      expect(Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)).toBeLessThan(.1)
+      expect(Math.min(a.speed, b.speed)).toBeGreaterThan(1)
+      expect(Math.abs(a.roll - b.roll)).toBeLessThan(BANK_RATE * .002)
+    }
+  })
+
+  it('gives each raven its own seat and bearing on an open ridge', () => {
+    const { flight, home, terrain } = skyWorld(373048, 1)
+    const plan = planAlpineSky({ ...flight, grassy: () => false }, home, terrain)
+    const ravens = plan.paths.slice(4)
+    expect(ravens[0].perches.length).toBeGreaterThan(0)
+    for (const [i, a] of ravens[0].knots.entries()) {
+      if (a.mode !== MODE_PERCH || ravens[0].knots[i + 1]?.mode !== MODE_PERCH) continue
+      const t = a.t + 6 - ravens[0].phase
+      const group = ravens.map(path => flightPose(path, t, newFlightPose()))
+      for (const [j, bird] of group.entries()) {
+        expect(bird.y).toBeCloseTo(flight.ground(bird.x, bird.z), 4)
+        for (const other of group.slice(0, j)) {
+          const apart = Math.hypot(other.x - bird.x, other.z - bird.z)
+          expect(apart).toBeGreaterThanOrEqual(1.5)
+          expect(apart).toBeLessThanOrEqual(3)
+          expect(Math.cos(other.yaw - bird.yaw)).toBeLessThan(.95)
+        }
+      }
+    }
+  })
+
   it('keeps the eagle pair together and the ravens in a gang', () => {
     const { flight, home } = skyWorld(373048, 1)
     const plan = planAlpineSky(flight, home)
