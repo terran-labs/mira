@@ -10,7 +10,7 @@ git -C "$HOME/mira" cat-file -e "$SHA:tools/nexus/nexus-queue.py" 2>/dev/null ||
 mkdir -p "$HOME/mira-runner"
 D="$(mktemp -d "$HOME/mira-runner/.new.XXXX")"
 git -C "$HOME/mira" archive "$SHA" tools/nexus | tar -x -C "$D"
-python3 -I -m py_compile "$D/tools/nexus/nexus-queue.py" "$D/tools/nexus/nexus-alone.py" "$D/tools/nexus/heavy.py"
+python3 -I -m py_compile "$D/tools/nexus/nexus-queue.py" "$D/tools/nexus/nexus-alone.py" "$D/tools/nexus/nexus-away.py" "$D/tools/nexus/nexus_short.py" "$D/tools/nexus/heavy.py"
 for f in "$D"/tools/nexus/*; do
   [ -f "$f" ] || continue # tests stay in the repository
   case "$(basename "$f")" in *.sh|nexus-chrome-exec) chmod 700 "$f" ;; *) chmod 600 "$f" ;; esac
@@ -18,8 +18,9 @@ for f in "$D"/tools/nexus/*; do
 done
 rm -rf "$D/tools"
 rmdir "$D"
-echo "$SHA" > "$HOME/mira-runner/INSTALLED"
 set +eu # the library is written for scripts without these
 . "$HOME/mira-runner/nexus-lib.sh" 2>/dev/null || true
 for s in "$HOME"/mira-nm/*/; do [ -d "$s" ] && node "$HOME/mira-runner/nexus-chrome.mjs" "${s%/}"; done
+# After the repair above: a kept checkout older than this file has the packages from before it and is thrown away (nexus-lib.sh).
+echo "$SHA" > "$HOME/mira-runner/INSTALLED"
 echo "installed tools/nexus/ of $SHA as ~/mira-runner"

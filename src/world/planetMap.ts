@@ -236,7 +236,8 @@ function landShareOf(data: TerrainData, seaLevel: number): number {
 export function paintPlanetMap(recipeId: string, seed: number, width = 1024, height = 512, overrides: PlanetRecipe['values'] = {}, resolution = MAP_RESOLUTION, relief = false): PlanetMap {
   const base = planetById(recipeId) ?? PLANETS[0]
   const recipe = { ...base, values: { ...base.values, ...overrides } }
-  const settings = settingsForRecipe(recipe)
+  // A base is a few pixels on a globe, so the lobby maps do not pay to fit one.
+  const settings = { ...settingsForRecipe(recipe), spaceBases: 0 }
   const data = generateTerrain(seed, settings, { resolution })
   const kind = settings.kind
   const isKalraith = settings.look === LOOK_KALRAITH

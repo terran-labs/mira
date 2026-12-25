@@ -10,7 +10,7 @@
  *  2. both turn voice on; audio packets flow through the SFU in both directions (getStats)
  *  3. A mutes: A's microphone track is disabled, B keeps receiving only silence frames
  *  4. B mutes A for itself (the per-player mute): A's speech stops being delivered to B
- *  5. B leaves voice: B's connection closes and its mic stops; A drops B's subscription
+ *  5. B leaves voice: B's connection closes and its mic stops; A drops B's subscription, and soon B's row
  *  6. A leaves: A's connection closes
  * With --relay both pages use ?voicerelay=1 and the selected ICE pair must be a TURN relay.
  * Gives up after four minutes, so a page that stops answering cannot hold up a release.
@@ -137,10 +137,15 @@ try {
   await b.evaluate((id) => window.miraNet.chat.mute(id, false), aId)
 
   await click(b, 'Turn voice off')
+  const left = Date.now()
   await wait(2000)
   const bGone = await b.evaluate(() => ({ session: !!window.miraNet.voice.session, card: document.querySelector('[data-section="chat"] .voice-body .voice-actions button')?.textContent }))
   const aAfter = await a.evaluate(() => ({ mids: window.miraNet.voice.session?.mids?.size ?? -1, members: window.miraNet.voice.members.size }))
-  check(!bGone.session && bGone.card === 'Turn voice on' && aAfter.mids === 0 && aAfter.members === 0, `B left: B session ${bGone.session}, A subscriptions ${aAfter.mids}, A roster ${aAfter.members}`)
+  // B's sound is gone at once. B's row stays a few seconds on purpose, so a player whose connection renews does
+  // not blink out of the list (VOICE_ROSTER_GRACE_MS, shared/voice.ts): wait well past that, and it must be gone.
+  let rows = aAfter.members
+  while (rows > 0 && Date.now() - left < 8000) { await wait(200); rows = await a.evaluate(() => window.miraNet.voice.members.size) }
+  check(!bGone.session && bGone.card === 'Turn voice on' && aAfter.mids === 0 && rows === 0, `B left: B session ${bGone.session}, A subscriptions ${aAfter.mids}, A roster ${rows} after ${((Date.now() - left) / 1000).toFixed(1)} s`)
   await click(a, 'Turn voice off')
   await wait(500)
   check(!(await a.evaluate(() => !!window.miraNet.voice.session)), 'A left: no voice session remains')

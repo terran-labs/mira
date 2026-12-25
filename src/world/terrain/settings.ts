@@ -7,7 +7,7 @@ import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
-import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -151,12 +151,12 @@ export const terrainKind = defineParam({
 /**
  * The biome: the ground's palette, an index into terrain/palettes.ts. Also names the planet.
  * Players see it as "Biome"; the id keeps its old name so saved rooms and links still load.
- * The label lists the choices (names from shared/recipes.ts BIOME_NAMES) so the inspector
- * draws named buttons, not a 0 to 8 slider.
+ * The label lists the choices (names from shared/recipes.ts BIOME_CHOICE_NAMES) so the inspector
+ * draws named buttons, not a slider. A merged world's look reads as a region of its world.
  */
 export const terrainLook = defineParam({
   ...P, id: 'terrain.look',
-  label: `Biome: ${BIOME_NAMES.map((name, i) => `${i} ${name}`).join(', ')}`,
+  label: `Biome: ${BIOME_CHOICE_NAMES.map((name, i) => `${i} ${name}`).join(', ')}`,
   default: 0, min: 0, max: RECIPE_IDS.length - 1, step: 1,
 })
 /** Where snow starts, as a fraction of the summit's height. 2 is above everything: no snow. */
