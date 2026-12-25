@@ -211,10 +211,10 @@ describe('a link to an animal', () => {
     try {
       for (const aspect of [1.6, 390 / 844, 844 / 390]) for (let i = 0; i < 6; i++) {
         const now = T + i * 11, ask = (t: number) => fauna!.whereabouts('waft', t), start = meetReply('waft', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
-        const view = ask(now)!.about!().view!, pose = start?.position && start.pose
+        const view = ask(now)!.about!().view!, pose = start?.position && start.pose, follow = start?.position && start.follow
         expect(pose, `${say}: no picture of them`).toBeDefined()
         expect(wrapDistance(start!.position!.x, start!.position!.z, view.entry.x, view.entry.z, size), `${say}: not where the way in begins`).toBeLessThan(.01)
-        expect(start!.follow, `${say}: the lens would go after one of them`).toBeUndefined()
+        expect(follow, `${say}: the lens would go after one of them`).toBeUndefined()
         for (let later = 0; later <= MEET_LATER + MEET_STAY; later++) {
           const one = ask(now + later)!
           for (const at of [one, one.herd![0]]) {
