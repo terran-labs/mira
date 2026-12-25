@@ -13,6 +13,7 @@
  *
  * With `world.arch` off, or on a world with no site, nothing exists: no mesh, no material, no
  * collider, no worker, no render target and no request. Turning the setting off removes it all.
+ * This file and what only it needs are not even downloaded until a world has an arch (archSlot.ts).
  *
  * Nothing is built in view. When the world is entered with the setting already on, the stone's
  * one material and the far view's pipelines are made here at the build and warmed by the game's

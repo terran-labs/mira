@@ -217,6 +217,11 @@ export interface CoveredWarm {
 }
 
 export interface System {
+  /**
+   * What must be there before a covered entry draws anything of the new world, such as a file still on its way for
+   * something that stands in it. The cover stays up while this waits: bring your own time limit, and never reject.
+   */
+  beforeEntry?(): Promise<void>
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
@@ -1744,6 +1749,7 @@ export class Game {
     }
     this.quality?.prepareForEntry?.()
     await this.takeEntryClimb()
+    for (const system of this.systems) if (system.beforeEntry) await system.beforeEntry()
     // A rotation during the pan only measured the canvas. Warm the actual target
     // size behind the cloud before the first frame the player will see.
     this.quality?.takePixelRatio?.()

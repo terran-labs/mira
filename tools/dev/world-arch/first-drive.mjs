@@ -334,10 +334,11 @@ try {
   // A rebuild in progress is waited for; a ready world with no site is a failure now, not in 30 s.
   await page.waitForFunction(() => window.mira.terrain.ready !== false, null, { timeout: ENTER_LIMIT_MS })
   try {
-    await page.waitForFunction(() => !!window.mira.terrain.worldArchSite?.(), null, { timeout: SITE_LIMIT_MS })
+    // The ground has its site at once, and the ring stands when its own file has come (archSlot.ts).
+    await page.waitForFunction(() => !!window.mira.terrain.worldArchSite?.() && !!window.mira.worldArch.view, null, { timeout: SITE_LIMIT_MS })
   } catch {
-    const now = await page.evaluate(() => ({ arch: window.mira.params?.get?.('world.arch')?.value ?? null, ready: window.mira.terrain.ready !== false, hasSiteFn: typeof window.mira.terrain.worldArchSite === 'function' }))
-    throw new Error(`NO ARCH SITE ${SITE_LIMIT_MS / 1000} s after the world was ready: world.arch ${now.arch}, terrain ready ${now.ready}, worldArchSite present ${now.hasSiteFn}, room ${resolved.room}`)
+    const now = await page.evaluate(() => ({ arch: window.mira.params?.get?.('world.arch')?.value ?? null, ready: window.mira.terrain.ready !== false, hasSiteFn: typeof window.mira.terrain.worldArchSite === 'function', site: !!window.mira.terrain.worldArchSite?.() }))
+    throw new Error(`${now.site ? 'A SITE BUT NO RING ON IT' : 'NO ARCH SITE'} ${SITE_LIMIT_MS / 1000} s after the world was ready: world.arch ${now.arch}, terrain ready ${now.ready}, worldArchSite present ${now.hasSiteFn}, room ${resolved.room}`)
   }
 
   // The world to cross to: step the arch round to it, as a vehicle on a floor plate does.

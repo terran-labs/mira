@@ -49,7 +49,7 @@ function watchEntry(install) {
     mira.terrain.onRegenerate(() => { seen.rebuilds.push(performance.now()) })
     window.__archShots.after.push(() => {
       if (!mira.shell.playing) return
-      const view = mira.worldArch.view, site = mira.worldArch.standing
+      const view = mira.worldArch.view, site = mira.worldArch.standing ?? null
       const now = {
         at: performance.now(), arch: mira.params.get('world.arch').value, stands: site !== null, ready: view?.ready === true, clear: !!view && view.haze <= 0 && view.dim >= 1,
         tier: view?.tier ?? null, drawn: view?.apertureMesh.visible === true, groundReady: mira.terrain.ready !== false, transitioning: mira.shell.transitioning,
@@ -91,7 +91,7 @@ async function save(page) {
     console.log(`FRAME ${picture.name}: ${picture.error ? `NOT SAVED, ${picture.error}` : `light ${picture.light.map(v => v.toFixed(0)).join('/')}`}`)
   }
 }
-const archOf = page => page.evaluate(() => ({ arch: window.mira.params.get('world.arch').value, stands: window.mira.worldArch.standing !== null, seed: window.mira.params.get('world.seed').value }))
+const archOf = page => page.evaluate(() => ({ arch: window.mira.params.get('world.arch').value, stands: !!window.mira.worldArch.standing, seed: window.mira.params.get('world.seed').value }))
 
 try {
   {
