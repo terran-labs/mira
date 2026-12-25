@@ -1,5 +1,6 @@
 import { formatInt } from './formatNumber'
 import { setLiveText } from './liveText'
+import { pausedNote } from './pausedNote'
 import { chatLink } from './chat/chatLink'
 import { markedName, type MarkedPlayer } from './playerMarks'
 import { labelLevel, rowLabels, type PlayerWhereabouts } from './players/rowLabel'
@@ -30,6 +31,8 @@ export interface SessionPlayer extends RosterPlayer {
   it: boolean
   king: boolean
   paused: boolean
+  /** Their microphone is open to the room; undefined when nobody can say (pausedNote.ts). */
+  micOpen?: boolean
   /** Muted for me: this screen hides their chat (src/net/chat.ts). Only the muter sees it. */
   muted: boolean
 }
@@ -53,6 +56,7 @@ export interface RowPanel {
 interface DisplayRow extends ScoreRow {
   player?: RosterPlayer
   paused: boolean
+  micOpen?: boolean
   muted: boolean
   mutedForAll: boolean
 }
@@ -152,7 +156,7 @@ export class Scoreboard {
       // Room identities are the source of the roster. Display names need not be unique.
       for (const player of players) display.push({
         player, name: player.name, score: player.score, self: player.self, it: player.it,
-        paused: player.paused, muted: player.muted, mutedForAll: Boolean(player.mutedForAll),
+        paused: player.paused, micOpen: player.micOpen, muted: player.muted, mutedForAll: Boolean(player.mutedForAll),
         flags: [player.king ? '[KING]' : '', player.host ? '(host)' : ''].join(' '),
       })
     } else {
@@ -233,7 +237,7 @@ export class Scoreboard {
     if (row.self) label = label ? `${label} · YOU` : 'YOU'
     if (row.flags.includes('(host)')) label = label ? `${label} · HOST` : 'HOST'
     // The rich row shows muting as the crossed speaker instead of the word.
-    if (row.paused) label = label ? `${label} · PAUSED` : 'PAUSED'
+    if (row.paused) label = label ? `${label} · ${pausedNote(row.micOpen)}` : pausedNote(row.micOpen)
     if (row.muted && !rich) label = label ? `${label} · MUTED` : 'MUTED'
     setLiveText(flagsEl, label)
     setLiveText(scoreEl, formatInt(row.score))

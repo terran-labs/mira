@@ -47,7 +47,7 @@ it("orders Bugshot directly above Ultrashot and Report a bug directly left of Da
   const shell = readFileSync(new URL("../../src/ui/Shell.ts", import.meta.url), "utf8")
   const css = readFileSync(new URL("../../src/ui/pause-screen.css", import.meta.url), "utf8")
 
-  const capturesBlock = shell.match(/<div class="pause-captures">([\s\S]*?)<\/div>\s*<div class="pause-utility">/)?.[1] ?? ""
+  const capturesBlock = shell.match(/<div class="pause-captures">([\s\S]*?)<\/div>\s*<div class="pause-lower">/)?.[1] ?? ""
   const captureClasses = [...capturesBlock.matchAll(/<button[^>]*class="(pause-[a-z]+)/g)].map(m => m[1])
   expect(captureClasses).toEqual(["pause-bugshot", "pause-ultrashot", "pause-shot"])
 
