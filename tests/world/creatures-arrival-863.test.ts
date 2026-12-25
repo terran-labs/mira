@@ -24,8 +24,6 @@ import { sharedTerrain } from './sharedTerrain'
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
 // road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
 const SEED = 373048, MOMENTS = 12
-/** Ahead of that seed's Desert start there is nothing but steep sand, where nobody can live. Here there is room. */
-const DESERT_WITH_ROOM = 90210
 const originalProfile = qualityProfile.value
 afterEach(() => {
   params.set(qualityProfile.def.id, originalProfile)
@@ -62,8 +60,8 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
   return found
 }
 
-// The base fills Fire's first view, and steep sand some of the Desert's. There somebody lives a short drive away.
-describe.each([['volcanic', 373048], ['volcanic', 77], ['volcanic', 894493], ['desert', 1], ['desert', 13], ['desert', 41]] as const)('a start on %s, seed %i', (id, seed) => {
+// Nobody finds room ahead of these starts. In the Desert it is all sand of 28 to 67 in 100. There somebody lives a short drive away.
+describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert', 90210], ['desert', 13], ['desert', 1009]] as const)('a start on %s, seed %i', (id, seed) => {
   it('has somebody living within a short drive', () => {
     const { data, sampler, clear } = world(id, seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value
     const homes = id === 'volcanic'
@@ -86,10 +84,10 @@ describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
   }, 60_000)
 })
 
-describe.each(['desert', 'badlands', 'swamp'])('the first animal on %s', id => {
+// The last Desert has room only past the first dunes, 48 m along the view.
+describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp', SEED]] as const)('the first animal on %s, seed %i', (id, seed) => {
   it('is in sight at every moment, off the pad, the roads and the way ahead, and in one place for a desktop and a phone', () => {
     let clock = 1_800_000_000
-    const seed = id === 'desert' ? DESERT_WITH_ROOM : SEED
     setDayClock(() => clock)
     params.set(qualityProfile.def.id, 1)
     const phone = createCast(world(id, seed))!, there = phone.arrival.taken
