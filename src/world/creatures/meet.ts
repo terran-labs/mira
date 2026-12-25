@@ -49,6 +49,15 @@ export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefin
   return MEET_ANIMALS.find(animal => animal === name)
 }
 
+/** The name another of an animal's family answers `whereabouts` by: 1 the first its `herd` lists, 2 the next. No link names one. */
+const neighbourName = (animal: string, which: number): string => `${animal}:${which}`
+/** Which of `animal`'s family a name asks for: 0 the one a link names, 1 and up its neighbours. Undefined for any other animal. */
+export function memberOf(name: string, animal: string): number | undefined {
+  if (name === animal) return 0
+  const which = name.startsWith(animal + ':') ? Number(name.slice(animal.length + 1)) : 0
+  return Number.isInteger(which) && which > 0 ? which : undefined
+}
+
 type Place = { x: number; y: number; z: number }
 
 /** The family at its fire: a ring of seats, open toward a parking place that everybody's walk keeps clear of (yetiCamp/life/site.ts). */
@@ -68,7 +77,7 @@ export interface Whereabouts extends Place {
   keep?: number
   /** How tall it stands, metres. */
   tall?: number
-  /** Where the others of its family are: no start is put within `MEET_HERD` of one. */
+  /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly { x: number; z: number }[]
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
   looks?: readonly { x: number; z: number; hx: number; hz: number }[]
@@ -286,11 +295,13 @@ const offCost = (off: number): number => off * FACE + Math.max(0, off - FACED) *
  * What a view of the animal's face from that side of it costs, by the worst of the ways it faces while it may be looked at: a tortoise
  * that turns round between two walks is seen from its side, not from behind until it has turned. `less` is taken off every angle.
  */
-const faceCost = (way: number, animal: Whereabouts, less = 0): number => {
+const faceCost = (way: number, animal: Whereabouts, less = 0): number => offCost(Math.max(0, worstOff(way, animal) - less))
+/** How far off the way its face looks that side of it is, radians, at the worst while it may be looked at. */
+function worstOff(way: number, animal: Whereabouts): number {
   const x = Math.sin(way), z = Math.cos(way), faces = animal.looks?.length ? animal.looks : [animal]
   let off = 0
   for (const { hx, hz } of faces) off = Math.max(off, Math.acos(Math.max(-1, Math.min(1, (x * hx + z * hz) / (Math.hypot(hx, hz) || 1)))))
-  return offCost(Math.max(0, off - less))
+  return off
 }
 const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number }): number =>
   faceCost(way, animal) + (sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
@@ -456,14 +467,19 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
   return out
 }
 
+/** A lens further off an animal's face than this, radians, shows its back; and a neighbour this near, metres, may be the one it goes round. */
+const BACK = 100 * Math.PI / 180, NEIGHBOUR = 3
 /** What a world answers a link with: a start, or only where the animal is when nowhere near it will do. */
 export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 
 /**
  * The start for a link, at room time `now`. `ask` is the family's own answer to where the animal is at a time, undefined where
  * none lives. A family at its fire is met as a family; else the one asked for, where it will be as the arrival's cover lifts.
+ *
+ * One of a herd may have a neighbour standing before its face, and the lens, which looks through nobody, shows its back (nine of 64
+ * capybara starts, 25 December 2026). Then the neighbour is met, if its own face is free, and else the one asked for all the same.
  */
-export function meetReply(animal: string, ask: (t: number) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number): MeetReply | undefined {
+export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number): MeetReply | undefined {
   const here = ask(now)
   if (!here) return undefined
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
@@ -473,8 +489,21 @@ export function meetReply(animal: string, ask: (t: number) => Whereabouts | unde
   })
   const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
   if (camp && fire) return reply(camp.hearth, fire, 'the family at its fire')
-  const met = ask(now + MEET_LATER) ?? here, looks = LOOKS.map(later => ask(now + later) ?? met)
-  const spot = meetFind({ ...met, looks }, ground, aspect, about)
+  const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  const find = (name: string, met: Whereabouts) => {
+    const at = { ...met, looks: LOOKS.map(later => ask(now + later, name) ?? met) }, spot = meetFind(at, ground, aspect, about)
+    return { name, met, spot, off: spot?.pose ? worstOff(Math.atan2(near(spot.pose.x - near(at.x)), near(spot.pose.z - near(at.z))), at) : Infinity }
+  }
+  const first = ask(now + MEET_LATER) ?? here
+  let best = find(animal, first)
+  if (best.spot?.pose && best.off > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
+    if (Math.hypot(near(one.x - first.x), near(one.z - first.z)) > NEIGHBOUR) continue
+    const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
+    // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
+    const tried = met && find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met)
+    if (tried?.spot && tried.off <= BACK && tried.off < best.off) best = tried
+  }
+  const { met, spot } = best
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}`, animal)
+  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : ', met in place of its neighbour'}`, best.name)
 }

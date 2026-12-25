@@ -11,7 +11,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
-import { planWay, planWhereabouts, type Whereabouts } from '../meet'
+import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -193,8 +193,8 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   update(0)
   /** For `?meet=tortoise`: the largest, at the head of the file. A link asks before anybody has passed, so its timetable is the plan's own. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    const at = disposed || animal !== 'tortoise' ? undefined : planWhereabouts(plan, 0, 0, t, land)
-    return at && { ...at, tall: TORTOISE_TALL * group.members[0].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
+    const which = disposed ? undefined : memberOf(animal, 'tortoise'), at = which === undefined ? undefined : planWhereabouts(plan, 0, which, t, land)
+    return at && { ...at, tall: TORTOISE_TALL * group.members[which!].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
   }
   const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
   top.userData.fauna = handle
