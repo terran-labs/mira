@@ -151,7 +151,9 @@ export class BiomeFloraSystem implements System {
     if (data.settings.look !== LOOK_DESERT) return
     const space = new PlantSpace(data.size)
     const layout = yield* desertLayoutSteps(data, this.sampler, this.liquidTop, this.wet, { space })
-    if (this.sampler.data === data && seaLevel() === sea) this.planting = { data, sea, space, layout }
+    // A gliding sea can change even during a synchronous drain. Finish the current
+    // draw with this plan and replace it once the water settles.
+    if (this.sampler.data === data) this.planting = { data, sea, space, layout }
   }
 
   canopySpace(): PlantSpace | undefined {
@@ -159,8 +161,16 @@ export class BiomeFloraSystem implements System {
     return this.planting?.space
   }
 
-  syncSeaLevel(): void {
-    if (this.planting && this.planting.sea !== seaLevel()) this.rebuild()
+  private drawnSea?: number
+
+  get seaChanged(): boolean {
+    return this.sampler.data.settings.look === LOOK_DESERT && this.drawnSea !== undefined && this.drawnSea !== seaLevel()
+  }
+
+  /** Called under the loading veil, including the new material and meshes. */
+  replant(): void {
+    this.rebuild()
+    if (this.pending && this.canActivate()) this.plant(this.wantMobile())
   }
 
   private plannedLayout(): DesertFloraLayout {
@@ -209,6 +219,7 @@ export class BiomeFloraSystem implements System {
     this.pending = false
     const { data } = this.sampler
     this.currentLayout = prebuiltLayout ?? this.plannedLayout()
+    this.drawnSea = this.planting?.sea
     if (!this.plantCount) {
       if (this.surfaceStage) {
         this.clearWarmMeshes()
@@ -399,6 +410,7 @@ export class BiomeFloraSystem implements System {
       this.surfaceStage = undefined
     }
     this.currentLayout = { sites: [], groves: [] }
+    this.drawnSea = undefined
   }
 
   dispose(): void {

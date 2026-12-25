@@ -233,7 +233,7 @@ export class TropicFlora implements System {
     if (Math.round(data.settings.look) !== ARCHIPELAGO_LOOK) return
     const space = new PlantSpace(data.size)
     const layout = yield* tropicLayoutSteps(data, sea, 1, false, { space })
-    if (this.ground.data === data && seaLevel() === sea) this.planting = { data, sea, space, layout }
+    if (this.ground.data === data) this.planting = { data, sea, space, layout }
   }
 
   canopySpace(): PlantSpace | undefined {

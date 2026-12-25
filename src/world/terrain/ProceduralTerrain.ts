@@ -840,11 +840,9 @@ export class ProceduralTerrain implements Terrain {
     yield
     // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
     // even if a lead opens or freezes over after the first player arrives.
-    const grottoWater = (x: number, z: number) => this.data.settings.look === LOOK_GLACIAL
-      ? this.restLevelAt(x, z) : this.liquidHeightAt(x, z)
+    const grottoWater = (x: number, z: number) => this.waterBelowIce(x, z)
     this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
-      grottoWater, (x, z) => this.data.settings.look === LOOK_GLACIAL
-        ? this.sampler.heightAt(x, z) <= grottoWater(x, z) : this.liquidKindAt(x, z) !== null, true,
+      grottoWater, (x, z) => this.sampler.heightAt(x, z) <= grottoWater(x, z), true,
       () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
     yield* this.grottos.rebuildSteps()
     game.add(this.grottos, 'Grottos')
@@ -966,7 +964,16 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
-      this.biomeFlora.syncSeaLevel()
+      if (this.biomeFlora.seaChanged) {
+        const data = this.data
+        const apply = () => {
+          if (this.disposed || this.data !== data || !this.biomeFlora.seaChanged) return
+          this.biomeFlora.replant()
+          this.grottos.rebuild()
+        }
+        if (game.quality) game.quality.preparePostChange('Moving the Desert plants', apply)
+        else apply()
+      }
     })
   }
 
@@ -2224,6 +2231,10 @@ export class ProceduralTerrain implements Terrain {
   private restLevelAt(x: number, z: number, cellGround?: number): number {
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
+    return this.waterBelowIce(x, z, cellGround)
+  }
+
+  private waterBelowIce(x: number, z: number, cellGround?: number): number {
     const sea = this.seaHere()
     const seaKind = worldSeaKind.value as number
     const seaFrozen = waterSeaFrozen.value
