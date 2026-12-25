@@ -34,7 +34,7 @@ export const LINK_HOLD_PLACED = 3
 /** How fast a lens beside an animal follows it, per second (an exponential ease); further behind than `LINK_POSE_JUMP` metres it is put there. */
 export const LINK_POSE_FOLLOW = 8, LINK_POSE_JUMP = 3
 /** How near the ground that lens may come as it follows, and the room it keeps from a trunk or a rock, metres. */
-export const LINK_POSE_CLEAR = .12, LINK_POSE_GIRTH = .4
+export const LINK_POSE_CLEAR = .07, LINK_POSE_GIRTH = .4
 /** Under reduced motion the lens stands this many times as far from the animal, and stays there. */
 export const LINK_POSE_STILL = 1.8
 

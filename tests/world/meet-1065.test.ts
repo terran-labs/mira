@@ -332,19 +332,20 @@ describe('the room an animal is given', () => {
       expect(wheels.up).toBeGreaterThan(foot.up)
       expect(roof.up).toBeLessThan(.95)
       expect(Math.abs(wheels.at - .5)).toBeLessThan(.3)
-      // The lens: over the ground by more than its near plane reaches.
-      expect(pose.y).toBeGreaterThan(pose.near * 2)
+      // The lens: its near plane short of where its lowest line of sight meets the ground, so the ground is not cut.
+      expect(pose.near).toBeLessThan(pose.y / Math.tan(Math.atan(MEET_LENS) - pose.pitch))
     }
-    // The smallest of the table, a tree frog 4.5 cm tall: still met by a lens of its own, over the ground, the vehicle's roof in the picture.
+    // The smallest of the table, a tree frog 4.5 cm tall: about 18% of the height, the vehicle out of the picture if it must be,
+    // and the ground under the lens still not cut by its near plane.
     const frog = { ...owl, tall: meetTall('tree-frog')! }
     for (const aspect of [MEET_ASPECT, .46]) {
       const spot = meetFind(frog, open, false, aspect)!.spot!, pose = spot.pose!
       expect(pose, 'a lens for the frog').toBeDefined()
-      const share = meetThrough(pose, 0, frog.tall, 0, aspect).up - meetThrough(pose, 0, 0, 0, aspect).up
-      expect(share).toBeGreaterThan(.08)
-      expect(share).toBeLessThan(.2)
-      expect(pose.y).toBeGreaterThan(pose.near * 2)
-      expect(meetThrough(pose, spot.x, spot.y + 2, spot.z, aspect).up).toBeLessThan(1)
+      const feet = meetThrough(pose, 0, 0, 0, aspect), share = meetThrough(pose, 0, frog.tall, 0, aspect).up - feet.up
+      expect(share).toBeGreaterThan(.14)
+      expect(share).toBeLessThan(.22)
+      expect(feet.up).toBeGreaterThan(meetFloor(aspect))
+      expect(pose.near).toBeLessThan(pose.y / Math.tan(Math.atan(MEET_LENS) - pose.pitch))
     }
     // A rock where that lens stands: it stands elsewhere, and in no rock.
     const first = meetFind(owl, open)!.spot!.pose!

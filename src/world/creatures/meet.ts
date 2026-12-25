@@ -624,11 +624,16 @@ const CROWN_AHEAD = 7, CROWN_BESIDE = 2
  */
 export const MEET_PORTRAIT_UNDER = .6, MEET_PORTRAIT_SHARE = .15, MEET_PORTRAIT_NEAR = .1
 /**
- * No nearer the animal than this, metres; the lens so many times its height over its feet, and no lower than this over the
- * ground. A tree frog or a mud hopper, 4.5 cm tall, is then 11% of the height and not 15: nearer, the lens would look so
- * steeply down that the vehicle behind it left the top of a phone's picture.
+ * No nearer the animal than this, metres; the lens so many times its height over its feet, and where that is very low, as high
+ * as `PORTRAIT_UP_LEAST` or 0.6 of its distance from the animal, whichever is lower.
+ *
+ * One under `PORTRAIT_TINY` metres tall (the tree frog and the mud hopper, 4.5 cm) is met at `PORTRAIT_TINY_SHARE` of the
+ * height, from 15 cm: the lens then looks steeply down and the vehicle may leave the top of the picture. The lane lead,
+ * 24 December 2026: the owner asked for the animal close with the vehicle out of the way, and the ease back shows where it is.
  */
-const PORTRAIT_LEAST = .25, PORTRAIT_UP = 1.5, PORTRAIT_UP_LEAST = .15
+const PORTRAIT_LEAST = .12, PORTRAIT_UP = 1.5, PORTRAIT_UP_LEAST = .15, PORTRAIT_TINY = .06, PORTRAIT_TINY_SHARE = .18
+/** The near plane of that lens: this share of the way to where its lowest line of sight meets level ground, and never under this. */
+const PORTRAIT_NEAR_SHARE = .8, PORTRAIT_NEAR_LEAST = .04
 /** Its feet this far over what covers the foot of the picture; the room the lens keeps from a trunk or a rock, metres. */
 const PORTRAIT_FOOT = .05
 export const MEET_PORTRAIT_GIRTH = .45
@@ -638,7 +643,8 @@ const PORTRAIT_SWING = 30 * Math.PI / 180
 const PORTRAIT_TALL_OFF = 6.5
 
 /** How far the portrait's lens stands from an animal so tall, metres. */
-export const meetPortraitBack = (tall: number): number => Math.max(PORTRAIT_LEAST, tall / (2 * MEET_LENS * MEET_PORTRAIT_SHARE))
+export const meetPortraitBack = (tall: number): number =>
+  Math.max(PORTRAIT_LEAST, tall / (2 * MEET_LENS * (tall < PORTRAIT_TINY ? PORTRAIT_TINY_SHARE : MEET_PORTRAIT_SHARE)))
 
 /**
  * The lens of a portrait, for a vehicle started at `spot` on the line `spot.look` with the animal between: `meetPortraitBack`
@@ -658,7 +664,7 @@ export function meetPortrait(ground: MeetGround, spot: { x: number; y: number; z
   const x = size ? wrapCoord(animal.x - fx * back, size) : animal.x - fx * back, z = size ? wrapCoord(animal.z - fz * back, size) : animal.z - fz * back
   const under = ground.heightAt(x, z)
   if (!Number.isFinite(under)) return undefined
-  const up = Math.max(PORTRAIT_UP_LEAST, tall * PORTRAIT_UP), y = Math.max(animal.y, under) + up
+  const up = Math.max(tall * PORTRAIT_UP, Math.min(PORTRAIT_UP_LEAST, back * .6)), y = Math.max(animal.y, under) + up
   if (ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, MEET_PORTRAIT_GIRTH) === false) return undefined
   for (const k of [.25, .5, .75]) {
     const px = x + fx * back * k, pz = z + fz * back * k
@@ -676,8 +682,9 @@ export function meetPortrait(ground: MeetGround, spot: { x: number; y: number; z
   const yaw = toward + between / 2, depth = back * Math.cos(between / 2)
   // Tipped so its feet stand that share of the height up the picture.
   const pitch = Math.atan2(animal.y - y, depth) - Math.atan((meetFloor(aspect) + PORTRAIT_FOOT - .5) * 2 * MEET_LENS)
-  // The near plane well inside the lens's height, so the ground under it is never cut.
-  return { x, y, z, yaw, pitch, near: Math.min(MEET_PORTRAIT_NEAR, Math.max(.05, up * .4)) }
+  // The near plane short of where the lens's lowest line of sight meets the ground under it, so the ground is never cut.
+  const reach = up / Math.tan(Math.min(Math.PI * .49, Math.atan(MEET_LENS) - pitch))
+  return { x, y, z, yaw, pitch, near: Math.min(MEET_PORTRAIT_NEAR, Math.max(PORTRAIT_NEAR_LEAST, reach * PORTRAIT_NEAR_SHARE)) }
 }
 
 /**

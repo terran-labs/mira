@@ -1189,7 +1189,7 @@ export class ChaseCamera implements System {
    */
   holdPose(pose: MeetPose | undefined): void {
     if (!pose || !Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)) { this.dropPose(false); return }
-    const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.05, 0.5) : LINK_POSE_NEAR
+    const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.04, 0.5) : LINK_POSE_NEAR
     const held = this.linkPose
     if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near }
     else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, own: null }
