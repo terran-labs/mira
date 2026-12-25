@@ -15,6 +15,7 @@ import {
   parseDiagnosticBuild,
   parsePackageDump,
   parseThermalOutput,
+  placeFault,
   resolveWebviewPackage,
   SCENES,
   sceneURL,
@@ -256,6 +257,16 @@ test('sceneURL opens a scene that names a shared world by that world, not by pla
   assert.equal(url.searchParams.get('gfx'), '2')
 })
 
+test('a block that ran away from its scene is refused, and a drive may end anywhere', () => {
+  const parked = { motion: 'parked' }, drive = { motion: 'drive' }, here = [0.2, 19, -0.1], pad = [212, 14, -88]
+  assert.equal(placeFault(parked, { start: here, end: here }), null)
+  assert.equal(placeFault(drive, { start: here, end: [3, 12, -140] }), null)
+  assert.match(placeFault(drive, { start: pad, end: here }), /began 229\.5 m/)
+  assert.match(placeFault(parked, { start: pad, end: pad }), /began/)
+  assert.match(placeFault(parked, { start: here, end: pad }), /ended/)
+  assert.match(placeFault(parked, { start: [NaN, 0, 0], end: here }), /began/)
+})
+
 test('sceneURL preserves arm switches, ABBA round ordering alternates, thermal and summary stats compute accurately', () => {
   const url = sceneURL(
     { name: 'branch', url: 'http://localhost:5194/?shadows=0' },
@@ -297,6 +308,7 @@ test('sceneURL preserves arm switches, ABBA round ordering alternates, thermal a
     ],
     wallMs: 60,
     ticks: 3,
+    start: [0, 10, 0],
     end: [0, 10, -50],
     upY: 1,
     dom: 890,

@@ -617,10 +617,28 @@ export function summarize(b) {
     physMs: r2(median(b.frames.map(f => f.phys))),
     calls: median(b.frames.map(f => f.calls)),
     simLostMs: Math.round(b.wallMs - b.ticks * 20),
+    start: b.start,
     end: b.end,
     upY: b.upY,
     dom: b.dom,
   }
+}
+
+/** How far from its scene's place a block may begin, or a parked one end, in metres. */
+export const PLACE_SLACK_M = 5
+/** Blocks tried again on one load after a refused one, before the load is given up. */
+export const PLACE_RETRIES = 2
+
+/**
+ * Why a block did not measure its scene, or null when it did. `start` and `end` are the vehicle's
+ * offsets from the scene's place. On the Pixel the first block of a load used to run at the arrival
+ * pad, because the game placed its player after the bench had: good numbers of the wrong view (#1044).
+ */
+export function placeFault(scene, { start, end }) {
+  const off = v => Math.hypot(v[0], v[2]), far = v => !(off(v) <= PLACE_SLACK_M)
+  if (far(start)) return `began ${off(start).toFixed(1)} m from the scene's place`
+  if (scene.motion !== 'drive' && far(end)) return `ended ${off(end).toFixed(1)} m from the scene's place`
+  return null
 }
 
 export function groupSummary(rows, toggles = []) {
@@ -768,15 +786,19 @@ async function rigBlock(scene) {
   d.total = settle + steps; d.step = 0
   const until = async test => { const t0 = performance.now(); while (!test()) { if (performance.now() - t0 > 120000) throw new Error('block timed out'); await new Promise(r => setTimeout(r, 16)) } }
   await until(() => d.step < 0 || d.step >= settle)
+  // Offsets from the place, the short way round on a world that wraps.
+  const wrap = S.terrain.wrapSize ?? 0, near = v => wrap ? v - wrap * Math.round(v / wrap) : v
+  const offset = () => { const at = S.player.body.translation(); return [near(at.x - pad.x), at.y, near(at.z - pad.z)].map(v => +v.toFixed(2)) }
+  const start = offset()
   rig.frames.length = 0; rig.recording = true
   const t0 = performance.now(), tick0 = g.tick
   await until(() => d.step < 0)
   rig.recording = false
   const wallMs = performance.now() - t0, ticks = g.tick - tick0
-  const p = S.player.body.translation(), q = S.player.body.rotation()
+  const q = S.player.body.rotation()
   // Upright: the body's up axis against world up (1 level, 0 on its side, -1 upside down).
   const upY = 1 - 2 * (q.x * q.x + q.z * q.z)
-  return { frames: rig.frames.slice(), wallMs, ticks, end: [p.x - pad.x, p.y, p.z - pad.z].map(v => +v.toFixed(2)), upY: +upY.toFixed(2), dom: document.getElementsByTagName('*').length }
+  return { frames: rig.frames.slice(), wallMs, ticks, start, end: offset(), upY: +upY.toFixed(2), dom: document.getElementsByTagName('*').length }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -997,11 +1019,21 @@ async function main() {
       return { result, threads: { main: per('CrRendererMain'), gpuMain: per('CrGpuMain'), compositorGpu: per('CompositorGpuThread'), viz: per('VizCompositorThread'), audio: per('Realtime AudioWorklet thread') ?? per('AudioOutputDevice') } }
     }
 
+    /** One measured block. One that ran away from its place is written down as refused, left out of every summary, and run again. */
     async function block(page, meta) {
+      for (let tried = 0; ; tried++) {
+        const row = await oneBlock(page, meta)
+        if (!row.refused) return row
+        if (tried === PLACE_RETRIES) throw new Error(`${tried + 1} blocks in a row ran away from the scene's place: the last ${row.refused}`)
+      }
+    }
+
+    async function oneBlock(page, meta) {
       const { result, threads } = await traced(page, () => page.evaluate(rigBlock, scene))
-      const row = { ...meta, ...summarize(result), threads, thermal: meta.target === 'desktop' ? null : thermal(), at: new Date().toISOString() }
+      const refused = placeFault(scene, result)
+      const row = { ...meta, ...(refused ? { refused } : {}), ...summarize(result), threads, thermal: meta.target === 'desktop' ? null : thermal(), at: new Date().toISOString() }
       appendFileSync(out, JSON.stringify(row) + '\n')
-      console.log([meta.arm, meta.toggle ? `${meta.toggle}:${meta.state}` : '', `L${meta.level}`, `fps ${row.fps}`, `frame ${row.frameMs}/${row.p95}`, `gpu ${row.gpuMs}`, `phys ${row.physMs}`,
+      console.log([refused ? `REFUSED, ${refused}:` : '', meta.arm, meta.toggle ? `${meta.toggle}:${meta.state}` : '', `L${meta.level}`, `fps ${row.fps}`, `frame ${row.frameMs}/${row.p95}`, `gpu ${row.gpuMs}`, `phys ${row.physMs}`,
         threads ? `main ${threads.main} audio ${threads.audio}` : '', row.thermal ? `therm ${row.thermal.status} gpu${row.thermal.gpuMaxMHz} cpu${row.thermal.cpuMaxMHz}` : '', `end ${row.end.join(',')} up ${row.upY}`].filter(Boolean).join('  '))
       return row
     }
@@ -1039,7 +1071,8 @@ async function main() {
         const t0 = Date.now()
         const targetUrl = sceneURL(arm, scene, round)
         const expectedOrigin = new URL(targetUrl).origin
-        const ready = () => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraNet?.isHost && window.mira.game.tick > 30, null, { timeout: 240000 })
+        // Host, and placed: the game puts its player on the arrival pad only after the room has answered.
+        const ready = () => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && window.miraNet?.isHost && !window.miraNet.arrivalPlacementPending && window.mira.game.tick > 30, null, { timeout: 240000 })
         try {
           await page.goto(targetUrl, { timeout: 120000 })
         } catch (err) {
