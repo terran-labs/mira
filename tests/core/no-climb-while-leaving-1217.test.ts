@@ -21,7 +21,7 @@ async function due() {
   await quality.initialize()
   const g = quality.governor
   g.canClimbVisible = () => false
-  g.reset(3, 'test')
+  g.reset(3, 'manual')
   for (let ms = 0; ms < 180_000 && g.pendingLevel === null; ms += VSYNC) quality.frame(metrics, true)
   expect([g.level, g.pendingLevel]).toEqual([3, 4])
   const shell = Object.assign(Object.create(Shell.prototype), {
