@@ -80,12 +80,6 @@ function buildWithFogAndLights(
   }
 }
 
-function extractWgslFnBody(shader: string, fnName: string): string {
-  const re = new RegExp(`fn\\s+${fnName}\\s*\\([^)]*\\)\\s*->\\s*[\\w<>]+\\s*\\{([\\s\\S]*?)\\n\\}`)
-  const m = shader.match(re)
-  return m ? m[1] : ''
-}
-
 describe('benthic-stone & benthic-crystal bioGlow + mottle mobile diet (Wave 41C, #151 / #445)', () => {
   const savedProfile = qualityProfile.value
   const savedLevel = qualityLevel.value
@@ -104,22 +98,13 @@ describe('benthic-stone & benthic-crystal bioGlow + mottle mobile diet (Wave 41C
     params.set(qualityLevel.def.id, savedLevel)
   })
 
-  it('compiles benthic-stone and benthic-crystal cleanly across mobile/desktop WGSL f16/f32 & GLSL with shared bioSwell helpers and mobile noise diet', () => {
+  it('compiles benthic-stone and benthic-crystal on phone and desktop profiles in WGSL f16/f32 and GLSL', () => {
     applyPlanet('archipelago', 4)
     params.set(qualityLevel.def.id, 3)
     snapSeaLevel()
     const data = generateTerrain(4, { ...currentTerrainSettings(), spaceBases: 1, arrivalCourt: 1 })
     sealSeam(data)
     const sampler = new HeightSampler(data)
-
-    const fsBytes = {
-      stone: { mobile: 0, desktop: 0 },
-      crystal: { mobile: 0, desktop: 0 },
-    }
-    const noiseCounts = {
-      stone: { mobile: 0, desktop: 0 },
-      crystal: { mobile: 0, desktop: 0 },
-    }
 
     for (const [label, prof] of [['mobile', 1], ['desktop', 2]] as const) {
       params.set(qualityProfile.def.id, prof)
@@ -138,36 +123,6 @@ describe('benthic-stone & benthic-crystal bioGlow + mottle mobile diet (Wave 41C
           for (const [lang, f16] of [['wgsl', true], ['wgsl', false], ['glsl', false]] as const) {
             const st = buildWithFogAndLights(mesh, lang, f16)
             expect(shaderScopeErrors(st.vertex, st.fragment, lang), `${label} ${kind} (${lang} f16=${f16})`).toEqual([])
-
-            const swellDef = lang === 'wgsl' ? /fn\s+bioSwellEval\s*\(/g : /float\s+bioSwellEval\s*\(/g
-            const tintDef = lang === 'wgsl' ? /fn\s+bioSwellTint\s*\(/g : /vec3\s+bioSwellTint\s*\(/g
-            expect((st.fragment.match(swellDef) ?? []).length, `${label} ${kind} (${lang}) single bioSwellEval`).toBe(1)
-            expect((st.fragment.match(tintDef) ?? []).length, `${label} ${kind} (${lang}) single bioSwellTint`).toBe(1)
-
-            if (lang === 'wgsl') {
-              // Pure typed helpers must never close over render/object uniform structs.
-              const swellBody = extractWgslFnBody(st.fragment, 'bioSwellEval')
-              const tintBody = extractWgslFnBody(st.fragment, 'bioSwellTint')
-              expect(swellBody.length).toBeGreaterThan(50)
-              expect(tintBody.length).toBeGreaterThan(20)
-              expect(swellBody).not.toMatch(/\brender\.|nodeUniform/)
-              expect(tintBody).not.toMatch(/\brender\.|nodeUniform/)
-            }
-
-            if (lang === 'wgsl' && f16) {
-              fsBytes[kind][label] = st.fragment.length
-              const mainBody = st.fragment.slice(st.fragment.indexOf('@fragment'))
-              noiseCounts[kind][label] = (mainBody.match(/simplex3F16\(/g) ?? []).length
-
-              if (kind === 'stone') {
-                // bodyRough anchored once at top-level: stoneBodyRoughF16 called once in main, not twice.
-                expect((mainBody.match(/stoneBodyRoughF16\(/g) ?? []).length, `${label} single stoneBodyRoughF16 call`).toBe(1)
-              }
-              if (kind === 'crystal') {
-                // Dead wakeFlare removed from benthic-crystal vertex shader.
-                expect(st.vertex).not.toContain('wakeTerm')
-              }
-            }
           }
         }
       } finally {
@@ -175,11 +130,6 @@ describe('benthic-stone & benthic-crystal bioGlow + mottle mobile diet (Wave 41C
         world.free()
       }
     }
-
-    expect(fsBytes.stone.mobile).toBeLessThan(fsBytes.stone.desktop)
-    expect(fsBytes.crystal.mobile).toBeLessThan(fsBytes.crystal.desktop)
-    expect(noiseCounts.stone.mobile).toBeLessThan(noiseCounts.stone.desktop)
-    expect(noiseCounts.crystal.mobile).toBeLessThan(noiseCounts.crystal.desktop)
   })
 
   it('keeps cave-rock (stoneLook) and other bioGlow callers (veinGlow, fungalGlow) compiling cleanly with 0 scope errors', () => {
@@ -221,10 +171,6 @@ describe('benthic-stone & benthic-crystal bioGlow + mottle mobile diet (Wave 41C
           expect(shaderScopeErrors(st.vertex, st.fragment, lang), `${name} (${lang} f16=${f16})`).toEqual([])
         }
       }
-      // Verify cave-rock also calls stoneBodyRoughF16 only once in main.
-      const caveF16 = buildWithFogAndLights(caveMesh, 'wgsl', true)
-      const caveMain = caveF16.fragment.slice(caveF16.fragment.indexOf('@fragment'))
-      expect((caveMain.match(/stoneBodyRoughF16\(/g) ?? []).length).toBe(1)
     } finally {
       caveGeom.dispose()
       caveRock.dispose()

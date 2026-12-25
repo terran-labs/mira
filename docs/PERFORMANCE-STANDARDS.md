@@ -161,7 +161,7 @@ The sky material opts out of screen-space ambient occlusion. Otherwise Three r18
 
 Atmospheric optics (issue #441, 8 December 2026; graduated to default 9 December 2026) use the existing dome draw and reflection capture. The client switch `sky.atmoOptics` defaults to 1. Twilight absorption, the anti-solar arch, lunar light and the ice halo use analytic functions of the viewing and lighting directions. They add no texture reads, samplers, render targets or passes. Frame cost on desktop and phone is unmeasured.
 
-The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low keep the dome's auroras (issue #345, 5 December 2026).
+The ionosphere aurora (`sky.ionoLayers`, setting `sky.ionosphereAurora`) is drawn in the sky's own shader and costs nothing by day or on a night without an aurora. A sky pixel takes one step for each layer of the shell its ray crosses. From above the shell the layer count rises with the camera's height, to two and a half times the level's own, because a ray there skims the shell (`ionoLayers` in `src/world/sky/ionosphere.ts`). Minimal and Low draw no aurora of either kind, in the shell or on the dome (`AURORA_MIN_LEVEL` in `src/world/sky/aurora.ts`, issue #408).
 
 The surfacing effect draws its beads from Medium upward, using the waterline sheet for the
 duration of a breach. It samples the scene colour only where the renderer permits a mid-pass
@@ -300,6 +300,8 @@ What each phone and tablet level draws where it starts (issue #1041, 24 December
 <!-- /generated:phoneScene -->
 
 Minimal and Low draw no post effects, and the upscaler used to be tied to the effects, so both ignored their scale and drew the whole canvas. Measured on a Pixel 11 Pro in Chrome, river view, frame cap off, 24 December 2026, before the change: the scene pass took 16.0 ms at a chosen Low against 13.5 and 13.6 ms at Medium, and when Auto stepped from Low to Minimal it went from 11.1 and 11.2 ms up to 13.1 ms. After it, on the same phone the same day, two readings each: 11.1 and 11.0 ms at a chosen Low, 10.4 and 9.1 ms at a chosen Minimal, against 13.6 and 13.5 ms at Medium; Auto's own step from Low to Minimal went from 10.8 ms down to 9.4 and 9.2 ms. `post.upscaleAlone` turns the upscaler on for a level without effects: on at phone Minimal and Low, off on desktops. Phone Minimal therefore has the base post chain, where desktop Minimal has none. A drop for heat arrives at no more than the lower level's own starting pixel ratio.
+
+Phone Cinematic draws the ground around the camera at phone High's grid spacing (issue #1047, 24 December 2026; `terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`; the settings table above gives the desktop row). Its detail radius and coarsest cell are its own, as before, and phone Ultra and every desktop level are unchanged. Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
 
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
@@ -497,8 +499,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
   after entry, through play, a quality change down and back up, four bots arriving and a
   vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
-  dropping the post effects and bringing them back as automatic quality does on a slow machine, and
-  reports what was built without failing the release (`#915`, 23 December 2026). With `gfx.lobbyVehiclePreload` enabled
+  dropping the post effects and bringing them back as automatic quality does on a slow machine, then
+  going through the lobby into a second world and driving there, and
+  reports what was built without failing the release (`#915`, 23 December 2026; the second world `#1090`, 24 December 2026). With `gfx.lobbyVehiclePreload` enabled
   on a driver with parallel pipeline compilation, the idle galaxy prepares the available
   player vehicles, bot reserve looks, Zorb shields and gear one cold mesh per available
   frame, then confirms the complete look.
@@ -560,11 +563,18 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   body and the body of every truck already in the room, waiting up to 8 seconds
   (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
   body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
-  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
-  one is whole, and another player's truck is out of the scene until its body is ready.
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): a player who changes truck keeps the one they have
+  until the new one is whole. Your own switch waits as long as the file takes. In your view of the room,
+  another player's old truck gives way after at most 8 seconds, to the new truck's generated build (#1092,
+  `tests/net/keep-truck-until-body-1092.test.ts`). Someone who has just arrived is not drawn until their
+  truck's body is ready, for at most the same 8 seconds. One setting holds that limit for all three waits
+  (`vehicles.bodyWait`).
   Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
   own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
   and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
+  On the same phone, entering a room that already held a Behemoth, its body was mounted 7.6 to 8.6
+  seconds before the cover lifted, on two entries with each build (`b35fa2175` and `ad3543780`), so no
+  box build was in view.
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
@@ -719,8 +729,10 @@ Enforced today, so a change need not re-prove it:
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
   through loading, play, a quality change down and up, four bots arriving and a vehicle switch
   (section 6).
-- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
-  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+- `tools/quality-frame-cost.mjs`, in the production tier: all six levels on both backends. A
+  page error or a WebGL error at any level fails the tier; the frame-cost table from the same
+  run is a report (the owner, 24 December 2026, `#1103`). Timings taken while the one-minute
+  load is above the machine's core count read `LOOK` as unmeasured and stop nothing
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.

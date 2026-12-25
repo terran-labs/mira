@@ -39,7 +39,7 @@ function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmar
 import { GLOW_GLSL, glowColour, GlowState, glowTarget, hoverGlowIntensity, hoverGlowSpeed } from './hoverGlow'
 import { insideDisc, type LabelPlace, type ScreenBox, type ScreenDisc } from './labels'
 import { IdlePulse, idleAfter, idlePeak } from './idlePulse'
-import { cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
+import { diveNight, diveNightFade, diveNightShare, cameraEaseTime, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait, nightSide, portraitSqueeze, selectFraming, selectPitch, selectYawMax, selectZoom, returnDelay, returnOmega, returnTime, pitchReturn } from './cameraRest'
 import { c2Omega, c2Redirect, c2Rest, c2Settled, c2SpringStep, type C2State } from './cameraEase'
 import { orbitGapTaper, orbitInnerRadius, orbitLineOpacity, orbitMinGap, orbitOuterTightness } from './orbitSpacing'
 import { PresentClock } from './presentClock'
@@ -2017,6 +2017,8 @@ uniform vec4 uMapRotation[${MAX}];
 uniform vec4 uSite[${MAX}];         // xyz arrival pad in body coordinates, w brightness
 uniform vec4 uKind[${MAX}];         // x glow, y has map, z spin, w seed
 uniform float uNight, uTwilight;    // the night side's fill (lobby.nightSide) and the twilight's width (lobby.twilight)
+uniform float uDiveNight;           // more of that fill on the world being dived into (lobby.diveNight, #1082); 0 at rest and for a landing by day
+uniform int uDiveWorld;             // which world that is, -1 for none
 uniform vec4 uAir[${MAX}];          // the limb's colour, and how deep the air is (0 none)
 uniform vec4 uLook[${MAX}];         // x cloud cover, y ground gloss, z night glow (1 lava, 2 glowcaps), w land share
 uniform vec3 uCloud[${MAX}];        // each world's cloud colour
@@ -2203,7 +2205,7 @@ void main() {
       // At night a tuft takes the same fill as the cloud deck (its lift is 1: cloud is bright).
       float tuftFacing = 0.3 + 0.7 * clamp(dot(dt, -ray), 0.0, 1.0);
       tuftColour = albedo * (0.08 + 1.1 * dayT * self * (0.85 + 0.3 * fine) + 0.3 * rim)
-        + albedo * vec3(0.72, 0.82, 1.0) * uNight * 0.175 * tuftFacing * (1.0 - dayT);
+        + albedo * vec3(0.72, 0.82, 1.0) * (uNight + (i == uDiveWorld ? uDiveNight : 0.0)) * 0.175 * tuftFacing * (1.0 - dayT);
       tuftAlpha = (1.0 - exp(-dens * 3.2)) * 0.95 * cs;
       tuftT = m.y;
     }
@@ -2424,6 +2426,16 @@ void main() {
     float nightLuma = dot(nightBase, vec3(0.2126, 0.7152, 0.0722));
     float nightLift = clamp(sqrt(0.35 / max(nightLuma, 0.01)), 1.0, 3.0);
     world += nightBase * (0.025 + 0.15 * nightLift) * fill;
+    // A dive onto the night side (#1082): more of the same fill, on this world only. It is the same
+    // starlight on the same surface, fading by the sunlight's own curve, so land, coast and cloud keep
+    // their contrast and the shadow line keeps its shape. The whole fill stays under the first
+    // sunlight (1.06 per unit of day): past that the light would fall before it rose across the
+    // line, the dark ring of #1057. The resting fill above is untouched, to the bit.
+    if (found == uDiveWorld) {
+      float fillPer = 0.025 + 0.15 * nightLift;
+      float more = min(fillPer * uDiveNight, max(1.0 - fillPer * uNight, 0.0));
+      world += nightBase * more * vec3(0.72, 0.82, 1.0) * (0.3 + 0.7 * clamp(dot(normal, -ray), 0.0, 1.0)) * (1.0 - day);
+    }
     // Night side: lava glows through its crust; a wetland's glowcaps make a faint green shimmer.
     float dark = facing >= 0.25 ? 0.0 : (facing <= -0.05 ? 1.0 : invHermite(facing, 0.25, 1.0 / 0.3));
     if (look.z > 0.5 && look.z < 1.5) world += surface * wet * (0.35 + 0.55 * dark) * (1.0 - cloud * 0.6);
@@ -2738,7 +2750,7 @@ void main() {
 }`
 /** Every uniform the galaxy's fragment shader reads, looked up once per context. */
 /** The companions' places for the shader, reused every frame. */
-const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
+const UNIFORMS = ['uShed', 'uAmbience', 'uDive', 'uDiveVeil', 'uDiveStreak', 'uDim', 'uWorlds', 'uFrame', 'uSize', 'uTime', 'uScale', 'uEye', 'uRight', 'uUp', 'uForward', 'uTan', 'uOrbitStretch', 'uOrbitStretchX', 'uOnly', 'uPopulation', 'uCount', 'uWorld', 'uLand', 'uSea', 'uKind', 'uSite', 'uMapRotation', 'uMaps', 'uClose', 'uCloseIndex', 'uMarkMode', 'uMarkCentre', 'uMarkRight', 'uMarkUp', 'uMarkOpacity', 'uMarkSun', 'uMarkWipe', ...(import.meta.env.DEV ? ['uMarkStudyPitch', 'uMarkStudyPlane'] as const : []), 'uMarkShape', 'uMarkShape2', 'uMarkCrisp', 'uMarkOrigin', 'uMarkSolid', 'uMetalA', 'uMetalB', 'uMetalC', 'uMetalD', 'uReveal', 'uRevealMark', 'uSunPoint', 'uArrive', 'uGlowIndex', 'uGlow', 'uGlowColour', 'uGlowTime', 'uPulse', 'uPulseColour', 'uOrbit', 'uOrbitLine', 'uField', 'uFieldBounds', 'uFieldDecode', 'uAir', 'uLook', 'uCloud', 'uPathN', 'uPathP', 'uPathShift', 'uRays', 'uBurst', 'uSpread', 'uTrail', 'uNight', 'uTwilight', 'uDiveNight', 'uDiveWorld', 'uReliefMaps', 'uReliefClose', 'uReliefCloseIndex', 'uReliefIdx', 'uReliefShape', 'uReliefFade', 'uReliefSteps'] as const
 /** The fresh-load heading. */
 export const FRESH_YAW = 0.6
 /**
@@ -3033,6 +3045,9 @@ export class Galaxy {
   private chosen = -1
   private diving = false
   private dive = 0
+  /** The share of lobby.diveNight in force (cameraRest.ts diveNightShare) and the world it lights. */
+  private diveNightNow = 0
+  private diveNightWorld = -1
   private diveLook: Pick<LobbyLook, 'air' | 'airDepth'> | null = null
 
   private shownScale = 0
@@ -3765,7 +3780,7 @@ export class Galaxy {
     // An opening cut short here must not leave the lobby's controls held back.
     if (this.opening) { clearOpeningCue(); this.opening = null; this.chrome(null) }
     // A finished or abandoned drop does not outlive the context: the next showing starts clean.
-    this.home()
+    this.home(); this.diveNightNow = 0
     this.logo?.dispose(); this.logo = null; this.options.onLogo?.(false)
     this.markOverlay?.remove(); this.markOverlay = null
     this.markCrisp?.dispose(); this.markCrisp = null
@@ -4047,6 +4062,13 @@ export class Galaxy {
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
       this.yaw = f.yaw + turn(f.yaw, this.facing) * travel; this.pitch = mix(f.pitch, latitude, travel)
       this.dive = smootherstep((t - 0.66) / 0.34)
+      // A landing by night: more light on the night side as the world comes up (#1082). The sun's
+      // height over the site is taken from where the camera is going, straight above it.
+      if (this.chosen >= 0) {
+        const at = places[this.chosen].position, flat = Math.cos(latitude), far = Math.hypot(at[0], at[1], at[2]) || 1
+        const siteSun = -(Math.sin(this.facing) * flat * at[0] + Math.sin(latitude) * at[1] + Math.cos(this.facing) * flat * at[2]) / far
+        this.diveNightNow = diveNightShare(t, siteSun); this.diveNightWorld = this.chosen
+      }
       // Smear in proportion to how fast the view is closing: the change in log distance per second.
       const seconds = Math.max(0.001, (now - f.at) / 1000)
       this.blur = mix(this.blur, Math.min(0.16, Math.abs(Math.log(f.last / this.reach)) / seconds * 0.05), 0.5)
@@ -4065,6 +4087,9 @@ export class Galaxy {
     }
     if (!this.flight) {
       this.dive = Math.max(0, this.dive - 1.5 * this.step)
+      // With no flight to carry it the dive's night light fades at the dive's own rate. A flight cut
+      // short zeroes the dive's light at once (home), and the world is still large on screen then.
+      this.diveNightNow = diveNightFade(this.diveNightNow, this.step)
       if (this.dive <= 0 && this.chosen < 0) this.diveLook = null
     }
     const cp = Math.cos(this.pitch), eye: Vec = [this.target[0] + Math.sin(this.yaw) * cp * this.reach, this.target[1] + Math.sin(this.pitch) * this.reach, this.target[2] + Math.cos(this.yaw) * cp * this.reach]
@@ -4779,6 +4804,8 @@ export class Galaxy {
       if (glowCol) gl.uniform3f(u.uGlowColour, glowCol[0], glowCol[1], glowCol[2])
       if (nWorlds > 0) gl.uniform1fv(u.uPulse, pulseView)
       gl.uniform1f(u.uNight, nightSide.value)
+      const diveNightLight = this.diveNightNow * diveNight.value
+      gl.uniform1f(u.uDiveNight, diveNightLight); gl.uniform1i(u.uDiveWorld, diveNightLight > 0 ? this.diveNightWorld : -1)
       gl.uniform1f(u.uTwilight, twilight.value)
       gl.uniform2i(u.uReliefIdx, relief.index[0], relief.index[1]); gl.uniform1i(u.uReliefCloseIndex, this.reliefCloseIndex)
       gl.uniform4f(u.uReliefShape, relief.shape[0], relief.shape[1], relief.shape[2], relief.shape[3])
