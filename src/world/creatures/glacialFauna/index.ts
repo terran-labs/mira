@@ -819,6 +819,12 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   // stride, a bear at every place of its round, and the young with their arms flung up at play.
   for (const b of bodies) {
     const one = b.one
+    if (b.caveVillager) {
+      const samples = [0, 1, 3].map(t => () => driveCaveVillager(b, t, [], 0))
+      const fitted = batch.fitEllipsoid(b.root, samples)
+      if (fitted) b.root.userData.shieldBounds = b.shield = fitted
+      continue
+    }
     if (!one) continue
     const stand = (t = 0, on: CreatureGround = flat) => { creaturePose(one.plan, one.group, one.index, t, on, one.pose); b.pose = one.pose }
     const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]

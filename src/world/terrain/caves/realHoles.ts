@@ -210,7 +210,7 @@ function cellChanged(
 function cavernYBounds(c: CavernPlacement): [number, number] {
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
   let yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
-  if (c.skylights) {
+  if (c.yetiSanctuary && c.skylights) {
     for (let i = 0; i < c.skylights.length; i++) {
       const rim = c.skylights[i].rimY + 6
       if (rim > yHi) yHi = rim

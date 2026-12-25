@@ -28,7 +28,7 @@ import {
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
-import { drivableReach, reachable } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 
@@ -67,7 +67,17 @@ const nearCavernLocal = { s: 0, t: 0 }
 export function nearCavern(data: TerrainData, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
   const caverns = data.caverns
   if (!caverns || caverns.length === 0) return false
-  for (const c of caverns) if (nearOneCavern(data, c, x, z, margin, belowRoofAt)) return true
+  for (const c of caverns) {
+    if (nearOneCavern(data, c, x, z, margin, belowRoofAt)) return true
+    // Reserve the fire circle and graded drive for the family before scenery
+    // scatters. A roof query still measures only the actual rock.
+    const a = c.yetiSanctuary
+    if (!a || belowRoofAt !== undefined) continue
+    const dx = wrapDelta(a.terraceX, x, data.size), dz = wrapDelta(a.terraceZ, z, data.size)
+    const along = Math.min(52, Math.max(0, dx * a.outX + dz * a.outZ))
+    if (dx * dx + dz * dz < (margin + 10) ** 2 ||
+        (dx - along * a.outX) ** 2 + (dz - along * a.outZ) ** 2 < (margin + 4) ** 2) return true
+  }
   return false
 }
 
@@ -148,6 +158,11 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
 
 /** The best hillside for a cavern on this world, or null where none qualifies. */
 export function findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): CavernPlacement | null {
+  const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1
+  return surveyHillsides(data, existing, village ? 8 : 20)
+}
+
+function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[], step: number): CavernPlacement | null {
   const s = new HeightSampler(data)
   const half = data.size / 2
   const seed = subSeed(data.seed, 288)
@@ -156,9 +171,7 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
   const w = { x: 0, z: 0 }
   let best: CavernPlacement | null = null
   let bestScore = Infinity
-  const village = data.settings.look === LOOK_GLACIAL && data.settings.yetiCavern === 1
-  const STEP = village ? 8 : 20
-  const reach = village ? drivableReach(data, s) : undefined
+  const reach = step < 20 ? drivableReach(data, s) : undefined
 
   const bend = ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend
   const maxG = data.layout.summitHeight * 0.6
@@ -175,10 +188,10 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
 
   const n = data.resolution, invCell = 1 / data.cell
   const roadDist = data.roadDist
-  for (let z = -half + edge; z <= half - edge; z += STEP) {
+  for (let z = -half + edge; z <= half - edge; z += step) {
     const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
     const rdRow = iz * n
-    for (let x = -half + edge; x <= half - edge; x += STEP) {
+    for (let x = -half + edge; x <= half - edge; x += step) {
       // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = ±6, li = 0
       // (within 6 m of mouth); by the parallelogram law min(d(-6), d(+6)) <= sqrt(d^2 + 36), so
       // roadDist < 31 (allowing half-cell grid rounding) guarantees clearOfEverything rejects.
@@ -247,10 +260,9 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
       }
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (reach) {
-        const meadow = bestWelcomeMeadow(data, s, cand)
+        const meadow = bestWelcomeMeadow(data, s, cand, reach)
         if (meadow && planVillageHall(data, s, cand)) {
           score = -10000 - meadow.score
-          if (!reachable(reach, data.size, meadow.x, meadow.z)) score += 200
         }
       }
       if (score < bestScore) {
@@ -259,6 +271,8 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
       }
     }
   }
+  // Refine a sparse search only if every yard is blocked or cut off from the pad.
+  if (step === 8 && bestScore > -9900) return surveyHillsides(data, existing, 4)
   if (!best) return null
 
   // Where the hill first covers the crown: the portal.

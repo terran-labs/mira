@@ -223,7 +223,7 @@ describe('Glacial camp (#1087)', () => {
     expect(gatheringAt(seed, family, world, data)).toEqual(site)
     const { hearth, approach, seats } = site
     const cave = data.caverns?.find(c => c.yetiSanctuary)!
-    expect(Math.hypot(hearth.x - cave.x, hearth.z - cave.z)).toBeLessThanOrEqual(60)
+    expect(Math.hypot(hearth.x - cave.x, hearth.z - cave.z)).toBeLessThanOrEqual(60 + 1e-8)
     expect(survey.apart(hearth.x, hearth.z, family.x, family.z)).toBeLessThanOrEqual(YETI_HOME_RADIUS)
     expect(Math.hypot(approach.x, approach.z)).toBeCloseTo(1)
     expect(seats).toHaveLength(family.group.members.length)

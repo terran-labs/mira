@@ -11,7 +11,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { drivableReach, reachable, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, reachable, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -92,13 +92,14 @@ function clearOfWaterAndBuilt(data: TerrainData, x: number, z: number, radius: n
 }
 
 /** Test the same meadow and visitor lane before and after the ordinary cave pass. */
-export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement) {
+export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach) {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   let winner: { x: number; y: number; z: number; outX: number; outZ: number; score: number } | undefined
   for (const distance of [56, 50, 60, 44, 40]) {
     const x = c.x - distance * c.dirX, z = c.z - distance * c.dirZ
     const y = land(x, z)
     if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 17)) continue
+    const access = reachable(reach, data.size, x, z) ? 0 : -800
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
     for (const angle of [0, .25, -.25, .5, -.5, .75, -.75, 1, -1, 1.3, -1.3, 1.55, -1.55, 1.8, -1.8, 2, -2]) {
@@ -116,7 +117,7 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       // A cave without a perfect vista still gets the safest available yard.
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
       const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
-      const score = (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
+      const score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
       if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
@@ -317,9 +318,9 @@ export function upgradeGlacialYetiHomeCave(
 
   // Only commit to a site after its roof and hearth also pass the hall checks below.
   const dry = placed.filter(isDryGlacialHomeCandidate).flatMap(c => {
-    const terrace = bestWelcomeMeadow(data, sampler, c)
+    const terrace = bestWelcomeMeadow(data, sampler, c, reach)
     if (!terrace || Math.hypot(wrapDelta(terrace.x, pad.x, data.size), wrapDelta(terrace.z, pad.z, data.size)) < MIN_PAD_DIST) return []
-    return [{ c, terrace, score: terrace.score + (reachable(reach, data.size, terrace.x, terrace.z) ? 0 : -200) }]
+    return [{ c, terrace, score: terrace.score }]
   }).sort((a, b) => b.score - a.score)
 
   if (dry.length === 0) return null

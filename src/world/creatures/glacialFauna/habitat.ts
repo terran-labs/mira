@@ -21,7 +21,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatures, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { plantClearance, type WorldPlant } from '../plantClearance'
-import { nearCavern } from '../../terrain/caves/cavernLayout'
+import { nearOneCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
@@ -103,7 +103,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
-    if (nearCavern(data, x, z, 2 + r)) return false
+    if (data.caverns?.some(c => nearOneCavern(data, c, x, z, 2 + r))) return false
     return clear?.(x, z, r) ?? true
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
@@ -213,10 +213,10 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
     const c = caverns[k]
     if (c.yetiSanctuary) {
       // Anchor the Glacial Yeti civilization to the largest cave opening's welcome terrace (#1272).
-      // Offer open snowfield centres 24..36 m off the terrace so the 10-Yeti family gets a roomy,
+      // Offer open snowfield centres 24..40 m off the terrace so the 10-Yeti family gets a roomy,
       // gentle daytime walking round while keeping the welcome terrace well inside YETI_HOME_RADIUS.
       const { terraceX, terraceZ, outX, outZ, side } = c.yetiSanctuary
-      add(wrapCoord(terraceX + 28 * outX, size), wrapCoord(terraceZ + 28 * outZ, size), 'cave', 103)
+      add(wrapCoord(terraceX + 38 * outX, size), wrapCoord(terraceZ + 38 * outZ, size), 'cave', 103)
       add(wrapCoord(terraceX + side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ - side * 30 * outX + 16 * outZ, size), 'cave', 102)
       add(wrapCoord(terraceX - side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ + side * 30 * outX + 16 * outZ, size), 'cave', 101)
       add(wrapCoord(terraceX, size), wrapCoord(terraceZ, size), 'cave', 100)
