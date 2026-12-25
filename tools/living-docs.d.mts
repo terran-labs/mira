@@ -10,3 +10,6 @@ export declare const PRESET_ROWS: readonly string[]
 export declare function fill(text: string, generators?: Record<string, () => string>): string
 export declare function problems(root?: string): string[]
 export declare function drift(): { path: string; since: string; commits: string[] }[]
+export declare function testLimitsTable(viteConfig: string, tiers: string): string
+export declare function releaseChecksTable(tiers: string, coreNames: readonly string[], scriptOf: (path: string) => string): string
+export declare const PRODUCTION_CHECK_TOOLS: Readonly<Record<string, string>>

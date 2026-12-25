@@ -20,9 +20,14 @@ import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind } from './flora'
 import { paintVeins, surface } from './surface'
+import type { TerrainMaterial } from '../material'
+import type { FloraWheels } from '../springFlora'
+import { lobeSites } from './lobeSites'
+import { lobeSurface } from './lobeSurface'
+import { lobeGrove } from './lobeGrove'
 
 export type Water = (x: number, z: number) => number
-export type Site = { x: number; z: number }
+export type Site = { x: number; z: number; plants?: readonly unknown[] }
 type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
 
@@ -106,7 +111,7 @@ export const MIRE_LOD = registerLodKind({
 })
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World) {
+  waves: Water = level, world?: RAPIER.World, ground?: TerrainMaterial) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802)
@@ -151,7 +156,12 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       tilt: item.tilt,
     })
   }
-  physics.setSites(size, [], springPlants)
+  const lobes = lobeSites(sampler, level, grottos, sites)
+  physics.setSites(size, lobes.map(({ kind, x, y, z, scale }) => ({
+    x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
+    height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
+  })), springPlants)
+  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, ground, masked), { field: new LodField(MIRE_LOD, lobes.length), reach: CROWN, masked }, physics.floraSprings) : null
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
@@ -170,15 +180,15 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   let warmMesh: T.InstancedMesh | null = null
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin,
+    sites, skin, cups,
     /** Each plant's level and hand-over, in the order of `sites`. */
     field,
     get floraSprings() { return physics.floraSprings },
     get springPlantCount() { return physics.springPlantCount },
     colliderCount() { return physics.activeTrunkColliderCount },
     syncColliders(px: number, pz: number) { physics.syncColliders(px, pz) },
-    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
-      physics.stepSprings(body, dt, extraBodies)
+    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheels?: FloraWheels) {
+      physics.floraSprings?.step(body, dt, extraBodies, cups ? wheels : undefined)
     },
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!all.length) return
@@ -195,6 +205,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       warmMesh.setMatrixAt(0, matrix.compose(warmPos, warmQuat.identity(), warmScale))
       warmMesh.instanceMatrix.needsUpdate = true
       yield warmMesh
+      if (cups) yield cups.precompile(camera)
     },
     update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum) {
       if (dt > 0) {
@@ -235,6 +246,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       // depends on it.
       ordered.sort((a, b) => a.d - b.d)
       field.begin()
+      cups?.update(dt, eye, far, zoom, frustum)
       for (const item of ordered) {
         const { p, x, z } = item, distance = Math.sqrt(item.d)
         if (p.floating) {
@@ -252,6 +264,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       for (const b of all) uploadLod(b)
     },
     dispose() {
+      cups?.dispose()
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()

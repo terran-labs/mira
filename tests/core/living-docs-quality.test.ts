@@ -4,8 +4,8 @@
 // a constant rewritten in a shape the parser does not read, so the standard prints a stale or
 // wrong number while `living-docs.mjs check` passes.
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { axisTable, levelsTable, lodTransitionTable, phoneSceneTable, presetsTable, PRESET_ROWS } from '../../tools/living-docs.mjs'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { axisTable, levelsTable, lodTransitionTable, phoneSceneTable, presetsTable, PRESET_ROWS, releaseChecksTable, testLimitsTable } from '../../tools/living-docs.mjs'
 import { defaultFrameCap, defaultMaxPixelRatio, FRAME_CAP_CHOICES, GOVERNOR, LEVELS, MOBILE_LEVELS, presetCell, presetTaauScale, RESOLUTION_LADDER } from '../../src/core/quality'
 import { MAX_WORLD_BOTS } from '../../shared/params'
 import { lodFadeSeconds, lodHysteresis } from '../../src/world/lod/lodTransitions'
@@ -57,5 +57,45 @@ describe('the generated performance tables match src/core/quality.ts', () => {
     expect(table).toContain(`| Resolution axis (pixel ratios, richest first) | ${RESOLUTION_LADDER.join(', ')} |`)
     expect(table).toContain(`stops level climbs | ${GOVERNOR.thermalHoldAt} |`)
     expect(table).toContain(`drops a level | ${GOVERNOR.thermalDropAt} |`)
+  })
+})
+
+// docs/TEST-STANDARD.md (issue 1103). The bug it catches: the standard a release operator reads
+// names a limit, a required check or a browser the release tools no longer use, so a machine that
+// cannot run a check looks able to (24 December 2026: the list of core browser checks named no
+// browser, and eight of its ten scripts start WebKit).
+describe('the generated test standard tables match the release tools', () => {
+  const file = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8')
+  const tiers = file('tools/release-tiers.mjs')
+  // The tier runner is plain JavaScript with no types of its own: load it by a computed path and
+  // say here which of its exports the tables are checked against.
+  let runner: {
+    TIER_TIMEOUT_DEFAULTS: { branch: number; beta: number; production: number }
+    MIN_PRODUCTION_TIMEOUT_S: number
+    CAVE_REPORT_TIMEOUT_S: number
+    REQUIRED_BETA_CHECKS: readonly string[]
+    REQUIRED_PRODUCTION_CHECKS: readonly string[]
+  }
+  beforeAll(async () => { runner = await import(/* @vite-ignore */ new URL('../../tools/release-tiers.mjs', import.meta.url).href) })
+
+  it('limits: each tier limit is the one the tier runner holds', () => {
+    const rows = cells(testLimitsTable(file('vite.config.ts'), tiers))
+    const seconds = (label: string) => Number(rows.find(row => row[0].startsWith(label))![1])
+    expect(seconds('Branch tier')).toBe(runner.TIER_TIMEOUT_DEFAULTS.branch)
+    expect(seconds('Beta tier')).toBe(runner.TIER_TIMEOUT_DEFAULTS.beta)
+    expect(seconds('Production tier')).toBe(runner.TIER_TIMEOUT_DEFAULTS.production)
+    expect(seconds('Shortest limit')).toBe(runner.MIN_PRODUCTION_TIMEOUT_S)
+    expect(seconds('Cave drive report')).toBe(runner.CAVE_REPORT_TIMEOUT_S)
+    expect(seconds('One test')).toBeGreaterThan(0)
+  })
+
+  it('checks: every required check has a row, and every core browser check names a browser', () => {
+    const core: string[] = JSON.parse(file('ops/browser-core.json'))
+    const rows = cells(releaseChecksTable(tiers, core, file))
+    expect(rows.filter(row => row[0] === 'Beta').map(row => row[1])).toEqual(runner.REQUIRED_BETA_CHECKS.map(name => `\`${name}\``))
+    expect(rows.filter(row => row[1] === '`browser-core`').map(row => row[2])).toEqual(core.map(name => `\`tests/ui/${name}.mjs\``))
+    expect(rows.filter(row => row[0] === 'Production' && row[1] !== '`browser-core`').map(row => row[1]))
+      .toEqual(runner.REQUIRED_PRODUCTION_CHECKS.filter(name => name !== 'browser-core').map(name => `\`${name}\``))
+    for (const row of rows.filter(row => row[0] === 'Production')) expect(row[3], row[2]).toMatch(/Chrome|WebKit|Firefox/)
   })
 })

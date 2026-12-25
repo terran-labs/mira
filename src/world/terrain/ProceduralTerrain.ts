@@ -629,7 +629,7 @@ export class ProceduralTerrain implements Terrain {
       (x, z) => {
         const body = this.liquidBodyAt(x, z)
         return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
-      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
+      }, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world, this.look), 'Mire flora')
     this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = game.add(new MarsRocks(game.scene, game.world, this.sampler, game.camera, true), 'Mars basalt rocks')
@@ -825,7 +825,7 @@ export class ProceduralTerrain implements Terrain {
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
-      this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.mireFlora.stepSprings(f.player.body, dt, otherBodies, this.wheelsOf)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
       this.fireFlora?.stepSprings(f.player.body, dt, otherBodies)
       this.glacialFlora.stepSprings(f.player.body, dt, otherBodies)

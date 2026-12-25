@@ -838,7 +838,8 @@ export class SpringFlora {
       const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
       const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
       const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
+      const limit = mushroom?.bend === undefined ? maxBend : Math.min(maxBend, mushroom.bend)
+      recover(lean, dt, stiffness, damping, chain ? chain.bend : limit)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)

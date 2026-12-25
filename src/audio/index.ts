@@ -24,8 +24,6 @@ import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type Cue
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
 import { hornLevel } from './params'
-/** The local player's place among the horns sounding. Players in a room are numbered from 1. */
-const OWN_HORN = 0
 /** The most horns held at once that are worth hearing: a crowd leaning on them must leave room for everything else. */
 const HORNS_AT_ONCE = 6
 interface HeldHorn {
@@ -37,6 +35,8 @@ interface HeldHorn {
   minor: boolean
   /** Which part of the chord it takes (`convoyHorn`). */
   part: number
+  /** The note of the bots' tune it has filled in, as a scale degree: then it keeps to that and no chord. */
+  degree?: number
   /** Where it is, for another player's. */
   at?: () => Position | undefined
   node: AudioNode
@@ -62,6 +62,8 @@ const TUNE_LEVEL = .8
 const TUNE_SOLO_LEVEL = 1.13
 /** Metres past which a bot tune's horn is too faint to be worth making. */
 const TUNE_REACH = 250
+/** Metres from the first bot within which a honk can fill the gap it left in a tune: as near as they play to anybody. */
+const TUNE_JOIN = 80
 /** Metres above the surface at which a vehicle's bottom counts as going in (issue 498). */
 const ENTRY_BAND=.3
 /**
@@ -123,7 +125,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { botTunes, hornConvoy } from './params'
-import { HornBandPlayer, hornTune, replyLift, type HornPlayer, type HornSound } from './hornTunes'
+import { HornBandPlayer, hornTune, OWN_HORN, replyLift, type HornPlayer, type HornSound } from './hornTunes'
 import { MODES } from './score/Composer'
 import { worldThemeFor } from './score/WorldThemes'
 import { audioContext, declareAudioSession, hadGesture, markSoundStarted, onGesture } from './unlock'
@@ -1159,6 +1161,7 @@ export class GameAudio implements System {
     const gain = this.contacts.admit(other ?? 'relayed', strength, now)
     if (!gain) return
     this.crashes.suppress()
+    hapticPulse(landingFeel(closing))
     const impactCeiling = this.vehicleImpactCeiling
     const ceilingBus = impactCeiling?.input
     impactCeiling?.retain()
@@ -1392,9 +1395,14 @@ export class GameAudio implements System {
     o.delay = time - this.context!.currentTime; o.seconds = seconds; o.level = hornLevel.value * (alone ? TUNE_SOLO_LEVEL : TUNE_LEVEL) * (first && finitePos(first) ? replyLift(this.distanceTo(first), away) : 1)
     this.cue('horn', at, o, true)
   }
-  /** Metres from the listener to the nearest image of `at`. */
-  private distanceTo(at: Position): number {
-    const size = this.worldSize(), here = this.position
+  /** Horn `from` sounds at `at`: the note of the bots' tune it fills in, if they are close by and have left it one. */
+  private tuneHonk(from: number, at: Position): number | undefined {
+    const first = this.tunes?.first?.()
+    return first && finitePos(first) && this.distanceTo(first, at) < TUNE_JOIN ? this.tunes.honk(from, this.context!.currentTime) : undefined
+  }
+  /** Metres from the listener, or from `here`, to the nearest image of `at`. */
+  private distanceTo(at: Position, here: Position = this.position): number {
+    const size = this.worldSize()
     return Math.hypot((size > 0 ? nearestImage(at.x, here.x, size) : at.x) - here.x, at.y - here.y, (size > 0 ? nearestImage(at.z, here.z, size) : at.z) - here.z)
   }
   /** With no music, G major: the pitch the plain horn has then. */
@@ -1402,7 +1410,7 @@ export class GameAudio implements System {
     return this.score?.degreeHz(degree) ??
       HORN_HZ * 2 ** ((MODES.major[((degree % 7) + 7) % 7] + 12 * Math.floor(degree / 7)) / 12)
   }
-  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound)
+  private readonly tuneStep = (time: number, seconds: number, position: number): void => this.tunes.step(time, seconds, position, this.tuneSound, this.context!.currentTime)
   /** Each frame, before the music schedules its next sixteenths. */
   private updateTunes(now: number): void {
     const score = this.score, playing = this.tunes?.playing === true
@@ -1440,7 +1448,9 @@ export class GameAudio implements System {
     const route = this.cueRoute('horn', position, at !== undefined)
     if (!route) return
     const horn: HeldHorn = { voice: undefined!, sent: hz, root: this.score?.hornHz ?? hz, minor: this.score?.hornMinor === true, part: hornConvoy.value ? part : 0, at, node: route.node }
+    horn.degree = this.tuneHonk(from, position ?? this.position)
     const note: CueOptions = convoyHorn(horn.part, horn.root, horn.minor, {})
+    if (horn.degree !== undefined) { note.hz = this.tuneHz(horn.degree); note.ratio = this.tuneHz(horn.degree + 2) / note.hz }
     note.level = hornLevel.value
     const stop = () => horn.voice.stop()
     horn.voice = new HornVoice(this.context!, route.node, note, longest, () => {
@@ -1457,6 +1467,11 @@ export class GameAudio implements System {
         const at = this.enabled ? horn.at() : undefined
         if (!at) { horn.voice.release(); continue }
         this.placePanner(horn.node, at)
+      }
+      if (horn.degree !== undefined) {
+        if (this.tunes?.playing) continue
+        // The tune is over: back to the chord.
+        horn.degree = undefined; horn.root = NaN
       }
       const root = this.score?.hornHz ?? horn.sent, minor = this.score?.hornMinor === true
       if (root === horn.root && minor === horn.minor) continue
@@ -1783,7 +1798,9 @@ export class GameAudio implements System {
         if (v.landedThisStep) this.crashes.suppress()
         localVel = v.body.linvel()
         const lost = this.crashes.step(v.body.translation(), localVel, dt)
-        if (lost && v.wheelsGrounded > 0) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
+        // Afloat, in the air or on its roof, a sudden change of speed may be a tow or a thruster: it was a
+        // crash if the hull is against something.
+        if (lost && (v.wheelsGrounded > 0 || (this.crashes.slowed && v.touchingSolid()))) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }

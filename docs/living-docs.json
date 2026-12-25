@@ -43,6 +43,25 @@
       ]
     },
     {
+      "path": "docs/TEST-STANDARD.md",
+      "purpose": "How big the test suite is, what runs at each release stage and which limits a run meets.",
+      "generated": [
+        "releaseChecks",
+        "testLimits"
+      ],
+      "watches": [
+        "vite.config.ts",
+        "package.json",
+        "tools/run-tool-tests.mjs",
+        "tools/release-tiers.mjs",
+        "tools/browser-checks.mjs",
+        "ops/browser-core.json",
+        "ops/RELEASE.md",
+        "ops/PROTOCOL.md",
+        "tools/test-audit-report.mjs"
+      ]
+    },
+    {
       "path": "docs/ART-STYLE.md",
       "purpose": "What things in the world should look like.",
       "watches": [
