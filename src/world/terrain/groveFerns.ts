@@ -188,7 +188,7 @@ export class GroveFerns {
           const slot = mesh.count++
           mesh.setMatrixAt(slot, this.m)
           mesh.setColorAt(slot, this.c)
-          if (this.patches[k] >= 0) this.partList.push({ x: d[o], y: y - 0.04, z: d[o + 2], key: landPartKey(this.patches[k], slot), reach: GROVE_FERN.reach * scale })
+          if (this.patches[k] >= 0) this.partList.push({ x: d[o], y: y - 0.04, z: d[o + 2], keys: [landPartKey(this.patches[k], slot)], reach: GROVE_FERN.reach * scale })
         }
       }
     }

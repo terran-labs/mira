@@ -13,9 +13,9 @@ import {
   texture,
   uniform,
   uv,
-  vec2,
   vec3,
 } from 'three/tsl'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export function random(seed: number) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
@@ -206,8 +206,8 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaToCoverage: true,
   })
   material.userData.foliage = true
-  // One pixel input for the two: a browser allows 16, and apart they were the last (#1067).
-  const carried = vec2(attribute('leaf', 'float'), attribute('warmth', 'float')).toVarying('vLeafAndWarmth')
+  // One pixel input for the three: a browser allows 16, and apart they were the last (#1067).
+  const carried = vec3(attribute('leaf', 'float'), attribute('warmth', 'float'), attribute('lodFade', 'float')).toVarying('vLeafWarmthFade')
   const leaf = carried.x, warmth = carried.y
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
@@ -250,7 +250,11 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(dusk)
     .mul(EMBER)
   material.emissiveNode = scatter.add(FIRE_LIGHT.mul(heat.add(points)))
-  if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
+  material.maskNode = lodDitherKeep(carried.z)
+  // A leaf's own normal, on both of its sides, as the flat picture has it. Left alone, three.js turns the
+  // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
+  // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
+  material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
   // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
   // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
   const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))

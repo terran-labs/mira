@@ -6,6 +6,7 @@ import {
 import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
 import { BarkMaterial } from '../barkGround'
 import { rng } from '../noise'
@@ -77,8 +78,9 @@ export function paintVeins(seed: number): T.Texture {
 
 
 // Wrap light around the thin margins and shade a luminous core behind the
-// vessels. Keeping depth writes avoids sorting overlapping transparent instances.
-export function surface(atlas: T.Texture) {
+// vessels. Keeping depth writes avoids sorting overlapping transparent instances. `masked`
+// (lodTransitions.solidMask) hands a plant over from one shape to the next pixel by pixel.
+export function surface(atlas: T.Texture, masked: boolean) {
   const seconds = uniform(0), daylight = uniform(1)
   const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = 'Mire foliage'
@@ -121,6 +123,8 @@ export function surface(atlas: T.Texture) {
   const glow = lamp.xyz.mul(core.mul(2.6).add(lamp.w)).add(vec3(1, .77, .42).mul(core.pow(2).mul(daylight.mul(-.6).add(1))))
     .add(vein.mul(pearl.mul(daylight.mul(.25)).add(petal.xyz.mul(petal.w)))).add(vec3(.37, 1, .84).mul(edge.mul(daylight.mul(.69))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
+  // With the foot's share of the sky, in one input: a pixel shader has sixteen, and one stays free.
+  if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
   rootInGround(material, { layers: { shore: true }, wood })
   applyCurve(material, 'instance')
   return { material, seconds, daylight }

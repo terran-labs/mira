@@ -116,7 +116,7 @@ export function buildGrottoContactShape(style: number, variant: number, seed: nu
 }
 
 /** A convex hull's own vertices, a few dozen of the hundreds it was made from, and its faces as triangles over them. */
-function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uint32Array } {
+export function hullMesh(points: readonly V3[]): { vertices: Float32Array, indices: Uint32Array } {
   const hull = new ConvexHull().setFromPoints(points.map(p => new Vector3(p[0], p[1], p[2])))
   const index = new Map<Vector3, number>(), vertices: number[] = [], indices: number[] = []
   const id = (p: Vector3) => {

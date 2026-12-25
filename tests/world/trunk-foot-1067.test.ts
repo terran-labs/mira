@@ -104,6 +104,8 @@ describe('trunks rooted in the ground (#1067)', () => {
     const seen = new Set<number>()
     for (const mesh of forest.group.children as THREE.InstancedMesh[]) {
       const [, i, level] = /^Conifer (\d+) (.+)$/.exec(mesh.name)!, { form } = CONIFER_VARIANTS[Number(i)]
+      // Drawn by the sun alone: it has no foot to colour.
+      if (level === 'shadow') continue
       if (level !== 'detail') expect(atWidth(mesh.geometry), `${form} ${level}`).toBeLessThanOrEqual(mesh.userData.coniferTrunk)
       // A fir's or a hemlock's boughs reach nearly four metres out at this height.
       if (/^(fir|old|young|hemlock)$/.test(form)) expect(mesh.userData.coniferTrunk).toBeLessThan(1.5)
@@ -115,6 +117,8 @@ describe('trunks rooted in the ground (#1067)', () => {
   const layerSets: Record<string, FootLayers> = {
     trees: { alpine: true, badlands: true, shore: true }, glacial: { glacial: true }, fire: { fire: true }, shore: { shore: true },
   }
+  // Every kind that changes shape by a fade carries it, as in the game: without it these would count an input too few.
+  const lodFade = 1
   const plants: Record<string, { make: () => THREE.MeshStandardNodeMaterial; instanced?: Record<string, number>; glows?: boolean }> = {
     ...Object.fromEntries(Object.entries(layerSets).map(([name, layers]) => [`plain bark on ${name}`, {
       make: () => { const m = new THREE.MeshStandardNodeMaterial({ vertexColors: true }); rootInGround(m, { layers }); return m },
@@ -124,20 +128,20 @@ describe('trunks rooted in the ground (#1067)', () => {
       rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       return m
     } },
-    desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
-    tropic: { make: () => createTropicLandMaterial(atlas(), false), glows: true },
+    desert: { make: () => desertSurface(atlas(), false).mat, instanced: { lodFade }, glows: true },
+    tropic: { make: () => createTropicLandMaterial(atlas(), false), instanced: { lodFade }, glows: true },
     fire: { make: () => {
       const { material } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
       rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
       return material
-    }, glows: true },
-    mire: { make: () => mireSurface(atlas()).material, glows: true },
+    }, instanced: { lodFade }, glows: true },
+    mire: { make: () => mireSurface(atlas(), true).material, instanced: { lodFade }, glows: true },
     glacial: { make: () => {
       const { material } = createGlacialFloraMaterial(atlas())
       rootInGround(material, glacialFoot())
       return material
     }, glows: true },
-    'star bloom': { make: () => bloomSurface(atlas()).material, instanced: { bloomPose: 4 }, glows: true },
+    'star bloom': { make: () => bloomSurface(atlas(), true).material, instanced: { bloomPose: 4, lodFade }, glows: true },
   }
   for (const [name, plant] of Object.entries(plants)) for (const target of TARGETS) {
     it(`${name}: builds for ${target.name}, reads the ground in the vertex stage and tints it by nothing`, () => {

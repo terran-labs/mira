@@ -626,6 +626,14 @@ export const mushroomWheelGive = defineParam<number>({
   id: 'world.mushroomWheelGive', label: 'Mushroom cap give under wheels',
   group: 'World', scope: 'world', default: 0.5, min: 0, max: 2, step: 0.05,
 })
+export const ripplePadBend = defineParam<number>({
+  id: 'world.ripplePadBend', label: 'Ripple Pad fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.28, min: 0.05, max: 0.4, step: 0.01,
+})
+export const rainCatcherBend = defineParam<number>({
+  id: 'world.rainCatcherBend', label: 'Rain Catcher fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.48, min: 0.05, max: 0.8, step: 0.01,
+})
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,

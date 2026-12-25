@@ -32,6 +32,7 @@ import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
 import { groveFernSiteSteps } from './groveFernSites'
 import { shadowQuality } from '../sky/skyParams'
+import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
@@ -599,8 +600,14 @@ interface CanopyPatch {
 
 const nearestCanopyPatch = (a: CanopyPatch, b: CanopyPatch) => a.distance2 - b.distance2
 
+/** Whole to 50, 74 and 98 m at the three shadow levels, as the drawn patches' shadows were. */
+const PATCH_SHADOWS = new PlantShadowReach(() => 26 + 24 * shadowQuality.value)
+
 export class Trees implements System {
   private readonly group = new THREE.Group()
+  /** Shadows of the canopy and bank willow patches; the per-tree conifers have their own. */
+  private readonly shadows = new PlantShadows(this.group, PATCH_SHADOWS)
+  private readonly shadowKinds = new Map<number, number>()
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
   /** Crystals glow teal so they read against the lava at night. */
@@ -643,7 +650,6 @@ export class Trees implements System {
     patches: WeakMap<THREE.InstancedMesh, CanopyPatch>
   }
   private lastCanopyDetail = -1
-  private lastCanopyShadow = -1
   private lastCanopyMobile = false
   private lastCamQx = NaN
   private lastCamQy = NaN
@@ -741,6 +747,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       material.positionNode = landChainPosition()
       rootInGround(material, { layers: TREE_GROUND })
+      material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.needleMaterial = material
@@ -764,6 +771,7 @@ export class Trees implements System {
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
+    yield* this.shadows.warm(this.camera)
     if (this.ferns) yield* this.ferns.warmMeshes(this.camera)
     if (this.shrubMaterial) {
       if (!this.shrubWarmMesh) {
@@ -890,7 +898,6 @@ export class Trees implements System {
         // The camera cull below includes horizon curvature in the world-space box.
         mesh.frustumCulled = false
       } else if (glacialWillow) {
-        mesh.userData.willowShadowTriangles = geometry.index!.count / 3 * list.length
         if (!geometry.boundingBox) geometry.computeBoundingBox()
         shapeBounds = geometry.boundingBox!
         instanceBounds = new THREE.Box3()
@@ -900,6 +907,7 @@ export class Trees implements System {
       const chained = !!this.springs && plantChainContact.value > 0 && (species === SPECIES.bush || species === SPECIES.cactus)
       const patch = chained ? landChainPatch() : -1
       if (chained) { mesh.userData.chainPatch = patch; this.chainPatches.push(patch) }
+      const casts = isCanopy || glacialWillow ? this.shadowKind(species, geometry, mesh.material as THREE.Material) : -1
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
       let willowBendPad = 0
@@ -917,6 +925,7 @@ export class Trees implements System {
         const drawHeight = glacialWillow ? sierraHeadlandWillowHeight(x, z, s) : s
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, drawHeight, girth))
         mesh.setMatrixAt(k, m)
+        if (casts >= 0) this.shadows.plant(casts, x, p.y, z, halfYaw * 2, girth, drawHeight)
         if (this.springs && treeContact(species, s, true) === 'spring') {
           const isBush = species === SPECIES.bush
           const height = (isBush ? 1.5 : 5.4) * s
@@ -962,6 +971,7 @@ export class Trees implements System {
       this.patches.push(mesh)
       this.group.add(mesh)
     }
+    this.shadows.ready(data.size)
     const nPatches = this.patches.length
     this.patchCX = new Float64Array(nPatches)
     this.patchCY = new Float64Array(nPatches)
@@ -1081,6 +1091,7 @@ export class Trees implements System {
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
       rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus() })
+      material.maskShadowNode = plantShadowMask(PATCH_SHADOWS)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material
@@ -1319,6 +1330,8 @@ export class Trees implements System {
     const q = this.camera.quaternion
     const camX = c.x, camY = c.y, camZ = c.z
     if (!Number.isFinite(camX + camY + camZ)) return
+    this.shadows.update(this.camera)
+    this.conifers?.shadows.update(this.camera)
     const drawDist = this.drawDistance
     const hs = horizonState()
     const curved = hs.invR > 0
@@ -1338,9 +1351,8 @@ export class Trees implements System {
     const profile = canopyView || glacial ? resolvedQualityProfile() : undefined
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0
-    const canopyShadow = canopyView || glacial ? shadowQuality.value : 0
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
-      || canopyShadow !== this.lastCanopyShadow || mobile !== this.lastCanopyMobile
+      || mobile !== this.lastCanopyMobile
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
@@ -1353,21 +1365,18 @@ export class Trees implements System {
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       const forestProfile = resolvedQualityProfile()
-      const shadowLevel = shadowQuality.value
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
         // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
         // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
         // without standing a grove in both forms over the whole screen.
         heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value,
         band: coniferHandoverBand(forestProfile === 'mobile', coniferMidReach.value),
-        shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
         far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })
       this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
     }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
-    this.lastCanopyShadow = canopyShadow
     this.lastCanopyMobile = mobile
     this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
@@ -1408,15 +1417,10 @@ export class Trees implements System {
     const inv2R = curved ? 0.5 / hR : 0
     const canopyReach = Math.min(drawDist, (mobile ? 760 : 1050) * canopyDetail)
     const detailReach = (mobile ? 52 : 76) * canopyDetail * canopyDetail
-    const shadowReach = canopyShadow > 0 ? Math.min(detailReach + 15, 26 + 24 * canopyShadow) : 0
-    const willowReach = Math.min(shadowReach, mobile ? 48 : 64)
-    let willowBudget = (mobile ? 2_800 : 4_500) * canopyDetail
     let triangles = (mobile ? 36_000 : 90_000) * canopyDetail
     if (canopyView) canopyView.nearby.length = 0
     for (let i = 0; i < nPatches; i++) {
       const p = patches[i]
-      const willowCost: number | undefined = glacial ? p.userData.willowShadowTriangles : undefined
-      if (willowCost) p.castShadow = false
       const scx = patchCX[i], scy = patchCY[i], scz = patchCZ[i]
       const relX = camX - scx, relZ = camZ - scz
       const ox = relX > -half && relX < half ? 0 : size * Math.round(relX * invSize)
@@ -1457,7 +1461,6 @@ export class Trees implements System {
         const ez = Math.max(box.min.z - camZ, camZ - box.max.z, 0)
         const distance2 = ex * ex + ey * ey + ez * ez
         p.visible = distance2 < canopyReach * canopyReach && (!hasFrustum || this.frustum.intersectsBox(box))
-        p.castShadow = p.visible && distance2 < shadowReach * shadowReach
         // Keep the current tier through a short overlap band to avoid chatter on the boundary.
         const reach = detailReach + (p.geometry === canopy.near ? 8 : 0)
         if (p.visible && distance2 < reach * reach) {
@@ -1484,23 +1487,12 @@ export class Trees implements System {
       } else {
         p.visible = true
       }
-      if (willowCost && p.visible && willowReach > 0 && willowCost <= willowBudget) {
-        const box = p.boundingBox!
-        const ex = Math.max(box.min.x + ox - camX, camX - box.max.x - ox, 0)
-        const ey = Math.max(box.min.y - camY, camY - box.max.y, 0)
-        const ez = Math.max(box.min.z + oz - camZ, camZ - box.max.z - oz, 0)
-        if (ex * ex + ey * ey + ez * ez >= willowReach * willowReach) continue
-        p.castShadow = true
-        willowBudget -= willowCost
-        triangles -= willowCost
-      }
     }
     if (canopyView) {
-      // Admit the closest visible patches first. Charge near shadow casters twice so dense woods
-      // cannot spend the whole detail allowance once on colour and again on shadow geometry.
+      // Admit the closest visible patches first.
       canopyView.nearby.sort(nearestCanopyPatch)
       for (const patch of canopyView.nearby) {
-        const cost = patch.extraTriangles * (patch.mesh.castShadow ? 2 : 1)
+        const cost = patch.extraTriangles
         if (cost <= triangles) {
           triangles -= cost
           patch.mesh.geometry = patch.near
@@ -1527,6 +1519,13 @@ export class Trees implements System {
     return c
   }
 
+  /** The one shape a species of patch casts. */
+  private shadowKind(species: number, geometry: THREE.BufferGeometry, material: THREE.Material): number {
+    let kind = this.shadowKinds.get(species)
+    if (kind === undefined) this.shadowKinds.set(species, (kind = this.shadows.kind(`Tree ${species}`, geometry, material)))
+    return kind
+  }
+
   private clear(): void {
     this.springs?.dispose()
     this.springs = undefined
@@ -1543,6 +1542,8 @@ export class Trees implements System {
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
+    this.shadows.clear()
+    this.shadowKinds.clear()
     this.conifers?.dispose()
     this.conifers = undefined
     this.ferns?.dispose()

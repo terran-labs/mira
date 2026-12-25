@@ -59,7 +59,8 @@ const FLARE_FALL = 1.43
 const ROOT_END = -1.6
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
-function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
+// `coarse` keeps every part of the tier and halves the steps across each surface.
+function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, coarse = false) {
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   const random = rng(seed)
   const kindIndex = species.indexOf(kind)
@@ -82,18 +83,26 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
   function face(a: number, b: number, c: number) {
     if (at(b).sub(at(a)).cross(at(c).sub(at(a))).lengthSq() > 1e-16) index.push(a, b, c)
   }
-  /** `rows` places the patch's rows between 0 and 1; evenly when not given. */
-  function patch(nx: number, ny: number, point: (u: number, v: number) => Sample, rows?: number[]) {
+  /**
+   * `rows` places the patch's rows between 0 and 1; evenly when not given. A coarse one keeps about every second of its
+   * own lines and rows, and all its rows where they follow a bend (`bent`). Returns how many it drew each way.
+   */
+  function patch(sides: number, steps: number, point: (u: number, v: number) => Sample, rows?: number[], bent = false): [number, number] {
+    // Three sides is the least that closes a tube.
+    const nx = !coarse ? sides : sides > 2 ? Math.max(3, Math.ceil(sides / 2)) : 1
+    const ny = !coarse || bent ? steps : Math.ceil(steps / 2)
     for (let j = 0; j <= ny; j++)
       for (let i = 0; i <= nx; i++) {
-        const u = i / nx,
-          v = rows ? rows[j] : j / ny,
+        const row = Math.round((j * steps) / ny),
+          u = Math.round((i * sides) / nx) / sides,
+          v = rows ? rows[row] : row / steps,
           k = pos.length / 3
         put(point(u, v), u, v)
         if (!i || !j) continue
         face(k - nx - 2, k - nx - 1, k)
         face(k - nx - 2, k, k - 1)
       }
+    return [nx, ny]
   }
   /** A needle: a foot, folded along a ridge or flat, drawn to one point. */
   function blade(folded: boolean, point: (u: number, v: number) => Sample) {
@@ -163,8 +172,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
     const skin = barkSkin(path, radius, upright)
     // The ring a root flare leans on, for a trunk with one more ring under its end.
     const flare = rows && rows[0] < 0 ? rows[2] : undefined
-    tubes.push([pos.length / 3, sides, steps])
-    patch(sides, steps, (u, v) => {
+    const first = pos.length / 3
+    const drawn = patch(sides, steps, (u, v) => {
       const grown = join?.(u, Math.round(v * steps)),
         t = grown?.t ?? Math.max(0, v),
         other = grown?.of
@@ -190,7 +199,8 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
         vein: -1 - (other?.hush ?? hush?.(p) ?? 0),
         ...lights?.(t),
       }
-    }, rows)
+    }, rows, !!join)
+    tubes.push([first, ...drawn])
   }
   /**
    * Where a limb's rings stand: close together where `busy` is high, so a curve is drawn with the
@@ -379,7 +389,7 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
             origin = twig(0.25 + (0.72 * l) / n)
           const reach = size * (0.52 + 0.58 * random())
           const lift = size * (0.24 + (0.6 * l) / n + 0.23 * random())
-          blade(tier !== 2, (u, v) => {
+          blade(tier !== 2 && !coarse, (u, v) => {
             const p = polar(
               angle,
               reach * v,
@@ -527,7 +537,8 @@ export function buildGlacialVariants() {
   return species.map((kind) => {
     const hero = grow(kind, 0, 802),
       mid = grow(kind, 1, 802),
-      far = grow(kind, 2, 802)
+      far = grow(kind, 2, 802),
+      cast = grow(kind, 1, 802, true)
     const box = hero.boundingBox!.clone().union(mid.boundingBox!).union(far.boundingBox!)
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(
@@ -535,7 +546,7 @@ export function buildGlacialVariants() {
       (box.max.y - box.min.y) / 2,
       Math.max(-box.min.z, box.max.z),
     )
-    return { kind, hero, mid, far, centerY, radius }
+    return { kind, hero, mid, far, cast, centerY, radius }
   })
 }
 export type BuiltGlacialVariant = ReturnType<typeof buildGlacialVariants>[number]

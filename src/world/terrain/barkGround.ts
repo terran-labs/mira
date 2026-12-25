@@ -183,34 +183,47 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   footSky: N = varying(footSkyAt)
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
+  /** 1 where the wood is drawn as the ground itself, for a plant that reads the ground it stands in. */
+  private barkRoot: N = null
 
   /**
    * `wood` is 1 on bark and 0 elsewhere, from the mesh. `look` is the world. `dusk` is 0 by day.
    * `upright` is what has its far side lit, where that is more than the bark. `top` is the share of
    * its ground's colour a trunk keeps above its foot, and `fade` how many metres up that is reached.
+   * `foot` is for a plant that reads the very ground it stands in. Its `colour` takes the place of the
+   * world's mean soil, and where `share` is 1 the wood is that ground and nothing else, without ribs or
+   * a night light of its own, so no line shows where the two meet (#568). Both are read per pixel.
    */
-  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
+  bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE, foot }: { upright?: N; top?: number; fade?: N; foot?: { colour: N; share: N } } = {}): void {
     const { soil, sand } = groundTones(look)
     const up = positionGeometry.y
+    const share = barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)
+    if (foot) {
+      this.barkGround = vec4(foot.colour, mix(varying(share), 1, foot.share))
+      this.barkNight = upright.mul(dusk).mul(foot.share.oneMinus())
+      this.barkRoot = foot.share
+      return
+    }
     // The ground is taken to pass through the plant's own foot.
     const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
     // The Mire's shore is its soil, near enough.
     const plain = tone(soil).distanceTo(tone(sand)) < 0.05
     const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
-    this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
+    this.barkVertex = vec2(sandy, share)
     this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
     this.barkNight = upright.mul(dusk)
   }
 
   /**
-   * Two numbers a pixel reads, in one input with the foot's share of the sky. The Desert's and the Archipelago's
-   * plants have no input left for that alone. Call it before `rootInGround`, and read the pair in a pixel only: it
-   * is written once the vertex is placed.
+   * Three numbers a pixel reads, in one input with the foot's share of the sky. The Desert's, the Archipelago's and
+   * the Mire's plants have no input left for that alone, nor for how far they are through a change of shape
+   * (`lodFade`, #1015). Call it before `rootInGround`, and read the three in a pixel only: they are written once the
+   * vertex is placed.
    */
-  sharedInput(pair: N): N {
-    const input = varying(vec3(pair, footSkyAt))
-    this.footSky = input.z
-    return input.xy
+  sharedInput(own: N): N {
+    const input = varying(vec4(own, footSkyAt))
+    this.footSky = input.w
+    return input.xyz
   }
 
   // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
@@ -224,7 +237,8 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
     super.setupDiffuseColor(builder)
     if (!this.barkGround) return
     // Its own light and dark places, drawn in the ground's colour.
-    barkForm.assign(diffuseColor.g.sqrt().mul(1.3).add(0.5))
+    const form = diffuseColor.g.sqrt().mul(1.3).add(0.5)
+    barkForm.assign(this.barkRoot ? mix(form, 1, this.barkRoot) : form)
     ;(diffuseColor as N).rgb.assign(mix(diffuseColor.rgb, this.barkGround.rgb.mul(barkForm), this.barkGround.a))
   }
 
