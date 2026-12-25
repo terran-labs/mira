@@ -542,7 +542,7 @@ const alignOf = (lx: number, lz: number, faceX: number, faceZ: number): number =
 
 /**
  * Whether the causeway off one end of a wet place takes a driver to land they can drive on. Nothing stands up through it,
- * and for SHORE_WALK on from its shore there is no wall, no drop and no water too deep for wheels: a bank with the sea
+ * and for SHORE_WALK on from its shore there is no wall, no drop and no water or lava, however shallow: a bank with the sea
  * behind it is no shore. One side of the way may be closed there, never the middle: turned down for a rock at one edge,
  * two of eight drowned worlds got a deck twelve metres in the air instead. Nothing built stands in the way either, past
  * where the walk of the approach looks. (dx, dz) points out of that end, whose deck stops `deck` metres from the opening.
@@ -557,7 +557,7 @@ function comesAshore(g: ArchGround, x: number, z: number, dx: number, dz: number
     const past = d - shore
     for (let lane = 0; lane < WAY_LANES.length; lane++) {
       const px = x + dx * d - dz * WAY_LANES[lane], pz = z + dz * d + dx * WAY_LANES[lane], h = g.heightAt(px, pz)
-      if (past < 0 ? h <= sill : Math.abs(h - sill) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * past && !(g.liquidAt(px, pz) - h > WADE)) continue
+      if (past < 0 ? h <= sill : Math.abs(h - sill) <= ARCH_WALL_STEP + ARCH_WALL_GRADE * past && g.liquidAt(px, pz) === -Infinity) continue
       closed |= 1 << lane
       if (past <= -STEP || closed & 1 || closed === 6) return false
     }
