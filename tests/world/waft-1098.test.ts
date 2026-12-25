@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { GLSLNodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
+import { describe, expect, it, vi } from 'vitest'
+import { GLSLNodeBuilder, NodeBuilder, PerspectiveCamera, Raycaster, Scene, SkinnedMesh, Vector3, WGSLNodeBuilder } from 'three/webgpu'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX } from '../../src/vehicles/effects/lampDarkGround'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -106,6 +106,9 @@ it('holds the pose and light through a pause, then removes the gardener with the
 
 it('draws the eyes and translucent petals in headlights without turning the pupils grey', () => {
   const body = createBody(51, ['near'])
+  // The offline builder has no device to ask how many joint matrices fit.
+  const builder = NodeBuilder.prototype as NodeBuilder & { getUniformBufferLimit(): number }
+  const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
   try {
     const groundBoost = new RegExp('1\\.0, ' + LAMP_DARK_GAIN_MAX + '\\.0 \\)')
     for (const [name, Builder] of [['wgsl', WGSLNodeBuilder], ['glsl', GLSLNodeBuilder]] as const) {
@@ -115,7 +118,10 @@ it('draws the eyes and translucent petals in headlights without turning the pupi
         if (name === 'wgsl') expect(fragment).not.toMatch(groundBoost)
       }
     }
-  } finally { body.dispose() }
+  } finally {
+    limit.mockRestore()
+    body.dispose()
+  }
 })
 
 describe('the Waft on the stand', () => {
