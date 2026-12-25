@@ -15,6 +15,7 @@ import { wrapDistance } from '../../shared/wrap'
 import { faunaRange } from '../../shared/faunaParams'
 import { seaLevel, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { leadPlanOf, nearestLead } from '../../src/world/terrain/seaLeads'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -482,13 +483,19 @@ describe('the mounted family', () => {
   it('holds still while paused, keeps within its triangle budgets and leaves nothing registered on dispose', () => {
     const { data, sampler } = glacial(373048)
     const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
-    const state = { scene, camera, isPaused: false }
+    const precompile: { precompileMeshes(): Iterable<THREE.Mesh> }[] = []
+    const state = { scene, camera, isPaused: false, add(system: typeof precompile[number]) { precompile.push(system) } }
     const game = state as unknown as Game
     let now = 1_800_000_000
     setDayClock(() => now)
     const before = wildlifeSourceCount()
     const fauna = createIceFauna({ data, game, sampler })
     try {
+      // A lead may open after entry. Its transparent trail must draw under water
+      // from below and be ready before the player first sees the seal.
+      const track = scene.getObjectByName('Seal trail')!
+      expect(waterSortOf(track)).toBe('before')
+      expect(precompile.flatMap(system => [...system.precompileMeshes()])).toContain(track)
       const plan = fauna.plan()
       // Stand the camera by the first file's home so its birds are drawn.
       const [hx, hz] = plan.files[0].home
