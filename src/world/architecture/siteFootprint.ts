@@ -143,14 +143,14 @@ function standingParts(plan: SpaceBasePlan, place: (x: number, z: number) => rea
   return parts
 }
 
-/** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz). */
-const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number): boolean =>
+/** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz), with this much to spare (m). */
+const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number, spare = 0): boolean =>
   standing.some(p => {
     const u = p.x - x, v = p.z - z
-    if (Math.abs(u) > LANDING_VIEW || Math.abs(v) > LANDING_VIEW) return false
+    if (Math.abs(u) > LANDING_VIEW + spare || Math.abs(v) > LANDING_VIEW + spare) return false
     const d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
-    return d < LANDING_ROOM ? p.top > y + 0.5
-      : d < LANDING_VIEW && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
+    return d < LANDING_ROOM + spare ? p.top > y + 0.5
+      : d < LANDING_VIEW + spare && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
   })
 
 /**
@@ -197,7 +197,8 @@ function planLanding(
     // One for every vehicle a world holds.
     if (spots.length < MAX_WORLD_VEHICLES) continue
     // Those with as clear a view as the landing go to the first who join. On public Ice the second faced a column (#1119).
-    const blocked = spots.map(spot => inTheWay(standing, { ...spot, y }, dx, dz))
+    // A metre to spare: a deck is built up to 0.4 m outside the points that stand for its rim here.
+    const blocked = spots.map(spot => inTheWay(standing, { ...spot, y }, dx, dz, 1))
     return { grade, spots: [...spots.filter((_, i) => !blocked[i]), ...spots.filter((_, i) => blocked[i])] }
   }
   return null
