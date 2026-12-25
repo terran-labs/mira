@@ -350,7 +350,8 @@ export class ProceduralTerrain implements Terrain {
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: this.faunaClear,
+      clear: !reserved.length ? clear : (x, z, r) => clear(x, z, r) &&
+        reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       open: openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor]),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
