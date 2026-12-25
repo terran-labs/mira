@@ -268,9 +268,9 @@ describe.each([false, true])('Goat family, mobile %s', mobile => {
 // A bone that passed level turned half round about its own length in one frame, and the coat wrung round with it: on a
 // kid about once a second (#1148). Somebody sees that as a leg that flickers.
 it('turns no bone of a leg far in one frame, on its rounds or at rest, on the flat, uphill and down', () => {
-  // A kid's legs swing a third faster than its mother's. On its rounds of a real world (seed 894493) no bone passes 51
+  // A kid's legs swing a third faster than its mother's. On its rounds of a real world (seed 894493) no bone passes 53
   // degrees; at a full bound straight up or down the steepest slope here, a foreleg folded under the shoulder gets to
-  // 77. That is quick, and no flip: a flip is 180.
+  // about 75. That is quick, and no flip: a flip is 180.
   const MOST = 60, STEEP_KID = 80, FRAME = 1 / 60
   const palette = materials(true), batch = new FaunaBatch(), top = new THREE.Group()
   let rise = 0
