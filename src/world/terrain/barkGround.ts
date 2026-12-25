@@ -5,7 +5,8 @@
  * the surrounding terrain environment. I love it when vegetation glows, but I don't love it when
  * the bark of glowing trees fails to match the terrain they are planted in."
  *
- * Three things kept a trunk apart from its ground, and all are put right here for every world:
+ * Three things kept a trunk apart from its ground, and all are put right here for the Archipelago, the
+ * Mire and the Desert, whose plants call `bark()`:
  *
  *  - Its colour was picked for the plant. Bark now takes its ground's colour from the root up,
  *    all of it at the foot and a share of it to the top, and keeps its own ribs and rings as
@@ -178,6 +179,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
 
   override setupLightingModel(): T.PhysicalLightingModel {
     // All bark takes some of its ground's colour, and nothing else does: that says what is wood.
+    // So the ground colour slider at 0 also ends this light for the Mire and the Desert. The Archipelago's wood comes from its mesh.
     return new NightBarkLighting(this.barkNight, this.barkGround && this.barkGround.a.mul(8).min(1), barkForm)
   }
 }
