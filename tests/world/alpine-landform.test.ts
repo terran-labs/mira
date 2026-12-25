@@ -14,13 +14,15 @@ const alpine = PLANETS.find(planet => planet.id === 'alpine')!
 describe('Alpine launch landforms', () => {
   it.each([[1, 1], [373048, 1], [1, 2], [373048, 2]])(
     'shapes seed %i with relief %i while preserving road shoulders, occupied arrivals and water beds', (seed, alpineRelief) => {
-    const snapshot: { heights?: Float32Array; roadDist?: Float32Array } = {}
+    const snapshot: { heights?: Float32Array; roadMarksKept?: boolean } = {}
     const passes = defaultPasses().map(pass => pass === alpineLandformPass ? {
       name: pass.name,
       run(data: TerrainData) {
         snapshot.heights = data.heights.slice()
-        snapshot.roadDist = data.roadDist.slice()
+        const roadDist = data.roadDist.slice()
         pass.run(data)
+        // Read as this pass ends: a later one marks each road's turnaround as road (#1009).
+        snapshot.roadMarksKept = data.roadDist.every((distance, i) => distance === roadDist[i])
       },
     } : pass)
     const legacy = { ...settingsForRecipe(alpine), alpineAscent: 1, treeCover: 0.7 }
@@ -38,7 +40,7 @@ describe('Alpine launch landforms', () => {
     const changed = data.heights.some((height, i) => height !== native[i])
     expect(changed).toBe(true)
     expect(data.heights.every((height, i) => height <= native[i])).toBe(true)
-    expect(data.roadDist.every((distance, i) => distance === snapshot.roadDist?.[i])).toBe(true)
+    expect(snapshot.roadMarksKept).toBe(true)
 
     const { cell, resolution: n } = data
     const shoulder = ROAD_FLAT_HALF + ROAD_SHOULDER, core = shoulder + cell * Math.SQRT2
