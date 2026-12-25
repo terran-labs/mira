@@ -231,14 +231,23 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
     const cabin = new RAPIER.Cuboid(CABIN_HALF, (LANE_TOP - LEV_SHOULDER) / 2 + 0.01, LEV_HALF_L)
     const filter = groups(GROUP_ALL, GROUP_TERRAIN)
     const a = { x: 0, z: 0 }, b = { x: 0, z: 0 }, m = { x: 0, z: 0 }
-    /** True where a Leviathan-sized box centred at world (x, z), heading yaw, touches carved rock. */
+    /**
+     * True where a Leviathan-sized box centred at world (x, z), heading yaw, touches carved rock. It
+     * lies along the floor as the truck does: held level in a tunnel that falls 4 to 8 degrees its
+     * raised end reached half a metre into a roof no truck comes near (#542).
+     */
     const blockedAt = (x: number, z: number, yaw: number): boolean => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw)
-      // The body rides on the highest of its ends and middle, so a crest or dip does not read as rock.
-      const floor = Math.max(ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L), ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L), ground.heightAt(x, z))
-      const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
-      return Boolean(physics.intersectionWithShape({ x, y: floor + (LEV_SHOULDER + UNDER_GAP) / 2, z }, rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
-        || Boolean(physics.intersectionWithShape({ x, y: floor + (LANE_TOP + LEV_SHOULDER) / 2, z }, rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+      const rear = ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L), front = ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L)
+      const tilt = Math.atan2(rear - front, 2 * LEV_HALF_L)
+      // It rides on the higher of its middle and the line between its ends, so a crest or dip does not read as rock.
+      const floor = Math.max(ground.heightAt(x, z), (rear + front) / 2)
+      const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sx = Math.sin(tilt / 2), cx = Math.cos(tilt / 2)
+      const rot = { x: cy * sx, y: sy * cx, z: -sy * sx, w: cy * cx }
+      const touches = (box: RAPIER.Cuboid, up: number): boolean => Boolean(physics.intersectionWithShape(
+        { x: x + fx * Math.sin(tilt) * up, y: floor + Math.cos(tilt) * up, z: z + fz * Math.sin(tilt) * up },
+        rot, box, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+      return touches(body, (LEV_SHOULDER + UNDER_GAP) / 2) || touches(cabin, (LANE_TOP + LEV_SHOULDER) / 2)
     }
 
     // 1. The carved rock: a Leviathan box at every metre of every lane touches no collider triangle.
