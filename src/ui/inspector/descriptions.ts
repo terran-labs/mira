@@ -156,6 +156,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.eyeMotion': 'Rey blinks and glances toward turns and nearby riders. Turn this off to keep his eyes still.',
   'rey.clothValue': 'Lighten or darken the soft suit and cape together. The hard plates keep their color.',
   'rey.tailoring': 'Set the relief of the woven cloth, seams, creases and worn edges on the nearest model.',
+  'rey.weave': 'Show the fine threads up close. The seams and creases stay visible when this is off.'
   'rey.amberGlow': 'Set the light inside the amber as Rey breathes after dusk. Daylight keeps the stone unlit.',
   'rey.fingerCurl': 'How far Rey curls his fingers when his hands are free. His grip and wave stay the same.',
   'rey.turnLead': 'How far Rey looks into a turn before his shoulders follow.',

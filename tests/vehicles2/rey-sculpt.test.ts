@@ -4,7 +4,7 @@ import { params } from '../../shared/params'
 import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
-import { reyBootSize, reyFaceDepth, reyFingerLength } from '../../src/vehicles/rey/params'
+import { reyBootSize, reyFaceDepth, reyFingerLength, reyWeave } from '../../src/vehicles/rey/params'
 import { buildSculpt, REY_SCULPT_SOLE_Y, type ReySculpt } from '../../src/vehicles/rey/sculpt'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
@@ -84,15 +84,30 @@ describe('Rey sculpt', () => {
       }
     })
     const prior = vehicleShading.value
+    const priorWeave = reyWeave.value
     let removeShowroom: (() => void) | undefined
     // The skinned head asks the offline builder how many bone matrices fit.
     const builder = T.NodeBuilder.prototype as T.NodeBuilder & { getUniformBufferLimit(): number }
     const limit = vi.spyOn(builder, 'getUniformBufferLimit').mockReturnValue(65536)
     try {
+      params.set(reyWeave.def.id, false)
       params.set(vehicleShading.def.id, 2)
       removeShowroom = applySharedPlainShowroom(sceneRoot)
       const [near, middle, far] = fixtures
       const head = near.head!
+      // Mobile shares one vehicle tier between Medium and High. A player
+      // upgrading must see threads, but an Auto drop must reuse the warm program.
+      const medium = near.body.material
+      const panel = near.body.geometry.getAttribute('reyPanel')
+      expect(panel).toBeDefined()
+      expect(Array.from({ length: panel.count }, (_, i) => panel.getZ(i)).some(n => n < 0)).toBe(true)
+      expect(Array.from({ length: panel.count }, (_, i) => panel.getW(i)).includes(-1)).toBe(true)
+      expect(buildStages(near.body, T.WGSLNodeBuilder).vertex).toContain('reyPanel')
+      params.set(reyWeave.def.id, true)
+      const high = near.body.material
+      expect(high).not.toBe(medium)
+      params.set(reyWeave.def.id, false)
+      expect(near.body.material).toBe(high)
       expect(head.material).toBe(middle.body.material)
       // Distant and ordinary vehicle meshes have no bind pattern to feed the suit shader.
       expect(near.body.material).not.toBe(far.body.material)
@@ -105,11 +120,13 @@ describe('Rey sculpt', () => {
         const suit = buildStages(near.body, Builder)
         expect(shaderScopeErrors(suit.vertex, suit.fragment, language)).toEqual([])
         expect(suit.vertex).toContain('reyPattern')
+        expect(suit.vertex).toContain('reyPanel')
         expect(far.body.geometry.hasAttribute('reyPattern')).toBe(false)
       }
     } finally {
       limit.mockRestore()
       removeShowroom?.()
+      params.set(reyWeave.def.id, priorWeave)
       params.set(vehicleShading.def.id, prior)
       for (const { sculpt } of fixtures) sculpt.dispose()
     }

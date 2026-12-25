@@ -1,10 +1,10 @@
 import * as T from 'three/webgpu'
-import { Fn, If, abs, attribute, dot, float, fwidth, length, max, mix, normalView, positionGeometry,
-  positionView, positionViewDirection, sin, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, abs, attribute, dot, float, fwidth, length, max, mix, normalView,
+  positionView, positionViewDirection, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import { headlightLevel } from '../../world/headlightDaylight'
 import { mergedSurfaces, packedFinishes, standardEmission } from '../skins/mergeStatic'
 import { bumpNormal } from '../skins/showroom'
-import { reyAmberGlow, reyTailoring } from './params'
+import { reyAmberGlow, reyTailoring, reyWeave } from './params'
 import type { ReySkeleton } from './skeleton'
 
 const { smoothstep: ramp, clamp } = T.MathUtils
@@ -15,11 +15,14 @@ function preparePattern(parts: T.BufferGeometry[], cuts: number[], suit: number,
   const edges: number[][] = []
   for (const part of parts) {
     const plate = part.userData.reyPlate
-    const { position: p, uv: tex, surfaceId } = part.attributes
-    for (let i = 0; i < p.count; i++) tex.setXY(i, 0, 0)
-    if (part.userData.reyLens && surfaceId.getX(0) !== gold) {
-      for (let i = 0; i < p.count; i++) tex.setXY(i, 0, -2)
-    }
+    const { position: p, surfaceId } = part.attributes
+    // The showroom discards unused UVs. Spend the same eight bytes on bind
+    // coordinates, hinge weight and edge tint. Only amber uses the -1 tag.
+    part.deleteAttribute('uv')
+    const panel = new T.Int16BufferAttribute(new Int16Array(4 * p.count), 4, true)
+    part.setAttribute('reyPanel', panel)
+    const amber = part.userData.reyLens && surfaceId.getX(0) !== gold
+    for (let i = 0; i < p.count; i++) panel.setXYZW(i, p.getX(i), p.getY(i), 0, amber ? -1 : 0)
     if (!plate) continue
     const { count, rings } = plate
     const tint = rings === 4 ? [-.72, -.51, .36, .022] : [-.49, .16]
@@ -30,14 +33,14 @@ function preparePattern(parts: T.BufferGeometry[], cuts: number[], suit: number,
       edges.push([x, y, z, dx, dy, dz, 1 / Math.max(1e-9, dx * dx + dy * dy + dz * dz)])
       for (let k = 0; k < rings; k++) {
         const highlight = tint[k] > 0 ? .77 + .23 * Math.cos(3.1 * j + 1.74 * k) : 1
-        tex.setY(j + count * k, tint[k] * highlight)
+        panel.setW(j + count * k, tint[k] * highlight)
       }
     }
   }
   // Millimetre-scale piping and two signed distances to fold valleys.
   // The fourth component is interpolated in the same bind frame as the other three.
   for (const part of parts) {
-    const { position: p, uv: tex, surfaceId } = part.attributes
+    const { position: p, reyPanel: panel, surfaceId } = part.attributes
     const lines = new T.Int16BufferAttribute(new Int16Array(4 * p.count), 4, true)
     part.setAttribute('reyPattern', lines)
     if (!part.userData.reySuit) continue
@@ -65,21 +68,24 @@ function preparePattern(parts: T.BufferGeometry[], cuts: number[], suit: number,
         mask = ramp(x, .10, .147)
         const ankle = y < -.54
         fold = -ramp(z, -.036, .03) * (ankle ? ramp(-y, .534, .621) : 1 - ramp(Math.abs(y + .45), .046, .09))
-        a = ankle ? y + .642 - .28 * (x - .115) : y + .48 - .33 * (x - .115)
-        b = ankle ? y + .616 + .24 * (x - .115) : y + .444 + .17 * (x - .115)
+        // Keep the same sign across the gap between two sets of creases.
+        // A change of sign would draw a third set across the shin or ribs.
+        a = ankle ? -y - .642 + .28 * (x - .115) : y + .48 - .33 * (x - .115)
+        b = ankle ? -y - .616 - .24 * (x - .115) : y + .444 + .17 * (x - .115)
       } else {
         mask = (1 - ramp(y, .335, .40)) * ramp(x, .066, .11)
         if (y > .24) {
           fold = ramp(x, .093, .155) * ramp(y, .24, .33) * (1 - ramp(y, .383, .46))
-          a = y - .342 - (x - .158) * .64
-          b = y - .31 - (x - .158) * 1.02
+          a = .342 - y + (x - .158) * .64
+          b = .31 - y + (x - .158) * 1.02
         } else {
           fold = ramp(x, .042, .135) * ramp(y, .066, .109) * (1 - ramp(y, .167, .243))
           a = y - .111 + (x - .11) * .15 + z * .055
           b = y - .151 + (x - .11) * .44 + z * .19
         }
       }
-      tex.setXY(i, fold, shadow)
+      panel.setZ(i, fold)
+      panel.setW(i, shadow)
       lines.setXYZW(i, seam, mask, a, b)
     }
   }
@@ -98,9 +104,18 @@ function flex(joint: T.Bone): number {
 export function tailor(parts: T.BufferGeometry[], cuts: number[], suit: number, gold: number,
   material: T.MeshStandardNodeMaterial, rig: ReySkeleton) {
   preparePattern(parts, cuts, suit, gold)
-  const apply = (m: T.MeshStandardNodeMaterial) => shadeSuit(m, suit)
-  packedFinishes.set(mergedSurfaces.get(material)!, { key: '|reySuit' + suit, apply })
-  apply(material) // The laboratory draws the authored material directly.
+  // Cold Medium omits the weave graph. Once drawn on High, a downward
+  // Auto step just turns off its uniform without compiling during play.
+  let woven = false
+  packedFinishes.set(mergedSurfaces.get(material)!, {
+    get key() {
+      woven ||= reyWeave.value
+      return '|reySuit' + suit + (woven ? '|weave' : '')
+    },
+    upgrade: id => id === reyWeave.def.id && !woven && reyWeave.value,
+    apply: m => shadeSuit(m, suit, woven),
+  })
+  shadeSuit(material, suit, true) // The laboratory draws the authored material directly.
   standardEmission.add(material.emissiveNode!)
   const bend = new T.Vector4()
   return (body: T.Object3D, breath: number) => {
@@ -112,26 +127,26 @@ export function tailor(parts: T.BufferGeometry[], cuts: number[], suit: number, 
 
 // All measurements below are in the original bind pose. Only the footprint
 // uses the moving surface. The threads cannot swim when Rey twists his wrist.
-function shadeSuit(m: T.MeshStandardNodeMaterial, suit: number) {
+function shadeSuit(m: T.MeshStandardNodeMaterial, suit: number, woven: boolean) {
   const bends = uniform(zero).onObjectUpdate(({ object }) => object && hinges.get(object) || zero)
   const strength = uniform(1).onRenderUpdate(() => reyTailoring.value)
   const light = uniform(0).onObjectUpdate(({ scene, object }) => {
     const night = scene ? headlightLevel(scene as T.Scene) : 0
     return night * reyAmberGlow.value * (.18 + .075 * (object && breathing.get(object) || 0))
   })
-  const pos = positionGeometry.toVarying('vReyRest')
+  const pos = attribute<'vec4'>('reyPanel', 'vec4')
   const line = attribute<'vec4'>('reyPattern', 'vec4')
   const cloth = attribute<'float'>('surfaceId', 'float').round().equal(suit)
-  const stone = uv().y.lessThan(-1)
+  const stone = pos.w.lessThan(-.85)
   const span = length(fwidth(positionView)).mul(.707).toVar()
-  const facing = abs(dot(normalView, positionViewDirection)).toVar()
+  const weave = woven ? uniform(1).onRenderUpdate(() => Number(reyWeave.value)) : null
   const detail = Fn(() => {
     const tint = float(1).toVar(), height = float(0).toVar()
     If(cloth, () => {
       const y = pos.y, rear = y.lessThan(-.19)
       const side = pos.x.lessThan(0)
       const bend = rear.select(side.select(bends.z, bends.w), side.select(bends.x, bends.y))
-      const crease = uv().x
+      const crease = pos.z
       const load = max(crease, crease.negate().mul(bend)).mul(smoothstep(.004, .014, span).oneMinus()).toVar()
       If(load.greaterThan(.001), () => {
         // Two creases close together, with a third, smaller return at a bent elbow.
@@ -149,17 +164,21 @@ function shadeSuit(m: T.MeshStandardNodeMaterial, suit: number) {
       const width = max(.0013, span.mul(.60))
       const groove = smoothstep(.001, width.add(.0026), abs(line.x.sub(.0034))).oneMinus()
       const ridge = smoothstep(.00045, width.add(.0028), abs(line.x.add(.0018))).oneMinus()
-      const thread = smoothstep(.0015, .0043, span.div(max(.07, facing.mul(facing)))).oneMinus()
       tint.addAssign(pipe.mul(ridge.mul(.43).sub(groove.mul(.30))))
       height.addAssign(pipe.mul(ridge.mul(.0014).sub(groove.mul(.0007))))
-      If(thread.greaterThan(0), () => {
-        const axis = abs(pos.x).mul(.7).add(pos.z.mul(.71))
-        const warp = sin(axis.add(y.mul(.38)).mul(793))
-        const weft = sin(y.sub(axis.mul(.46)).mul(937))
-        tint.addAssign(thread.mul(warp.mul(.047).add(weft.mul(.051)).add(warp.mul(weft).mul(.036))))
-      })
+      if (weave) {
+        const facing = abs(dot(normalView, positionViewDirection))
+        const near = smoothstep(5, 9, length(positionView)).oneMinus()
+        const thread = smoothstep(.0015, .0043, span.div(max(.07, facing.mul(facing)))).oneMinus().mul(near).mul(weave)
+        If(thread.greaterThan(0), () => {
+          const axis = abs(pos.x).mul(.7).add(line.x.mul(.71))
+          const warp = sin(axis.add(y.mul(.38)).mul(793))
+          const weft = sin(y.sub(axis.mul(.46)).mul(937))
+          tint.addAssign(thread.mul(warp.mul(.047).add(weft.mul(.051)).add(warp.mul(weft).mul(.036))))
+        })
+      }
     })
-    const lip = stone.select(0, uv().y)
+    const lip = stone.select(0, pos.w)
     return vec2(tint.add(lip).sub(1).mul(strength).add(1).max(.04), height.mul(strength))
   })().toVar()
 

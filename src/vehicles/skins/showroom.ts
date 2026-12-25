@@ -2290,8 +2290,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const owner = heatOwner(root)
   const heated = Boolean(owner)
   const look: VehicleLook = { flakes: 1 }
+  const finishUpgrades: ((id: string) => boolean)[] = []
   for (const e of entries) {
     const sources = mergedSurfaces.get(e.source) ?? [e.source]
+    const upgrade = packedFinishes.get(sources)?.upgrade
+    if (upgrade) finishUpgrades.push(upgrade)
     const paint = { sources, accent, look }
     setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint)
     // Procedural showroom vehicle shaders (all except track belts and textured parts) never read uv.
@@ -2747,8 +2750,9 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
-    if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
-      // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.
+    if (id === paintCanopy.def.id || id === paintMetallic.def.id ||
+        finishUpgrades.some(upgrade => upgrade(id))) {
+      // This setting changes the program for a canopy, metallic paint or authored finish.
       use(0)
       lastBoundTier = -1
       endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1

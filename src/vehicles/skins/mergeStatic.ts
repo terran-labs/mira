@@ -10,6 +10,7 @@ export const mergedSurfaces=new WeakMap<T.Material,T.MeshStandardMaterial[]>()
  * programs, while every instance of that finish still shares one material. */
 export const packedFinishes=new WeakMap<readonly T.MeshStandardMaterial[],{
   key:string
+  upgrade?:(id:string)=>boolean
   apply:(material:T.MeshStandardNodeMaterial)=>void
 }>()
 /** Module-cached geometries that outlive individual vehicles and must not be disposed by mergeStatic. */

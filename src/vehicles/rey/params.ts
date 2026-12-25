@@ -16,6 +16,7 @@ export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face dept
 export const reyEyeMotion = defineParam({ id: 'rey.eyeMotion', label: 'Blinks and glances', group: 'Rey', scope: 'client', default: true })
 export const reyClothValue = defineParam({ id: 'rey.clothValue', label: 'Cloth brightness', group: 'Rey', scope: 'client', default: 1, min: .4, max: 1.8, step: .05 })
 export const reyTailoring = defineParam({ id: 'rey.tailoring', label: 'Seams and creases', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1.5, step: .05 })
+export const reyWeave = defineParam({ id: 'rey.weave', label: 'Woven cloth', group: 'Rey', scope: 'client', default: true })
 export const reyAmberGlow = defineParam({ id: 'rey.amberGlow', label: 'Amber after dusk', group: 'Rey', scope: 'client', default: 1, min: 0, max: 2, step: .05 })
 export const reyFingerCurl = defineParam({ id: 'rey.fingerCurl', label: 'Resting finger curl', group: 'Rey', scope: 'client', default: 1, min: 0, max: 2, step: .05 })
 export const reyFingerLength = defineParam({ id: 'rey.fingerLength', label: 'Finger length', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.25, step: 0.01 })

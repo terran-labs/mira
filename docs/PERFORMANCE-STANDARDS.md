@@ -483,6 +483,12 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
+Rey's near suit keeps the creases and piping at Medium. High and above add fine threads
+that fade at grazing angles and disappear by nine metres. Mobile Medium and High share
+one vehicle tier, so `rey.weave` selects the thread detail independently. Starting on
+Medium omits the thread calculations from the shader. An automatic drop from High
+turns them off in the existing program to avoid compiling a replacement during play.
+
 - **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
   shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
   Enforced by `tools/gl-error-probe.mjs`, one of the release
