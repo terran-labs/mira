@@ -23,6 +23,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import type { TerrainData } from '../../terrain/generate'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { mireSites } from '../../terrain/mireFlora/grove'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { madeGround } from '../../terrain/madeGround'

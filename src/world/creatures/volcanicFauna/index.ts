@@ -198,7 +198,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     const at = disposed || animal !== 'tortoise' ? undefined : planWhereabouts(plan, 0, 0, t, land)
     return at && { ...at, tall: TORTOISE_TALL * group.members[0].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
   }
-  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts, stays }
   top.userData.fauna = handle
   return handle
 }
