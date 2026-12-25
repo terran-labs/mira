@@ -286,6 +286,8 @@ export class ProceduralTerrain implements Terrain {
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
+  /** Steps of the rebuild that belong to others (`buildsWithGround`), by name. */
+  private readonly builders = new Map<string, () => Iterator<unknown>>()
   private readonly unsubscribe: () => void
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
@@ -1307,10 +1309,11 @@ export class ProceduralTerrain implements Terrain {
   private rebuildEnded(): void {
     if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
   }
-  /** What a system waits for it yields, and that is waited for here too. */
   private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
-    if (!this.spreadsSlowWork) return
-    const steps = system.slowSteps()
+    if (this.spreadsSlowWork) yield* this.pieces(name, system.slowSteps())
+  }
+  /** What a system waits for it yields, and that is waited for here too. */
+  private *pieces(name: string, steps: Iterator<unknown>): Generator<SliceStep> {
     try {
       for (let more = true; more;) {
         const start = longFrames.start()
@@ -1693,6 +1696,10 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       if (slow) for (const step of this.slowSteps(name, slow)) { yield step; if (superseded()) return }
       mark = performance.now()
+    }
+    for (const [name, steps] of this.builders) {
+      for (const step of this.pieces(name, steps())) { yield step; if (superseded()) return }
+      stage(name)
     }
     const coverStart = longFrames.start()
     try {
@@ -2998,6 +3005,11 @@ export class ProceduralTerrain implements Terrain {
     return () => this.listeners.delete(listener)
   }
 
+  buildsWithGround(name: string, steps: () => Iterator<unknown>): () => void {
+    this.builders.set(name, steps)
+    return () => { if (this.builders.get(name) === steps) this.builders.delete(name) }
+  }
+
   dispose(): void {
     this.disposed = true
     this.starBlooms?.dispose()
@@ -3036,6 +3048,7 @@ export class ProceduralTerrain implements Terrain {
     this.game.remove(this.marsPebbles)
     this.game.remove(this.cover)
     this.listeners.clear()
+    this.builders.clear()
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
     this.clip?.look.dispose()

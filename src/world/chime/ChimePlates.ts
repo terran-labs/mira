@@ -24,6 +24,7 @@ import type { Game, System } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import type { TerrainData } from '../terrain/generate'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { drain } from '../../core/sliced'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
@@ -58,7 +59,7 @@ export function wordSchedule(word: readonly number[], index: number, phase: numb
 }
 
 /** The land the plates stand on. Behind a crossing's picture (#993) `unseen` keeps solids asleep until they are seen. */
-type ChimeGround = Pick<Terrain, 'onRegenerate'> & { readonly data?: TerrainData; readonly unseen?: { during(make: () => void): void } | null }
+type ChimeGround = Pick<Terrain, 'onRegenerate' | 'buildsWithGround'> & { readonly data?: TerrainData; readonly unseen?: { during(make: () => void): void } | null }
 
 interface Standing { plate: AshPlate; x: number; y: number; z: number; site: number; index: number; near: boolean; distance: number; said: number; colliders: RAPIER.Collider[] }
 
@@ -69,6 +70,8 @@ export class ChimePlates implements System {
   private standing: Standing[] = []
   private words: number[][] = []
   private size = 0
+  /** Counts the times the plates were asked for: only the last is stood. */
+  private asked = 0
   private ownTime = 0
   private readonly byDistance: Standing[] = []
   private readonly schedule = { notes: [] as PlateNote[], offset: 0 }
@@ -79,7 +82,8 @@ export class ChimePlates implements System {
     this.root.name = 'chime-plates'
     freezeMatrix(this.root)
     game.scene.add(this.root)
-    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
+    // A step of the world's rebuild where it takes one: the eight shapes would otherwise all fall in the frame that brings the ground.
+    this.unsubscribeTerrain = terrain.buildsWithGround?.('chimePlates', () => this.buildSteps()) ?? terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === chimePlates.def.id || id === chimePlateTilt.def.id) this.rebuild()
     })
@@ -92,26 +96,31 @@ export class ChimePlates implements System {
   rebuild(): void {
     const { unseen } = this.terrain
     // The picture over a crossing does not have the plates: a driver would hit glass that is not there.
-    if (unseen) unseen.during(() => this.build())
-    else this.build()
+    if (unseen) unseen.during(() => drain(this.buildSteps()))
+    else drain(this.buildSteps())
   }
 
-  private build(): void {
-    this.clear()
-    if (!chimePlates.value) return
-    const data = this.terrain.data
-    if (!data) return
-    const sites = chimeSites(data)
-    if (!sites.length) return
-    this.size = data.size
+  /** A shape a piece, then all of them stood at once. Until then the old world's stand, as its rocks do. */
+  private *buildSteps(): Generator<undefined> {
+    const asked = ++this.asked, data = this.terrain.data
+    const sites = chimePlates.value && data ? chimeSites(data) : []
+    if (!data || !sites.length) { this.clear(); return }
     const tilt = (Math.min(45, Math.max(0, Number(chimePlateTilt.value) || 0)) * Math.PI) / 180
     // Kept across rebuilds: a host's change of setting must build no material in anybody's view.
     this.look ??= createChimeLook(true)
     // One poured edge for each place in a row, its own in every world.
-    this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => {
-      const variant = (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i
-      return { near: buildPlateGeometry('near', tilt, variant), far: buildPlateGeometry('far', tilt, variant) }
-    })
+    const shapes: THREE.BufferGeometry[] = []
+    for (let i = 0; i < SITE_PLATES; i++) for (const detail of ['near', 'far'] as const) {
+      yield
+      // A setting changed between two pieces, and the plates were made for it at once.
+      if (asked !== this.asked) return
+      shapes.push(buildPlateGeometry(detail, tilt, (Math.abs(Math.round(data.seed)) % 97) * SITE_PLATES + i))
+    }
+    yield
+    if (asked !== this.asked) return
+    this.clear()
+    this.size = data.size
+    this.geometries = Array.from({ length: SITE_PLATES }, (_, i) => ({ near: shapes[i * 2], far: shapes[i * 2 + 1] }))
     const tuning = plateTuning(data.seed)
     const world: RAPIER.World | undefined = this.game.world
     const yawQ = new THREE.Quaternion(), tiltQ = new THREE.Quaternion(), q = new THREE.Quaternion()
@@ -220,6 +229,7 @@ export class ChimePlates implements System {
   dispose(): void {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
+    this.asked++
     this.clear()
     this.look?.dispose()
     this.look = null

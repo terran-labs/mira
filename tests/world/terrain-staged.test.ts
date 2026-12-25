@@ -69,14 +69,14 @@ describe('a staged terrain rebuild', () => {
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),
       seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
-      listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
+      listeners: new Set(), builders: new Map(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
       colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
       meshes: { updateSteps: () => [] }, trees: { *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround'> & { rebuildSteps(token: number): Generator<unknown> }
   }
 
   /**
@@ -187,6 +187,35 @@ describe('a staged terrain rebuild', () => {
     }
     expect(unseen.wake(null, 0)).toBe(true)
     expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  /**
+   * The ash plates of a Fire world stand on its ground and are not the terrain's own. Made in the frame that brings
+   * the ground they are its longest freeze, and made apart from the rebuild a driver let go would hit glass unseen.
+   */
+  it('makes what others stand on the ground a piece at a time, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const t = page({ game: { world } })
+    t.buildsWithGround('glass', function* () {
+      while (made < 3) { yield; world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(made++, HIGH, 0)) }
+    })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    steps.next()
+    expect(made).toBe(0)
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([3, 3])
   }, 60_000)
 
   // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.

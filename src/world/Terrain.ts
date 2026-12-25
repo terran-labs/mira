@@ -265,6 +265,12 @@ export interface Terrain {
    */
   onRegenerate?(listener: () => void): () => void
   /**
+   * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
+   * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
+   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   */
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
+  /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
