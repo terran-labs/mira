@@ -15,6 +15,9 @@ const quill = color(0x190f18)
 export function wing(body: Group, side: number, plum: Plumage) {
   const reach = plum.span / (2 * plum.length) - shoulder
   const span = side * reach
+  // A broad hand needs more overlap at the wrist. Align its shafts
+  // with the forearm before their trailing edges meet in the fold.
+  const slide = .08 * smooth(edge(wristAt,0) - edge(wristAt,1),.38,.45)
   const arm = joint(body, 'Shoulder', 0, height, side * shoulder)
   const elbow = joint(arm, 'Elbow', 0, 0, span * elbowAt)
   const wrist = joint(elbow, 'Wrist', 0, 0, span * (wristAt - elbowAt))
@@ -76,8 +79,8 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // The feathers slide across the returning forearm. Keep their shafts
     // closer to parallel than the bones so neither edge pinches shut.
     coverts.rotation.set(0, side * (close - .39 * overlap + .09 * crook), -.74 * pack - .4 * overlap)
-    inner.rotation.y = -side * .35 * crook
-    hand.rotation.y = side * .21 * crook
+    inner.rotation.y = -side * (.35 + slide) * crook
+    hand.rotation.y = side * (.21 + slide) * crook
     inner.rotation.z = twist + .16 * settle + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
@@ -161,6 +164,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const far = tips.length ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [3,4,4] : [8,12,14]
     const lastSecondary = tips.length ? split : .7
+    const rootBack = tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
@@ -171,7 +175,7 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const front = edge(t,0)*(1-root) + .08*root
         // The aft point of the first ring needs clearance from the
         // breast as the elbow comes in on the last part of the fold.
-        const back = edge(t,1)*(1-root) + .004*root
+        const back = edge(t,1)*(1-root) + rootBack*root
         centers.push((front + back) / 2)
         rows.push([0, height, side*shoulder + span*t, .043 - .039*t - .017*root, (front - back) / 2])
       }
@@ -201,9 +205,18 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const depth = smooth(u,.13,.22) * (1 - smooth(u,lastSecondary-.075,lastSecondary))
         v.x += .021 * depth * rim * rim * smooth(chord,.68,1)
         v.y -= .005 * depth * rim * smooth(chord,.3,.95)
+        if (!tips.length && !tier && u > lastSecondary) {
+          // The closed primaries of the pointed wing have narrow dark
+          // edges. Use the angle on the ring to follow the taper.
+          const join = smooth(u,lastSecondary,.82) * (1 - smooth(u,.96,1))
+          const vane = .5 + .5*Math.cos(6*Math.asin(flank))
+          return shade(u,chord,top,rim*(1-join) + join*(.12 + .61*vane))
+        }
       } else {
-        const inset = row <= cuts[0] ? .009 : .005
-        v.x += inset * relief * rim * smooth(chord,.77,1)
+        // Only one section between socket and wrist at this distance.
+        // Taper both ends together to keep that section facing out.
+        const inset = row <= cuts[0] ? .009 : .005*rim
+        v.x += inset * relief * smooth(chord,.77,1)
       }
       return shade(u,chord,top,rim)
     }, { axis, rings: [12,6,4][tier], steps: 1, grain: 1.4 })
