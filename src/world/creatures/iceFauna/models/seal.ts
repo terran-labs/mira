@@ -35,7 +35,7 @@ const hideColour: Paint = p => {
   // Shape both whisker pads in the cheek itself, parting them below the nose.
   const pad = smooth(x,1.04,1.16)*(1-smooth(y,.015,.084))
   p.z *= 1+.09*pad
-  p.y -= .012*pad*smooth(Math.abs(z),0,.047)
+  p.y -= pad*(.012 + .018*smooth(-y,0,.04))*smooth(Math.abs(z),0,.047)
   const belly = smooth(-y,-.02,.27)
   const coat = mix(grey,slate,smooth(y,-.04,.25))
   const cheek = smooth(x,.77,1.14)*(1-smooth(y,.004,.18))
@@ -113,9 +113,12 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   const flank = new V()
   const reach = (x:number,y:number,z:number) => Math.abs(z) - (.385 - .34*(x-.365) - 1.24*y*y)
   const skin = new Sculpt(ctx,chest,'Silver dapple',false,hide)
-  // Spend the old longitudinal samples on a rounder cross section.
-  skin.loft(profile.map(([x,y,h,w]) => [x,y,0,h,w]),hideColour,{
-    rings:28,nearRings:46,steps:2,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
+  // Split the two longest arcs under the chest at their spline midpoints.
+  const outline = ctx.mobile ? profile : [
+    ...profile.slice(0,6),[-.3475,-.0011,.3983,.4142],profile[6],[-.1025,0,.4272,.4481],...profile.slice(7),
+  ]
+  skin.loft(outline.map(([x,y,h,w]) => [x,y,0,h,w]),hideColour,{
+    rings:28,nearRings:ctx.mobile ? 46 : 48,steps:2,grain:.09,fixedUp:[0,1,0],sockets:fins.flatMap(f => [f.elbow,f.ankle]),
   })
   for (const {s,fore,wrist,hind,elbow,ankle} of fins) {
     skin.over(strand(root,hide,[
@@ -148,6 +151,10 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
   }
   skin.over(fixed(root,head))
   skin.oval([1.177,.057,0],[.032,.035,.057],velvet,0,ctx.mobile ? 14 : 10)
+  // Part the whisker pads below the nose. From a low seat the projecting
+  // muzzle rises with her chin, so the corners turn up onto the cheeks.
+  skin.loft([[1.199,.029,0,.002],[1.201,.002,0,.0026],[1.193,-.027,0,.0028],[1.176,-.058,0,.0036]],
+    mix(velvet,grey,.46),{rings:5,steps:2,near:true})
   const glass = new Sculpt(ctx,eyes,'Wet eyes',true)
   for (const s of sides) {
     skin.oval([1.201,.069,s*.022],[.008,.016,.01],0x090e17,.32,6,'only')
@@ -155,8 +162,9 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
     glass.loft([[-.015,-.003,s*.151,.034],[0,0,s*.168,.042],[.009,.002,s*.179,.031],
       [.014,.003,s*.185,.006]],0x09121f,{axis:[0,1,0],rings:13,nearRings:ctx.mobile ? 20 : 15,steps:2})
     glass.oval([.021,.016,s*.179],[.007,.007,.005],0xbfe5ff,0,6)
-    skin.loft([[1.033,-.009,s*.15,.002],[1.074,-.031,s*.122,.004],
-      [1.12,-.046,s*.10,.005],[1.17,-.049,s*.058,.005],[1.179,-.047,0,.004]],
+    skin.loft([[1.082,.036,s*.147,.0015],[1.097,.021,s*.14,.0035],
+      [1.118,-.014,s*.124,.0045],[1.139,-.046,s*.098,.005],
+      [1.161,-.068,s*.064,.005],[1.176,-.068,s*.035,.0045],[1.176,-.058,0,.004]],
     velvet,{rings:5,steps:2,near:true})
     for (let i=-1;i<=1;i++) {
       skin.tube([[1.14,.004+i*.019,s*.117,.0026],[1.179,-.004+i*.025,s*.17,.0019],
