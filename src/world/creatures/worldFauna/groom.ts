@@ -35,7 +35,8 @@ export interface Groom {
   under?(p: THREE.Vector3, uv: THREE.Vector2, n: THREE.Vector3, shade: THREE.Vector3, level: number): void
 }
 
-/** Pass the result to Sculpt.finish. Sampling order also determines the seed for the next part. */
+/** Pass the result to Sculpt.finish. Sampling order determines the seed for the
+ * next part. The comb returns the vertex offset of a paired point, or zero. */
 export function groom(ctx: Coat, style: Groom) {
   return (surface: THREE.BufferGeometry, level: number) => {
     const { position, normal, uv, color, skinIndex, skinWeight } = surface.attributes
@@ -56,7 +57,7 @@ export function groom(ctx: Coat, style: Groom) {
         color.setXYZ(i, shade.x, shade.y, shade.z)
       }
     }
-    if (!count) return
+    if (!count) return 0
 
     // Stratify by surface area so closely spaced rings do not steal hair from broad faces.
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
@@ -71,7 +72,7 @@ export function groom(ctx: Coat, style: Groom) {
       if (density > 0) area += b.sub(a).cross(c.sub(a)).length() * density
       areas[k / 3] = area
     }
-    if (!area) return
+    if (!area) return 0
     const base = position.count
     const extend = (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => {
       const buffer = new THREE.BufferAttribute(new Float32Array((base + 3 * count) * attr.itemSize), attr.itemSize)
@@ -102,6 +103,7 @@ export function groom(ctx: Coat, style: Groom) {
     const at = pos.array, way = norms.array, dye = tint.array, map = coords.array
     const middle = level === 1 ? style.middle : undefined
     const roots = middle ? Math.max(middle.samples, Math.ceil(count / 2)) : count
+    const paired = middle && roots < count ? [pos, norms, tint, coords, slots, weights] : undefined
     const under = new THREE.Vector3()
     let face = 0
     for (let i = 0; i < roots; i++) {
@@ -152,9 +154,9 @@ export function groom(ctx: Coat, style: Groom) {
       }
       // Two overlapping blades leave the same root with the same joint
       // weights. The shorter point turns out just before the longer one.
-      if (middle && i + roots < count) {
+      if (paired && i + roots < count) {
         const other = start + roots * 3
-        for (const attr of [pos, norms, tint, coords, slots, weights]) if (attr) {
+        for (const attr of paired) if (attr) {
           const d = attr.itemSize
           attr.array.copyWithin(other * d, start * d, (start + 3) * d)
         }
@@ -171,5 +173,6 @@ export function groom(ctx: Coat, style: Groom) {
     surface.setAttribute('position', pos).setAttribute('normal', norms).setAttribute('uv', coords).setAttribute('color', tint)
     if (slots) surface.setAttribute('skinIndex', slots).setAttribute('skinWeight', weights)
     surface.setIndex(new THREE.BufferAttribute(triangles, 1))
+    return paired ? 3 * roots : 0
   }
 }

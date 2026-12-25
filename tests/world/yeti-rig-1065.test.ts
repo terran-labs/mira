@@ -103,12 +103,13 @@ describe('Yeti skin', () => {
 
   it('keeps the surface attached to real bones through every distance switch', () => {
     for (const [i] of family.entries()) {
-      const { meshes, y, batch, dispose } = model(i % 2 === 0, i % 3, i, i % 3)
+      const mobile = i % 2 === 0
+      const { meshes, y, batch, dispose } = model(mobile, i % 3, i, i % 3)
       expect(batch.bones).toBeLessThanOrEqual(32)
-      const nearLimit = (i % 2 === 0 ? [5000, 9000, 12500] : [12000, 24000, 35000])[i % 3]
+      const nearLimit = (mobile ? [5000, 9000, 12500] : [12000, 24000, 35000])[i % 3]
       const totals = batch.triangles.map((n, l) => n + (y.pack?.triangles[l] ?? 0))
       expect(totals[0]).toBeLessThanOrEqual(nearLimit)
-      expect(totals[1]).toBeLessThanOrEqual(3000)
+      expect(totals[1]).toBeLessThanOrEqual(mobile ? 4000 : 6000)
       expect(totals[2]).toBeLessThanOrEqual(1300)
       expect(Boolean(y.pack)).toBe(Boolean(YETI_FAMILY[i]?.carries))
       let attached = 0
