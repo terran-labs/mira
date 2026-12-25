@@ -2,8 +2,9 @@ import * as THREE from 'three/webgpu'
 import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
-import { levelsForProfile } from '../../src/core/quality'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { levelsForProfile, presetFor } from '../../src/core/quality'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { params } from '../../shared/params'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, type CreatureEvent, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { roomSeconds } from '../../src/core/clock'
@@ -26,7 +27,10 @@ import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 
 // The bugs this file would catch (#1012; owner, 18 December 2026: "Animals should never show fear"):
 //  - a Yeti or bear that runs, bolts or is shoved along when a vehicle is driven at it;
@@ -440,6 +444,43 @@ describe('Glacial residents (#1012)', () => {
       }
     }
   })
+
+  it('keeps both camp locations when graphics or the order of planting changes', () => {
+    const saved = params.snapshot('client')
+    try {
+      for (const seed of [64, 25]) {
+        let first: ResidentPlans['gathering']
+        for (const [profile, level] of [['desktop', 3], ['desktop', 1], ['mobile', 2]] as const) {
+          params.applySnapshot({ ...presetFor(level, profile), 'gfx.profile': profile === 'mobile' ? 1 : 2,
+            'gfx.quality': level }, 'local')
+          const land = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+          sealSeam(land)
+          applyRealHoleOpenings(land)
+          const snow = new HeightSampler(land)
+          const camera = new THREE.PerspectiveCamera()
+          // Low enters from the lobby before any plant meshes exist.
+          let flora: GlacialFlora | undefined
+          try {
+            if (level === 1) vi.stubGlobal('document', { querySelector: () => null })
+            flora = new GlacialFlora(new THREE.Scene(), snow, camera)
+            flora.setDrawDistance(levelsForProfile(profile)[level].drawDistance)
+            flora.update()
+            const plants = flora.plan.map(glacialFootprint)
+            expect(plants.length).toBeGreaterThan(0)
+            const camp = planResidents(land, snow, 1, undefined, undefined, plants).gathering
+            expect(camp, `world ${seed}, ${profile} level ${level}`).toBeDefined()
+            first ??= camp
+            expect(camp).toEqual(first)
+          } finally {
+            flora?.dispose()
+            vi.unstubAllGlobals()
+          }
+        }
+      }
+    } finally {
+      params.applySnapshot(saved, 'local')
+    }
+  }, 30_000)
 
   it('plans the same residents twice', () => {
     // Two clients plan from the seed alone. If they differ, players side by side see different Yeti.
