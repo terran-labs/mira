@@ -156,7 +156,7 @@ const ROAD_RISE = 20
  * stations, and the lanes that lead off the base's own ramps. Best first.
  */
 function broadPoses(
-  sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign,
+  sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign, shelves: readonly { x: number; z: number }[],
   clear: (x: number, z: number) => boolean, reach: (x: number, z: number) => boolean,
 ) {
   const lanes = groundFeatures(core).ramps.flatMap(({ toe, dir }) => [4, 14, 24].map(d => [toe[0] + dir[0] * d, toe[1] + dir[1] * d]))
@@ -164,7 +164,7 @@ function broadPoses(
     p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
       : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
   const poses: { x: number; z: number; yaw: number; score: number }[] = []
-  for (const { x, z } of worldShelves(sampler, clear)) {
+  for (const { x, z } of shelves) {
     if (!reach(x, z)) continue
     const y = sampler.heightAt(x, z), here: typeof poses = []
     for (const yaw of BROAD_YAWS) {
@@ -221,7 +221,7 @@ export function fitFeaturedSite(
   const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
       // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
-      const shelves = worldShelves(sampler, clear, line), reach = groundFromPad(data, sea)
+      const shelves = shelvesHere(), reach = reachHere()
       for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach, joined: true }
       if (best) return
       for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
@@ -235,6 +235,10 @@ export function fitFeaturedSite(
     }
     for (const p of candidates) yield { ...p, grade: true }
   }
+  // Both searches below ask for these, of ground nothing has graded yet.
+  let shelved: ReturnType<typeof worldShelves> | undefined, reached: ReturnType<typeof groundFromPad> | undefined
+  const shelvesHere = () => shelved ??= worldShelves(sampler, clear, line)
+  const reachHere = () => reached ??= groundFromPad(data, sea)
   const levelDistrict = regularCore && layDistrict(regularCore, design)
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
     fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
@@ -316,10 +320,12 @@ export function fitFeaturedSite(
   // The shelves above are level under the base and say nothing of the ground its roads would cross. Before settling for
   // the base alone (#542), take the poses with the gentlest ground under the whole district.
   if (best.rank < 2 && !line) {
-    const reach = groundFromPad(data, sea)
+    const reach = reachHere(), flat = regularCore ?? buildArrivalCourtPlan(look, seed, () => 0)
     let past = -1
-    for (const { x, z, yaw } of broadPoses(sampler, regularCore ?? buildArrivalCourtPlan(look, seed, () => 0), design, clear, reach)) {
+    working?.()
+    for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach)) {
       if (past >= 0 && ++past > OPEN_SHELVES) break
+      working?.()
       const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
       if (!planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reach, opens)
