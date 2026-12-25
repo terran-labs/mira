@@ -177,6 +177,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
     Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
   const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
+  for (const seal of seals) seal.root.userData.bellyShade = true
   const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
@@ -285,10 +286,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
     a.root.position.set(a.x, b.y + stand, a.z)
-    a.root.rotation.set(0, 0, 0)
-    a.root.rotateY(b.yaw)
-    a.root.rotateZ(b.pitch)
-    a.root.rotateX(b.roll)
+    // Keep the heading in rotation.y for the ground shade, even halfway through a roll.
+    a.root.rotation.set(b.roll, b.yaw, b.pitch, 'YZX')
     return true
   }
 

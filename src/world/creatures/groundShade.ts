@@ -141,12 +141,16 @@ export class GroundShade {
       return
     }
     laid[k] = x; laid[k + 1] = p.y; laid[k + 2] = z; laid[k + 3] = yaw; laid[k + 4] = s
-    const cos = Math.cos(yaw), sin = Math.sin(yaw), long = plan.long * s, wide = plan.wide * s
+    // The spread of a reclining animal includes its flippers. Keep the darkest
+    // part under the belly so a raised head casts no detached patch ahead.
+    const belly = root.userData.bellyShade
+    const cos = Math.cos(yaw), sin = Math.sin(yaw)
+    const long = plan.long * s * (belly ? .62 : 1), wide = plan.wide * s * (belly ? .87 : 1)
     const cx = x + (plan.x * cos + plan.z * sin) * s, cz = z + (plan.z * cos - plan.x * sin) * s
     const under = this.ground(cx, cz), gap = p.y + plan.low * s - under, room = Math.max(long, wide)
     // Gone by the time the body is its own length up, and none for a swimmer under a sheet of ice.
     const dark = gap < -.5 * room ? 0 : plan.close * (1 - THREE.MathUtils.smoothstep(gap, .04, room))
-    this.set(i, dark)
+    this.set(i, belly ? 1.95 * dark : dark)
     if (!(dark > 0)) return
     this.shown++
     const ax = cos * long, az = -sin * long, bx = sin * wide, bz = cos * wide
