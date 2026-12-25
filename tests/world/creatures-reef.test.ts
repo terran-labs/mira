@@ -166,11 +166,25 @@ describe('the reef animals', () => {
       const holes = plan.eels.dwellers.flatMap(d => colonyEels(d.seed)
         .filter(e => plan.bed.oceanDepthAt(d.x + e.dx, d.z + e.dz) > 0))
       expect(at['garden-eels']).toHaveLength(holes.length)
+      expect(at.pufferfish).toHaveLength(plan.puffers.dwellers.length)
+      const fish = family.whereabouts('pufferfish', now)!
+      expect(at.pufferfish[0].slice(0, 3)).toEqual([fish.x, fish.y, fish.z])
+      expect(at.pufferfish[0][3]).toBeGreaterThan(0)
       family.update(1)
       expect(places()).toEqual(at)
       now += 1
       family.update(2)
       const moved = places()
+      expect(moved.pufferfish).not.toEqual(at.pufferfish)
+      const [fx, fy, fz] = moved.pufferfish[0]
+      camera.position.set(fx, fy + 1, fz)
+      game.isPaused = true
+      family.update(2)
+      const puffer = scene.getObjectByName('Pufferfish 0')!
+      expect(puffer.visible).toBe(true)
+      expect(puffer.position.toArray()).toEqual([fx, fy, fz])
+      family.whereabouts('pufferfish', now + 7200)
+      expect(places().pufferfish).toEqual(moved.pufferfish)
       expect(moved['day-octopus']).not.toEqual(at['day-octopus'])
       const [x, y, z] = moved['day-octopus'][0]
       camera.position.set(x, y + 1, z)
@@ -183,15 +197,23 @@ describe('the reef animals', () => {
       // The den has seven weathered stones. Count their geometry separately
       // so a change to the shore cannot spend the octopus's allowance.
       for (const [i, level] of ['near', 'middle', 'far'].entries()) {
-        let stones = 0
+        let stones = 0, circles = 0, puffers = 0
         scene.traverse(node => {
+          if (node instanceof THREE.SkinnedMesh && node.name.includes(', ' + level + ' ')) {
+            if (node.name.startsWith('Pufferfish circle ')) circles += node.geometry.index!.count / 3
+            else if (node.name.startsWith('Pufferfish ')) puffers += node.geometry.index!.count / 3
+          }
           if (node instanceof THREE.SkinnedMesh && node.name.startsWith('Octopus den ') && node.name.endsWith(level + ' coat')) {
             stones += node.geometry.index!.count / 3
           }
         })
         expect(stones).toBeGreaterThan(0)
         expect(stones).toBeLessThanOrEqual(2 * [6000, 2500, 800][i])
-        expect(cost[i] - stones).toBeLessThanOrEqual(2 * [10000, 4000, 1000][i])
+        expect(circles).toBeGreaterThan(0)
+        expect(circles).toBeLessThanOrEqual(2 * [4000, 1600, 900][i])
+        expect(puffers).toBeGreaterThan(0)
+        expect(puffers).toBeLessThanOrEqual(2 * [3000, 1200, 300][i])
+        expect(cost[i] - stones - circles - puffers).toBeLessThanOrEqual(2 * [10000, 4000, 1000][i])
       }
     } finally {
       family.dispose()
