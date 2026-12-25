@@ -77,23 +77,35 @@ it('holds the collar seam and moves the free cloth through walking, towing, and 
 })
 
 it.each([0, 1] as const)('wraps both sides of the yoke and leaves the chest light open at LOD %i', level => {
-  const { rig, drape, positions } = fixture(level)
-  const position = new T.Vector3()
+  const { rig, drape, geometry, positions } = fixture(level)
+  const index = geometry.getIndex()!
+  const tailStart = index.getX(index.count - 3)
+  // The amber lens sits .045 m above the chest joint. Keep its entire
+  // outline clear from the front, including cloth spanning the light.
+  const light = new T.Box3(new T.Vector3(-.057, -.012, -1), new T.Vector3(.057, .102, 0))
   for (const pose of [
     idle,
     { ...idle, reset: true, speed: 24, forwardSpeed: 21, lateralSpeed: -6, boardBlend: 1, towed: true, crouch: .8 },
   ]) {
     rig.update(pose)
     drape.update(pose)
-    const sides = new Set<number>()
-    for (let i = 0; i < positions.count; i++) {
-      position.fromBufferAttribute(positions, i)
-      rig.chest.worldToLocal(drape.object.localToWorld(position)).y += .30
-      if (position.z >= -.075 || position.y < .30 || position.y > .455) continue
-      expect(Math.abs(position.x)).toBeGreaterThan(.06)
-      if (position.y > .39 && Math.abs(position.x) > .13) sides.add(Math.sign(position.x))
+    // Look up and slightly forward from each socket. The cloth can be
+    // higher on a raised arm and a seam need not land on the ray.
+    const shoulders = [rig.leftArm, rig.rightArm].map(({ shoulder }) => {
+      const origin = rig.chest.worldToLocal(shoulder.getWorldPosition(new T.Vector3()))
+      return new T.Ray(origin, new T.Vector3(0, 1, -.4).normalize())
+    })
+    const points = Array.from({ length: tailStart }, (_, i) =>
+      rig.chest.worldToLocal(drape.object.localToWorld(new T.Vector3().fromBufferAttribute(positions, i))))
+    const cloth: T.Triangle[] = []
+    for (let i = 0; i < index.count && index.getX(i) < tailStart; i += 3) {
+      cloth.push(new T.Triangle(points[index.getX(i)], points[index.getX(i + 1)], points[index.getX(i + 2)]))
     }
-    expect(sides).toEqual(new Set([-1, 1]))
+    const hit = new T.Vector3()
+    for (const ray of shoulders) {
+      expect(cloth.some(({ a, b, c }) => ray.intersectTriangle(a, b, c, false, hit))).toBe(true)
+    }
+    expect(cloth.some(face => light.intersectsTriangle(face))).toBe(false)
   }
 })
 

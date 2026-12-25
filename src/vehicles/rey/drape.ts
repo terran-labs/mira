@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { faceDirection, vec3 } from 'three/tsl'
-import { reyClothValue } from './params'
+import { reyCapeDrape, reyClothValue } from './params'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 import type { ReyStopMotion } from './footGait'
@@ -13,11 +13,23 @@ const LINING = .42
 export function capeColor(body: string): T.Color {
   return new T.Color(body).multiply(new T.Color(0x794334)).multiplyScalar(reyClothValue.value)
 }
-const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
+// Tuck the open ends inside the ceramic neck ring, above the moving socket.
+const COLLAR = { y: .465, z: .005, radiusX: .106, radiusZ: .102, halfArc: 2.13 }
+// Spend the rows on the turn over the arm. A long triangle across that
+// curve can slice through the sleeve even when each corner is clear.
 const DETAIL = [
-  { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
-  { width: 12, shoulder: 3, drop: 6, rings: 6, sides: 6 },
+  { width: 26, shoulder: 8, drop: 9, rings: 11, sides: 10, sleeveRadius: .098 },
+  { width: 12, shoulder: 6, drop: 3, rings: 6, sides: 6, sleeveRadius: .106 },
 ] as const
+
+// Only the broad upper half of the sleeve can lift the yoke. Work in the
+// same waist coordinates as the cloth, before the chest rotates into place.
+function upperSleeve(axis: T.Line3, { clavicle, shoulder, elbow }: ReyRig['leftArm']) {
+  axis.start.copy(shoulder.position).applyQuaternion(clavicle.quaternion).add(clavicle.position)
+  axis.start.y += .30
+  axis.end.copy(elbow.position).setLength(.14).applyQuaternion(shoulder.quaternion)
+    .applyQuaternion(clavicle.quaternion).add(axis.start)
+}
 
 const { clamp, lerp, smoothstep } = T.MathUtils
 const dropProgress = (row: number, drop: number) => row === drop ? 1 : .974 * row / (drop - 1)
@@ -78,6 +90,9 @@ export class ReyDrape {
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
   private readonly point = new T.Vector3()
+  private readonly leftSleeve = new T.Line3()
+  private readonly rightSleeve = new T.Line3()
+  private readonly contact = new T.Vector3()
   private readonly restTail: T.Vector3[]
   private phase = 0
   private lift = 0
@@ -85,7 +100,7 @@ export class ReyDrape {
   private clearance = 0
   private tow = 0
 
-  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail'>, level: 0 | 1) {
+  constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso' | 'chest' | 'back' | 'tail' | 'leftArm' | 'rightArm'>, level: 0 | 1) {
     this.detail = DETAIL[level]
     this.restTail = TAILS[level]
     this.capeFolds = CAPE_FOLDS[level]
@@ -225,7 +240,9 @@ export class ReyDrape {
   }
 
   private writeCape(speed: number, gather: number, follow?: ReyStopMotion): void {
-    const { width, shoulder, drop } = this.detail
+    const { width, shoulder, drop, sleeveRadius } = this.detail
+    upperSleeve(this.leftSleeve, this.rig.leftArm)
+    upperSleeve(this.rightSleeve, this.rig.rightArm)
     const columns = width + 1
     const { depth: foldDepth, hemRise, waveSin, waveCos } = this.capeFolds
     // Keep a rearward minimum against the moving limbs, including reverse motion.
@@ -237,6 +254,10 @@ export class ReyDrape {
     const airflow = Math.min(1, speed / 22)
     const flutter = 0.008 + airflow * 0.049
     const phaseSin = Math.sin(this.phase), phaseCos = Math.cos(this.phase)
+    // Let each upper arm lift its own binding for a wave or a board balance.
+    const amount = reyCapeDrape.value
+    const left = amount * (1 - smoothstep(Math.abs(this.rig.leftArm.shoulder.rotation.z), .27, 1.24))
+    const right = amount * (1 - smoothstep(Math.abs(this.rig.rightArm.shoulder.rotation.z), .27, 1.24))
     for (let col = 0; col <= width; col++) {
       const u = 2 * col / width - 1
       const edge = u * u
@@ -248,22 +269,42 @@ export class ReyDrape {
       const rootX = COLLAR.radiusX * Math.sin(angle)
       const rootZ = COLLAR.z + COLLAR.radiusZ * Math.cos(angle)
       const wrap = smoothstep(Math.abs(u), .56, 1)
+      const fallOverArm = (u < 0 ? left : right) * smoothstep(Math.abs(u), .76, 1)
+      const sleeve = u < 0 ? this.leftSleeve : this.rightSleeve
       const shoulderX = 0.30 * u
-      const shoulderY = 0.37 - 0.026 * edge
-      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow
+      const shoulderY = 0.37 - 0.026 * edge - .026 * fallOverArm
+      const shoulderZ = 0.245 - 0.034 * edge + 0.05 * this.tow - .048 * fallOverArm
+      const turnZ = lerp(shoulderZ - .055, -.080, wrap)
       for (let row = 0; row <= shoulder; row++) {
         const index = row * columns + col
         const t = row / shoulder
         const roll = 4 * t * (1 - t)
-        const crest = .063 * wrap * roll * roll * smoothstep(t, .32, .66)
+        // Fold the free edge down over the deltoid. The crest sits one strip
+        // inboard so the cloth rounds off before it falls behind the arm.
+        const crest = .040 * wrap * roll * roll * smoothstep(t, .22, .64)
+        const lip = smoothstep(Math.abs(u), .81, 1) * roll * roll
+        const ridge = wrap * (1 - smoothstep(Math.abs(u), .79, .97)) * roll
+        // Roll over the outer sleeve before returning to the hanging panel.
+        // Moving the cloth out first leaves room for the round of the deltoid.
+        const over = fallOverArm * smoothstep(t, .32, .69) * (1 - smoothstep(t, .73, 1))
         const pleat = foldDepth[index] * t * t
         // The open edges turn forward onto the yoke, over the shoulder and then rearward.
         // The back of the collar hangs rearward from its first row.
-        this.write(index, this.torsoMatrix,
-          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t),
-          cubic(COLLAR.y, .451 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat,
-          cubic(rootZ, lerp(rootZ + .045, -.182, wrap), lerp(shoulderZ - .055, -.062, wrap), shoulderZ, t)
+        const p = this.point.set(
+          cubic(rootX, rootX + .066 * u, shoulderX + .012 * u, shoulderX, t) + .019 * u * lip + .010 * u * over,
+          cubic(COLLAR.y, .481 - .026 * wrap, shoulderY + .117, shoulderY, t) + crest + .55 * pleat
+            + (.022 - .012 * amount) * ridge - .011 * lip - .029 * over,
+          cubic(rootZ, lerp(rootZ + .045, -.112, wrap), turnZ, shoulderZ, t)
             + pleat * (1 - 1.45 * wrap * roll))
+        // Protect the whole shoulder panel. The wider triangles at middle
+        // detail need extra room where the cloth spans the curve.
+        if (row > 0 && Math.abs(u) > .45) {
+          sleeve.closestPointToPoint(p, true, this.contact)
+          if (p.distanceToSquared(this.contact) < sleeveRadius * sleeveRadius) {
+            p.sub(this.contact).setLength(sleeveRadius).add(this.contact)
+          }
+        }
+        this.write(index, this.torsoMatrix, p.x, p.y, p.z)
       }
       for (let row = 1; row <= drop; row++) {
         // Spend the last strip on the binding without adding a row or a separate draw.

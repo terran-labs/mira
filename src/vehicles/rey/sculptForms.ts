@@ -61,8 +61,11 @@ export function torsoForms(add: AddForm, level: SculptLevel): void {
 
   const chestFront = (x: number, y: number) => frontOf(profile, x, y)
   // The amber lens follows the breast. Only the gold lip rises above the inset.
-  const hex = (rings: readonly (readonly [number, number, number])[]) =>
-    frontPatch([0, .345], rings, chestFront, 6, Math.PI / 6)
+  const hex = (rings: readonly (readonly [number, number, number])[]) => {
+    const g = frontPatch([0, .345], rings, chestFront, 6, Math.PI / 6)
+    g.userData.reyLens = true
+    return g
+  }
   add('gold', hex([[.057, .057, .004], [.053, .053, .016], [.049, .049, .013]]))
   add('amber', hex([[.049, .049, .013], [.039, .039, .012]]))
   add('core', hex([[.039, .039, .012], [0, 0, .012]]))

@@ -37,7 +37,7 @@ import { effectiveQuality, graphicsLevel, vehicleShading } from '../../core/qual
 import { hotExposureNode } from './hotExposure'
 import { luminousEnergyNode } from '../effects/energyTint'
 import { lampsAsPainted } from '../effects/lampDarkGround'
-import { mergedSurfaces, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
+import { mergedSurfaces, packedFinishes, paintFar, registerVehicleDetail, standardEmission } from './mergeStatic'
 import { forgetShowroomDraws, hasShowroomDraw, recordShowroomDraw } from './showroomCoverage'
 import { heatOwner } from './lavaGlow'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
@@ -1138,7 +1138,7 @@ const bumpNormalStepFn = Fn(([dhx, dhy, sx, sy, base, faceDir]: [N, N, N, N, N, 
  * three's BumpMapNode, but with true screen derivatives of a procedural height so the relief
  * keeps its physical depth at any zoom.
  */
-const bumpNormal = Fn(([height, base]: [N, N]) => {
+export const bumpNormal = Fn(([height, base]: [N, N]) => {
   // Derivatives stay in uniform control flow; skip Mikkelsen cross/dot/normalize on flat/distant pixels.
   const dhx = dFdx(height), dhy = dFdy(height)
   const sx = dFdx(positionView), sy = dFdy(positionView)
@@ -1817,6 +1817,7 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
       })(baseNormal, bumped, coat, paintControls().coatTexture)
     }
   }
+  if (useMergedPalette) packedFinishes.get(sources)?.apply(material)
   // A see-through double-sided tier (a cabin's glass) builds one shader for both of its passes,
   // and an opaque one the same shader as a front-sided part with the same look (bothSides.ts).
   oneProgramBothSides(material)
@@ -2222,7 +2223,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
-    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
+    ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '') + (packedFinishes.get(sources)?.key ?? '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
     for (let i = 0; i < sources.length; i++) { void sources[i].roughness; void sources[i].metalness }
@@ -2290,8 +2291,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   const owner = heatOwner(root)
   const heated = Boolean(owner)
   const look: VehicleLook = { flakes: 1 }
+  const finishUpgrades: ((id: string) => boolean)[] = []
   for (const e of entries) {
     const sources = mergedSurfaces.get(e.source) ?? [e.source]
+    const upgrade = packedFinishes.get(sources)?.upgrade
+    if (upgrade) finishUpgrades.push(upgrade)
     const paint = { sources, accent, look }
     setPaintOf(e.mesh, paint); paintOfGeometry.set(e.mesh.geometry, paint)
     // Procedural showroom vehicle shaders (all except track belts and textured parts) never read uv.
@@ -2751,8 +2755,9 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   const detach = registerVehicleDetail(root, (d, isRemote, graphics) => { distance = d; remote = isRemote; level = graphics; placed = true; refresh(); stepWarm() })
   const unsubscribe = params.onChange(id => {
-    if (id === paintCanopy.def.id || id === paintMetallic.def.id) {
-      // The switch changes which material a canopy or metallic paint gets, so the built tiers are stale.
+    if (id === paintCanopy.def.id || id === paintMetallic.def.id ||
+        finishUpgrades.some(upgrade => upgrade(id))) {
+      // This setting changes the program for a canopy, metallic paint or authored finish.
       use(0)
       lastBoundTier = -1
       endWarm('cancelled'); releaseKept(); warmedTier = -1; warmedLevel = -1
