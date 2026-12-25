@@ -15,7 +15,14 @@ import { yeti, yetiLookAtRest, type Yeti } from './world/creatures/glacialFauna/
 import { YETI_FAMILY, YETI_RIDER } from './world/creatures/glacialFauna/yetiSpecies'
 import { campHands, foldKnees, hold, palmPad, restHands } from './world/creatures/glacialFauna/yetiHands'
 import { newYetiCue, type YetiPoint } from './world/creatures/glacialFauna/yetiLife'
-import type { createCampFire } from './world/yetiCamp/fire'
+import { currentSeaLeads } from './world/terrain/seaIce'
+import { leadEdgeAt, type LeadPlan } from './world/terrain/seaLeads'
+import { BEAR_FAMILIES } from './world/creatures/glacialFauna/bearFamily'
+import { bearLookAtRest, polarBear } from './world/creatures/glacialFauna/polarBear'
+import { iceSkin } from './world/creatures/iceFauna/skin'
+import { buildFox, buildPenguin, buildSeal, buildNarwhal, type IceBuilder } from './world/creatures/iceFauna/models'
+import { newWhalePose, newFoxPose, newPenguinPose, newSealPose } from './world/creatures/iceFauna/pose'
+import { createCampFire } from './world/yetiCamp/fire'
 
 const V = T.Vector3, Q = T.Quaternion
 const { sin, cos, PI } = Math
@@ -26,7 +33,7 @@ type Place = { origin: YetiPoint; approach: { x: number; z: number } }
 type Fire = ReturnType<typeof createCampFire>
 type Landmark = YetiPoint & { name: string }
 type StageOptions = {
-  scene: T.Object3D; live: T.Group; ground: CreatureGround; camp: Place; fire: Fire; seed: number
+  scene: T.Object3D; live: T.Group; ground: CreatureGround; camp: Place; fire: Fire; seed: number; leads?: () => LeadPlan | null
 }
 
 declare global {
@@ -113,7 +120,50 @@ function foldRey(upper: T.Group, lower: T.Group, target: T.Vector3, pole: T.Vect
   lower.quaternion.setFromUnitVectors(down,end.applyQuaternion(upper.quaternion.clone().invert()))
 }
 
-export function christmasStage({ scene, live, ground, camp, fire, seed }: StageOptions) {
+// Keep the party on the unbroken sheet, with open water on frame right.
+// Sample the actual ragged mask rather than treating the capsule as the shore.
+function shore(plan: LeadPlan, camp: Place): Place {
+  let best = Infinity, chosen: Place | undefined
+  for (let i = 0; i < plan.caps.length; i += 5) {
+    const [ax, az, bx, bz, radius] = plan.caps.subarray(i,i+5)
+    const midX = (ax+bx)/2, midZ = (az+bz)/2
+    const base = Math.atan2(bz-az,bx-ax) + PI/2
+    if (radius < 6) continue
+    for (let j = 0; j < (ax === bx && az === bz ? 16 : 2); j++) {
+      const a = base+j*PI+(j>>1)*PI/8, vx = cos(a), vz = sin(a)
+      const edge = (r: number,z: number) => leadEdgeAt(plan,midX-r*vx-z*vz,midZ-r*vz+z*vx)
+      let left = 0, right = radius+5
+      if (edge(left,0)>-6 || edge(right,0)<0) continue
+      for (let n = 0; n < 13; n++) {
+        const d = (left+right)*.5
+        if (edge(d,0)<0) left = d
+        else right = d
+      }
+      const x = midX-right*vx, z = midZ-right*vz
+      if (Math.max(Math.abs(x),Math.abs(z))>plan.size/2-26) continue
+      let cost = Math.hypot(x-camp.origin.x,z-camp.origin.z)/plan.size
+      for (const along of [-5,-3,-1,-.5,0,.5,1,3,5]) {
+        const lip = edge(right,along)
+        cost += Math.abs(lip) + 18*Math.max(0,-lip-.23)
+        cost += 4*Math.max(0,edge(right-6,along)+5.2)
+        for (const across of [1,3,6,9,12,15]) cost += 40*Math.max(0,.45-edge(right+across,along))
+      }
+      if (cost < best) {
+        best = cost
+        chosen = { origin:{ x,y:plan.sea,z }, approach:{ x:-vz,z:vx } }
+      }
+    }
+  }
+  if (!chosen) throw new Error('No open stretch of sea ice on this world')
+  return chosen
+}
+
+export function christmasStage({ scene, live, ground: snow, camp, fire, seed, leads = currentSeaLeads }: StageOptions) {
+  let ice: Place | undefined, frame = camp
+  const ground = (x:number,z:number) => frame === camp ? snow(x,z) : frame.origin.y
+  const wildlife = scene.getObjectByName('Glacial fauna')
+  const visible = wildlife?.visible ?? true
+
   const top = joint(scene, 'Christmas cast')
   const palette = materials(false), batch = new FaunaBatch()
   const coat = { mobile: false, palette, batch, detail: 2, lockWidth: yetiLockWidth.value }
@@ -125,6 +175,34 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     const actor = yeti({ ...coat, random: randomStream(seed ^ salt) }, root, age, variant, spec.species.legs, trunkHeight(member))
     return { ...actor, root, member, index }
   })
+  const bears = BEAR_FAMILIES[0].map(({ name, spec, kind, salt }) => {
+    const root = joint(top,name)
+    root.scale.setScalar(spec.scale)
+    const member = { spec, legs:[], x:0,z:0,hx:1,hz:0,seed:salt }
+    const model = polarBear({ ...coat,random:randomStream(seed^salt) },root,kind,1,spec.species.legs,trunkHeight(member))
+    return { ...model, root, member }
+  })
+  const sea = joint(scene,'Visitors from the ice')
+  const sleek = iceSkin(false), wet = new FaunaBatch()
+  const iceActors: T.Group[] = []
+  function build<P>(name: string, model: IceBuilder<P>, scale: number, furry = false) {
+    const root = joint(furry ? top : sea,name)
+    const animal = model({ mobile:false, batch:furry ? batch : wet, palette:furry ? palette : sleek,
+      random:randomStream(seed ^ (0x5ee + iceActors.length)) },scale)
+    root.add(animal.root)
+    iceActors.push(root)
+    return { root, model:animal.model, scale }
+  }
+  const whale = build('Narwhal',buildNarwhal,1)
+  const birds = [1.04,.78,.96].map((s,i)=>build('Penguin '+i,buildPenguin,s))
+  const foxes = [1.05,.82].map((s,i)=>build('Arctic fox '+i,buildFox,s,true))
+  const seals = [.82,.59].map((s,i)=>build('Weddell seal '+i,buildSeal,s))
+  wet.build(sea,sleek.fur,sleek.polished,true)
+  markStaticCurveTree(sea)
+  sea.visible = false
+  const beachFire = createCampFire({ seed, mobile:false, ground:()=>0 })
+  scene.add(beachFire.root)
+  beachFire.root.visible = false
   batch.build(top, palette.fur, palette.polished, true, ground)
   const coats = players.map(p => comb(top.getObjectByName(p.root.name + ', near coat') as T.SkinnedMesh))
   const rey = new ReyRig()
@@ -132,9 +210,11 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
   top.add(rey.object)
   markStaticCurveTree(top)
   fire.warm(top)
+  beachFire.warm(top)
   top.visible = false
   let shot = '', seconds = 0, size = 0
-  let frame = camp
+  let buggy: (YetiPoint & { heading:number }) | undefined, tusk: YetiPoint | undefined
+  let clipped = false
   let faces: Landmark[] = []
   const point = (x: number, z: number) => {
     const { origin: o, approach: f } = frame
@@ -282,10 +362,129 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     pose(6,2.66,.83,3.21,{sit:true,nod:.13,turn:.09})
   }
 
+  function mark(root: T.Group) {
+    const eye = root.getObjectByName('eyes') ?? root.getObjectByName('Gaze') ?? root
+    const {x,y,z} = eye.getWorldPosition(new V())
+    faces.push({ name:root.name,x,y,z })
+  }
+
+  function park(x: number, z: number, heading: number) {
+    const p = point(x,z)
+    buggy = { x:p.x,y:p.y,z:p.z,heading:yaw()-PI/2-heading }
+  }
+
+  function onIce(p: { root:T.Group; model:{ stand:number }; scale:number }, x:number,z:number,h:number) {
+    const { root } = p
+    root.visible = true
+    root.position.copy(point(x,z)).y += p.model.stand*p.scale
+    root.rotation.set(0,yaw()-h,0,'YXZ')
+  }
+
+  function surface(x:number, z:number, h:number, portrait:boolean) {
+    onIce(whale,x,z,h)
+    whale.root.position.y = frame.origin.y - .12 + .045*sin(seconds)
+    whale.root.rotation.z = portrait ? .43 : .29
+    whale.model.pose({ ...newWhalePose(), arch:.11, headPitch:portrait ? -.16 : -.086,
+      stroke:.055,strokePhase:seconds*1.5, flipperL:.55,flipperR:.68,bend:.27 },seconds)
+    mark(whale.root)
+    const end = whale.root.getObjectByName('head')!.localToWorld(new V(2.683,.017,-.09))
+    tusk = {x:end.x,y:end.y,z:end.z}
+  }
+
+  function visit() {
+    size = 6.9
+    surface(4.78,-.43,PI-.146,false)
+    const child = pose(3,-.53,.08,.14,{ nod:.14, smile:.67, lean:.22, turn:.1, tilt:-.33 })
+    const a = hand(child,1), target = point(.09,.31)
+    target.y += 1.04+.052*sin(seconds*2.2)
+    const outward = new V(1,.24,.1).applyAxisAngle(up,yaw())
+    reach(child,a,target,outward,new V(.52,1,.05).applyAxisAngle(up,yaw()),new V(-.19,-1,.92))
+    a.fingers.rotation.z = .08
+    pose(4,-1.77,-.68,.48,{sit:true,nod:.18,tilt:.45,turn:.22,smile:.42})
+    pose(10,-1.62,.48,-.08,{sit:true,nod:-.08,turn:.2})
+    pose(2,-1.26,-2.25,.72,{turn:.22,nod:.25,tilt:-.38})
+    pose(9,-3.33,-2.28,.62,{sit:true,nod:.16,turn:.16})
+    beachFire.root.visible = true
+    beachFire.root.position.copy(point(-3.25,-.29))
+    beachFire.root.rotation.y = yaw()
+    beachFire.root.updateMatrixWorld(true)
+    beachFire.update(seconds,.89,2,2)
+  }
+
+  function portrait() {
+    // The camera looks along the ice edge. Centre the family between the car and the whale.
+    const centre = point(-3.95,0)
+    frame = { origin:{ x:centre.x,y:centre.y,z:centre.z }, approach:frame.approach }
+    size = 9.9
+    park(-5.34,-1.99,.94)
+    guest(-3.27,.31,1.4,false)
+    const back = [9,4,7,8,0]
+    for (const [i,id] of back.entries()) {
+      const x = -2.67+1.39*i, z = -2.14-.76*cos(.84*(i-2))
+      pose(id,x,z,PI/2+.071*x,{turn:.021*x,tilt:.43*sin(i*4+.7),nod:.035,smile:.64+.2*cos(i),wave:i === 0 ? 1 : 0})
+    }
+    pose(1,.47,-.64,1.63,{sit:true,smile:.65,tilt:-.4})
+    pose(2,-1.96,-.55,1.34,{sit:true,turn:-.17,tilt:.58,smile:.65})
+    pose(6,1.84,-.65,1.79,{sit:true,turn:.11,tilt:-.27,smile:.54})
+    pose(3,-.88,.17,1.36,{turn:-.16,smile:.73,wave:.95})
+    pose(5,1.03,.63,1.72,{sit:true,turn:.13,nod:-.09,smile:.58})
+    pose(10,.04,.82,1.6,{sit:true,nod:-.12,tilt:.72,smile:.72})
+    for (const [i,bear] of bears.entries()) {
+      const groundPos = point([2.93,2.15,3.4][i],[.26,1.31,1.42][i])
+      const h = [1.95,1.86,2.15][i]-yaw(), t = seconds+3.4*i
+      const stance = newCreaturePose(4), { member,root } = bear
+      root.visible = true
+      standPose(member,{x:groundPos.x,z:groundPos.z,hx:cos(h),hz:sin(h)},ground,stance)
+      settlePose(member,ground,stance)
+      const look = { ...bearLookAtRest(),alert:1,turn:[.19,.13,.32][i],sit:i===2?1:0 }
+      bear.posture(stance,member,look,t,ground)
+      applyCreaturePose(bear.rig,member,stance)
+      bear.animate(t,look)
+      applyCreatureLegs(bear.rig,member,stance)
+      bear.paws(stance,member)
+      const lid = root.getObjectByName('Eyelids')!
+      lid.position.set(.161,.038,0)
+      lid.scale.z = 1
+      mark(root)
+    }
+    for (const [i,bird] of birds.entries()) {
+      onIce(bird,-2.56+i*.57,1.32+.17*sin(i*2),1.23+.18*i)
+      bird.model.pose({ ...newPenguinPose(),headRoll:.17*cos(i*3),headPitch:-.09,
+        headYaw:.16-.14*i,flipperSpread:i===0?.54:.2,bill:i===0?.43:0 },seconds)
+      mark(bird.root)
+    }
+    for (const [i,seal] of seals.entries()) {
+      onIce(seal,-5.96+i*1.21,.83-.32*i,.97+.39*i)
+      seal.model.pose({ ...newSealPose(),headPitch:-.17,headYaw:.18-.23*i,
+        bend:-.46,arch:.24,foreR:.19 },seconds)
+      mark(seal.root)
+    }
+    for (const [i,fox] of foxes.entries()) {
+      onIce(fox,-.57+.96*i,1.87-.23*i,1.27+.6*i)
+      fox.model.pose({ ...newFoxPose(),headYaw:.23-.48*i,ears:1,headPitch:-.14,
+        headRoll:i===0?.145:-.09,tailSway:-.64+.97*i },seconds)
+      mark(fox.root)
+    }
+    surface(8.31,-1.44,2.36,true)
+  }
+
   function at(time: number) {
     if (!Number.isFinite(time)) throw new Error('Stage time must be finite')
     seconds = time
-    frame = camp
+    const shoreShot = shot === 'narwhal-visit' || shot === 'family-portrait'
+    if (shoreShot && !ice) {
+      const plan = leads()
+      if (!plan?.count) throw new Error('Wait for Glacial’s sea leads before staging the shore')
+      ice = shore(plan,camp)
+    }
+    frame = shoreShot ? ice! : camp
+    if (wildlife) wildlife.visible = visible && !shoreShot
+    sea.visible = shoreShot
+    beachFire.root.visible = false
+    beachFire.update(0,0,0,1)
+    for (const root of iceActors) root.visible = false
+    for (const bear of bears) bear.root.visible = false
+    buggy = tusk = undefined
     faces = []
     for (const p of players) p.root.visible = false
     top.visible = true
@@ -294,19 +493,25 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     if (shot === 'ring-dance') dance()
     else {
       for (const groom of coats) groom(0)
-      fireside()
+      if (shot === 'narwhal-visit') visit()
+      else if (shot === 'family-portrait') portrait()
+      else fireside()
     }
     for (const p of players) if (p.root.visible) {
       const pos = p.bones.gaze.getWorldPosition(new V())
       faces.push({ name: p.root.name, x: pos.x, y: pos.y, z: pos.z })
     }
+    const placed = [...players,...bears].map(p=>p.root).concat(iceActors).filter(p=>p.visible)
     batch.sync()
+    wet.sync()
+    clipped = placed.some(p=>!p.visible)
+    sea.updateMatrixWorld(true)
     top.updateMatrixWorld(true)
-    return { ...frame, shot, seconds, size, faces }
+    return { ...frame, shot, seconds, size, faces, buggy, tusk }
   }
 
   function show(name: string) {
-    if (!['ring-dance','rey-at-the-fire'].includes(name)) throw new Error('Unknown stage shot ' + name)
+    if (!['ring-dance','rey-at-the-fire','narwhal-visit','family-portrait'].includes(name)) throw new Error('Unknown stage shot ' + name)
     shot = name
     return at(0)
   }
@@ -316,10 +521,15 @@ export function christmasStage({ scene, live, ground, camp, fire, seed }: StageO
     live.visible = false
     fire.update(seconds, night, 2, shot === 'ring-dance' ? 3 : 2)
     // A camera can be across the horizon at show() and only arrive later.
-    if (faces.length && players.every(p => !p.root.visible)) at(seconds)
+    if (clipped) at(seconds)
   }
 
   return { show, at, update, dispose() {
+    if (wildlife) wildlife.visible = visible
+    sea.removeFromParent()
+    wet.dispose()
+    sleek.dispose()
+    beachFire.dispose()
     top.removeFromParent()
     rey.dispose()
     batch.dispose()
