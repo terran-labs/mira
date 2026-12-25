@@ -1,4 +1,5 @@
-import { arrivalSlots } from '../terrain/arrivalSlots'
+import { MAX_WORLD_VEHICLES } from '../../../shared/params'
+import { ARRIVAL_SLOT_RADIUS, slotsWithin } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type AvenueSpec, type SpaceBasePlan } from './grammar'
 import { gradeFitsFeatures, gradeSpares, planSiteGrade, sampleSiteGrade, withLanding, type SiteGrade } from './siteGrading'
@@ -119,8 +120,10 @@ const LANDING_SETBACKS = [12, 18, 24, 30, 36]
 const LANDING_ROOM = 10
 /** Nearest anything over the driver's eye line stands in the view ahead (m), and half that view's width per metre. */
 const LANDING_VIEW = 14, VIEW_SPREAD = Math.tan(22 * Math.PI / 180), EYE_HEIGHT = 3
-/** Places a landing keeps for vehicles: the room round each (m), and how many it needs. */
-const SPOT_ROOM = 5.5, LANDING_SPOTS = 8
+/** Room round each place a landing keeps for a vehicle (m), and how many it has as near as a pad has them. */
+const SPOT_ROOM = 5.5, SPOTS_NEAR = 8
+/** Beside and behind the first arrival, never ahead of it, where the ramp starts. */
+const landingSlots = slotsWithin(34).filter(slot => slot.z >= 0)
 
 type Landed = { grade: SiteGrade; spots: { x: number; z: number }[] }
 
@@ -151,14 +154,14 @@ function planLanding(
         : d < LANDING_VIEW && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
     })) continue
     const height = sampleSiteGrade(sampler, grade)
-    const spots = arrivalSlots
-      // Beside and behind the first arrival, never ahead of it, where the ramp starts.
-      .filter(slot => slot.z >= 0)
+    const spots = landingSlots
       .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
-      .filter((spot, i) => i === 0 || (groundFree(spot.x, spot.z)
-        && !standing.some(p => p.top > y + 0.5 && Math.hypot(p.x - spot.x, p.z - spot.z) < SPOT_ROOM)
-        && standsLevel(height, spot, y)))
-    if (spots.length >= LANDING_SPOTS) return { grade, spots }
+      .filter((spot, i) => i === 0 || (groundFree(spot.x, spot.z) && standsLevel(height, spot, y)
+        && !standing.some(p => p.top > y + 0.5 && Math.hypot(p.x - spot.x, p.z - spot.z) < SPOT_ROOM)))
+    // One for every vehicle a world holds.
+    if (spots.length < MAX_WORLD_VEHICLES) continue
+    const { x: u, z: v } = spots[SPOTS_NEAR - 1]
+    if (Math.hypot(u - x, v - z) <= ARRIVAL_SLOT_RADIUS) return { grade, spots }
   }
   return null
 }

@@ -4,6 +4,7 @@ import { initPhysics, RAPIER } from '../../src/core/physics'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { overlapsCylinder } from '../../src/world/architecture/supportClearance'
 import { PAD_DECK_RADIUS } from '../../src/world/terrain/roadConstants'
+import { MAX_WORLD_VEHICLES } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { featured } from '../../src/world/architecture/featuredBase'
 import { groundFeatures } from '../../src/world/architecture/siteGrading'
@@ -11,9 +12,11 @@ import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
-import { SPAWN_FLAT_RADIUS, generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { materializationPointOf, spawnPointAt } from '../../src/world/terrain/spawn'
+import {
+  arrivalPlacesOf, materializationPointOf, resolveMaterializationSpot, spawnPointAt, type MaterializationOccupant,
+} from '../../src/world/terrain/spawn'
 import { wrapDistance } from '../../shared/wrap'
 import { cleanRecipeId } from '../../shared/recipes'
 import { createNavigator } from '../../src/bots/nav/grid'
@@ -184,22 +187,33 @@ it.each(lobbyOrbitPlanets())('leaves a way to drive from the base to the mountai
 }, 15000)
 
 // #1119: the places for everyone after the first stayed at the old pad, 1 km from the base. A bot appeared at the base
-// while a friend stood at the pad, and a stuck bot hopped back to where nobody was.
+// while a friend stood at the pad, and a stuck bot hopped back to where nobody was. Whoever joined while the arrival was
+// taken got a place on a ring round it that knew nothing of the base: in Mire the sixth stood inside it.
 it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear ground, beside the base in $label', recipe => {
   const data = generateTerrain(canonicalSeed(cleanRecipeId(recipe.id)!), settingsForRecipe(recipe))
   const sampler = new HeightSampler(data), arrival = materializationPointOf(sampler), up = { x: 0, y: 0, z: 0 }
   expect(data.spaceBases?.[0]?.featured).toBeDefined()
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
+  const slots = Array.from({ length: MAX_WORLD_VEHICLES }, (_, slot) => spawnPointAt(sampler, slot))
+  // The same room joining one by one, before anyone has driven off.
+  const joining: MaterializationOccupant[] = []
+  for (const slot of slots.keys()) {
+    const at = resolveMaterializationSpot({
+      pad: arrival, occupants: joining, slot, wrapSize: data.size, allowStackAboveBots: false, places: arrivalPlacesOf(sampler),
+      probe: (x, z) => { const y = sampler.heightAt(x, z); return { surfaceY: y, baseY: y + 1 } },
+    })
+    if (!at) throw Error(`Nowhere for vehicle ${slot + 1}`)
+    joining.push({ ...at, human: true })
+  }
   try {
     bases.syncColliders(arrival.x, arrival.z)
     world.step()
-    const spots = Array.from({ length: 8 }, (_, slot) => spawnPointAt(sampler, slot))
-    spots.forEach(({ x, z }, slot) => {
-      expect(wrapDistance(x, z, arrival.x, arrival.z, data.size), `slot ${slot} from the arrival`).toBeLessThan(SPAWN_FLAT_RADIUS)
-      expect(sampler.normalAt(x, z, up).y, `slot ${slot} stands level`).toBeGreaterThan(0.99)
+    for (const [how, spots] of [['slot', slots], ['joining', joining]] as const) spots.forEach(({ x, z }, i) => {
+      expect(wrapDistance(x, z, arrival.x, arrival.z, data.size), `${how} ${i} from the arrival`).toBeLessThan(40)
+      expect(sampler.normalAt(x, z, up).y, `${how} ${i} stands level`).toBeGreaterThan(0.99)
       const body = new RAPIER.Cylinder(1.55, 3.2), at = { x, y: sampler.heightAt(x, z) + 1.65, z }
-      expect(Boolean(world.intersectionWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, body)), `slot ${slot} is inside the base`).toBe(false)
-      for (const other of spots.slice(0, slot)) expect(Math.hypot(x - other.x, z - other.z), `slot ${slot} on another`).toBeGreaterThan(6)
+      expect(Boolean(world.intersectionWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, body)), `${how} ${i} is inside the base`).toBe(false)
+      for (const other of spots.slice(0, i)) expect(Math.hypot(x - other.x, z - other.z), `${how} ${i} on another`).toBeGreaterThan(6)
     })
   } finally { bases.dispose(); world.free() }
 }, 15000)
