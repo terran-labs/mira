@@ -186,6 +186,7 @@ const toward = (a, b) => { const n = from(a, b), x = n.x - a.x, z = n.z - a.z, d
  * 100 and 60 m that is no steeper than an easy hill, or else the gentlest there is. The page looks at one direction a frame.
  */
 async function openWay(place, near) {
+  if (!await page.evaluate(() => 'meetClear' in window.mira.terrain)) note('this build cannot tell where trees stand: a car against a trunk is not a fault of the game')
   const way = await page.evaluate(async ({ x: px, z: pz, near }) => {
     const t = window.mira.terrain, ground = window.drive.ground, EASY = .35, ways = []
     for (const far of [150, 100, 60]) {
