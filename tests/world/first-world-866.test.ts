@@ -206,22 +206,33 @@ describe('the world built in pieces', () => {
 
       const pieces = stage()
       const job = terrainSteps(pieces.game, worldSeed.value)
-      let count = 0
-      while (!job.next().done) count++
+      // The last system finished before each step.
+      const after: string[] = []
+      while (!job.next().done) after.push(pieces.systems[pieces.systems.length - 1]?.constructor.name ?? '')
+      const count = after.length
       expect(count).toBeGreaterThan(30)
       const got = contents(pieces)
       expect(got.systems).toEqual(expected.systems)
       expect(got.solid).toEqual(expected.solid)
       expect(got.drawn).toEqual(expected.drawn)
 
-      // A tap can take the world down at any piece.
-      for (const share of [0.15, 0.5, 0.9]) {
+      // A tap can take the world down at any piece: early and late, and halfway through a system that
+      // is not yet the game's, with some of its meshes and colliders made (the caverns, then the outcroppings).
+      const halfway = (previous: string) => {
+        const first = after.indexOf(previous), last = after.lastIndexOf(previous)
+        expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
+        return Math.ceil((first + last) / 2) + 1
+      }
+      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MarsRocks') } : {}), late: Math.ceil(count * 0.9) }
+      for (const [at, steps] of Object.entries(drops)) {
         const partial = stage()
         const dropped = terrainSteps(partial.game, worldSeed.value)
-        for (let i = 0; i < count * share; i++) dropped.next()
+        for (let i = 0; i < steps; i++) dropped.next()
+        if (at === 'caverns') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('NaturalArches')
+        if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MarsRocks')
         dropped.return(undefined as never)
         const left = contents(partial)
-        expect({ share, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ share, systems: [], solid: [], drawn: [] })
+        expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
       }
     }, 120_000)
   }

@@ -732,7 +732,6 @@ export class ProceduralTerrain implements Terrain {
     // After the trees and the rocks: the animals plan their routes round both.
     yield* this.faunaSteps()
     yield
-    yield
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
     yield
     this.cover = game.add(new GroundCover(

@@ -11,7 +11,7 @@
  * first one. Nothing of a dropped build can reach the next: each has a request of its own.
  */
 import type { Game } from '../../core/Game'
-import { recordStartupPhase } from '../../core/diagnostics'
+import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
 import { type SliceStep, nextFrame } from '../../core/sliced'
 import { params, worldSeed } from '../../../shared/params'
 import { type BootGround, type BootTerrain, startBootTerrain, terrainKey } from './bootTerrain'
@@ -29,6 +29,18 @@ const FIRST_WORD_MS = 2000
 export type WorldSteps<T> = (game: Game, seed: number, ground?: BootGround) => Generator<SliceStep, T>
 
 const keyNow = () => terrainKey(worldSeed.value, currentTerrainSettings())
+
+interface Step { ms: number; part: string }
+
+/** The part of the world a step just made, or the last one finished before it, from the startup phases `game.add` records. */
+function partSince(phases: number): string {
+  const all = startupTiming.phases
+  for (let i = all.length - 1; i >= 0; i--) {
+    const part = /^build until add \d+: (.*)$/.exec(all[i].name)?.[1]
+    if (part) return i >= phases ? part : `after ${part}`
+  }
+  return 'ground'
+}
 
 /** After the lobby's own frame is on screen, not inside it. */
 async function afterFrame(): Promise<void> {
@@ -95,7 +107,7 @@ export class FirstWorld {
           const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
           if (made) {
             recordStartupPhase('first world behind the lobby', start,
-              `${made.pieces} pieces, longest ${made.longest.toFixed(1)} ms, ${dropped} dropped`)
+              `${made.pieces} pieces, longest ${made.longest.toFixed(1)} ms, ${dropped} dropped; slowest steps: ${made.slowest.map(s => `${s.part} ${s.ms.toFixed(0)}`).join(', ')}`)
             return made.world
           }
         }
@@ -135,8 +147,9 @@ export class FirstWorld {
     } finally { clearTimeout(silence) }
   }
 
-  private async inPieces<T>(job: Generator<SliceStep, T>, turn: number): Promise<{ world: T; pieces: number; longest: number } | undefined> {
+  private async inPieces<T>(job: Generator<SliceStep, T>, turn: number): Promise<{ world: T; pieces: number; longest: number; slowest: Step[] } | undefined> {
     let pieces = 0, longest = 0
+    const slowest: Step[] = []
     try {
       for (;;) {
         await afterFrame()
@@ -145,10 +158,15 @@ export class FirstWorld {
         let spent: number
         pieces++
         do {
+          const from = performance.now(), phases = startupTiming.phases.length
           const step = job.next()
-          spent = performance.now() - start
+          const now = performance.now()
+          spent = now - start
+          slowest.push({ ms: now - from, part: partSince(phases) })
+          slowest.sort((a, b) => b.ms - a.ms)
+          slowest.length = Math.min(slowest.length, 5)
           if (spent > longest) longest = spent
-          if (step.done) return { world: step.value, pieces, longest }
+          if (step.done) return { world: step.value, pieces, longest, slowest }
         } while (spent < budget)
       }
     } finally {
