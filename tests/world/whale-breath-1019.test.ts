@@ -10,22 +10,25 @@ import { setWeatherClock } from '../../src/world/weather/wind'
 
 const group = new THREE.Group(), vent = new THREE.Vector3(15, .4, 0), eye = new THREE.Vector3(0, 1.6, 0), ahead = new THREE.Quaternion()
 const sun = (y: number, degrees: number): Vec3 => { const a = degrees * Math.PI / 180, c = Math.sqrt(1 - y * y); return [Math.cos(a) * c, y, Math.sin(a) * c] }
-let puff: WhaleBreath, now = 0
+let puff: WhaleBreath, great: WhaleBreath, now = 0
 
-/** The cloud at that moment: how high it stands, and the light of its thickest part, or of that at least `over` metres up. */
+/** The cloud at that moment: how high it stands, and the light of its thickest part, or of that at least `over` metres up.
+ * A great whale's puffs fray at the rim: here as much as they do on average. */
 function cloud(from: Vec3, seconds: number, height: number, vents: 1 | 2 = 1, over = 0) {
-  puff.clear()
-  puff.add(vent, eye, ahead, from, seconds, 1, height, vents)
-  puff.draw()
-  const { position: p, color: c } = puff.mesh.geometry.attributes, quads = puff.mesh.visible ? puff.mesh.geometry.drawRange.count / 6 : 0
+  const mist = vents === 2 ? great : puff
+  mist.clear()
+  mist.add(vent, eye, ahead, from, seconds, 1, height, vents)
+  mist.draw()
+  const { position: p, color: c, aFray: f } = mist.mesh.geometry.attributes, quads = mist.mesh.visible ? mist.mesh.geometry.drawRange.count / 6 : 0
   const list = Array.from({ length: quads }, (_, k) => {
     const y0 = p.getY(k * 4), y1 = p.getY(k * 4 + 2), z0 = p.getZ(k * 4), z1 = p.getZ(k * 4 + 2)
     const shine = [0, 1, 2, 3].reduce((sum, j) => sum + luminance([c.getX(k * 4 + j), c.getY(k * 4 + j), c.getZ(k * 4 + j)]) / 4, 0)
-    return { y: (y0 + y1) / 2, z: (z0 + z1) / 2, h: Math.abs(y1 - y0) / 2, w: Math.abs(z1 - z0) / 2, a: c.getW(k * 4), shine, top: y1 }
+    return { y: (y0 + y1) / 2, z: (z0 + z1) / 2, h: Math.abs(y1 - y0) / 2, w: Math.abs(z1 - z0) / 2, a: c.getW(k * 4), eaten: f ? f.getZ(k * 4) : 0, hard: f ? f.getW(k * 4) : 1, shine, top: y1 }
   })
   let light = 0
   for (const o of list) if (o.y - vent.y >= over) light = Math.max(light, list.reduce((sum, q) => {
-    const d = ((o.y - q.y) / q.h) ** 2 + ((o.z - q.z) / q.w) ** 2
+    const round = ((o.y - q.y) / q.h) ** 2 + ((o.z - q.z) / q.w) ** 2
+    const d = q.hard * round * (1 + q.eaten) + (1 - q.hard) * (.35 + .65 * round * round)
     return d < 1 ? sum + q.shine * q.a * (1 - d * d * (3 - 2 * d)) ** 2 : sum
   }, 0))
   return { light, top: Math.max(0, ...list.filter(o => o.a > .006).map(o => o.top - vent.y)) }
@@ -39,8 +42,8 @@ function screen(light: number) {
 }
 
 describe('the breath of whales and narwhals', () => {
-  beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7); setWeatherClock(() => now) })
-  afterAll(() => { puff.dispose(); setWeatherClock(roomSeconds) })
+  beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7); great = new WhaleBreath(group, true, 7, true); setWeatherClock(() => now) })
+  afterAll(() => { puff.dispose(); great.dispose(); setWeatherClock(roomSeconds) })
 
   // The pictures of 25 December 2026 showed two white hairlines nobody could see, and then three times a cloud that
   // was darker than the sky or the water behind it and read as smoke. The open water of the frozen sea is as bright
