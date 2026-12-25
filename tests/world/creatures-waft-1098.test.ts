@@ -256,10 +256,16 @@ it('keeps daylight between the hems while exchanging caps', () => {
   }
 })
 
+// The arrival bearing looks for the volcano and water even on this flat test ground.
+function flatMire(padX = 0) {
+  return { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
+    layout: { spawns: [{ x: padX, z: 0 }], volcano: { x: 0, z: 400 } },
+    lava: { lake: null, pools: [], rivers: [] } }
+}
+
 it('chooses the garden at the base entrance when the old pad is on the other side of the world', () => {
   const distant = { ...sites[0], x: 450, plants: sites[0].plants.map(p => ({ ...p, x: p.x + 450 })) }
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 450, z: 0 }] },
+  const data = { ...flatMire(450),
     spaceBases: [{ featured: { x: 0, z: 45, heading: 0, joined: true } }] }
   const grottos = [distant, sites[0]]
   const ctx = { data, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
@@ -305,8 +311,7 @@ it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the re
 
 it('keeps the live pair on the wildlife list across the seam while out of sight and removes both on disposal', () => {
   const before = wildlifeSourceCount()
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const data = flatMire()
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   game.camera.position.z = 400
   let layout = sites
@@ -367,8 +372,7 @@ it('keeps the live pair on the wildlife list across the seam while out of sight 
 it('holds the pose and light through a pause, then removes the gardener with the world', () => {
   const scene = new Scene(), game = { scene, camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
   const lights = [new Vector3(), new Vector3()]
-  const data = { seed: 42, size: 1024, settings: { look: LOOK_MIRE }, roads: [],
-    layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } } }
+  const data = flatMire()
   const ctx = { data,
     game, sampler: { data, heightAt: () => .2 }, liquidHeightAt: () => -.2,
     garden: { layout: () => sites, tend() {}, lantern(x: number, y: number, z: number, _strength: number, index: number) { lights[index].set(x, y, z) } },
