@@ -14,7 +14,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, positionView, positionViewDirection, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -67,7 +67,8 @@ import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
-import { waterSeaFrozen } from '../water/params'
+import { waterReflection, waterSeaFrozen } from '../water/params'
+import { skyHorizonNow } from '../lightRig'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 
@@ -2410,6 +2411,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeBadlands = false
   let biomeGlacial = false
   let biomeTrack = false
+  /** The Mire (#919): its ground alone is built with the sky in its wet mud. */
+  let biomeMire = false
   let biomeAccent = false
   let biomeVolcanicBands = false
   const wantWetShore = (lava = biomeLava) => wetShoresActive(wetShoresSetting(), lava, waterSeaFrozen.value === true) && params.get('terrain.dry')?.value !== true
@@ -3138,6 +3141,30 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     out.assign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     return out
   })()
+  /**
+   * The sky in the film of water on the Mire's mud (#919). The ground mirrors the sky at 0.15
+   * (light.skyReflection), so by day a film was only a darker patch; this is the rest of what still
+   * water shows: the sky's own horizon colour, by the water's own rise with the angle. The angle is
+   * never taken as shallower than the ground's, so no ripple outshines the water beside it. It is
+   * built into the Mire's ground only, so no other world's shader changes.
+   */
+  const mireSky = (uniform(new THREE.Color(0, 0, 0)) as GroundNode).setGroup(renderGroup).onRenderUpdate((_: unknown, self: GroundNode) => {
+    self.value.copy(skyHorizonNow).multiplyScalar(waterReflection.value * MIRE_SURFACE.filmSky)
+  })
+  const makeMireFilmSky = (): GroundNode => Fn(() => {
+    const out = vec3(0).toVar()
+    // Read before the branch: the lighting reads the same value.
+    const open = float(caveAccessAt(positionWorld)).toVar()
+    const film = float(vec4(curMireSurf).z).mul(float(1).sub(curRoadPad.paved)).toVar()
+    If(mireOn.greaterThan(0.5).and(film.greaterThan(0.002)), () => {
+      const level: GroundNode = vec3(surfaceNormal).dot(cameraPosition.sub(p).normalize())
+      const cosine: GroundNode = max(vec3(shadedNormal).dot(positionViewDirection), level).clamp(0, 1)
+      const away: GroundNode = float(1).sub(cosine).toVar()
+      const away2: GroundNode = away.mul(away).toVar()
+      out.assign(vec3(mireSky).mul(away2.mul(away2).mul(away).mul(0.98).add(0.02).mul(film).mul(open)))
+    })
+    return out
+  })()
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
@@ -3169,6 +3196,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
     em = em.add(caveGroundMinimum)
+    if (biomeMire) em = em.add(makeMireFilmSky())
     return em
   }
 
@@ -3673,6 +3701,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
     | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
+    | (biomeMire ? 33554432 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -4098,7 +4127,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         || nextMars !== biomeMars || nextLeanMobile !== leanMobile || nextGraniteGrain !== graniteGrainOn || includeDecking !== prevDecking
         || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
         || nextTrack !== biomeTrack || nextAccent !== biomeAccent
-        || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
+        || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore || mireLook !== biomeMire
       ) {
         const snowChanged = nextSnow !== biomeSnow
         const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
@@ -4121,6 +4150,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         biomeAccent = nextAccent
         biomeVolcanicBands = nextVolcanicBands
         biomeWetShore = nextWetShore
+        biomeMire = mireLook
         rebuild()
         if (snowChanged) {
           for (const fn of snowListeners) fn()

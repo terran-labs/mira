@@ -65,6 +65,12 @@ export const MIRE_SURFACE = {
   grain: 0.3,
   /** A water film's roughness: a mirror for the sky, broken by the ground's own grain. */
   filmRoughness: 0.055,
+  /**
+   * How much of the sky's horizon a film mirrors, as a share of what still water does at the same
+   * angle. The ground's own reflection of the sky already gives light.skyReflection of it (0.15),
+   * and the two together stay under 1: wet mud never outshines the water beside it.
+   */
+  filmSky: 0.8,
 } as const
 
 /** Dead reed stems and leaf litter, and the scum the water leaves. Linear albedo, low in colour so neither glows in a headlight. */

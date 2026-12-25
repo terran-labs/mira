@@ -28,6 +28,9 @@ export const lightSkyReflection = defineParam({ id: 'light.skyReflection', label
 export const shadowSoftness = defineParam({ id: 'light.shadowSoftness', label: 'Sun shadow softness', group: g, scope: c, default: 2, min: 1, max: 4, step: 0.1 })
 export const shadowStrength = defineParam({ id: 'light.shadowStrength', label: 'Sun shadow strength', group: g, scope: c, default: 0.85, min: 0, max: 1, step: 0.01 })
 
+/** The sky's own colour at the horizon this frame (linear, averaged round the compass): Environment writes it, and a surface that mirrors the sky without reading a sky texture shows it (the Mire's wet mud, terrain/material.ts). */
+export const skyHorizonNow = new THREE.Color(0, 0, 0)
+
 const albedo = new THREE.Color()
 const dark = new THREE.Color()
 const rock = new THREE.Color()
