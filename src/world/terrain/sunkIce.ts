@@ -6,31 +6,36 @@
  * the line of sight lies, and the water then clears over it as it does over a shore.
  *
  * Two kinds of ice:
- *  - the shelf inside a lead's edge, which falls away at a steady grade (seaLeads.ts shelfDrop);
+ *  - the shelf inside a lead's edge, by the distance to that edge;
  *  - the slabs (floes/): the nearest SLABS of them, each its outline and the plane of its top.
  *
  * A slab's outline is a gauge: for a direction from its middle, one over the distance to its edge.
  * Along the diamond |x| + |z| = 1 that is a straight line between corners, so KNOTS samples and a mix
  * give it with no trigonometry and no loop over the sides. The slabs lie side by side in the four
  * components of each vec4, so they are all tried at once.
+ *
+ * It is read twice, where the line of sight passes the slab's top and where it passes its foot. Between
+ * the two it runs into the wall, or it does not and the sea is as deep as it was.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, dot, float, max, min, mix, select, smoothstep, step, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, dot, float, ivec2, min, mix, select, smoothstep, step, vec2, vec4 } from 'three/tsl'
 import { floeOutline } from './floes/shape'
-import { FLOE_THICKNESS } from './floes/plan'
 
 export const SLABS = 4
 /** Round the diamond; one more closes the ring. A multiple of 4, so its corners are knots. */
 const KNOTS = 64
-/** Vec4s this needs in the array it is given: middles x and z, reach, height and the two slopes, then the gauge. */
-export const SUNK_SIZE = 6 + KNOTS + 1
-const X = 0, Z = 1, REACH = 2, TOP = 3, LEAN_X = 4, LEAN_Z = 5, GAUGE = 6
+/** Vec4s this needs in the array it is given: middles x and z, reach; how each slab lies (its top, its two slopes); the gauge. */
+export const SUNK_SIZE = 3 + SLABS + KNOTS + 1
+const X = 0, Z = 1, REACH = 2, LIES = 3, GAUGE = LIES + SLABS
 /** Metres past a slab's farthest corner at which its water is still looked into. */
-const LOOK = 3
-/** Depth of a slab's foot under its top, metres, where the sight of it ends, and over how much it goes. */
-const FOOT = FLOE_THICKNESS, FOOT_FADE = 0.5
-/** Deeper than any sea: no ice in the line of sight. */
-const NONE = 1e4
+const LOOK = 5
+/**
+ * The drawn wall under the water (floes/geometry.ts): how far its foot hangs under the top, metres, and where it
+ * stands, as a share of the outline. Its blocks end at different depths, so the sight of it goes over the last FADE.
+ */
+const FOOT = 2.1, WALL = 0.986, FADE = 0.55
+/** Slowest a line of sight nears the slab's plane, metres down per metre of it: level with the ice it would never arrive. */
+const LEVEL = 0.02
 
 const sides: Float32Array[] = []
 /** A shape's sides as pairs (a, b): a point is on or outside the one where a x + b z reaches 1. */
@@ -48,7 +53,6 @@ function sidesOf(shape: number): Float32Array {
 /** Slot `s` holds no slab. */
 export function clearSlab(data: THREE.Vector4[], base: number, s: number): void {
   data[base + X].setComponent(s, 0); data[base + Z].setComponent(s, 0); data[base + REACH].setComponent(s, -1)
-  data[base + TOP].setComponent(s, 0); data[base + LEAN_X].setComponent(s, 0); data[base + LEAN_Z].setComponent(s, 0)
 }
 
 /**
@@ -57,7 +61,7 @@ export function clearSlab(data: THREE.Vector4[], base: number, s: number): void 
  */
 export function setSlab(data: THREE.Vector4[], base: number, s: number, shape: number, x: number, z: number, r: number, yaw: number, top: number, leanX: number, leanZ: number): void {
   data[base + X].setComponent(s, x); data[base + Z].setComponent(s, z); data[base + REACH].setComponent(s, (r + LOOK) * (r + LOOK))
-  data[base + TOP].setComponent(s, top); data[base + LEAN_X].setComponent(s, leanX); data[base + LEAN_Z].setComponent(s, leanZ)
+  data[base + LIES + s].set(top, leanX, leanZ, 0)
   const side = sidesOf(shape), c = Math.cos(yaw), sn = Math.sin(yaw)
   for (let k = 0; k < KNOTS; k++) {
     const t = k * 4 / KNOTS
@@ -71,18 +75,21 @@ export function setSlab(data: THREE.Vector4[], base: number, s: number, shape: n
   data[base + GAUGE + KNOTS].setComponent(s, data[base + GAUGE].getComponent(s))
 }
 
-/** The shelf: metres its top falls per metre inside the edge, and how far in it starts. */
-const shelfGrade = uniform(0.26), shelfStart = uniform(2)
-export function setSunkShelf(grade: number, start: number): void { shelfGrade.value = grade; shelfStart.value = start }
+/**
+ * How deep the shelf is taken to lie, metres per metre inside a lead's edge: three times its own fall. By its true
+ * depth the water was clear for eight metres, and the side of a lead looked like more ice to drive on. Now the ice
+ * shows as a strip along the edge, and the water beside it is water.
+ */
+const SHELF = 0.8
 
 type F = THREE.Node<'float'>
 /**
- * Metres from the water's surface at `p` down to the ice that the line of sight meets there, NONE
- * without any. `edge`: signed distance to the lead's edge (seaIce.ts). `eye`: unit vector to the
+ * Metres from the water's surface at `p` down to what the line of sight meets there: ice, or the sea bed,
+ * `bed` metres down. `edge`: signed distance to the lead's edge (seaIce.ts). `eye`: unit vector to the
  * camera. `grazing`: the sine of the angle the line of sight goes down at.
  */
-export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.Node<'vec4'>, edge: F, p: THREE.Node<'vec2'>, eye: THREE.Node<'vec3'>, grazing: F): F => Fn(() => {
-  const ice = edge.negate().sub(shelfStart).max(0).mul(shelfGrade).toVar()
+export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.Node<'vec4'>, edge: F, p: THREE.Node<'vec2'>, eye: THREE.Node<'vec3'>, grazing: F, bed: F): F => Fn(() => {
+  const seen = min(bed, edge.negate().max(0).mul(SHELF)).toVar()
   const dx = p.x.sub(at(X)).toVar(), dz = p.y.sub(at(Z)).toVar()
   const past = dx.mul(dx).add(dz.mul(dz)).sub(at(REACH)).toVar()
   const least = min(min(past.x, past.y), min(past.z, past.w)).toVar()
@@ -90,43 +97,46 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
     // One of the four, as a 1 among 0s.
     const it = step(past, vec4(least)).toVar()
     const off = vec2(dot(dx, it), dot(dz, it)).toVar()
-    const span = off.x.abs().add(off.y.abs()).max(1e-3).toVar()
+    const lies = at(dot(it, vec4(0, 1, 2, 3)).toInt().add(LIES)).toVar()
+    const top = lies.x.add(dot(lies.yz, off)).toVar()
+    const down = grazing.abs().toVar()
+    // Two places on the line of sight, by how far along it they lie: at the slab's top, if that is under water, and its foot.
+    const run = vec2(top.negate(), float(FOOT).sub(top)).max(0).div(down.sub(dot(lies.yz, eye.xz)).max(LEVEL)).toVar()
+    const x = off.x.sub(eye.x.mul(run)).toVar(), z = off.y.sub(eye.z.mul(run)).toVar()
+    const span = x.abs().add(z.abs()).max(1e-3).toVar()
     // From +x round by +z: `way` is 1 on the half where x falls as the turn grows, -1 on the other.
-    const way = select(off.y.greaterThanEqual(0), float(1), float(-1)).toVar()
-    const turn = float(2).sub(way).sub(off.x.div(span).mul(way)).mul(KNOTS / 4).toVar()
+    const way = step(vec2(0), z).mul(2).sub(1).toVar()
+    const turn = float(2).sub(way).sub(x.div(span).mul(way)).mul(KNOTS / 4).toVar()
     const knot = turn.floor().min(KNOTS - 1).toVar()
-    const k = knot.toInt().toVar()
-    // Between two knots the gauge is a plane, c (|x| + |z|) - way m x: its slope is the way the wall faces.
-    const from = dot(at(k.add(GAUGE)), it).toVar(), m = dot(at(k.add(GAUGE + 1)), it).sub(from).mul(KNOTS / 4).toVar()
-    const c = from.add(m.mul(float(2).sub(way).sub(knot.div(KNOTS / 4)))).toVar()
-    const gauge = c.mul(span).sub(way.mul(m).mul(off.x)).toVar()
-    const facing = vec2(c.mul(select(off.x.lessThan(0), float(-1), float(1))).sub(way.mul(m)), c.mul(way))
-    // Over the slab the ice is its top; outside, the wall the line of sight runs into, if it goes that way.
-    const rise = vec2(dot(at(LEAN_X), it), dot(at(LEAN_Z), it))
-    const top = dot(at(TOP), it).add(dot(rise, off.div(gauge.max(1)))).toVar()
-    const down = gauge.sub(1).max(0).mul(grazing.abs()).div(max(dot(facing, eye.xz), 1e-5)).toVar()
-    const wall = mix(down, float(NONE), smoothstep(FOOT - FOOT_FADE, FOOT, down.add(top)))
-    ice.assign(min(ice, select(gauge.lessThan(1), top.negate().max(0), wall)))
+    const k = knot.toIVec2().add(ivec2(GAUGE)).toVar()
+    const gauge = mix(vec2(dot(at(k.x), it), dot(at(k.y), it)), vec2(dot(at(k.x.add(1)), it), dot(at(k.y.add(1)), it)), turn.sub(knot)).mul(span).toVar()
+    // Inside the outline at a sunk top it has met that. Otherwise it meets the wall between the two, if it is nearing it.
+    const out = gauge.x.sub(select(top.lessThan(0), float(1), float(WALL))).max(0)
+    const met = mix(run.x, run.y, out.div(gauge.x.sub(gauge.y).max(1e-4)).min(1)).mul(down).toVar()
+    const foot = run.y.mul(down).toVar()
+    seen.assign(min(seen, mix(met, bed, smoothstep(foot.sub(FADE), foot, met))))
   })
-  return ice
+  return seen
 })()
 
-/** CPU twin of the slabs' part of `sunkIceDepth`, for tests: the slab's depth at (x, z) seen along (ex, ey, ez), the unit vector to the camera. */
-export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: number, z: number, ex: number, ey: number, ez: number): number {
+/** CPU twin of the slabs' part of `sunkIceDepth`, for tests: what is seen at (x, z) along (ex, ey, ez), the unit vector to the camera, over a sea bed `bed` metres down. */
+export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: number, z: number, ex: number, ey: number, ez: number, bed: number): number {
   let s = -1, least = 0
   for (let i = 0; i < SLABS; i++) {
     const past = (x - data[base + X].getComponent(i)) ** 2 + (z - data[base + Z].getComponent(i)) ** 2 - data[base + REACH].getComponent(i)
     if (past < least) { least = past; s = i }
   }
-  if (s < 0) return NONE
-  const get = (k: number) => data[base + k].getComponent(s)
-  const ox = x - get(X), oz = z - get(Z), span = Math.max(1e-3, Math.abs(ox) + Math.abs(oz)), way = oz >= 0 ? 1 : -1
-  const k = Math.min(KNOTS - 1, Math.floor((2 - way - ox / span * way) * KNOTS / 4))
-  const from = get(GAUGE + k), m = (get(GAUGE + k + 1) - from) * KNOTS / 4, c = from + m * (2 - way - k * 4 / KNOTS)
-  const gauge = c * span - way * m * ox, over = Math.max(1, gauge)
-  const top = get(TOP) + (get(LEAN_X) * ox + get(LEAN_Z) * oz) / over
-  if (gauge < 1) return Math.max(0, -top)
-  const down = (gauge - 1) * Math.abs(ey) / Math.max(1e-5, (c * (ox < 0 ? -1 : 1) - way * m) * ex + c * way * ez)
-  const f = Math.min(1, Math.max(0, (down + top - FOOT + FOOT_FADE) / FOOT_FADE)), fade = f * f * (3 - 2 * f)
-  return down * (1 - fade) + NONE * fade
+  if (s < 0) return bed
+  const get = (k: number) => data[base + k].getComponent(s), lies = data[base + LIES + s]
+  const ox = x - get(X), oz = z - get(Z), top = lies.x + lies.y * ox + lies.z * oz, down = Math.abs(ey)
+  const inv = 1 / Math.max(LEVEL, down - lies.y * ex - lies.z * ez), first = Math.max(0, -top) * inv, last = Math.max(0, FOOT - top) * inv
+  const gauge = (run: number) => {
+    const px = ox - ex * run, pz = oz - ez * run, span = Math.max(1e-3, Math.abs(px) + Math.abs(pz)), way = pz >= 0 ? 1 : -1
+    const turn = (2 - way - px / span * way) * KNOTS / 4, k = Math.min(KNOTS - 1, Math.floor(turn))
+    return (get(GAUGE + k) * (1 - turn + k) + get(GAUGE + k + 1) * (turn - k)) * span
+  }
+  const a = gauge(first), b = gauge(last)
+  const met = (first + (last - first) * Math.min(1, Math.max(0, a - (top < 0 ? 1 : WALL)) / Math.max(1e-4, a - b))) * down
+  const f = Math.min(1, Math.max(0, (met - last * down) / FADE + 1)), fade = f * f * (3 - 2 * f)
+  return Math.min(bed, met * (1 - fade) + bed * fade)
 }

@@ -77,7 +77,7 @@ export const WATER_RENDER_ORDER = -2
  */
 export function createLeadWater(): ReturnType<typeof createWaterSurface> {
   const edge = seaLeadEdgeHere()
-  const water = createWaterSurface('sea', false, false, true, (eye, grazing) => seaLeadIceDepth(edge, eye, grazing))
+  const water = createWaterSurface('sea', false, false, true, (eye, grazing, bed) => seaLeadIceDepth(edge, eye, grazing, bed))
   water.material.name = 'sea-lead-water'
   water.material.maskNode = edge.lessThan(0)
   water.setWaveSource(() => liquidWaves(LEAD_BODY))

@@ -98,8 +98,8 @@ export interface MobileSeaHelpers {
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
 }
 
-/** Metres down to ice in the water over its bed, given the unit vector to the camera and the sine the line of sight goes down at. */
-export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>) => THREE.Node<'float'>
+/** Metres down to the ice in the water, or its bed `bed` metres down, given the unit vector to the camera and the sine the line of sight goes down at. */
+export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>) => THREE.Node<'float'>
 
 export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
   const {
@@ -440,7 +440,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
     // What the water hides or shows is judged by the ice in it, where there is any. Its waves keep to the bed.
-    const seenDepth = sunk ? min(depth, sunk(viewDir, grazingHere)).toConst() : depth
+    const seenDepth = sunk ? sunk(viewDir, grazingHere, depth).toConst() : depth
 
     const sx = float(0).toVar()
     const sz = float(0).toVar()

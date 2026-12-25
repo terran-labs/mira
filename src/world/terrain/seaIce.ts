@@ -17,12 +17,12 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { COLLIDER_MARGIN, createGridCollider } from './collider'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, SHELF_DROP, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
+import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { SHORE_REACH, SHORE_ROUGHNESS, SHORE_SNOW } from './iceShore'
 import { ZONE_WIND } from './elevationZones'
-import { SUNK_SIZE, setSunkShelf, sunkIceDepth } from './sunkIce'
+import { SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { resolvedQualityProfile } from '../../core/quality'
 import { shadeAt } from './seamShift'
 
@@ -160,7 +160,7 @@ function markNearCells(caps: Float64Array, size: number, reachOut: number): void
  * An empty plan shows none. `sea` is always finite: the shelf's cut and the walls compare heights with it.
  */
 export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = NO_SEA_LEVEL,
-  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells' | 'cell'>): void {
+  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells'>): void {
   const n = Math.max(0, shapes.length - 1)
   const ragged = rag ? rag.ragged : 0
   // A lead's look reaches LOOK_REACH past its edge, and the ragged edge can push the edge out further.
@@ -208,7 +208,6 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   }
   leadShapeCount.value = kept
   leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
-  setSunkShelf(SHELF_DROP / (shelf > 0 ? shelf : 10), rag ? rag.cell : 2)
 }
 
 // The ragged edge's integer hash needs u32 operators the TSL typings do not carry.
@@ -332,9 +331,9 @@ export function seaLeadEdgeFromSlots(x: number, z: number): number {
  */
 export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld.xz).toVar() as unknown as THREE.Node<'float'>
 
-/** Metres from the lead water's surface down to the ice in the line of sight (sunkIce.ts), given this pixel's edge distance. */
-export function seaLeadIceDepth(edge: THREE.Node<'float'>, eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>): THREE.Node<'float'> {
-  return sunkIceDepth(at => leadSlot((typeof at === 'number' ? int(at) : at) as THREE.Node<'int'>, LEAD_SLABS), edge, positionWorld.xz, eye, grazing)
+/** Metres from the lead water's surface down to the ice in the line of sight, or the bed (sunkIce.ts), given this pixel's edge distance. */
+export function seaLeadIceDepth(edge: THREE.Node<'float'>, eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>): THREE.Node<'float'> {
+  return sunkIceDepth(at => leadSlot((typeof at === 'number' ? int(at) : at) as THREE.Node<'int'>, LEAD_SLABS), edge, positionWorld.xz, eye, grazing, bed)
 }
 /** Where the slabs' vec4s are written each frame, and from which index; null where no water reads them (a desktop's sees what is behind it). */
 export function seaLeadSlabs(): { data: THREE.Vector4[]; base: number } | null {
