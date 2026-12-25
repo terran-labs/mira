@@ -753,7 +753,7 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
     expect(top, 'metres up').toBeGreaterThan(1.5)
     expect(high.at(-1), 'metres up when it has long gone').toBeCloseTo(0, 2)
     // Whatever they were doing, they look up at whoever comes: a head that is there in the next picture has snapped.
-    for (const { name, most } of heads) expect(most, `${name}, metres a second its head went at the most`).toBeLessThan(4)
+    for (const { name, most } of heads) expect(most, `${name}, metres a second its head went at the most`).toBeLessThan(2)
     for (const [way, from, to] of [[1, up, over], [-1, down, set]]) for (let i = from + 1; i < to; i++) {
       const went = way * (high[i] - high[i - 1]), next = way * (high[i + 1] - high[i])
       expect(went, `metres in picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}`).toBeGreaterThan(0)
