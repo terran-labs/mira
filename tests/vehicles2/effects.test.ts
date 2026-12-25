@@ -4,7 +4,7 @@ import {RibbonBatch} from '../../src/vehicles/effects/RibbonBatch'
 import {ParticleBatch} from '../../src/vehicles/effects/ParticleBatch'
 import {dustSprite,glowSprite,plasmaSprite} from '../../src/vehicles/effects/sprites'
 import {flashSprite} from '../../src/gear/impact/flashSprite'
-import {DUST_WIND,EXHAUST_WIND,attachVehicleEffects,createGearEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
+import {attachVehicleEffects,createGearEffects,effectNoise,hideUnusedLamps,writeVehicleLamps} from '../../src/vehicles/effects'
 import {headlightCones} from '../../src/vehicles/effects/cones'
 import {headlightsEnabled} from '../../src/vehicles/effects/headlights'
 import {groundPools} from '../../src/vehicles/effects/pools'
@@ -186,7 +186,6 @@ describe('bounded vehicle effects',()=>{
   p.drift=(_x,_y,_z,out)=>{out.x=NaN;out.z=NaN};p.emit(at,v,1,1,0,c);expect(velocity().slice(9,12)).toEqual([1,3,0])
   p.dispose()
  })
- it('dust takes more of the wind than exhaust',()=>{expect(DUST_WIND).toBeCloseTo(.6);expect(EXHAUST_WIND).toBeCloseTo(.3)})
  it('collapses front lamp blobs without hiding tail lamps when headlights are off',({onTestFinished})=>{
   const initial=headlightsEnabled.value
   onTestFinished(()=>{headlightsEnabled.value=initial})

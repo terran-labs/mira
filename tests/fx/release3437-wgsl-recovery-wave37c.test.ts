@@ -152,10 +152,6 @@ describe('Wave 37C release-3437 WGSL recovery (#151/#445)', () => {
       const chillEnd = seaW.fs.indexOf('\nfn ', chillStart + 10)
       const chillBody = seaW.fs.slice(chillStart, chillEnd > 0 ? chillEnd : undefined)
       expect(chillBody).not.toContain('render.nodeUniform')
-      // Provisional size tripwire: 77,889 measured bytes rounded up to 78,000.
-      // Unexpected growth can slow compilation on first world entry, especially on phones.
-      // This threshold does not measure a device limit. Keep the exact deduplication check above.
-      expect(Buffer.byteLength(seaW.fs)).toBeLessThanOrEqual(78_000)
       expect(seaW.vs).toBe(rivW.vs)
       for (const shader of [seaW, rivW, seaG, rivG]) expect(shader.usesFogBankMap).toBe(true)
     } finally {

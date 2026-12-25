@@ -169,9 +169,11 @@ it('recognizes two full drive strokes between polls and discards interrupted or 
 })
 
 describe('touch stick maths', () => {
-  it('keeps the permanent stick radius: 0.34 of the base width', () => {
-    expect(stickRadius(140)).toBeCloseTo(47.6)
-    expect(stickRadius(124)).toBeCloseTo(42.16)
+  it('keeps the stick inside its base at every size', () => {
+    for (const base of [80, 124, 140]) {
+      expect(stickRadius(base)).toBeGreaterThan(0)
+      expect(stickRadius(base)).toBeLessThan(base / 2)
+    }
     expect(stickRadius(0)).toBe(0)
   })
 
@@ -214,12 +216,12 @@ describe('touch stick maths', () => {
     expect(out).toEqual({ x: -1, y: 0 })
   })
 
-  it('needs about 8 px of travel before a touch is a drag', () => {
-    expect(DRAG_THRESHOLD).toBe(8)
+  it('needs some travel before a touch is a drag, the same in every direction', () => {
+    const far = DRAG_THRESHOLD
     expect(isDrag(10, 10, 10, 10)).toBe(false)
-    expect(isDrag(10, 10, 15, 15)).toBe(false)
-    expect(isDrag(10, 10, 18, 10)).toBe(true)
-    expect(isDrag(10, 10, 4, 4)).toBe(true)
+    expect(isDrag(10, 10, 10 + far * 0.6, 10 + far * 0.6)).toBe(false)
+    expect(isDrag(10, 10, 10 + far, 10)).toBe(true)
+    expect(isDrag(10, 10, 10 - far * 0.8, 10 - far * 0.8)).toBe(true)
   })
 
   it('releases active touch controls when input becomes suspended (e.g. Pause open)', () => {

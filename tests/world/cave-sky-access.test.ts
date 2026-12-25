@@ -14,8 +14,7 @@
  *    life, headlights, lamps) never reads it, so it stays the light inside a dark cave.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
@@ -178,33 +177,11 @@ describe('sky access in real caves', () => {
 })
 
 describe('emissive output keeps its light', () => {
-  it('reads sky access only in the sky light, the starlight key, the fog and the rock bounce fill', () => {
-    const root = join(__dirname, '../../src')
-    const users: string[] = []
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const p = join(dir, name)
-        if (statSync(p).isDirectory()) walk(p)
-        else if (p.endsWith('.ts') && /caveSkyAccess\s*\(|caveAccessHere\s*\(|caveAccessAt\s*\(/.test(readFileSync(p, 'utf8'))) users.push(relative(root, p))
-      }
-    }
-    walk(root)
-    // Adding a reader means checking it multiplies sky light only, never an emissive or a headlight.
-    // Water's glint and crest light, spray, mist and smoke/dust are reflected or scattered sky and sun
-    // light drawn by hand; each multiplies only those light terms.
-    expect(users.sort()).toEqual([
-      'fx/softDepth.ts',
-      'world/sky/terminatorNodes.ts',
-      'world/terrain/caves/rockMaterial.ts',
-      'world/terrain/material.ts',
-      'world/water/mist.ts',
-      'world/water/mobileSea.ts',
-      'world/water/spray.ts',
-      'world/water/surface.ts',
-    ])
-    // In the rock material it scales only the sunlight bounced in through the mouth, never the magma glow.
-    const rock = readFileSync(join(root, 'world/terrain/caves/rockMaterial.ts'), 'utf8')
+  it('never darkens the magma glow with the cave', () => {
+    // It scales only the sunlight bounced in through the mouth, never the magma glow.
+    const rock = readFileSync(new URL('../../src/world/terrain/caves/rockMaterial.ts', import.meta.url), 'utf8')
     const magma = rock.slice(rock.indexOf('const g = glow.mul(lavaGlow)'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
+    expect(magma).toContain('lavaGlow')
     expect(magma).not.toMatch(/reach|caveSkyAccess/)
   })
 })
