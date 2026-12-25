@@ -399,6 +399,7 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
     expect(Math.cos(f.heading - g.heading)).toBeGreaterThan(Math.cos(.12))
   }
   // Not again for some minutes, whoever they looked at.
+  t = e.end + .1
   expect(play(bob, e.start + rests - 1)).toBeUndefined()
   expect(sent).toHaveLength(1)
   // A client that hears of it late does not start it halfway in the picture. Behind the cover it may.
