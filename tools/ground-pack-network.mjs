@@ -40,14 +40,20 @@ setTimeout(() => { console.log('ground-pack-network: deadline reached, giving up
 
 const app = await serveStable({ dir, port: 0 })
 const base = `http://127.0.0.1:${app.server.address().port}/`
-/** Every pack request that reached the server, with the step it arrived in. */
+/** Every pack request that reached the server, with the step it arrived in. On a slow line one may still be on its way when its step ends. */
 const served = []
 let step = 'lobby'
 app.server.on('request', (req, res) => {
   const { pathname } = new URL(req.url, base)
   if (!pathname.endsWith('.ktx2')) return
-  res.on('finish', () => served.push({ step: at, pathname, status: res.statusCode, bytes: Number(res.getHeader('content-length') ?? 0), cacheControl: res.getHeader('cache-control') }))
-  const at = step
+  const row = { step, pathname, status: null, bytes: 0, cacheControl: null, sent: false }, head = res.writeHead
+  served.push(row)
+  // Headers given to writeHead cannot be read back from the response.
+  res.writeHead = function (status, headers) {
+    Object.assign(row, { status, bytes: Number(headers?.['Content-Length'] ?? 0), cacheControl: headers?.['Cache-Control'] ?? null })
+    return head.apply(this, arguments)
+  }
+  res.on('finish', () => { row.sent = true })
 })
 
 const steps = []
@@ -178,7 +184,7 @@ try {
       const asked = served.filter(r => r.step === name), after = log.changes.filter(t => log.lift === null || t > log.lift)
       const s = ms => `${(ms / 1000).toFixed(1)} s`
       dives.push({ name, ...log, asked })
-      console.log(`PACK ENTRY ${name}: ${asked.length} requests, cover lifted ${log.lift === null ? 'never' : s(log.lift)} after the tap, ${log.ready === null ? 'pack not shown on this visit' : `pack ready at ${s(log.ready)}`}, waited ${log.waited === null ? 'an unknown time' : s(log.waited)} for it with all else ready, ground changed ${after.length} times in view${log.stats ? `; file ${s(log.stats.fetchMs)}, unpacking ${s(log.stats.transcodeMs)}` : ''}`)
+      console.log(`PACK ENTRY ${name}: ${asked.length} requests${asked.some(r => !r.sent) ? ' (still on its way)' : ''}, cover lifted ${log.lift === null ? 'never' : s(log.lift)} after the tap, ${log.ready === null ? 'pack not shown on this visit' : `pack ready at ${s(log.ready)}`}, waited ${log.waited === null ? 'an unknown time' : s(log.waited)} for it with all else ready, ground changed ${after.length} times in view${log.stats ? `; file ${s(log.stats.fetchMs)}, unpacking ${s(log.stats.transcodeMs)}` : ''}`)
       if (asked.length !== 1) problems.push(`${name}: ${asked.length} pack requests, expected 1`)
       if (log.lift === null) problems.push(`${name}: the cover never lifted`)
       if (after.length) problems.push(`${name}: the ground changed ${after.length} times after the cover began to lift`)
