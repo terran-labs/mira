@@ -14,7 +14,6 @@ export const REY_DEFAULT_ENERGY = '#49e6ff'
 export const reyNearPixels = defineParam({ id: 'rey.nearPixels', label: 'Rey full detail above (px)', group: 'Graphics', scope: 'client', default: 39, min: 0, max: 160, step: 1 })
 export const reyFaceDepth = defineParam({ id: 'rey.faceDepth', label: 'Face depth', group: 'Rey', scope: 'client', default: 1, min: 0.8, max: 1.2, step: 0.01 })
 export const reyEyeMotion = defineParam({ id: 'rey.eyeMotion', label: 'Blinks and glances', group: 'Rey', scope: 'client', default: true })
-export const reyEntryCamera = defineParam({ id: 'rey.entryCamera', label: 'Follow the climb', group: 'Rey', scope: 'client', default: true })
 export const reyClothValue = defineParam({ id: 'rey.clothValue', label: 'Cloth brightness', group: 'Rey', scope: 'client', default: 1, min: .4, max: 1.8, step: .05 })
 export const reyCapeDrape = defineParam({ id: 'rey.capeDrape', label: 'Cape over shoulders', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1, step: .05 })
 export const reyTailoring = defineParam({ id: 'rey.tailoring', label: 'Seams and creases', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1.5, step: .05 })

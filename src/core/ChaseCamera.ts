@@ -7,7 +7,6 @@ import { RideVehicleLook, RideVisibilityPreference, rideVehicleVisibility } from
 import type { Game, System } from './Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, FIXED_DT } from './physics'
 import { CameraDirector } from './CameraDirector'
-import { EntryView } from './EntryView'
 import type { CameraPathPlayer, CameraPathSpec, CameraPose } from './CameraPath'
 import { LivePhotoCamera, type LivePhotoAxes } from './livePhotoCamera'
 import {
@@ -937,24 +936,6 @@ export class ChaseCamera implements System {
   private readonly camUpScratch = new THREE.Vector3()
   private readonly camRightScratch = new THREE.Vector3()
   private readonly worldClipOut = new THREE.Vector3()
-  private entryView?: EntryView
-  private readonly entryBlocked = (from: THREE.Vector3, to: THREE.Vector3) => {
-    const ground = this.terrain.viewHeightAt?.(to.x, to.z, to.y) ?? this.terrain.heightAt(to.x, to.z)
-    const water = this.terrain.liquidHeightAt?.(to.x, to.z) ?? -Infinity
-    return !(to.y > Math.max(ground, water) + .24) ||
-      clipCameraAgainstWorld(this.game.world, from, to, .28, this.worldClipOut, this.vehicle?.body)
-  }
-
-  /** The driver advances the shot on the existing climb clock. No other
-   * client, camera mode or director shot should ever inherit it. */
-  beginEntryView(vehicle: Vehicle) {
-    if (this.vehicle !== vehicle || !vehicle.isLocal || normalizeCameraMode(camMode.value) !== CAMERA_MODE.orbit ||
-        this.path || this.livePhoto.active || this.cinematic || this.blend || this.scopeHeld || this.dragging ||
-        this.game.input.suspended || this.game.input.typing || this.elapsed - this.lastManual < .3 ||
-        (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches)) return
-    this.entryView = new EntryView(vehicle)
-    return this.entryView.advance
-  }
   private readonly smartClipOut: SmartClipResult = { clipped: false, narrow: false, hitDist: 0, fullDist: 0 }
   private narrowHoldTime = 0
   private readonly nose = new THREE.Vector3()
@@ -1123,7 +1104,6 @@ export class ChaseCamera implements System {
 
   /** Turn the view by pointer travel in CSS px, at the mouse sensitivity; auto-follow resumes after camera.autoDelay. */
   look(dx: number, dy: number): void {
-    if (dx || dy) this.entryView?.release()
     if (this.game.input.suspended || this.game.input.typing || !Number.isFinite(dx) || !Number.isFinite(dy)) return
     if (this.director.active) this.yieldDirector(true)
     const sensitivity = camSensitivity.value * (normalizeCameraMode(camMode.value) === CAMERA_MODE.ride ? 1 / Math.max(1, opticalZoom(this.game.camera.fov) * 0.7) : this.scopeHeld ? 0.75 / 4 : 1) * Math.PI / 180 * 0.1
@@ -1349,7 +1329,6 @@ export class ChaseCamera implements System {
    * (zoomLimits) and is remembered for the session.
    */
   zoom(deltaY: number, deltaMode = 0, source: 'wheel' | 'pinch' = 'wheel'): void {
-    if (deltaY) this.entryView?.release()
     if (this.director.active) this.yieldDirector(true)
     const mode = normalizeCameraMode(camMode.value)
     const param = this.scopeHeld ? camScope : mode === CAMERA_MODE.ride ? camRideFov : mode === CAMERA_MODE.roam ? camRoamSpeed : camDistance
@@ -1485,7 +1464,6 @@ export class ChaseCamera implements System {
   }
 
   setVehicle(vehicle: CameraVehicle | null): void {
-    this.entryView?.release()
     this.restoreVisibility()
     this.vehicle = vehicle
     this.target = vehicle?.object ?? null
@@ -1661,8 +1639,6 @@ export class ChaseCamera implements System {
   update(dt: number, alpha = 1): void {
     // Whose seat the lens is in, null for none: `follow` says so again each frame it is in one.
     this.game.camera.userData.seat = null
-    this.entryView?.restore(this.game.camera)
-    if (this.path || this.livePhoto.active || this.cinematic || this.blend) this.entryView = undefined
     // A scripted path (issue 535 / 619) owns the camera outright while it plays.
     if (this.path && this.applyPath(alpha)) return
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
@@ -1676,13 +1652,6 @@ export class ChaseCamera implements System {
     // Give the chase camera back its own last pose before it updates.
     if (before?.own) { camera.position.copy(before.own.position); camera.quaternion.copy(before.own.turn); camera.fov = before.own.fov }
     this.follow(safeDt)
-    if (this.entryView) {
-      const { vehicle } = this.entryView
-      if (vehicle !== this.vehicle || normalizeCameraMode(camMode.value) !== CAMERA_MODE.orbit ||
-          this.scopeHeld || this.game.input.suspended || this.game.input.typing ||
-          vehicle.input.x || vehicle.input.y || vehicle.input.z || vehicle.input.w) this.entryView.release()
-      if (!this.entryView.apply(camera, safeDt, this.entryBlocked)) this.entryView = undefined
-    }
     const input = this.game?.input
     const drivingView = this.target != null && this.target === this.vehicle?.object && !this.cinematic && !this.blend &&
       normalizeCameraMode(camMode.value) < CAMERA_MODE.stationary && !input?.suspended && !input?.typing

@@ -150,7 +150,6 @@ interface SwapPresentation {
   /** The outgoing rig was already in an arrival hold when the player selected the new kind. */
   wasHeld: boolean
   isHeld(vehicle: Vehicle): boolean
-  entryView?(vehicle: Vehicle): ((phase: number) => void) | undefined
   permitted(): boolean
 }
 
