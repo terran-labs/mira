@@ -56,6 +56,9 @@ export async function sampleVehicleShape(
     if (!mesh.isMesh || !shown(o, root)) return
     const position = mesh.geometry?.getAttribute('position')
     if (!position || position.itemSize < 3) return
+    // Light is not part of a vehicle's shape: beams, flames and glows are drawn additively.
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material
+    if (material?.blending === THREE.AdditiveBlending) return
     const index = mesh.geometry.getIndex()
     const drawn = mesh.geometry.drawRange
     const all = (index ? index.count : position.count) / 3

@@ -45,15 +45,19 @@ export interface MurmurGameHooks {
 
 /** The flock flies this high over its home ground, metres. */
 const HOME_HEIGHT = 45
+/** Home is within this many metres of the arrival pads, well inside the flock's reach: a newcomer is greeted. */
+const HOME_RANGE = 250
 /** Sea cells are looked for on every this-many-th sample of the world's grid. */
 const SEA_STRIDE = 16
 
-/** Home: the highest of a handful of places the seed picks. A mesa top, on most Mars worlds. */
+/** Home: the highest of a handful of places the seed picks round the arrival pads. */
 function homeOf(data: TerrainData, heightAt: (x: number, z: number) => number): MurmurHome {
   const random = rng(data.seed ^ 0x686f6d65)
-  let x = 0, z = 0, top = -Infinity
+  const pad = data.layout.spawns[0]
+  let x = pad.x, z = pad.z, top = -Infinity
   for (let i = 0; i < 48; i++) {
-    const px = (random() - 0.5) * data.size, pz = (random() - 0.5) * data.size
+    const far = HOME_RANGE * Math.sqrt(random()), way = random() * Math.PI * 2
+    const px = pad.x + far * Math.cos(way), pz = pad.z + far * Math.sin(way)
     const h = heightAt(px, pz)
     if (h > top) { top = h; x = px; z = pz }
   }
@@ -101,7 +105,11 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
     if (shapes.has(vehicle.object)) return Promise.resolve()
     shapes.set(vehicle.object, null)
     return sampleVehicleShape(vehicle.object, home.seed, pause ?? (() => new Promise(done => setTimeout(done, 0))))
-      .then(shape => { if (shape) shapes.set(vehicle.object, shape) }, () => {})
+      .then(shape => {
+        if (shape) shapes.set(vehicle.object, shape)
+        // Nothing visible to draw yet (a vehicle still arriving): look again in a moment.
+        else setTimeout(() => shapes.delete(vehicle.object), 1000)
+      }, () => {})
   }
   const add = (id: number, vehicle: MurmurVehicle): void => {
     const p = pool[people.length] ?? (pool[people.length] = { id: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1 })

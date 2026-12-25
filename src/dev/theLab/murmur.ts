@@ -12,6 +12,7 @@
  *   murmurT=<seconds>         hold the room clock at this moment, for matched stills
  *   murmurStep=1              the clock moves only when a capture calls window.murmurLab.step(seconds)
  *   murmurView=seat           look from the driver's seat toward the drawing
+ *   murmurView=eye            the seat's view with the vehicle hidden, to tell the birds from the glass
  *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
  *   murmurView=among          fly inside the flock at the drawing's place, to see birds thin round the camera
  *   murmurHeight=<metres>     fly the vehicle this high (for aircraft)
@@ -48,6 +49,9 @@ export const exhibits: Exhibit[] = [{
 
     const object = new THREE.Group()
     model.setLod?.(0)
+    // The laboratory cycles a vehicle's special (a buggy's water wings) while it animates. Off here.
+    const special = model.controls?.find(c => c.id === 'game.special')
+    if (special?.kind === 'cycle') special.onChange(special.options.indexOf('Off'))
     model.object.position.y = height - model.groundY
     object.add(model.object)
 
@@ -104,6 +108,7 @@ export const exhibits: Exhibit[] = [{
     const eye = model.cockpit?.eye.clone() ?? new THREE.Vector3(0, 1.4, 0)
     // From the seat the cabin and its tinted glass would stand between the camera and the sky.
     if (view === 'seat') for (const part of model.cockpit?.hide ?? []) part.visible = false
+    if (view === 'eye') model.object.visible = false
     const from = new THREE.Vector3(), to = new THREE.Vector3()
     let owed = 0
     if (stepped) (globalThis as { murmurLab?: unknown }).murmurLab = { step(seconds: number) { owed += seconds }, clock: () => clock }
@@ -120,10 +125,10 @@ export const exhibits: Exhibit[] = [{
         travel.value.y += person.vz * dt
         model.update?.(dt, state)
         murmur.update()
-        if (view === 'seat' || view === 'side' || view === 'among') {
+        if (view === 'seat' || view === 'eye' || view === 'side' || view === 'among') {
           const anchor = murmur.frame.anchor
           model.object.updateWorldMatrix(true, false)
-          if (view === 'seat') {
+          if (view === 'seat' || view === 'eye') {
             from.copy(eye).applyMatrix4(model.object.matrixWorld)
             to.fromArray(anchor)
           } else if (view === 'among') {

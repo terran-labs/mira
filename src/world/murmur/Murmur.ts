@@ -52,6 +52,8 @@ const RIBBON = 5
 const HEADING_STEP = 0.12
 /** Birds shrink to nothing between these distances from the camera, metres. */
 const NEAR_FROM = 5, NEAR_TO = 20
+/** Loose flight rides this far above its centre, metres, so its lowest birds stay clear of the ground. */
+const LIFT = 16
 /** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
 const FAR = 900
 
@@ -115,6 +117,8 @@ export class Murmur {
     g.instanceCount = 0
     this.mesh = new THREE.Mesh(g, this.material())
     this.mesh.name = 'murmur'
+    // For captures and diagnosis: what the flock is doing, read from the scene.
+    this.mesh.userData.frame = this.frame
     this.mesh.frustumCulled = false
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
@@ -157,7 +161,7 @@ export class Murmur {
       const p2 = slowA.z.sub(back.mul(SLOW_HZ[2])), p3 = slowA.w.sub(back.mul(SLOW_HZ[3]))
       const path = vec3(
         wave(p0).mul(46).add(wave(p2.add(0.16)).mul(16)),
-        wave(p1).mul(9).add(wave(p3.add(0.32)).mul(5)),
+        wave(p1).mul(9).add(wave(p3.add(0.32)).mul(5)).add(LIFT),
         wave(p1.add(0.21)).mul(38).add(wave(p3).mul(14)),
       )
       // The ribbon swells and narrows along its length, and the swelling travels.
@@ -191,7 +195,11 @@ export class Murmur {
     const asVehicle = (this.attitude as N).mul(onVehicle.mul(breath).mul(this.size))
     const asArrow = (this.arrowAttitude as N).mul(onArrow.mul(this.size))
     const ripple = vec3(0, wave(slowB.z.sub(onVehicle.x.mul(0.8))).mul(0.5), 0)
-    const station = (this.anchor as N).add(mix(asVehicle, asArrow, toArrow)).add(ripple)
+    // From one drawing to the next the birds swell outward first: straight lines between two
+    // shapes all cross at the middle, and the flock would pinch to a lump halfway.
+    const turning = clamp(toArrow, 0, 1)
+    const swirl = ride.mul(this.size).mul(turning.mul(float(1).sub(turning)).mul(3.2))
+    const station = (this.anchor as N).add(mix(asVehicle, asArrow, toArrow)).add(swirl).add(ripple)
       .add(ride.mul(0.3)).add(flutter0.mul(0.35))
 
     // Between loose flight and its station the bird's path bows out to one side.
