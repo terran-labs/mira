@@ -34,8 +34,6 @@ export interface Plumage {
   wristLag?: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
-  /** Tail pivot to central feather tip. */
-  train: number
   breast: Paint
   nape: Paint
   face: Paint

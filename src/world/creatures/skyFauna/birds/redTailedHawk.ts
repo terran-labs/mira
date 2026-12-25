@@ -18,7 +18,7 @@ export const redTailedHawk = bird({
   },
   nape: (_, top) => mix(buff, cinnamon, smooth(top, -.64, .45)),
   face: (_, top, side) => mix(buff, mix(cinnamon, dark, .4 + .43 * Math.abs(side)), smooth(top, -.9, -.42)),
-  fan: .265, wedge: .086, train: .35, neck: 0,
+  fan: .265, wedge: .086, neck: 0,
   tail: (p, top) => {
     const band = 1 - smooth(Math.abs(p.x + .324 - .25*Math.abs(p.z)),.008,.026)
     return mix(mix(peach,rust,.73 + .26*top),dark,band*.72)

@@ -1,6 +1,6 @@
 import { Vector3, type Group } from 'three/webgpu'
 import { color, joint, mix, smooth, type Coat, type Sculpt, type Socket } from '../../worldFauna/sculpt'
-import { strand, type Hold } from '../../worldFauna/skin'
+import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { part, type Plumage, type Tier } from './plumage'
 import type { BirdPose } from './types'
 
@@ -69,6 +69,24 @@ export function wing(body: Group, side: number, plum: Plumage) {
     hand.scale.set(1 - .948 * pack - .2 * bend, 1 - .85 * pack, length)
   }
 
+  // The tertials grow from the upper arm, overlapping the mantle and
+  // the first secondaries. They turn with the shoulder, so the trailing
+  // edge can reach the rump without stretching the skin at the socket.
+  function tertials(ctx: Coat) {
+    part(ctx,body,'Inner flight feathers',fixed(body.parent!,coverts),(s,tier) => {
+      const rows = [
+        [-.204,.033,0,.006,.057],[-.17,.035,0,.015,.102],
+        [-.107,.044,0,.022,.125],[-.042,.046,0,.024,.117],[.045,.038,0,.016,.087],
+      ]
+      s.loft(tier === 2 ? [rows[0],rows[2],rows[4]] : rows, (v,top,f) => {
+        v.z += side*.135
+        v.y += .012*(1-side*f)
+        const chord = (.045-v.x)/.249
+        return plum.wing(.083+.076*side*f,chord,top).multiplyScalar(1-.13*chord)
+      },{ rings: [10,6,4][tier], steps: 1, fixedUp: [0,1,0] })
+    })
+  }
+
   function draw(s: Sculpt, tier: Tier) {
     const { outline, split, tips } = plum
     const axis: [number, number, number] = [-side, 0, 0]
@@ -125,12 +143,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
     if (tier) return
     // Lay the rounded tips outboard of their roots. As the hand turns,
     // each slides toward the tail over the vane behind it.
-    // Keep even the innermost vane outside the breast at bind time.
-    // On a short wing its inner corner can otherwise stick to the body.
-    const first = Math.max(.078, .035 + .049/reach)
-    for (let i = 0; i < 12; i++) {
-      const t = first + (.595-first)*i/11, z = side*shoulder + span*t
-      const a = t < elbowAt ? 0 : t < wristAt ? 1 : 2
+    // The inner edge is under the long shoulder feathers. Only the
+    // exposed outer vanes need separate rounded ends.
+    for (let i = 0; i < 6; i++) {
+      const t = .36 + .047*i, z = side*shoulder + span*t
+      const a = t < wristAt ? 1 : 2
       const u = (t - stations[a]) / (stations[a+1] - stations[a])
       const x = outline[a][1]*(1-u) + outline[a+1][1]*u - (a === 1 ? .042 : .023)*4*u*(1-u)
       const w = .032*reach
@@ -139,15 +156,17 @@ export function wing(body: Group, side: number, plum: Plumage) {
       (_,top,edge,f) => mix(plum.vane(t,top,1-f), quill, .37*Math.abs(edge)), { rings: 4, steps: 1 })
     }
   }
-  return { hold, socket, draw, move }
+  return { hold, socket, draw, move, tertials }
 }
 
 export function tail(ctx: Coat, body: Group, plum: Plumage) {
-  const x = plum.train + plum.neck - .591
+  // Hinge at the end of the mantle. The closed primaries meet the
+  // tail at the same height even on a bird with a long neck.
+  const x = -.166
   const fan = joint(body, 'Tail fan', x, .015)
   const skin = strand(body.parent!, body, [{ bone: fan, at: V(x-.028,.015), way: V(-1,0), soft: .083 }])
   part(ctx, fan, 'Tail feathers', skin, (s,tier) => {
-    const length = plum.train, width = plum.fan
+    const length = .425 - plum.neck, width = plum.fan
     const edge = -length + plum.wedge
     const rows = [
       [-length,.003,0,.003,width*.095], [-length+plum.wedge*.46,.003,0,.005,width*.56],

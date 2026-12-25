@@ -17,7 +17,7 @@ export const raven = bird({
   cant: .21, sweep: .91, wristLag: .38,
   breast: mantle, nape: mantle, face: mantle,
   tail: (p, top) => mix(coal, ink, .63 + .22 * Math.cos(47 * p.z) - .13 * top),
-  fan: .176, wedge: .157, train: .461, neck: .041,
+  fan: .176, wedge: .157, neck: .041,
   outline: [[.13,-.108], [.102,-.168], [.17,-.112], [.072,-.134]],
   split: .776,
   tips: [[.099,.943,.019], [.037,.992,.027], [-.035,1,.034],

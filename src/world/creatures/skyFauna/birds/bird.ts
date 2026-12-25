@@ -126,6 +126,19 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       const cheek = plum.face(local.set(v.x-x,v.y-.043,v.z),h,f,t)
       return mix(mix(breast,nape,throat),cheek,crown)
     }, { rings: [20,10,4][tier], steps: 1, fixedUp: [0,1,0], sockets: [...wings,...legs].map(l => l.socket) })
+    if (!tier) {
+      // Long scapulars overlap the inner wing. The outer pair lie
+      // lower on the folded secondaries, following the curve of the back.
+      for (const side of sides) for (const i of [0,2]) {
+        const z = side*(.052+.014*i)
+        s.loft([[-.235+.021*i,.065-.013*i,.83*z,.002,.004],
+          [-.181+.016*i,.095-.014*i,z,.01,.019],
+          [-.107,.098-.014*i,z,.015,.021],
+          [-.038,.078-.013*i,z,.016,.022],[.071,.06-.012*i,.8*z,.008,.013]],
+        (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.89+.1*h+.1*t),
+        { rings: 4, steps: 1, fixedUp: [0,1,0] })
+      }
+    }
     if (plum.hackles && !tier) {
       // The pointed gold hackles end at staggered heights over the mantle.
       for (let i = -4; i <= 4; i++) {
@@ -176,6 +189,7 @@ export function bird(plum: Plumage): BirdBuilder {
     const wings = sides.map(side => wing(body,side,plum))
     const legs = sides.map(side => leg(ctx,body,side,plum))
     skin(ctx,body,plum,back,wings,legs)
+    for (const w of wings) w.tertials(ctx)
     const steer = tail(ctx,body,plum)
     const perch = V(0,-gripDepth).multiplyScalar(plum.length)
     const wanted = new Quaternion(), inverse = new Quaternion(), angles = new Euler(), origin = V(0,0)

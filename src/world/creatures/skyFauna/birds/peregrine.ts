@@ -23,7 +23,7 @@ export const peregrine = bird({
     return mix(throat, navy, Math.max(stripe,smooth(top,-.17,.08),1-smooth(p.x,-.052,-.025)))
   },
   tail: (p, top) => mix(mix(throat, slate, top + .72), navy, .77 * bars(p.x * 69)),
-  fan: .142, wedge: .034, train: .33, neck: 0,
+  fan: .142, wedge: .034, neck: 0,
   outline: [[.142,-.107], [.139,-.146], [.217,-.066], [-.215,-.232]],
   split: 1, tips: [],
   wing: (z, chord, top) => {
