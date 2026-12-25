@@ -3,6 +3,7 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
+import { activeTropicWhales } from '../world/creatures/seaFauna/activeWhales'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
@@ -460,9 +461,13 @@ export class Minimap {
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
   private readonly openWater = new MapOpenWater()
-  private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  private readonly seaPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
+  private readonly greatWhale = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-4.7 3.9Q-7 0 -6.4 -7.6Q-5 -3.2 -2.2 -2.1Q-5.3 -5.6 -5.1 -8.5Q-4.6 -10.5 -1.3 -9.2Q3 -7 5.8 3.6Q3 2.3 .2 3.9Q-1.3 5 -4.7 3.9ZM1.4 .1A1.25 1.25 0 1 0 -1.1 .1A1.25 1.25 0 1 0 1.4 .1Z' +
+    'M-10 7Q-7 4.2 -3.6 6Q-.9 7.6 1.8 5.9Q4.2 4.3 6.6 5.6L10 7Q7.8 8.9 4.8 7.8Q3.7 7.2 1.8 8.3Q-1 10 -4 8.4Q-6 7.3 -7.6 8Z' +
+    'M5.8 -10L6.8 -7.6L9.2 -6.6L6.8 -5.6L5.8 -3.2L4.8 -5.6L2.4 -6.6L4.8 -7.6Z')
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
   // Mule deer stag: sculpted head with flared ears plus crisp dichotomous Y-forked antlers.
@@ -918,8 +923,14 @@ export class Minimap {
       const p = this.sharkMarks.points[i]
       const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
       // Fade the shark silhouette as it leaves the map.
-      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
-      if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.shark, .85 * m, '#87fff3')
+    }
+    const adult = mapWildlife.value && activeTropicWhales()?.nearestAdult(cx, cz)
+    if (adult) {
+      const dx = wrapDelta(cx, adult.x, size), dz = wrapDelta(cz, adult.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.greatWhale, .96 * m, '#ffebbd')
     }
     // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
@@ -1378,19 +1389,19 @@ export class Minimap {
     ctx.globalAlpha = 1
   }
   /** Keep the silhouette upright as the map turns. */
-  private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
-    if (!this.shark) return
-    const scale = .85 * m
+  private drawSeaMark(ctx: CanvasRenderingContext2D, at: MarkPlace, path: Path2D | null, scale: number, fill: string): void {
+    if (!path) return
     ctx.save()
     ctx.translate(at.x, at.y)
     ctx.scale(scale, scale)
     ctx.globalAlpha = 1 - at.blend
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = 'rgba(10, 49, 67, .78)'
-    ctx.lineWidth = 2
-    ctx.stroke(this.shark)
-    ctx.fillStyle = '#87fff3'
-    ctx.fill(this.shark)
+    const whale = path === this.greatWhale
+    ctx.strokeStyle = whale ? 'rgba(24, 14, 7, .88)' : 'rgba(10, 49, 67, .78)'
+    ctx.lineWidth = whale ? 2.2 : 2
+    ctx.stroke(path)
+    ctx.fillStyle = fill
+    ctx.fill(path)
     ctx.restore()
   }
 

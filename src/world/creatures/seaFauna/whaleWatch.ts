@@ -70,6 +70,8 @@ export class WhaleWatch {
   private side = 1
   private interest = 0
   private attention = 0
+  private lastVisit = -Infinity
+  private visitRate = 0
   private previous = -Infinity
   private pitch = 0
   private roll = 0
@@ -145,8 +147,19 @@ export class WhaleWatch {
     // 65 degrees round from it. Speed matching lives in the drift above.
     const cheek = atan2(this.drift.y - gz, gx - this.drift.x) + this.side * (65 * PI / 180)
     if (guest) want += turn(want, cheek) * attention
-    const remaining = Math.abs(turn(this.facing.angle, want))
-    const yaw = this.facing.toward(want, min(.15, remaining * .63), dt)
+    const before = this.facing.angle
+    const remaining = Math.abs(turn(before, want))
+    let yaw = this.facing.toward(want, min(.15, remaining * .63), dt)
+    // A room visit can end on a single frame. Carry the last turn into
+    // the first second back on course, even if the boat was moving.
+    if (first) this.lastVisit = -Infinity
+    else if (guest && dt > 0) {
+      this.lastVisit = t
+      this.visitRate = (yaw - before) / dt
+    } else if (t - this.lastVisit < 1) {
+      yaw = lerp(before + this.visitRate * dt, yaw, smooth(t - this.lastVisit, 0, 1))
+      this.facing.angle = yaw
+    }
     const phase = strokePhase(time, 1 / 54, .46)
     const air = smooth(cos(phase), .83, .997)
     const high = max(rise, this.interest * .84)

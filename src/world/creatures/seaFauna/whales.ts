@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
-import { nearestImage, wrapCoord } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
@@ -16,6 +16,7 @@ import type { Whereabouts } from '../meet'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
+import { activeTropicWhales, setActiveTropicWhales } from './activeWhales'
 import { buildTropicWhale } from './models/tropicWhale'
 import { seaSkin } from './skin'
 import { whaleSeat } from './whaleSeat'
@@ -68,6 +69,7 @@ export class GreatWhales {
   private length = 0
   // Search can ask before the first frame. Once hidden, report nothing.
   private planned: boolean | undefined
+  private marked?: WhaleWatch
   site: WhaleSite | null = null
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
@@ -92,6 +94,7 @@ export class GreatWhales {
       }
     }
     this.water = water
+    this.marked = undefined
     this.length = tropicWhaleLength.value
     this.site = findWhaleSite(this.data, water, this.length)
   }
@@ -214,6 +217,21 @@ export class GreatWhales {
     }
   }
 
+  /** The map, Search and a pinned guide share one adult. Near the
+   * midpoint, a few metres of swell must not move the mark 84 m. */
+  readonly nearestAdult = (x: number, z: number): Readonly<THREE.Vector3> | undefined => {
+    if (!this.planned || !seaSettled()) return
+    let nearest: WhaleWatch | undefined, best = Infinity
+    for (const { watch } of this.family) {
+      if (watch.index === 2 || !watch.clear) continue
+      const p = watch.position
+      const d = wrapDistance(x, z, p.x, p.z, this.data.size) - (watch === this.marked ? 15 : 0)
+      if (d < best || d === best && watch === this.marked) { best = d; nearest = watch }
+    }
+    this.marked = nearest
+    return nearest?.position
+  }
+
   wildlife(visit: WildlifeVisitor) {
     if (this.planned === false || !this.site || !this.water || !seaSettled()) return
     // The watch follows the plan even beyond draw range. Search wants
@@ -227,7 +245,7 @@ export class GreatWhales {
       const calf = watch.index === 2
       const radius = WHALE_REACH * this.site.scale * (calf ? .25 : 1)
       visit(wrapCoord(x, size), y, wrapCoord(z, size), radius, radius + 4, calf ? 'great-whale-calf' : 'great-whales',
-        calf ? 'a great whale calf' : 'a great whale', true, calf ? 0 : WHALE_NOTICE)
+        calf ? 'a great whale calf' : 'a great whale', true, calf ? 0 : WHALE_NOTICE, calf ? undefined : this.nearestAdult)
     }
   }
 
@@ -236,20 +254,19 @@ export class GreatWhales {
   }
 
   dispose() {
+    this.planned = false
     this.mist.dispose()
     for (const a of this.family) { a.batch.dispose(); a.palette.dispose() }
   }
 }
 
-let active: GreatWhales | null = null
-
 /** The sound stage borrows the live mouth and vent through voices(). */
-export function activeTropicWhales() { return active }
+export { activeTropicWhales }
 
 export const greatWhales: TropicSeaPart = (stage, plan) => {
   const family = new GreatWhales(stage.data, stage.group, stage.mobile, plan.sea, stage.game)
   const eye = new THREE.Vector3()
-  active = family
+  setActiveTropicWhales(family)
   return {
     update({ t, dt, view, vehicles }, current) {
       family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
@@ -259,7 +276,7 @@ export const greatWhales: TropicSeaPart = (stage, plan) => {
     meshes: () => family.warmMeshes(stage.game.camera),
     hide: () => family.hide(),
     dispose() {
-      if (active === family) active = null
+      if (activeTropicWhales() === family) setActiveTropicWhales(null)
       family.dispose()
     },
   }

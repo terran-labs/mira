@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { creatureTripFits, decodeCreatureEvent, encodeCreatureEvent } from '../../shared/creatureEvents'
+import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -8,6 +9,10 @@ import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatu
 import { WHALE_NOTICE, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { breathLife } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
+import { followFind, Waypoint } from '../../src/world/guide/waypoint'
+import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
+import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
 import { eye } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { setVehicleDeflector } from '../../src/world/people'
@@ -83,6 +88,35 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(w.position.x - start.x).toBeCloseTo(boat.vx * 8)
   const cheek = new THREE.Vector3(eye.x, eye.y, eye.z).applyQuaternion(w.turn).add(w.position)
   expect(cheek.y).toBeGreaterThan(boat.y)
+})
+
+it('eases off a visit without a step in heading or turn rate when the room lets go', () => {
+  const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
+  const day = { dark: 0, target: night.target }
+  const boat = { id: 1, x: 0, y: 0, z: 0 }, boats = [boat]
+  const replay = (fps: number) => {
+    const w = new WhaleWatch(0), nose = new THREE.Vector3()
+    for (let i = 0; i <= 59 * 30; i++) w.update(site, data.size, 0, i / 30, 1 / 30, day, boat, boats)
+    let previous = 0, rate = 0, step = 0, change = 0
+    for (let i = -fps + 1; i <= fps; i++) {
+      w.update(site, data.size, 0, 60 + i / fps, 1 / fps, day, i < 0 ? boat : undefined, boats)
+      nose.set(1, 0, 0).applyQuaternion(w.turn)
+      const heading = Math.atan2(-nose.z, nose.x)
+      const delta = Math.atan2(Math.sin(heading - previous), Math.cos(heading - previous))
+      if (i >= 0) {
+        step = Math.max(step, Math.abs(delta))
+        change = Math.max(change, Math.abs(delta * fps - rate))
+      }
+      previous = heading
+      rate = delta * fps
+    }
+    return { step, change }
+  }
+  // Subdividing the same second shrinks real motion and acceleration.
+  // A discontinuity survives intact, even at the very first frame.
+  const normal = replay(30), fine = replay(30 * 16)
+  expect(fine.step).toBeLessThan(normal.step / 8)
+  expect(fine.change).toBeLessThan(normal.change / 8)
 })
 
 it('holds one visitor until departure or sinking, regardless of vehicle order', () => {
@@ -166,6 +200,82 @@ it('lets Search find the family beyond draw range and keeps a parked visitor bes
     family.hide()
     expect(places()).toEqual([])
   } finally {
+    family.dispose()
+  }
+})
+
+it('marks the nearer adult and finds her by name on both sides of the world seam by day and night', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, true, sea)
+  const site = family.site!, size = data.size, camera = new THREE.Vector3(site.x, 1, site.z)
+  const unregister = registerWildlifeSource(visit => family.wildlife(visit))
+  const hour = sunTimeOfDay.value, length = sunDayLength.value
+  try {
+    sunDayLength.value = 0
+    for (const local of [12, 0]) {
+      const t = 1080 + 47 - local - site.bearing * 13
+      sunTimeOfDay.value = (sunTimeOfDay.value + local - hourWhere(site.x, size, t) + 24) % 24
+      family.update(sea, t, 0, camera, 1, [])
+      for (const i of [0, 1]) {
+        const adult = top.getObjectByName('Tropic whale ' + i)!.position
+        const from = { x: adult.x + (i ? size : -size), z: adult.z }
+        const mark = family.nearestAdult(from.x, from.z)!
+        expect(wrapDistance(mark.x, mark.z, adult.x, adult.z, size)).toBeLessThan(28 * site.scale)
+        const finds = creatureFinds(CREATURE_SOURCES, from, size)
+        for (const name of ['great whale', 'giant', 'stargazer', 'constellation', 'sky watcher']) {
+          const hit = searchFinds(finds, name, from, size)[0]
+          expect(hit?.live).toBe('great-whales')
+          expect(wrapDistance(mark.x, mark.z, hit.x, hit.z, size)).toBeLessThan(28 * site.scale)
+        }
+      }
+    }
+    family.hide()
+    expect(family.nearestAdult(site.x, site.z)).toBeUndefined()
+  } finally {
+    unregister()
+    family.dispose()
+    sunDayLength.value = length
+    sunTimeOfDay.value = hour
+  }
+})
+
+it('keeps the map, Search and the pinned guide on one adult through a minute of sway between them', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, true, sea)
+  const site = family.site!, size = data.size
+  const camera = new THREE.Vector3(site.x + size / 2, 1, site.z)
+  const adults = [0, 1].map(i => top.getObjectByName('Tropic whale ' + i)!.position)
+  const unregister = registerWildlifeSource(visit => family.wildlife(visit))
+  const guide = new Waypoint(trackCreature)
+  const from = { x: site.x, y: 1, z: site.z }
+  const find = () => creatureFinds(CREATURE_SOURCES, from, size).filter(hit => hit.live === 'great-whales')
+  try {
+    family.update(sea, 10, 0, camera, 1, [])
+    from.x = adults[0].x; from.z = adults[0].z
+    const rows = find()
+    expect(rows).toHaveLength(1)
+    const row = rows[0]
+    guide.toggle({ ...row }, size)
+    for (let i = 1; i <= 301; i++) {
+      family.update(sea, 10 + i / 5, .2, camera, 1, [])
+      const across = i === 301
+      const expected = adults[across ? 1 : 0]
+      // Sway four metres either way, then drive right up to the other adult.
+      from.x = (across ? expected.x : site.x + 4 * Math.sin(i / 5)) + size
+      from.z = across ? expected.z : site.z + 4 * Math.cos(i / 5)
+      followFind(row, trackCreature, size, from)
+      guide.update(.2, from, size)
+      const mark = family.nearestAdult(from.x, from.z)!
+      for (const p of [mark, row, guide.at]) {
+        expect(wrapDistance(p.x, p.z, expected.x, expected.z, size)).toBeCloseTo(0)
+      }
+      if (i % 5 === 0 || across) {
+        const fresh = find()
+        expect(fresh).toHaveLength(1)
+        expect(guide.isPinned(fresh[0])).toBe(true)
+        expect(wrapDistance(fresh[0].x, fresh[0].z, mark.x, mark.z, size)).toBeCloseTo(0)
+      }
+    }
+  } finally {
+    unregister()
     family.dispose()
   }
 })
