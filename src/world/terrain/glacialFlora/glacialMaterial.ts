@@ -371,15 +371,30 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
 }
 
 /**
- * How these plants take the shared foot (vegBlend.ts, `rootInGround`): the flowers do. The ice tree and the chimes have
- * their ground's tone in their bark already (`glacialGroundBlend`), and with the foot's colour on top each stood on a
- * stripe by day and in a pale band at night.
+ * An ice tree's foot climbs this much further than another tree's, some 55 cm in its furrows: its trunk is a metre
+ * wide, and over the usual 40 the pale bark stood on a stripe.
  */
-export const glacialFoot = (): FootOptions => ({
-  layers: { glacial: true },
-  wood: float(1).sub(attribute('tissue', 'vec4').z.max(0)),
-  takes: attribute('pigment', 'vec4').w.floor().equal(species.indexOf('sunrose')),
-})
+const TRUNK_REACH = 1.4
+/** How much lower the ground reaches on a rib of the bark than in the furrow beside it, as a share of the climb. */
+const RIB_DRY = 0.35
+
+/**
+ * How these plants take the shared foot (vegBlend.ts, `rootInGround`): the ice tree and the flowers do. Bark that takes
+ * 85 parts in 100 of its ground's colour (`glacialGroundBlend`) still has 15 of the ice's frost, and beside bare soil
+ * those alone made a trunk twice as bright as its ground at dusk. By day it was the light: an upright face gets more of
+ * the low sun than the ground does. The foot takes its ground's colour and its light. The chimes' thin stems do without.
+ */
+export const glacialFoot = (): FootOptions => {
+  const tissue = attribute('tissue', 'vec4')
+  // `ribAt` in glacialSpecies.ts: five ribs round a limb.
+  const rib = tissue.x.mul(10 * Math.PI).cos().mul(0.5).add(0.5)
+  return {
+    layers: { glacial: true },
+    reach: TRUNK_REACH,
+    wood: float(1).sub(tissue.z.max(0)).mul(rib.mul(tissue.z.negate().saturate()).mul(RIB_DRY).oneMinus()),
+    takes: attribute('pigment', 'vec4').w.floor().lessThan(species.indexOf('chimes')),
+  }
+}
 
 /** Set the material's light uniforms from the registry. Cheap enough to call every frame. */
 export function applyGlacialLight(skin: Pick<ReturnType<typeof createGlacialFloraMaterial>, 'tune'>): void {
