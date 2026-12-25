@@ -326,14 +326,17 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     },
     { rings: 17, nearRings: 22, steps: 2 })
     // A thin shell with a dipped seam. Its closed centre clears the wet eye
-    // by 3 mm. The return folds under the skin at the edge of the socket.
+    // by 4 mm. The return folds under the skin at the edge of the socket.
     const rows = [-1.07, -.79, -.37, -.235, -.164, -.09, .25, .74, 1.08]
-    lid.loft(rows.map(k => [0, k*e, z, .002, e*Math.sqrt(1.19 - k*k)]), (p, h, _, t) => {
-      const side = (p.z - z) / e
+    lid.loft(rows.map(k => [0, k*e, z, .002, e*Math.sqrt(1.19 - k*k)]), (p, h, flank, t) => {
+      // Space columns evenly over the iris. The standard elliptical section
+      // leaves a wide chord through the middle, cutting through the pupil.
+      const side = -Math.asin(flank) * (2/Math.PI) * Math.sqrt(1.19-(p.y/e)**2)
+      p.z = z + side*e
       p.y += e * .34 * side * side * (1 - smooth(Math.abs(p.y) / e, .24, .89))
       const rr = p.y*p.y + (p.z-z)**2
-      p.x = Math.sqrt(Math.max(0, b.radius*b.radius - rr)) - .002 * (1 - h)
-        - .025 * smooth(rr / (e*e), .84, 1.13)
+      p.x = Math.sqrt(b.radius*b.radius - rr) - .001 * (1 - h)
+        - .026 * smooth(rr / (e*e), .97, 1.19)
       return t === .5 ? mix(lidSkin, pupil, .89) : lidSkin
     }, { rings: 10, nearRings: 12, steps: 1, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
