@@ -114,7 +114,7 @@ export function applyStartWorld(
       // before looking at the Alpine proposal, which has no authority over that world.
       const world = Object.fromEntries(params.all().filter(p => p.def.scope === 'world')
         .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
-      params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay }, 'preset')
+      params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay, 'sun.dayEpoch': 0 }, 'preset')
     } else if (!saved) {
       applyPlanet('alpine', linkSeed(query) ?? random(), { source: 'preset' })
     }
@@ -124,7 +124,11 @@ export function applyStartWorld(
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe && !createdPublicRoom(saved?.room ?? exact)) {
-    applyPlanet(recipe, canonicalSeed(recipe), { nameSeed: canonicalNameSeed(recipe), source: 'preset' })
+    applyPlanet(recipe, canonicalSeed(recipe), {
+      nameSeed: canonicalNameSeed(recipe), source: 'preset',
+      // Whoever ran the room brings its hour back; a guest gets the room's with welcome.
+      ...(saved?.wasHost ? { timeOfDay: saved.timeOfDay } : {}),
+    })
   }
   const resumeRecipe = currentPlanet()
   if (resumeRecipe.id === 'alpine' && saved?.wasHost && saved.seed === worldSeed.value) {

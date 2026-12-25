@@ -842,7 +842,7 @@ export class Spray {
     this.sim!.step(dt)
   }
   /**
-   * A climbed level (Game.prepareClimbedLevel): allocate for it now, as update would on the next
+   * A level changed out of view: allocate for it now, as update would on the next
    * frame, so the preparation draw submits the batches (drawn with no instances while idle) and
    * their pipelines exist before play. Leaving Minimal, they were not in the scene at all.
    */

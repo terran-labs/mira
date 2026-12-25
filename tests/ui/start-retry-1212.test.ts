@@ -53,7 +53,7 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
       await vi.advanceTimersByTimeAsync(60_000)
     },
   }
-  const fetch = async (url: string) => { const status = url === ANALYTICS ? o.blocker ? 'none' : 200 : o.answer(url); if (status === 'silence') return new Promise(() => {}); if (status === 'none') throw new TypeError('Failed to fetch'); return { ok: status === 200 } }
+  const fetch = async (url: string) => { const status = url === ANALYTICS ? o.blocker ? 'none' : 200 : o.answer(url); if (status === 'silence') return new Promise(() => {}); if (status === 'none') throw new TypeError('Failed to fetch'); return { ok: status === 200, status } }
   new Function('document', 'window', 'sessionStorage', 'location', 'fetch', script)(document, { addEventListener: on }, sessionStorage, { origin: 'https://mira.test', reload: () => { page.reloads++ } }, fetch)
   return page
 }
@@ -85,6 +85,16 @@ describe('a start file that does not arrive', () => {
     const page = open({ store: new Map(), answer: () => 'silence' })
     await page.startFileFails()
     expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
+  })
+  it('stays and offers Reload when the server is in trouble, rather than leave for its error page', async () => {
+    const page = open({ store: new Map(), answer: () => 503 })
+    await page.startFileFails()
+    expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
+  })
+  it('counts a file the server says is gone, even when it never answers about another', async () => {
+    const page = open({ store: new Map(), answer: url => url.includes('three-A') ? 404 : 'silence' })
+    await page.startFileFails()
+    expect(page.reloads).toBe(1)
   })
   it('still helps where an ad blocker refuses the analytics script', async () => {
     const page = open({ store: new Map(), answer: gone('three-A'), blocker: true })
