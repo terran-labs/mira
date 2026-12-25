@@ -877,18 +877,40 @@ export abstract class Vehicle implements System {
     return false
   }
 
+  /** How near something must stand beside a vehicle for its flip to hop away from it (m), and how fast it goes right against it (m/s). */
+  static readonly FLIP_ROOM = 4.5
+  static readonly FLIP_ASIDE = 5
   /** Minimum seconds between manual flip impulses so holding or spamming U cannot launch into orbit (#514). */
   static readonly FLIP_COOLDOWN = 0.65
   /** Game time of the last physics flip impulse; -Infinity before any flip. */
   private lastFlipTime = -Infinity
 
   /**
+   * Which way a flip hops to clear what stands beside it, in m/s: nothing in the open, away from a wall within FLIP_ROOM.
+   * Straight up beside a wall, a truck on its side turned into the wall and fell back on its side (#1115).
+   */
+  private roomBeside(at: { x: number; y: number; z: number }): { x: number; z: number } {
+    let x = 0, z = 0, near = 0
+    for (let i = 0; i < 12; i++) {
+      const a = i * Math.PI / 6, dir = { x: Math.cos(a), y: 0, z: Math.sin(a) }
+      const hit = this.game.world.castRayAndGetNormal(new RAPIER.Ray(at, dir), Vehicle.FLIP_ROOM, true,
+        RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC | RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, undefined, undefined, this.body)
+      // A slope it can roll on is not in the way.
+      if (!hit || Math.abs(hit.normal.y) > 0.7) continue
+      const close = 1 - hit.timeOfImpact / Vehicle.FLIP_ROOM
+      x -= dir.x * close; z -= dir.z * close; near = Math.max(near, close)
+    }
+    const l = Math.hypot(x, z)
+    return l > 1e-3 ? { x: x / l * near * Vehicle.FLIP_ASIDE, z: z / l * near * Vehicle.FLIP_ASIDE } : { x: 0, z: 0 }
+  }
+
+  /**
    * Gentle explosion-style bouncy physics flip (#514): pops the vehicle off the ground with an
    * upward impulse (using Rapier's `applyImpulseAtPoint`, never teleporting) and spins it cleanly
    * onto its wheels around the shortest righting axis (or a clean barrel roll from a 180-degree
-   * dead-flat roof).
+   * dead-flat roof). `aside`: how fast it hops sideways too, m/s.
    */
-  protected setUpright(): void {
+  protected setUpright(aside: { x: number; z: number } = { x: 0, z: 0 }): void {
     this.stuckSteps = 0
     this.lastFlipTime = this.game.time
     this.releaseHoverHold?.()
@@ -936,9 +958,9 @@ export abstract class Vehicle implements System {
     const mass = b.mass()
     if (mass > 0 && Number.isFinite(mass) && Number.isFinite(t.x + t.y + t.z)) {
       // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
-      FLIP_IMPULSE.x = 0
+      FLIP_IMPULSE.x = mass * aside.x * gScale
       FLIP_IMPULSE.y = mass * deltaUp
-      FLIP_IMPULSE.z = 0
+      FLIP_IMPULSE.z = mass * aside.z * gScale
       FLIP_POINT.x = t.x
       FLIP_POINT.y = t.y - 0.15
       FLIP_POINT.z = t.z
@@ -985,14 +1007,14 @@ export abstract class Vehicle implements System {
   /**
    * The player's Flip upright control (the U key, or FLIP on touch): set a vehicle that is on
    * its side or roof and nearly at rest (`flipPossible`) upright where it is, keeping its
-   * heading, as `uprightRescue` does. The player asks for
+   * heading, as `uprightRescue` does, but clear of a wall beside it. The player asks for
    * it, so it is not the game moving them. Ignored while moving, when already upright, and
    * in a Zorb (the ball tumbles by design). Returns whether it flipped.
    */
   flipUpright(): boolean {
     if (!this.flipPossible()) return false
     this.flipReadyFor = 0
-    this.setUpright()
+    this.setUpright(this.roomBeside(this.body.translation()))
     return true
   }
 

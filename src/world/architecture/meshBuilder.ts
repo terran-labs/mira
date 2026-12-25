@@ -2253,7 +2253,7 @@ export function buildSpaceBaseThreeGroup(built: BuiltSpaceBase): THREE.Group {
 
 // Guard surfaces collide with chassis but do not supply ground to suspension rays.
 const GROUP_BASE_GUARD = 0x0010
-/** A face whose normal rises less than this (45 degrees) is a wall: nobody drives on it. */
+/** A face whose normal rises less than this (45 degrees) is a wall, or a ceiling: nobody drives on it. */
 const WALL_NORMAL_Y = Math.SQRT1_2
 /** The other solids of a base, moved and removed with its road surface. */
 const companions = new WeakMap<RAPIER.Collider, readonly RAPIER.Collider[]>()
@@ -2278,7 +2278,7 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
     const ux = vertices[b] - vertices[a], uy = vertices[b + 1] - vertices[a + 1], uz = vertices[b + 2] - vertices[a + 2]
     const vx = vertices[c] - vertices[a], vy = vertices[c + 1] - vertices[a + 1], vz = vertices[c + 2] - vertices[a + 2]
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
-    const steep = Math.abs(ny) < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
+    const steep = ny < WALL_NORMAL_Y * Math.hypot(nx, ny, nz)
     if (solid && (steep || (height(i) + height(i + 1) + height(i + 2)) / 3 <= middle)) continue
     const list = steep ? walls : road
     list.push(indices[i], indices[i + 1], indices[i + 2])
