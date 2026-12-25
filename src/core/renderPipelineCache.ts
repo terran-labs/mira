@@ -67,7 +67,8 @@ const MAX_CACHED_LAYOUTS = 512
 const MAX_CACHED_PIPELINES = 512
 const patchedDevices = new WeakSet<object>()
 
-function canonicalValue(val: unknown): unknown {
+/** A plain copy with sorted keys and no undefined fields: equal descriptors give equal JSON. */
+export function canonicalValue(val: unknown): unknown {
   if (val === null || val === undefined || typeof val !== 'object') return val
   if (Array.isArray(val)) return val.map(canonicalValue)
   if (ArrayBuffer.isView(val)) return Array.from(val as unknown as ArrayLike<number>)
