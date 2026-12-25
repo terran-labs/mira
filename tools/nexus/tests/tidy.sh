@@ -10,7 +10,7 @@ F=0; T=0; ok() { T=$((T + 1)); if eval "$2"; then echo "ok   $1"; else echo "FAI
 old() { find "$O/$1" -exec touch -h -t "$(date -v-7H +%Y%m%d%H%M)" {} +; }
 pack() { echo log > "$H/log.txt"; tar -C "$O" -czf "$R/$1.tgz" -s "#^$1#out#" "$1"; echo "NEXUS CAPTURE DONE abc rc=0 wall=1s checkout=fresh out=$O/$1" > "$R/$1.txt"; }
 made() { mkdir -p "$O/$1/shots"; head -c 70000 /dev/urandom > "$O/$1/shots/a.png"; echo "$1" > "$O/$1/capture.log"; pack "$1"; old "$1"; }
-for n in whole young added changed shrunk none waits runs shots-before listed in-json quoted beside cut broken inside open link-in; do made "$n"; done
+for n in whole young added changed shrunk none waits runs shots-before listed in-json by-var by-cut by-star quoted beside cut broken inside open link-in; do made "$n"; done
 touch "$O/young/shots/a.png"                                                                # somebody works on it
 echo mine > "$O/added/judged.md"; old added                                                 # a file of a builder's own
 printf x | dd of="$O/changed/shots/a.png" bs=1 seek=65000 conv=notrunc 2>/dev/null; old changed  # the same size, one other byte
@@ -21,6 +21,8 @@ echo '{"id": "2", "args": ["abc", "runs"]}' > "$Q/running/2.json"
 echo '{"id": "3", "args": ["abc", "pair", "--", "ls ~/mira-out/shots-*"]}' > "$Q/waiting/3.json"
 echo 'cp $HOME/mira-out/listed/shots/a.png .' > "$H/pair.sh"; echo '{"id": "4", "args": ["abc", "p", "--", "bash ~/pair.sh"]}' > "$Q/waiting/4.json"
 mkdir "$H/lists"; echo '{"before": "in-json"}' > "$H/lists/pairs.json"; echo '{"id": "5", "args": ["abc", "p5", "--", "cd ~/lists && node $T/pair.mjs pairs.json"]}' > "$Q/waiting/5.json"
+echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-cut"]' > "$H/lists/cut-1.json"; echo by-star > "$H/lists/star-1.txt"; mkdir "$H/many"; for n in $(seq 201); do echo "$n" > "$H/many/$n.txt"; done
+echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/cut-${n%.old}.json; done; cat ~/lists/st*.txt ~/lists/$none.csv"]}' > "$Q/waiting/7.json"
 printf '%s' '{"id": "6", "args": ["abc", "p6", "--", "ls ~/mira-out/\"quot\"*/a.png; ls \"$NEXUS_OUT\"/../'"'bes'"'*"]}' > "$Q/waiting/6.json"
 head -c 40000 "$R/cut.tgz" > "$H/half"; mv "$H/half" "$R/cut.tgz"                            # an archive that is half written
 printf '\0\0\0\0' | dd of="$R/broken.tgz" bs=1 seek=$(($(stat -f %z "$R/broken.tgz") - 8)) conv=notrunc 2>/dev/null  # whole, but its checksum is wrong
@@ -37,7 +39,7 @@ ok 'one whose archive holds all of it goes' '[ ! -e "$O/whole" ]'
 ok 'and it can be had back as it was' 'mkdir "$O/whole" && tar -xzf "$R/$(awk -F"\t" "\$2 == \"whole\" { print \$5 }" "$Q/tidied.tsv")" -C "$O/whole" --strip-components 1 out && [ "$(cat "$O/whole/capture.log")" = whole ] && [ "$(stat -f %z "$O/whole/shots/a.png")" = 70000 ]'
 ok 'a link inside goes, and not what it points to' '[ ! -e "$O/inside" ] && [ "$(cat "$H/elsewhere/file")" = keep ]'
 for c in "young: a file in it is new" "added: a file is not in the archive" "changed: one byte is another" "shrunk: a file has another size" "link-in: a link is not in the archive" "none: it has no archive" \
-  "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "in-json: a .json list names it" "quoted: with quotes in the middle" "beside: by way of the job's own folder" "cut: its archive is half written" \
+  "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "in-json: a .json list names it" "by-var: a list names it that is named with a variable" "by-cut: or with a variable that is cut" "by-star: or with a star" "quoted: with quotes in the middle" "beside: by way of the job's own folder" "cut: its archive is half written" \
   "broken: its archive fails its checksum" "open: a program has it open" "a-link: it is a link" "target: a link points to it and it is new"; do ok "stays, $c" '[ -e "$O/${c%%:*}/capture.log" ]'; done
 ok 'no archive was removed' '[ "$(ls "$R" | cksum)" = "$A" ]'
 tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/deaf.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
@@ -45,7 +47,7 @@ rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when somet
 # A job that may read any of them, however it says so, keeps them all, and the last line names it.
 all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$1" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
-all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'for n in a b; do node pair.mjs ~/lists/$n.json; done'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
+all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/many/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
 # A folder that gives an error ends itself and not the run. The first is met before `any`, and so is the second.
 made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/shots"; old a-stuck; tidy > "$H/errors.txt"; chmod 700 "$O/a-shut/shots" "$O"/.tidied/a-stuck.*/shots

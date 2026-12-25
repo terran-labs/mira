@@ -19,6 +19,7 @@ has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
 
 --look says what would go and removes nothing."""
 import fcntl
+import glob
 import json
 import os
 import re
@@ -35,7 +36,7 @@ OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
-FILE = re.compile(r'[\w./~${}-]+\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)')
+FILE = re.compile(r'[\w./~${}*?-]+\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)')
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
@@ -49,13 +50,18 @@ def texts_of(command):
         text = re.sub(r'\\\n|["\'`]', '', todo.pop())
         texts.append(text)
         beside = [HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)]
-        for name in set(FILE.findall(text)):
+        # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
+        plain = re.sub(r'\$\{(?!HOME\})\w+[^}\n]*\}|\$\([^()\n]*\)', '$x', text)
+        for name in set(FILE.findall(text) + FILE.findall(plain)):
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
-            # `~/lists/$n.json` is a file of ours, and which one cannot be told. In mira-out the folder's own name says it already.
-            if '$' in whole and whole.startswith(f'{HOME}/') and not whole.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/')):
-                texts.append(None)
-                continue
-            for f in [Path(whole)] if whole.startswith('/') else [folder / whole for folder in beside]:
+            whole = re.sub(r'\$\{?\w*\}?|[*?]+', '*', whole)
+            fits = [whole] if whole.startswith('/') else [f'{folder}/{whole}' for folder in beside]
+            if '*' in whole:  # in mira-out the text itself says which folders, see beginnings()
+                fits = [f for w in fits if w.startswith(f'{HOME}/') and not w.startswith((f'{OUT}/', f'{RUNNER}/', f'{REPO}/')) for f in glob.glob(w)]
+                if len(fits) > 200:
+                    texts.append(None)
+                    continue
+            for f in fits:
                 f = Path(os.path.realpath(f))
                 if f in seen or HOME not in f.parents or RUNNER in f.parents or REPO in f.parents or not os.path.isfile(f):
                     continue
