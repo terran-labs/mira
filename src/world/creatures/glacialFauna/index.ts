@@ -37,7 +37,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
-import { MEET_BIG, MEET_LATER, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, memberOf, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -767,7 +767,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
   const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()
-    const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
+    const yeti = memberOf(animal, 'yeti'), which = yeti ?? memberOf(animal, 'polar-bear')
+    const all = which === undefined ? [] : yeti !== undefined ? residents.yeti : residents.bears
+    const one = which ? all.find(other => other.group === all[0].group && other.index === which) : all[0]
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     if (!one || !at) return undefined
     const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
