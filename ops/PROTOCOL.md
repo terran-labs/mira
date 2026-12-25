@@ -33,6 +33,26 @@ When unpaused and open backlog exists, keep Factory builder capacity continuousl
   4. `factory:ready` and tooling debt.
 - **Idle-Capacity Check (Mode 2 / hourly wake):** if fewer than 2 Factory backlog builders are active and no owner pause is in effect, never silently return to sleep after an empty beta check; immediately pull from the 4-tier order above to restore 2 to 3 active builders (or file a scoping Question Card if a large item needs owner input).
 
+### Proactive quota utilization and moonshots
+
+The owner's standing directive of 25 December 2026 (`ops/DECISIONS.md`): every connected subscription earns its keep.
+
+- **When.** Whenever the coordinator or the factory reads the connected accounts and one of these ends within **3 days** with meaningful capacity unused:
+  1. A weekly or longer quota window resets (`get_account_usage`). Five-hour windows never count.
+  2. A saved reset lapses. The usage screen warns the owner about these.
+  3. A subscription ends.
+
+  `get_account_usage` shows neither saved resets nor the end of a subscription, so those dates come from the owner. Never guess them.
+- **How often.** One card for each account and ending. Reading the usage again is no reason for another.
+- **Which capacity counts.** Only what can still be used before the end. An account marked `unknown` does not count. One marked `out` may be on a hold although most of its week is unused: check whether it still takes work, and name the hold on the card. Never work around a hold.
+- **What to do.** Reach out to the owner without being asked, on a global Question Card (`update_questions`, `audience: "owner"`), with realistic, high-leverage moonshot ideas that use the capacity before the window ends.
+- **What to pitch.** The owner welcomes three kinds:
+  1. High-caliber performance and visual breakthroughs, for example real-time atmospheric GI, volumetric cloud stability, and shader or GPU wins.
+  2. Delightful Easter eggs and world-building surprises.
+  3. Other high-leverage functionality or tooling that fits in the time left.
+- **Ground every pitch first.** Make a quick read-only audit of the codebase. State the real budgets and honest odds, and show that the work does not interfere with active release trains.
+- **Wait for the yes.** Launch no moonshot branch before the owner authorizes it on the card.
+
 ## 2. Tell the development story on GitHub
 
 Applies to every coordinator, builder, and reviewer across every issue, pull request, and comment. Reference quality bars: [the four original space bases](https://github.com/terran-labs/mira/issues/542#issuecomment-7605034622) and [the ramp cross section](https://github.com/terran-labs/mira/issues/552#issuecomment-7602967199).
