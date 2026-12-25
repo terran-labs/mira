@@ -38,7 +38,7 @@ import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, sin, storage, texture, time, uint,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, select, sin, storage, texture, time, uint,
   uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
