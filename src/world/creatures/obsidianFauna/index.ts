@@ -17,7 +17,7 @@
  * own record (events.ts) and the pack has no plan id there yet; heads still turn.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, max, min, smoothstep, userData, vec3 } from 'three/tsl'
+import { attribute, max, min, smoothstep, userData, uv, vec3 } from 'three/tsl'
 import type { Game } from '../../../core/Game'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -32,6 +32,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { nightVisNode } from '../../terrain/bioGlow'
 import type { TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { creatureRoom } from '../events'
 import type { CreatureMember } from '../plan'
@@ -45,10 +46,11 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { planVisit, type CreatureVisit } from '../visit'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
-import { joint, materials, randomStream } from '../worldFauna/sculpt'
+import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import { emberling } from './models/emberling'
 import { buildGlasswings, flyerAmong, newGlasswingPose, roostAt, GLASSWING_CLEARANCE, type Flyer, type GlasswingFlock, type Roost } from './glasswings'
 import { birdWhereabouts } from '../flight/seat'
+import { glasswingOrder } from './models/glasswing'
 import type { EmberlingLook, EmberlingModel } from './models/types'
 import { emberlingPose, newEmberlingFrame, planEmberlings, type EmberlingFrame, type EmberlingPackPlan } from './pack'
 import { EMBERLING_LATE, emberWorld, emberlingHome, emberlingPack } from './species'
@@ -114,7 +116,7 @@ export function isObsidianWorld(data: Pick<TerrainData, 'settings'>): boolean {
 }
 
 /**
- * The coat every Obsidian animal shares: the wildlife coat, plus light. Feathers and membranes
+ * The light every Obsidian animal shares. Feathers and membranes
  * are painted in near-greys and a few saturated accents, and the accents alone are the lamps:
  * a vertex glows by how saturated its paint is, through the world's shared night gate
  * (bioGlow.ts), times the animal's own slow pulse (`userData.glow` on each of its meshes).
@@ -188,6 +190,16 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   }))
   const wingMeshes: THREE.Object3D[][] = flock.wings.map(() => [])
   batch.build(top, palette.fur, palette.polished, !mobile, land)
+  // Each glider draws the solid body first, writing depth, then its
+  // membranes from far to near. Only membranes have negative V.
+  const glass = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Smoky glass wings', vertexColors: true, roughness: .49,
+    transparent: true, depthWrite: true,
+  }), mobile)
+  glass.opacityNode = uv().y.add(1).min(1)
+  glass.emissiveNode = palette.fur.emissiveNode
+  const films = flock.wings.map(() => new Map<THREE.SkinnedMesh, ReturnType<typeof glasswingOrder>>())
+  const right = new THREE.Vector3(), toEye = new THREE.Vector3()
   // Each animal's meshes carry its own pulse of light; the warm-up copies carry none.
   const levelTriangles = (meshes: readonly THREE.Object3D[]) => ['near', 'middle', 'far'].map(level => meshes
     .filter(mesh => mesh.name.includes(`, ${level} `))
@@ -198,7 +210,17 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     const owner = animals.find(animal => node.name.startsWith(animal.root.name + ','))
     if (owner) owner.meshes.push(node)
     const wing = flock.wings.findIndex(w => node.name.startsWith(w.root.name + ','))
-    if (wing >= 0) wingMeshes[wing].push(node)
+    if (wing >= 0) {
+      wingMeshes[wing].push(node)
+      const mesh = node as THREE.SkinnedMesh
+      if (mesh.material === palette.fur) {
+        mesh.material = glass
+        films[wing].set(mesh, glasswingOrder(mesh.geometry))
+        // The flight plan keeps the gliders above the surface. A detached
+        // skinned mesh itself stays at the origin even when its glider flies.
+        registerAcrossWater(mesh, 'above')
+      }
+    }
   }
   const triangles = { emberling: levelTriangles(animals[0].meshes), glasswing: levelTriangles(wingMeshes[0]) }
   const guarded: Guarded[] = [
@@ -223,6 +245,8 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
+    const glider = films[0]?.keys().next().value
+    if (glider) yield glider
     const warmShield = shieldPool[0]
     if (warmShield) {
       warmShield.prepareForWarm(camera)
@@ -448,12 +472,20 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
       wing.root.userData.level = distance > (90 * reach) ** 2 || !close && distance > (14 * reach) ** 2 ? 2 : distance > (14 * reach) ** 2 ? 1 : 0
       if (!wing.root.visible) { hideShield(shield); continue }
       if (!paused) syncShield(shield, wing, dt, simTime, vehicles, mobile || distance > 60 * 60)
-      // Veins of light that swell and fade slowly, each on its own beat, and bank down at the roost.
+      // Only the crest and eyes glow. Keep the veins dark against the sky.
       const breath = .5 + .5 * Math.sin(shown * (.37 + .06 * i) + wing.seed * 40)
       const glow = (.5 + .5 * breath) * (1 - .65 * wing.sleep)
       for (const mesh of wingMeshes[i]) mesh.userData.glow = glow
     }
     batch.sync()
+    for (let i = 0; i < flock.wings.length; i++) {
+      const { root } = flock.wings[i]
+      if (!root.visible) continue
+      right.set(0, 0, 1).applyQuaternion(root.quaternion)
+      toEye.copy(eye).sub(top.position).sub(root.position)
+      const left = right.dot(toEye) < 0
+      for (const [mesh, order] of films[i]) if (mesh.visible) order(left)
+    }
   }
 
   const scratch = newCreaturePose(2), scratchFrame = newEmberlingFrame()
@@ -487,7 +519,12 @@ export function createObsidianFauna(ctx: WorldFaunaContext): ObsidianFaunaHandle
     unhear()
     top.removeFromParent()
     if (warming) (game as Game).remove(warmUp)
+    for (const group of films) {
+      for (const mesh of group.keys()) unregisterAcrossWater(mesh)
+      group.clear()
+    }
     batch.dispose()
+    glass.dispose()
     calm.clear()
     cooldowns.clear()
     for (const one of guarded) {
