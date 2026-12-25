@@ -20,7 +20,7 @@ export function fernSurface(distance: Node<'float'>) {
   const halfWidth = float(0.29).sub(s2.mul(0.055)).sub(s2.mul(s2).mul(s2).mul(0.265))
   const leaflet = halfWidth.sub(gap).min(t.sub(0.1).mul(12))
   const separate = leaflet.max(float(0.045).sub(s).mul(3)).div(pixel.clamp(0.002, 0.23)).add(0.5).clamp()
-  const blade = float(0.48).sub(s).div(fwidth(side).clamp(0.02, 0.5)).add(0.5).clamp()
+  const blade = float(0.48).sub(s).div(fwidth(side).toVar().clamp(0.02, 0.5)).add(0.5).clamp()
   const distant = smoothstep(5, 13, distance)
   const close = distant.mul(smoothstep(0.12, 0.45, pixel))
   // The filled blade includes the shade between leaflets. Keep its
