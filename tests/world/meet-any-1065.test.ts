@@ -238,9 +238,9 @@ describe('a link to an animal', () => {
     for (const aspect of [1.6, 390 / 844]) {
       const off = (pose: { x: number; z: number }, at: { x: number; z: number }) => Math.acos((pose.z - at.z) / Math.hypot(pose.x - at.x, pose.z - at.z)) * 180 / Math.PI
       const start = meetReply('hare', (_t, name = 'hare') => { const which = memberOf(name, 'hare'); return which === undefined ? undefined : one(which) }, T, FLAT, aspect)
-      const met = start?.position && memberOf(start.follow!, 'hare')
+      const pose = start?.position && start.pose, met = start?.position && memberOf(start.follow!, 'hare')
       expect(met, `${aspect.toFixed(1)}: the one behind its neighbours is met`).toBeGreaterThan(0)
-      expect(off(start!.position && start!.pose!, herd[met!]), `${aspect.toFixed(1)}: the back of the neighbour`).toBeLessThan(100)
+      expect(off(pose!, herd[met!]), `${aspect.toFixed(1)}: the back of the neighbour`).toBeLessThan(100)
       // Neighbours that answer to no name leave the start with the one asked for.
       const alone = meetReply('hare', (_t, name = 'hare') => name === 'hare' ? one(0) : undefined, T, FLAT, aspect)
       expect(alone?.position && alone.follow).toBe('hare')
