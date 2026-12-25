@@ -77,25 +77,25 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
     { bone: head, at: V(.103,height+.278), way: up, soft: .036 },
   ])
   const skull = fixed(frame,head)
-  part(ctx,head,'Crown and cheeks',skull,s => {
-    s.loft([[-.077,0,0,.016,.013],[-.066,.006,0,.043,.041],[-.04,.008,0,.061,.055],
+  part(ctx,head,'Crown and cheeks',skull,(s,tier) => {
+    s.loft(sections(tier,[[-.077,0,0,.016,.013],[-.066,.006,0,.043,.041],[-.04,.008,0,.061,.055],
       [-.003,.009,0,.066,.058],[.026,.007,0,.059,.055],[.049,.002,0,.043,.039],
-      [.066,-.005,0,.028,.026]],(p,h,f,t) =>
+      [.066,-.005,0,.028,.026]],[1,2,3,4,5],[2,3,4]),(p,h,f,t) =>
       mix(plum.face(p,h,f,.64+.36*t),ivory,1-smooth(h,-.85,-.25)),
-    { fixedUp: [0,1,0], rings: 44, steps: 2 })
-  },false,1)
+    { fixedUp: [0,1,0], rings: [44,14,8][tier], steps: tier ? 1 : 2 })
+  })
   const jaw = joint(head,'Lower bill',.035,-.018)
   const lids = joint(head,'Eyelids',.024,.022)
   const beakTip = joint(head,'Bill tip',plum.tip!,-.026)
   part(ctx,head,'Bill and eyes',skull,(s,tier) => {
-    s.loft([[.025,-.003,0,.021,.038],[.05,-.002,0,.032,.039],[.085,-.004,0,.026,.03],
-      [.149,-.01,0,.016,.018],[.193,-.016,0,.008,.009],[plum.tip!,-.026,0,.001,.001]],
+    s.loft(sections(tier,[[.025,-.003,0,.021,.038],[.05,-.002,0,.032,.039],[.085,-.004,0,.026,.03],
+      [.149,-.01,0,.016,.018],[.193,-.016,0,.008,.009],[plum.tip!,-.026,0,.001,.001]],[1,2,3,4],[1,3]),
     (_,h,f,t) => mix(mix(dark,bill,.62+.34*h),pearl,.45*smooth(h,.56,1)+.19*t),
-    { rings: 14, steps: 2, fixedUp: [0,1,0] })
+    { rings: [14,8,5][tier], steps: tier ? 1 : 2, fixedUp: [0,1,0] })
     for (const side of sides) {
-      s.loft([[.003,.007,side*.054,.005,.003],[.024,.003,side*.052,.021,.008],
-        [.048,-.004,side*.039,.021,.01],[.076,-.01,side*.029,.011,.005]],
-      (_,h) => mix(dark,bill,.52+.4*h),{ rings: 9, steps: 2 })
+      s.loft(sections(tier,[[.003,.007,side*.054,.005,.003],[.024,.003,side*.052,.021,.008],
+        [.048,-.004,side*.039,.021,.01],[.076,-.01,side*.029,.011,.005]],[1,2],[1]),
+      (_,h) => mix(dark,bill,.52+.4*h),{ rings: [9,6,4][tier], steps: tier ? 1 : 2 })
       // Lay the iris, soft limbus and pupil on one continuous dome.
       // Stacking three small globes made the pupil's rim saw through the iris.
       const pupil = sex === 'male' ? .0043 : .008
@@ -111,21 +111,21 @@ function neckAndFace(ctx: Coat, body: Group, sex: Sex) {
       },{ rings: [24,10,7][tier], steps: 1, axis: [-side,0,.32] })
       if (!tier) s.oval([.029,.012,side*.064],[.0014,.0014,.0008],0xfffaed,0,7)
     }
-  },true,1)
-  part(ctx,jaw,'Mandible',fixed(frame,jaw),s => {
-    s.loft([[0,0,0,.016,.037],[.051,-.006,0,.011,.028],[.125,-.007,0,.006,.015],
-      [.173,-.008,0,.001,.002]],(_,h) => mix(bill,dark,smooth(h,.25,.93)),
-    { rings: 10, steps: 1 })
-  },true,1)
-  part(ctx,lids,'Blink',fixed(frame,lids),s => {
+  },true)
+  part(ctx,jaw,'Mandible',fixed(frame,jaw),(s,tier) => {
+    s.loft(sections(tier,[[0,0,0,.016,.037],[.051,-.006,0,.011,.028],[.125,-.007,0,.006,.015],
+      [.173,-.008,0,.001,.002]],[1,2],[1]),(_,h) => mix(bill,dark,smooth(h,.25,.93)),
+    { rings: [10,6,4][tier], steps: 1 })
+  },true)
+  part(ctx,lids,'Blink',fixed(frame,lids),(s,tier) => {
     for (const side of sides) {
-      s.loft([[0,.005,.055*side,.012,.005],[0,-.006,.064*side,.016,.006],
+      s.loft(sections(tier,[[0,.005,.055*side,.012,.005],[0,-.006,.064*side,.016,.006],
         [0,-.013,.065*side,.017,.006],[0,-.014,.065*side,.017,.006],
-        [0,-.021,.063*side,.015,.006],[0,-.029,.053*side,.01,.004]],
+        [0,-.021,.063*side,.015,.006],[0,-.029,.053*side,.01,.004]],[1,2,4],[2]),
       (_,h,f,t) => t>.39 && t<.61 ? dark : mix(pearl,bill,.68),
-      { rings: 10, steps: 1, fixedUp: [1,0,0] })
+      { rings: [10,6,4][tier], steps: 1, fixedUp: [1,0,0] })
     }
-  },false,1)
+  })
   return { neck, head, jaw, lids, beakTip, coat }
 }
 
@@ -154,9 +154,9 @@ export function blueFootedBooby(ctx: Coat, root: Group, sex: Sex = 'male') {
         [.039,.288,.159,.23,.056],[.051,.304,.158,.271,.052],
         [.081,.315,.145,.307,.038],
       ],[2,4,5,6,7,8,10,12,14,16,18,19,20,21],[4,6,7,9,12,15,17,19,21])
-      const profile = rings.map(([x,y,b,h,width],i) => [i,0,0,.01,width])
+      const profile = rings.map((r,i) => [i*.74/(rings.length-1),0,0,.01,r[4]])
       s.loft(profile,(p,h,f,t) => {
-        const [u,v,x,y] = rings[Math.round(p.x)]
+        const [u,v,x,y] = rings[Math.round(t*(rings.length-1))]
         const k = .5+.5*h
         p.x = x+(u-x)*k
         p.y = y+(v-y)*k
