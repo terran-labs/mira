@@ -189,11 +189,15 @@ export const buildSeal: IceBuilder<SealPose> = (ctx, scale = 1) => {
         const rub = s > 0 ? scratch : 0
         // Fold the low flipper against the ribs on a roll. The free wrist rubs under the chin.
         fore.position.z = s*(.343-.118*fold)
-        fore.rotation.set(-s*.09*lift,s*(2.74*lift-.41*fold),.12*(1-fold)*(1-lift)-.45*lift-.09*rub,'YXZ')
+        // Draw the low flippers in before the weight reaches that side.
+        const clear = smooth(-s*up.z,.025,.32)*smooth(up.y,.1,.62)
+        fore.rotation.set(-s*(.09*lift+.29*clear),s*(2.74*lift-.41*fold),.12*(1-fold)*(1-lift)-.45*lift-.09*rub,'YXZ')
         wrist.rotation.set(-s*.09*lift,s*(.85*lift+.08*rub),-.19*rub)
-        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,.11*(1-hump)-.29*arch-1.14*tuck)
+        hind.rotation.set(.26*s*beat,.45*beat+.13*bend,.11*(1-hump)-.29*arch-1.14*tuck-.18*clear)
       }
-      const lift = -STAND-lowest(up)
+      // Settle into the snow. The narrow contact during a hitch presses less skin in.
+      const press = .023 - .008*hump - .006*(1-Math.abs(up.y))
+      const lift = -STAND-lowest(up)-press
       chest.position.copy(up).multiplyScalar(lift)
     },
   } }
