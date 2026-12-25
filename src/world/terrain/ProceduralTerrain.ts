@@ -338,6 +338,7 @@ export class ProceduralTerrain implements Terrain {
       clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      garden: this.grottos,
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       look: this.look,
       drawnGround: {

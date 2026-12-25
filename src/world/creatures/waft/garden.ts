@@ -1,0 +1,200 @@
+import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, Vector3 } from 'three/webgpu'
+import { uniform, vertexColor } from 'three/tsl'
+import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { applyCurve, markStaticCurveTree } from '../../curve'
+import { worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import { materializationPointOf } from '../../terrain/spawn'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { shadeGeometry } from '../groundShade'
+import type { Whereabouts } from '../meet'
+import type { WorldFaunaContext } from '../worldFauna'
+import { createBody } from './body'
+import { CROWN_HEIGHT } from './rig'
+import { COMPANION, planGarden } from './route'
+
+/** The two gardeners share the same geometry and a path. The botanical
+ * layout and the mushrooms' physics belong to Grottos. */
+export function createGardener(ctx: WorldFaunaContext) {
+  const { data, game, sampler, garden } = ctx
+  if (!garden) return { update() {}, dispose() {} }
+  const { scene, camera } = game
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
+  const first = createBody(data.seed, levels)
+  const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
+  second.root.name = 'Waft companion'
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
+  let sites: ReturnType<typeof garden.layout> | undefined
+  let active: ReturnType<typeof planGarden>
+  let last = NaN, held = dayNow(), pending = true, located = false, disposed = false
+  let visit: CreatureEvent | undefined
+
+  // A visit or Search can ask before the first frame of a new layout.
+  const currentRoute = () => {
+    if (disposed) return
+    const layout = garden.layout()
+    if (sites !== layout) {
+      sites = layout
+      active = planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
+        size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
+      })
+      garden.tend(active?.plants ?? [])
+      visit = undefined
+      located = false
+      pending = true
+    }
+    return active
+  }
+  currentRoute()
+
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (animal !== 'waft') return
+    const route = currentRoute()
+    if (!route) return
+    // The link opens on the undisturbed round. Copy both positions
+    // before another query reuses the two poses.
+    const [one, two] = route.pairAt(t, [], data.size)
+    const { x, z } = one.position, y = ground(x, z)
+    return {
+      x, y, z, hx: Math.sin(one.yaw), hz: Math.cos(one.yaw), tall: one.position.y + CROWN_HEIGHT - y,
+      herd: [{ x: two.position.x, z: two.position.z }],
+      about() {
+        const { eye, entry, caps } = route
+        const aim = caps[0].clone().lerp(caps[1], .5)
+        aim.y += .91
+        return { home: route.site.x, way: [], view: {
+          entry: { ...entry }, eye: { x: eye.x, y: ground(eye.x, eye.z) + 1.63, z: eye.z }, aim,
+        } }
+      },
+    }
+  }
+
+  // The pool follows the slope. No shadow map or point light. It fades
+  // with the same pulse as the hands and spreads across the moss.
+  const geometry = shadeGeometry(r => (1 - r * r) ** 2)
+  const residents = [first, second].map(body => {
+    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2 })
+    const strength = uniform(0)
+    mat.colorNode = body.light
+    mat.opacityNode = vertexColor().a.mul(strength)
+    applyCurve(mat)
+    const pool = new Mesh(geometry, mat)
+    pool.name = 'Waft ground light'
+    body.inner.visible = body.mantle.visible = pool.visible = false
+    pool.frustumCulled = false
+    pool.scale.set(2.75, 1, 2.75)
+    registerAcrossWater(pool, 'above')
+    markStaticCurveTree(body.root)
+    scene.add(body.root, pool)
+    return { body, pool, strength, point: new Vector3(), patch: new Vector3(), light: 0 }
+  })
+  const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
+  const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  game.add(warming, 'Waft warm-up')
+
+  function update(seconds: number) {
+    const route = currentRoute()
+    // Track the room even out of view. A free camera can arrive while
+    // paused, when the last pose we drew here may be minutes out of date.
+    if (!Number.isFinite(last) || (!game.isPaused && last !== seconds)) {
+      last = seconds
+      held = dayNow()
+      located = false
+      pending = true
+    }
+    const eye = camera.position
+    const range = faunaRange.value
+    const near = route && range > 0 && Math.hypot(nearestImage(route.site.x, eye.x, data.size) - eye.x,
+      nearestImage(route.site.z, eye.z, data.size) - eye.z) < 130 * range
+    const visitors = near && pending && route ? worldVehicles() : undefined
+    if (visitors && route) visit = route.welcome(held, visitors, data.size)
+    const poses = visitors && route ? route.pairAt(held, visitors, data.size, visit) : undefined
+    if (poses) { pending = false; located = true }
+    for (const [i, resident] of residents.entries()) {
+      const { body, point, pool, strength, patch } = resident
+      const { root, task, inner, mantle } = body
+      inner.visible = mantle.visible = pool.visible = !!near
+      if (!near) {
+        garden!.lantern(0, 0, 0, 0, i)
+        continue
+      }
+      if (poses) {
+        const now = poses[i]
+        point.copy(now.position)
+        patch.copy(now.patch)
+        task.cap.copy(now.cap)
+        task.dome = now.dome
+        task.yaw = now.yaw
+        task.look = now.look
+        task.turn = now.turn
+        task.tending = now.tending
+        task.descent = now.descent
+        task.dripAge = now.dripAge
+        task.dripSide = now.dripSide
+        task.approach = now.approach
+        task.turnLag = now.turnLag
+        task.greeting = now.greeting
+        task.wave = now.wave
+        task.waiting = now.waiting
+        root.rotation.y = now.yaw
+        const y = ground(point.x, point.z)
+        pool.position.y = y + .035
+        pool.rotation.z = Math.atan((ground(point.x + 1, point.z) - ground(point.x - 1, point.z)) * .5)
+        pool.rotation.x = -Math.atan((ground(point.x, point.z + 1) - ground(point.x, point.z - 1)) * .5)
+        strength.value = Math.min(.21, 1.6 / Math.max(1, (point.y - y) ** 2))
+      }
+      root.position.set(nearestImage(point.x, eye.x, data.size), point.y, nearestImage(point.z, eye.z, data.size))
+      const distance = root.position.distanceTo(eye)
+      const level = distance < (faunaDetail.value ? 22 : 10) * range ? 0 : distance < 55 * range ? 1 : 2
+      if (poses) {
+        const pulse = body.pose(held, level)
+        resident.light = Math.min(.86, poses[i].warmth + .36 * pulse * task.tending)
+      } else if (root.userData.level !== level) body.setLevel(level)
+      pool.position.x = root.position.x
+      pool.position.z = root.position.z
+      garden!.lantern(nearestImage(patch.x, eye.x, data.size), patch.y, nearestImage(patch.z, eye.z, data.size),
+        resident.light, i)
+    }
+  }
+  // A bot can reach the garden while the camera is across the world.
+  // Sample the round once for nearby queries without posing either skin
+  // or letting a query propose a visit on a driver's behalf.
+  const unregister = registerWildlifeSource((emit, x, z, range, wrap) => {
+    const route = currentRoute()
+    if (!route) return
+    // Allow for the stand, the drift beyond its caps and the wildlife buffer.
+    if (x != null && z != null && range != null &&
+      wrapDistance(x, z, route.site.x, route.site.z, wrap ?? 0) > range + 24) return
+    if (!located) {
+      const poses = route.pairAt(held, worldVehicles(), data.size, visit)
+      for (let i = 0; i < residents.length; i++) residents[i].point.copy(poses[i].position)
+      located = true
+    }
+    for (const { point } of residents) emit(point.x, point.y, point.z, route.radius, undefined, 'waft', 'Waft gardeners', true, VISIT_FAR)
+  })
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    unregister()
+    garden!.tend([])
+    game.remove(warming)
+    for (const [i, { body, pool }] of residents.entries()) {
+      garden!.lantern(0, 0, 0, 0, i)
+      unregisterAcrossWater(pool)
+      pool.removeFromParent()
+      retire(body.root, pool)
+      pool.material.dispose()
+      body.dispose()
+    }
+    geometry.dispose()
+  }
+  return { update, dispose, whereabouts, root: first.root, get route() { return currentRoute() } }
+}
