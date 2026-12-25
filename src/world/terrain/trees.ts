@@ -15,7 +15,7 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
  * like the terrain chunks, so forest continues across the seam.
  */
 import * as THREE from 'three/webgpu'
-import { attribute, float, vertexColor } from 'three/tsl'
+import { float, vertexColor } from 'three/tsl'
 import type { FootLayers } from './material'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
 import { rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
@@ -44,7 +44,7 @@ import { riparianKindFor } from './conifers/riparianPlanting'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferLeafShare, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
@@ -887,7 +887,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
-      rootInGround(material, { layers: TREE_GROUND, wood: float(1).sub(attribute('leaf', 'float')), trunk: CONIFER_FOOT })
+      rootInGround(material, { layers: TREE_GROUND, wood: float(1).sub(coniferLeafShare(material)), trunk: CONIFER_FOOT })
       prepare(material)
       this.coniferMaterial = material
     }
@@ -912,7 +912,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
-      rootInGround(material, { layers: TREE_GROUND, reach: 0.4, wood: float(1).sub(attribute('leaf', 'float')) })
+      rootInGround(material, { layers: TREE_GROUND, reach: 0.4, wood: float(1).sub(coniferLeafShare(material)) })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
-import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
+import { coniferLeafShare, coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
@@ -88,7 +88,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     }])),
     conifer: { make: () => {
       const m = coniferMaterial(atlas(), { fade: true })
-      rootInGround(m, { layers: layerSets.trees, wood: float(1).sub(attribute('leaf', 'float')) })
+      rootInGround(m, { layers: layerSets.trees, wood: float(1).sub(coniferLeafShare(m)) })
       return m
     } },
     desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
