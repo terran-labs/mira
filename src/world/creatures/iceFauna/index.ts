@@ -55,9 +55,11 @@ import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMee
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
+import type { Arrival } from '../arrival'
+import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
+import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -65,6 +67,10 @@ export interface IceFaunaContext {
   game: Game
   sampler: Pick<HeightSampler, 'heightAt'>
   clear?: (x: number, z: number, radius: number) => boolean
+  /** The first view, where one file of penguins lives (#863). */
+  arrival?: Arrival
+  /** Every plant of the world, which that file keeps off. */
+  plants?: readonly WorldPlant[]
 }
 
 export interface IceFaunaHandle {
@@ -173,23 +179,26 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
+  const settled = () => currentSeaLeads()?.sea ?? worldLavaAltitude.value
+  function* replan(): Generator<SliceStep, void> {
+    // Should the leads move between two pieces, `current` finds it and plans once more.
+    const leads = currentSeaLeads()
+    key = settled(); leadKey = seaLeadRevision()
+    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads)
+    // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+    crossings = planLeadCrossings(world, leads)
+    yield
+    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
+    yield
+    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+    pod = planNarwhals(world, leads, data.cell)
+    leadsNow = leads
+  }
   const current = (): IcePlan => {
-    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
-    const rev = seaLeadRevision()
-    if (ice !== key || rev !== leadKey) {
-      key = ice; leadKey = rev
-      const leads = currentSeaLeads()
-      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
-      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-      crossings = planLeadCrossings(world, leads)
-      plan = planIce(world, crossings)
-      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-      pod = planNarwhals(world, leads, data.cell)
-      leadsNow = leads
-    }
+    if (settled() !== key || seaLeadRevision() !== leadKey) drain(replan())
     return plan
   }
-  current()
+  yield* replan()
   yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
@@ -355,7 +364,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   /** Metres the ice stands above the level the plan was made for: 0 except while the sea glides (leadKeeper.ts). */
   let lift = 0
   /** Place, level and show one animal; false when it is out of range. */
-  const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number): boolean => {
+  const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number, least = 0): boolean => {
     const b = a.body
     // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
     if (lift !== 0) {
@@ -368,7 +377,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     const d2 = dx * dx + dy * dy + dz * dz
     // Out of range, or down behind the planet's curve: from a driver's seat that hides the seals and narwhals past
     // about 170 m. Penguins and foxes are out of range before that.
-    a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
+    a.root.visible = d2 < Math.max(levels[2] * reach, least) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
     if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
@@ -406,12 +415,12 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     // Penguins: one slow visitor near a milling or dithering file gets looked at; one of the milling
     // birds gives the head-up display.
     for (let f = 0; f < penguins.length; f++) {
-      const file = p.files[f]
+      const file = p.files[f], least = file?.near ? ctx.arrival?.firstSight(NEAR_PENGUINS) : 0
       for (let m = 0; m < penguins[f].length; m++) {
         const a = penguins[f][m]
         if (!file || !file.members[m]) { hide(a); continue }
         penguinAt(file, m, world, shown, a.body, a.pose)
-        if (!place(a, PENGUIN_LEVELS, reach, size)) continue
+        if (!place(a, PENGUIN_LEVELS, reach, size, least)) continue
         const calm = a.body.act === 'mill' || a.body.act === 'dither' || a.body.act === 'wait'
         const who = calm ? slowVisitor(people, a.x, a.z) : undefined
         glance(a.notice, who && lookYaw(a, who.x, who.z, 1.2), dt)
@@ -592,7 +601,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     plan: current,
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
-      const p = current(), body = newBody(), file = p.files[0]
+      // The penguins who live by the start, where some do (#863): the land there is the first to be ready.
+      const p = current(), body = newBody(), file = p.files.find(one => one.near) ?? p.files[0]
       // `penguin` is the leader, and `penguin:1` the next in its file: a link may meet one that stands before another.
       const bird = animal === 'penguin' ? 0 : animal.startsWith('penguin:') ? Number(animal.slice(8)) : -1
       if (file?.members[bird]) {
