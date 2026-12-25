@@ -16,6 +16,8 @@ const TURNS = 2 * Math.PI / 180, SHIFTS = .0005
 const MEETS = .35
 /** A bone is drawn to the middle of the points this near its farthest one, as a share of its length: the farthest itself is on the hide. */
 const ROUND_ITS_END = .25
+/** A hard part whose joint lies further off than this share of the part's size is drawn from its own middle. */
+const APART = .1
 
 /** Drawn in one mesh with an animal and no part of it: what a ray throws up, a chipmunk eats and a fox has on its nose. */
 const NOT_ITS_OWN = new Set(['Sand grains', 'Seed', 'snow'])
@@ -146,6 +148,12 @@ export class Anatomy {
         if (gap < Math.min(near, MEETS * long) && !over(piece, above)) { near = gap; piece.up = above }
       }
       if (!piece.up && !over(piece, trunk)) piece.up = trunk
+    }
+    // A tortoise's shell rises and falls on a joint that lies on the ground between its feet.
+    for (const piece of pieces.values()) if (piece !== trunk && !shared.has(piece.node)) {
+      const carried = parts.get(piece.node)!
+      seat(piece, from)
+      if (carried.every(({ of, load }) => !of.matrixWorld.determinant() || load.box.distanceToPoint(of.worldToLocal(to.copy(from))) > APART * load.box.getSize(point).length())) piece.seat = middle(carried)
     }
     const hung = new Set([...pieces.values()].map(piece => piece.up))
     for (const piece of pieces.values()) if (!hung.has(piece)) piece.tip = end(piece).tip
