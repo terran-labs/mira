@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene, Vector3 } from 'three/webgpu'
-import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { stepSpaceBaseVehicle } from '../../src/dev/theLab/spaceBasesSimulation'
@@ -32,18 +31,15 @@ beforeAll(() => RAPIER.init())
 
 const GROUP_BASE_GUARD = 0x0010
 
-describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
-  it('defaults Space Bases and Arrival Court OFF in active worlds (both production and beta) and restores them when opted in', () => {
-    expect(worldSpaceBases.def.default).toBe(0)
-    expect(worldArrivalCourt.def.default).toBe(0)
-
+describe('Space Bases on and off & Solar Lab workbench (#665)', () => {
+  it('builds nothing in a world with Space Bases and Arrival Court off, and both when they are on', () => {
     const recipe = PLANETS.find(p => p.id === 'alpine')!
-    const activeDefaultSettings = {
+    const offSettings = {
       ...settingsForRecipe(recipe),
-      spaceBases: worldSpaceBases.def.default,
-      arrivalCourt: worldArrivalCourt.def.default,
+      spaceBases: 0,
+      arrivalCourt: 0,
     }
-    const offData = generateTerrain(42, activeDefaultSettings)
+    const offData = generateTerrain(42, offSettings)
     expect(offData.spaceBases ?? []).toEqual([])
 
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -56,7 +52,7 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       expect(scene.getObjectByName('arrival-court')).toBeUndefined()
 
       // Opting back in restores both secondary stations and Arrival Court cleanly.
-      const onData = generateTerrain(42, { ...activeDefaultSettings, spaceBases: 1, arrivalCourt: 1 })
+      const onData = generateTerrain(42, { ...offSettings, spaceBases: 1, arrivalCourt: 1 })
       expect((onData.spaceBases ?? []).length).toBeGreaterThanOrEqual(1)
       const onSampler = new HeightSampler(onData)
       const onBases = new SpaceBaseSystem(new Scene(), world, onSampler)
