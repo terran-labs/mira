@@ -4,6 +4,7 @@ import { color, joint, mix, type Coat } from '../../worldFauna/sculpt'
 const basalt = color(0x302c38), ash = color(0x767182), shale = color(0x4e4859)
 const ember = color(0xec4414), gold = color(0xff9c2b)
 const { sin, cos } = Math
+export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const
 type Corner = [course:number, angle:number]
 
 // Five vertebral pillows, six costals per side and ten small marginal plates.
@@ -117,7 +118,11 @@ function carve(variant: number, level: number) {
   band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
   band(a,b,5,costal,high,low)
   band(b,c,3,marginal,low,outer)
-  // One continuous bevel underneath the cold skirt, closed by a fan.
+  // The plastron lies level with the soles once the shell tips forward.
+  // Build that plane in shell coordinates so every level rests on it.
+  const { bodyDrop, shellDrop, pitch } = shellRest
+  const sole = bodyDrop + shellDrop + .001
+  const base = (x: number) => (sole + x*sin(pitch))/cos(pitch)
   const rim = [...end[0]]
   for (const t of outer) if (t<30) rim.push([t,c])
   rim.push(...end[1])
@@ -125,12 +130,12 @@ function carve(variant: number, level: number) {
   const lip = rim.map(edge)
   const under = rim.map(corner=>{
     const {p,n} = surface(corner)
-    p.set(.9*p.x,p.y-.073,.9*p.z)
+    p.set(.9*p.x,base(.9*p.x),.9*p.z)
     n.y = -1.9
     return vertex(p,n.normalize(),basalt)
   })
   strip(under,lip)
-  fan(under.reverse(),vertex(new Vector3(0,.246,0),new Vector3(0,-1,0),basalt))
+  fan(under.reverse(),vertex(new Vector3(0,base(0),0),new Vector3(sin(pitch),-cos(pitch),0),basalt))
   const g = new BufferGeometry()
   g.setAttribute('position',new Float32BufferAttribute(xyz,3))
   g.setAttribute('color',new Float32BufferAttribute(tint,3))
