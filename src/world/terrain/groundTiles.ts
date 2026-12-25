@@ -185,10 +185,10 @@ export class NotingSampler extends HeightSampler {
   }
   settle(): void { this.noting = false }
   /** Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is. */
-  during<T>(make: () => T): { made: T; asked?: GroundTiles } {
-    if (!this.noting) return { made: make() }
+  *during<T>(make: () => Generator<SliceStep, T>): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
+    if (!this.noting) return { made: yield* make() }
     const all = this.asked, asked = this.asked = new GroundTiles(this.data.size)
-    try { return { made: make(), asked } } finally { this.asked = all.add(asked) }
+    try { return { made: yield* make(), asked } } finally { this.asked = all.add(asked) }
   }
   /** As if every place in `asked` had been asked about again. */
   recall(asked: GroundTiles): void { if (this.noting) this.asked.add(asked) }

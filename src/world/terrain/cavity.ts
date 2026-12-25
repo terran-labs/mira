@@ -21,7 +21,7 @@
  *
  * Plain numbers: no renderer.
  */
-import { drain } from '../../core/sliced'
+import { drain, type SliceStep } from '../../core/sliced'
 import { finishWideSky, mixSteps, skySteps, wideSkyOn, withWideSky, withWideSkyAt } from '../weather/skyReach'
 import type { TerrainData } from './generate'
 
@@ -87,8 +87,8 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
   return drain(cavitySteps(data))
 }
 
-/** The same, a radius a step (#542): a brush stroke bakes it while somebody plays. */
-function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<undefined, CavityField> {
+/** `bakeCavity`, one radius at a time (#866). */
+function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<SliceStep, CavityField> {
   const row = data.resolution, n = row - 1, count = n * n
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
@@ -100,6 +100,7 @@ function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>
     if (radius < 1) continue
     yield
     boxMean(h, n, radius, tmp, mean, colSum)
+    yield
     const perSlope = 1 / (radius * data.cell), sign = r <= 5 ? share / fine : 0
     for (let i = 0; i < count; i++) {
       // How steeply the ground round this cell rises above it, on average: above 0 in a hollow.
@@ -109,6 +110,7 @@ function* cavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>
       if (sign > 0) { const c = slope * (1 / CREVICE_FULL_SLOPE); cavity[i] += sign * (c <= -1 ? -1 : c >= 1 ? 1 : c) }
     }
   }
+  yield
   for (let i = 0; i < count; i++) {
     const o = ao[i] > 1 ? 1 : ao[i]
     // Eased, so shallow ground keeps its light and only real hollows go dark.
@@ -121,9 +123,14 @@ const CAVITY_CACHE = new WeakMap<object, CavityField>()
 
 /** Bake once per height array and reuse across the clipmap atlas and CPU surface queries (#727). */
 export function cachedCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
+  return drain(cachedCavitySteps(data))
+}
+
+/** `cachedCavity` for a build that can pause. */
+export function* cachedCavitySteps(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): Generator<SliceStep, CavityField> {
   let field = CAVITY_CACHE.get(data.heights)
   if (!field) {
-    field = bakeCavity(data)
+    field = yield* cavitySteps(data)
     CAVITY_CACHE.set(data.heights, field)
   }
   return field

@@ -1,9 +1,10 @@
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import type { TerrainData } from '../generate'
-import { laidOnce, madeGround, standing, type WaterIn } from '../madeGround'
+import { laidOnce, laidOnceSteps, madeGround, standing, type WaterIn } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
@@ -36,16 +37,21 @@ const offBank = (banks: BankSources, margin: number) => (p: FireSite) => !bankAt
 
 const laidIn = (now: HeightSampler, water: WaterIn, margin: number) => {
   const made = madeGround(now)
-  return laidOnce(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin))
+  return laidOnceSteps(now, `fire ${margin}`, () => layFire(made, (x, z) => water(x, z, made.data), margin))
 }
 
 /** The plants a Fire world was made with, off its own rivers of lava: nothing a player pours or digs takes one from this list. */
 export const fireLaid = (now: HeightSampler, water: WaterIn, margin: number): FireSite[] =>
-  laidOnce(now, `fire off the lava ${margin}`, () => laidIn(now, water, margin).filter(offBank(channels(madeGround(now).data), margin)))
+  laidOnce(now, `fire off the lava ${margin}`, () => drain(laidIn(now, water, margin)).filter(offBank(channels(madeGround(now).data), margin)))
 
 /** The plants of a Fire world, on its ground as it now is (madeGround.ts). The lava as drawn (`banks`) takes what stands in its way. */
 export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources, margin = Math.max(FIRE_BANK_MARGIN, bankMarginNow())): FireSite[] {
-  const laid = laidIn(now, water, margin).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
+  return drain(fireSiteSteps(now, water, banks, margin))
+}
+
+/** `fireSites`, a grove at a time (#866). */
+export function* fireSiteSteps(now: HeightSampler, water: WaterIn, banks: BankSources, margin: number): Generator<SliceStep, FireSite[]> {
+  const laid = (yield* laidIn(now, water, margin)).filter(offBank(banks, margin)), clear = now.data.made ? laid.filter(offBank(channels(now.data), margin)) : laid
   return standing(now, water, clear, (p) => {
     const radius = rootRadius(p.kind, p.scale)
     return { radius: margin + radius, up: isTall(p.kind) ? 0.85 : 0.93, dry: 1.3, road: ROAD_FLAT_HALF + radius + Math.max(3, now.data.cell * 0.75) }
@@ -53,7 +59,7 @@ export function fireSites(now: HeightSampler, water: WaterIn, banks: BankSources
 }
 
 /** Reservations are local to this layout. These plants never enter the physics forest. */
-function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => number, margin: number) {
+function* layFire(sampler: HeightSampler, liquid: (x: number, z: number) => number, margin: number): Generator<SliceStep, FireSite[]> {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
@@ -109,6 +115,7 @@ function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => numbe
   const reach = Math.min(size * 0.48, layout.islandRadius * 1.25)
   const groups = Math.min(110, Math.max(16, Math.round(reach / 11)))
   for (let i = 0; i < groups; i++) {
+    yield
     const a = random() * Math.PI * 2,
       r = reach * Math.sqrt(random())
     const x = i === 0 ? arrival.x : Math.cos(a) * r,
@@ -129,6 +136,7 @@ function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => numbe
   }
   // Follow both banks out of the caldera, including the pool at the mouth.
   for (const river of lava.rivers) {
+    yield
     const points = river.points
     for (let i = 0; i < points.length - 1; i += Math.max(1, Math.floor(points.length / 48))) {
       const p = points[i],
@@ -146,6 +154,7 @@ function layFire(sampler: HeightSampler, liquid: (x: number, z: number) => numbe
   // Short, irregular fans of new growth in the shelter of the taller crowns.
   // Visit only the first generation so growth cannot recurse across the map.
   for (let i = 0, n = sites.length; i < n; i++) {
+    if (i % 32 === 0) yield
     const p = sites[i]
     if (p.kind !== 'araucaria' && p.kind !== 'fern') continue
     for (const kind of ['fern', 'cycad', 'rosette', 'rosette'] as const) {

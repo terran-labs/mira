@@ -10,6 +10,7 @@
  */
 import { worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
+import { drain, finished, type SliceStep } from '../../core/sliced'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { sameValue } from '../terrain/groundTiles'
@@ -25,7 +26,8 @@ export type Untouched = (x: number, z: number, radius: number) => boolean
 
 export interface HomeRecipe<T> {
   readonly family: string
-  plan(ctx: WorldFaunaContext): T | undefined
+  /** A plan that takes long is made in pieces (#866). */
+  plan(ctx: WorldFaunaContext): T | undefined | Generator<SliceStep, T | undefined>
   /** Whether all the ground, and every plant, that a home chosen on the made world needs is still there. */
   stands(home: T, untouched: Untouched, now: WorldFaunaContext): boolean
 }
@@ -45,7 +47,7 @@ const LOOK = 2
 const ROAD = ROAD_FLAT_HALF + 4
 
 /** The home the world was made with, or nothing where its ground has changed. `mount`: for a family about to be built from `ctx`. */
-function madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boolean): Home<T> | undefined {
+function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boolean): Generator<SliceStep, Home<T> | undefined> {
   const { sampler } = ctx, ground = madeGround(sampler), made = ground.data, own = ground === sampler
   let homes = kept.get(made)
   if (!homes) kept.set(made, homes = new Map())
@@ -53,7 +55,7 @@ function madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boole
   let home = homes.get(recipe.family)
   if ((own && mount) || !home || !sameValue(home.for, wants)) {
     const clear = own ? ctx.clear : madeClear(made), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, clear)
-    const plan = recipe.plan(own ? { ...ctx, arrival } : { ...ctx, ...ctx.asMade, data: made, sampler: ground, clear, arrival })
+    const plan = yield* finished(recipe.plan(own ? { ...ctx, arrival } : { ...ctx, ...ctx.asMade, data: made, sampler: ground, clear, arrival }))
     homes.set(recipe.family, home = { for: wants, plan, taken: arrival?.taken })
   }
   const plan = home.plan as T | undefined
@@ -62,16 +64,21 @@ function madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boole
   return { plan, asMade: true }
 }
 
-export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> =>
-  madeHome(ctx, recipe, true) ?? { plan: recipe.plan(ctx), asMade: false }
+export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> => drain(homeSteps(ctx, recipe))
+/** `homeOf`, in the pieces its recipe plans in (#866). */
+export function* homeSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> {
+  return (yield* madeHome(ctx, recipe, true)) ?? { plan: yield* finished(recipe.plan(ctx)), asMade: false }
+}
 
 /** Where a family lives, for another that keeps clear of it: nothing is mounted, and nobody's place in the first view is taken. */
-export const livesAt = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): T | undefined =>
-  (madeHome(ctx, recipe, false) ?? { plan: recipe.plan(ctx) }).plan
+export function* livesAtSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, T | undefined> {
+  const home = yield* madeHome(ctx, recipe, false)
+  return home ? home.plan : yield* finished(recipe.plan(ctx))
+}
 
 /** True when a reshape leaves a family living as it does; undefined when only the ground its plan read can tell. */
 export function staysHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, living: Home<T>): true | undefined {
-  const now = living.asMade ? madeHome(ctx, recipe, false) : undefined
+  const now = living.asMade ? drain(madeHome(ctx, recipe, false)) : undefined
   return (now && sameValue(living.plan, now.plan)) || undefined
 }
 

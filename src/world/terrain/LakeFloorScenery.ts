@@ -24,6 +24,7 @@ import {
   attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
@@ -48,7 +49,7 @@ import { hash2, smoothstep, subSeed } from './noise'
 import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { alpineRevision, isLandlocked } from './settings'
-import { plantShoreBoulders } from './shoreBoulderLayout'
+import { shoreBoulderSteps } from './shoreBoulderLayout'
 import { waterBodiesOf } from '../water/waterBody'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { isFreshwaterWorld } from './worldTraits'
@@ -381,6 +382,7 @@ function lodgeOn(land: Land, waterY: number, lx: number, lz: number, outX: numbe
  * still holds stands (madeGround.ts): each place depends on the ones before it, so laid afresh a hollow
  * dug on one shore turned over the logs of the whole lake, and sent its beavers and otters home.
  */
+<<<<<<< HEAD
 export function buildLakeFloorLayout(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): LakeFloorLayout {
   if (basins || !data.made) return layLakeFloor(data, sampler, basins ?? resolveLakeBasins(data))
   const made = data.made
@@ -449,6 +451,28 @@ function floorOf(waterY: number, logs: LakeFloorLog[], lodges: LakeFloorBeaverLo
 }
 
 function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonly LakeBasinDescriptor[]): LakeFloorLayout {
+||||||| 86aaf502b
+export function buildLakeFloorLayout(
+  data: TerrainData,
+  sampler: HeightSampler,
+  basins: readonly LakeBasinDescriptor[] = resolveLakeBasins(data),
+): LakeFloorLayout {
+=======
+export function buildLakeFloorLayout(
+  data: TerrainData,
+  sampler: HeightSampler,
+  basins: readonly LakeBasinDescriptor[] = resolveLakeBasins(data),
+): LakeFloorLayout {
+  return drain(lakeFloorLayoutSteps(data, sampler, basins))
+}
+
+/** `buildLakeFloorLayout`, the shore's boulders and then one lake at a time (#866). */
+function* lakeFloorLayoutSteps(
+  data: TerrainData,
+  sampler: HeightSampler,
+  basins: readonly LakeBasinDescriptor[],
+): Generator<SliceStep, LakeFloorLayout> {
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
   if (!basins.length) {
     return { waterY: 0, logs: [], lodges: [], bubbles: [], habitat: {} }
   }
@@ -465,11 +489,12 @@ function layLakeFloor(data: TerrainData, sampler: HeightSampler, basins: readonl
   const defaultSwim = defaultFrame ? swimHome(land, defaultFrame) : undefined
   const isMultiLake = basins.length > 1 || (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings))
   const shoreBoulders = isMultiLake
-    ? plantShoreBoulders(data, sampler).filter(s => s.kind === 0 && s.radius >= 0.65)
+    ? (yield* shoreBoulderSteps(data, sampler)).filter(s => s.kind === 0 && s.radius >= 0.65)
     : []
   let globalOtterPlaced = false
 
   for (let bi = 0; bi < basins.length; bi++) {
+    yield
     const basin = basins[bi]
     const waterY = basin.waterY
     const bSeed = subSeed(seedBase, bi * 97 + 11)
@@ -1320,11 +1345,12 @@ export class LakeFloorScenery implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    deferBuild = false,
   ) {
     this.group.name = 'Lake floor scenery'
     freezeMatrix(this.group)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   get active(): boolean {
@@ -1408,11 +1434,23 @@ export class LakeFloorScenery implements System {
     this.obstacleList = []
   }
 
+<<<<<<< HEAD
   /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
   rebuild(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): void {
+||||||| 86aaf502b
+  rebuild(customBasins?: readonly LakeBasinDescriptor[]): void {
+=======
+  rebuild(customBasins?: readonly LakeBasinDescriptor[]): void {
+    drain(this.rebuildSteps(customBasins))
+  }
+
+  /** `rebuild`, a piece at a time (#866). */
+  *rebuildSteps(customBasins?: readonly LakeBasinDescriptor[]): Generator<SliceStep, void> {
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
     if (this.disposed) return
     const data = this.sampler.data
     const mobile = resolvedQualityProfile() === 'mobile'
+<<<<<<< HEAD
     const resolvedBasins = customBasins ?? resolveLakeBasins(data.made ?? data)
     const layout = buildLakeFloorLayout(data, this.sampler, customBasins)
     const laid = { layout, basins: resolvedBasins, mobile }
@@ -1420,6 +1458,14 @@ export class LakeFloorScenery implements System {
     this.clear()
     this.laid = laid
     this.layout = layout
+||||||| 86aaf502b
+    const resolvedBasins = customBasins ?? resolveLakeBasins(data)
+    this.layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
+=======
+    const resolvedBasins = customBasins ?? resolveLakeBasins(data)
+    this.layout = yield* lakeFloorLayoutSteps(data, this.sampler, resolvedBasins)
+    yield
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
     if (!this.active) {
       this.group.visible = false
       return
@@ -1489,6 +1535,7 @@ export class LakeFloorScenery implements System {
     // 2. Woven stick beaver lodge + curved dam (1 merged mesh per lodge sharing the exact same woodMat).
     for (let i = 0; i < this.layout.lodges.length; i++) {
       const lodge = this.layout.lodges[i]
+      yield
       const geo = buildBeaverLodgeGeometry(lodge, this.sampler, mobile)
       const mesh = new THREE.Mesh(geo, this.woodMat)
       mesh.name = i === 0 ? 'Beaver lodge and dam' : `Beaver lodge and dam ${i + 1}`

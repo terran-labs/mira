@@ -1,10 +1,11 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
 import { lavaSurfaceAt } from '../lava'
-import { laidOnce, madeGround, standing } from '../madeGround'
+import { laidOnceSteps, madeGround, standing } from '../madeGround'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -46,12 +47,17 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Returns an empty list immediately on any non-Glacial world.
  */
 export function planGlacialFlora(now: HeightSampler): PlacedGlacialPlant[] {
-  const laid = laidOnce(now, 'ice', () => layGlacialFlora(madeGround(now)))
+  return drain(glacialFloraPlanSteps(now))
+}
+
+/** `planGlacialFlora`, a few rows at a time (#866). */
+export function* glacialFloraPlanSteps(now: HeightSampler): Generator<SliceStep, PlacedGlacialPlant[]> {
+  const laid = yield* laidOnceSteps(now, 'ice', () => layGlacialFlora(madeGround(now)))
   return standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid,
     p => ({ radius: GLACIAL_RIVER_MARGIN, up: p.kind === 'bristlecone' ? 0.72 : p.kind === 'chimes' ? 0.82 : 0.78, dry: 0.6, road: GLACIAL_ROAD_CLEAR }))
 }
 
-function layGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
+function* layGlacialFlora(sampler: HeightSampler): Generator<SliceStep, PlacedGlacialPlant[]> {
   const data = sampler.data
   if (!isGlacialWorld(data)) return []
 
@@ -175,6 +181,7 @@ function layGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const treeSpacing = 12
   const treeCells = Math.floor(size / treeSpacing)
   for (let cz = 0; cz < treeCells; cz++) {
+    if ((cz & 15) === 15) yield
     for (let cx = 0; cx < treeCells; cx++) {
       const h = hash2(cx, cz, seed)
       const x = -half + (cx + 0.16 + 0.68 * unit(h)) * treeSpacing
@@ -226,6 +233,7 @@ function layGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
   const flowerSpacing = 11
   const flowerCells = Math.floor(size / flowerSpacing)
   for (let cz = 0; cz < flowerCells; cz++) {
+    if ((cz & 15) === 15) yield
     for (let cx = 0; cx < flowerCells; cx++) {
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
       const x = -half + (cx + 0.15 + 0.7 * unit(h)) * flowerSpacing

@@ -1,14 +1,15 @@
 import { Vector3 } from 'three/webgpu'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
+import type { SliceStep } from '../../../core/sliced'
 import type { GrottoSite } from '../../terrain/Grottos'
 import { GROTTO_HEIGHT } from '../../terrain/grottoShapes'
 import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
 import { rng } from '../../terrain/noise'
 import { materializationPointOf } from '../../terrain/spawn'
-import { livesAt, type HomeRecipe } from '../home'
-import { MIRE_HOME, mireHome } from '../mireFauna/bank'
+import { livesAtSteps, type HomeRecipe } from '../home'
+import { MIRE_HOME, mireHomeSteps } from '../mireFauna/bank'
 import type { WorldFaunaContext } from '../worldFauna'
-import { chooseGarden, type GardenSpot } from './site'
+import { chooseGardenSteps, type GardenSpot } from './site'
 
 // Across the opening, back into the bed, and height in metres. The pair
 // brush the two ends of the crescent. Leave the hollow between them bare.
@@ -22,8 +23,9 @@ const bed = [
 export interface WaftPlan extends GardenSpot { planted: boolean }
 
 /** Try the sheltered side of the first hills before looking for a wild
- * home. Nothing is written into the mushroom stands here. */
-function chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): GardenSpot | undefined {
+ * home, one clearing at a time (#866). Nothing is written into the mushroom
+ * stands here. */
+function* chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): Generator<SliceStep, GardenSpot | undefined> {
   const { data, sampler, garden, arrival, grove } = ctx
   if (!garden?.plantGarden || !arrival || !grove || !wild.length) return
   const { seed, size, settings: { look } } = data
@@ -35,9 +37,9 @@ function chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): GardenS
   const kind = (s: GrottoSite) => grottoSpeciesFor(s.species, look)
   const native = wild.reduce((a, b) => kind(b).marking.ribs > kind(a).marking.ribs ? b : a)
   const height = GROTTO_HEIGHT * kind(native).tall
-  const { free } = mireHome(ctx)
+  const { free } = yield* mireHomeSteps(ctx)
   // Where somebody dug away their old bed, the capybaras may still live as the world was made.
-  const kin = data.made && livesAt(ctx, MIRE_HOME), kept = kin ? [kin.bank, kin.lawn, kin.rise].filter(p => p !== undefined) : []
+  const kin = data.made && (yield* livesAtSteps(ctx, MIRE_HOME)), kept = kin ? [kin.bank, kin.lawn, kin.rise].filter(p => p !== undefined) : []
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const clear = (x: number, z: number, r: number) => free(x, z, r + 2) && arrival.open(x, z, r)
     && kept.every(p => wrapDistance(x, z, p.x, p.z, size) >= r + 11)
@@ -55,6 +57,7 @@ function chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): GardenS
   }
   const turn = random() * Math.PI * 2
   for (let i = 0; i < 128; i++) {
+    yield
     const angle = turn + i * 2.39996323, distance = 156 + 1.45 * i
     const dx = Math.sin(angle), dz = Math.cos(angle)
     const x = wrapCoord(arrival.x + dx * distance, size), z = wrapCoord(arrival.z + dz * distance, size)
@@ -72,7 +75,7 @@ function chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): GardenS
     })
     if (plants.some(p => !(p.y > water(p.x, p.z) + 2.5) || Math.abs(p.y - floor) > .95 || arrival.sees(p.x, p.z, 6))) continue
     const site: GrottoSite = { x, z, style: ring.style, species: native.species, plants, index: wild[wild.length - 1].index + 1 }
-    const spot = chooseGarden(seed, look, [site], ground, water, clear)
+    const spot = yield* chooseGardenSteps(seed, look, [site], ground, water, clear)
     if (spot && spot.plants[0] === plants[0] && spot.plants[1] === plants[1] && canPark(spot.entry.x, spot.entry.z)) return spot
   }
 }
@@ -80,16 +83,16 @@ function chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): GardenS
 /** Where they live, in a world somebody may have shaped (home.ts). */
 export const WAFT_HOME: HomeRecipe<WaftPlan> = {
   family: 'waft',
-  plan(ctx) {
+  *plan(ctx) {
     const { data, sampler, garden, grove } = ctx, { seed, size, roads, settings: { look } } = data
     // In a shaped world the groves that still stand; in one as it was made, every grove laid.
     const wild = data.made && garden ? garden.layout() : grove?.grottos ?? garden?.layout() ?? []
     // A grove that comes or goes may make another place the best: whoever notes what this plan read hears of them all.
     for (const grove of wild) sampler.note(grove.x, grove.z, 16)
-    const bed = chooseBed(ctx, wild)
+    const bed = yield* chooseBed(ctx, wild)
     if (bed) return { ...bed, planted: true }
     const water = (x: number, z: number) => grove ? grove.waterAt(x, z, data) : ctx.liquidHeightAt(x, z)
-    const spot = chooseGarden(seed, look, wild, (x, z) => sampler.heightAt(x, z), water, ctx.clear, { size, arrival: materializationPointOf(sampler), roads })
+    const spot = yield* chooseGardenSteps(seed, look, wild, (x, z) => sampler.heightAt(x, z), water, ctx.clear, { size, arrival: materializationPointOf(sampler), roads })
     return spot && { ...spot, planted: false }
   },
   stands({ site, eye, entry }, untouched, { data: { size } }) {

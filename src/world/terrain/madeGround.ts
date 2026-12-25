@@ -9,6 +9,7 @@
  * it touches and nothing else, and everybody who opens the world finds the same plants, whatever
  * order the strokes were made in.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import { seaLevel } from '../seaLevel'
 import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
@@ -39,12 +40,20 @@ const plantings = new WeakMap<TerrainData, Map<string, unknown>>()
  * stroke starts from the same one. `name` says everything it depends on besides the world and its sea.
  */
 export function laidOnce<T>(now: HeightSampler, name: string, lay: () => T): T {
+  return drain(laidOnceSteps(now, name, function* () { return lay() }))
+}
+
+/** `laidOnce` for a planting laid in pieces (#866). One left half way is laid again from the start. */
+export function* laidOnceSteps<T>(now: HeightSampler, name: string, lay: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
   const made = now.data.made
-  if (!made) return lay()
+  if (!made) return yield* lay()
   let kept = plantings.get(made)
   if (!kept) plantings.set(made, kept = new Map())
   const key = `${name}|${seaLevel()}|${worldSeaKind.value}|${waterSeaFrozen.value}`
-  if (!kept.has(key)) kept.set(key, lay())
+  if (!kept.has(key)) {
+    const laid = yield* lay()
+    if (!kept.has(key)) kept.set(key, laid)
+  }
   return kept.get(key) as T
 }
 

@@ -10,7 +10,8 @@
  */
 export type SliceStep = void | undefined | PromiseLike<unknown>
 
-const nextFrame = (): Promise<void> => new Promise(resolve => {
+/** The next animation frame, or the next timer while the page is hidden. */
+export const nextFrame = (): Promise<void> => new Promise(resolve => {
   // A hidden page gets no animation frames; carry on with timers there, including when the
   // tab becomes hidden while a frame callback is already queued.
   if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) {
@@ -52,7 +53,31 @@ export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6)
   }
 }
 
-/** Run `job` to the end now, for what it returns. Promises it yields are not waited for. */
-export function drain<T = void>(job: Iterator<SliceStep, T>): T {
-  for (;;) { const step = job.next(); if (step.done) return step.value }
+/** Run `job` to the end now and give back what it returns. Promises it yields are not waited for. */
+export function drain<T>(job: Iterator<SliceStep, T>): T {
+  for (;;) {
+    const step = job.next()
+    if (step.done) return step.value
+  }
+}
+
+/** What `made` is, or what it comes to when it is a job: for whoever is handed either. */
+export function* finished<T>(made: T | Generator<SliceStep, T>): Generator<SliceStep, T> {
+  return typeof (made as Partial<Generator> | undefined)?.next === 'function' ? yield* made as Generator<SliceStep, T> : made as T
+}
+
+/**
+ * A job that puts things in the world as it goes. It keeps `made.drop` up to date with how to take
+ * them back, and that runs when the job is closed early or throws.
+ */
+export function* orTakenBack<T>(build: (made: { drop: () => void }) => Generator<SliceStep, T>): Generator<SliceStep, T> {
+  const made = { drop: () => {} }
+  let whole = false
+  try {
+    const result = yield* build(made)
+    whole = true
+    return result
+  } finally {
+    if (!whole) made.drop()
+  }
 }

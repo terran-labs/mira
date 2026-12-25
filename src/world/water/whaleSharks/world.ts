@@ -11,7 +11,7 @@
  * client builds the same plan.
  */
 import { wrapCoord } from '../../../../shared/wrap'
-import { drain } from '../../../core/sliced'
+import { drain, type SliceStep } from '../../../core/sliced'
 import {
   whaleSharkAdultLength, whaleSharkBreaches, whaleSharkCruise, whaleSharkCycle, whaleSharkFamilies,
   whaleSharkMinDepth, whaleSharksOn,
@@ -22,7 +22,7 @@ import { changedGround, movedShore, sameValue } from '../../terrain/groundTiles'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
-import { worldSeabedSites } from '../../terrain/SeabedLife'
+import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
 import { isSeaCavern } from '../../terrain/caves/seaCaveLayout'
 import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/caves/cavernShape'
 import { lavaSurfaceAt } from '../../terrain/lava'
@@ -89,6 +89,11 @@ class Obstacles {
 
 /** The planner's view of a generated world. Empty sites and zero depth everywhere when the sea is not liquid water. */
 export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSharkWorld {
+  return drain(whaleSharkWorldSteps(data, s))
+}
+
+/** `whaleSharkWorldOf`, a few rows of the sea at a time. */
+export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, WhaleSharkWorld> {
   const size = data.size
   const sea = s.sea
   const liquid = data.settings.dry <= 0 && hasMarineEcosystem(data) && !hasMarsOceans(data.settings)
@@ -98,7 +103,8 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
   const obstacles = new Obstacles(size)
   const sites: WhaleSite[] = []
 
-  const layout = worldSeabedSites(data, sea)
+  const layout = yield* worldSeabedSitesSteps(data, sea)
+  yield
   for (const v of layout.vents) {
     obstacles.add(v.x, v.z, 6, v.y + v.height)
     sites.push({ x: v.x, z: v.z, y: v.y + v.height, kind: 'vent' })

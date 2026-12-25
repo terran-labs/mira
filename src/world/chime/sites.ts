@@ -14,6 +14,7 @@
  * afresh. So a stroke never moves a word: each row is only asked whether its ground still takes it.
  */
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
@@ -92,12 +93,15 @@ function seeded(seed: number): () => number {
 
 function planFor(data: TerrainData | undefined): Plan | undefined {
   if (!data || data.settings.look !== LOOK_FIRE) return
-  let plan = found.get(data)
-  if (!plan) {
-    const laid = data.made && planFor(data.made)
-    found.set(data, plan = laid ? onShaped(laid, data, data.made!) : search(data))
-  }
-  return plan
+  if (!found.has(data)) drain(chimeSearchSteps(data))
+  return found.get(data)
+}
+
+/** The search, a few tries at a time (#866), before anything asks for its result. */
+export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
+  if (data.settings.look !== LOOK_FIRE || found.has(data)) return
+  const laid = data.made && planFor(data.made), plan = laid ? onShaped(laid, data, data.made!) : yield* search(data)
+  if (!found.has(data)) found.set(data, plan)
 }
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
@@ -203,12 +207,14 @@ function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
   return { sites, home: shapedNear(data, made, home.x, home.z, SINGER_REACH) ? singerOn(data, sampler, home) : home }
 }
 
-function search(data: TerrainData): Plan {
+function* search(data: TerrainData): Generator<SliceStep, Plan> {
   const sites: ChimeSite[] = []
   const size = data.size, half = size * 0.5 - SEAM_MARGIN
   if (!(half > 0)) return { sites }
   const sampler = new HeightSampler(data), from = materializationPointOf(sampler)
+  yield
   const blocked = taken(data, from), next = seeded(data.seed)
+  yield
   const { roadDistance, isGlass, seat, molten } = reading(data, sampler)
   function row(x: number, z: number, spin: number): ChimeSite | undefined {
     // Face the road if one is near: toward where its distance falls fastest.
@@ -233,6 +239,7 @@ function search(data: TerrainData): Plan {
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
     for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
+      if (tries % 256 === 0) yield
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)
       if (road < 12 || (pass === 0 && road > 45) || !isGlass(x, z)) continue
@@ -245,6 +252,7 @@ function search(data: TerrainData): Plan {
   // Choose the closest safe word. Keep all three rows and their signs
   // unchanged when one is already a short drive from arrival.
   const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
+  yield
   const beside = singerSearch(data, sampler)
   let home: SingerPlace | undefined
   for (const [i, site] of sites.entries()) {
@@ -263,6 +271,7 @@ function search(data: TerrainData): Plan {
   const step = (390 - 155) / 1024, goldenAngle = Math.PI * (3 - Math.sqrt(5))
   const farthest = sites.reduce((i, p, j) => distance(p) > distance(sites[i]) ? j : i, 0)
   for (let k = 0; k < 1536; k++) {
+    if (k % 128 === 0) yield
     const radius = 155 + step * k, angle = offset + k * goldenAngle
     if (radius - 10 >= original) break
     const x = wrapCoord(from.x + radius * Math.cos(angle), size)

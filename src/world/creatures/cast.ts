@@ -11,6 +11,7 @@
  * clock inside the family, the same for every player.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { drain, finished, type SliceStep } from '../../core/sliced'
 import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../vehicles/zorb'
 import type { TerrainData } from '../terrain/generate'
 import { NotingSampler, sameValue, type GroundTiles } from '../terrain/groundTiles'
@@ -24,7 +25,7 @@ import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { VOLCANIC_CAST } from './volcanicFauna'
-import { createGardener } from './waft/garden'
+import { gardenerSteps } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
@@ -52,7 +53,8 @@ interface Living {
 export interface CastFamily {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
-  create(ctx: WorldFaunaContext): CastMember
+  /** A family that takes long is made in pieces (#866). Closed early, it takes back what it had made. */
+  create(ctx: WorldFaunaContext): CastMember | Generator<SliceStep, CastMember>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
 }
@@ -62,7 +64,7 @@ export interface CastFamily {
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
   CHIME_CAST,
-  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
+  { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
   TROPIC_SEA_FAMILY,
 ]
 
@@ -105,8 +107,13 @@ export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialReside
  * bears come before them all: whoever else lives in Glacial is told what ground is theirs.
  */
 export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST, keep?: Keepsakes): CastHandle | undefined {
+  return drain(castSteps(ctx, cast, keep))
+}
+
+/** `createCast`, a piece at a time (#866). Closed early, it takes back the families it had mounted. */
+export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST, keep?: Keepsakes): Generator<SliceStep, CastHandle | undefined> {
   const suited = cast.filter(family => family.matches(ctx.data))
-  return mount(ctx, suited, keep, new Map(), new Map(), () => false)
+  return yield* mount(ctx, suited, keep, new Map(), new Map(), () => false)
 }
 
 /** The ground each resident of Glacial lives on: the ice animals keep off it. */
@@ -142,7 +149,8 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   }
   const homes = residentsHomes(old.glacial), suited = old.living.map(one => one.family)
   try {
-    return mount(again ? ctx : world, suited, keep, here, looked, (one, glacial) => moved.has(one) || !sameValue(homes, residentsHomes(glacial)))
+    // All of it at once: nobody is to see the world without them.
+    return drain(mount(again ? ctx : world, suited, keep, here, looked, (one, glacial) => moved.has(one) || !sameValue(homes, residentsHomes(glacial))))
   } finally { releaseZorbShieldShared() }
 }
 
@@ -152,33 +160,39 @@ const noted = ({ sampler }: WorldFaunaContext) => sampler instanceof NotingSampl
  * Mount `suited`, all but those `here` already. `looked`: ground that was asked about before a family is made, and that its plan
  * hangs on too. `unsettled`: whether one that is here has to plan again.
  */
-function mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Keepsakes | undefined, here: ReadonlyMap<CastFamily, Living>,
-  looked: ReadonlyMap<CastFamily, GroundTiles>, unsettled: (one: Living, glacial: GlacialResidentsHandle | undefined) => boolean): CastHandle | undefined {
+function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Keepsakes | undefined, here: ReadonlyMap<CastFamily, Living>,
+  looked: ReadonlyMap<CastFamily, GroundTiles>, unsettled: (one: Living, glacial: GlacialResidentsHandle | undefined) => boolean): Generator<SliceStep, CastHandle | undefined> {
   if (!suited.length) return undefined
   const mounted = new Map<CastFamily, Living>(), ground = noted(ctx), first = ground?.ask()
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear)
   let world: WorldFaunaContext = { ...ctx, arrival }
-  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined
+  let alpine: WorldFaunaHandle | undefined, glacial: GlacialResidentsHandle | undefined, whole = false
   const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
-  for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
-    let one = here.get(family)
-    try {
-      if (!one) {
-        const asked = ground?.ask(), before = looked.get(family), make = () => family.create(world)
-        one = { family, asked, member: keep ? keep.make(family.id, make) : make() }
-        if (first) asked?.add(first)
-        if (before) asked?.add(before)
-      } else if (one.member.reseat && unsettled(one, glacial)) {
-        one.asked = ground?.ask()
-        one.member.reseat(world)
+  try {
+    for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
+      yield
+      let one = here.get(family)
+      try {
+        if (!one) {
+          const asked = ground?.ask(), before = looked.get(family), make = () => family.create(world)
+          one = { family, asked, member: yield* keep ? keep.makeSteps(family.id, make) : finished(make()) }
+          if (first) asked?.add(first)
+          if (before) asked?.add(before)
+        } else if (one.member.reseat && unsettled(one, glacial)) {
+          one.asked = ground?.ask()
+          one.member.reseat(world)
+        }
+        mounted.set(family, one)
+        if (family === ALPINE_FAUNA_RECIPE) alpine = one.member as WorldFaunaHandle
+        if (family === GLACIAL_RESIDENTS_RECIPE) world = besideResidents(world, glacial = one.member as GlacialResidentsHandle)
+      } catch (error) {
+        console.error(`[cast] ${family.id} failed to mount`, error)
+        one?.member.dispose()
       }
-      mounted.set(family, one)
-      if (family === ALPINE_FAUNA_RECIPE) alpine = one.member as WorldFaunaHandle
-      if (family === GLACIAL_RESIDENTS_RECIPE) world = besideResidents(world, glacial = one.member as GlacialResidentsHandle)
-    } catch (error) {
-      console.error(`[cast] ${family.id} failed to mount`, error)
-      one?.member.dispose()
     }
+    whole = true
+  } finally {
+    if (!whole) for (const { member } of mounted.values()) member.dispose()
   }
   ground?.settle()
   const living = suited.flatMap(family => mounted.get(family) ?? []), ids = living.map(one => one.family.id), members = living.map(one => one.member)

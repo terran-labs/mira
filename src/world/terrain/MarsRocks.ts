@@ -53,8 +53,17 @@ import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { recordSierraErraticContacts } from './sceneryFootprints'
 import { sierraPad, sierraWorldPoint } from './forestLayout'
+<<<<<<< HEAD
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { arrivalLaneClears, plantShoreBoulders } from './shoreBoulderLayout'
+||||||| 86aaf502b
+import { ShoreBoulders } from './ShoreBoulders'
+import { arrivalLaneClears, plantShoreBoulders } from './shoreBoulderLayout'
+=======
+import { ShoreBoulders } from './ShoreBoulders'
+import { arrivalLaneClears, shoreBoulderSteps } from './shoreBoulderLayout'
+import { drain, type SliceStep } from '../../core/sliced'
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -528,6 +537,8 @@ export class MarsRocks implements System {
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera,
     private readonly streamColliders = false,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'mars-basalt-rocks'
     freezeMatrix(this.group)
@@ -537,7 +548,7 @@ export class MarsRocks implements System {
     this.coarseGeos = [buildMarsRockGeometry(0, 1), buildMarsRockGeometry(1, 1)]
     this.material = this.createMaterial()
 
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
     this.unsubscribe = params.onChange((id) => {
       if (id === terrainMarsRealism.def.id && !hasGlacialBasin(this.sampler.data)) this.rebuild()
     })
@@ -643,8 +654,18 @@ export class MarsRocks implements System {
     this.shoreBoulders?.setDrawDistance(far)
   }
 
+<<<<<<< HEAD
   /** `changed`: where a reshape moved the ground (null: another world). The same rocks on ground that did not move stay (#542). */
   rebuild(changed: GroundTiles | null = null): void {
+||||||| 86aaf502b
+  rebuild(): void {
+=======
+  rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
     if (this.disposed) return
     const data = this.sampler.data
     const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
@@ -659,9 +680,17 @@ export class MarsRocks implements System {
     this.lastCamX = NaN
     this.lastCamZ = NaN
     this.planted = rocks.length
+<<<<<<< HEAD
+||||||| 86aaf502b
+    const stones = plantShoreBoulders(data, this.sampler, rocks)
+=======
+    yield
+    const stones = yield* shoreBoulderSteps(data, this.sampler, rocks)
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
     this.lastActive = Boolean(recipe || stones.length)
     this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
     const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
+    yield
     if (stones.length || (granite && rocks.length)) {
       if (!this.shoreBoulders) {
         this.shoreBoulders = new ShoreBoulders(this.group)
@@ -670,7 +699,7 @@ export class MarsRocks implements System {
       const erratics = granite ? rocks.map(r => ({
         ...r, erratic: true, kind: 0 as const, form: r.variant === 0 ? 4 as const : 5 as const, rank: 0,
       })) : []
-      this.shoreBoulders.rebuild([...stones, ...erratics], data.size, this.sampler)
+      yield* this.shoreBoulders.rebuildSteps([...stones, ...erratics], data.size, this.sampler)
       for (const r of erratics) {
         if (!r.solid) continue
         this.addSolidCollider(r, this.shoreBoulders.colliderShape(r.form))

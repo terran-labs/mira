@@ -1,4 +1,4 @@
-import { BENTHIC_STRIDE, worldReefLayout, type BenthicLayout } from './benthic'
+import { BENTHIC_STRIDE, worldReefLayout, worldReefLayoutSteps, type BenthicLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
@@ -31,6 +31,7 @@ import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/qu
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -424,9 +425,17 @@ const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
  * made it already when it planted this sea, so it is made again only for a sea nobody has planted (#1113).
  * Only these two lists are kept: the drawn seabed holds them anyway, and the rest runs to thousands of plants.
  */
+<<<<<<< HEAD
 export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
   // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
   return (data.made ? undefined : seabedSites.get(worldReefLayout(data, sea))) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
+||||||| 86aaf502b
+export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
+  return seabedSites.get(worldReefLayout(data, sea)) ?? buildSeabedLifeLayout(data, sea, 1, false, true)
+=======
+export function* worldSeabedSitesSteps(data: TerrainData, sea: number): Generator<SliceStep, SeabedSites> {
+  return seabedSites.get(yield* worldReefLayoutSteps(data, sea)) ?? (yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true))
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
 }
 
 /**
@@ -442,11 +451,22 @@ export function buildSeabedLifeLayout(
   frozen: boolean,
   ventsOn = false,
 ): SeabedLifeLayout {
+<<<<<<< HEAD
   const made = data.made
   if (made) {
     const now = new HeightSampler(data)
     return standingLife(now, sea, laidOnce(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayout(made, sea, seaKind, frozen, ventsOn)))
   }
+||||||| 86aaf502b
+=======
+  return drain(buildSeabedLifeLayoutSteps(data, sea, seaKind, frozen, ventsOn))
+}
+
+/** `buildSeabedLifeLayout`, a few rows of the sea at a time. */
+export function* buildSeabedLifeLayoutSteps(
+  data: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn = false,
+): Generator<SliceStep, SeabedLifeLayout> {
+>>>>>>> 00915318df417353e945f0eb63f7d47b9e894f94
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
   const fish: SeabedFishItem[] = []
@@ -460,7 +480,7 @@ export function buildSeabedLifeLayout(
   const s = new HeightSampler(data)
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
-  const reefLayout = worldReefLayout(data, sea), reef = reefLayout.instances
+  const reefLayout = yield* worldReefLayoutSteps(data, sea), reef = reefLayout.instances
   for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
     const entry = reefCatalog[reef[i + 5]]
     occupancy.register({ x: reef[i], z: reef[i + 2], radius: entry.radius * reef[i + 6], clearance: entry.clearance, category: 'reef' })
@@ -502,6 +522,7 @@ export function buildSeabedLifeLayout(
   const kelpLookScale = 0.78 * (iceLook ? 0.35 : 1)
   const lanLookScale = 0.44 * (look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95)
   if (!freshMultiLake) for (let cz = 0; cz < cells; cz++) {
+    if (cz % 8 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       const x = -half + (cx + 0.12 + 0.76 * unit(hash2(cx, cz, seed))) * spacing
       const z = -half + (cz + 0.12 + 0.76 * unit(hash2(cx, cz, seed + 13))) * spacing
@@ -696,6 +717,7 @@ export function buildSeabedLifeLayout(
       let addedCobbles = 0
       const maxRSq = (lk.radius + 18) * (lk.radius + 18)
       for (let pz = 0; pz < nzCells && addedPond < perLakeGrassCap && grass.length < MAX_SEAGRASS; pz++) {
+        if (pz % 8 === 0) yield
         for (let px = 0; px < nxCells && addedPond < perLakeGrassCap && grass.length < MAX_SEAGRASS; px++) {
           const rx = unit(hash2(px, pz, lkSeed))
           const rz = unit(hash2(px, pz, lkSeed + 13))
@@ -771,6 +793,7 @@ export function buildSeabedLifeLayout(
     const nzCells = Math.max(1, Math.floor((maxZ - minZ) / pondStep))
     let addedPond = 0
     for (let pz = 0; pz < nzCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; pz++) {
+      if (pz % 8 === 0) yield
       for (let px = 0; px < nxCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; px++) {
         const rx = unit(hash2(px, pz, pondSeed))
         const rz = unit(hash2(px, pz, pondSeed + 13))
@@ -809,6 +832,7 @@ export function buildSeabedLifeLayout(
 
   // Fish shoals: freshwater lakes populate 3 distinct depth bands (shallow minnows, mid-water
   // rainbow/brook trout & golden char, deep lake trout); marine worlds keep their ocean shoals.
+  yield
   const shoalSeed = subSeed(data.seed, 93)
   if (freshMultiLake) {
     type FreshBand = 0 | 1 | 2
@@ -1195,6 +1219,7 @@ export function buildSeabedLifeLayout(
     }
   }
 
+  yield
   // Decide lower priority plants after every kelp root has reserved its ground.
   const reserve = (x: number, z: number, scale: number, category: 'cobble' | 'seaweed' | 'lantern' | 'seagrass') => {
     const entry = SceneryCatalog[category]
