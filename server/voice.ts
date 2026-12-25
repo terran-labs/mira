@@ -43,16 +43,20 @@ const VOICE_REFUSE_MS = 250
 export const VOICE_PUBLISH_MS = 15_000
 /** A browser has this long to answer an SFU offer. */
 export const VOICE_ANSWER_MS = 10_000
-/** A speaker the SFU has nothing from yet is still connecting. They are asked for again after this long, a few times. */
-export const VOICE_RETRY_MS = 1_500
-const VOICE_RETRIES = 5
+/** A speaker the SFU has nothing from yet is still connecting. They are asked for again on turns of a timer this long. */
+export const VOICE_RETRY_MS = 500
 /**
- * After those, a speaker is asked for on every fourth turn of the same timer, for about two minutes more: on a slow
- * network a browser needs longer than the quick tries, and giving up would leave its player silent here for good. One
- * that cannot connect at all finds out for itself well before that, and joins again.
+ * Turns to wait after each of the first misses. The first is short: a browser on a good network is ready within about a second, and a fixed
+ * 1.5 seconds here was most of the silence when someone joined or renewed (2.3 seconds against 0.9 without a miss, #937).
  */
-export const VOICE_SLOW_TURNS = 4
-export const VOICE_TRIES = VOICE_RETRIES + 20
+const VOICE_QUICK_TURNS = [1, 2, 3, 3, 3]
+/**
+ * After those a speaker is asked for every six seconds, for about two minutes: on a slow network a browser needs
+ * longer than the quick tries, and giving up would leave its player silent here for good (#1255). One that cannot
+ * connect at all finds out for itself, and joins again.
+ */
+export const VOICE_SLOW_TURNS = 12
+export const VOICE_TRIES = VOICE_QUICK_TURNS.length + 20
 /** Microphone changes are gathered this long into one list for the room, so tapping mute cannot flood it. */
 export const VOICE_MICS_MS = 100
 /** TURN refreshes one member may ask for, at most one per this many ms. */
@@ -404,7 +408,7 @@ export class RoomVoice {
     const id = speaker.player.info.id
     const prev = m.misses.get(id)
     const count = prev && prev.gen === speaker.gen ? prev.count + 1 : 1
-    m.misses.set(id, { gen: speaker.gen, count, wait: count < VOICE_RETRIES ? 1 : VOICE_SLOW_TURNS })
+    m.misses.set(id, { gen: speaker.gen, count, wait: VOICE_QUICK_TURNS[count - 1] ?? VOICE_SLOW_TURNS })
   }
 
   /** One negotiation at a time: drop what should not be heard, then add what should. */

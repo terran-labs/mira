@@ -185,7 +185,7 @@ describe('voice earshot', () => {
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const before = asked()
     // Many sweeps before the first retry is due: more than there are tries.
-    for (let i = 0; i < 12; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
+    for (let i = 0; i < VOICE_TRIES + 5; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
     expect(asked()).toBe(before)
     f.sfu.empty = false // they have connected
     await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS)
