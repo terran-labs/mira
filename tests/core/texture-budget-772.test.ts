@@ -17,6 +17,8 @@
  *    adapter's maximum), so a sun that ignores the budget fails here too;
  *  - Fire wears its ground photographs on a phone that grants only 16, with nothing to spare. A
  *    failure names every texture in the shader, so the one that is too many can be found (#926);
+ *  - no variant binds more than 16 samplers, whatever the grant: Fire at desktop Ultra once asked for 17 and
+ *    had no ground (#926). A failure names each texture that brings one;
  *  - the budget never leaves a level whose single cascade still would not fit.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -26,7 +28,7 @@ import { params } from '../../shared/params'
 import '../../src/world/terrain/settings'
 import { presetCell, presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import {
-  BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LAVA_PACK_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_TEXTURES, MAX_SUN_CASCADES, MAX_SUN_CASCADES_HANDHELD,
+  BASELINE_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES, GROUND_TEXTURES_BESIDE_CASCADES, LAVA_PACK_TEXTURES_BESIDE_CASCADES, LIVE_ONLY_SAMPLERS, LIVE_ONLY_TEXTURES, MAX_SUN_CASCADES, MAX_SUN_CASCADES_HANDHELD, SAMPLERS_PER_SHADER,
   grantedSampledTextures, lavaPackFits, noteGrantedSampledTextures, sampledTexturesToRequest, sunCascadesWithin,
 } from '../../src/core/textureBudget'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
@@ -44,8 +46,8 @@ function grant(limit: number, on: DeviceClass = 'desktop'): void {
   noteGrantedSampledTextures({ backend: { isWebGPUBackend: true, device: { limits: { maxSampledTexturesPerShaderStage: limit } } } }, false, on)
 }
 
-/** The fragment shader's sampled texture declarations for `mesh` lit by every light in `scene`, and what each texture is. */
-function fragmentTextures(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { kinds: string[]; names: string[] } {
+/** The fragment shader's sampled texture declarations for `mesh` lit by every light in `scene`, what each texture is, and the textures that bring a sampler. */
+function fragmentTextures(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { kinds: string[]; names: string[]; samplers: string[] } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -56,12 +58,14 @@ function fragmentTextures(mesh: T.Mesh, scene: T.Scene, camera: T.Camera): { kin
   scene.add(mesh)
   try {
     const lights = scene.children.filter(o => (o as T.Light).isLight) as T.Light[]
-    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string; bindings: { fragment: Record<string, { isSampledTexture?: boolean; name: string; texture?: T.Texture }[]> } }
+    const b = new T.WGSLNodeBuilder(mesh, renderer) as unknown as { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; fragmentShader: string; bindings: { fragment: Record<string, { isSampledTexture?: boolean; isSampler?: boolean; name: string; texture?: T.Texture }[]> } }
     b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights(lights)
     b.build()
-    const names = Object.values(b.bindings.fragment).flat().filter(x => x.isSampledTexture)
-      .map(x => { const img = x.texture?.image as { width?: number; height?: number } | undefined; return x.texture?.name || `no name (${x.name}, ${img?.width}x${img?.height})` })
-    return { kinds: [...b.fragmentShader.matchAll(/var\s+\w+\s*:\s*(texture_[\w<>, ]+)/g)].map(m => m[1]), names }
+    const bound = Object.values(b.bindings.fragment).flat()
+    const name = (x: typeof bound[number]) => { const img = x.texture?.image as { width?: number; height?: number } | undefined; return x.texture?.name || `no name (${x.name}, ${img?.width}x${img?.height})` }
+    const names = bound.filter(x => x.isSampledTexture).map(name), samplers = bound.filter(x => x.isSampler).map(name)
+    expect(samplers, 'the names are the shader\'s own samplers').toHaveLength([...b.fragmentShader.matchAll(/var\s+\w+\s*:\s*sampler/g)].length)
+    return { kinds: [...b.fragmentShader.matchAll(/var\s+\w+\s*:\s*(texture_[\w<>, ]+)/g)].map(m => m[1]), names, samplers }
   } finally { scene.remove(mesh) }
 }
 
@@ -90,7 +94,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
-  const out: { tag: string; look: number; beside: number; depth: number; names: string[]; photographs: boolean }[] = []
+  const out: { tag: string; look: number; beside: number; depth: number; names: string[]; samplers: string[]; photographs: boolean }[] = []
   try {
     for (const spec of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
       const { look, ascent = false, relief = 0, label } = spec
@@ -108,7 +112,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
       geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
       const t = fragmentTextures(new T.Mesh(geo, ground.material), scene, camera)
       out.push({
-        tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} ${label} ${kind}`, look, names: t.names, photographs: t.names.some(x => x.startsWith('Ground photographs')),
+        tag: `${prof === 2 ? 'desktop' : 'phone'} level ${level} ${label} ${kind}`, look, names: t.names, samplers: t.samplers, photographs: t.names.some(x => x.startsWith('Ground photographs')),
         beside: t.kinds.filter(x => !x.startsWith('texture_depth')).length, depth: t.kinds.filter(x => x.startsWith('texture_depth')).length,
       })
       ground.dispose(); geo.dispose()
@@ -121,6 +125,11 @@ function groundVariants(prof: 1 | 2, level: QualityLevel) {
 const why = (v: { tag: string; names: string[] }, on: DeviceClass, limit: number): string =>
   `${v.tag} on a ${on} granted ${limit} binds ${v.names.length + LIVE_ONLY_TEXTURES} textures: ${v.names.join(', ')}, and ${LIVE_ONLY_TEXTURES} that only a running game binds (LIVE_ONLY_TEXTURES, core/textureBudget.ts). `
   + 'Over the limit no ground is drawn. A phone is only sure to grant 16, and Fire\'s ground with its photographs fills all of them: there is no slack. Put new data into a texture the ground already reads, or take one out'
+
+/** What to do about it, for whoever added the texture. */
+const tooManySamplers = (v: { tag: string; samplers: string[] }): string =>
+  `${v.tag} binds ${v.samplers.length + LIVE_ONLY_SAMPLERS} samplers: ${v.samplers.join(', ')}, and ${LIVE_ONLY_SAMPLERS} that only a running game binds. `
+  + `A shader may have ${SAMPLERS_PER_SHADER}, and above that no ground is drawn. Read the new texture through a sampler that is already there (sampleThrough, core/sharedSampler.ts)`
 
 describe('ground sampled textures (#772)', () => {
   it('asks the device for what the ground needs, never more than the adapter reports', () => {
@@ -179,6 +188,7 @@ describe('ground sampled textures (#772)', () => {
           if (v.look === 0) expect(v.photographs, `${v.tag}, granted ${limit}: Fire wears its photographs where they fit`).toBe(on === 'phone' || limit >= GROUND_SAMPLED_TEXTURES)
           expect(beside, why(v, on, limit)).toBeLessThanOrEqual(most)
           expect(beside + v.depth, why(v, on, limit)).toBeLessThanOrEqual(limit)
+          expect(v.samplers.length + LIVE_ONLY_SAMPLERS, tooManySamplers(v)).toBeLessThanOrEqual(SAMPLERS_PER_SHADER)
         }
       }
     }
@@ -190,6 +200,7 @@ describe('ground sampled textures (#772)', () => {
     for (const v of groundVariants(2, 5)) {
       if (v.look === 0) expect(v.photographs, `${v.tag}: Fire keeps its photographs`).toBe(true)
       expect(v.beside + LIVE_ONLY_TEXTURES + v.depth, why(v, 'phone', BASELINE_SAMPLED_TEXTURES)).toBeLessThanOrEqual(BASELINE_SAMPLED_TEXTURES)
+      expect(v.samplers.length + LIVE_ONLY_SAMPLERS, tooManySamplers(v)).toBeLessThanOrEqual(SAMPLERS_PER_SHADER)
     }
   }, 60_000)
 })
