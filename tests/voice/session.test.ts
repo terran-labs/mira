@@ -549,6 +549,19 @@ describe('VoiceSession through the SFU', () => {
     expect(sent.at(-1)).toEqual({ type: 'voice-answer', gen: 9, sdp: 'v=0\r\nlocal-answer' })
   })
 
+  it('asks the browser to go quiet in silence in every description from the relay, unless told not to (#857)', async () => {
+    const opus = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10'
+    for (const [dtx, flagged] of [[undefined, true], [false, false]] as const) {
+      const { voice } = setup({ dtx })
+      await voice.enable()
+      await voice.receive(session(9))
+      await voice.receive({ ...accepted(9), sdp: opus })
+      await voice.receive({ ...offer(9, [{ mid: '1', from: 11 }]), sdp: opus })
+      const read = Peer.instances.at(-1)!.setRemoteDescription.mock.calls.map(([d]) => [d.type, d.sdp!.includes('usedtx=1')])
+      expect(read).toEqual([['answer', flagged], ['offer', flagged]])
+    }
+  })
+
   it('emits a single atomic error transition on ICE failure and skips voice-leave when disposed with notify=false', async () => {
     const { voice, sent, onState } = setup()
     await voice.enable()
