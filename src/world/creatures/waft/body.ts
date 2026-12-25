@@ -29,7 +29,7 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   lampsAsPainted(flesh)
   lampsAsPainted(tissue)
   // The opaque surface has small glints on the eyes and fingertips.
-  flesh.emissiveNode = light.mul(uv().x)
+  flesh.emissiveNode = light.mul(uv().x).mul(.7)
   flesh.roughnessNode = uv().y.mul(.55)
   const rim = float(1).sub(dot(normalView, positionViewDirection).abs()).pow(2)
   // Follow the folds in bind space. Integer frequencies meet at the back
@@ -43,9 +43,8 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   // A faint midrib follows each of the four petals down from the
   // gathered crown, curving between the finer parallel fibres.
   const stem = angle.mul(4).sub(1.31).add(sin(p.y.mul(4).add(angle)).mul(.27))
-  const seam = sin(stem)
   const visible = smoothstep(.08, .4, stem.fwidth()).oneMinus()
-  const vein = smoothstep(.978, 1, seam).mul(smoothstep(.05, .36, p.y)).mul(visible)
+  const vein = smoothstep(.978, 1, sin(stem)).mul(smoothstep(.05, .36, p.y)).mul(visible)
   const edge = smoothstep(.59, .76, p.xz.length()).mul(smoothstep(.1, .3, p.y).oneMinus())
   const down = edge.mul(rim).mul(sin(fibre.mul(3)).mul(clarity).mul(.23).add(.77))
   const grain = sin(p.y.mul(64).add(sin(angle.mul(19)).mul(3)))
@@ -65,10 +64,13 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   // through the sleeves (zero) to the crown (one). Only the small lamp
   // inside, the rolled edge and the gaps between petals transmit light.
   const along = uv().x
-  const heart = smoothstep(.2, .91, along.negate()).mul(.5)
-  const hem = smoothstep(.002, .011, along.sub(.25).abs()).oneMinus().mul(.42)
-  const slit = smoothstep(.94, .998, seam).mul(smoothstep(.24, .33, along))
-    .mul(smoothstep(.43, .62, along).oneMinus()).mul(visible).mul(.46)
+  const heart = smoothstep(.2, .95, along.negate()).mul(.26)
+  const hem = smoothstep(.002, .011, along.sub(.25).abs()).oneMinus().mul(.27)
+  // The overlaps start about .15 radians into each quarter. Leave the
+  // unbroken front petal dark all the way from the eyes to the roll.
+  const seam = sin(stem.add(2.31))
+  const slit = smoothstep(.83, .996, seam).mul(smoothstep(.2, .43, p.z).oneMinus())
+    .mul(smoothstep(.235, .31, along)).mul(smoothstep(.33, .545, along).oneMinus()).mul(visible).mul(.22)
   tissue.emissiveNode = light.mul(heart.max(hem).max(slit)).mul(rib.mul(-.17).add(1))
   if (!stand) { applyCurve(flesh); applyCurve(tissue) }
   const inner = new SkinnedMesh(shapes[0].inner, flesh)

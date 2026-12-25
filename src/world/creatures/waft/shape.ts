@@ -72,7 +72,7 @@ function ring(n: number, point: (a: number, i: number) => number) {
 }
 
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
-const shade = new Color(0x213d38)
+const shade = new Color(0x213d38), lichen = new Color(0x91a18f)
 
 // Angle with the fold relaxed, angle at the overlap, height above the
 // surface and tint. Keep the return shallow enough to follow the rolled
@@ -90,15 +90,15 @@ export function waftShape(rig: WaftRig, detail: Detail) {
   const n = d.inner, span = Math.max(1, Math.round(n / 14))
   const centres = [3 * n / 4, n / 4]
   const lines: number[][] = []
-  for (const [r, y] of [[.145, .19], [.20, .155], [.318, .11], [.439, .061]]) {
-    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), wax, r < .2 ? -.76 : 0, r < .2 ? .94 : .81))
+  for (const [r, y] of [[.145, .104], [.20, .093], [.318, .074], [.439, .061]]) {
+    const line = ring(n, a => bodyPoint(shell, new V(r * sin(a), y, .913 * r * cos(a)), wax, r < .2 ? -.76 : 0, .94))
     const j = lines.length
     if (j) shell.join(lines[j - 1], line, i => j >= 2 && centres.some(c => i >= c - span && i < c + span))
     lines.push(line)
   }
   // From the floor the driver sees the light through a shallow membrane.
   // Share its rim with the lining so a bow cannot open a hole to the sky.
-  shell.join([bodyPoint(shell, new V(0, .212, 0), wax, -1, 1)], lines[0])
+  shell.join([bodyPoint(shell, new V(0, .11, 0), wax, -1)], lines[0])
   // Both sleeves sit behind the lip. Draw them first on the same
   // transparent surface so the lining cannot show through the face.
   for (const [k, side] of SIDES.entries()) {
@@ -127,8 +127,8 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
         const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root
         p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
-        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + wrist * .69)
-        const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute - .42 * root, .96, wrist)
+        const paint = reed.clone().lerp(lichen, .48 + .26 * flute).lerp(wax, .98 * root + wrist * .69)
+        const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute, .95, root + wrist)
         return shell.point(p, paint, 0, film, aBone, bBone, smooth(joint, index, index + 1))
       })
       shell.join(last, row)
@@ -247,7 +247,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const arc = HEM_RADIUS - 9 * (t - rim) ** 2
       p.x = MathUtils.lerp(p.x, sin(a) * arc, side)
       const warmth = 1 - smooth(y, .36, 1.07)
-      const tissue = sage.clone().lerp(reed, .27 + .65 * fold).lerp(wax, .32 * lip)
+      const tissue = sage.clone().lerp(reed, .27 + .65 * fold).lerp(wax, .48 * lip)
         .lerp(shade, .72 * (1 - warmth))
       tissue.multiplyScalar(.85 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
       // Interpolate distance along the petal, so the shader can keep
