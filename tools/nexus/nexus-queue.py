@@ -1039,6 +1039,8 @@ def starts_several(commit, given, command):
                 continue
             seen.add(name)
             path = Path(next((g for g in given if Path(g).name == Path(name).name), re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)))
+            if path == RUNNER / 'nexus-lib.sh':
+                continue  # our own: its limit() starts the one program beside the clock that stops it, and every build reads it
             if path.is_absolute():
                 todo.append((name, path.read_text(errors='replace') if path.is_file() else ''))
             else:

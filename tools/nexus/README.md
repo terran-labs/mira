@@ -187,7 +187,7 @@ What is running when the load rises finishes: the lane stops nothing but a run t
 
 A run that starts several programs side by side, with a lone `&`, `xargs -P` or `parallel` in its command or in a
 shell script it calls, waits in the ordinary line. On 24 December 2026 such runs held up to 6.8 GiB, the others
-at most 3. `add` says so when it happens.
+at most 3. `add` says so when it happens. A build with `nexus-build.sh` is not such a run and may take the lane.
 
 **Join your checks with `&&` in one job**, as long as the whole stays under 300 s. Each job sets up its own
 worktree, and the lane takes two jobs at a time, so eight checks sent as eight jobs wait in line eight times:
