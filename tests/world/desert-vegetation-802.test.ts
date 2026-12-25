@@ -6,6 +6,7 @@ import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { clearRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
@@ -296,6 +297,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     sampler.data = volcData
     sys.rebuild()
+    // The shadow casters are freed a few drawn frames later (#1058).
+    clearRetired()
     expect(disposed).toHaveBeenCalledTimes(owned.length)
     expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()
