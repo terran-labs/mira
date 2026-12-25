@@ -61,8 +61,11 @@ export function sunvaultWood(lod: Tier, limb: Limb, ease: (parent: Path, w: numb
         // the light edge above the shaded edge from either side of the tree.
         const height = side.y * offset
         const shade = kind === 'cord' ? .82 : 1.04 + .84 * height
+        // A strip facing away from the sun misses the light on a round
+        // bough's upper surface. Bark takes this fill only in daylight.
+        const sun = kind === 'bough' || kind === 'fork' ? 4 * Math.max(0, height) : 0
         return vertex(tile.rind, u, t, [center.clone().addScaledVector(side, r * offset),
-          tone.clone().multiplyScalar(shade), new Color(0), part])
+          tone.clone().multiplyScalar(shade), new Color(0xffd79e).multiplyScalar(sun), part])
       }
       if (rows.length === 2 && t === 1) {
         faces.push(prev, prev + 1, point(.5))
