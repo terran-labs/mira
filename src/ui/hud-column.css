@@ -444,6 +444,10 @@ html[data-touch-hand="left"] .mira-shell.has-touch .hud-help .hh-pip { left: aut
     white-space: normal;
     line-height: 1.25;
   }
+  /* The inset above is tightened for the rows with caps. A row of words alone (Switch vehicle,
+     Daydreaming) has no cap to make room for, so it starts where the gear names start, at the
+     column's own 24px inset (#1084). Left-handed play has no such shared left edge. */
+  html:not([data-touch-hand="left"]) .mira-shell.has-touch .hud-help .hh-row.is-plain .hh-text { padding-left: 10px; }
   .mira-shell.has-touch .hud-help kbd {
     font-size: 9px;
     padding: 1px 4px;
