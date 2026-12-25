@@ -213,7 +213,6 @@ function tops(world: FlightWorld, home: FlightHome, step: number): Top[] {
     let round = 0
     for (let k = 0; k < 16; k += 2) round += world.ground(x + RING[k][0] * 40, z + RING[k][1] * 40)
     const over = y - round / 8
-    if (over < .8) return
     // Any top that stands thirty metres clear is a fine lookout. Beyond that they are taken as they come, not highest
     // first: a bird on every needle of the skyline is a bird nobody meets.
     const jitter = hash(world.seed ^ 0x3b7d, key) / 4294967296
@@ -265,14 +264,20 @@ export function surveyAir(world: FlightWorld, home: FlightHome): { thermals: The
     return { x: c.x, z: c.z, radius: 1, floor, ceiling: floor + 110 + (hash(world.seed ^ 0x7e41, i) % 90) }
   })
   const apart = Math.max(60, home.range * .22)
-  const all = tops(world, home, step).filter(c => sittable(world, c))
+  const surveyed = tops(world, home, step)
+  const all = surveyed.filter(c => c.over >= .8 && sittable(world, c))
   // A swell in a meadow is a poor lookout, so tops that stand clear come first.
   const bold = all.filter(c => c.over >= 3), open = world.grassy ? bold.filter(c => !world.grassy!(c.x, c.z)) : bold
-  // Bare rock and snow first, spread over the valley, then closer together, then the rest: enough for every bird to
-  // have seats of its own. A world too flat for a pair of tops seats them on the most prominent points it has.
+  // Bare rock and snow first, spread over the valley, then closer together, then the rest.
   let found: Scored[] = []
   for (const [list, near] of [[open, 1], [open, .5], [bold, 1], [bold, .5], [all, .5], [all, .25]] as const) found = pick([...list], 8, apart * near, found)
-  if (found.length < 2) found = pick(seats, 8, apart)
+  // Scarce summits need lower lookouts. Keep every good seat and check
+  // the slope, overhang and landing spiral of each substitute too.
+  if (found.length < 8) {
+    const low = surveyed.filter(c => c.over < .8 && sittable(world, c))
+    pick(low, 8, apart * .25, found)
+    if (found.length < 8) pick(seats.filter(c => sittable(world, c)), 8, apart * .25, found)
+  }
   const perches = found.map(c => ({ x: c.x, y: c.y, z: c.z }))
   return { thermals, perches }
 }
