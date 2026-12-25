@@ -151,7 +151,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const mossy = (p: THREE.Vector3) => !brow && p.x < -.174 && p.y > wrist + .54
   const comb = groom(ctx, {
     hairs,
-    randomAt: (level, i) => level === 1 && i >= middle ? extra : ctx.random,
+    middle: { samples: middle, extra },
     length, root: 1, tip: 1.31,
     thick(p, n, level) {
       const density = coat(p.x, p.y, p.z)
@@ -159,7 +159,9 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         const ridge = parting(p.x, p.y, p.z)
         const outer = smooth(Math.abs(n.z), .28, .84)
         const seat = smooth(-p.x, .12, .24) * (1 - smooth(Math.abs(p.y - fit.seat - .105), .06, .2))
-        const clumps = 1 + .88 * outer + .95 * mantle(p) + .86 * forearm(p, n) + .7 * leg(p) + 1.4 * seat + .56 * ridge
+        const neck = 1 - smooth(Math.abs(p.y - shoulder - .15), .08, .33)
+        const clumps = .68 + 1.58 * outer + 1.36 * mantle(p) + 1.46 * forearm(p, n) +
+          .55 * leg(p) + 2.4 * seat + .53 * ridge + .68 * neck
         return density > .08 ? density * clumps : 0
       }
       if (fit.forest) {
@@ -182,12 +184,12 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const mask = coat(x, y, z)
       if (level === 1 && !brow && mask > .08) {
         const ridge = parting(x, y, z)
-        const seam = ridge * (1 - smooth(Math.abs(z), .02, .155))
+        const seam = ridge * (1 - smooth(Math.abs(z), .018, .16))
         const neck = ridge * (1 - smooth(Math.abs(y - shoulder - .094), .035, .187))
         const drift = Math.abs(z) + .36 * y + .017 * Math.sin(23 * x + 9 * y)
         const tuft = Math.sin(43 * drift) + .42 * Math.sin(81 * drift + y)
-        shade.multiplyScalar(.94 + .092 * tuft - .32 * seam - .27 * neck)
-        p.addScaledVector(n, length * (.069 * tuft - .14 * seam))
+        shade.multiplyScalar(.97 + .054 * tuft - .39 * seam - .19 * neck)
+        p.addScaledVector(n, length * (.04 * tuft - .18 * seam))
       }
       if (level && fit.forest && mask > .08) {
         const mat = streak(p, Math.sin(41*x + 23*y + 34*Math.abs(z)))
@@ -222,13 +224,15 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       let len = THREE.MathUtils.lerp(full, short, sleeve)
       if (hair.level === 1) {
         const ridge = brow ? 0 : parting(p.x, p.y, p.z)
-        const sweep = .41 + .38 * smooth(p.y, shoulder - .54, shoulder)
-        const side = Math.tanh(16 * p.z + .22 * curl)
-        along.z += side * (ridge * sweep + .27 * mantle(p))
-        along.y = Math.min(along.y, -.66 * (1 - crown))
+        const sweep = .28 + .29 * smooth(p.y, shoulder - .54, shoulder)
+        const side = Math.tanh(18 * p.z + .11 * curl)
+        along.z = .65 * along.z + side * (ridge * sweep + .32 * mantle(p))
+        along.y = Math.min(along.y, -.84 * (1 - crown))
         along.normalize()
         const edge = .5 + .5 * Math.sin(44 * (Math.abs(p.z) + .36 * p.y) + curl)
-        len *= (brow ? 1.05 : 1.33) + .25 * edge
+        const elbow = sleeve * smooth(p.y, wrist + .21, wrist + .5)
+        const hem = brow ? 0 : (1 - smooth(Math.abs(p.y - fit.seat - .15), .06, .26))
+        len *= (brow ? 1.05 : 1.5) + .22 * edge + .38 * elbow + .22 * hem
         hair.shade.multiplyScalar(.88 + .14 * edge)
       }
       hair.spread = width * (hair.level ? 1.83 : nearWidth)
@@ -253,8 +257,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         hair.flare = -.08 * crown * (1 - cape)
         hair.spread *= needle ? .22 : 1.045 + .48 * cape + .46 * shin
         if (hair.level) {
-          hair.spread *= ctx.mobile ? 2.86 : 2.15
-          hair.lift *= .96
+          hair.spread *= ctx.mobile ? 1.52 : 1.25
+          hair.lift *= .72
         }
         hair.lift = THREE.MathUtils.lerp(hair.lift, .75, sleeve)
         hair.spread *= 1 + (ctx.mobile || hair.level ? .35 : .95) * sleeve
@@ -271,8 +275,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       hair.flare = .31 * crown * (1 - cap) * (1 - sleeve)
       hair.lift = THREE.MathUtils.lerp(1.04 + .39 * guard, .75, sleeve)
       if (hair.level) {
-        hair.spread = width * (ctx.mobile ? 5.9 : 4.4) * (brow ? .7 : 1)
-        hair.lift *= .85
+        hair.spread = width * (ctx.mobile ? 3.24 : 2.51) * (brow ? .7 : 1)
+        hair.lift *= .65
         hair.flare *= .45
       }
       hair.shade.x *= .88
@@ -334,7 +338,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     // Each lock ends at the third vertex. Warm just that end, leaving the
     // underfur and the two buried corners in the blue of the snow.
     if (fit.forest) return
-    for (let tip = base + 2; tip < color.count; tip += 3) {
+    if (!level) for (let tip = base + 2; tip < color.count; tip += 3) {
       color.setX(tip, color.getX(tip) * (1.62 / 1.31))
       color.setZ(tip, color.getZ(tip) * (1.16 / 1.31))
     }
@@ -345,6 +349,13 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const scale = (1 - sag) / (1 - skinWeight.getW(tip))
       skinIndex.setW(tip, fit.chest)
       skinWeight.setXYZW(tip, skinWeight.getX(tip) * scale, skinWeight.getY(tip) * scale, skinWeight.getZ(tip) * scale, sag)
+      if (level === 1) {
+        const other = tip + 3 * Math.max(middle, Math.ceil(hairs[2] / 2))
+        if (other < skinIndex.count) {
+          skinIndex.copyAt(other, skinIndex, tip)
+          skinWeight.copyAt(other, skinWeight, tip)
+        }
+      }
     }
   }
 }

@@ -18,8 +18,9 @@ export interface GuardHair {
 export interface Groom {
   /** One triangle per hair. Near desktop, near phone, middle and far. */
   hairs: readonly [number, number, number, number]
-  /** Extra locks can use a separate stream so the next body part keeps its seed. */
-  randomAt?(level: number, hair: number): () => number
+  /** Fork the middle locks in pairs. Preserve the old number of samples
+   * on the shared stream so the next body part keeps its seed. */
+  middle?: { samples: number; extra: () => number }
   /** Default length if the brush only writes a direction. */
   length: number
   /** Colour multipliers relative to the skin, before variation between hairs. */
@@ -98,16 +99,20 @@ export function groom(ctx: Coat, style: Groom) {
     const skinAt = position.array, skinWay = normal.array, skinTint = color.array, faces = index.array
     const corners = [0, 0, 0], by = [0, 0, 0]
     const at = pos.array, way = norms.array, dye = tint.array, map = coords.array
+    const middle = level === 1 ? style.middle : undefined
+    const roots = middle ? Math.max(middle.samples, Math.ceil(count / 2)) : count
+    const under = new THREE.Vector3()
     let face = 0
-    for (let i = 0; i < count; i++) {
-      const random = style.randomAt?.(level, i) ?? ctx.random
-      const sample = (i + random()) * area / count
+    for (let i = 0; i < roots; i++) {
+      const random = middle && i >= middle.samples ? middle.extra : ctx.random
+      const sample = (i + random()) * area / roots
       while (face + 1 < areas.length && sample >= areas[face]) face++
       const j = face * 3, ia = faces[j], ib = faces[j + 1], ic = faces[j + 2]
       const r = Math.sqrt(random()), s = random() * r
       blend(p, skinAt, ia, ib, ic, r, s)
       blend(n, skinWay, ia, ib, ic, r, s).normalize()
       blend(shade, skinTint, ia, ib, ic, r, s)
+      if (middle) under.copy(shade)
       hair.spread = 1
       hair.flare = 0
       hair.lift = 1
@@ -130,16 +135,35 @@ export function groom(ctx: Coat, style: Groom) {
       p.addScaledVector(along, len).addScaledVector(n, len * (.21 + .21 * random() + hair.flare) * hair.lift)
       at[to + 6] = p.x; at[to + 7] = p.y; at[to + 8] = p.z
       shade.multiplyScalar(.62 + .53 * random())
+      if (middle) shade.lerp(under, .84)
       const u = random(), v = random()
       for (let k = 0; k < 3; k++) {
-        const gain = k === 2 ? hair.tip : style.root
+        const gain = k === 2 ? middle ? 1.12 : hair.tip : style.root
+        const tone = middle && k < 2 ? under : shade
         if (k === 2) n.addScaledVector(along, .18).normalize()
         const c = to + k * 3
         way[c] = n.x; way[c + 1] = n.y; way[c + 2] = n.z
-        dye[c] = shade.x * gain; dye[c + 1] = shade.y * gain; dye[c + 2] = shade.z * gain
+        dye[c] = tone.x * gain; dye[c + 1] = tone.y * gain; dye[c + 2] = tone.z * gain
         map[(start + k) * 2] = u + (k === 2 ? len * 2.6 : 0)
         map[(start + k) * 2 + 1] = v + (k === 1 ? .014 : 0)
         triangles[index.count + i * 3 + k] = start + k
+      }
+      // Two overlapping blades leave the same root with the same joint
+      // weights. The shorter point turns out just before the longer one.
+      if (middle && i + roots < count) {
+        const other = start + roots * 3
+        for (const attr of [pos, norms, tint, coords, slots, weights]) if (attr) {
+          const d = attr.itemSize
+          attr.array.copyWithin(other * d, start * d, (start + 3) * d)
+        }
+        for (let k = 0; k < 3; k++) {
+          triangles[index.count + (i + roots) * 3 + k] = other + k
+          const w = width.getComponent(k), j = other * 3 + k
+          at[to + k + 3] -= .64 * w
+          at[j] += .64 * w
+          at[j + 6] += .54 * w - (.13 + .14 * u) * len * along.getComponent(k)
+          at[to + k + 6] -= .43 * w
+        }
       }
     }
     surface.setAttribute('position', pos).setAttribute('normal', norms).setAttribute('uv', coords).setAttribute('color', tint)
