@@ -1111,7 +1111,11 @@ export class ProceduralTerrain implements Terrain {
       // that could not run or went silent is not used again.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(async result => {
         if ('data' in result) {
-          const sites = MARS_OUTCROP_RECIPE.matches(result.data) ? await this.outcroppings.prepareSites(result.data) : undefined
+          let sites: PreparedSites | undefined
+          if (MARS_OUTCROP_RECIPE.matches(result.data)) {
+            try { sites = await this.outcroppings.prepareSites(result.data) }
+            catch (error) { console.warn('Mars rock preparation failed. Rebuilding with the terrain.', error) }
+          }
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
           this.prepared.set(key, { ...result, rtinFinest, sites })
