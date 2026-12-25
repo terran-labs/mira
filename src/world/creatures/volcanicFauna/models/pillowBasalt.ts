@@ -1,0 +1,154 @@
+import { BufferGeometry, Float32BufferAttribute, Vector3, type Group, type Color } from 'three/webgpu'
+import { color, joint, mix, type Coat } from '../../worldFauna/sculpt'
+
+// A plum grey: Fire's orange day shows it as warm grey and its blue night as dark grey. A plain
+// grey here goes olive by day, and more blue than this goes navy at night (#1117).
+const basalt = color(0x312d2f), ash = color(0x7a7177), shale = color(0x4f494d)
+const ember = color(0xec4414), gold = color(0xff9c2b)
+const { sin, cos } = Math
+export const shellRest = { bodyDrop: .218, shellDrop: .18, pitch: .092 } as const
+type Corner = [course:number, angle:number]
+
+// Five vertebral pillows, six costals per side and ten small marginal plates.
+// The two banks of each joint use the same edge. Extra rows on the inside of
+// each plate control its lip independently of the distance to the next joint.
+function carve(variant: number, level: number) {
+  const xyz: number[] = [], normals: number[] = [], tint: number[] = [], uv: number[] = [], faces: number[] = []
+  const near = level === 0, far = level === 2
+  const vertex = (p: Vector3, n: Vector3, c: Color) => {
+    xyz.push(p.x,p.y,p.z)
+    normals.push(n.x,n.y,n.z)
+    tint.push(c.r,c.g,c.b)
+    // Pack the coat grain into fine ash on the crown. Below the
+    // shoulders it averages away in the smaller texture levels.
+    const grain = 4+9*Math.max(0,.87-p.y)
+    uv.push(grain*(p.x+.31*p.y),grain*(p.z-.37*p.y))
+    return xyz.length/3-1
+  }
+  const strip = (a: number[], b: number[]) => {
+    for (let i=0;i<a.length;i++) {
+      const j = (i+1)%a.length
+      faces.push(a[i],a[j],b[j], a[i],b[j],b[i])
+    }
+  }
+  const fan = (ring: number[], center: number) => {
+    for (let i=0;i<ring.length;i++) faces.push(ring[i],ring[(i+1)%ring.length],center)
+  }
+  // The crown carries the moths over the middle plate. Raise the forward
+  // edge for the neck, with a slightly deeper skirt at the tail.
+  function surface([t,a]: Corner) {
+    const u = (t-15)*.102
+    const x = u+.031*cos(5*a+variant*.17)*cos(u)
+    const b = a+.055*sin(9*u+variant*.66)*sin(2*a)
+    const l = sin(x), w = cos(x)
+    const n = new Vector3(l/.84,w*cos(b)/.54,w*sin(b)/.63).normalize()
+    const p = new Vector3(.84*l,.504+.543*w*cos(b)+.092*l**5,.63*w*sin(b))
+    return {p,n}
+  }
+  const edge = (c: Corner) => {
+    const {p,n} = surface(c)
+    // The hottest spots are the junctions where a rib meets the spine.
+    // Evaluate in shell coordinates so a shared bank never changes colour
+    // when its neighbour uses fewer samples.
+    const [t,y] = c
+    const crown = Math.max(0,n.y)
+    const junction = Math.exp(-32*(Math.abs(y)-a)**2)*Math.max(0,cos(t*Math.PI/3),cos(t*Math.PI*.4))**4
+    const vein = .5+.29*cos(1.47*t+4*y+variant)+.21*sin(9*y-.67*t)
+    const heat = Math.min(1,.065+crown*(.28+.56*vein+.65*junction))
+    return vertex(p,n,mix(basalt,mix(ember,gold,heat**6),heat**2))
+  }
+  const rows = Array.from({length:31},(_,i)=>i)
+  // The union of the rows to either side includes every T junction.
+  const high = rows.filter(i=>near || i%6===0 || i%5===0 || (!far && i%3===0))
+  const low = rows.filter(i=>near || i%3===0 || i%5===0)
+  const outer = rows.filter(i=>i%3===0 || (near && i%3===1))
+  const a = .408, b = 1.164, c = 1.61
+  const end: Corner[][] = [[],[]]
+  function band(left: number, right: number, width: number, across: number, lower: number[], upper: number[]) {
+    const angle = (k: number) => left+(right-left)*k/across
+    for (let i=0;i<across;i++) {
+      end[0].push([0,angle(i)])
+      end[1].unshift([30,angle(i+1)])
+    }
+    for (let start=0;start<30;start+=width) {
+      const stop = start+width
+      const corners: Corner[] = []
+      for (let k=0;k<across;k++) corners.push([start,angle(k)])
+      for (const t of upper) if (t>=start && t<stop) corners.push([t,right])
+      for (let k=across;k>0;k--) corners.push([stop,angle(k)])
+      for (let k=lower.length-1;k>=0;k--) if (lower[k]<=stop && lower[k]>start) corners.push([lower[k],left])
+      const center: Corner = [start+width/2,(left+right)/2]
+      const stone = mix(shale,ash,.29+.15*sin(31*left+start*2.1+variant))
+      const middle = surface(center)
+      const seat = start===12 && width===6
+      const rise = (.037+.009*sin(19*left+start+variant))*(width===3 ? .58 : 1)*(.42+.58*cos((center[0]-15)*.102))
+      let loop = corners.map(edge)
+      // Roll each face towards its narrow hot rim. Radial normals at
+      // the shoulders keep even the smaller pillows smooth on a phone.
+      if (seat) {
+        middle.p.set(0,1.06,0)
+        middle.n.set(0,1,0)
+      }
+      for (const shoulder of near || seat ? [false,true] : [false]) {
+        // Fewer samples spread a hot junction across a longer edge.
+        // Narrow its recessed strip to keep the lit area steady.
+        const scale = near ? 1 : far ? .45 : .59
+        const f = shoulder ? .42 : (width===3 ? .086 : .046)*scale
+        const inside = corners.map(([t,y])=>{
+          // A worn oval under both moths. The same plane at every level
+          // keeps their six feet at the height used by volcanicPose.
+          if (seat && shoulder) {
+            const x = (t-15)/3, z = y/a, r = Math.hypot(x,z)
+            return vertex(new Vector3(.193*x/r,1.06,.152*z/r),middle.n,stone)
+          }
+          const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
+          const out = p.clone().sub(middle.p)
+          out.addScaledVector(n,-out.dot(n)).normalize()
+          p.addScaledVector(n,rise*(shoulder ? .77 : .105*scale))
+          n.addScaledVector(out,shoulder ? .22 : .51).normalize()
+          return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29))
+        })
+        strip(loop,inside)
+        loop = inside
+      }
+      fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone))
+    }
+  }
+  const marginal = near ? 2 : 1, costal = near ? 4 : 2
+  band(-c,-b,3,marginal,outer,low)
+  band(-b,-a,5,costal,low,high)
+  band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
+  band(a,b,5,costal,high,low)
+  band(b,c,3,marginal,low,outer)
+  // The plastron lies level with the soles once the shell tips forward.
+  // Build that plane in shell coordinates so every level rests on it.
+  const { bodyDrop, shellDrop, pitch } = shellRest
+  const sole = bodyDrop + shellDrop + .001
+  const base = (x: number) => (sole + x*sin(pitch))/cos(pitch)
+  const rim = [...end[0]]
+  for (const t of outer) if (t<30) rim.push([t,c])
+  rim.push(...end[1])
+  for (let i=outer.length-1;i>0;i--) rim.push([outer[i],-c])
+  const lip = rim.map(edge)
+  const under = rim.map(corner=>{
+    const {p,n} = surface(corner)
+    p.set(.9*p.x,base(.9*p.x),.9*p.z)
+    n.y = -1.9
+    return vertex(p,n.normalize(),basalt)
+  })
+  strip(under,lip)
+  fan(under.reverse(),vertex(new Vector3(0,base(0),0),new Vector3(sin(pitch),-cos(pitch),0),basalt))
+  const g = new BufferGeometry()
+  g.setAttribute('position',new Float32BufferAttribute(xyz,3))
+  g.setAttribute('color',new Float32BufferAttribute(tint,3))
+  g.setAttribute('normal',new Float32BufferAttribute(normals,3))
+  g.setAttribute('uv',new Float32BufferAttribute(uv,2))
+  g.setIndex(faces)
+  return g
+}
+
+export function pillowBasalt(ctx: Coat, torso: Group, variant: number) {
+  const shell = joint(torso,'Pillow basalt')
+  ctx.batch!.add(shell,false,[0,1,2].map(level=>carve(variant,level)))
+  return shell
+}

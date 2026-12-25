@@ -9,10 +9,10 @@ import type { harness } from '../vehicles2/harness'
 
 export type P = readonly [number, number, number]
 
-/** Every vehicle a player can drive, the Leviathan configuration included. */
+/** Every vehicle a player can drive, the Leviathan configuration included. The hidden tank is built as a Buggy, so naming it here would only drive the Buggy twice. */
 export const VEHICLES: readonly [VehicleKind, number, string][] = [
   ['buggy', 0, 'Buggy'], ['cyber', 0, 'Cyber'], ['cyber', 3, 'Leviathan'], ['omega', 0, 'Omega'], ['rey', 0, 'Rey'],
-  ['hovercraft', 0, 'Hovercraft'], ['tank', 0, 'Tank'],
+  ['hovercraft', 0, 'Hovercraft'],
 ]
 /**
  * A careful driver's pace at Earth gravity. Grip scales with gravity, so on the Moon the same bend
