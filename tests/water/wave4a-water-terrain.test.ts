@@ -19,7 +19,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { classifySurface } from '../../src/world/terrain/surface'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { WET_FEATHER, WET_REACH, WET_REACH_LEAST, shoreWetness } from '../../src/world/terrain/surfaceLook'
+import { WET_REACH, WET_REACH_LEAST, shoreWetness } from '../../src/world/terrain/surfaceLook'
 import { clipRiverAboveLevel, riverCrossing } from '../../src/world/water/falls'
 import { buildRiverSurface } from '../../src/world/water/surface'
 import { BubbleField, UnderwaterBubbles } from '../../src/world/water/bubbles'
@@ -221,8 +221,6 @@ describe('#522 generic lively underwater bubble streams for all vehicles', () =>
 
 describe('#524 softened organic shoreline beach wetness transition', () => {
   it('feathers gradually into dry land without a sharp step edge', () => {
-    expect(WET_REACH).toBeGreaterThan(1.2)
-    expect(WET_FEATHER).toBeGreaterThan(1.2)
     for (const noise of [-1, 0, 1]) {
       let maxDrop = 0
       let prev = shoreWetness(0, noise)

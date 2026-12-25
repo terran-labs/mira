@@ -1,5 +1,5 @@
 import { MAX_DRIVABLE_RAMP_TAN, type SpaceBasePlan } from './grammar'
-import { districtFootprintClear, planDistrictSite } from './siteFootprint'
+import { districtFootprintClear, planDistrictSite, type Opens } from './siteFootprint'
 import { gradeRefusals, sampleSiteGrade } from './siteGrading'
 import { buildTropicHarbour, HARBOUR_PAD_RADIUS } from './tropicHarbour'
 import type { HeightSampler } from '../terrain/sampler'
@@ -130,6 +130,7 @@ export function fitHarbourSite(
   sampler: HeightSampler, seed: number, sea: number, free: (x: number, z: number) => boolean,
   reachable: (x: number, z: number) => boolean = () => true,
   joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
+  opens?: Opens,
 ) {
   const { size } = sampler.data
   const limit = size / 2 - 60
@@ -200,7 +201,7 @@ export function fitHarbourSite(
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
       const before = audit && { ...gradeRefusals }
-      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable)
+      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable, opens)
       if (!placed?.grade.lanes.length) {
         const why = before && Object.keys(gradeRefusals).find(k => gradeRefusals[k] !== before[k])
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)

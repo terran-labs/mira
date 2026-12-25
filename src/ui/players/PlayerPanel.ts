@@ -27,6 +27,7 @@ import { PLAY_VEHICLES } from '../VehicleChoice'
 import { deviceName, placeName } from './rowLabel'
 import { EjectDialog, type BanishStop } from './EjectDialog'
 import type { SessionPlayer } from '../Scoreboard'
+import { pausedStatus } from '../pausedNote'
 import {
   MAX_REPORT_NOTE_LENGTH, REPORT_REASONS, reportStatusWords,
   type ReportReasonId, type ReportResult,
@@ -654,7 +655,7 @@ export class PlayerPanel {
       if (this.factPlaceEl.textContent !== text) this.factPlaceEl.textContent = text
     }
     if (this.factStatusEl) {
-      const text = p.paused ? 'Paused' : 'Playing' // Host is on the line under the name
+      const text = p.paused ? pausedStatus(p.micOpen) : 'Playing' // Host is on the line under the name
       if (this.factStatusEl.textContent !== text) this.factStatusEl.textContent = text
     }
     for (let i = 0; i < this.muteBtns.length; i++) {

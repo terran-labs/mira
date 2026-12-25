@@ -4,6 +4,7 @@
  * scope) and is kept on this device, like the saved vehicle and player name.
  */
 import { defineParam, params } from '../../shared/params'
+import { rememberSettings } from '../core/rememberedSettings'
 
 export const touchLeftHanded = defineParam({
   id: 'touch.leftHanded', label: 'Left-handed touch: drive on the right', group: 'Input', scope: 'client', default: false,
@@ -74,3 +75,4 @@ export const touchPinchSpeed = defineParam({
   id: 'touch.pinchSpeed', label: 'Pinch zoom speed', group: 'Input', scope: 'client',
   default: 3, min: 0.5, max: 10, step: 0.5,
 })
+rememberSettings([touchCameraGestures, touchPinchSpeed, touchAimSpeed, touchAimRadius, touchAimCurve])
