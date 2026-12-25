@@ -136,6 +136,17 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ seed: 555, groundFor: 555 })
   })
 
+  it('a setting changed just as the ground arrives is asked of the worker, not generated in the lobby', async () => {
+    const first = open(), { log, steps } = builder()
+    const world = first.build({} as Game, steps)
+    params.set(worldSeed.def.id, 555)
+    latest().answer()
+    await vi.waitFor(() => expect(latest().posted.map(p => p.seed)).toEqual([4711, 555]))
+    latest().answer()
+    expect(await world).toMatchObject({ seed: 555, groundFor: 555 })
+    expect(log.begun).toHaveLength(1)
+  })
+
   it.each([['fails', (w: FakeWorker) => w.fail()], ['never says a word', () => {}]])('a worker that %s still gives a world', async (_how, act) => {
     const first = open(), { steps } = builder()
     const world = first.build({} as Game, steps)

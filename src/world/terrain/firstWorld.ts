@@ -103,6 +103,8 @@ export class FirstWorld {
         this.follow()
         const turn = this.turn
         const ground = await this.ground()
+        // A setting changed while this ground was on its way: ask again, do not generate it here.
+        this.follow()
         if (turn === this.turn) {
           const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
           if (made) {
