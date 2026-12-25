@@ -380,7 +380,7 @@
 .hud-help[hidden] { display: none; }
 .hud-help.is-moving { opacity: 0; }
 /* A move to or from the corner keeps the Daydream HUD's time (ContextHelp.ts, DAYDREAM_FADE_MS). */
-.hud-help.is-daydream-fade { transition: opacity .22s ease-out; }
+.hud-help.is-daydream-fade { transition-duration: .22s; transition-timing-function: ease-out; }
 :root .mira-shell .hud-help .hh-row {
   position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; white-space: nowrap;
   margin: 0; padding: 0; min-height: 0; border: 0; border-radius: 0; background: none; box-shadow: none; outline: none;
