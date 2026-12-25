@@ -43,6 +43,7 @@
  */
 import { defineParam, worldLavaAltitude } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
+import { spaceBaseTop } from '../architecture/baseFootprint'
 import { laneDrives, type Standing } from '../architecture/siteFootprint'
 import { curveParam } from '../curveParam'
 import { archPierPositions } from './archLayout'
@@ -128,7 +129,7 @@ function structureDiscs(data: TerrainData, besideBase: boolean): Disc[] {
     for (const p of archPierPositions(a)) out.push({ x: p.x, z: p.z, radius: a.pierRadius, topY })
   }
   for (const a of data.architectures ?? []) out.push({ x: a.x, z: a.z, radius: a.radius * 0.72, topY: a.y + 22 })
-  for (const b of data.spaceBases?.slice(besideBase ? 1 : 0) ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: b.y + 42 })
+  for (const b of data.spaceBases?.slice(besideBase ? 1 : 0) ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: spaceBaseTop(b) })
   for (const c of data.caves ?? []) out.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick })
   return out
 }
