@@ -871,6 +871,7 @@ export class ProceduralTerrain implements Terrain {
     yield* this.faunaSteps()
     yield
     this.marsPebbles = game.add(new MarsPebbles(game.scene, this.sampler, game.camera, this.look, () => this.clip?.field ?? null), 'Mars pebbles')
+    yield
     this.goatTrails = new GoatTrails(game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     this.goatTrails.update(this.fauna?.goats?.bands(), game.camera)
     yield
