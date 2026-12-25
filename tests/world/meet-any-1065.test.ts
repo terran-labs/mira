@@ -16,14 +16,16 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { forestOccupancy } from '../../src/world/terrain/forest'
+import { chimeObstacles } from '../../src/world/chime/sites'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
-import { wrapDelta } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const T = 1_800_000_000
@@ -38,7 +40,8 @@ function worldOf(planet: RecipeId) {
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
-  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
+  // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
+  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
@@ -200,6 +203,19 @@ describe('a link to an animal', () => {
       }
     }
   })
+
+  it('parks a visitor near enough for the Chime to answer, and pictures it singing', () => {
+    const { fauna, ground, size } = worldOf('volcanic')
+    try {
+      for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 6; i++) {
+        const now = T + i * 5, ask = (t: number) => fauna!.whereabouts('chime', t), at = ask(now)!, start = meetReply('chime', ask, now, ground, aspect), say = `${aspect.toFixed(1)}, ${i}`
+        expect(start?.position && start.pose, `${say}: no picture of it`).toBeDefined()
+        const away = wrapDistance(start!.position!.x, start!.position!.z, at.x, at.z, size)
+        expect(away, `${say}: too near for it to sing`).toBeGreaterThan(VISIT_NEAR)
+        expect(away, `${say}: out of its hearing`).toBeLessThan(VISIT_FAR)
+      }
+    } finally { fauna?.dispose() }
+  }, 60_000)
 
   it('gives no lens to a start so far off that the hold would let it go at once', () => {
     // Too steep to park on all round the animal, out to past where the hold keeps a lens.

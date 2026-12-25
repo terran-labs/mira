@@ -1,5 +1,6 @@
 /** One singer beside the last plate of one word (#1095). */
 import { Group, Vector3 } from 'three/webgpu'
+import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -137,7 +138,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     singer.dispose()
   }
   // The cast asks about the unvisited world when planning a first
-  // encounter. Leave both walking lanes free of the visitor's vehicle.
+  // encounter. Leave both walking lanes free of the visitor's vehicle,
+  // and park it near enough to be answered, half a metre inside the edge.
   function whereabouts(animal: string): Whereabouts | undefined {
     if (disposed || !present() || (animal !== 'chime' && animal !== 'fire-chime')) return
     return { x,y,z,hx:c,hz:-s,tall:3.218,about: () => {
@@ -147,7 +149,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
         way.push({x:x+d*c,z:z-d*s},{x:x+d*s,z:z+d*c})
       }
       return { home:x, way }
-    } }
+    }, within: VISIT_FAR - .5 }
   }
   return { update, dispose, place, singer, whereabouts }
 }

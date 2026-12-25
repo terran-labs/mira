@@ -299,7 +299,11 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: CastHandle
-  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  /**
+   * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
+   * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
+   * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
+   */
   private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   /** The still water level the marsh plants are planted by: each lake's own, NaN in lava and ice.
