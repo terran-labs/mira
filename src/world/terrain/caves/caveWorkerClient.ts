@@ -74,6 +74,9 @@ export class WorkerCaves {
     return volume
   }
 
+  /** True once this cave is here at full detail. */
+  hasFull(ground: TerrainData, cave: CavernPlacement): boolean { return this.full.has(this.indexOf(ground, cave)) }
+
   /** True while this cave at full detail is here, or worth waiting for. */
   expectsFull(ground: TerrainData, cave: CavernPlacement): boolean {
     const index = this.indexOf(ground, cave)

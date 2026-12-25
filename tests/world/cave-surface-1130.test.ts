@@ -4,7 +4,11 @@
  *  - half a cave solid, or the coarse surface and the full one solid together, while the tiles are made;
  *  - a freeze at the cave's mouth, because the coarse surface was not made on the way there;
  *  - tiles left behind, solid and unseen, when the vehicle leaves or another world is entered halfway;
- *  - tiles on two sides of the world when it wraps halfway.
+ *  - tiles on two sides of the world when it wraps halfway;
+ *  - a freeze for a jet that is inside before the tiles are made, because they were begun in the ring or
+ *    another cave's came first;
+ *  - a player circling at the edge of a cave's range who pays for its tiles on every turn, or a phone
+ *    that holds the tiles of every cave they passed.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -13,9 +17,11 @@ import { terrainCaves } from '../../shared/previewParams'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { Caverns, HELD_CAP } from '../../src/world/terrain/caves/Caverns'
+import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
+import type { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { COARSE_TILE, SURFACE_TILE, type SurfaceMesh, cutSurfaceSteps } from '../../src/world/terrain/caves/caveSurface'
-import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { type CavernVolume, buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -163,5 +169,81 @@ describe('making it', () => {
       expect(w.world.colliders.len()).toBe(tiles.length)
       expect(w.close()).toBe(0)
     }
+  })
+})
+
+describe('making it before its ring', () => {
+  /** The cave, and others like it `further` metres on, with a worker that answers `answers` at once. */
+  function open(further: number[] = [], answers = true) {
+    const c = data.caverns![0], caves: CavernPlacement[] = [c, ...further.map(d => ({ ...c, x: c.x - d, centreX: c.centreX - d }))]
+    const volumes = [1, 2].map(voxel => buildCavernVolume(data, c, voxel as 1 | 2)), here = new Set<CavernPlacement>()
+    const worker = {
+      take: (): CavernVolume => volumes[1], expects: () => false, close() {},
+      wantFull(_: TerrainData, ...wanted: (CavernPlacement | null)[]) { here.clear(); if (answers) for (const w of wanted) if (w) here.add(w) },
+      hasFull: (_: TerrainData, w: CavernPlacement) => here.has(w), expectsFull: () => true,
+      takeFull: (_: TerrainData, w: CavernPlacement) => here.delete(w) ? volumes[0] : undefined,
+    }
+    const scene = new THREE.Scene(), world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+    const caverns = new Caverns(scene, world, new HeightSampler({ ...data, caverns: caves }), new THREE.PerspectiveCamera(), look, rock, true, false, undefined, true)
+    caverns.fromWorker = worker as unknown as WorkerCaves
+    caverns.rebuild()
+    const colliders = (cave: number) => { let n = 0; world.colliders.forEach(k => { if (Math.abs(k.translation().x - caves[cave].centreX) < 1) n++ }); return n }
+    /** The vehicle `out` metres from the first cave's edge, coming along x. */
+    const at = (out: number, turns = 1) => { for (let i = 0; i < turns; i++) caverns.syncColliders(c.centreX + c.clearRadius + out, c.centreZ) }
+    const solid = () => { let n = 0; world.colliders.forEach(k => { if (k.isEnabled()) n++ }); return n }
+    return { caverns, world, at, colliders, solid, close() { caverns.dispose(); const left = world.colliders.len(); rock.dispose(); look.dispose(); world.free(); return left } }
+  }
+
+  it('starts when the worker has answered, and is all there but off when the vehicle comes into the ring', () => {
+    const w = open()
+    w.at(510); w.at(490); w.at(480, 200)
+    expect(w.colliders(0)).toBe(tiles.length)
+    expect(w.solid()).toBe(0)
+    w.at(400); w.at(320); w.at(270)
+    const made = vi.spyOn(w.world, 'createCollider')
+    w.at(270, 200)
+    expect(made).toHaveBeenCalledTimes(coarse)
+    expect(w.caverns.nearBuiltCount).toBe(1)
+    expect(w.solid()).toBe(tiles.length)
+    expect(w.world.colliders.len()).toBe(tiles.length)
+    expect(w.close()).toBe(0)
+  })
+
+  it('makes no tile twice for a vehicle going to and fro over either edge, and leaves none once it is gone', () => {
+    const w = open()
+    w.at(510); w.at(490); w.at(480, 200)
+    const made = vi.spyOn(w.world, 'createCollider'), gone = vi.spyOn(w.world, 'removeCollider')
+    for (let i = 0; i < 20; i++) { w.at(530, 3); w.at(480, 3) }
+    expect(made).not.toHaveBeenCalled()
+    expect(gone).not.toHaveBeenCalled()
+    // In and out of the ring, too briefly for the cave to be finished there.
+    w.at(400); w.at(300)
+    for (let i = 0; i < 20; i++) { w.at(275); w.at(330) }
+    expect(made.mock.calls.length).toBeLessThanOrEqual(coarse)
+    // Out of the ring for good, then of everything.
+    w.at(350); w.at(440)
+    expect(w.solid()).toBe(w.caverns.nearBuiltCount ? tiles.length : 0)
+    if (!w.caverns.nearBuiltCount) {
+      expect(w.colliders(0)).toBe(tiles.length)
+      w.at(530); w.at(610)
+      expect(w.world.colliders.len()).toBe(0)
+    }
+    expect(w.close()).toBe(0)
+  })
+
+  it('makes those of the cave reached first, and keeps no more than its share', () => {
+    // Two more behind the first, and one in front of it: that one is reached first.
+    const w = open([40, 80, -60])
+    w.at(490); w.at(420)
+    for (let i = 0; w.colliders(3) < tiles.length; i++) {
+      w.at(420)
+      expect(w.colliders(0) + w.colliders(1) + w.colliders(2)).toBe(0)
+      expect(i).toBeLessThan(200)
+    }
+    w.at(410, 400)
+    expect(w.colliders(0)).toBe(tiles.length)
+    expect([0, 1, 2, 3].filter(k => w.colliders(k) > 0).length).toBeLessThanOrEqual(HELD_CAP)
+    expect(w.solid()).toBe(0)
+    expect(w.close()).toBe(0)
   })
 })
