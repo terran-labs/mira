@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import type { LegSpec } from '../../plan'
 import type { CreaturePose } from '../../pose'
-import { standLeg, type CreatureRig } from '../../rig'
+import { solveLimb, standLeg, type CreatureRig } from '../../rig'
 import { fixed, strand } from '../../worldFauna/skin'
 import { color, joint, mix, sides, smooth, Sculpt, type Coat, type Socket } from '../../worldFauna/sculpt'
 import { pillowBasalt } from './pillowBasalt'
@@ -70,7 +70,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
     const light = .42+.15*folds+.18*h+.075*Math.cos(28*f+19*p.y)
     const tint = mix(mix(umber,clay,light),sand,head*(.25+.45*chin)+.11*(1+folds))
     return mix(tint,umber,.37*smooth(p.x,1.106,1.179)*(1-chin))
-  },{rings:10,nearRings:14,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:13,nearRings:14,steps:2,grain:1.4,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   const down = point(0,-1)
   for (const {upper,lower,cannon,foot,spec,socket} of legs) {
@@ -110,39 +110,62 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
     face.tube([[.073,-.053,s*.108,.002],[.126,-.055,s*.088,.004],
       [.167,-.049,s*.065,.004],[.192,-.05,s*.031,.003],[.195,-.057,0,.004]],shadow,5,1)
     face.over(fixed(root,lids))
-    face.loft([[.01,.024,s*.094,.011,.01],[.04,.026,s*.109,.044,.023],
-      [.076,.024,s*.108,.04,.024],[.113,.022,s*.09,.01,.013]],
+    face.loft([[.012,.018,s*.092,.011,.01],[.037,.026,s*.109,.038,.021],
+      [.061,.031,s*.113,.043,.022],[.084,.032,s*.105,.037,.022],[.107,.031,s*.092,.014,.013]],
     (_p,h)=>mix(umber,sand,.44+.24*h),{rings:7,steps:2,near:true,fixedUp:[0,1,0]})
-    gloss.loft([[-.034,-.002,s*.122,.002],[-.012,0,s*.13,.021,.016],
-      [.011,.001,s*.129,.021,.016],[.034,.002,s*.118,.003]],
+    gloss.loft([[-.031,-.003,s*.122,.003],[-.017,-.001,s*.128,.019,.014],
+      [0,.002,s*.13,.024,.017],[.017,.005,s*.127,.02,.014],[.03,.006,s*.118,.004]],
     (_p,h)=>mix(pupil,umber,.73*smooth(-h,.2,.97)),{rings:8,steps:2,near:true})
-    gloss.oval([.008,.008,s*.144],[.004,.004,.002],0xf4e1bc,0,5,'only')
+    gloss.oval([.008,.008,s*.146],[.004,.004,.002],0xf4e1bc,0,5,'only')
   }
   face.finish()
   gloss.finish()
+  const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0)}
+  const pad = point(0), fold = new THREE.Quaternion(), up = point(0,1), across = point(0,0,1)
   shell.userData.volcanicLight = .21
   return {rig,nose,eyes,shellLength:1.68,
     pose(p: TortoiseLook, body?: CreaturePose) {
-      // The body rolls towards the three carrying legs. Keep the broad
-      // pads nearly level in flight or the long front claws plough the bank.
+      // At dusk wait for the moths to lift before sinking onto the bank.
+      const tuck = smooth(p.tuck,.062,.36), out = 1-tuck
+      const settle = smooth(tuck,0,.91), foldIn = smooth(tuck,.13,.97)
       const pace = body?.gait ? Math.min(1,body.speed/body.gait.speed) : 0
       const shift = body ? pace*Math.sin(2*Math.PI*body.stride) : 0
-      if (body) for (let i=0;i<legs.length;i++) {
-        const {foot,spec} = legs[i]
-        const swing = Math.sin(Math.PI*body.feet[i].swing)
-        const lift = Math.min(swing,body.feet[i].lift/(.06*root.scale.x))
-        if (swing) foot.rotateZ((spec.fore ? .9 : .55)*swing-.16*lift)
+      const sink = .016*shift*shift
+      torso.position.set(0,-.44-.218*settle-sink,.032*shift)
+      torso.rotation.x = .069*shift
+      shell.position.y = -.18*settle
+      shell.rotation.z = -.092*settle
+
+      // Carry only the swinging foot higher. As the shell beds down the
+      // wrists turn in towards one another and the elbows fold outwards.
+      for (const [i,leg] of legs.entries()) {
+        const {spec,foot,upper} = leg
+        if (!body) standLeg(leg,spec)
+        const {fore,footZ} = spec, side = Math.sign(footZ)
+        const step = body?.feet[i]
+        const swing = step ? Math.sin(Math.PI*step.swing) : 0
+        if (!swing && !tuck) continue
+        const lift = step ? Math.min(swing,step.lift/(.06*root.scale.x)) : 0
+        upper.position.y -= .218*settle+sink
+        goal.at.copy(foot.position)
+        goal.at.y += .076*lift
+        goal.turn.copy(foot.quaternion).multiply(fold.setFromAxisAngle(across,(fore ? .9 : .55)*swing-.15*lift))
+        if (tuck) {
+          pad.set(fore ? .716 : -.506,foot.position.y,side*(fore ? .166 : .291))
+          goal.at.lerp(pad,foldIn)
+          goal.at.y += .042*Math.sin(Math.PI*foldIn)
+          goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
+        }
+        goal.pole.set(fore ? -1 : 1,0,side*foldIn)
+        solveLimb(leg,root,spec,goal)
       }
-      torso.position.z = .029*shift
-      torso.rotation.x = .032*shift
 
       // The neck unfolds from the chest first. The nape follows the turn
       // before the chin dips to crop a leaf. At night the folds gather
       // under the lip, leaving the beak just visible between the knees.
-      const tuck = smooth(p.tuck,0,.36), out = 1-tuck
       const turn = -p.yaw*out, pitch = p.pitch*out, reach = p.reach*out
       const dip = reach*smooth(pitch,.02,.43)
-      neck.position.set(.536-.213*tuck,.423-.034*tuck,0)
+      neck.position.set(.536-.242*tuck,.423-.034*tuck,0)
       neck.rotation.y = .19*turn
       throat.position.set(.144+.079*reach-.053*tuck,-.038-.045*pitch-.024*dip+.017*tuck,0)
       throat.rotation.y = .33*turn

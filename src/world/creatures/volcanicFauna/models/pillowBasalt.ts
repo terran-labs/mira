@@ -87,7 +87,10 @@ function carve(variant: number, level: number) {
         middle.n.set(0,1,0)
       }
       for (const shoulder of near || seat ? [false,true] : [false]) {
-        const f = shoulder ? .42 : width===3 ? .086 : .046
+        // Fewer samples spread a hot junction across a longer edge.
+        // Narrow its recessed strip to keep the lit area steady.
+        const scale = near ? 1 : far ? .45 : .59
+        const f = shoulder ? .42 : (width===3 ? .086 : .046)*scale
         const inside = corners.map(([t,y])=>{
           // A worn oval under both moths. The same plane at every level
           // keeps their six feet at the height used by volcanicPose.
@@ -98,7 +101,7 @@ function carve(variant: number, level: number) {
           const {p,n} = surface([t+(center[0]-t)*f,y+(center[1]-y)*f])
           const out = p.clone().sub(middle.p)
           out.addScaledVector(n,-out.dot(n)).normalize()
-          p.addScaledVector(n,rise*(shoulder ? .77 : .105))
+          p.addScaledVector(n,rise*(shoulder ? .77 : .105*scale))
           n.addScaledVector(out,shoulder ? .22 : .51).normalize()
           return vertex(p,n,mix(basalt,stone,shoulder ? .94 : .29))
         })
@@ -108,7 +111,7 @@ function carve(variant: number, level: number) {
       fan(loop,vertex(middle.p.addScaledVector(middle.n,seat ? 0 : rise),middle.n,stone))
     }
   }
-  const marginal = near ? 2 : 1, costal = near ? 4 : far ? 2 : 3
+  const marginal = near ? 2 : 1, costal = near ? 4 : 2
   band(-c,-b,3,marginal,outer,low)
   band(-b,-a,5,costal,low,high)
   band(-a,a,6,near ? 6 : far ? 2 : 4,high,high)
