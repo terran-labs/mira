@@ -11,7 +11,7 @@ import { groundFeatures } from '../../src/world/architecture/siteGrading'
 import { gardenDesign } from '../../src/world/architecture/spaceBaseGardens'
 import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
+import { lobbyOrbitPlanets, planetById } from '../../src/world/planetRecipes'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
@@ -217,6 +217,32 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
       expect(Boolean(world.intersectionWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, body)), `${how} ${i} is inside the base`).toBe(false)
       for (const other of spots.slice(0, i)) expect(Math.hypot(x - other.x, z - other.z), `${how} ${i} on another`).toBeGreaterThan(6)
     })
+  } finally { bases.dispose(); world.free() }
+}, 15000)
+
+// #1119: only the landing was asked for a clear view. The second to join public Ice faced a column ten metres away.
+const FRIENDS = 8
+const views = lobbyOrbitPlanets().flatMap(recipe => [[recipe, canonicalSeed(cleanRecipeId(recipe.id)!)], [recipe, 7]] as const)
+  .concat(([['ares', 102488], ['badlands', 45190]] as const).map(([id, seed]) => [planetById(id)!, seed] as const))
+it.each(views)('gives the first friends who join as clear a view as the first arrival: $0.label, seed $1', (recipe, seed) => {
+  const data = generateTerrain(seed, settingsForRecipe(recipe)), sampler = new HeightSampler(data)
+  const { x: px, z: pz, heading } = materializationPointOf(sampler), places = arrivalPlacesOf(sampler)
+  if (!places) throw Error('Not entered at its base')
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), bases = new SpaceBaseSystem(new Scene(), world, sampler)
+  // Everything of the base over a driver's eyes: all round close by, and in the middle of the view further out.
+  const eyes = 3.5, sky = 60, over = new RAPIER.Cylinder((sky - eyes) / 2, 9)
+  const wedge = new RAPIER.ConvexPolyhedron(new Float32Array([eyes, sky].flatMap(y => [0, y, 0, -4.6, y, -13, 4.6, y, -13])), null)
+  const turn = { x: 0, y: Math.sin(heading / 2), z: 0, w: Math.cos(heading / 2) }
+  const blocked = (shape: RAPIER.Shape, at: RAPIER.Vector) =>
+    world.intersectionWithShape(at, turn, shape, undefined, undefined, undefined, undefined, c => c.shape.type !== RAPIER.ShapeType.HeightField) !== null
+  try {
+    bases.syncColliders(px, pz)
+    world.step()
+    const faults = places.slice(0, FRIENDS).flatMap(({ x, z }, i) => {
+      const y = sampler.heightAt(x, z)
+      return [blocked(over, { x, y: y + (eyes + sky) / 2, z }) && `${i} has the base over it`, blocked(wedge, { x, y, z }) && `${i} faces the base`]
+    }).filter(Boolean)
+    expect(faults).toEqual([])
   } finally { bases.dispose(); world.free() }
 }, 15000)
 

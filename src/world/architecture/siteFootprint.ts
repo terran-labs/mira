@@ -127,6 +127,7 @@ const SPOT_ROOM = 5.5, SPOTS_NEAR = 8
 /** Beside and behind the first arrival, never ahead of it, where the ramp starts. */
 const LANDING_REACH = 34
 const landingSlots = slotsWithin(LANDING_REACH).filter(slot => slot.z >= 0)
+const nearSlots = landingSlots.filter(slot => Math.hypot(slot.x, slot.z) <= ARRIVAL_SLOT_RADIUS).length
 
 type Landed = { grade: SiteGrade; spots: { x: number; z: number }[] }
 type Standing = { x: number; z: number; top: number }
@@ -145,7 +146,9 @@ function standingParts(plan: SpaceBasePlan, place: (x: number, z: number) => rea
 /** Whether anything stands over, beside or in the face of a driver who lands here facing back along (dx, dz). */
 const inTheWay = (standing: readonly Standing[], { x, y, z }: { x: number; y: number; z: number }, dx: number, dz: number): boolean =>
   standing.some(p => {
-    const u = p.x - x, v = p.z - z, d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
+    const u = p.x - x, v = p.z - z
+    if (Math.abs(u) > LANDING_VIEW || Math.abs(v) > LANDING_VIEW) return false
+    const d = Math.hypot(u, v), ahead = -(u * dx + v * dz)
     return d < LANDING_ROOM ? p.top > y + 0.5
       : d < LANDING_VIEW && p.top > y + EYE_HEIGHT && ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD
   })
@@ -180,15 +183,21 @@ function planLanding(
     const grade = withLanding(sampler, site, lane, setback, groundFree)
     if (!grade) continue
     const height = sampleSiteGrade(sampler, grade)
-    const beside = standing.filter(p => p.top > y + 0.5 && Math.hypot(p.x - x, p.z - z) < LANDING_REACH + 2 * SPOT_ROOM)
-    const spots = landingSlots
-      .map(slot => ({ x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }))
-      .filter((spot, i) => i === 0 || (groundFree(spot.x, spot.z) && standsLevel(height, spot, y)
-        && !beside.some(p => Math.hypot(p.x - spot.x, p.z - spot.z) < SPOT_ROOM)))
+    const near = LANDING_REACH + SPOT_ROOM
+    const beside = standing.filter(p => p.top > y + 0.5 && Math.abs(p.x - x) < near && Math.abs(p.z - z) < near)
+    const spots: Landed['spots'] = []
+    for (const [i, slot] of landingSlots.entries()) {
+      // Nearest first: stop as soon as too few of the near ones are left.
+      if (spots.length + Math.max(0, nearSlots - i) < SPOTS_NEAR) break
+      const spot = { x: x + slot.x * dz + slot.z * dx, z: z - slot.x * dx + slot.z * dz }
+      if (!spots.length || (!beside.some(p => (p.x - spot.x) ** 2 + (p.z - spot.z) ** 2 < SPOT_ROOM ** 2)
+        && groundFree(spot.x, spot.z) && standsLevel(height, spot, y))) spots.push(spot)
+    }
     // One for every vehicle a world holds.
     if (spots.length < MAX_WORLD_VEHICLES) continue
-    const { x: u, z: v } = spots[SPOTS_NEAR - 1]
-    if (Math.hypot(u - x, v - z) <= ARRIVAL_SLOT_RADIUS) return { grade, spots }
+    // Those with as clear a view as the landing go to the first who join. On public Ice the second faced a column (#1119).
+    const blocked = spots.map(spot => inTheWay(standing, { ...spot, y }, dx, dz))
+    return { grade, spots: [...spots.filter((_, i) => !blocked[i]), ...spots.filter((_, i) => blocked[i])] }
   }
   return null
 }
