@@ -213,7 +213,36 @@ it('retires saved pose and marks leftWorld on ejection so returning spawns fresh
   expect(shell.leftWorld).toBe(true)
   expect(onLeaveWorld).toHaveBeenCalledOnce()
   expect(ascent).toHaveBeenCalledOnce()
-  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [])
+  expect(showRoomNotice).toHaveBeenCalledWith('You were ejected from this world by Host. You can go back in any time.', [], true)
+})
+
+// #988: a guest ejected while paused came back to the pause screen over the lobby, and a reason that had
+// been shown for 20 seconds while nobody was looking.
+it('ends the pause of an ejected player before the lobby opens', () => {
+  const { shell } = flight()
+  const order: string[] = []
+  Object.assign(shell, {
+    started: true, userPaused: true, pauseControl: { resume: (by: string) => order.push(`resume ${by}`) },
+    onLeaveWorld: vi.fn(), ascent: vi.fn(async () => { order.push('ascent') }), showRoomNotice: vi.fn(), playerPanel: { close: vi.fn() },
+  })
+  Shell.prototype.ejected.call(shell, 'Host', 'none', null)
+  expect(order).toEqual(['resume user', 'ascent'])
+})
+
+it('keeps the ejected notice up until the player is back to read it', () => {
+  vi.useFakeTimers()
+  const win = new EventTarget(), notice = { hidden: true, setAttribute() {}, replaceChildren() {}, append() {}, parentElement: null }
+  vi.stubGlobal('window', win)
+  vi.stubGlobal('document', { createElement: () => ({}) })
+  const shell = Object.assign(Object.create(Shell.prototype), { roomNotice: notice, bottomStack: { append() {} }, element: { classList: { add() {}, remove() {} } } }) as unknown as Shell
+  shell.showRoomNotice('You were ejected.', [], true)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(false)
+  win.dispatchEvent(new Event('pointermove'))
+  vi.advanceTimersByTime(1000)
+  expect(notice.hidden).toBe(false)
+  vi.advanceTimersByTime(600_000)
+  expect(notice.hidden).toBe(true)
 })
 
 it('keeps the default Alpine row title after entering a generated room', () => {

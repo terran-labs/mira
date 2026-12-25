@@ -925,6 +925,24 @@ class PhaseTests(HeavyCase):
         self.assertFalse((self.root / 'release-ran').exists())
         self.assertFalse((self.slots / 'hold').exists(), 'nothing was held')
 
+    def test_ship_refuses_a_promotion_that_asks_for_a_dry_run(self):
+        # The fault (#1103): ship.sh set MIRA_SHIP_DRY to 0 on a promotion, so one meant as a rehearsal shipped.
+        load = self.root / 'load'; load.write_text('1.00')
+        copy = self.root / 'stable' / 'frozen-a' / 'dist'; copy.mkdir(parents=True)
+        (copy / 'build.json').write_text('{"version": "v27.1.121"}')
+        notes = str(self.notes('v27.1.121'))
+        promote = ('--promote', 'frozen-a', '--approved', 'v27.1.121', '--approval', 'ship it')
+        ship = self.ship(load, self.fake_release(), {'MIRA_SHIP_DRY': '1', 'MIRA_RELEASE_NOTES_DIR': notes}, *promote)
+        out, _ = ship.communicate(timeout=LIMIT)
+        self.assertIn('there is no dry promotion', (self.root / 'mira-ship-7.done').read_text())
+        self.assertIn('--require-receipt', out)
+        self.assertFalse((self.root / 'release-ran').exists(), 'the release was started')
+        self.assertFalse((self.slots / 'hold').exists(), 'nothing was held')
+        # The same promotion without the request still reaches release.sh.
+        ship = self.ship(load, self.fake_release(), {'MIRA_SHIP_DRY': '', 'MIRA_RELEASE_NOTES_DIR': notes}, *promote)
+        ship.communicate(timeout=LIMIT)
+        self.assertEqual((self.root / 'modes').read_text().splitlines(), ['--promote'])
+
     def test_ship_stops_first_when_the_notes_are_for_another_version(self):
         # A train prepared before midnight Pacific ships with the next day's number: notes for
         # another version stop ship.sh before the gap, the dry run, the hold or the release.
