@@ -20,7 +20,7 @@ const FED = 35, SHORE = 1.8
 export function emberSprouts(sampler: HeightSampler, banks: BankSources) {
   const { data } = sampler, { size } = data, half = size / 2
   const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
-  const layers = (FLORA[Math.round(data.settings.look)]?.layers() ?? [])
+  const layers = (FLORA[Math.round(data.settings.look)]?.layers(0) ?? [])
     .map((spec, i) => ({ spec, seed: (seed + i * 1013) | 0, cells: Math.round(size / spec.spacing) }))
     .filter(l => !l.spec.motes)
   const patches = Math.max(1, Math.round(size * 0.012)), regions = Math.max(1, Math.round(size * 0.004))

@@ -2,12 +2,17 @@
 import * as T from 'three/webgpu'
 import {
   Fn, attribute, cameraPosition, float, length, mix, modelWorldMatrix, normalViewGeometry,
-  positionLocal, positionPrevious, positionViewDirection, positionWorld, sin, smoothstep, uniform, vec2, vec3, vec4,
+  positionLocal, positionPrevious, positionViewDirection, positionWorld, sin, smoothstep, uniform, varyingProperty, vec2, vec3, vec4,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
 import { stationaryHistory } from '../chainSlots'
 
+/**
+ * Some globes hold an ember in their heart after dark: the warmest third by their own shade (`shade` in grove.ts),
+ * read as red over blue. It needs nothing of its own on the plant.
+ */
+const WARM_FROM = 1.05, WARM_TO = 1.065
 /** Metres over which the reeds' ember rings fade out, before a ring is smaller than a pixel. */
 const EMBER_FROM = 28, EMBER_TO = 85
 
@@ -54,7 +59,9 @@ export function obsidianSurface(worldSize: number) {
   const sheen = flesh.z.mul(float(1).sub(calm))
   material.metalnessNode = sheen.mul(0.38)
   material.roughnessNode = float(0.82).sub(sheen.mul(0.34))
-  const ember = flesh.y.mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
+  const own = varyingProperty('vec3', 'vInstanceColor')
+  const hearth = smoothstep(WARM_FROM, WARM_TO, own.x.div(own.z.max(0.001)))
+  const ember = flesh.y.max(0).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
   material.emissiveNode = vec3(1, 0.23, 0.075).mul(ember.mul(0.5))
 
   Object.assign(material, { stationaryPositionHistory: stationaryHistory() })

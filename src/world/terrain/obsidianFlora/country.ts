@@ -6,8 +6,9 @@
  * ../regionalGeology (fix/1093-merged-worlds), `glassCountry` becomes that function and nothing
  * else here changes.
  */
+import * as T from 'three/webgpu'
 import type { TerrainData } from '../generate'
-import { LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
+import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
 
 /** The look the old Obsidian world was saved with. */
 export const LOOK_OLD_GLASS = 5
@@ -23,6 +24,15 @@ export function glassCountry(look: number, x: number, z: number, size: number): 
  * glass (material.ts), and the copper ferns are lost against it.
  */
 export const WELL_INSIDE = 0.8
+
+/**
+ * The mean colour of the glass underfoot, mixed from the ground shader's own colours in its own shares
+ * (`obsGround` in ../material.ts, well inside a vein). What a plant's foot fades into.
+ */
+export function glassTone(): T.Color {
+  const { groundDark, groundLight, rockDark } = KALRAITH_OBSIDIAN_COLORS
+  return new T.Color(groundDark).lerp(new T.Color(groundLight), 0.5).lerp(new T.Color(rockDark), 0.42)
+}
 
 /** Metres from the edge of the glass at which its growth has reached full strength. */
 const EDGE = 26

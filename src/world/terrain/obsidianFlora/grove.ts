@@ -40,7 +40,9 @@ interface Near { item: Item; x: number; z: number; d: number }
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 /** A plant's own shade: lighter or darker, and a little toward gold or toward violet. */
-function shade(site: ObsidianSite): T.Color {
+function shade(site: ObsidianSite, onFire: boolean): T.Color {
+  // Fire's moss ends in the ground's own colour, so its shade barely strays from it.
+  if (onFire && site.kind === 'moss') return new T.Color().setScalar(0.95 + 0.1 * site.tint)
   const light = 0.84 + 0.32 * site.tint, warm = ((site.tint * 7.31) % 1 - 0.5) * 0.16
   return new T.Color(light * (1 + warm), light, light * (1 - warm))
 }
@@ -73,9 +75,10 @@ export function createObsidianGrove(
 ) {
   // Fire's own trees, ferns and cycads were there first. The old glass world has none.
   const forest = ground ? fireSites(sampler, ground.liquid, ground.banks) : []
+  const onFire = Math.round(sampler.data.settings.look) !== LOOK_OLD_GLASS
   const sites = obsidianPlantSites(sampler.data, sampler, grottos,
     forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
-    ground && Math.round(sampler.data.settings.look) !== LOOK_OLD_GLASS ? emberSprouts(sampler, ground.banks) : undefined)
+    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined)
   if (!sites.length) return null
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)
@@ -97,7 +100,7 @@ export function createObsidianGrove(
     return { mesh, cost: geometry.index!.count / 3, held: [] as (Near | undefined)[], count: 0, dirty: false }
   }
   const batches = OBSIDIAN_KINDS.map(kind => ([0, 1, 2] as Tier[]).map(tier =>
-    batch(growPlant(kind, tier), `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`)))
+    batch(growPlant(kind, tier, onFire), `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`)))
   const all = batches.flat()
 
   const across = Math.max(1, Math.floor(size / CELL)), cell = size / across
@@ -105,7 +108,7 @@ export function createObsidianGrove(
   const wrapCell = (i: number) => ((i % across) + across) % across
   for (const site of sites) {
     cells[wrapCell(Math.floor((site.z + half) / cell)) * across + wrapCell(Math.floor((site.x + half) / cell))].push({
-      site, matrix: pose(site, sampler), tint: shade(site), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
+      site, matrix: pose(site, sampler), tint: shade(site, onFire), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
     })
   }
 

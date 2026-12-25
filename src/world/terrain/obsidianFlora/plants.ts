@@ -10,10 +10,11 @@
  *  - lava field moss: a low mat, thin at its wandering edge, its top all small soft bumps.
  *
  * Metres, root at the origin. Every vertex carries `pigment` (rgb) and `flesh`:
- * x how far the wind moves it, y ember light, z silver sheen, w soft edge.
+ * x how far the wind moves it, y ember light (below 0: only in some plants, see surface.ts), z silver sheen, w soft edge.
  */
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { glassTone } from './country'
 import type { ObsidianKind } from './sites'
 
 export type Tier = 0 | 1 | 2
@@ -27,8 +28,9 @@ const v3 = (x: number, y: number, z: number) => new T.Vector3(x, y, z)
 const ink = (hex: number) => new T.Color(hex)
 const mixInk = (a: number, b: number, t: number) => ink(a).lerp(ink(b), Math.min(1, Math.max(0, t)))
 const UP = v3(0, 1, 0)
-/** The glass underfoot, so a root is the ground's own colour. */
-const GROUND = 0x2c2539
+/** The glass underfoot, from the ground's own shader, so a root is the ground's own colour. */
+const GROUND = glassTone()
+const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 class Shape {
   readonly pos: number[] = []
@@ -36,7 +38,7 @@ class Shape {
   readonly pigment: number[] = []
   readonly flesh: number[] = []
   readonly index: number[] = []
-  /** Metres over which a plant darkens toward its foot. */
+  /** Metres over which a plant takes the ground's colour, a little shaded, toward its foot. */
   foot = 0.17
 
   /**
@@ -105,10 +107,11 @@ class Shape {
   }
 
   build(): T.BufferGeometry {
-    // Shade where a plant meets the ground, so no pale foot shows against the glass.
+    // The ground's colour where a plant meets it, so no foot shows as a line against the glass.
+    const foot: number[] = []
     for (let i = 0; i < this.pos.length; i += 3) {
-      const t = Math.min(1, Math.max(0, (this.pos[i + 1] + 0.01) / this.foot)), k = 0.3 + 0.7 * t * t * (3 - 2 * t)
-      this.pigment[i] *= k; this.pigment[i + 1] *= k; this.pigment[i + 2] *= k
+      const t = Math.min(1, Math.max(0, (this.pos[i + 1] + 0.01) / this.foot)), k = t * t * (3 - 2 * t)
+      GROUND.toArray(foot).forEach((c, j) => { this.pigment[i + j] = 0.8 * c + (this.pigment[i + j] - 0.8 * c) * k })
     }
     const geo = new T.BufferGeometry()
     geo.setIndex(this.index)
@@ -146,8 +149,8 @@ function stem(s: Shape, sides: number, rows: readonly number[], path: (t: number
  * along the crown and none stands out from it. The lowest leaves fall outward and lie on the ground.
  */
 function globe(s: Shape, tier: Tier, R: number, high: number, random: () => number, full: number) {
-  const n = Math.round([132, 64, 30][tier] * full), rows = [5, 3, 2][tier], across = tier === 2 ? 1 : 2
-  const width = R * [0.066, 0.098, 0.165][tier] / Math.sqrt(full)
+  const n = Math.round([132, 46, 30][tier] * full), rows = [5, 4, 2][tier], across = tier === 2 ? 1 : 2
+  const width = R * [0.066, 0.12, 0.165][tier] / Math.sqrt(full)
   const middle = v3(0, high, 0)
   s.foot = 0.12
   const outward = (p: V) => p.clone().sub(middle).add(v3(0, 0.1 * R, 0))
@@ -158,8 +161,9 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
     const tone = 0.85 + 0.3 * random()
     // 0 for a leaf of the crown, 1 for one of the skirt; and how high it lies on those under it.
     const low = Math.min(1, Math.max(0, (0.12 - rise) / 0.45)), lie = 0.055 + 0.05 * ((i * 0.618) % 1), spread = R * (0.92 + 0.14 * ((i * 0.382) % 1))
-    s.patch(across, rows, (u, t) => {
-      const e = u * 2 - 1, q = 0.3 + 0.7 * t
+    s.patch(across, rows, (u, v) => {
+      // The middle shape has few rows: they crowd toward the tip, which is what shows as round.
+      const e = u * 2 - 1, t = tier === 1 ? sin(v * PI / 2) : v, q = 0.3 + 0.7 * t
       const reach = long * (1 - (1 - q) ** 2.1), angle = rise - 0.22 * curl + curl * t * t * 1.25 * (1 - low)
       const w = width * (t < 0.6 ? 0.8 + 0.34 * t : 1.004 * Math.sqrt(Math.max(0, 1 - ((t - 0.6) / 0.4) ** 2)))
       const p = middle.clone().addScaledVector(out, cos(angle) * reach).addScaledVector(UP, sin(angle) * reach)
@@ -172,10 +176,12 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
       const face = p.clone().sub(middle).normalize()
       p.addScaledVector(side, e * w + twist * R * 0.35 * t * t).addScaledVector(face, w * 0.36 * (1 - e * e) - w * 0.2)
       return {
-        p, tint: mixInk(0x3b4650, 0xc3cdc9, 0.02 + 0.76 * t + 0.24 * Math.abs(e) * (0.3 + 0.7 * t)).multiplyScalar(tone),
-        sway: 0.04 * t * (p.y / (2 * R)), silver: 0.35 + 0.65 * t, soft: 0.25 * t,
+        // Warm ash, darker toward the foot, and the ground's own colour in the leaves that lie on it.
+        p, tint: mixInk(0x2f2b2b, 0x80796f, 0.02 + 0.76 * t + 0.24 * Math.abs(e) * (0.3 + 0.7 * t))
+          .multiplyScalar(tone * (0.5 + 0.5 * smooth(0.05, high + 0.7 * R, p.y))).lerp(GROUND, low * (0.95 - 0.3 * t)),
+        sway: 0.04 * t * (p.y / (2 * R)), silver: (0.2 + 0.4 * t) * (1 - 0.8 * low), soft: 0.12 * t * (1 - low),
         // Each leaf is folded along its middle, and the light shows it.
-        tilt: tier === 2 ? undefined : side.clone().multiplyScalar(-0.62 * e * Math.min(1, 3 * (1 - t))),
+        tilt: tier === 2 ? undefined : side.clone().multiplyScalar((tier ? -0.24 : -0.62) * e * Math.min(1, 3 * (1 - t))),
       }
     }, outward, 0.4)
   }
@@ -184,7 +190,11 @@ function globe(s: Shape, tier: Tier, R: number, high: number, random: () => numb
   s.patch([10, 7, 6][tier], down, (u, t) => {
     const a = u * TAU, b = Math.min(1, t * down / (down - 1)) * PI / 2, wide = R * [0.6, 0.62, 0.66][tier] * sin(b)
     const y = t >= 1 ? -0.12 : 0.04 + (high + R * 0.42) * cos(b)
-    return { p: v3(cos(a) * wide, y, sin(a) * wide), tint: mixInk([0x46525a, 0x626e72, 0x7d888a][tier], GROUND, t * t * 1.05).multiplyScalar(0.8), silver: 0.1 }
+    return { p: v3(cos(a) * wide, y, sin(a) * wide),
+      tint: ink([0x35302f, 0x443e3b, 0x59524c][tier]).lerp(GROUND, Math.min(1, t * t * 1.05)).multiplyScalar(0.8),
+      // The ember sits low in the heart and stronger on one side, behind the leaves.
+      ember: -exp(-(((b / (PI / 2) - 0.72) / 0.2) ** 2)) * (0.65 + 0.35 * cos(a - 0.9)) * (t < 1 ? 1 : 0),
+    }
   }, p => v3(p.x, 0.7 * Math.max(0, p.y) + 0.02, p.z), 0.4, true)
 }
 
@@ -193,46 +203,49 @@ function spire(s: Shape, tier: Tier, random: () => number) {
   const H = 3.32
   const path = (t: number) => v3(0.24 * t * t + 0.035 * sin(t * 5), 0.12 + (H - 0.12) * t, 0.09 * sin(t * 2.6) * t)
   stem(s, [7, 5, 3][tier], [[0, 0.12, 0.26, 0.45, 0.65, 0.85, 1], [0, 0.26, 0.6, 1], [0, 0.4]][tier], path,
-    t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({ tint: mixInk(0x7b858c, 0x5b3157, t * 1.8), sway: 0.3 * t * t, silver: 0.4 * (1 - t) }))
+    t => 0.06 * (1 - t) ** 0.7 + 0.012, t => ({ tint: mixInk(0x5a5350, 0x4a2838, t * 1.8), sway: 0.3 * t * t, silver: 0.4 * (1 - t) }))
   const FROM = 0.2
   /** How far the flowers stand from the stem, `f` of the way up the head: loose low down, close at the tip. */
   const swell = (f: number) => 0.016 + 0.235 * sin(PI * (0.13 + 0.87 * f)) ** 0.7 * (1 - 0.5 * f)
   const wayUp = (f: number) => FROM + (1 - FROM) * f
+  /** Dusty rose, deep low down; only the top third is pink. `k` is from the shade between flowers to their lips. */
+  const rose = (f: number, k: number) => mixInk(0x47202f, 0x96606c, k).lerp(mixInk(0x7a2050, 0xd883a8, k), smooth(0.52, 0.8, f))
   // The head's own body: the shade between the flowers near by, and the whole rough spindle far off.
-  const around = [9, 8, 9][tier], rough = Array.from({ length: around * 14 }, () => random())
-  s.patch(around, [10, 9, 13][tier], (u, f) => {
-    const i = Math.round(u * around) % around, j = Math.round(f * [10, 9, 13][tier]), k = rough[j * around + i]
+  const around = [9, 10, 9][tier], along = [10, 12, 13][tier], rough = Array.from({ length: around * 14 }, () => random())
+  s.patch(around, along, (u, f) => {
+    const i = Math.round(u * around) % around, j = Math.round(f * along), k = rough[j * around + i]
     const a = u * TAU, c = path(wayUp(f))
-    const r = swell(f) * (tier === 2 ? 0.98 + 0.42 * k : 0.86) * (f <= 0 || f >= 1 ? 0.15 : 1)
+    const r = swell(f) * (tier === 2 ? 0.98 + 0.42 * k : tier ? 0.9 + 0.14 * k : 0.86) * (f <= 0 || f >= 1 ? 0.15 : 1)
     return {
-      p: c.add(v3(cos(a) * r, 0, sin(a) * r)), tint: tier === 2 ? mixInk(0x7c1a5b, 0xdb78b3, 0.15 + 0.75 * k) : mixInk(0x8a2468, 0xb84a90, 0.3 + 0.4 * k),
+      p: c.add(v3(cos(a) * r, 0, sin(a) * r)), tint: rose(f, tier ? 0.12 + 0.7 * k : 0.15 + 0.3 * k),
       sway: 0.3 * wayUp(f) ** 2, soft: 0.4,
     }
   }, p => v3(p.x - 0.08, 0.1, p.z), 0.45, true)
   if (tier === 2) return
   // Round cupped flowers, crowded over one another: full at the base, buds at the tip, a few standing proud.
-  const n = tier ? 125 : 250, nv = tier ? 2 : 3
+  // The middle shape has half as many, each still round, and the paint of the body says the rest.
+  const n = tier ? 62 : 250, nv = 3
   for (let i = 0; i < n; i++) {
     const f = 0.99 * (i + 0.5) / n, a = i * GOLDEN + 0.5 * random(), t = wayUp(f)
     const stands = random() < 0.14, proud = stands ? 1.22 + 0.2 * random() : 0.88 + 0.2 * random()
-    const size = (tier ? 0.108 : 0.083) * (1 - 0.6 * f) * (0.78 + 0.5 * random())
+    const size = (tier ? 0.118 : 0.083) * (1 - 0.6 * f) * (0.78 + 0.5 * random())
     const face = v3(cos(a), 0.1 - 0.6 * (1 - f) * random(), sin(a)).normalize()
     const side = face.clone().cross(UP).normalize(), top = side.clone().cross(face)
     const at = path(t).addScaledVector(v3(cos(a), 0, sin(a)), swell(f) * proud)
     const shade = random(), bud = Math.max(0, (f - 0.7) / 0.3)
     // A flower lying on the head stops at its widest: its back faces the stem, where nobody sees it.
     const rows = tier || stands ? nv : nv - 1
-    s.patch(tier || bud > 0 ? 6 : 8, rows, (u, along) => {
+    s.patch(!tier && bud > 0 ? 6 : 8, rows, (u, along) => {
       const v = along * rows / nv
       // A ball open at the front: round shoulders, a shallow cup in the middle, the back drawn in to the stem.
       const b = u * TAU, turn = v * PI * 0.8, r = size * sin(turn) * (1 + 0.07 * cos(b * 5) * (1 - bud))
       const out = size * (0.85 * cos(turn) - 0.5 * (1 - bud) * (1 - v) ** 4)
       return {
         p: at.clone().addScaledVector(side, cos(b) * r).addScaledVector(top, sin(b) * r).addScaledVector(face, out),
-        tint: mixInk(0x9c2371, 0xe88abf, 0.12 + 0.55 * shade + 0.3 * sin(turn) - 0.25 * bud).lerp(ink(0xe3a06a), v < 0.2 && !tier ? 0.55 * (1 - bud) : 0),
+        tint: rose(f, 0.12 + 0.55 * shade + 0.3 * sin(turn) - 0.25 * bud).lerp(ink(0xa9705a), v < 0.2 && !tier ? 0.45 * (1 - bud) : 0),
         sway: 0.3 * t * t, soft: 0.5,
       }
-    }, p => p.clone().sub(at).addScaledVector(face, size * 0.35), 0.3, true)
+    }, p => p.clone().sub(at).addScaledVector(face, size * 0.35), tier ? 0.8 : 0.3, true)
   }
 }
 
@@ -260,7 +273,7 @@ function reed(s: Shape, tier: Tier, random: () => number) {
       const tint = mixInk(0x3a2c50, 0x8a78ab, 0.1 + 0.8 * t)
       if (joint > 0.05) tint.lerp(ink(0xb79bb8), 0.5 * joint)
       if (t > 0.92) tint.lerp(ink(0x9a5f7c), 0.7)
-      tint.lerp(ink(GROUND), Math.max(0, 1 - t / 0.16))
+      tint.lerp(GROUND, Math.max(0, 1 - t / 0.16))
       return { tint, sway: 0.24 * t * t * high * 0.5, ember: tier === 2 ? 0.12 * (t > 0 && t < 1 ? 1 : 0) : joint, soft: 1 }
     })
   }
@@ -317,7 +330,7 @@ function fern(s: Shape, tier: Tier, random: () => number) {
       continue
     }
     s.patch(1, tier ? 4 : 7, (u, t) => ({
-      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: t < 0.08 ? ink(GROUND) : mixInk(0x5a1f24, 0xb06a44, t), sway: 0.1 * t,
+      p: spine(t).addScaledVector(side, (u - 0.5) * 0.024 * (1 - 0.7 * t)), tint: t < 0.08 ? GROUND : mixInk(0x5a1f24, 0xb06a44, t), sway: 0.1 * t,
     }), up, 0.5)
     const pairs = tier ? 9 : 15
     for (let k = 0; k < pairs; k++) for (const hand of [-1, 1]) {
@@ -347,8 +360,9 @@ function fern(s: Shape, tier: Tier, random: () => number) {
 }
 
 /** One low mat: gold in the middle, rust at a wandering edge where it thins into the ground, soft bumps all over. */
-function moss(s: Shape, tier: Tier, random: () => number) {
-  s.foot = 0.12
+function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
+  // On Fire its rim is the ground's colour already, and must not be darker than it.
+  s.foot = onFire ? 0.02 : 0.12
   const wave = [random() * TAU, random() * TAU, random() * TAU], BUMPS = 36
   const rim = (a: number) => 0.77 * (1 + 0.07 * sin(2 * a + wave[0]) + 0.05 * sin(3 * a + wave[1]) + 0.03 * sin(5 * a + wave[2]))
   const bumps = Array.from({ length: BUMPS }, (_, i) => {
@@ -363,16 +377,22 @@ function moss(s: Shape, tier: Tier, random: () => number) {
     const y = 0.035 + 0.13 * (1 - q * q) + [0.07, 0.065, 0.045][tier] * Math.sqrt(bump) * (1 - 0.85 * q * q) - 0.18 * sunk * sunk * (3 - 2 * sunk)
     const rust = Math.min(1, Math.max(0, (q + 0.09 * sin(3 * a + wave[1]) + 0.06 * sin(7 * x + 5 * z + wave[2]) - 0.42) / 0.5))
     const gold = mixInk(0x55401c, 0xb2943f, Math.sqrt(bump)), red = mixInk(0x421f18, 0x8f5130, Math.sqrt(bump))
-    return { p: v3(x, y, z), tint: gold.lerp(red, rust * rust * (3 - 2 * rust)), soft: 0.6 }
+    const p = v3(x, y, z)
+    if (!onFire) return { p, tint: gold.lerp(red, rust * rust * (3 - 2 * rust)), soft: 0.6 }
+    // Dark olive into rust; then, over the last hand's width that shows, wholly the ground: its colour, and its light.
+    const olive = mixInk(0x1f2012, 0x4d4e2b, Math.sqrt(bump)), dry = mixInk(0x271912, 0x573a26, Math.sqrt(bump))
+    const edge = smooth(0.64, 0.85, q + 0.04 * sin(9 * x - 7 * z + wave[0]))
+    return { p, tint: olive.lerp(dry, 0.85 * smooth(0, 1, rust)).lerp(GROUND, edge), soft: 0.25 * (1 - edge), tilt: v3(0, 4 * edge, 0) }
   }, p => v3(p.x * 0.4, 0.6, p.z * 0.4), 0.15)
 }
 
-export function growPlant(kind: ObsidianKind, tier: Tier): T.BufferGeometry {
+/** `onFire`: for Fire's own glass, and not a world saved with the old Obsidian look, whose moss is gold. */
+export function growPlant(kind: ObsidianKind, tier: Tier, onFire = true): T.BufferGeometry {
   const s = new Shape(), random = rng(86400 + kind.length * 31 + kind.charCodeAt(0))
   if (kind === 'globe') globe(s, tier, 0.6, 0.22, random, 1)
   else if (kind === 'spire') spire(s, tier, random)
   else if (kind === 'reed') reed(s, tier, random)
   else if (kind === 'fern') fern(s, tier, random)
-  else moss(s, tier, random)
+  else moss(s, tier, random, onFire)
   return s.build()
 }
