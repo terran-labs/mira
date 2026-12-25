@@ -918,8 +918,8 @@ export function createEnvironment(
   const nightSky: Numbers = { toArray: () => [skyAccessLight.sky, skyAccessLight.bounce], fromArray: ([sky, bounce]) => { skyAccessLight.sky = sky; skyAccessLight.bounce = bounce } }
   const nightKey: Numbers = { toArray: () => [skyAccessLight.key], fromArray: ([key]) => { skyAccessLight.key = key } }
   const litBy = (): Numbers[] => [light.color, hemi.color, hemi.groundColor, showroomLights.sunColor.value as THREE.Vector3, showroomLights.skyRimColor.value as THREE.Vector3, nightSky, nightKey]
-  /** The lamps, and that rule. Its reference is set only as the look changes, so the world's own is asked for, not read back. */
-  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, groundReference(dimLook)]
+  /** The lamps, and that rule. */
+  const litTo = (): number[] => [scene.userData.headlightLevel ?? 0, skyAccessLight.night, dimLight.exponent, dimLight.reference]
   const aimLight = (direction: THREE.Vector3) => {
     light.position.copy(direction).multiplyScalar(500)
     ;(showroomLights.sunDir.value as THREE.Vector3).copy(direction)
@@ -937,6 +937,8 @@ export function createEnvironment(
     const [lamps, night, exponent, reference] = litTo().map((own, i) => turn.level(i, own))
     scene.userData.headlightLevel = lamps
     skyAccessLight.night = night; dimLight.exponent = exponent; dimLight.reference = reference
+    // The world's own reference is set only as the look changes: the next frame has to set it again, as it does all the rest.
+    dimLook = NaN
   }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
