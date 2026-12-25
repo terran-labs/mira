@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
 import { exhibits } from '../../src/dev/theLab/catalog'
-import { lookOn, looksOn } from '../../src/dev/theLab/worlds'
+import { exhibitLook, lookOn, looksOn } from '../../src/dev/theLab/worlds'
 import { RECIPE_IDS, type RecipeId } from '../../shared/recipes'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
 import { FORMER_ITEMS, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
@@ -39,6 +39,13 @@ it('opens the NPCs page on somebody worth meeting', () => {
   const met = ['goat-kid', 'deer-buck', 'yeti', 'polar-bear', 'rey', 'penguin'].map(place)
   expect(met).toEqual([...met].sort((a, b) => a - b))
   expect(met.every(at => at >= 0)).toBe(true)
+})
+
+it.each(['day', 'night'])('opens the %s shark and manta in Tropic and respects a chosen biome', light => {
+  const stand = exhibits.find(e => e.id === 'whale-shark-manta-' + light)!
+  expect(RECIPE_IDS[exhibitLook(stand)]).toBe('archipelago')
+  expect(RECIPE_IDS[exhibitLook(stand, 'volcanic')]).toBe('volcanic')
+  expect(RECIPE_IDS[exhibitLook(stand, 'badlands')]).toBe('ares')
 })
 
 it('counts a merged world as the world it joined on the NPCs page (#1093)', () => {

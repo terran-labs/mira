@@ -59,6 +59,7 @@ function sharkBesideManta(id: string, label: string, daylight: number): Exhibit 
     id,
     label,
     category: 'NPCs',
+    defaultBiome: 'archipelago',
     parameters: [waterAbyssalGlow.def.id, whaleSharkGlow.def.id],
     build(look) {
       const object = new Scene()
