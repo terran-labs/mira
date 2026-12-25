@@ -91,7 +91,7 @@ export function livePlume() {
       const lift = isSmoke.select(look.x.mul(.48).add(age.mul(2.7)), age.mul(size.mul(2.3).add(1.28)))
       const drift = lift.mul(wind.mul(.64).add(.096)).add(sin(wave.mul(.71)).mul(age).mul(.23))
       at.addAssign(vec3(drift, lift, cos(wave.mul(.63)).mul(age).mul(.31)))
-      const radius = isSmoke.select(age.mul(.46).add(.33), size.mul(.046).add(.026))
+      const radius = isSmoke.select(age.mul(.46).add(.33), size.mul(.009).add(.006))
       const offset = view.mul(vec4(u, v.mul(2).sub(1).mul(1.42), 0, 0)).xyz.mul(radius)
       at.addAssign(offset)
     })
@@ -103,16 +103,9 @@ export function livePlume() {
     const rgba = vec4(0).toVar()
     const q = vec2(u, v.mul(2).sub(1))
     If(kind.greaterThan(1.5), () => {
-      // White head, a cooling filament behind it, then a diffuse halo.
-      const tail = float(.18).sub(q.y).clamp()
-      const point = vec2(u, q.y.sub(.18).mul(1.42))
-      const d2 = point.dot(point)
-      const core = float(1).sub(smoothstep(.002, .044, d2))
-      const thread = float(1).sub(smoothstep(0, float(.15).sub(tail.mul(.1)), u.abs()))
-        .mul(smoothstep(-.95, .19, q.y)).mul(float(1).sub(smoothstep(.16, .24, q.y)))
-      const halo = float(1).sub(smoothstep(0, .64, d2))
-      const light = vec3(5, 3.9, 2.2).mul(core)
-        .add(vec3(2.8, .53, .045).mul(thread)).add(vec3(.46, .089, .012).mul(halo))
+      // A fleck of hot ash fades to its edge without a separate halo or tail.
+      const fleck = float(1).sub(q.dot(q)).clamp()
+      const light = vec3(2.65, .98, .09).mul(fleck.mul(fleck))
       const alive = smoothstep(0, .09, age).mul(float(1).sub(smoothstep(.51, 1, age)))
       const twinkle = sin(wave.mul(3.1)).mul(.22).add(.78)
       rgba.assign(vec4(light.mul(alive).mul(twinkle).mul(float(.83).add(curl).sub(blue.mul(.58))), 0))

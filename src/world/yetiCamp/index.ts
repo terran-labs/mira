@@ -45,7 +45,8 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
   const fire = createCampFire({ seed, mobile, ground, worldSize: size })
   camp.add(objects.root, fire.root)
-  fire.warm(objects.root)
+  // The back wall sits nearly nine metres away, beyond the ring of seats.
+  fire.warm(objects.root, 13)
   fire.warm(family.group)
   markStaticCurveTree(camp)
   game.scene.add(camp)

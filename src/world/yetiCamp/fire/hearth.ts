@@ -35,7 +35,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
       const grain = perlin(px * 15 + py * 5, pz * 15 - py * 9, seed)
       const rim = joint.getZ(i), shelter = joint.getW(i)
       if (coal) {
-        color.setHex(0x342827).multiplyScalar(.65 + .55 * rim + grain * .4)
+        color.setHex(0x161512).multiplyScalar(.65 + .55 * rim + grain * .4)
         vertex(px, py, pz, shade * smoothstep(-.46, .37, grain + .24 - rim * .33), x * 16 + z * 8)
       } else {
         // Soot in the lee, worn silver shoulders and sheltered dark splits.
@@ -74,7 +74,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
     }
   }
   const center = positions.length / 3
-  color.setHex(0x221c20)
+  color.setHex(0x12110f)
   vertex(0, ground(0, 0) + .108, 0, .74, 0)
   for (let row = 1; row <= 4; row++) {
     const start = positions.length / 3
@@ -117,7 +117,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
         const x = c * length - s * across, z = s * length + c * across
         const y = ground(x, z) + (top ? .34 : .165) + width * Math.sin(phi) + .018 * Math.cos(4 * along + k)
         const hot = (end ? .15 : .63 - .45 * Math.abs(along)) * split ** 3
-        color.setHex(end ? 0x49342d : 0x352c29).multiplyScalar(.9 + .32 * Math.cos(5 * along + k) - split * .44)
+        color.setHex(end ? 0x27211b : 0x191815).multiplyScalar(.9 + .32 * Math.cos(5 * along + k) - split * .44)
         vertex(x, y, z, hot, k * 7 + along * 2)
       }
       if (j > 0) layer(start - count, count, true)

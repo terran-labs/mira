@@ -47,8 +47,11 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   const toLight = vec3(near.x, delta.y, near.y)
   const d2 = toLight.dot(toLight)
   const facing = normalWorld.dot(toLight).div(d2.max(.01).sqrt()).mul(.8).add(.2).clamp()
-  const amount = float(1).sub(d2.div(reach * reach)).clamp().mul(facing).div(d2.add(.9))
-  const warmth: THREE.Node<'vec3'> = diffuseColor.rgb.mul(tint).mul(amount)
+  function spill(radius: number): THREE.Node<'vec3'> {
+    const amount = float(1).sub(d2.div(radius * radius)).clamp().mul(facing).div(d2.add(.9))
+    return diffuseColor.rgb.mul(tint).mul(amount)
+  }
+  const warmth = spill(reach)
 
   // One private copy per material, including the copies on the off-screen warm-up meshes.
   // Keep the original outside this group untouched, even if another family borrows it.
@@ -56,7 +59,7 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   const restore = new Map<THREE.Mesh, () => void>()
   const gone = new WeakSet<THREE.Material>()
   const disposed = (event: { target: THREE.Material }) => { gone.add(event.target) }
-  function warmed(m: THREE.Material) {
+  function warmed(m: THREE.Material, light: THREE.Node<'vec3'>) {
     if (!(m instanceof THREE.MeshStandardNodeMaterial) || m.transparent) return m
     let copy = copies.get(m)
     if (!copy) {
@@ -70,18 +73,19 @@ export function fireLight(root: THREE.Group, worldSize: number) {
       // Three hashes emissiveNode as part of the program key. Keep the existing
       // graph and avoid changing the cache key of the unlit original.
       const original = (m.emissiveNode ?? materialEmissive) as THREE.Node<'vec3'>
-      copy.emissiveNode = vec3(original).add(warmth)
+      copy.emissiveNode = vec3(original).add(light)
       copies.set(m, copy)
       m.addEventListener('dispose', disposed)
     }
     return copy
   }
-  function warm(group: THREE.Object3D) {
+  function warm(group: THREE.Object3D, radius = reach) {
+    const light = radius === reach ? warmth : spill(radius)
     group.traverse(mesh => {
       if (!(mesh instanceof THREE.Mesh) || restore.has(mesh) || mesh.parent === root) return
       const original = mesh.material as THREE.Material | THREE.Material[]
       const materials = Array.isArray(original) ? original : [original]
-      const lit = materials.map(warmed)
+      const lit = materials.map(m => warmed(m, light))
       if (!lit.some((m, i) => m !== materials[i])) return
       const replacement = Array.isArray(original) ? lit : lit[0]
       mesh.material = replacement
