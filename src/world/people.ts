@@ -26,7 +26,7 @@ export interface WorldPerson {
   beam?: number
   /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
   long?: number
-  /** How far under `y` it stands (`Vehicle.contactHeight`), and how far over that its roof is, or the top of an open Zorb round it (m). */
+  /** How far under `y` it stands (`Vehicle.restHeight`), and how far over that its roof is, or the top of an open Zorb round it (m). */
   under?: number
   top?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */
