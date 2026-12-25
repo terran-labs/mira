@@ -785,6 +785,8 @@ export type ServerMessage =
        * else sees. Present, even empty, only from a room that accepts `creature` records.
        */
       creatures?: CreatureEventWire[]
+      /** Only one Chime visit can be active. Older rooms omit its vehicle. */
+      chimeVehicle?: WireVehicleKind
       /** This room relays shared Portal Gun pairs (`portal`, #37). Absent from older rooms. */
       portalSync?: true
       /** Active portals currently open in this room, replayed to late joiners (#37). */
@@ -864,7 +866,7 @@ export type ServerMessage =
   /** Result of a player report (#249): sent only back to the reporter. */
   | { type: 'report-result'; id: number; ok: boolean; status: ReportStatus; wait?: number }
   /** An animal's trip the room accepted, to everyone, its sender included. Older clients ignore it. */
-  | { type: 'creature'; e: CreatureEventWire }
+  | { type: 'creature'; e: CreatureEventWire; chimeVehicle?: WireVehicleKind }
   /** The bots start a tune on their horns (#1023), to everyone, the host included. Older clients ignore it. */
   | { type: 'tune'; e: HornTuneWire }
 

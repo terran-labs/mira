@@ -75,7 +75,7 @@ import { Yoink } from '../gear/yoink/Yoink'
 import { BigRed } from '../gear/BigRed'
 import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
-import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { agreedCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
 import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
@@ -3135,7 +3135,7 @@ export class NetClient implements System {
         this.roomHorn = msg.horn === true
         this.roomTunes = msg.tunes === true
         this.roomCreatures = Array.isArray(msg.creatures)
-        resetCreatureEvents((msg.creatures ?? []).flatMap(raw => decodeCreatureEvent(raw) ?? []))
+        resetCreatureEvents((msg.creatures ?? []).flatMap(raw => agreedCreatureEvent(raw, msg.chimeVehicle) ?? []))
         this.roomCanReport = msg.canReport === true
         this.uiDirty = true
         this.chargeAim.reset()
@@ -3265,7 +3265,7 @@ export class NetClient implements System {
         }
         break
       case 'creature': {
-        const e = decodeCreatureEvent(msg.e)
+        const e = agreedCreatureEvent(msg.e, msg.chimeVehicle)
         if (e) receiveCreatureEvent(e)
         break
       }

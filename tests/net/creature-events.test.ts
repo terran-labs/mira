@@ -6,10 +6,10 @@
  * that does not survive the wire.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { type Peer, Room } from '../../server/room'
+import { type Peer, Room, type RoomSnapshot } from '../../server/room'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_VISIT, agreedCreatureEvent, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
@@ -80,6 +80,53 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
+
+  const chime = (who: number) => trip(who, { plan: CREATURE_PLANS.fireChime, member: 0, end: now() + 4.5 })
+
+  it('answers the vehicle in the room, ignoring a proposed name and keeping the trip readable by older clients', () => {
+    const a = join('Driver'), b = join('Listener')
+    send(a.peer, { type: 'profile', kind: 'tank' })
+    place(a.peer, HERE)
+    const e = chime(a.id)
+    send(a.peer, { type: 'creature', e: encodeCreatureEvent(e), chimeVehicle: 'jet' })
+    for (const peer of [a.peer, b.peer]) {
+      const msg = peer.all('creature')[0]!
+      expect(decodeCreatureEvent(msg.e)).toEqual(e)
+      expect(agreedCreatureEvent(msg.e, msg.chimeVehicle)).toEqual({ ...e, chimeVehicle: 'tank' })
+    }
+  })
+
+  it('plays an older room’s unnamed visit and never treats arbitrary text or a different animal as a Chime name', () => {
+    const e = chime(1)
+    for (const name of [undefined, 'Driver', {}, 42]) expect(agreedCreatureEvent(encodeCreatureEvent(e), name)).toEqual(e)
+    const deer = trip(1)
+    expect(agreedCreatureEvent(encodeCreatureEvent(deer), 'jet')).toEqual(deer)
+  })
+
+  it('remembers the original vehicle for late arrivals after a switch and a room wake, only until the reply ends', () => {
+    let saved: RoomSnapshot
+    room = new Room('test', { now: () => clock, onPersist: s => { saved = s } })
+    const a = join('Driver')
+    const e = chime(a.id)
+    propose(a.peer, e)
+    expect(saved!.chime?.vehicle).toBe('buggy')
+    send(a.peer, { type: 'profile', kind: 'tank' })
+    const late = join('Late').peer.all('welcome')[0]!
+    expect(late.players.find(p => p.id === a.id)?.kind).toBe('tank')
+    expect(late.chimeVehicle).toBe('buggy')
+    const snapshot = saved!
+    clock += 4000
+    room = new Room('test', { now: () => clock })
+    room.restore(snapshot)
+    const wake = join('Later').peer.all('welcome')[0]!
+    expect(agreedCreatureEvent(wake.creatures![0], wake.chimeVehicle)).toEqual({ ...e, chimeVehicle: 'buggy' })
+    clock += 500
+    room = new Room('test', { now: () => clock })
+    room.restore(snapshot)
+    const over = join('Last').peer.all('welcome')[0]!
+    expect(over.chimeVehicle).toBeUndefined()
+    expect(over.creatures).toEqual([])
+  })
 
   it('says in its welcome that it agrees trips, and relays an accepted one to everyone, its sender included', () => {
     const a = join('A'), b = join('B')

@@ -25,6 +25,8 @@
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
 
+import { cleanKind, type WireVehicleKind } from './protocol'
+
 /** A patient person earned a visit: the animal walks over, looks and comes back. */
 export const CREATURE_VISIT = 1
 /** A vehicle is passing: the animal walks a few paces aside and back. Never fear. */
@@ -188,6 +190,8 @@ export interface CreatureEvent {
   z: number
   /** The person, or bot, the trip concerns: whose client sent it. */
   who: number
+  /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
+  chimeVehicle?: WireVehicleKind
   /** A goat's step aside: where it sets off from in whole quarter metres, and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
@@ -231,4 +235,14 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (Math.hypot(e.x - (fromX as number), e.z - (fromZ as number)) > 4 * GOAT_ASIDE_WALK) return null
   if (typeof after !== 'number' || !(after >= 0) || !(after < start)) return null
   return { ...e, from: [fromX as number, fromZ as number], after }
+}
+
+/** Only the room supplies a name. An older room still gives a valid trip. */
+export function agreedCreatureEvent(raw: unknown, vehicle: unknown): CreatureEvent | null {
+  const e = decodeCreatureEvent(raw)
+  if (e?.plan === CREATURE_PLANS.fireChime && e.kind === CREATURE_VISIT) {
+    const kind = cleanKind(vehicle)
+    if (kind) e.chimeVehicle = kind
+  }
+  return e
 }
