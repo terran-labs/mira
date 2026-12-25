@@ -24,8 +24,8 @@ import { sharedTerrain } from './sharedTerrain'
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
 // road or right where the vehicle drives off, or two players who arrive together and meet the animals in different places.
 const SEED = 373048, MOMENTS = 12
-/** In the first view of that seed's Desert there is nothing but steep sand, where nobody can live. Here there is room. */
-const DESERT_WITH_ROOM = 7
+/** Ahead of that seed's Desert start there is nothing but steep sand, where nobody can live. Here there is room. */
+const DESERT_WITH_ROOM = 90210
 const originalProfile = qualityProfile.value
 afterEach(() => {
   params.set(qualityProfile.def.id, originalProfile)

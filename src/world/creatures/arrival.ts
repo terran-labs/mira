@@ -58,6 +58,8 @@ const BEHIND = 10
  * chase camera's 80 degrees. A desktop shows the same strip between its tool list and its panel.
  */
 const UPRIGHT = .387
+/** How much of a home, about its middle, lies inside that picture with nothing built in front: half its room. Its animals keep mostly to that. */
+const SHOWN = .5
 /** An animal a metre large at a metre is this many times the 25 lines, of 1080, under which it is only a speck. */
 const MADE_OUT = 30
 /** The furthest a home is ever put, and how much further than its nearest a small animal's may be, metres. */
@@ -151,11 +153,11 @@ export class Arrival {
     return solid
   }
 
-  /** Whether anything built stands between the chase camera and a home, over the home's whole width. */
-  private walled(x: number, z: number, room: number): boolean {
+  /** Whether anything built stands between the chase camera and a disc round a home's middle. */
+  private walled(x: number, z: number, radius: number): boolean {
     const ex = this.x - this.hx * BEHIND, ez = this.z - this.hz * BEHIND
     const dx = wrapDelta(ex, x, this.data.size), dz = wrapDelta(ez, z, this.data.size), far = Math.sqrt(dx * dx + dz * dz)
-    for (let s = BEHIND; s < far; s += LOOK) if (this.walls.overlaps(ex + dx * s / far, ez + dz * s / far, room * s / far)) return true
+    for (let s = BEHIND; s < far; s += LOOK) if (this.walls.overlaps(ex + dx * s / far, ez + dz * s / far, radius * s / far)) return true
     return false
   }
 
@@ -164,9 +166,9 @@ export class Arrival {
     const { ahead, side } = this.from(x, z), away = Math.sqrt(ahead * ahead + side * side)
     const { near, far } = this.span(ask)
     if (away < near || away > far || !(ahead > 0)) return
-    // In front of the vehicle, no nearer its first path than the home is wide, and all of it inside an upright phone's picture.
+    // In front of the vehicle, no nearer its first path than the home is wide, and its middle inside an upright phone's picture.
     const off = side < 0 ? -side : side
-    if (off < PATH + ask.room || off + ask.room > UPRIGHT * (ahead + BEHIND) || !this.open(x, z, 1) || this.walled(x, z, ask.room)) return
+    if (off < PATH + ask.room || off + ask.room * SHOWN > UPRIGHT * (ahead + BEHIND) || !this.open(x, z, 1) || this.walled(x, z, ask.room * SHOWN)) return
     const up = ask.size * .5
     if (!this.sees(x, z, up)) return
     let shown = 0
@@ -187,7 +189,7 @@ export class Arrival {
     for (let i = 0, away = near; away <= far; away = near + 3 * ++i) for (let k = -BEARINGS; k <= BEARINGS; k++) {
       const t = k * BEARING_STEP, c = (1 - t * t) / (1 + t * t), s = 2 * t / (1 + t * t)
       const off = away * (s < 0 ? -s : s)
-      if (off < PATH + ask.room || off + ask.room > UPRIGHT * (away * c + BEHIND)) continue
+      if (off < PATH + ask.room || off + ask.room * SHOWN > UPRIGHT * (away * c + BEHIND)) continue
       // Which side is the seed's to say: a few metres' worth of luck, the same for everybody.
       out.push({
         x: this.x + away * (c * this.hx - s * this.hz), z: this.z + away * (c * this.hz + s * this.hx),
