@@ -995,13 +995,17 @@ async function main(): Promise<void> {
   const landPeople: WorldPerson[] = []
   setWorldPeople(() => {
     landPeople.length = 0
-    const p = slot.current.body.translation()
-    landPeople.push({ id: net?.id ?? 0, x: p.x, y: p.y, z: p.z })
-    if (net) for (const [id, r] of net.remotes) {
-      if (isBotId(id)) continue
-      const q = r.vehicle.body.translation()
-      landPeople.push({ id, x: q.x, y: q.y, z: q.z })
+    // Which way each faces and how big it is, so an animal that walks up stops beside the nose (#1065).
+    const person = (id: number, v: { body: { translation(): { x: number; y: number; z: number }; rotation(): { x: number; y: number; z: number; w: number } }; zorb?: { active?: boolean; radius?: number }; hullPlanRadius(): number }) => {
+      const p = v.body.translation(), q = v.body.rotation()
+      landPeople.push({
+        id, x: p.x, y: p.y, z: p.z,
+        heading: Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y)),
+        hull: v.zorb?.active && v.zorb.radius ? v.zorb.radius : v.hullPlanRadius(),
+      })
     }
+    person(net?.id ?? 0, slot.current)
+    if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
     return landPeople
   })
   // The bots this client drives now and then play a tune on their horns (#1023).

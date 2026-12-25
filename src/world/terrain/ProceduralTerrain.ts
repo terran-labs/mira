@@ -286,6 +286,8 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.update(this.game.time)
   }
   private fauna?: WorldFaunaHandle
+  /** False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one. */
+  private faunaClear?: (x: number, z: number, radius: number) => boolean
 
   private refreshFauna(): void {
     this.fauna?.dispose()
@@ -304,12 +306,13 @@ export class ProceduralTerrain implements Terrain {
     for (const o of this.lakeFloor?.obstacles() ?? []) {
       rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
     }
+    this.faunaClear = (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
     this.fauna = createWorldFauna({
       data: this.data,
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
-      clear: (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r),
+      clear: this.faunaClear,
       lakeHabitat: this.lakeFloor?.habitat(),
     })
   }

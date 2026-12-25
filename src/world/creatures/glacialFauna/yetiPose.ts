@@ -1,0 +1,125 @@
+import * as THREE from 'three/webgpu'
+import { carryHead, placeOf } from '../chain'
+import type { CreatureMember } from '../plan'
+import type { CreaturePose, CreatureGround } from '../pose'
+import type { CreatureRig } from '../rig'
+import { smooth } from '../worldFauna/sculpt'
+import type { BipedBuild, YetiLook } from './yeti'
+import { pressSnow } from './yetiHands'
+import type { YetiSkeleton } from './yetiSkeleton'
+
+const { sin, cos, PI } = Math
+const { lerp, clamp } = THREE.MathUtils
+
+/** Both steps are reversible functions of sit. A planted foot never interpolates
+ * between two points on the snow. The hips lower first to keep the ankle in reach. */
+function sitDown(pose: CreaturePose, scale: number, tall: number, sit: number, ground?: CreatureGround) {
+  const seat = (ground ? ground(pose.x, pose.z) : pose.y) - (1.05 - .225 * tall) * scale
+  pose.y = lerp(pose.y, seat, smooth(sit, 0, 1))
+  for (const [i, foot] of pose.feet.entries()) {
+    const progress = smooth(sit, .18 + .36*i, .54 + .36*i)
+    if (!progress) continue
+    const step = .67 * scale * progress
+    foot.x += pose.hx * step
+    foot.z += pose.hz * step
+    foot.swing = progress === 1 ? 0 : progress
+    foot.stance = progress === 1 ? 1 : 0
+    foot.lift = 0
+    if (ground) foot.y = ground(foot.x, foot.z)
+  }
+}
+
+export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild) {
+  const forest = build.forest
+  const angles = new THREE.Euler(), wanted = new THREE.Quaternion(), frame = new THREE.Quaternion()
+  const mouth = new THREE.Vector3(.332, -.143, 0), at = new THREE.Vector3()
+  function posture(pose: CreaturePose, member: CreatureMember, v: YetiLook, ground?: CreatureGround) {
+    rig.tread = ground
+    const scale = member.spec.scale
+    if (v.sit > 0) sitDown(pose, scale, build.tall, v.sit, ground)
+    // The walking rig points a lifted foot down. A Yeti has a long forefoot,
+    // so let its toes unroll from the ball and clear the uphill edge as well.
+    for (const [i, { toes }] of b.limbs.entries()) {
+      const foot = pose.feet[i], swing = sin(PI * foot.swing)
+      toes.rotation.z = .41 * swing
+      if (!swing) continue
+      let height = .14 * scale * swing
+      if (ground) {
+        const x = foot.x + .34 * scale * foot.hx, z = foot.z + .34 * scale * foot.hz
+        const dx = .13 * scale * foot.hz, dz = .13 * scale * foot.hx
+        const snow = Math.max(ground(x - dx, z + dz), ground(x + dx, z - dz))
+        const rise = snow - (foot.y - foot.lift)
+        if (Number.isFinite(rise) && rise > 0) height += rise * Math.min(1, swing / .75)
+      }
+      if (height > foot.lift) {
+        foot.y += height - foot.lift
+        foot.lift = height
+      }
+    }
+  }
+
+  function animate(t: number, v: YetiLook) {
+    const sit = clamp(v.sit, 0, 1), pace = clamp(v.pace, 0, 1)*(1-sit), carry = clamp(v.carry, 0, 1)
+    const huddle = v.huddle*(1-carry), play = v.play*(1-sit)*(1-pace)*(1-carry), wave = v.wave*(1-pace)*(1-carry)
+    const step = 2*PI*v.stride, sway = sin(step+.43)*pace, twist = cos(step-.29)*pace
+    const breath = sin(1.26*t+.26*sin(.54*t))
+    const bounce = play * (.5+.5*sin(3.3*t)) ** 2
+    const lowerChild = v.lower ?? 0, glance = v.glance ?? 0
+    const fold = 4 * sit * (1 - sit)
+    const press = v.pat ? pressSnow(t, v) : 0
+    const cue = v.cue
+    const idle = (1-v.alert)*(1-pace)*(1-huddle)*(1-press)
+    const scan = (lag: number) => .39*Math.tanh(2.2*sin((t-lag)*.31+.49*sin(.43*(t-lag))))*idle
+    const limit = forest ? 1.85 : .82
+    const meet = v.meet ?? 0
+    const look = (part: 'head' | 'chest' | 'neck' | 'eyes', lag: number) => {
+      const free = clamp(v.gaze?.[part] ?? v.turn, -limit, limit) * v.alert + scan(lag)
+      // The child's feet still face forward. Turn the shoulders under the
+      // neck and let the pupils finish the last part of the turn.
+      if (!meet) return free
+      const face = meet < 0 ? 1.58 : -1.29
+      return lerp(free, part === 'neck' ? .8*face : part === 'eyes' ? 1.1*face : face, Math.abs(meet))
+    }
+    b.pelvis.position.set(0, -.125*bounce-(forest ? .045 : .012)*pace, (forest ? .059 : .038)*sway)
+    b.pelvis.rotation.set(.036*sway, .062*twist, 0)
+    b.spine.spread(-.28*lowerChild-.14*twist+(forest ? .39 : .17)*look('chest', .33)+.48*play*sin(t*1.25),
+      -.069*pace-.37*fold-.105*sit-.24*huddle-.08*build.stoop+.019*breath-.09*bounce-.19*press-.34*lowerChild - (cue?.lean ?? 0),
+      .052*sway+.27*press+.25*lowerChild + (cue?.sway ?? 0))
+    b.chest.position.y = (.34 + .011 * breath) * build.tall
+    const pitch = -.04-.35*press+.46*glance-.17*fold-.14*huddle-.036*build.stoop+.075*v.alert+.031*pace*sin(2*step)-.57*meet - (cue?.nod ?? 0)
+    const roll = .28*v.tilt+.11*glance+.11*play*sin(2.1*t) + (cue?.tilt ?? 0)
+    b.cervical.spread(.47*look('neck', .17), pitch-.12*huddle, -.05*sway+.3*roll)
+    placeOf(b.chest, b.root, at, frame)
+    wanted.setFromEuler(angles.set(roll, lerp(look('head', .065), -1.17*glance, Math.abs(glance)), pitch-.33*huddle,'YZX')).premultiply(frame.invert())
+    carryHead(b.cervical, b.skull, mouth, wanted, .86)
+    b.gaze.position.z = -.018 * clamp(look('eyes', 0)-.84*look('head', .065), -1, 1)
+    // Keep the snow in sight on the way down, then meet the parent's eyes.
+    const snow = v.watchSnow ?? 0
+    const watching = smooth(Math.max(snow, Math.abs(meet)), 0, .28)
+    b.gaze.position.y = -.028 - .009 * snow
+    const blink = (1-watching)*smooth(cos(t*1.07+.31*sin(.63*t)), .988, .9998)
+    b.lids.position.y = b.gaze.position.y
+    b.lids.position.z = b.gaze.position.z
+    b.lids.rotation.z = b.lidArc * (1 - blink) * (1 - .13 * huddle)
+    const opening = clamp(cue?.voiceOpen ?? 0, 0, 1)
+    b.jaw.rotation.z = .075*v.alert-.055*play*(.5+.5*sin(t*2.9))-.009*(1+breath) - .22 * opening
+    for (const [i, limb] of b.arms.entries()) {
+      const { s, clavicle, upper, lower, foot, thumb, fingers } = limb
+      const hello = s > 0 ? wave : 0
+      const fling = play*(.5+.5*sin(t*3.3+i*PI))
+      const swing = (forest ? .46 : .36)*pace*sin(step-1.95)*s
+      const lifting = s > 0 ? carry : 0
+      clavicle.rotation.set(-s*(.68*hello+.22*fling), s*.09*pace*sin(step), .075*lifting)
+      let fwd = lerp(-.09+swing, .62, sit)
+      fwd = lerp(fwd, .73, huddle)
+      const out = lerp(forest ? .13+.028*pace : .19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
+      upper.rotation.set(-s*out, 0, fwd)
+      const bend = lerp(lerp(forest ? .28+.11*pace : .35+.16*pace, .94, sit), 1.64, huddle)
+      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle), lerp(bend, .67, hello))
+      foot.rotation.set(0, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
+      fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
+      thumb.rotation.x = -s*(.19+.32*lifting)
+    }
+  }
+  return { posture, animate }
+}
