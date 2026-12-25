@@ -1220,7 +1220,7 @@ async function main(): Promise<void> {
       const looks: readonly number[] = tier > 0 ? BED_LOOKS.near : BED_LOOKS.phone, expected = want.arm > 0 && looks.includes(want.view === 'desert' ? 1 : 0)
       const keys = new Set<string>()
       play.scene.traverse((o: any) => { for (const m of [o.material ?? []].flat()) { const k = String(m.customProgramCacheKey?.() ?? ''); if (k.startsWith('terrain')) keys.add(k) } })
-      const ground = [...keys], broken = ground.some(k => k.includes(':beds')), profile = resolvedQualityProfile(), off = drive ? 0 : V.distanceTo(eye)
+      const ground = [...keys], broken = ground.some(k => /^terrain:(\d+)/.exec(k)?.[1].at(-2) === '1'), profile = resolvedQualityProfile(), off = drive ? 0 : V.distanceTo(eye)
       if (steep < 0) steep = steepShare()
       const seen = { ...want, level, tier, arm, profile, broken, expected, off: +off.toFixed(2), steep, ground }
       ;(window as any).__bed898seen = seen

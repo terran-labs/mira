@@ -408,7 +408,6 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
   // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
-  'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
