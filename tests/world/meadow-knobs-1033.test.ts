@@ -11,8 +11,8 @@
  *  - a knob whose foot takes a wall's shade when the land light is switched in play (#954), a dark or light
  *    ring round the rock that a rebuild would not have.
  *
- * Every Alpine world with lakes throughout gets the knobs, saved and shared ones too (#1054), so
- * there is no older seat to hold in place here.
+ * Every Alpine world with outcrops gets the knobs, saved and shared ones too (#1054), so there is
+ * no older seat to hold in place here. The first basin world's are held in sierra-outcroppings.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
