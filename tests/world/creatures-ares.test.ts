@@ -13,12 +13,16 @@ import { params } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { SPAWN_FLAT_RADIUS } from '../../src/world/terrain/generate'
+import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
 import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { Arrival } from '../../src/world/creatures/arrival'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { planAres, SKIMMERS, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
 import { newSkimmerState, newTumblerState, skimmerPose, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [373048, 1, 4242, 90210]
@@ -238,3 +242,42 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
     } finally { world.fauna.dispose() }
   })
 })
+
+// The home in the first view (#863) lies between the pad, the roads and the way a vehicle drives off. The tumblers kept to their
+// 17 m, but the skimmers circle the tumblers' line and not the middle, so they reached 28 m: at two of these starts they flew
+// over a road's verge. Two hours of each, because their circles and the round never line up twice.
+it('keeps every animal of the home in the first view off the pads, the verges and the way ahead, wing tips included', () => {
+  const faults: string[] = []
+  let homes = 0
+  for (const seed of [373048, 4242, 90210, 1, 2, 7, 13, 41, 77, 1009, 349433, 894493]) {
+    const { data, sampler, ground } = worldOf(seed), { size } = data, arrival = new Arrival(data, sampler)
+    setDayClock(() => START)
+    const fauna = createAresFauna({ data, arrival, sampler, liquidHeightAt: () => 0, game: { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false } as unknown as Game })
+    const plan = fauna.plan
+    fauna.dispose()
+    if (!arrival.taken || !plan) continue
+    homes++
+    const n = data.resolution, half = size / 2
+    const roadAt = (x: number, z: number) => {
+      const u = (wrapDelta(0, x, size) + half) / data.cell, v = (wrapDelta(0, z, size) + half) / data.cell, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j
+      const at = (p: number, q: number) => data.roadDist[Math.min(n - 1, q) * n + Math.min(n - 1, p)]
+      return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b
+    }
+    const pads = [arrival, ...data.layout.spawns], tumbler = newTumblerState(), skimmer = newSkimmerState()
+    const least = { road: Infinity, pad: Infinity, path: Infinity }
+    // Half a wing span, and a tumbler from its middle to its nose, metres.
+    const look = (x: number, z: number, body: number) => {
+      least.road = Math.min(least.road, roadAt(x, z) - body - ROAD_FLAT_HALF)
+      for (const pad of pads) least.pad = Math.min(least.pad, Math.hypot(wrapDelta(pad.x, x, size), wrapDelta(pad.z, z, size)) - body - SPAWN_FLAT_RADIUS)
+      const dx = wrapDelta(arrival.x, x, size), dz = wrapDelta(arrival.z, z, size)
+      if (dx * arrival.hx + dz * arrival.hz > 0) least.path = Math.min(least.path, Math.abs(dz * arrival.hx - dx * arrival.hz) - body - 4)
+    }
+    for (let t = START; t < START + 7200; t += .5) {
+      for (let i = 0; i < TUMBLERS; i++) { tumblerPose(plan, i, t, ground, tumbler); look(tumbler.x, tumbler.z, .65) }
+      for (let j = 0; j < SKIMMERS; j++) { skimmerPose(plan, j, t, 12, ground, skimmer); look(skimmer.x, skimmer.z, 1.07) }
+    }
+    for (const [what, spare] of Object.entries(least)) if (spare < 0) faults.push(`seed ${seed}: ${(-spare).toFixed(1)} m over the ${what}`)
+  }
+  expect(faults).toEqual([])
+  expect(homes, 'starts with a home in the first view').toBeGreaterThanOrEqual(4)
+}, 60_000)
