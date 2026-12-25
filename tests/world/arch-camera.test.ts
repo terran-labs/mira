@@ -4,8 +4,9 @@
  *
  * What must stay true: whatever comes first, the room's answer or the new ground, a held car stays in
  * the far ring and is never put on the landing (it was, and its driver was let go with the camera
- * standing beside the car); and the car stands in the view exactly as it did, also when its driver was
- * looking off to one side and down, where a camera that starts again behind the car would show.
+ * standing beside the car); the car stands in the view exactly as it did, also when its driver was
+ * looking off to one side and down, where a camera that starts again behind the car would show; and the
+ * picture in the ring never hides a driver's own car from them.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Matrix4, Object3D, PerspectiveCamera, Quaternion, Vector3 } from 'three/webgpu'
@@ -16,6 +17,7 @@ import { NetClient } from '../../src/net'
 import type { Terrain } from '../../src/world/Terrain'
 import { ArchTransit, type TransitVehicle } from '../../src/world/arch/archTransit'
 import { ARCH_OPENING_HEIGHT, ARCH_RING_RADIUS, type PortalPose } from '../../src/world/arch/contract'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 
 const DT = 1 / 60, SPEED = 16, REST = 0.9, FAR_GROUND = 40
 const NEAR: PortalPose = { p: [0, ARCH_OPENING_HEIGHT / 2, 0], n: [0, 0, 1], up: [0, 1, 0] }
@@ -123,6 +125,37 @@ describe('a held car', () => {
     answer()
     swap()
     expect(at.distanceTo(LANDING.position)).toBeLessThan(5)
+  })
+})
+
+describe('the picture in the ring', () => {
+  it('does not hide a car from its own driver, who parks or backs up with the ring between them', () => {
+    const lens = new PerspectiveCamera(60), object = new Object3D(), opening = new Object3D()
+    const car = { object, hullPlanRadius: () => 2.5, zorb: { active: false, radius: 0 } }
+    const arch = Object.assign(Object.create(WorldArch.prototype), {
+      options: { vehicle: () => car }, game: { camera: lens }, terrain: {}, v: new Vector3(), aperture: NEAR, face: NEAR, front: true, entered: true,
+      view: { apertureMesh: opening, isReleasing: false, setSide: () => {}, update: () => { opening.visible = true } },
+    }) as WorldArch
+    /** Whether the picture is drawn, for a camera and a car this far right of the ring's middle and out of its front, metres. */
+    const pictured = (camera: [right: number, out: number], parked: [right: number, out: number]) => {
+      lens.position.set(camera[0], 4, camera[1])
+      object.position.set(parked[0], REST, parked[1])
+      arch.update(DT)
+      return opening.visible
+    }
+    for (const side of [1, -1]) {
+      expect(pictured([0, 19 * side], [0, 10 * side])).toBe(true)
+      // More than once: it was right only until the camera had come out for the first time.
+      for (let i = 0; i < 2; i++) {
+        expect(pictured([0, 5 * side], [0, -4 * side])).toBe(false)
+        expect(pictured([0, -5 * side], [0, -14 * side])).toBe(true)
+      }
+      // The car's middle is behind the ring's stone, and its near side is still in the opening.
+      expect(pictured([0, 10 * side], [23, -10 * side])).toBe(false)
+      // Past the ring altogether.
+      expect(pictured([0, 10 * side], [30, -10 * side])).toBe(true)
+      expect(pictured([40, 5 * side], [40, -4 * side])).toBe(true)
+    }
   })
 })
 
