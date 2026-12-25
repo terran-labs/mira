@@ -1752,6 +1752,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const bowls = tallWall && T.shelfGrade > 0 && T.rampGrade > 0
       ? gates.map(g => ({ x: g.x + g.ux * g.length, z: g.z + g.uz * g.length, top: T.rampGrade * g.length }))
       : []
+    const foldAt = (xN: number, zN: number) => {
+      const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
+      return fold < 0 ? -fold : fold
+    }
     for (let j = 0; j < fineN; j++) {
       const zN = (j * fineCell) / size
       for (let i = 0; i < fineN; i++) {
@@ -1766,6 +1770,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         const wide = pperlin(xN * 5, zN * 5, pSeed + 1, 5, 5)
         const tall = pperlin(xN * 4, zN * 4, pSeed + 2, 4, 4)
         const horn = hornW ? hornW[k] : 0
+        // The ribs' folds at this cell, read by the rock and twice by a horn; -1 until first asked for.
+        let foldOff = -1
         let t = d / wHere
         // Spurs and the gullies between them on the flanks, fading out toward the crest line.
         t *= 1 + (spur - 1) * (1 - t)
@@ -1787,6 +1793,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           for (const g of gates) {
             let dx = i * fineCell - size / 2 - g.x, dz = j * fineCell - size / 2 - g.z
             dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            // Most cells are far from most gates, where the gate shuts nothing.
+            const far = g.length + 24 + T.padGateWidth + 41
+            if (dx > far || dx < -far || dz > far || dz < -far) continue
             const run = clamp(dx * g.ux + dz * g.uz, -24, g.length)
             const off = Math.hypot(dx - run * g.ux, dz - run * g.uz)
             const shut = smoothstep(T.padGateWidth, T.padGateWidth + 40, off)
@@ -1795,6 +1804,8 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           if (T.homeWall > 0) for (const pad of options.pads) {
             let dx = i * fineCell - size / 2 - pad.x, dz = j * fineCell - size / 2 - pad.z
             dx -= size * Math.round(dx / size); dz -= size * Math.round(dz / size)
+            const far = T.homeWall + 81
+            if (dx > far || dx < -far || dz > far || dz < -far) continue
             const home = 1 - smoothstep(T.homeWall, T.homeWall + 80, Math.hypot(dx, dz))
             if (home > walled) walled = home
           }
@@ -1895,8 +1906,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           let u = (t - t3) / (1 - t3)
           // Ribs and the couloirs between them, deepest at the foot of the face, none at the crest.
           if (T.arete > 0) {
-            const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
-            const off = fold < 0 ? -fold : fold
+            const off = foldOff < 0 ? (foldOff = foldAt(xN, zN)) : foldOff
             u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
           }
           // How tall this massif's peak stands: the summit height, less on some massifs than others,
@@ -1927,8 +1937,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         if (horn > 0) {
           let u = t
           if (T.arete > 0) {
-            const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
-            const off = fold < 0 ? -fold : fold
+            const off = foldOff < 0 ? (foldOff = foldAt(xN, zN)) : foldOff
             u *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * u)
           }
           const stature = T.summit * (0.72 + 0.28 * smoothstep(-0.35, 0.35, tall))
@@ -1944,8 +1953,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           let own = hornU ? hornU[k] : 0
           if (own > 0) {
             if (T.arete > 0) {
-              const fold = pperlin(xN * 22, zN * 22, pSeed + 7, 22, 22) + 0.5 * pperlin(xN * 45, zN * 45, pSeed + 8, 45, 45)
-              const off = fold < 0 ? -fold : fold
+              const off = foldOff < 0 ? (foldOff = foldAt(xN, zN)) : foldOff
               own *= 1 - T.arete * (off > 0.5 ? 1 : off / 0.5) * (1 - 0.7 * own)
             }
             // A home mountain stands at nine tenths of the summit height or more. From 250 m off on

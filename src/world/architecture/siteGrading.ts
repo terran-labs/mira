@@ -50,7 +50,9 @@ interface Lane {
   readonly sideTaper: number
 }
 interface Terrace { readonly x: number; readonly z: number; readonly r: number; readonly taper: number }
-interface RampCut { readonly pts: readonly (readonly [number, number, number])[]; readonly halfWidth: number }
+interface RampCut { readonly pts: readonly (readonly [number, number, number])[]; readonly halfWidth: number
+  /** The box round the segments low enough to cut the ground, x then z: least, greatest. */
+  readonly box: readonly [number, number, number, number] }
 
 export interface SiteGrade {
   /** Where a driver arrives: a level disc on a lane, (dx, dz) pointing away from the ramp it faces. */
@@ -156,10 +158,12 @@ export function planSiteGrade(
     terraces.push({ x, z, r: t.r + 3, taper })
     radius = Math.max(radius, Math.hypot(x - cx, z - cz) + t.r + 3 + taper)
   }
-  const cuts: RampCut[] = f.ramps.map(r => ({
-    pts: r.pts.map(p => { const [x, z] = toW(p[0], p[2]); return [x, y + p[1], z] as const }),
-    halfWidth: r.halfWidth,
-  }))
+  const cuts: RampCut[] = f.ramps.map(r => {
+    const pts = r.pts.map(p => { const [x, z] = toW(p[0], p[2]); return [x, y + p[1], z] as const })
+    const low = pts.filter((p, k) => p[1] - y <= CUT_UNDER || (k > 0 && pts[k - 1][1] - y <= CUT_UNDER) || (k + 1 < pts.length && pts[k + 1][1] - y <= CUT_UNDER))
+    const xs = low.map(p => p[0]), zs = low.map(p => p[2])
+    return { pts, halfWidth: r.halfWidth, box: [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)] as const }
+  })
   return { cx, cz, y, plinthRadius, plinthTaper, lanes, terraces, cuts, radius }
 }
 
@@ -264,6 +268,8 @@ export function gradeAt(g: SiteGrade, px: number, pz: number, d = Math.hypot(px 
   return { w, target, laneCore }
 }
 
+/** A ramp cuts the ground only along segments with an end this close to the site's level, metres. */
+const CUT_UNDER = 4
 function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number, cell: number): number {
   if (d > g.radius) return h
   const { w, target, laneCore } = gradeAt(g, px, pz, d)
@@ -278,11 +284,12 @@ function gradeHeight(g: SiteGrade, px: number, pz: number, d: number, h: number,
     // Most of a site is far from most ramps: outside a segment's box by more than that is out of
     // its reach. The millimetre keeps rounding from ever deciding it.
     const far = reach + 1e-3
+    if (px < r.box[0] - far || px > r.box[1] + far || pz < r.box[2] - far || pz > r.box[3] + far) continue
     for (let k = 0; k + 1 < r.pts.length; k++) {
       const a = r.pts[k], b = r.pts[k + 1]
       if (px < Math.min(a[0], b[0]) - far || px > Math.max(a[0], b[0]) + far
         || pz < Math.min(a[2], b[2]) - far || pz > Math.max(a[2], b[2]) + far) continue
-      if (a[1] - g.y > 4 && b[1] - g.y > 4) continue
+      if (a[1] - g.y > CUT_UNDER && b[1] - g.y > CUT_UNDER) continue
       const sx = b[0] - a[0], sz = b[2] - a[2], len2 = sx * sx + sz * sz || 1
       const t = Math.max(0, Math.min(1, ((px - a[0]) * sx + (pz - a[2]) * sz) / len2))
       if (Math.hypot(px - a[0] - t * sx, pz - a[2] - t * sz) > reach) continue

@@ -40,7 +40,9 @@ export function nearestImage(v: number, ref: number, size: number): number {
 
 /** Shortest signed distance from `from` to `to` along one axis of the wrapping world. */
 export function wrapDelta(from: number, to: number, size: number): number {
-  return wrapCoord(to - from, size)
+  // Most pairs are already nearest: answered here, without the checks wrapCoord makes. Anything odd falls through.
+  const d = to - from, half = size * 0.5
+  return d >= -half && d < half && d !== 0 ? d : wrapCoord(d, size)
 }
 
 /** Shortest distance between two points on the wrapping world. */
