@@ -136,7 +136,8 @@ function bake(grid: BenchGrid): BenchGround | null {
       data[4 * at] = Math.round(Math.min(1, Math.max(0, (s + BENCH_RANGE) / (2 * BENCH_RANGE))) * 255)
       data[4 * at + 3] = across[at]
       if (floor[at] === floor[at] && height(i, j) > floor[at] + 1.5) data[4 * at + 2] = 255
-      if (grad[at] >= CREST_GENTLE || s < BENCH_RANGE * 0.5) continue
+      // A shelf's surroundings are drivable ground; a ledge's are the steep rock itself, right up to its edge.
+      if (grad[at] >= CREST_GENTLE || s < (across[at] > 0 ? 0 : BENCH_RANGE * 0.5)) continue
       let steep = 0
       for (let dj = -r; dj <= r; dj++) {
         for (let di = -r; di <= r; di++) {

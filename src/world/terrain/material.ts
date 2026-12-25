@@ -2998,9 +2998,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               ground.assign(mix(ground, granite, slab))
             })
             out.assign(mix(out, ground, tread.mul(amount)))
-            // The meadow just outside a ledge follows the mesh normal, so it would end in steps along the triangles: rock there.
-            const green = smoothstep(0, 0.03, out.y.sub(max(out.x, out.z))).mul(step(LEDGE_LIP / 255 / 2, bench.w))
-            out.assign(mix(out, mix(granite, scree, 0.3), green.mul(float(1).sub(tread)).mul(float(1).sub(smoothstep(3.5, 5.5, e))).mul(amount)))
+            // How much of the ground is turf, olive to straw: turf has half as much blue as green, rock nearly as much.
+            const turfHere = float(1).sub(smoothstep(0.58, 0.76, out.z.div(max(out.y, 0.001)))).mul(float(1).sub(tread)).toVar()
+            // The meadow outside a ledge follows the mesh normal and ended in a painted stripe beside it (seed 894493
+            // at 267, 172): it thins out over the last few metres instead, in patches, and is gone at the edge.
+            const kept = smoothstep(2, 5.5, edge.add(tuftNoise.mul(2.2)).add(nL.mul(1.2)).add(n2.mul(0.5)))
+            const thinned = float(1).sub(kept).mul(float(1).sub(smoothstep(5, BENCH_RANGE - 1, edge))).mul(step(LEDGE_LIP / 255 / 2, bench.w))
+            // Nor does it run on up a crest: turf there gives way as soon as the crest begins, wider than the bare rock below.
+            const onCrest = smoothstep(0.06, 0.4, bench.y.mul(tuftNoise.mul(0.8).add(n2.mul(0.3)).add(1)))
+            out.assign(mix(out, mix(granite, scree, 0.3), turfHere.mul(max(thinned, onCrest)).mul(amount)))
             // Beyond the edge: talus heaped at the foot of the riser, broken rock and grit over the lip,
             // a little darker where it turns down into shade.
             const band = smoothstep(-0.4, 0.4, e).mul(float(1).sub(smoothstep(1.2, 3.6, e.add(n2.mul(0.8))))).toVar()
