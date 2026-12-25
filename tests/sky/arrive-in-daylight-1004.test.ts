@@ -5,8 +5,9 @@
  * The bugs these catch: the first player into a world is set down at its pad in the dark, or
  * with dusk minutes away; a second player joining a room moves the sun for the first; a reload
  * or a link that names its hour has that hour replaced; a player joining a public world while its
- * pad is in night starts in the dark, in water or off the road; an invited friend is sent away
- * from the player who invited them.
+ * pad is in night starts in the dark, in water, off the road or in a canyon's shade; an invited
+ * friend is sent away from the player who invited them, or set down in the dark beside nobody,
+ * because everyone there has dropped and the room only keeps their places.
  *
  * Nothing here pins an hour. The window comes from the registry: `sun.arrivalHour` and its
  * range, `sun.nightShare` and the day length in effect, so retuning any of them moves the
@@ -22,7 +23,7 @@ import { emptyInputLike } from '../net/helpers'
 import { type Peer, Room } from '../../server/room'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
-  SUNRISE_HOUR, SUNSET_HOUR, arrivalSetsClock, daylightLeft, isDaylight, localHourAt, setArrivalClock,
+  SUNRISE_HOUR, SUNSET_HOUR, arrivalSetsClock, daylightLeft, isDaylight, localHourAt, setArrivalClock, sunToward,
 } from '../../src/world/sky/arrival'
 import { bindDayClock, currentHour, effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunArrivalHour } from '../../src/world/sky/dayParams'
@@ -33,6 +34,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { sunReaches } from '../../src/world/terrain/daySeat'
 import { wrapDistance } from '../../shared/wrap'
 import { linkInvitesTo } from '../../src/core/roomAddress'
 import { inviteAddress } from '../../src/ui/LobbyAddress'
@@ -66,7 +68,7 @@ function padOf(planet: string, seed: number) {
 }
 
 /** Joins a room through the real placement code, on this ground, and says where the player was set down. */
-function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'universe' | 'private', invited = false) {
+function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'universe' | 'private', invited = false, dropped: number[] = []) {
   const { pad, data, sampler } = world, sea = worldLavaAltitude.value
   const teleport = vi.fn()
   const wet = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, sea) > sampler.heightAt(x, z)
@@ -74,7 +76,7 @@ function joinRoomOn(world: ReturnType<typeof padOf>, roomKind: 'public' | 'unive
   Object.assign(net, {
     id: 2, slot: 0, kind: 'buggy', roomKind, game: { host: 1 }, conn: { state: 'open' }, welcomed: true,
     arrivalSpawnNeeded: true, pendingPadStack: null, spotNormal: new THREE.Vector3(),
-    players: new Map([[1, { id: 1 }], [2, { id: 2 }]]), remotes: new Map(), bots: null,
+    players: new Map([[1, { id: 1 }], [2, { id: 2 }]]), dropped: new Set(dropped), remotes: new Map(), bots: null,
     ctx: {
       player: { teleport, restHeight: () => 1, body: { setLinvel: vi.fn() } }, game: { time: 1 },
       terrain: {
@@ -119,10 +121,14 @@ describe('the first player into a world arrives in daylight', () => {
           const joiner = joinRoomOn(pad, 'public')
           expect(isDaylight(localHourAt(sun, joiner.at.x, pad.size)), what).toBe(true)
           expect(joiner.wet, what).toBe(false)
+          const height = (x: number, z: number) => pad.sampler.heightAt(x, z)
+          expect(sunReaches(height, joiner.at.x, joiner.at.z, sunToward(sun, joiner.at.x, joiner.at.z, pad.size), pad.size), `${what}: sun on the seat`).toBe(true)
           // With friends: the invited, and anyone in a room that is not public, start by the pad.
           expect(joinRoomOn(pad, 'public', true).fromPad, what).toBeLessThan(30)
           expect(joinRoomOn(pad, 'private').fromPad, what).toBeLessThan(30)
           expect(joinRoomOn(pad, 'universe').fromPad, what).toBeLessThan(30)
+          // Unless everyone there has dropped: then there is nobody to start beside in the dark.
+          expect(isDaylight(localHourAt(sun, joinRoomOn(pad, 'public', true, [1]).at.x, pad.size)), what).toBe(true)
           expect(currentHour(), what).toBe(sun)
         }
         // By day everyone starts at the pad.
@@ -186,6 +192,20 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
   }
   const hello = (name: string, world: Record<string, number>) =>
     JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, name, params: world })
+
+  it('the room tells a newcomer whose places it is only keeping', () => {
+    const room = new Room('held', { now: () => now * 1000 })
+    const first = new FakePeer(), second = new FakePeer(), third = new FakePeer()
+    room.connect(first)
+    room.receive(first, JSON.stringify({ ...JSON.parse(hello('A', {})), token: '0123456789abcdef0123456789abcdef' }))
+    room.connect(second)
+    room.receive(second, hello('B', {}))
+    expect(second.welcome().held).toBeUndefined()
+    room.disconnect(first)
+    room.connect(third)
+    room.receive(third, hello('C', {}))
+    expect(third.welcome().held).toEqual([first.welcome().id])
+  })
 
   it('the room keeps the first player\'s clock when a second arrives with another', () => {
     const room = new Room('daylight', { now: () => now * 1000 })

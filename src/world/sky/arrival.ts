@@ -17,9 +17,9 @@
  */
 import { params } from '../../../shared/params'
 import { sunArrivalHour } from './dayParams'
-import { anchorRealTime, cyclePhaseFromSolarHour, effectiveNightShare, realTimeOn } from './dayCycle'
-import { sunSpatialScale, sunTimeOfDay } from './skyParams'
-import { wrapHour } from './skyMath'
+import { anchorRealTime, currentDeclination, cyclePhaseFromSolarHour, dayNow, effectiveNightShare, realTimeOn } from './dayCycle'
+import { sunAzimuth, sunSpatialScale, sunTilt, sunTimeOfDay } from './skyParams'
+import { solarCoordinates, sunDirection, type Vec3, wrapHour } from './skyMath'
 
 /** Solar sunrise and sunset, the hours the day clock's pacing is built round (dayCycle.ts). */
 export const SUNRISE_HOUR = 6, SUNSET_HOUR = 18
@@ -36,6 +36,13 @@ export function longitudeHours(x: number, size: number, scale: number = sunSpati
 /** The local solar hour at `x` when the planet's hour is `planetHour`. */
 export function localHourAt(planetHour: number, x: number, size: number, scale: number = sunSpatialScale.value): number {
   return wrapHour(planetHour + longitudeHours(x, size, scale))
+}
+
+const _solar = { longitude: 0, latitude: 0 }
+/** Unit vector toward the sun from the ground at (x, z), as the sky there draws it (Environment.ts). */
+export function sunToward(planetHour: number, x: number, z: number, size: number, out: Vec3 = [0, 0, 0]): Vec3 {
+  solarCoordinates(x, z, size, sunSpatialScale.value, sunTilt.value, _solar)
+  return sunDirection(localHourAt(planetHour, x, size), _solar.latitude * 180 / Math.PI, sunAzimuth.value, out, currentDeclination(dayNow()))
 }
 
 /** True while the sun is up at a local solar hour. */
