@@ -1879,10 +1879,10 @@ export class ChaseCamera implements System {
     if (this.cinematic) {
       const camera = this.game.camera, c = this.cinematic, k = ease(dt, 2)
       this.restoreVisibility()
-      // Keep the shot above the ground even if the script asks for a point inside a hill.
-      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
+      // Keep the shot above the ground (or cave floor when inside a cavern) even if the script asks for a point inside rock.
+      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z, c.position.y) + camClearance.value + 1)
       camera.position.lerp(this.desired.set(c.position.x, y, c.position.z), k)
-      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z, c.position.y) + camClearance.value)
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.

@@ -187,6 +187,40 @@ export function deriveOpeningParams(seed: number, kind: CavernKind, look: number
   }
 }
 
+/**
+ * Grand Glacial Yeti home cavern village metadata (#1272): anchors the Yeti civilization directly
+ * to the largest dry Glacial cave opening, with an enlarged vaulted interior hall, a natural rock
+ * convection chimney straight above the interior hearth, and an outdoor welcome terrace.
+ */
+export interface YetiCaveSanctuary {
+  /** Cavern-local `(s, t)` centre of the grand vaulted Yeti village hall. */
+  hallS: number
+  hallT: number
+  /** Hall plan radii along `s`, across `t`, and ceiling crown height above floor (m). */
+  hallLong: number
+  hallWide: number
+  hallHeight: number
+  /** Cavern-local `(s, t)` of the interior central campfire hearth beneath the chimney. */
+  hearthS: number
+  hearthT: number
+  /** Canonical world-space position of the interior central campfire hearth on the cavern floor. */
+  hearthX: number
+  hearthY: number
+  hearthZ: number
+  /** Natural rock convection chimney throat radius (m) and pre-carve exterior ridge rim height (m). */
+  chimneyRadius: number
+  chimneyRimY: number
+  /** Outdoor welcome terrace world position right outside the grand cave mouth. */
+  terraceX: number
+  terraceY: number
+  terraceZ: number
+  /** Unit direction pointing outward from the outdoor terrace toward approaching visitors. */
+  outX: number
+  outZ: number
+  /** Side sign (+1 or -1) of the interior village plaza relative to the main cavern centreline. */
+  side: 1 | -1
+}
+
 export interface CavernPlacement {
   /** The entry mouth: where the tunnel's axis meets the slope, in canonical tile metres. */
   x: number
@@ -269,6 +303,8 @@ export interface CavernPlacement {
   chambers?: CavernChamber[]
   /** Optional natural skylight chimneys punched upward through the hillside roof (#805). */
   skylights?: CavernSkylight[]
+  /** Grand Glacial Yeti home cave sanctuary & natural rock convection chimney metadata (#1272). */
+  yetiSanctuary?: YetiCaveSanctuary
   /** Rear extension of a single-mouth cave, sharing one heightfield floor with the original route (#748). */
   descent?: {
     startS: number

@@ -26,6 +26,9 @@ import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../distu
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { createYetiCamp } from '../../yetiCamp'
 import { campSolids } from '../../yetiCamp/solids'
+import { interiorVillageSolids } from '../../yetiCamp/cave/solids'
+import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
+import { planCaveVillagers, type CaveVillagerSpec } from './caveVillagers'
 import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yetiCamp/language/timing'
@@ -92,6 +95,7 @@ interface Body {
   noticeAt?: number
   tiltWeight: number
   campWeight?: number
+  caveVillager?: CaveVillagerSpec
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
   bear?: ReturnType<typeof polarBear> & { look: BearLook & { gazeAt?: number }; kind: string; slideAt: (time: number) => number }
 }
@@ -177,6 +181,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
   }), mobile)
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
+  const cavePlan = planCaveVillagers(findYetiHomeCavern(data))
+  const caveHomeIdx = homes.length
+  if (cavePlan) homes.push({ x: cavePlan.hearthX, z: cavePlan.hearthZ, radius: cavePlan.radius })
   const bodies: Body[] = []
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
@@ -221,6 +228,19 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     const built = yeti({ ...shaggy, random: randomStream(seed ^ YETI_RIDER.salt) }, rider.root, 'baby', yetiVariant, member.spec.species.legs, trunkHeight(member))
     rider.rig = built.rig
     rider.yeti = { ...built, look: yetiLookAtRest(), age: 'baby', carries: false }
+  }
+  // Active indoor Yeti cavern villagers (#1272), reusing the exact same batched wardrobe & coat materials.
+  const caveVillagerBodies: Body[] = []
+  if (cavePlan) {
+    for (const v of cavePlan.villagers) {
+      const made = body(v.name, v.member, caveHomeIdx, .62, .5)
+      made.caveVillager = v
+      const dress = () => yeti({ ...shaggy, random: randomStream(seed ^ v.salt) }, made.root, v.age, yetiVariant, v.member.spec.species.legs, trunkHeight(v.member))
+      const built = batch.alike(wardrobe[v.age] ??= {}, dress)
+      made.rig = built.rig
+      made.yeti = { ...built, look: yetiLookAtRest(), age: v.age, carries: false }
+      caveVillagerBodies.push(made)
+    }
   }
   for (const one of residents.bears) {
     const info = BEAR_FAMILIES[one.group][one.index], made = body(info.name, one.member, 1 + one.group, .7, 1.25)
@@ -504,6 +524,33 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     bear.paws(pose, one.member)
   }
 
+  /** Drive one active indoor Yeti villager inside the grand Glacial home cave (#1272). */
+  function driveCaveVillager(b: Body, t: number, people: readonly WorldPerson[], dt: number) {
+    const v = b.caveVillager!, y = b.yeti!, pose = b.pose, look = y.look
+    const state = v.poseAt(shown, pose)
+    const target = pose.moving ? 0 : guestOf(b, people, 28, guest)
+    const warmth = greet(b, target, dt)
+    const cruise = v.member.spec.species.walk.speed * v.scale
+    const turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
+    look.alert = Math.max(.35, warmth)
+    look.tilt = state.play * .45 * Math.sin(t * .7 + b.phase)
+    look.wave = v.age !== 'young' && target > .65 && !pose.moving ? .65 * smooth(Math.sin(t * .8 + b.phase), .2, .9) : 0
+    look.pace = Math.min(1, pose.speed / Math.max(.1, cruise))
+    look.stride = pose.stride
+    look.sit = state.sit
+    look.play = state.play
+    look.huddle = 0
+    look.pat = false
+    attend(look, turn, .75)
+    y.posture(pose, v.member, look, v.ground)
+    b.shade.position.y = .05 + (v.ground(pose.x, pose.z) - pose.y) / v.scale
+    applyCreaturePose(b.rig, v.member, pose)
+    y.animate(t, look)
+    applyCreatureLegs(b.rig, v.member, pose)
+    foldKnees(y.bones, v.member.spec.species.legs, look.sit)
+    restHands(y.bones, look, pose, t, v.ground)
+  }
+
   /** The smallest: in the woven pack while the family walks, set down beside it at each place. */
   function driveRider(t: number, people: readonly WorldPerson[], dt: number) {
     if (!rider || !carrier?.one) return
@@ -621,6 +668,23 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
         if (!paused && down > .24) syncShield(rider, offset[0], dt, now, vehicles, true)
         else hideShield(rider)
       } else hideShield(rider)
+    }
+    if (caveVillagerBodies.length) {
+      const co = offset[caveHomeIdx]
+      for (const b of caveVillagerBodies) {
+        if (!co?.near) { b.root.visible = false; if (!frozen) hideShield(b); continue }
+        driveCaveVillager(b, t + b.phase, people, dt)
+        const pose = b.pose
+        const distance = (pose.x + co.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + co.z - eye.z) ** 2
+        b.root.visible = distance < drawn * drawn
+        b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
+        if (!b.root.visible) { if (!frozen) hideShield(b); continue }
+        b.root.position.x += co.x
+        b.root.position.z += co.z
+        b.shade.visible = b.root.userData.level < 2
+        if (b.shade.visible) layShade(b.shade, pose, b.caveVillager!.ground)
+        if (!paused) syncShield(b, co, dt, now, vehicles, mobile || distance > 60 * 60)
+      }
     }
     batch.sync()
   }
@@ -880,15 +944,27 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     // A drawing stand has no physics world. In play, build once under cover.
     const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
       (x, z) => ctx.sampler.heightAt(x, z))
-    if (solids) {
-      family.syncColliders = solids.syncColliders
-      family.campObstacles = () => solids.obstacles
+    const caveCavern = findYetiHomeCavern(ctx.data)
+    const caveSolids = ctx.game.world && caveCavern
+      ? interiorVillageSolids(ctx.game.world, caveCavern, ctx.data.size, (x, z) => ctx.sampler.heightAt(x, z))
+      : null
+    if (solids || caveSolids) {
+      family.syncColliders = (player, movers) => {
+        solids?.syncColliders(player, movers)
+        caveSolids?.syncColliders(player, movers)
+      }
+      family.campObstacles = () => {
+        const a = solids?.obstacles, b = caveSolids?.obstacles
+        if (!a) return b
+        if (!b) return a
+        return [...a, ...b]
+      }
     }
     // Keep the original handle and its live getters. The family poses before
     // the camp reads its mouths, and gets its materials back before disposal.
     const { update, dispose } = family
     family.update = seconds => { update(seconds); camp.update(seconds) }
-    family.dispose = () => { solids?.dispose(); camp.dispose(); dispose() }
+    family.dispose = () => { caveSolids?.dispose(); solids?.dispose(); camp.dispose(); dispose() }
     return family
   },
 }

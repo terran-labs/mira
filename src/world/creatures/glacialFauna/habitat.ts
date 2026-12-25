@@ -253,6 +253,16 @@ export function yetiHome(data: TerrainData, sampler: HeightSampler, survey: Resi
   const caverns = data.caverns ?? []
   for (let k = 0; k < caverns.length; k++) {
     const c = caverns[k]
+    if (c.yetiSanctuary) {
+      // Anchor the Glacial Yeti civilization to the largest cave opening's welcome terrace (#1272).
+      // Offer open snowfield centres 24..36 m off the terrace so the 10-Yeti family gets a roomy,
+      // gentle daytime walking round while keeping the welcome terrace well inside YETI_HOME_RADIUS.
+      const { terraceX, terraceZ, outX, outZ, side } = c.yetiSanctuary
+      add(wrapCoord(terraceX + 28 * outX, size), wrapCoord(terraceZ + 28 * outZ, size), 'cave', 103)
+      add(wrapCoord(terraceX + side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ - side * 30 * outX + 16 * outZ, size), 'cave', 102)
+      add(wrapCoord(terraceX - side * 30 * outZ + 16 * outX, size), wrapCoord(terraceZ + side * 30 * outX + 16 * outZ, size), 'cave', 101)
+      add(wrapCoord(terraceX, size), wrapCoord(terraceZ, size), 'cave', 100)
+    }
     // Out in front of the mouth, clear of its cut.
     const out = c.apron + 20
     add(wrapCoord(c.x - c.dirX * out, size), wrapCoord(c.z - c.dirZ * out, size), 'cave', 3 + .3 * luck(k, 1))

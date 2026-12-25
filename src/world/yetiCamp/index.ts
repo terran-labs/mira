@@ -17,6 +17,7 @@ import { createCampFire } from './fire'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
+import { createYetiCaveVillage } from './cave'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
@@ -57,6 +58,9 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+  // Thriving illuminated interior Yeti cavern village & natural rock convection chimney (#1272).
+  const caveVillage = createYetiCaveVillage({ data, sampler, game }, family)
+  if (caveVillage) meshes.push(...caveVillage.meshes)
   const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
   game.add?.(warm, 'Yeti camp warm-up')
 
@@ -96,6 +100,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
         emit(quiet, null, 0)
       }
+      caveVillage?.update(Number.isFinite(room) ? room : 0, 0, 2)
       return
     }
     camp.visible = true
@@ -115,6 +120,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
     objects.update(room, night, detail, look)
     fire.update(room, night, detail, look)
+    caveVillage?.update(room, night, look)
 
     const shown = family.shownSeconds
     const state = family.gatheringState
@@ -150,6 +156,8 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
       hideGathering(frame)
       emit(quiet, null, 0)
       game.remove?.(warm, false)
+      // Dispose interior village before outdoor fire so stacked fireLight warmth unwinds in LIFO order.
+      caveVillage?.dispose()
       camp.removeFromParent()
       retire(camp)
       fire.dispose()

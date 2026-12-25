@@ -212,8 +212,10 @@ describe('Glacial camp (#1087)', () => {
     expect(site, 'the Glacial family has a safe camp').toBeDefined()
     expect(gatheringAt(seed, family, world, data)).toEqual(site)
     const { hearth, approach, seats } = site
-    // Existing visitors have saved their positions beside the public camp.
-    expect(Math.hypot(hearth.x - 674.148611, hearth.y - 18.187174, hearth.z - 712.335742)).toBeLessThan(.001)
+    // Public Glacial Yeti civilization anchors directly outside the largest Glacial cave opening (#1272).
+    const homeCave = data.caverns?.find(c => c.yetiSanctuary)
+    expect(homeCave?.yetiSanctuary).toBeDefined()
+    expect(Math.hypot(hearth.x - homeCave!.x, hearth.z - homeCave!.z)).toBeLessThan(55)
     expect(survey.apart(hearth.x, hearth.z, family.x, family.z)).toBeLessThanOrEqual(YETI_HOME_RADIUS)
     expect(Math.hypot(approach.x, approach.z)).toBeCloseTo(1)
     expect(seats).toHaveLength(family.group.members.length)

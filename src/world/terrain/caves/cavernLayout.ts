@@ -28,6 +28,7 @@ import {
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
+import { upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -751,6 +752,7 @@ export const cavernPass: TerrainPass = {
         placed.push(b)
       }
     }
+    upgradeGlacialYetiHomeCave(data, placed, carveCavern)
     data.caverns = placed
   },
 }
