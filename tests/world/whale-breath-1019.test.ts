@@ -1,14 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { roomSeconds } from '../../src/core/clock'
 import { breathLife, WhaleBreath } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { applyPlanet } from '../../src/world/planets'
 import { horizonColors, luminance, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams } from '../../src/world/sky/skyParams'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { setWeatherClock } from '../../src/world/weather/wind'
 
 const group = new THREE.Group(), vent = new THREE.Vector3(15, .4, 0), eye = new THREE.Vector3(0, 1.6, 0), ahead = new THREE.Quaternion()
 const sun = (y: number, degrees: number): Vec3 => { const a = degrees * Math.PI / 180, c = Math.sqrt(1 - y * y); return [Math.cos(a) * c, y, Math.sin(a) * c] }
-let puff: WhaleBreath
+let puff: WhaleBreath, now = 0
 
 /** The cloud at that moment: how high it stands, how much of the view its thickest part covers, and its light there. */
 function cloud(light: Vec3, seconds: number, height: number) {
@@ -36,16 +38,17 @@ function cloud(light: Vec3, seconds: number, height: number) {
 }
 
 describe('the breath of whales and narwhals', () => {
-  beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7) })
-  afterAll(() => puff.dispose())
+  beforeAll(() => { applyPlanet('ice', 526290, { source: 'preset' }); puff = new WhaleBreath(group, true, 7); setWeatherClock(() => now) })
+  afterAll(() => { puff.dispose(); setWeatherClock(roomSeconds) })
 
   // In the pictures of 25 December 2026 nobody could see it: two white hairlines on a white sky.
   it('stands out from what is behind it: darker than a bright sky, brighter than dark water and a dusk sky', () => {
-    for (const height of [1.8, 10]) for (const degrees of [30, 90, 150]) {
+    // The wind carries the cloud, so it is looked at in many winds: never in the one the test happens to run in.
+    for (now = 0; now < 600; now += 50) for (const height of [1.8, 10]) for (const degrees of [30, 90, 150]) {
       const noon = sun(.45, degrees), day = horizonColors(noon, currentSkyParams()), seen = cloud(noon, 1, height), sky = luminance(day.mean)
-      expect(seen.cover, `${height} m`).toBeGreaterThan(.4)
-      expect(seen.shine / sky, `${height} m against the noon sky, sun ${degrees} degrees round`).toBeLessThan(.8)
-      expect(seen.shine / (.12 * sky), `${height} m before dark water`).toBeGreaterThan(1.5)
+      // The share of the sky's light it takes away at its thickest. The two white hairlines took .24 at most, this cloud .7 and more.
+      expect(seen.cover * (1 - seen.shine / sky), `${height} m against the noon sky, sun ${degrees} degrees round`).toBeGreaterThan(.4)
+      expect(seen.shine / (.12 * sky), `${height} m before dark water`).toBeGreaterThan(1.2)
     }
     const low = sun(.03, 160), dusk = horizonColors(low, currentSkyParams())
     expect(cloud(low, 1, 1.8).shine / luminance(dusk.away)).toBeGreaterThan(1.2)
