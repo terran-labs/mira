@@ -82,7 +82,7 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
   const arc = Math.min(1.72, .56 * hypot(far[0] - a.x, far[1] - a.z))
   const pairPose = domes.map(dome => ({
     position: new Vector3(), cap: new Vector3(), dome: dome.grid, yaw: 0, tending: 0,
-    look: 0, turn: 0, descent: 0, listen: 0, greeting: 0,
+    look: 0, turn: 0, descent: 0, dripAge: 0, dripSide: 0, approach: 0, turnLag: 0, greeting: 0,
   }))
   const kind = grottoSpeciesFor(site.species, look)
   const neighbours = site.plants.filter(p => !plants.includes(p)).map(p => ({
@@ -90,26 +90,30 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     radius: GROTTO_BUILD[site.style].cap * p.scale * kind.girth * 1.22,
   }))
 
+  // Slow to a shared pause, then pass hem to hem. Sample the same
+  // turn half a second earlier for the drag on the trailing edge.
+  function progress(distance: number) {
+    const offset = distance / length - .5
+    return .5 + offset * smoothstep(Math.abs(offset), .035, .24)
+  }
+  const approach = (u: number) => 1 - smoothstep(Math.abs(u - .5), .1, .5)
+
   function sample(index: number, seconds: number, visitors: readonly WorldPerson[], size: number) {
     const result = pairPose[index], { position, cap } = result
     const t = seconds + index * interval
     const clock = euclideanModulo(t + group.phase, group.cycle)
     const stop = clock < interval ? 0 : 1, elapsed = clock - interval * stop
     const step = creatureStep(group, 0, undefined, t, seat)
-    let u = 0
+    let u = 0, prior = 0
     if (step) {
-      const distance = legDistance(step.leg, step.into)
-      // Slow to a shared pause, then pass hem to hem. Both
-      // traverse the same leg, half a round apart, so nobody has to
-      // remember whether the other has arrived.
-      const offset = distance / length - .5
-      u = .5 + offset * smoothstep(Math.abs(offset), .035, .24)
+      u = progress(legDistance(step.leg, step.into))
+      prior = progress(legDistance(step.leg, step.into - .5))
       seatOnPath(step.leg.path, length * u, seat)
     }
     const tending = smoothstep(elapsed, 0, 4) * (1 - smoothstep(elapsed, linger - 4, linger))
     const summit = lerp(caps[stop].y, caps[1 - stop].y, u)
     const sign = stop ? -1 : 1
-    const cross = 1 - smoothstep(Math.abs(u - .5), .1, .5)
+    const cross = approach(u)
     const greeting = 1 - smoothstep(Math.abs(u - .5), 0, .14)
     let back = .72 + .28 * sin(Math.PI * u)
     const x = seat.x - back * hx, z = seat.z - back * hz
@@ -156,10 +160,13 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     result.yaw = yaw
     result.tending = tending
     result.descent = elapsed
-    result.listen = smoothstep(elapsed, linger - 4, linger - 1) * (1 - smoothstep(elapsed, linger, linger + 2))
+    result.dripAge = elapsed - (linger - 4)
+    result.dripSide = sign * (1 - cross)
+    result.approach = cross
+    result.turnLag = cross - approach(prior)
     result.greeting = greeting
     result.turn = 1.3
-    result.look = lerp(sign * .31 * result.listen, -sign * .54, cross) + .36 * attention / Math.max(total, 1)
+    result.look = -sign * .54 * cross + .36 * attention / Math.max(total, 1)
   }
 
   function pairAt(t: number, visitors: readonly WorldPerson[], size: number) {

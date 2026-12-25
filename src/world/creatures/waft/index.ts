@@ -50,7 +50,8 @@ export function createWaftStudy(seed: number, detail: Detail) {
     const toward = visitor ? Math.atan2(visitor.x - body.position.x, visitor.z) : .51
     task.descent = t - 4
     task.duration = 5
-    task.listen = MathUtils.smoothstep(t, 17, 19.5) * (1 - MathUtils.smoothstep(t, 20, 22))
+    task.dripAge = t - 17
+    task.dripSide = 1 - watch
     task.tending = work
     task.look = toward * watch + .085 * Math.sin(seconds * .72)
     task.turn = 1.3
