@@ -356,14 +356,14 @@ async function lights(size) {
       for (let t = 0.05; t < 0.9; t += 0.025) top = Math.max(top, fy + (ground(fx + (x - fx) * t, fz + (z - fz) * t) - fy) / t)
       if (top < y + 22 && (!best || top > best.top)) best = { from: { x: fx, y: fy, z: fz }, top }
     }
-    return best && best.top > y + 2 ? best : null
+    return best && best.top > y + 1.5 ? best : null
   }, { x, y, z })
   console.log(`ridge ${JSON.stringify(ridge)}`)
   const views = [
     ...[12, 25, 40, 60, 80, 110, 140].map(past),
     { name: 'over', from: { x: x - 3, y: sea + 6, z: z + 4 }, to: { x, y: sea - 12, z: z - 1 }, fov: wide, craft: { x: x + 9, z: z + 12 } },
     // What stands in front must hide them: a hull, and rising ground.
-    { name: 'hull', from: { x: x - 25, y: sea + 2.4, z }, to: { x, y: sea - 2, z }, fov: 50, craft: { x: x - 18, z } },
+    { name: 'hull', from: { x: x - 9, y: sea + 9, z: z + 6 }, to: { x, y: sea - 3, z }, fov: wide, craft: { x: x - 1.5, z: z + 1 } },
     ...ridge ? [{ name: 'ridge', from: ridge.from, to: { x, y: ridge.top, z }, fov: 64, craft: { x: x + 60, z } }] : [],
     { name: 'under-surface', from: { x: x - 7, y: sea - 5, z: z + 5 }, to: { x, y: sea - 22, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'halfway', from: { x: x - 9, y: y + 30, z: z + 7 }, to: { x, y: y + 18, z }, fov: 72, craft: { x: x + 60, z } },
