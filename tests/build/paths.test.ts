@@ -13,11 +13,13 @@ import { describe, expect, it } from 'vitest'
 import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
+import { riverEdgeDistance } from '../../src/world/terrain/forest'
 import { withinPolyline } from '../../src/world/terrain/raster'
 import type { LavaPool, LavaRiver } from '../../src/world/terrain/lava'
 import {
   MAX_RIVERS, MAX_ROAD_POINTS, MAX_ROADS, NO_PATHS, applyPlayerRivers, applyPlayerRoads, parsePaths, pathsKey, playerRoad, riverBankSlope, type PlayerPaths,
 } from '../../src/world/terrain/playerPaths'
+import { wrapCoord } from '../../shared/wrap'
 
 function synthetic(height: (x: number, z: number) => number, settings: Record<string, number> = {}, n = 257, cell = 4): TerrainData {
   const size = (n - 1) * cell, half = size / 2
@@ -179,6 +181,8 @@ describe('a river finds its own course', () => {
     applyPlayerRivers(d, { v: 1, r: [], s: [[half - 150, 0]] })
     const river = d.lava.rivers[0]
     expect(Math.max(...river.points.map(p => p.x))).toBeGreaterThan(half + 40)
+    // And whoever asks for the river's edge from inside the tile, to plant or to walk there, finds it past the edge too.
+    for (const p of river.points) expect(riverEdgeDistance(d, wrapCoord(p.x, size), wrapCoord(p.z, size), 2), `the river at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeLessThan(0)
     // Carved on both sides of the seam, and the tile still wraps.
     const n = d.resolution, row = Math.round(half / d.cell) * n
     expect(d.heights[row + 5]).toBeLessThan(before[row + 5])

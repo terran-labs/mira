@@ -415,17 +415,23 @@ export function onCliffFace(heightAt: (x: number, z: number) => number, x: numbe
 /** Distance from (x, z) to the nearest lava river edge, or Infinity if none is near. */
 export function riverEdgeDistance(data: TerrainData, x: number, z: number, within: number): number {
   let best = Infinity
-  const rivers = data.lava.rivers
+  const rivers = data.lava.rivers, size = data.size, half = size / 2
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
     const b = r.bounds, halfW = r.width * 0.5
-    // The box holds the river's middle line, so its outermost bend reaches half a width past it (#542). The world's own
-    // rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
+    // The box holds the river's middle line, so its outermost bend reaches half a width past it, and a drawn river may
+    // run on past the tile's edge, where it is asked one tile over, as its water is (lavaSurfaceAt) (#542). The world's
+    // own rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
     const reach = r.player ? within + halfW : within
-    if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
-    const cap = (best < within ? best : within) + halfW
-    const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
-    if (d < best) best = d
+    const overX = r.player && (b.minX - reach < -half || b.maxX + reach > half) ? 1 : 0
+    const overZ = r.player && (b.minZ - reach < -half || b.maxZ + reach > half) ? 1 : 0
+    for (let ix = -overX; ix <= overX; ix++) for (let iz = -overZ; iz <= overZ; iz++) {
+      const px = x + ix * size, pz = z + iz * size
+      if (px < b.minX - reach || px > b.maxX + reach || pz < b.minZ - reach || pz > b.maxZ + reach) continue
+      const cap = (best < within ? best : within) + halfW
+      const d = distanceToPolylineCapped(r.points, false, px, pz, cap) - halfW
+      if (d < best) best = d
+    }
   }
   return best
 }
