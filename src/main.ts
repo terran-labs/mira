@@ -1019,6 +1019,7 @@ async function main(): Promise<void> {
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
     vehicle: () => slot.current,
+    playing: () => shell.playing && !shell.transitioning,
   })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
   function archNear(at: { x: number; z: number }): PortalPose | null {
