@@ -78,7 +78,7 @@ const BACKUP = process.argv.includes('--backup')
 const AT_ONCE = BACKUP ? 1 : 4 // git processes side by side
 const BUSY = 12 // the load above which a backup stops: this Mac has 12 cores, and the owner comes first
 const OLDEST = 100 // worktrees a quick run reads again although nothing points at them, longest unread first
-const REST = 5.5 * 3_600_000 // how long a quick run leaves a saved and quiet worktree alone: with an hourly job, every sixth hour
+const REST = [3, 5.5].map((h) => h * 3_600_000) // how long a quick run leaves a saved and quiet worktree alone, at least and at most: with an hourly job, every third to sixth hour
 
 const MEDIA = new Set(('.png .jpg .jpeg .webp .gif .avif .heic .tif .tiff .bmp .psd .ico .ppm .rgb .rgba .exr .hdr .ktx2 '
   + '.mp4 .mov .webm .avi .mkv .m4v .h264 .wav .mp3 .m4a .ogg .flac .aac .aif .aiff '
@@ -306,19 +306,21 @@ export function folderFor(path, main) {
  * Which worktrees a quick run reads: those that held something last time, those where git did
  * anything since they were last read, and the OLDEST longest unread. So an edit that no git command
  * has noticed is still found within a day, and an idle worktree is not read every hour. One in `resting`
- * holds something, but all of it is saved and old, so it waits up to REST; see mayRest().
+ * holds something, but all of it is saved and old, so it waits for a part of REST; see mayRest(). How long
+ * goes by its path, or all that were read in one run would come due in one run again.
  */
 export function quickList(worktrees, { readAt, held, touched, resting = new Set(), now = Date.now() }) {
-  const waits = (path) => resting.has(path) && now - readAt[path] < REST
+  const share = (path) => parseInt(createHash('sha1').update(path).digest('hex').slice(0, 8), 16) / 2 ** 32
+  const waits = (path) => resting.has(path) && now - readAt[path] < REST[0] + (REST[1] - REST[0]) * share(path)
   const sure = worktrees.filter((w) => !readAt[w.path] || (touched.get(w.path) ?? Infinity) > readAt[w.path] || (held.has(w.path) && !waits(w.path)))
   const rest = worktrees.filter((w) => !sure.includes(w) && !held.has(w.path)).sort((a, b) => readAt[a.path] - readAt[b.path])
   return [...sure, ...rest.slice(0, OLDEST)]
 }
 
 /** Whether what a worktree holds is all saved, with nothing left out that somebody may miss, and no edit in DAYS. */
-function mayRest({ files, skipped, newest, closed }, copy) {
+function mayRest({ files, deleted, skipped, newest, closed }, copy) {
   const { ignored, buildOutput, testOutput, ...missed } = skipped
-  return !closed && !!copy?.at && newest < Date.now() - DAYS * 86_400_000 && files.every((f) => isHeld(f, copy.files[f.path]))
+  return !closed && files.length + deleted.length > 0 && !!copy?.at && newest < Date.now() - DAYS * 86_400_000 && files.every((f) => isHeld(f, copy.files[f.path]))
     && Object.values(missed).every((m) => !(typeof m === 'number' ? m : Object.keys(m).length))
 }
 
@@ -328,8 +330,10 @@ function mayRest({ files, skipped, newest, closed }, copy) {
  */
 function rulesFor(record) {
   const list = join(dirname(record), 'local-rescue-skip.txt'), hash = createHash('sha1')
-  try { for (const f of [fileURLToPath(import.meta.url), fileURLToPath(new URL('./lib/lost-work.mjs', import.meta.url)), list]) hash.update(readFileSync(f)) } catch { return null }
-  return hash.update(String(statSync(list).ctimeMs)).digest('hex')
+  try {
+    for (const f of [fileURLToPath(import.meta.url), fileURLToPath(new URL('./lib/lost-work.mjs', import.meta.url)), list]) hash.update(readFileSync(f))
+    return hash.update(String(statSync(list).ctimeMs)).digest('hex')
+  } catch { return null }
 }
 
 /** Where git keeps each worktree's own HEAD, index and reflog: its path to that folder. */
@@ -614,7 +618,8 @@ async function survey(main, only, index, save, places) {
 
   const paths = new Set(worktrees.map((w) => w.path + '/')), read = new Map(), problems = [], unreadable = []
   // A backup leaves none out. Nor does one rest that another version of this tool has read since, or that is closed by now.
-  const resting = new Set(BACKUP ? [] : worktrees.filter((w) => index.resting[w.path] && index.resting[w.path].at === index.readAt[w.path] && !placeOf(real(w.path), closed)).map((w) => w.path))
+  const quick = process.argv.includes('--quick') && !process.argv.includes('--commits') && !only
+  const resting = new Set(BACKUP || !quick ? [] : worktrees.filter((w) => index.resting[w.path] && index.resting[w.path].at === index.readAt[w.path] && !placeOf(real(w.path), closed)).map((w) => w.path))
   const wanted = process.argv.includes('--commits') ? [] : only ? worktrees.filter((w) => w.path === only || w.branch === only)
     : process.argv.includes('--quick') ? quickList(worktrees, { readAt: index.readAt, held: new Set(index.held), touched: lastTouched(main), resting }) : worktrees
   for (const w of wanted) resting.delete(w.path)
@@ -628,7 +633,8 @@ async function survey(main, only, index, save, places) {
       const own = await readFiles(w.path, paths, closed, BACKUP ? {} : index.leftOut[w.path]) // a backup looks inside again
       read.set(w.path, { startedAt, ...own })
       index.readAt[w.path] = startedAt
-      if (mayRest(own, index.copies[w.path])) index.resting[w.path] = { at: startedAt, files: own.changed.length + own.deleted.length, untracked: own.untracked.length, newest: own.newest, skipped: own.skipped }
+      // Never on the word of a backup: it has yet to ask what Nexus really holds, and may leave a file out after that.
+      if (!BACKUP && mayRest(own, index.copies[w.path])) index.resting[w.path] = { at: startedAt, files: own.changed.length + own.deleted.length, untracked: own.untracked.length, newest: own.newest, skipped: own.skipped }
       else delete index.resting[w.path]
       held[own.changed.length || own.untracked.length || own.deleted.length ? 'add' : 'delete'](w.path)
       if (read.size % 25 === 0) keep()

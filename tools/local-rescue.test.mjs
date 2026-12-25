@@ -141,6 +141,11 @@ test('a quick run reads what holds something, what git touched and the longest u
   const hour = 3_600_000, now = 50 * hour, read = { '/w200': now - hour, '/w210': now - 6 * hour, '/w220': now - hour, '/w230': now - hour }
   const later = new Set(quickList(worktrees, { readAt: { ...readAt, ...read }, held: new Set(Object.keys(read)), touched: new Map([...touched, ['/w230', now]]), resting: new Set(['/w200', '/w210', '/w230']), now }).map((w) => w.path))
   assert.deepEqual(Object.keys(read).filter((p) => later.has(p)), ['/w210', '/w220', '/w230'], 'rested long enough, not saved, touched by git')
+  // Bug: all that had been read in one run came due in one run again.
+  const saved = worktrees.map((w) => w.path), dueAfter = (h) => quickList(worktrees, { readAt: Object.fromEntries(saved.map((p) => [p, now - h * hour])), held: new Set(saved), touched: new Map(saved.map((p) => [p, 1])), resting: new Set(saved), now }).length
+  assert.deepEqual([dueAfter(2.9), dueAfter(5.6)], [0, 300])
+  const [some, more] = [3.5, 4.5].map(dueAfter)
+  assert.ok(some > 0 && some < 150 && more > some && more < 300, `${some}, then ${more}, of 300`)
 })
 
 test('two worktrees of the same name get different folders that are safe in a shell', () => {
@@ -634,7 +639,7 @@ test('a backup of the commits alone sends no file, and leaves the record as it w
 
 // Bug: a worktree that is left alone for some hours vanished from the record, or work in it was never copied.
 test('a saved and quiet worktree rests between readings, and one that needs a look does not', () => {
-  const { at, env, git, write, tool } = setUp('resting'), quiet = join(at, 'quiet'), shut = join(at, 'shut'), list = join(at, 'local-rescue-skip.txt'), indexFile = join(at, 'record-index.json')
+  const { at, nexus, env, git, write, tool } = setUp('resting'), quiet = join(at, 'quiet'), shut = join(at, 'shut'), list = join(at, 'local-rescue-skip.txt'), indexFile = join(at, 'record-index.json')
   for (const w of [quiet, shut]) git('worktree', 'add', '-q', '--detach', w)
   const on = (where, ...a) => execFileSync('git', ['-C', where, ...a], { env, encoding: 'utf8' }).trim()
   write('own.ts', 'x\n', quiet); on(quiet, 'add', '-A'); on(quiet, 'commit', '-qm', 'own')
@@ -650,6 +655,13 @@ test('a saved and quiet worktree rests between readings, and one that needs a lo
   assert.equal(second.oldest, first.oldest)
   assert.match(second.said, /not read again: 1 worktrees/)
   shows(look('--backup', '--files'), 2, true, 'a backup leaves none out')
+
+  // Bug: a backup that found its tar gone from Nexus, and could not send the file again, left the row saying saved.
+  look(); rmSync(join(nexus, 'mira-rescue'), { recursive: true }); chmodSync(join(quiet, 'a.ts'), 0o000)
+  look('--backup', '--files')
+  shows(look(), 2, false, 'the tar is gone and the file could not be sent again')
+  chmodSync(join(quiet, 'a.ts'), 0o600)
+  shows(look('--backup', '--files'), 2, true)
 
   look(); put('c.ts')
   shows(look(), 2, true)
