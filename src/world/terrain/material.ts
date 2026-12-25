@@ -3774,14 +3774,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.
             wet: biomeWetShore ? shoreWet : float(0),
-            generated: material.colorNode as GroundNode, rich: rich && !leanMobile,
+            // The normals pass needs neither of these.
+            generated: skipInNormalsPrePass(material.colorNode as GroundNode, vec3(0.5)),
+            generatedRoughness: skipInNormalsPrePass(material.roughnessNode as GroundNode, float(1)),
+            rich: rich && !leanMobile,
             zones: ground.look.zones && LAYERED_ZONES[ground.look.zones],
           })
           const nW = vec3(surfaceNormal).normalize()
           const lean = vec3(laid.normalDelta).mul(laid.weight)
           const tangent = lean.sub(nW.mul(nW.dot(lean)))
           material.colorNode = coverShade ? coverShade(p, laid.colour) : laid.colour
-          material.roughnessNode = mix(float(material.roughnessNode as GroundNode), laid.roughness, laid.weight)
+          material.roughnessNode = laid.roughness
           material.normalNode = shadedNormal = vec3(shadedNormal).add(cameraViewMatrix.mul(vec4(tangent, 0)).xyz.mul(0.55)).normalize()
         }
       }

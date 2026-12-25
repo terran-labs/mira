@@ -47,7 +47,7 @@ type PerRole<T> = readonly [T, T, T, T]
 export interface LayeredGroundLook {
   /** Mean of each albedo layer, printed by the pack build. A layer is read as contrast round it. */
   readonly mean: PerRole<Rgb>
-  /** Average roughness of the wall's layer, printed by the pack build: what its photograph fades to at the edge of a rock bed. */
+  /** Average roughness of the wall's layer, printed by the pack build. The photograph varies the rock's generated roughness round it. */
   readonly wallRoughness: number
   /** The colour each layer averages to on the ground. */
   readonly colour: PerRole<Rgb>
