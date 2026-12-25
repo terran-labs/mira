@@ -5,10 +5,9 @@ import type { TerrainData } from './generate'
 import { hash2 } from './noise'
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
+import { sierraForestActive } from './forestLayout'
+import { stems, stemCircle } from './forestWood'
 
-import { stems, barkRadius, leanAtBumper } from './forestWood'
-
-const INV_255 = 1 / 255
 /** A fallen log for steering, at scale 1: circles along its axis as [metres from its middle, radius], the root plate first. */
 const LOG_CIRCLES: readonly (readonly [number, number])[] = [
   [REDWOOD_LOG.rootAt, REDWOOD_LOG.rootRadius], [-4.5, 1.6], [-1.5, 1.6], [1.5, 1.6], [4.5, 1.6], [7, 1.6],
@@ -23,10 +22,8 @@ export function solidTreeStemRadius(species: number, scale: number, hash: number
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 0
   const stem = stems[species]
   if (!stem) return 0
-  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
-  // A giant redwood is as wide as the foot round its flare (trees.ts plants that cylinder too).
-  if (species === SPECIES.redwood) return SceneryCatalog.redwood.foot.radius * girth
-  return barkRadius(species, scale, girth) + leanAtBumper(species, scale, girth)
+  const circle = stemCircle(species, scale, hash, false)
+  return species === SPECIES.redwood ? SceneryCatalog.redwood.foot.radius * circle.girth : circle.radius
 }
 
 /**
@@ -155,11 +152,12 @@ export class SolidObstacleGrid {
  * ground-level solid boulders/rocks (skipping `airOnly` roofs and soft shrubs/sprigs).
  */
 export function buildSolidObstacleGrid(
-  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'size' | 'seed'>,
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'size' | 'seed' | 'settings'>,
   springs: boolean,
   ...extraObstacleLists: readonly (readonly TerrainStaticObstacle[] | undefined)[]
 ): SolidObstacleGrid {
   const trees = data.trees
+  const sierra = sierraForestActive(data)
   const slots = data.treeOriginalSlots
   const seed = data.seed
   const treeCount = Math.floor(trees.length / TREE_STRIDE)
@@ -200,17 +198,12 @@ export function buildSolidObstacleGrid(
       continue
     }
     const hash = hash2(slots?.[i] ?? i, 7, seed)
-    const r = solidTreeStemRadius(species, scale, hash, springs)
-    if (r <= 0) continue
-    xs[n] = trees[k]
-    zs[n] = trees[k + 2]
-    radii[n] = r
-    // The bot allows for the trunk leaning into its path and for a flared foot.
-    // Pass the core separately so steering can avoid counting the flare twice.
-    const stem = stems[species]
-    const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
-    const lean = Math.min(0.45, stem.lean * 0.25 * girth)
-    cores[n] = Math.max(0.25, stem.radius * girth + lean)
+    if (!stems[species] || (springs && species === SPECIES.cactus && scale < 1)) continue
+    const circle = stemCircle(species, scale, hash, sierra)
+    xs[n] = trees[k] + circle.x
+    zs[n] = trees[k + 2] + circle.z
+    radii[n] = species === SPECIES.redwood ? SceneryCatalog.redwood.foot.radius * circle.girth : circle.radius
+    cores[n] = stems[species].radius * circle.girth
     n++
   }
 

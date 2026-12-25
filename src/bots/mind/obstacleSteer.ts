@@ -15,6 +15,7 @@ interface SolidSlot {
   px: number
   pz: number
   r: number
+  bark: number
 }
 
 export interface AheadObstacle {
@@ -46,12 +47,13 @@ export class SolidAvoidBuffer {
     const idx = this.count++
     let slot = this.pool[idx]
     if (!slot) {
-      slot = { px, pz, r }
+      slot = { px, pz, r, bark: core === undefined ? 0 : radius }
       this.pool[idx] = slot
     } else {
       slot.px = px
       slot.pz = pz
       slot.r = r
+      slot.bark = core === undefined ? 0 : radius
     }
   }
 
@@ -77,12 +79,13 @@ export class SolidAvoidBuffer {
     for (let i = 0; i < n; i++) {
       const { px, pz, r } = this.pool[i]
       const along = px * ux + pz * uz
-      // Inside a trunk's steering margin, a ray pointing away only increases
-      // clearance. Counting its starting point as a hit blocks the way out.
-      if (along < 0 || along > length + r) continue
+      if (along < -1.25 || along > length + r) continue
       const perp = px * uz - pz * ux
       const absPerp = perp < 0 ? -perp : perp
       if (absPerp >= r) continue
+      // Keep steering clear until the rear bumper passes the trunk, without rejecting headings
+      // that angle cleanly away from a trunk already beside/behind center.
+      if (along < 0 && px * px + pz * pz >= r * r) continue
       // Exact entry distance along the ray into the inflated obstacle disc.
       const chord = Math.sqrt(r * r - perp * perp)
       const hit = along - chord
@@ -116,6 +119,22 @@ export class SolidAvoidBuffer {
       }
     }
     return best
+  }
+
+  /** Room from the bumper to the first trunk across the swept width of the hull.
+   * Steering can spend its safety margin. Stopping distance uses the actual bark. */
+  trunkGap(fx: number, fz: number, width: number, nose: number): number {
+    let gap = Infinity
+    for (let i = 0; i < this.count; i++) {
+      const { px, pz, bark } = this.pool[i]
+      if (!bark) continue
+      const along = px * fx + pz * fz
+      if (along <= 0) continue
+      const off = Math.max(0, Math.abs(px * fz - pz * fx) - width)
+      if (off >= bark) continue
+      gap = Math.min(gap, along - nose - Math.sqrt(bark * bark - off * off))
+    }
+    return gap
   }
 
   /** True if any solid obstacle sits within `dist` metres of the vehicle (for close-forest speed moderation). */

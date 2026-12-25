@@ -1,4 +1,4 @@
-import { stems, FOOT_SINK, barkRadius, leanAtBumper, flare } from './forestWood'
+import { stems, FOOT_SINK, stemCircle, krumHalfYaw, flare } from './forestWood'
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
 import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
@@ -44,7 +44,6 @@ import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraFores
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
 import { isFreshwaterWorld } from './worldTraits'
 import { sierraTreeGeometry } from './coniferTreeGeometry'
-import { ZONE_WIND } from './elevationZones'
 import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
@@ -54,19 +53,6 @@ import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels 
 import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
-
-/** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
-const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
-
-/**
- * A krummholz's turn, the same for its drawing and its collider. In Alpine worlds it
- * flags downwind with ZONE_WIND (elevationZones.ts), as the snow drifts do; elsewhere it
- * keeps its old fixed lean.
- */
-function krumHalfYaw(hash: number, alpine: boolean): number {
-  const jitter = ((hash & 255) / 255 - 0.5) * 0.48
-  return (alpine ? KRUM_WIND_HALF_YAW : -0.33) + jitter
-}
 
 /**
  * Needle atlas resolution. 1 (1024 square) everywhere: a 2048 atlas painted in a worker was
@@ -238,18 +224,26 @@ export function treeSolidsOf(
   if (!stem) return 0
   // The same bark and lean the driver sees at bumper height, with vertical sides.
   const hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
-  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * (1 / 255)))
-  const angle = species === SPECIES.alpineKrum ? 2 * krumHalfYaw(hash, sierraWorld) : (hash & 255) * ((Math.PI * 2) / 255)
-  const lean = leanAtBumper(species, scale, girth)
+  const { x: dx, z: dz, radius, girth } = stemCircle(species, scale, hash, sierraWorld)
   const top = (stem.height - FOOT_SINK[species]) * scale
-  setSolid(out[0], 'cylinder', x + lean * Math.cos(angle), ground + (top - 1) / 2, z - lean * Math.sin(angle),
-    0, 1, 0, (top + 1) / 2, barkRadius(species, scale, girth))
+  setSolid(out[0], 'cylinder', x + dx, ground + (top - 1) / 2, z + dz, 0, 1, 0, (top + 1) / 2, radius)
   // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
   const foot = feet[species]
   if (!foot) return 1
   const footTop = foot.height * girth
   setSolid(out[1], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
   return 2
+}
+
+const capsuleAxis = new THREE.Vector3()
+const capsuleUp = new THREE.Vector3(0, 1, 0)
+const capsuleQuat = new THREE.Quaternion()
+export function treeCollider(solid: Readonly<TreeSolid>, standing: boolean): RAPIER.ColliderDesc {
+  const shape = solid.shape === 'capsule'
+    ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
+      .setRotation(capsuleQuat.setFromUnitVectors(capsuleUp, capsuleAxis.set(solid.ax, solid.ay, solid.az)))
+    : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
+  return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(standing ? 0.05 : 0.25).setCollisionGroups(standing ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL))
 }
 
 /** The farthest any part of a tree's solid lies from its foot, metres at scale 1: a fallen log's root plate. */
@@ -586,9 +580,6 @@ export class Trees implements System {
   private readonly chains = new Map<number, ChainShape>()
   private readonly chainPatches: number[] = []
   private readonly capsules = new Map<number, { collider: RAPIER.Collider; foot?: RAPIER.Collider; wx: number; wz: number }>()
-  private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
-  private readonly capsuleAxis = new THREE.Vector3()
-  private readonly capsuleQuat = new THREE.Quaternion()
   private readonly solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
   private lastX = Infinity
   private lastZ = Infinity
@@ -1232,8 +1223,8 @@ export class Trees implements System {
             if (count > 1) existing.foot?.setTranslation(solids[1])
           } else {
             this.capsules.set(i, {
-              collider: this.world.createCollider(this.solidShape(solids[0], !!stems[species])),
-              foot: count > 1 ? this.world.createCollider(this.solidShape(solids[1], !!stems[species])) : undefined, wx: x, wz: z,
+              collider: this.world.createCollider(treeCollider(solids[0], !!stems[species])),
+              foot: count > 1 ? this.world.createCollider(treeCollider(solids[1], !!stems[species])) : undefined, wx: x, wz: z,
             })
           }
         }
@@ -1242,14 +1233,6 @@ export class Trees implements System {
   }
 
   /** The collider a tree's solid is in the physics world. */
-  private solidShape(solid: Readonly<TreeSolid>, standing: boolean): RAPIER.ColliderDesc {
-    const shape = solid.shape === 'capsule'
-      ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
-        .setRotation(this.capsuleQuat.setFromUnitVectors(this.capsuleUp, this.capsuleAxis.set(solid.ax, solid.ay, solid.az)))
-      : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
-    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(standing ? 0.05 : 0.25).setCollisionGroups(standing ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL))
-  }
-
   /** Conifer slots waiting for the tree prep worker (rebuild). */
   private deferredConifers?: number[]
 

@@ -1,3 +1,4 @@
+import { ZONE_WIND } from './elevationZones'
 import { SPECIES } from './forest'
 import { REDWOOD_LOG, REDWOOD_STUMP } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -51,4 +52,25 @@ export function barkRadius(species: number, scale: number, girth: number) {
   if (species === SPECIES.redwood || species === SPECIES.redwoodYoung) return radius * girth
   // The foot is buried. Measuring from the mesh origin here counts the underground flare.
   return girth * (radius + (tip - radius) * y / height + flare(radius, 1, Math.exp(-2 * y)))
+}
+
+/** Half the yaw that turns local +x (a krummholz's lean and flag) to the Alpine wind's downwind direction. */
+const KRUM_WIND_HALF_YAW = -Math.atan2(ZONE_WIND[1], ZONE_WIND[0]) / 2
+
+/**
+ * A krummholz's turn, the same for its drawing and its collider. In Alpine worlds it
+ * flags downwind with ZONE_WIND (elevationZones.ts), as the snow drifts do; elsewhere it
+ * keeps its old fixed lean.
+ */
+export function krumHalfYaw(hash: number, alpine: boolean): number {
+  const jitter = ((hash & 255) / 255 - 0.5) * 0.48
+  return (alpine ? KRUM_WIND_HALF_YAW : -0.33) + jitter
+}
+
+/** One centre and radius for the physics post, the driver's route and the saved pose. */
+export function stemCircle(species: number, scale: number, hash: number, sierra: boolean) {
+  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) / 255))
+  const angle = species === SPECIES.alpineKrum ? 2 * krumHalfYaw(hash, sierra) : (hash & 255) * ((Math.PI * 2) / 255)
+  const lean = leanAtBumper(species, scale, girth)
+  return { x: lean * Math.cos(angle), z: -lean * Math.sin(angle), radius: barkRadius(species, scale, girth), girth }
 }
