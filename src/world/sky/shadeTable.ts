@@ -6,7 +6,7 @@
  * across the line lit up the whole side of the sky the mountains had been shading. The table keeps the shade
  * there: one 192x108 march over the sky's directions, read once a pixel by a sky that marches its own light,
  * and at no cost a pixel by a sky already drawn from the sky-view table, which takes the shade in its own march
- * (SkyViewLut.ts has both).
+ * (SkyViewLut.ts has both). On a drive either is redrawn a quarter a frame.
  *
  * It belongs to the painted deck's sky: with sky.paintedDeck or sky.shadeTable at 0 nothing here is above 0,
  * so no table is made, no land shadow is swept for it and the shader is the shipped one.

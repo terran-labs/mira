@@ -15,7 +15,8 @@
  *
  * With sky.shadeTable (issue 954, shadeTable.ts) the same table over the same directions also carries the shade
  * mountains and clouds cast through the air, in one of two ways (SkyTableKind). Those two depend on where the
- * camera stands and on the shade itself, so they are drawn again as either changes.
+ * camera stands and on the shade itself, so they are drawn again as either changes. A drive changes them on most
+ * frames, so what only follows the drive is drawn a band a frame (SHADE_TABLE_BANDS), and a jump whole, at once.
  */
 import {
   ClampToEdgeWrapping,
@@ -90,9 +91,21 @@ export type SkyTableKind = 'sky' | 'shadedSky' | 'shade'
 export const SHADE_TABLE_STEPS = 8
 /** The camera moves this far, metres, before a shaded table is drawn again. The shade's own edge is 36 m wide or more (atmoNodes SHAFT_SOFT). */
 export const SHADE_TABLE_MOVE = 0.5
-const SHADE_STATE_FLOATS = 17, SHADE_CAM_X = 2, SHADE_CAM_Z = 3
-/** Those that glide with the sun or the weather, and the change in them that is worth a redraw: under half a grey level. */
-const SHADE_GLIDES = [0, 6, 9, 10], SHADE_GLIDE_LEAST = 0.002
+/**
+ * Bands a shaded table is redrawn in while it only follows the drive, one band a frame, so that no frame of a drive
+ * pays for more than this share of it at any speed or frame rate. Each band is drawn from its own frame's state and in
+ * place, so the oldest is three frames behind: 1.5 m at 30 m/s and 60 frames a second, on an edge 36 m wide.
+ */
+export const SHADE_TABLE_BANDS = 4
+/** A camera this far, metres, from where the bands began has cut, not driven: a whole soft edge. The table is drawn whole. */
+export const SHADE_TABLE_CUT = 36
+/** The sky's own state may drift this many times its tolerance inside one round of bands: 2 m of height, half a degree of sun. */
+const SKY_DRIFT = 4
+const SHADE_STATE_FLOATS = 17, SHADE_CAM_X = 2, SHADE_CAM_Z = 3, SHADE_BLEND = 11
+/** Those that glide with the sun or the weather, the change in them that is worth a redraw (under half a grey level), and the most that is still a glide. */
+const SHADE_GLIDES = [0, 6, 9, 10], SHADE_GLIDE_LEAST = 0.002, SHADE_GLIDE_MOST = 0.02
+/** Those that change with a sweep: its ceilings and the map's version. It is shown at the start of a glide, so the shade itself does not jump. */
+const SHADE_SWEPT = [4, 5, 13]
 
 /** What the shade itself is worked out from, beside the sky's own state. */
 function captureShadeState(out: Float64Array, strength: number): void {
@@ -119,15 +132,22 @@ function captureShadeState(out: Float64Array, strength: number): void {
   out[16] = terminatorLive.lightSpread
 }
 
-function shadeStateMatches(s: Float64Array, prev: Float64Array): boolean {
+/** How the shade has changed since `prev`: not to speak of, by a drift the table may follow in bands, or by a jump. */
+function shadeChange(s: Float64Array, prev: Float64Array): 'none' | 'drift' | 'jump' {
+  let change: 'none' | 'drift' = 'none'
   for (let i = 0; i < SHADE_STATE_FLOATS; i++) {
     if (s[i] === prev[i]) continue
     const diff = Math.abs(s[i] - prev[i])
-    if ((i === SHADE_CAM_X || i === SHADE_CAM_Z) && diff < SHADE_TABLE_MOVE) continue
-    if (SHADE_GLIDES.includes(i) && diff <= SHADE_GLIDE_LEAST) continue
-    return false
+    if (i === SHADE_CAM_X || i === SHADE_CAM_Z) {
+      if (diff < SHADE_TABLE_MOVE) continue
+      if (!(diff < SHADE_TABLE_CUT)) return 'jump'
+    } else if (SHADE_GLIDES.includes(i)) {
+      if (diff <= SHADE_GLIDE_LEAST) continue
+      if (!(diff <= SHADE_GLIDE_MOST)) return 'jump'
+    } else if (i !== SHADE_BLEND && !(SHADE_SWEPT.includes(i) && s[SHADE_BLEND] < 1)) return 'jump'
+    change = 'drift'
   }
-  return true
+  return change
 }
 
 /** Snapshot the live sky inputs that affect the 192x108 Sky-View LUT into `out` (length SKY_VIEW_STATE_FLOATS). */
@@ -186,18 +206,18 @@ export function captureSkyViewState(
   out[42] = psOn ? atmoLive.planetshineDir[2] : 0
 }
 
-/** True when `s` is within sub-texel tolerance of `prev` so the cached Sky-View LUT can be reused. */
-export function skyViewStateMatches(s: Float64Array, prev: Float64Array): boolean {
+/** True when `s` is within sub-texel tolerance of `prev`, or `slack` times it, so the cached Sky-View LUT can be reused. */
+export function skyViewStateMatches(s: Float64Array, prev: Float64Array, slack = 1): boolean {
   for (let i = 0; i < SKY_VIEW_STATE_FLOATS; i++) {
     if (s[i] === prev[i]) continue
     const diff = Math.abs(s[i] - prev[i])
     // Sub-texel continuous driving drift: 0.5 m (or 0.5%) altitude change is <0.07% of atmosphere height,
     // 0.002 sun/planetshine-dir change is ~0.11 deg (1/16th of a 192-wide azimuth texel), and 0.15% scale/tint
     // delta is below display perception. Immediate re-render still fires on slider drags, time jumps, or climbs.
-    if ((i === 2 || i === 6) && diff <= Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
-    if (i === 4 && diff <= Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
-    if ((i === 14 || i === 15 || i === 16 || i === 24 || (i >= 40 && i <= 42)) && diff <= 0.002) continue
-    if (i >= 18 && i <= 23 && diff <= 0.0015) continue
+    if ((i === 2 || i === 6) && diff <= slack * Math.max(0.5, Math.abs(prev[i]) * 0.005)) continue
+    if (i === 4 && diff <= slack * Math.max(1e-4, Math.abs(prev[4]) * 0.0015)) continue
+    if ((i === 14 || i === 15 || i === 16 || i === 24 || (i >= 40 && i <= 42)) && diff <= slack * 0.002) continue
+    if (i >= 18 && i <= 23 && diff <= slack * 0.0015) continue
     return false
   }
   return true
@@ -235,7 +255,10 @@ export class SkyViewLut {
   private valid = false
   private discovered = false
   private disposed = false
-  readonly stats = { renders: 0, skips: 0 }
+  /** The next band to draw. Above 0, a round of them is under way. */
+  private band = 0
+  /** `rows`: rows of the table drawn, over all its draws. A whole draw is SKY_VIEW_LUT_HEIGHT of them. */
+  readonly stats = { renders: 0, skips: 0, rows: 0 }
 
   constructor(inputs: SkyViewLutInputs, readonly kind: SkyTableKind = 'sky') {
     this.inputs = inputs
@@ -365,7 +388,10 @@ export class SkyViewLut {
     }
   }
 
-  /** Re-render the 192x108 LUT only when atmosphere, sun, or camera altitude changed (and, for a shaded table, the shade or the camera's place). */
+  /**
+   * Re-render the 192x108 LUT only when atmosphere, sun, or camera altitude changed (and, for a shaded table, the shade or
+   * the camera's place). A shaded table that has only drifted is drawn a band a frame; the shipped one is always drawn whole.
+   */
   update(renderer: WebGPURenderer): void {
     if (this.disposed || atmoLive.on < 0.5) return
 
@@ -387,24 +413,41 @@ export class SkyViewLut {
       }
     }
 
-    if (this.valid && skyViewStateMatches(s, this.lastState) && (!shaded || shadeStateMatches(this.curShade, this.lastShade))) {
-      this.stats.skips++
-      return
+    let whole = true
+    if (this.valid) {
+      const change = shaded ? shadeChange(this.curShade, this.lastShade) : 'none'
+      // A round once begun is finished, so no band is left behind when the camera stops.
+      if (this.band === 0 && change === 'none' && skyViewStateMatches(s, this.lastState)) {
+        this.stats.skips++
+        return
+      }
+      whole = !shaded || change === 'jump' || !skyViewStateMatches(s, this.lastState, SKY_DRIFT)
     }
+    const band = whole ? 0 : this.band, rows = whole ? SKY_VIEW_LUT_HEIGHT : SKY_VIEW_LUT_HEIGHT / SHADE_TABLE_BANDS
 
     const prevMrt = renderer.getMRT()
     _rendererState = RendererUtils.resetRendererState(renderer, _rendererState as never)
     try {
       if (prevMrt) renderer.setMRT(null)
       renderer.autoClear = false
+      if (!whole) {
+        this.target.scissor.set(0, band * rows, SKY_VIEW_LUT_WIDTH, rows)
+        this.target.scissorTest = true
+      }
       renderer.setRenderTarget(this.target)
       this.quad.render(renderer)
       renderer.setRenderTarget(null)
-      this.lastState.set(s)
-      if (shaded) this.lastShade.set(this.curShade)
+      // The state a round is measured from is that of its first band, the oldest in the table.
+      if (band === 0) {
+        this.lastState.set(s)
+        if (shaded) this.lastShade.set(this.curShade)
+      }
+      this.band = whole ? 0 : (band + 1) % SHADE_TABLE_BANDS
       this.valid = true
       this.stats.renders++
+      this.stats.rows += rows
     } finally {
+      this.target.scissorTest = false
       if (prevMrt) renderer.setMRT(prevMrt)
       RendererUtils.restoreRendererState(renderer, _rendererState as never)
     }
