@@ -40,10 +40,251 @@ const CAVITY_ZERO = 15
 export interface CavityField {
   /** Cells along a side: the terrain's resolution less its repeated edge. */
   n: number
-  /** AO_LEAST to 1 per cell. */
+  /** AO_LEAST to 1 per cell (local multi-scale cavity occlusion). */
   ao: Float32Array
   /** -1 (a crest) to 1 (a crevice) per cell. */
   cavity: Float32Array
+  /** AO_LEAST to 1 per cell (8-direction heightfield horizon-angle solid-angle sky visibility). */
+  skyVis: Float32Array
+  /** -1 to 1 horizontal X tilt toward open sky (bent normal XZ offset). */
+  bentX: Float32Array
+  /** -1 to 1 horizontal Z tilt toward open sky (bent normal XZ offset). */
+  bentZ: Float32Array
+  /** 0 to 1 surrounding valley/canyon wall enclosure factor for opposite-wall bounce light. */
+  enclosure: Float32Array
+}
+
+/** 8 compass directions: (dx, dz, unitX, unitZ, stepScale). */
+const HORIZON_DIRS: readonly (readonly [number, number, number, number, number])[] = [
+  [1, 0, 1, 0, 1],
+  [-1, 0, -1, 0, 1],
+  [0, 1, 0, 1, 1],
+  [0, -1, 0, -1, 1],
+  [1, 1, Math.SQRT1_2, Math.SQRT1_2, Math.SQRT2],
+  [-1, 1, -Math.SQRT1_2, Math.SQRT1_2, Math.SQRT2],
+  [1, -1, Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT2],
+  [-1, -1, -Math.SQRT1_2, -Math.SQRT1_2, Math.SQRT2],
+]
+
+/** Geometric step radii in cells (4 m..384 m on a 512x512 island). */
+const HORIZON_NEAR_STEPS = [1, 2, 4, 7, 12, 20, 32] as const
+const HORIZON_FAR_STEPS = [48, 72, 96] as const
+
+/**
+ * 8-direction wrapping heightfield horizon-angle sweep.
+ *
+ * Computes exact excess horizon elevation above each cell's local tangent plane so flat plains,
+ * uniform slopes, and ridge crests keep skyVis = 1 and bentXZ = (0, 0), while canyons, craters,
+ * cliff bases, and glacial cirques darken smoothly (floored at AO_LEAST) and tilt their bent
+ * normal toward the open sky quadrant. Uses a 4x max-height mip for far steps so narrow peaks
+ * are never skipped between samples.
+ */
+function bakeHorizonSweep(
+  h: Float32Array,
+  n: number,
+  cell: number,
+  skyVis: Float32Array,
+  bentX: Float32Array,
+  bentZ: Float32Array,
+  enclosure: Float32Array,
+): void {
+  const count = n * n
+  if (n < 4 || !(cell > 0)) {
+    skyVis.fill(1)
+    bentX.fill(0)
+    bentZ.fill(0)
+    enclosure.fill(0)
+    return
+  }
+
+  const isPow2 = (n & (n - 1)) === 0
+  const mask = n - 1
+  const maxReach = Math.min(96, n >> 2)
+  const nearSteps: number[] = []
+  for (let i = 0; i < HORIZON_NEAR_STEPS.length; i++) {
+    if (HORIZON_NEAR_STEPS[i] <= maxReach) nearSteps.push(HORIZON_NEAR_STEPS[i])
+  }
+  const farSteps: number[] = []
+  for (let i = 0; i < HORIZON_FAR_STEPS.length; i++) {
+    if (HORIZON_FAR_STEPS[i] <= maxReach) farSteps.push(HORIZON_FAR_STEPS[i])
+  }
+
+  // Optional 4x max-height mip for far steps (covers 192..384 m without missing narrow ridges).
+  let maxMip: Float32Array | null = null
+  const n4 = n >> 2
+  const mipMask = n4 - 1
+  if (farSteps.length > 0 && n >= 32 && (n & 3) === 0 && (n4 & (n4 - 1)) === 0) {
+    maxMip = new Float32Array(n4 * n4)
+    for (let mz = 0; mz < n4; mz++) {
+      const z0 = mz << 2
+      const mRow = mz * n4
+      for (let mx = 0; mx < n4; mx++) {
+        const x0 = mx << 2
+        let hi = -Infinity
+        for (let dz = 0; dz < 4; dz++) {
+          const row = (z0 + dz) * n + x0
+          const v0 = h[row], v1 = h[row + 1], v2 = h[row + 2], v3 = h[row + 3]
+          const a = v0 > v1 ? v0 : v1
+          const b = v2 > v3 ? v2 : v3
+          const m = a > b ? a : b
+          if (m > hi) hi = m
+        }
+        maxMip[mRow + mx] = hi
+      }
+    }
+  } else if (farSteps.length > 0) {
+    for (let i = 0; i < farSteps.length; i++) nearSteps.push(farSteps[i])
+    farSteps.length = 0
+  }
+
+  const nearLen = nearSteps.length
+  const farLen = farSteps.length
+  const invCell = 1 / cell
+  const invTwoCell = 0.5 * invCell
+  const invNearCard = new Float32Array(nearLen)
+  const invNearDiag = new Float32Array(nearLen)
+  for (let i = 0; i < nearLen; i++) {
+    invNearCard[i] = invCell / nearSteps[i]
+    invNearDiag[i] = invCell / (nearSteps[i] * Math.SQRT2)
+  }
+  const invFarCard = new Float32Array(farLen)
+  const invFarDiag = new Float32Array(farLen)
+  for (let i = 0; i < farLen; i++) {
+    invFarCard[i] = invCell / farSteps[i]
+    invFarDiag[i] = invCell / (farSteps[i] * Math.SQRT2)
+  }
+
+  // Precompute finite-difference tangent gradients once per cell.
+  const gxArr = new Float32Array(count)
+  const gzArr = new Float32Array(count)
+  for (let z = 0; z < n; z++) {
+    const row = z * n
+    const zm = (z === 0 ? n - 1 : z - 1) * n
+    const zp = (z === n - 1 ? 0 : z + 1) * n
+    for (let x = 0; x < n; x++) {
+      const xm = x === 0 ? n - 1 : x - 1
+      const xp = x === n - 1 ? 0 : x + 1
+      gxArr[row + x] = (h[row + xp] - h[row + xm]) * invTwoCell
+      gzArr[row + x] = (h[zp + x] - h[zm + x]) * invTwoCell
+    }
+  }
+
+  const inv8 = 1 / 8
+  const invBentNorm = 1 / 2.2
+
+  for (let z = 0; z < n; z++) {
+    const row = z * n
+    for (let x = 0; x < n; x++) {
+      const idx = row + x
+      const h0 = h[idx]
+      const gx = gxArr[idx]
+      const gz = gzArr[idx]
+      let occSum = 0
+      let bx = 0
+      let bz = 0
+
+      for (let d = 0; d < 8; d++) {
+        const dir = HORIZON_DIRS[d]
+        const dx = dir[0], dz = dir[1], ux = dir[2], uz = dir[3]
+        const isDiag = d >= 4
+        const invNear = isDiag ? invNearDiag : invNearCard
+        let maxSlope = 0
+
+        if (isPow2) {
+          for (let s = 0; s < nearLen; s++) {
+            const r = nearSteps[s]
+            const sx = (x + dx * r) & mask
+            const sz = (z + dz * r) & mask
+            const slope = (h[sz * n + sx] - h0) * invNear[s]
+            if (slope > maxSlope) maxSlope = slope
+          }
+          if (maxMip) {
+            const invFar = isDiag ? invFarDiag : invFarCard
+            for (let s = 0; s < farLen; s++) {
+              const r = farSteps[s]
+              const sx = ((x + dx * r) & mask) >> 2
+              const sz = ((z + dz * r) & mask) >> 2
+              const slope = (maxMip[sz * n4 + sx] - h0) * invFar[s]
+              if (slope > maxSlope) maxSlope = slope
+            }
+          }
+        } else {
+          for (let s = 0; s < nearLen; s++) {
+            const r = nearSteps[s]
+            let sx = (x + dx * r) % n; if (sx < 0) sx += n
+            let sz = (z + dz * r) % n; if (sz < 0) sz += n
+            const slope = (h[sz * n + sx] - h0) * invNear[s]
+            if (slope > maxSlope) maxSlope = slope
+          }
+        }
+
+        // Excess horizon elevation above local surface tangent plane along this azimuth.
+        const tanSlope = gx * ux + gz * uz
+        let occ = 0
+        if (maxSlope > 1e-4) {
+          const sT = tanSlope > 0 ? tanSlope : 0
+          if (maxSlope > sT + 1e-4) {
+            const h2 = maxSlope * maxSlope
+            const sin2H = h2 / (1 + h2)
+            const t2 = sT * sT
+            const sin2T = t2 / (1 + t2)
+            const denom = 1 - sin2T
+            occ = (sin2H - sin2T) / (denom > 0.15 ? denom : 0.15)
+            if (occ > 1) occ = 1
+          }
+        }
+        occSum += occ
+        const open = 1 - occ
+        bx += ux * open
+        bz += uz * open
+      }
+
+      const meanOcc = occSum * inv8
+      // Smoothly map horizon occlusion into [AO_LEAST, 1] so deep cirques never crush to black (#1156).
+      const vis = 1 - (1 - AO_LEAST) * meanOcc
+      skyVis[idx] = vis < AO_LEAST ? AO_LEAST : vis > 1 ? 1 : vis
+      // Bent normal horizontal tilt points toward the unoccluded open-sky side.
+      let bvx = bx * invBentNorm
+      let bvz = bz * invBentNorm
+      const bLen2 = bvx * bvx + bvz * bvz
+      if (bLen2 > 0.92 * 0.92) {
+        const sc = 0.92 / Math.sqrt(bLen2)
+        bvx *= sc
+        bvz *= sc
+      }
+      bentX[idx] = bvx
+      bentZ[idx] = bvz
+      // Enclosure measures surrounding canyon/valley wall solid angle for opposite-wall bounce.
+      const enc = meanOcc * 1.45
+      enclosure[idx] = enc > 1 ? 1 : enc < 0 ? 0 : enc
+    }
+  }
+}
+
+/**
+ * Pack baked horizon sky visibility & bent normal into an RGBA8 vertex texture buffer
+ * (exact neutral [128,128,255,0]). When `omitSkyVis` is true (e.g. weather.lightMap already
+ * folded wide-sky occlusion into atlas.G), channel B is held at 255 (1.0) so sky visibility
+ * is never double-darkened while bentXZ and valley enclosure stay active.
+ */
+export function packHorizonRgba(
+  field: Pick<CavityField, 'n' | 'skyVis' | 'bentX' | 'bentZ' | 'enclosure'>,
+  omitSkyVis = false,
+): Uint8Array {
+  const count = field.n * field.n
+  const out = new Uint8Array(count * 4)
+  const { skyVis, bentX, bentZ, enclosure } = field
+  for (let i = 0, k = 0; i < count; i++, k += 4) {
+    const bx = Number.isFinite(bentX[i]) ? Math.max(-1, Math.min(1, bentX[i])) : 0
+    const bz = Number.isFinite(bentZ[i]) ? Math.max(-1, Math.min(1, bentZ[i])) : 0
+    const sv = omitSkyVis ? 1 : (Number.isFinite(skyVis[i]) ? Math.max(0, Math.min(1, skyVis[i])) : 1)
+    const en = Number.isFinite(enclosure[i]) ? Math.max(0, Math.min(1, enclosure[i])) : 0
+    out[k] = 128 + Math.round(bx * 127)
+    out[k + 1] = 128 + Math.round(bz * 127)
+    out[k + 2] = Math.round(sv * 255)
+    out[k + 3] = Math.round(en * 255)
+  }
+  return out
 }
 
 /** The mean of `src` over a square of side 2 r + 1 round each cell of an n by n grid that wraps, into `out`. `tmp` and `colSum` are scratch. */
@@ -81,11 +322,12 @@ function boxMean(src: Float32Array, n: number, r: number, tmp: Float32Array, out
   }
 }
 
-/** Bake the occlusion and the signed cavity of a terrain's heights. 9 ms for the default 512 by 512 island on an M2 Max at a load of 12 (best of five, 8 December 2026). */
+/** Bake the occlusion, signed cavity, 8-direction horizon sky visibility and bent normal of a terrain's heights. */
 export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'cell'>): CavityField {
   const row = data.resolution, n = row - 1, count = n * n
   const h = new Float32Array(count), tmp = new Float32Array(count), mean = new Float32Array(count), colSum = new Float64Array(n)
   const ao = new Float32Array(count), cavity = new Float32Array(count)
+  const skyVis = new Float32Array(count), bentX = new Float32Array(count), bentZ = new Float32Array(count), enclosure = new Float32Array(count)
   for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const v = data.heights[z * row + x]; h[z * n + x] = Number.isFinite(v) ? v : 0 }
   let fine = 0
   for (const [r, share] of CAVITY_RADII) fine += r <= 5 ? share : 0
@@ -107,7 +349,8 @@ export function bakeCavity(data: Pick<TerrainData, 'resolution' | 'heights' | 'c
     // Eased, so shallow ground keeps its light and only real hollows go dark.
     ao[i] = 1 - (1 - AO_LEAST) * o * o * (3 - 2 * o)
   }
-  return { n, ao, cavity }
+  bakeHorizonSweep(h, n, data.cell, skyVis, bentX, bentZ, enclosure)
+  return { n, ao, cavity, skyVis, bentX, bentZ, enclosure }
 }
 
 const CAVITY_CACHE = new WeakMap<object, CavityField>()

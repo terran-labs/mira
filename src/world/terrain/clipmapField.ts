@@ -7,7 +7,8 @@ import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
-import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
+import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavity, cachedShade, packCavity, packHorizonRgba } from './cavity'
+import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
@@ -270,6 +271,12 @@ export interface ClipmapUpdateOptions {
 
 export class ClipmapField {
   readonly atlas = new T.DataTexture(new Float32Array(4), 1, 1, T.RGBAFormat, T.FloatType)
+  /**
+   * Dedicated vertex-stage DataTexture carrying baked 8-direction horizon sky visibility and
+   * horizontal bent normal (R: bentX, G: bentZ, B: skyVis, A: valley enclosure). Sampled strictly
+   * in the vertex shader and passed via vClipHorizon so fragment texture count increases by ZERO (#772).
+   */
+  readonly horizonAtlas = new T.DataTexture(new Uint8Array([128, 128, 255, 0]), 1, 1, T.RGBAFormat, T.UnsignedByteType)
   /** The camera's ground position, set once a frame by the clipmap update; one shared copy per pass, not one per ring. */
   readonly eye = uniform(new T.Vector2()).setGroup(renderGroup)
   readonly period = uniform(1)
@@ -321,6 +328,26 @@ export class ClipmapField {
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
+    this.horizonAtlas.wrapS = this.horizonAtlas.wrapT = T.RepeatWrapping
+    this.horizonAtlas.minFilter = this.horizonAtlas.magFilter = T.LinearFilter
+    this.horizonAtlas.generateMipmaps = false
+  }
+
+  private setNeutralHorizon(): void {
+    if (this.horizonAtlas.image.width !== 1) this.horizonAtlas.dispose()
+    this.horizonAtlas.image = { data: new Uint8Array([128, 128, 255, 0]), width: 1, height: 1 }
+    this.horizonAtlas.needsUpdate = true
+  }
+
+  private uploadHorizonFrom(data: TerrainData): void {
+    const baked = cachedCavity(data)
+    const n = baked.n
+    if (this.horizonAtlas.image.width !== n) this.horizonAtlas.dispose()
+    // Never double-darken with weather.lightMap (#954 skyReach.ts): when wideSkyOn() is active,
+    // atlas.G already carries 16-direction 1,024 m wide-sky occlusion joined to cavity, so omit
+    // skyVis from horizonAtlas while keeping directional bentXZ + valley enclosure active.
+    this.horizonAtlas.image = { data: packHorizonRgba(baked, wideSkyOn()), width: n, height: n }
+    this.horizonAtlas.needsUpdate = true
   }
 
   /** True while cavity AO is wanted and deferred awaiting `warmCavity()` or `ensureCavityBuilt()`. */
@@ -342,6 +369,8 @@ export class ClipmapField {
     this.shade = wantCavity ? cachedShade(data) : null
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
+    if (wantCavity) this.uploadHorizonFrom(data)
+    else this.setNeutralHorizon()
     this.period.value = n
     this.invPeriod.value = 1 / n
     this.halfPeriod.value = n * 0.5
@@ -361,6 +390,7 @@ export class ClipmapField {
     for (let i = 0; i < baked.ao.length; i++) {
       rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
     }
+    this.uploadHorizonFrom(data)
     this._cavityPending = false
     this.cavity.value = 1
     this.revision++
@@ -403,6 +433,7 @@ export class ClipmapField {
       this.atlas.image.data = next
       this.shade = shade
       this.atlas.needsUpdate = true
+      this.uploadHorizonFrom(data)
     }
   }
 
@@ -453,6 +484,7 @@ export class ClipmapField {
     this.data = null
     this.microListeners.clear()
     deferTextureDispose(this.atlas)
+    deferTextureDispose(this.horizonAtlas)
   }
 
   /** Whether vertex micro-displacement is latched into the compiled clipmap vertex graph. */
@@ -706,6 +738,25 @@ export class ClipmapField {
       })
       return out
     })().toVarying('vClipAttrs')
+    const clipHorizon = Fn(() => {
+      const out = vec4(0, 0, 1, 0).toVar()
+      If(this.cavity.greaterThan(0.5), () => {
+        const uvH = at.add(0.5).mul(this.invPeriod)
+        const rawH = texture(this.horizonAtlas, uvH).level(float(0)).toVar()
+        out.assign(vec4(
+          rawH.r.mul(255 / 127).sub(128 / 127),
+          rawH.g.mul(255 / 127).sub(128 / 127),
+          rawH.b,
+          rawH.a,
+        ))
+        If(isInset, () => {
+          const code = insetFrame.w.mul(0.5).floor()
+          const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
+          out.assign(mix(vec4(0, 0, code.mul(1 / 255), 0), out, share))
+        })
+      })
+      return out
+    })().toVarying('vClipHorizon')
     // Anchor the 3 shared triangle fetches at top-level of positionNode so elevation, micro,
     // vClipNormal, and vClipAttrs all reuse one evaluation instead of re-fetching the atlas.
     const fetchAnchor = corner.x.add(b.x).add(c.x).add(sample.x).mul(0)
@@ -739,6 +790,12 @@ export class ClipmapField {
       ao: clipAttrs.y,
       /** Baked signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
       cavity: clipAttrs.z,
+      /** Baked 8-direction horizon bent-normal horizontal tilt (-1..1); (0,0) with cavityAO off. */
+      bentXZ: clipHorizon.xy,
+      /** Baked 8-direction horizon solid-angle sky visibility (AO_LEAST..1); 1 with cavityAO off. */
+      skyVis: clipHorizon.z,
+      /** Baked valley/canyon wall enclosure (0..1) for opposite-wall sunlit bounce; 0 with cavityAO off. */
+      enclosure: clipHorizon.w,
       road: clipAttrs.w,
       /**
        * Forest canopy over the ground, 0..1 on any forested world (0 when treeless). Its own

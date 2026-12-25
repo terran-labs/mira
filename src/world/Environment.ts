@@ -22,7 +22,8 @@ import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
 import { flashSwitches } from '../core/flashSwitches'
 import { sunCascadesWithin } from '../core/textureBudget'
-import { params, sunNightSkyFill } from '../../shared/params'
+import { lightAtmosphericGI, lightValleyBounce, params, sunNightSkyFill } from '../../shared/params'
+import { resetShIrradiance, updateShIrradiance } from './sky/shIrradiance'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
@@ -71,7 +72,7 @@ import { type FogBanks, createFogBanks } from './weather/fogBanks'
 import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
-import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
+import { applyBounce, biomeBounceAlbedo, groundReference, lightBounce, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
@@ -651,11 +652,14 @@ export function createEnvironment(
   }
   let hemi = makeHemi()
   let hemiLand = landInGraph()
+  let hemiGI = lightAtmosphericGI.value > 0
   scene.add(hemi)
   const rebuildHemi = () => {
     const land = landInGraph()
-    if (land === hemiLand) return
+    const gi = lightAtmosphericGI.value > 0
+    if (land === hemiLand && gi === hemiGI) return
     hemiLand = land
+    hemiGI = gi
     const made = makeHemi()
     made.color.copy(hemi.color); made.groundColor.copy(hemi.groundColor); made.intensity = hemi.intensity
     scene.remove(hemi)
@@ -1027,6 +1031,7 @@ export function createEnvironment(
       }
     }
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
+    else if (id === lightAtmosphericGI.def.id) { rebuildHemi() }
     else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
@@ -1081,6 +1086,12 @@ export function createEnvironment(
   let lastExpCamAbove = NaN, lastExpHazeH = NaN, lastExpAerH = NaN
   let cachedHazeExp = 1, cachedAerExp = 1
   let lastAuroraLook = -1
+  const shHemiScratch: RGB = [0, 0, 0]
+  const shGroundScratch: RGB = [0, 0, 0]
+  const shSunScratch: RGB = [0, 0, 0]
+  const shAlbedoScratch: RGB = [0, 0, 0]
+  const shAurAScratch: RGB = [0, 0, 0]
+  const shAurBScratch: RGB = [0, 0, 0]
   let lastIonoOn = true
   const nightKeyDirScratch: Vec3 = [NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z]
   let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
@@ -1787,6 +1798,31 @@ export function createEnvironment(
       ? IBL_GROUND_BOUNCE_GAIN * twilightBoost * (1 + marsGroundReflect * 0.45)
       : (marsGroundReflect > 0 ? IBL_GROUND_BOUNCE_GAIN * marsGroundReflect : 0)
     reflections.setGroundBounce(hemi.groundColor, bounceGain, marsGroundReflect)
+    shHemiScratch[0] = hemi.color.r; shHemiScratch[1] = hemi.color.g; shHemiScratch[2] = hemi.color.b
+    shGroundScratch[0] = hemi.groundColor.r; shGroundScratch[1] = hemi.groundColor.g; shGroundScratch[2] = hemi.groundColor.b
+    shSunScratch[0] = sunColor.r; shSunScratch[1] = sunColor.g; shSunScratch[2] = sunColor.b
+    biomeBounceAlbedo(lookIdx, shAlbedoScratch)
+    shAurAScratch[0] = ga.x; shAurAScratch[1] = ga.y; shAurAScratch[2] = ga.z
+    const gb = sky.auroraColorB.value
+    shAurBScratch[0] = gb.x; shAurBScratch[1] = gb.y; shAurBScratch[2] = gb.z
+    updateShIrradiance({
+      sun,
+      skyParams: sp,
+      hemiColor: shHemiScratch,
+      groundColor: shGroundScratch,
+      sunColor: shSunScratch,
+      bounceAlbedo: shAlbedoScratch,
+      cloudCoverage: sky.cloudCoverage.value,
+      auroraStrength: glow,
+      auroraColorA: shAurAScratch,
+      auroraColorB: shAurBScratch,
+      auroraHeading: poleHeading,
+      airVis,
+      night,
+      strength: lightAtmosphericGI.value,
+      valleyBounceStrength: lightValleyBounce.value,
+      bounceSetting: lightBounce.value,
+    })
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
@@ -2200,6 +2236,7 @@ export function createEnvironment(
       aerialLive.on = 0
       terminatorLive.on = 0
       sunOpticsLive.on = 0
+      resetShIrradiance()
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
       delete scene.userData.headlightLevel

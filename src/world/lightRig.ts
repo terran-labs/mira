@@ -40,6 +40,37 @@ let cachedAlbedoR = 0
 let cachedAlbedoG = 0
 let cachedAlbedoB = 0
 
+function syncCachedAlbedo(look: number): void {
+  if (look === cachedLook) return
+  cachedLook = look
+  const pal = paletteFor(look)
+  // The ground's mean albedo: halfway between its light and dark tones, in linear colour.
+  albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
+  dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
+  albedo.lerp(dark, 0.5)
+  if (look === LOOK_ALPINE_BOUNCE) {
+    // #807: on Alpine what lies under a shaded wall is granite, scree and snow as much as meadow;
+    // the meadow mean alone filled every shaded cliff and snow-line face with green. Blend in the
+    // rock mean and take half the saturation out, so shade reads cool and grey, lit by the sky.
+    rock.setHex(pal.rockLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.rockDark, THREE.SRGBColorSpace), 0.5)
+    albedo.lerp(rock, 0.55)
+    const l = 0.2126 * albedo.r + 0.7152 * albedo.g + 0.0722 * albedo.b
+    albedo.setRGB(albedo.r + (l - albedo.r) * 0.5, albedo.g + (l - albedo.g) * 0.5, albedo.b + (l - albedo.b) * 0.5)
+  }
+  cachedAlbedoR = albedo.r
+  cachedAlbedoG = albedo.g
+  cachedAlbedoB = albedo.b
+}
+
+/** Linear biome ground-bounce albedo for `look` (reused by L2 SH irradiance and valley bounce). */
+export function biomeBounceAlbedo(look: number, out: [number, number, number] = [0, 0, 0]): [number, number, number] {
+  syncCachedAlbedo(look)
+  out[0] = cachedAlbedoR
+  out[1] = cachedAlbedoG
+  out[2] = cachedAlbedoB
+  return out
+}
+
 /** The reflectance the dim-light rule holds still on a world (sky/dimLight.ts, #1156): its ground's. */
 export function groundReference(look: number): number {
   const pal = paletteFor(look)
@@ -61,26 +92,7 @@ export function applyBounce(ground: THREE.Color, skyGround: THREE.Color, sunColo
   }
   if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
   const look = Number(terrainLookParam?.value ?? 0)
-  if (look !== cachedLook) {
-    cachedLook = look
-    const pal = paletteFor(look)
-    // The ground's mean albedo: halfway between its light and dark tones, in linear colour.
-    albedo.setHex(pal.groundLight, THREE.SRGBColorSpace)
-    dark.setHex(pal.groundDark, THREE.SRGBColorSpace)
-    albedo.lerp(dark, 0.5)
-    if (look === LOOK_ALPINE_BOUNCE) {
-      // #807: on Alpine what lies under a shaded wall is granite, scree and snow as much as meadow;
-      // the meadow mean alone filled every shaded cliff and snow-line face with green. Blend in the
-      // rock mean and take half the saturation out, so shade reads cool and grey, lit by the sky.
-      rock.setHex(pal.rockLight, THREE.SRGBColorSpace).lerp(dark.setHex(pal.rockDark, THREE.SRGBColorSpace), 0.5)
-      albedo.lerp(rock, 0.55)
-      const l = 0.2126 * albedo.r + 0.7152 * albedo.g + 0.0722 * albedo.b
-      albedo.setRGB(albedo.r + (l - albedo.r) * 0.5, albedo.g + (l - albedo.g) * 0.5, albedo.b + (l - albedo.b) * 0.5)
-    }
-    cachedAlbedoR = albedo.r
-    cachedAlbedoG = albedo.g
-    cachedAlbedoB = albedo.b
-  }
+  syncCachedAlbedo(look)
   // Irradiance on flat ground from the sun is its colour times the sine of its height; the
   // ground reflects albedo of it back up. The old sky term fades as the bounce takes over.
   const skyScale = 1 - 0.5 * (bounce < 1 ? bounce : 1)

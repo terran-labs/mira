@@ -17,7 +17,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
-  normalGeometry, normalView, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
+  normalGeometry, normalView, normalWorld, normalize, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -45,7 +45,7 @@ import {
   type PbrAlpineSurfaceResult,
 } from './pbrTerrainPacks'
 import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zoneTalus, zoneTalusAmount, zoneSnowAspect, zoneSnowColour, zoneSnowHold, zoneSnowLine, zoneSnowSoftness, zoneTint, zoneWeights, zoneWindScour } from './elevationZonesShader'
-import { defineParam, params } from '../../../shared/params'
+import { defineParam, lightAtmosphericGI, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
   LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
@@ -64,7 +64,7 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, clearMaterialGI, daylightAt, setMaterialBentNormal, setMaterialValleyBounce, shMetaU } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
@@ -2974,9 +2974,38 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     material.emissiveNode = skipInNormalsPrePass(material.emissiveNode, vec3(0))
   }
   material.colorNode = buildColour()
-  // The sky's light reaches a hollow less: the baked occlusion, on every level and device. 1 with terrain.cavityAO off.
-  const groundAo = skipInNormalsPrePass(bakedAo, float(1))
-  material.aoNode = groundAo
+  let giOn = lightAtmosphericGI.value > 0
+  // Combine local cavity AO with 8-direction heightfield horizon sky visibility when atmosphericGI
+  // is ON (vertex-stage horizonAtlas -> vClipHorizon, 0 extra fragment textures). When OFF, emit
+  // today's exact shipped terrain shader with zero horizonAtlas or bent-normal nodes.
+  const baseGroundAo = skipInNormalsPrePass(bakedAo, float(1))
+  const giEffectiveAo: GroundNode = clipmap?.skyVis
+    ? bakedAo.min(mix(float(1), clipmap.skyVis, shMetaU.x.clamp(0, 1)))
+    : bakedAo
+  const giGroundAo = skipInNormalsPrePass(giEffectiveAo, float(1))
+  const bentNormalWorld = clipmap?.bentXZ
+    ? normalize(normalWorld.add(vec3(clipmap.bentXZ.x, float(0), clipmap.bentXZ.y).mul(shMetaU.y)))
+    : null
+  const valleyHook = clipmap?.bentXZ && clipmap?.enclosure
+    ? (sunXZ: GroundNode, bounceColor: GroundNode, landShade: GroundNode | null) => {
+        const oppLit = dot(normalWorld.xz.negate(), sunXZ).clamp(0, 1)
+        const adjLit = dot(clipmap.bentXZ, sunXZ).clamp(0, 1)
+        const shadeBoost = landShade ? mix(float(0.55), float(1.30), landShade) : float(0.85)
+        return bounceColor.mul(oppLit.mul(0.65).add(adjLit.mul(0.60)).mul(clipmap.enclosure).mul(shadeBoost))
+      }
+    : null
+  const currentGroundAo = () => (giOn ? giGroundAo : baseGroundAo)
+  const currentEffectiveAo = () => (giOn ? giEffectiveAo : bakedAo)
+  const syncMaterialGI = () => {
+    if (giOn && bentNormalWorld && valleyHook) {
+      setMaterialBentNormal(material, bentNormalWorld)
+      setMaterialValleyBounce(material, valleyHook)
+    } else {
+      clearMaterialGI(material)
+    }
+  }
+  material.aoNode = currentGroundAo()
+  syncMaterialGI()
   // Snow takes light a little past the terminator and glows where the sun skims it (issue 430).
   // Compile the custom subsurface lighting model ONLY on snow worlds (Alpine, Ice) on Desktop
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
@@ -3546,7 +3575,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let banks = false
   const applyBank = () => {
     // Restore the original graph only when leaving a glazed variant.
-    if (material.aoNode !== groundAo) material.aoNode = groundAo
+    const wantAo = currentGroundAo()
+    if (material.aoNode !== wantAo) material.aoNode = wantAo
+    syncMaterialGI()
     if (!banks || !biomeLava) {
       if ((biomeAlpine || biomeGlacial) && !biomeLava) {
         const snow = biomeGlacial ? float(1) : curZoneSnow ? max(base.snow, curZoneSnow.x) : base.snow
@@ -3568,7 +3599,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.roughnessNode = mix(float(material.roughnessNode as GroundNode), float(SHORE_ROUGHNESS), glaze)
         // The heightfield bake sees the hollow under the lake. Packed snow
         // at the level of the ice no longer sits at the bottom of that hollow.
-        material.aoNode = skipInNormalsPrePass(mix(bakedAo, float(1), glaze), float(1))
+        material.aoNode = skipInNormalsPrePass(mix(currentEffectiveAo(), float(1), glaze), float(1))
         // The level ice and the last few centimetres of compressed snow
         // reflect the same sky. Leave steep rock and the collision slope alone.
         const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
@@ -3599,7 +3630,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
     | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
     | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
-    | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
+    | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0) | (giOn ? 33554432 : 0)
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3657,6 +3688,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.normalNode = saved.normalNode
       shadedNormal = saved.shadedNormal
       material.emissiveNode = saved.emissiveNode
+      syncMaterialGI()
     } else {
       const roadWeather = biomeAscent && biomeSnow
         ? ascentRoadWeather(p.y, snowLine, surfaceNormal, roadDist, edge, big, mid, fine)
@@ -3810,6 +3842,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     if (id === terrainRelief.def.id) { uRelief.value = terrainRelief.value; return }
+    if (id === lightAtmosphericGI.def.id) {
+      const nextGi = lightAtmosphericGI.value > 0
+      if (nextGi !== giOn) { giOn = nextGi; rebuild() }
+      return
+    }
     if (id === terrainCliffRelief.def.id) { uCliffRelief.value = terrainCliffRelief.value; return }
     if (id === terrainMacroNormalsAA.def.id) { uFarRelief.value = terrainMacroNormalsAA.value > 0 ? 1 : 0; return }
     if (id === terrainMarsRealism.def.id) { syncMarsRealism(); return }

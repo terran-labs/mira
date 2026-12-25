@@ -14,13 +14,16 @@
  *  - The sky and the cloud shells are drawn in the picture's own space, where the sun's
  *    direction is the same everywhere: they need only `drawnSunHeight` and `placeLight`.
  */
-import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
+import { DirectionalLight, DirectionalLightNode, HemisphereLight, HemisphereLightNode, type Material, Matrix3, type Matrix4, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, Node as ThreeNode, Vector3, Vector4, type Node, type NodeBuilder } from 'three/webgpu'
 import {
-  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, positionViewDirection, positionWorld, renderGroup, select, sin,
-  smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length,
+  Fn, If, abs, acos, cameraViewMatrix, normalize, clamp, cos, dot, float, floor, int, inverseSqrt, max, min, mix, nodeObject, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, select, sin,
+  smoothstep, sqrt, uniform, uniformArray, vec2, vec3, vec4, length, wgslFn,
 } from 'three/tsl'
+import { compact, enableF16, useShaderF16 } from '../../core/shaderF16'
+import { lightAtmosphericGI } from '../../../shared/params'
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
+import { shIrradianceLive } from './shIrradiance'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
@@ -536,11 +539,70 @@ class TerminatorSunLightNode extends DirectionalLightNode {
 }
 ;(TerminatorSunLight as unknown as { registerNode(node: unknown): void }).registerNode(TerminatorSunLightNode)
 
+// Plain render-group uniforms for directional L2 SH atmospheric GI (zero uniformArrays => zero extra
+// uniform buffers, #892; zero textures => zero extra fragment texture slots, #772).
+const shMetaVal = new Vector4()
+const shValleyVal = new Vector3()
+const shCVal = Array.from({ length: 7 }, () => new Vector3())
+/** (active strength, bentNormal strength, sunXz.x, sunXz.z). */
+export const shMetaU: N = live(shMetaVal, () => shMetaVal.set(
+  shIrradianceLive.active, shIrradianceLive.bentStrength, shIrradianceLive.sunXzX, shIrradianceLive.sunXzZ,
+))
+const shValleyU: N = live(shValleyVal, () => set3(shValleyVal, shIrradianceLive.valleyBounce))
+const shCU: N[] = shCVal.map((v, i) => live(v, () => set3(v, shIrradianceLive.c[i])))
+
+const shDirDeltaF16 = wgslFn(compact(`
+fn shDirDeltaF16(nIn:vec3<f32>,c0:vec3<f32>,c1:vec3<f32>,c2:vec3<f32>,c3:vec3<f32>,c4:vec3<f32>,c5:vec3<f32>,c6:vec3<f32>)->vec3<f32>{
+  let n=vec3<f16>(nIn);
+  var d=vec3<f16>(c0)*n.x+vec3<f16>(c1)*n.z;
+  d+=vec3<f16>(c2)*(n.x*n.z)+vec3<f16>(c3)*(n.y*n.z)+vec3<f16>(c4)*(n.x*n.y);
+  d+=vec3<f16>(c5)*(n.x*n.x-n.z*n.z)+vec3<f16>(c6)*(n.y*n.y-1.0h);
+  return vec3<f32>(d);
+}
+`))
+
+function evalShDelta(builder: NodeBuilder, nWorld: N): N {
+  if (useShaderF16(builder)) {
+    enableF16(builder)
+    return shDirDeltaF16({ nIn: nWorld, c0: shCU[0], c1: shCU[1], c2: shCU[2], c3: shCU[3], c4: shCU[4], c5: shCU[5], c6: shCU[6] })
+  }
+  const n = nWorld.toVar()
+  const nx = n.x, ny = n.y, nz = n.z
+  return shCU[0].mul(nx)
+    .add(shCU[1].mul(nz))
+    .add(shCU[2].mul(nx.mul(nz)))
+    .add(shCU[3].mul(ny.mul(nz)))
+    .add(shCU[4].mul(nx.mul(ny)))
+    .add(shCU[5].mul(nx.mul(nx).sub(nz.mul(nz))))
+    .add(shCU[6].mul(ny.mul(ny).sub(1)))
+}
+
+/** Optional per-material bent world normal (terrain clipmap vertex horizon sweep, 0 fragment textures). */
+const materialBentNormal = new WeakMap<Material, N>()
+export function setMaterialBentNormal(material: Material, bentNormalWorld: N): void {
+  materialBentNormal.set(material, bentNormalWorld)
+}
+
+/** Optional per-material valley bounce callback (terrain only, zero cost on water/foliage/vehicles). */
+export type ValleyBounceHook = (sunXZ: N, bounceColor: N, landShade: N | null) => N
+const materialValleyBounce = new WeakMap<Material, ValleyBounceHook>()
+export function setMaterialValleyBounce(material: Material, hook: ValleyBounceHook): void {
+  materialValleyBounce.set(material, hook)
+}
+/** Remove bent-normal and valley-bounce hooks so the OFF path emits today's exact shader. */
+export function clearMaterialGI(material: Material): void {
+  materialBentNormal.delete(material)
+  materialValleyBounce.delete(material)
+}
+
 /**
  * The sky's light, dimmed to each place's own share of it. The share goes onto the lighting
  * context's occlusion, which three multiplies into every indirect term when the lights are
  * summed: this light, and the sky's reflection with it, so a sea in the planet's night does not
  * mirror the camera's day. With the gate off the share is 1 and it is three's HemisphereLight.
+ *
+ * Upgraded with real-time 9-band L2 spherical harmonics directional irradiance (shIrradiance.ts)
+ * and optional terrain bent-normal lookup + sunlit opposite-wall valley bounce.
  */
 export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
@@ -563,16 +625,51 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
-    ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    // Hard off-path rule: when light.atmosphericGI is 0, emit today's exact shipped HemisphereLightNode
+    // shader with zero SH uniforms, zero bent-normal lookup, and zero valley-bounce nodes.
+    if (lightAtmosphericGI.value <= 0) {
+      ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+      const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
+      if (!occlusion) return undefined as never
+      occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
+      if (followsDimLight(builder.material)) {
+        const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
+        const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+        if (least) irradiance.addAssign(least)
+        occlusion.mulAssign(dimGainHere(builder))
+      }
+      return undefined as never
+    }
+    const self = this as unknown as { colorNode: N; groundColorNode: N; lightDirectionNode: N; light: TerminatorSkyLight | null }
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
+    const land = Boolean(self.light?.land)
+    const mat = builder.material
+    const bent = mat ? materialBentNormal.get(mat) : undefined
+    const nWorld: N = bent ?? normalWorld
+    if (irradiance) {
+      const dotNL = dot(nWorld, self.lightDirectionNode)
+      const hemiWeight = dotNL.mul(0.5).add(0.5).toVar()
+      const skyIrr = mix(self.groundColorNode, self.colorNode, hemiWeight).toVar()
+      If(shMetaU.x.greaterThan(0.001), () => {
+        const delta = evalShDelta(builder, nWorld)
+        const dirMask = land ? mix(float(0.55), landSkylightHere, clamp(hemiWeight, 0, 1)) : float(1)
+        skyIrr.assign(max(skyIrr.add(delta.mul(dirMask)), vec3(0)))
+      })
+      const valleyHook = mat ? materialValleyBounce.get(mat) : undefined
+      if (valleyHook) {
+        If(dot(shValleyU, shValleyU).greaterThan(1e-7), () => {
+          skyIrr.addAssign(valleyHook(shMetaU.zw, shValleyU, land ? landShadeHere : null))
+        })
+      }
+      irradiance.addAssign(skyIrr)
+    }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike.
     occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
-    if (followsDimLight(builder.material)) {
-      const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+    if (followsDimLight(mat)) {
+      const least = irradiance ? dimMinimumLight(mat, land ? landSkylightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }
