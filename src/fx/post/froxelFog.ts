@@ -462,6 +462,7 @@ export class FroxelFogNode extends Node {
         const view = vec2(float(x).add(0.5).mul(1 / g.width), float(y).add(0.5).mul(1 / g.height))
         const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
         const vertical = ray?.y, glow = this.sun ? vec3(0).toVar() : undefined
+        const wide = vec3(0).toVar()
         const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const near = float(FROXEL_NEAR).toVar()
@@ -487,12 +488,21 @@ export class FroxelFogNode extends Node {
               cellGlow.y.assign(min(cellGlow.y, around.mul(this.edgeRule.x.div(ring.length)).sub(cellGlow.y.mul(this.edgeRule.y)).max(0)))
             })
             this.sun!.gather(glow, cellGlow.mul(seen).toVar())
+            // Probe: the share kept is judged over a wide patch of the picture, the light itself cell by cell.
+            If(this.edgeRule.z.greaterThan(0), () => {
+              const mean = vec2(0).toVar()
+              for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) {
+                const off = vec2((a - 1.5) / 96, (b - 1.5) / 54).mul(this.edgeRule.z)
+                mean.addAssign(this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).xy)
+              }
+              this.sun!.gather(wide, mean.mul(seen).mul(vec2(1 / 16, this.edgeRule.w.div(16))).toVar())
+            })
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
             through.mulAssign(exp(cell.a.mul(depth).negate()))
           }
-          const total = this.sun ? gatheredLight.add(sunColor.mul(this.sun.kept(glow))) : gatheredLight
+          const total = this.sun ? gatheredLight.add(sunColor.mul(this.edgeRule.z.greaterThan(0).select(this.sun.keptBy(glow, wide), this.sun.kept(glow)))) : gatheredLight
           textureStore(this.gatheredStorage, uvec2(px, py), vec4(total, extraAlpha ?? through)).toWriteOnly()
           near.mulAssign(stepRatio)
         })

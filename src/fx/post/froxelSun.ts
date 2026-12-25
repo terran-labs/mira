@@ -228,5 +228,7 @@ export class FroxelSun {
   /** The glow drawn, of what was gathered along a sight line (`keptGlow`). */
   kept(line: N): N { return line.x.mul(beamShareNode(line.x, line.x.add(line.y), this.open)) }
 
+  keptBy(line: N, wide: N): N { return line.x.mul(beamShareNode(wide.x, wide.x.add(wide.y), this.open)) }
+
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
 }
