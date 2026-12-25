@@ -14,7 +14,8 @@ import { engineIdle } from '../params'
 import { nearTrim, songCutoff, songLevel } from './SongVoice'
 import { songCircle, songRange, songVolume } from './params'
 
-const BASE = .1315
+// The comparison's vowel trim, without the playback boost on the listening card.
+const BASE = .1315 * 10 ** (-.712 / 20)
 const PLAIN_NAME = 330
 
 /** The stock idle, folded by whole octaves into the singer's lower register.
@@ -41,35 +42,27 @@ export function harmony(kind: WireVehicleKind | undefined): number {
   return vehicleName(kind) * ratio(kind)
 }
 
-// One replaceable timbre. The fourth partial beats against the third as the crest opens.
+// The breath opens into a vowel. Each higher partial enters later and dies
+// earlier, leaving the fundamental ringing for the last 40 ms.
 const shape = {
-  scoop: 3, vibrato: .44, depth: .7, ring: 0,
-  breath: .063, centre: 1300, width: 4.8,
-  frequency(hz: number, k: number) { return k === 3 ? hz * 3 + 32.7 : hz * (k+1) },
-  share(hz: number, k: number) {
-    const low = Math.max(0, Math.min(1, (520 - hz) / 300))
-    const body = 1 - .48 * Math.max(0, Math.min(1, (hz - 475) / 265))
-    if (k === 0) return body * .86
-    if (k === 1) return body * (.74 + .17 * low)
-    if (k === 2) return body * (.41 + .17 * low)
-    return body * .176
-  },
+  scoop: 34, vibrato: 5.4, depth: 4.7, attack: .21, ring: .04,
+  breath: .93, centre: 860, width: 2.35,
 }
 
-// Clear attack, rougher at the top of the swell, then the overtones close first.
-function envelope(g: AudioParam, at: number, end: number, peak: number, k: number) {
-  const t = at + k * .003, dur = end - t
-  const grain = k === 3
+function envelope(g: AudioParam, at: number, end: number, peak: number, reply: boolean, k: number) {
+  const t = at + k * .041
+  const finish = end - k * .072 + (k === 0 ? shape.ring : 0)
+  const dur = finish - t
+  const open = t + shape.attack * dur
   g.setValueAtTime(0, t)
-  g.linearRampToValueAtTime(peak * (grain ? .08 : k === 0 ? .83 : 1.24), t + .028)
-  g.linearRampToValueAtTime(peak * (grain ? .03 : k === 0 ? .66 : .29), t + .118)
-  g.linearRampToValueAtTime(peak * (grain ? .09 : .61), t + dur * .21)
-  g.linearRampToValueAtTime(peak * (grain ? .43 : .94), t + dur * .35)
-  g.linearRampToValueAtTime(peak * (grain ? 1 : 1.04), t + dur * .49)
-  g.linearRampToValueAtTime(peak * (grain ? .58 : .95), t + dur * .57)
-  g.linearRampToValueAtTime(peak * (grain ? .05 : k === 0 ? .77 : .46), t + dur * .66)
-  g.linearRampToValueAtTime(peak * (k === 0 ? .58 : .09), t + dur * .72)
-  g.linearRampToValueAtTime(0, t + dur * (k === 0 ? .83 : .748))
+  g.linearRampToValueAtTime(peak * .10, t + shape.attack * dur * .23)
+  g.linearRampToValueAtTime(peak * .77, t + shape.attack * dur * .72)
+  g.linearRampToValueAtTime(peak, open)
+  g.linearRampToValueAtTime(peak * (reply ? .47 : k === 0 ? .94 : .76), t + dur * .43)
+  g.linearRampToValueAtTime(peak * (reply ? .96 : k === 0 ? .82 : .94), t + dur * .59)
+  g.linearRampToValueAtTime(peak * .46, t + dur * .76)
+  g.linearRampToValueAtTime(peak * .052, finish - dur * .08)
+  g.linearRampToValueAtTime(0, finish)
 }
 
 function hush(gain: AudioParam, now: number) {
@@ -79,22 +72,26 @@ function hush(gain: AudioParam, now: number) {
 
 function throat(ctx: BaseAudioContext, target: AudioNode, vibrato: AudioNode, drift: AudioNode) {
   const out = ctx.createGain(), plug = new TimedPlug(out, target)
-  const partials = [0, 1, 2, 3].map(k => {
+  const partials = [1, 2, 3, 5].map((multiple, k) => {
     const osc = ctx.createOscillator(), env = ctx.createGain()
     env.gain.value = 0
     vibrato.connect(osc.detune)
     drift.connect(osc.detune)
     osc.connect(env).connect(out)
     osc.start()
-    return { osc, env, k }
+    return { osc, env, k, multiple }
   })
   return {
     plug,
-    sing(hz: number, gain: number, at: number, end: number) {
+    sing(hz: number, gain: number, at: number, end: number, reply: boolean) {
       plug.wake(end + shape.ring + .06)
-      for (const { osc, env, k } of partials) {
-        osc.frequency.setValueAtTime(clampAudioHz(ctx, shape.frequency(hz, k)), at)
-        envelope(env.gain, at, end, shape.share(hz, k) * gain, k)
+      for (const { osc, env, k, multiple } of partials) {
+        // Two broad vowel resonances around 700 Hz and 1150 Hz.
+        const target = hz * multiple
+        const a = (target - 700) / 216, b = (target - 1150) / 193
+        const share = (k === 0 ? .78 : .07) + .75 * Math.exp(-a*a) + .47 * Math.exp(-b*b)
+        osc.frequency.setValueAtTime(clampAudioHz(ctx, target), at)
+        envelope(env.gain, at, end, share * gain, reply, k)
       }
     },
     stop(now: number) { for (const { env } of partials) hush(env.gain, now) },
@@ -269,12 +266,12 @@ export class ChimeSong {
 
     if (answering) {
       const name = vehicleName(cue.vehicle)
-      this.tones[0].sing(name, .85, at, end)
-      this.tones[1].sing(harmony(cue.vehicle), .58, at + .28, end)
+      this.tones[0].sing(name, .85, at, end, answering)
+      this.tones[1].sing(harmony(cue.vehicle), .58, at + .28, end, answering)
     } else if (cue.plate === 3) {
-      for (let i = 0; i < 3; ++i) this.tones[i].sing(word[i], .575, at, end)
+      for (let i = 0; i < 3; ++i) this.tones[i].sing(word[i], .575, at, end, answering)
     } else {
-      this.tones[0].sing(word[cue.plate], 1, at, end)
+      this.tones[0].sing(word[cue.plate], 1, at, end, answering)
     }
   }
 
