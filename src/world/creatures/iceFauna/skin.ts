@@ -6,7 +6,7 @@
  * seal and the whales it drew hair streaks (the Glacial model sheets, f3f43433c, 23 December 2026).
  * They get a skin instead: the same factory's material, so the batch, its shadows and its
  * environment light are unchanged, with no texture and a smoother, slightly wet surface.
- * Seals and narwhals carry markings in their rest coordinates. The arctic fox keeps the fur coat.
+ * Penguins, seals and narwhals wear markings in rest coordinates. The arctic fox keeps the fur coat.
  *
  * A near copy of seaFauna/skin.ts on purpose: the lane lead folds the two into one shared helper
  * when the families meet. The textures are cleared here, before any mesh is built or warmed, so

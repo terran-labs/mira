@@ -1,4 +1,4 @@
-import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, positionGeometry, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, min, positionGeometry, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { blotches } from '../../swim/mantle'
 
 // The pod, seals and penguins share one coat. The pod marks negative U,
@@ -8,14 +8,30 @@ export const iceColour = Fn(() => {
   const st = uv()
   const width = fwidth(st).toVar()
   const pixel = max(width.x,width.y).toVar()
-  If(st.y.lessThan(-3).and(pixel.lessThan(.016)),()=>{
-    const radius = vec2(st.x,st.y.add(4)).length()
-    const blur = max(.0007,pixel.mul(.52))
-    const ring = smoothstep(blur.negate(),blur,radius.sub(.0173).abs().sub(.0026)).oneMinus()
-    const pale = vec3(1,.96,.86).div(max(attribute('color','vec3'),vec3(.001)))
-    result.mulAssign(vec4(pale.sub(1).mul(ring).add(1),1))
-  })
   const z = positionGeometry.z
+  If(st.y.lessThan(-3),()=>{
+    const x = st.x, y = st.y.add(4).toVar()
+    // One continuous edge from under the chin, behind the flipper and
+    // down the flank. Round the corner without softening the feathers.
+    const side = x.add(.014).add(smoothstep(.03,.13,y).mul(.032))
+      .add(smoothstep(.14,.25,y.negate()).mul(.05)).toVar()
+    const chin = y.add(z.mul(z).mul(2.45)).negate().add(.197).toVar()
+    const corner = max(0,abs(side.sub(chin)).negate().add(.04))
+    const edge = min(side,chin).sub(corner.mul(corner).div(.16))
+    const feather = max(.002,pixel.mul(.52))
+    const bib = smoothstep(feather.negate(),feather,edge)
+    const base = max(attribute('color','vec3'),vec3(.001)).toVar()
+    const white = vec3(1.34,1.28,1.135).div(base)
+    result.mulAssign(vec4(white.sub(1).mul(bib).add(1),1))
+    If(pixel.lessThan(.016),()=>{
+      const dy = y.sub(.294)
+      const radius = vec2(x.sub(.07).mul(1.12).add(dy.mul(.11)),dy).length()
+      const blur = max(.0007,pixel.mul(.52))
+      const ring = smoothstep(blur.negate(),blur,radius.sub(.0173).abs().sub(.0026)).oneMinus()
+      const pale = vec3(1,.96,.86).div(base)
+      result.mulAssign(vec4(pale.sub(1).mul(ring).add(1),1))
+    })
+  })
   const sealPixel = max(pixel,fwidth(z)).toVar()
   If(st.y.greaterThan(-3).and(st.y.lessThan(-1.4)).and(sealPixel.lessThan(.055)),()=>{
     // Warp the two axes in rest space. Small flecks break the edges of

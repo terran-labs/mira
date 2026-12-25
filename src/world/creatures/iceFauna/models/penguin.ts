@@ -48,13 +48,7 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     [.011,.117,0,.135,.122],[.017,.159,0,.116,.108],[.018,.201,0,.098,.094],
     [.022,.241,0,.099,.098],[.029,.284,0,.096,.091],[.03,.32,0,.083,.081],
     [.031,.352,0,.063,.064],[.032,.371,0,.037,.04],[.032,.38,0,.009,.01],
-  ],p => {
-    const front = smooth(p.x+.012-Math.max(0,p.y-.085)*.55,-.023,.023)
-    const bib = smooth(.194-.047*(p.z/.106)**2-p.y,-.014,.014)
-    // Keep the bib inside the flipper roots, even on the phone's wider facets.
-    const shoulder = smooth(p.y,.046,.105)*smooth(Math.abs(p.z),.079,.11)
-    return mix(night,snow,front*bib*(1-shoulder))
-  },{grain:.08,rings:17,nearRings:ctx.mobile ? 33 : 17,steps:ctx.mobile ? 2 : 3,
+  ],night,{grain:.08,rings:17,nearRings:ctx.mobile ? 33 : 17,steps:ctx.mobile ? 2 : 3,
     fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
   suit.over(fixed(root,head)).loft([[.098,.288,0,.026,.031],[.139,.29,0,.018,.024],
     [.176,.289,0,.011,.014],[.191,.284,0,.004]],
@@ -88,11 +82,13 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   }
   glass.finish()
   suit.finish(false,({attributes:{position,uv}}) => {
-    // Measure the ring in the cheek plane. A separate V offset keeps
-    // these coordinates separate from the other animals in the batch.
+    // U is distance along a loft and starts again at the bill. Only
+    // the first loft wears the bib. The flippers keep their dark roots.
+    let along = 0
     for (let i=0;i<uv.count;i++) {
-      const y = position.getY(i)-.294
-      uv.setXY(i,1.12*(position.getX(i)-.07)+.11*y,y-4)
+      if (uv.getX(i) < along) break
+      along = uv.getX(i)
+      uv.setXY(i,position.getX(i),position.getY(i)-4)
     }
   })
   return { root, model: {
