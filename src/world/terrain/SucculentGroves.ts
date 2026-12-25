@@ -5,7 +5,7 @@
  * driving routes and outer grove margins, growing alongside Mire's existing space mushrooms.
  *
  * 100% procedural instanced geometry and shared TSL material (zero baked assets, zero bitmaps):
- *  - Two discrete LODs per archetype (paddles LOD0 812 / LOD1 236 tris; rosettes LOD0 720 / LOD1 154 tris).
+ *  - Two discrete LODs per archetype. Both keep every arm, paddle and spiral blade.
  *  - Per-grove toroidal-wrapping static groups (`matrixAutoUpdate = false`, `freezeMatrix`,
  *    explicit `root.updateMatrix()` + `root.updateMatrixWorld(true)` on wrap, zero per-frame matrix uploads).
  *  - Fog parity (#681): full terrain-matched `weatherFog` on desktop, height-aware `leanFog = 'fx'` on mobile.
@@ -344,6 +344,20 @@ class GeoAcc {
         col,
       }
     }
+    if (segs === 2) {
+      // Keep the arch and both faces. Each side needs just two shoulders
+      // between the base and the pointed tip, joined across the midrib.
+      const root = slice(0), lower = slice(0.3), mid = slice(0.5), upper = slice(0.72), tip = slice(1)
+      for (const [side, a, b] of [['left', mid.top, mid.bot], ['right', mid.bot, mid.top]] as const) {
+        this.tri(root[side], a, lower[side], root.col, mid.col, lower.col)
+        this.tri(lower[side], a, upper[side], lower.col, mid.col, upper.col)
+        this.tri(upper[side], a, tip[side], upper.col, mid.col, tip.col)
+        this.tri(root[side], lower[side], b, root.col, lower.col, mid.col)
+        this.tri(lower[side], upper[side], b, lower.col, upper.col, mid.col)
+        this.tri(upper[side], tip[side], b, upper.col, tip.col, mid.col)
+      }
+      return
+    }
     const rings = []
     for (let i = 0; i <= segs; i++) rings.push(slice(i / segs))
     for (let i = 0; i < segs; i++) {
@@ -383,8 +397,8 @@ export function buildSucculentGeometries(kind: SucculentKind): {
 
     if (kind === 'rosettes') {
       // Spiral agave/echeveria rosette mounted on a grounded basal caudex
-      acc.limb([0, -0.7, 0], [0, 1.3, 0], 0.85, 0.62, hi ? 8 : 5, trunkDark, trunkMid)
-      const count = hi ? 22 : 9
+      acc.limb([0, -0.7, 0], [0, 1.3, 0], 0.85, 0.62, 8, trunkDark, trunkMid)
+      const count = 22
       const golden = 2.39996323
       for (let i = 0; i < count; i++) {
         const f = i / count
@@ -392,32 +406,34 @@ export function buildSucculentGeometries(kind: SucculentKind): {
         const pitch = 0.24 + f * 0.92
         const len = (1.05 - 0.48 * f) * 3.6
         const wid = (0.95 - 0.35 * f) * 1.15
-        acc.blade([0, 0.9 + f * 0.7, 0], yaw, pitch, len, wid, 0.34, 0.16, hi ? 4 : 2, jadeBase, jadeMid, roseTip)
+        acc.blade([0, 0.9 + f * 0.7, 0], yaw, pitch, len, hi ? wid : wid * 1.12, 0.34, 0.16, hi ? 4 : 2, jadeBase, jadeMid, roseTip)
       }
     } else {
       // Sculpted giant jade-paddle canopy: swollen bottle-caudex trunk up to 3.8 m, smooth arms,
       // and overlapping plump opuntia/jade paddles at 4.0..8.6 m (clear for Cyber Leviathan / Omega).
-      acc.limb([0, -0.9, 0], [0, 1.4, 0], 1.15, 0.92, hi ? 10 : 6, trunkDark, trunkMid)
-      acc.limb([0, 1.4, 0], [0, 3.8, 0], 0.92, 0.56, hi ? 10 : 6, trunkMid, jadeBase)
-      const arms = hi ? 6 : 4
+      acc.limb([0, -0.9, 0], [0, 1.4, 0], 1.15, 0.92, hi ? 10 : 8, trunkDark, trunkMid)
+      acc.limb([0, 1.4, 0], [0, 3.8, 0], 0.92, 0.56, hi ? 10 : 8, trunkMid, jadeBase)
+      // Fewer sides cut inside a round arm or pad. Give the shorter
+      // polygons the same apparent girth while keeping the tips fixed.
+      const arms = 6, girth = hi ? 1 : 1.16
       for (let a = 0; a < arms; a++) {
         const ang = (a / arms) * Math.PI * 2 + 0.3
         const pMid: [number, number, number] = [Math.sin(ang) * 1.45, 5.0 + (a % 2) * 0.45, Math.cos(ang) * 1.45]
         const pEnd: [number, number, number] = [Math.sin(ang) * 2.85, 6.2 + (a % 3) * 0.45, Math.cos(ang) * 2.85]
-        acc.limb([0, 3.4, 0], pMid, 0.46, 0.34, hi ? 8 : 5, trunkMid, jadeBase)
-        acc.limb(pMid, pEnd, 0.34, 0.24, hi ? 8 : 5, jadeBase, jadeMid)
-        acc.fleshyPaddle(pMid, ang + 0.35, 0.35, 2.1, 1.65, 0.52, hi ? 10 : 6, jadeBase, jadeMid, roseTip)
-        const subCount = hi ? 3 : 1
+        acc.limb([0, 3.4, 0], pMid, 0.46 * girth, 0.34 * girth, hi ? 8 : 3, trunkMid, jadeBase)
+        acc.limb(pMid, pEnd, 0.34 * girth, 0.24 * girth, hi ? 8 : 3, jadeBase, jadeMid)
+        acc.fleshyPaddle(pMid, ang + 0.35, 0.35, 2.1, hi ? 1.65 : 1.86, 0.52, hi ? 10 : 5, jadeBase, jadeMid, roseTip)
+        const subCount = 3
         for (let s = 0; s < subCount; s++) {
           const syaw = ang + (s - (subCount - 1) * 0.5) * 0.82
           const spitch = 0.22 + (s % 2) * 0.42
-          acc.fleshyPaddle(pEnd, syaw, spitch, 2.35, 1.85, 0.56, hi ? 10 : 6, jadeBase, jadeMid, s === 1 ? amberTip : roseTip)
+          acc.fleshyPaddle(pEnd, syaw, spitch, 2.35, hi ? 1.85 : 2, 0.56, hi ? 10 : 6, jadeBase, jadeMid, s === 1 ? amberTip : roseTip)
         }
       }
-      const crownCount = hi ? 5 : 3
+      const crownCount = 5
       for (let k = 0; k < crownCount; k++) {
         const ka = (k / crownCount) * Math.PI * 2 + 0.2
-        acc.fleshyPaddle([Math.sin(ka) * 0.4, 4.4, Math.cos(ka) * 0.4], ka, 0.92, 2.5, 1.9, 0.58, hi ? 10 : 6, jadeBase, tealCrown, amberTip)
+        acc.fleshyPaddle([Math.sin(ka) * 0.4, 4.4, Math.cos(ka) * 0.4], ka, 0.92, 2.5, hi ? 1.9 : 2.2, 0.58, hi ? 10 : 4, jadeBase, tealCrown, amberTip)
       }
     }
     return acc.toGeometry()

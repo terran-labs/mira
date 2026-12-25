@@ -23,29 +23,35 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   const random = rng(seed)
   const bud: number[] = [], flower: number[] = [], indices: number[] = []
   const surface: number[] = []
-  function grid(nx: number, ny: number, sample: (u: number, v: number) => Point) {
+  function grid(nx: number, ny: number, sample: (u: number, v: number) => Point, point?: 'tip' | 'both') {
     for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
       const u = i / nx, v = j / ny, k = bud.length / 3
-      const p = sample(u, v)
+      // The distant petal closes at its centre. Spend one triangle per
+      // edge at a point, including the poles of the pollen beads.
+      const p = sample(far && point && j === ny ? .5 : u, v)
       bud.push(...p.bud.toArray())
       flower.push(...(p.flower ?? p.bud).toArray())
       surface.push(p.pigment.r, p.pigment.g, p.pigment.b, p.light?.r ?? 0, p.light?.g ?? 0,
         p.light?.b ?? 0, u, v, p.vein ?? 0, ...(p.motion ?? [0, 0, 0, 0]))
-      if (i && j) indices.push(k - nx - 2, k - nx - 1, k, k - nx - 2, k, k - 1)
+      if (i && j) {
+        if (!far || point !== 'both' || j !== 1) indices.push(k - nx - 2, k - nx - 1, k)
+        if (!far || !point || j !== ny) indices.push(k - nx - 2, k, k - 1)
+      }
     }
   }
   function pearl(p: Point, radius: number, stretch = 1) {
     grid(hero ? 6 : far ? 3 : 4, hero ? 4 : 2, (u, v) => {
       const offset = radial(u * tau, radius * sin(v * PI), -radius * stretch * cos(v * PI))
       return { ...p, bud: p.bud.clone().add(offset), flower: p.flower?.clone().add(offset) }
-    })
+    }, 'both')
   }
 
   // The flutes spiral into the throat. Roots spread further between the flutes.
   const neck = (v: number) => .225 + .49 * pow(1 - v, 5) + .38 * pow(v, 6)
-  grid(hero ? 48 : far ? 8 : 32, hero ? 11 : far ? 3 : 6, (u, v) => {
+  grid(hero ? 48 : far ? 8 : 32, hero ? 11 : far ? 2 : 6, (u, v) => {
     const a = u * tau + v * .73
-    const flute = pow(.5 + .5 * cos(8 * tau * u), 3)
+    // Eight samples all hit crests. Keep the average shade of the flutes.
+    const flute = far ? .3125 : pow(.5 + .5 * cos(8 * tau * u), 3)
     return {
       bud: radial(a, neck(v) * (.94 + .27 * flute), 1.99 * v - .06),
       pigment: C(0x102032).lerp(C(0x49aa87), flute * (.4 + .6 * v)),
@@ -54,8 +60,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   })
   for (let i = 0; i < 8; i++) {
     const a = i * PI / 4, reach = 1.12 + .42 * random()
-    if (far) continue
-    grid(hero ? 6 : 4, hero ? 8 : 4, (u, v) => {
+    grid(hero ? 6 : far ? 2 : 4, hero ? 8 : far ? 3 : 4, (u, v) => {
       const s = u * 2 - 1, crest = cos(s * PI / 2) ** 2
       return {
         bud: radial(a + .53 * (1 - v), .15 + reach * v ** 1.6 + .15 * crest,
@@ -68,10 +73,10 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
     const sepal = (s: number, t: number) => radial(a + .39 * t,
       .19 + .91 * t + .12 * sin(PI * t), 1.29 + .89 * t + .13 * sin(PI * t * 1.55)
         + (.09 * cos(s * PI) - .06 * s * s) * sin(PI * t), .32 * s * sin(PI * t) ** .66)
-    grid(hero ? 6 : 4, hero ? 8 : 4, (u, v) => ({
+    grid(hero ? 6 : far ? 2 : 4, hero ? 8 : far ? 2 : 4, (u, v) => ({
       bud: sepal(2 * u - 1, v), pigment: C(0x073440).lerp(C(0x44dcb1), v ** 2),
       vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4),
-    }))
+    }), 'both')
     if (hero) for (const v of [.35, .5, .64, .77]) {
       pearl({ bud: sepal(0, v), pigment: C(0x7affdc), light: C(0x26ffbc).multiplyScalar(2) },
         .012 + .033 * sin((v - .28) * 5.6))
@@ -90,9 +95,8 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
     const a = tau * i / ring.count + layer * .397
     const jitter = random() - .5
     const delay = .105 * layer + .06 * random()
-    // Consume the same random sequence at every tier so every surviving tip matches.
-    if (far && layer === 3 && i % 2) continue
-    const across = hero ? [10, 8, 8, 6] : far ? [2, 2, 2, 2] : [6, 4, 4, 4]
+    // The two inner whorls show only their upper edges at distance.
+    const across = hero ? [10, 8, 8, 6] : far ? [2, 2, 1, 1] : [6, 4, 4, 4]
     const along = hero ? [14, 11, 11, 8] : far ? [4, 2, 2, 2] : [8, 6, 6, 5]
     grid(across[layer], along[layer], (u, t) => {
       const s = 2 * u - 1, edge = abs(s)
@@ -116,7 +120,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         bud: closed, flower: open, pigment, light, vein: 1 - layer * .12,
         motion: [delay, (.53 - .1 * layer) * t, t * t * .027, a],
       }
-    })
+    }, 'tip')
   }
 
   // Each anther inherits the motion of its filament endpoint, including phase.
@@ -131,8 +135,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
       motion: [.32 + .09 * sin(a), .065 * t, .105 * t ** 2, a + t],
     })
     const radius = .046 + random() * .027
-    if (far && i % 3) continue
-    grid(hero ? 4 : far ? 1 : 3, hero ? 14 : far ? 3 : 7, (u, v) => {
+    grid(hero ? 4 : far ? 1 : 3, hero ? 14 : far ? 2 : 7, (u, v) => {
       const p = center(v)
       const offset = far ? radial(a, (u - .5) * .06, 0)
         : radial(tau * u, .013 + .026 * (1 - v) ** 3 + .014 * v ** 12, 0)
@@ -142,7 +145,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
       }
     })
     pearl({ ...center(1), pigment: C(0xffe598), light: C(0xffbc43).multiplyScalar(5) },
-      far ? radius * 1.6 : radius, 1.36)
+      radius, 1.36)
   }
 
   const geo = new T.BufferGeometry()
