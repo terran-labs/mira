@@ -310,10 +310,10 @@ function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number) {
       return Math.min(1, Math.max(0, (0.2 - near) / 0.15))
     }
     // The far level has no triangles to spare for a ring under its flare, and is never seen that close.
-    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 16, 6), true, (t) => ({
+    limb(spine, TRUNK, pick(35, 15, 6), pick(60, 15, 6), true, (t) => ({
       thread: 0.3 + 0.7 * t,
       core: t > 0.02 && t < 0.98 ? 1 : 0,
-    }), tier === 2 ? undefined : [-1, ...ringsBy(pick(59, 15, 6), (t) => 1.5 + Math.max(left(t), right(t)))], undefined, hush)
+    }), tier === 2 ? undefined : [-1, ...ringsBy(pick(59, 14, 6), (t) => 1.5 + Math.max(left(t), right(t)))], undefined, hush)
     if (tier !== 2)
       for (let i = 0; i < 7; i++) {
         limb(
