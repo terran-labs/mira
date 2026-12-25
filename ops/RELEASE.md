@@ -58,8 +58,8 @@ shared heavy slots, not the unit suite, were what made releases slow.
   The sweeps run in turn by day while they fit the queue's day limit of 1,200 s (the
   coordinator, 24 December 2026). One run on Nexus took 94 s of wall time on 24 December 2026
   (7 files, 77 tests, job `1224-192416-run-44f70d0dc`; the load was not read). Any measurement
-  that needs more than 1,200 s waits for the night under the owner's rule ("Long measurements
-  wait for the night"), and a promotion on the day of its beta then shows `LOOK` for it.
+  that needs more than 1,200 s waits for the night under the owner's overnight measurement
+  rule (24 December 2026), and a promotion on the day of its beta then shows `LOOK` for it.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
   report of the same probe at Ultra with a second world, about three minutes), the frame cost tool's error verdict,
