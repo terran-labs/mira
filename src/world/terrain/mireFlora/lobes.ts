@@ -109,7 +109,14 @@ class Shell {
     for (let i = 0; i < n; i++) {
       const a = first + 1 + i, b = first + 1 + (i + 1) % n
       const c = rim + 3 * i, d = rim + 3 * ((i + 1) % n)
-      this.faces.push(first, a, b, a, c, c + 1, a, c + 1, b, b, c + 1, c + 2, b, c + 2, d)
+      if (split) {
+        // Mirror the top fan along each rim edge. The three supports
+        // divide the outer spokes without cutting across a corner.
+        this.faces.push(first, a, c + 1, a, c, c + 1, first, c + 1, c + 2,
+          first, c + 2, b, b, c + 2, d)
+      } else {
+        this.faces.push(first, a, b, a, c, c + 1, a, c + 1, b, b, c + 1, c + 2, b, c + 2, d)
+      }
       const t = top + 3 * i, next = top + 3 * ((i + 1) % n)
       this.faces.push(t, end, t + 1, t + 1, end, t + 2, t + 2, end, next)
     }
@@ -144,10 +151,13 @@ export function lobe(kind: LobeKind, tier: Tier) {
     const flare = d ** 6
     const x = pad ? 4.44 * t : (2.83 + .3 * flare) * t ** 1.32
     const z = side * (pad ? 1.52 * (t + .14) : (1.73 + .21 * flare) * (.94 + .15 * t)) + .08 * lip
+    // The broad far triangles bridge the hollow at the seed. Leave room
+    // under that fan for the three supports and the centre of the bowl.
+    const drop = tier !== 2 || pad || u > .5 ? 0 : farRim ? .035 * (x / 3.13) ** 2 : .12
     const y = pad
       ? .16 + .24 * sin(t * Math.PI) + .88 * lip + roll * .69 + .14 * side * t + up * (.26 + .2 * t)
       : .14 + (1.29 * t ** 2.3 + roll * (.99 + .15 * t)) * (1 - .2 * flare)
-        + .11 * side * (t + .3) + up * (.17 + .11 * t)
+        + .11 * side * (t + .3) + up * (.17 + .11 * t) - drop
     const top = farRim ? (upper ? 1 : pad ? .5 : .14) : T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
     tint.copy(shade)
@@ -174,6 +184,15 @@ export function lobe(kind: LobeKind, tier: Tier) {
     const after = n + 1 + (i + 1) % (3 * n)
     tangent.fromBufferAttribute(position, after).sub(next.fromBufferAttribute(position, prev))
     tangent.crossVectors(up, tangent).normalize()
+    if (!pad) {
+      // Both sides turn into the rolled lip, without carrying the violet
+      // from the underside across the top face.
+      const inside = 4 * n + 1 + i
+      next.fromBufferAttribute(normal, inside).lerp(tangent, .24).normalize()
+      normal.setXYZ(inside, next.x, next.y, next.z)
+      tangent.y = -.3
+      tangent.normalize()
+    }
     normal.setXYZ(n + 1 + i, tangent.x, tangent.y, tangent.z)
   }
   return blade
