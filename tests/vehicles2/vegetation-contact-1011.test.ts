@@ -1,5 +1,11 @@
 /**
- * Every registered vehicle against a root cage and a standing plant (issue 1011).
+ * A root that works as a ramp, or a plant a vehicle is left standing on (issue 1011): every
+ * registered vehicle is driven at a root cage and at a standing plant, and must be tilted and lifted
+ * no more than a plain upright wall of the same stuff tilts and lifts it, and must end level.
+ *
+ * Why a wall and not open ground: the Buggy kicks its nose up at any upright wall it meets at speed
+ * (#1121), so open ground asks a root to be gentler than a wall can be. A wall is the most a plant
+ * that "looks solid" may do to a vehicle; more than that is the plant lifting it.
  *
  * The owner's rule: "If it looks solid and it's taller than the vehicle, it shouldn't just bend
  * over easily." And his bug: a Buggy driven straight through a mangrove's roots.
@@ -9,30 +15,29 @@
  * ask the most of it. They are picked by their numbers, never by name: the kind with the most
  * roots, planted as a streamed tree, and the tallest standing kind, planted on its spring.
  *
- * Each vehicle first drives the same line with no plant on it. That run says which way it goes,
- * how fast and how high, how far it pitches and how far it reverses, so nothing below is a typed
- * speed, distance or angle.
+ * Nothing below is a typed speed, distance or angle. Each vehicle first drives its line with
+ * nothing on it, which says which way it goes, how fast, how high and how far it reverses. It then
+ * meets the plant on three lines: at the trunk, at the outermost root, and through the cage beside
+ * the trunk, which is how the owner drove a mangrove. For each line it drives once more into a
+ * plain wall standing where the plant stopped it, made of what the plant's own colliders are made
+ * of (read from them, not typed here).
  *
- * It is driven at the trunk, at the outermost root, and on a line through the cage beside the
- * trunk, which is how the owner drove a mangrove. A real drive on that line found what an earlier
- * form of this test let through: a prop root is a ramp, and a Buggy holding its throttle against
- * one drove up it and stood on its tail at 76 degrees. Its height was honestly earned by its own
- * speed, so a bound on energy passed it. The bound here is on what the driver saw: a vehicle
- * pushing at a plant stays about as level and as low as it does on open ground.
- *
- * Two things hold it: wheels and tracks do not take timber for ground (`TIMBER_GROUPS`,
+ * The history: a real drive on the cage line found what the first form of this test let through. A
+ * prop root is a ramp, and a Buggy holding its throttle against one drove up it and stood on its
+ * tail at 76 degrees. Its height was honestly earned by its own speed, so a bound on energy passed
+ * it. Two things now hold it: wheels and tracks do not take timber for ground (`TIMBER_GROUPS`,
  * physics.ts), and a root collides as upright fins taller than any vehicle (`rootFins`,
  * vegetationContact.ts), so a hull meets a wall and never a ramp or a step.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { createVehicle, VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { type HardShape, mainTrunk } from '../../src/world/terrain/hardParts'
 import { hullOf } from '../../src/world/terrain/seaShaft'
-import { vegStandTilt, vegTallHeight, vegetationContact } from '../../src/world/terrain/vegetationContact'
+import { vegRootReach, vegStandTilt, vegTallHeight, vegetationContact } from '../../src/world/terrain/vegetationContact'
 import { VEGETATION_KINDS } from '../../src/world/terrain/vegetationKinds'
 import { type Planted, leanOf, plant, strutAt } from '../world/vegetationRig'
 import { harness } from './harness'
@@ -41,6 +46,8 @@ beforeAll(initPhysics)
 
 const KINDS: VehicleKind[] = VEHICLE_KINDS.map(vehicle => vehicle.kind)
 const SETTLE_S = 3, AHEAD_S = 6, BACK_S = 5
+/** The end of the hold: by then a vehicle has stopped against the plant or is still on it. */
+const ENDING_S = 1
 /** The run-up before the plant, metres past the hull's own length. */
 const RUN_UP = 3
 
@@ -72,6 +79,9 @@ interface Run {
   highest: number
   /** The furthest its up axis leaned from vertical, radians. */
   tilt: number
+  /** The same, and its greatest height, over the last ENDING_S of the throttle being held. */
+  endTilt: number
+  endHigh: number
   /** The furthest it got from where it began to reverse. */
   retreat: number
   lean: number
@@ -80,11 +90,40 @@ interface Run {
   vehicle: Vehicle
 }
 
+interface Stuff { groups: number; friction: number; restitution: number }
+
+/** What a subject's hard parts are made of, read from the colliders the game gives it. */
+function stuffOf(subject: Subject): Stuff {
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const planted = plant(world, subject.shape, subject.how)
+  planted.step(world.createRigidBody(RAPIER.RigidBodyDesc.fixed()), FIXED_DT)
+  let stuff: Stuff | undefined
+  world.forEachCollider(c => { stuff ??= { groups: c.collisionGroups(), friction: c.friction(), restitution: c.restitution() } })
+  planted.physics.dispose()
+  world.free()
+  if (!stuff) throw new Error(`${subject.id}: planted as a ${subject.how} plant, it has no collider to read`)
+  return stuff
+}
+
+const wallTurn = new THREE.Quaternion(), wallUp = new THREE.Vector3(0, 1, 0)
+
+/**
+ * A plain upright wall square across `line`, its face `ahead` metres from `at`. It is as tall as
+ * roots collide and taller than every vehicle (the test above holds that), as thick as the hull is
+ * long, and wide enough that nothing slides round it within the hold.
+ */
+function wall(world: RAPIER.World, at: THREE.Vector3, line: THREE.Vector3, ahead: number, thick: number, wide: number, stuff: Stuff): void {
+  world.createCollider(RAPIER.ColliderDesc.cuboid(thick, vegRootReach.value, wide)
+    .setTranslation(at.x + line.x * (ahead + thick), 0, at.z + line.z * (ahead + thick))
+    .setRotation(wallTurn.setFromAxisAngle(wallUp, Math.atan2(-line.z, line.x)))
+    .setCollisionGroups(stuff.groups).setFriction(stuff.friction).setRestitution(stuff.restitution))
+}
+
 /**
  * Settle a vehicle, drive it full ahead, then full astern. `place` may plant something once the
  * vehicle is at rest and its line is known.
  */
-function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at: THREE.Vector3) => { planted: Planted; shape: HardShape; x: number; z: number }): Run {
+function run(kind: VehicleKind, place?: (world: RAPIER.World, at: THREE.Vector3) => { planted: Planted; shape: HardShape; x: number; z: number } | undefined): Run {
   const h = harness()
   const input = new Input(new EventTarget() as unknown as Window)
   ;(h.game as unknown as { input: Input }).input = input
@@ -94,11 +133,12 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
   const t0 = vehicle.body.translation()
   const start = new THREE.Vector3(t0.x, t0.y, t0.z)
   const placed = place?.(h.world, start)
-  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, tilt: 0, retreat: 0, lean: 0, inside: 0, vehicle }
+  const out: Run = { start, ahead: start.clone(), fastest: 0, fastestAt: '', highest: start.y, tilt: 0, endTilt: 0, endHigh: start.y, retreat: 0, lean: 0, inside: 0, vehicle }
   const turn = new THREE.Vector3()
 
-  const phase = (seconds: number, throttle: number, each?: (p: { x: number; y: number; z: number }) => void) => {
-    for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
+  const phase = (seconds: number, throttle: number, each?: (p: { x: number; y: number; z: number }, tilt: number, left: number) => void) => {
+    const steps = Math.round(seconds / FIXED_DT)
+    for (let i = 0; i < steps; i++) {
       Object.assign(input.state, { y: throttle })
       placed?.planted.step(vehicle.body, FIXED_DT)
       h.step(vehicle)
@@ -107,8 +147,9 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
       // Speed over the ground. A fall off a root is its own weight at work, and `highest` bounds the climb.
       const pace = Math.hypot(v.x, v.z)
       if (pace > out.fastest) { out.fastest = pace; out.fastestAt = `${pace.toFixed(2)} m/s over the ground, ${v.y.toFixed(2)} m/s up, at height ${p.y.toFixed(2)} m` }
+      const tilt = Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (q.x * q.x + q.z * q.z))))
       out.highest = Math.max(out.highest, p.y)
-      out.tilt = Math.max(out.tilt, Math.acos(Math.max(-1, Math.min(1, 1 - 2 * (q.x * q.x + q.z * q.z)))))
+      out.tilt = Math.max(out.tilt, tilt)
       if (placed) {
         out.lean = Math.max(out.lean, leanOf(placed.planted.tilt))
         // Its centre is never inside a trunk or root at the centre's own height.
@@ -119,11 +160,13 @@ function run(kind: VehicleKind, place?: (world: Parameters<typeof plant>[0], at:
           out.inside = Math.max(out.inside, 1 - gap / at.r)
         }
       }
-      each?.(p)
+      each?.(p, tilt, (steps - 1 - i) * FIXED_DT)
     }
   }
 
-  phase(AHEAD_S, 1)
+  phase(AHEAD_S, 1, (p, tilt, left) => {
+    if (left < ENDING_S) { out.endTilt = Math.max(out.endTilt, tilt); out.endHigh = Math.max(out.endHigh, p.y) }
+  })
   const a = vehicle.body.translation()
   out.ahead.set(a.x, a.y, a.z)
   phase(BACK_S, -1, p => { out.retreat = Math.max(out.retreat, turn.set(p.x - a.x, 0, p.z - a.z).length()) })
@@ -147,6 +190,7 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
   })
 
   for (const subject of plants) {
+    const stuff = stuffOf(subject)
     for (const kind of KINDS) it(`${kind} driven at ${subject.id} (${subject.how}): stopped by it, not thrown, and backs away`, (ctx) => {
       const free = run(kind)
       const line = free.ahead.clone().sub(free.start).setY(0)
@@ -169,7 +213,7 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
       // Through the cage beside the trunk: the line passes the trunk at half the reach of its roots.
       if (far > 0) targets.push({ x: -line.z * far * 0.5, z: line.x * far * 0.5, r: 0, what: 'through the cage' })
       // Standing its nose on something half its own height: more pitch or more height than that, beyond
-      // what the open run shows, is a vehicle climbing the plant.
+      // what a plain wall does to it, is a vehicle climbing the plant.
       const pitchRoom = Math.atan2(hull.halfHeight, hull.halfLength)
 
       for (const target of targets) {
@@ -182,9 +226,16 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
         expect(met.inside, `${target.what}: drove through a hard part`).toBeLessThanOrEqual(0.25)
         // No energy from a plant: no faster than the open run.
         expect(met.fastest, `${target.what}: sped up on contact (${met.fastestAt}; open ground ${free.fastestAt})`).toBeLessThanOrEqual(free.fastest + 1)
-        // Nor is it thrown or does it climb the plant: it stays about as low and as level as on open ground.
-        expect(met.highest, `${target.what}: thrown up or climbed it`).toBeLessThanOrEqual(free.highest + hull.halfHeight)
-        expect(met.tilt, `${target.what}: reared up or tipped over on it`).toBeLessThanOrEqual(free.tilt + pitchRoom)
+        // The same line into a plain wall of the plant's own stuff, its face where the plant held the
+        // vehicle's nose (no further on than the target itself, for a vehicle that got past it).
+        const held = Math.max(0, Math.min(distance, met.ahead.clone().sub(met.start).setY(0).dot(line)))
+        const flat = run(kind, (world, at) => { wall(world, at, line, held + hull.halfLength, hull.halfLength, distance, stuff); return undefined })
+        // The peak: a plant is no ramp. It tilts and lifts a vehicle no more than that wall does.
+        expect(met.highest, `${target.what}: thrown up or climbed it (a plain wall there: ${flat.highest.toFixed(2)} m)`).toBeLessThanOrEqual(flat.highest + hull.halfHeight)
+        expect(met.tilt, `${target.what}: reared up or tipped over on it (a plain wall there: ${flat.tilt.toFixed(2)} rad)`).toBeLessThanOrEqual(flat.tilt + pitchRoom)
+        // The ending: nothing is left standing on it. Still holding its throttle, it is about as low and as level as on open ground.
+        expect(met.endHigh, `${target.what}: left up on it at the end of the hold`).toBeLessThanOrEqual(free.highest + hull.halfHeight)
+        expect(met.endTilt, `${target.what}: left tilted on it at the end of the hold`).toBeLessThanOrEqual(free.tilt + pitchRoom)
         if (subject.how === 'spring') expect(met.lean, `${target.what}: a standing plant folded`).toBeLessThanOrEqual(vegStandTilt.value + 0.02)
         // It can always back away: reversing moves it, as it does on open ground.
         expect(met.retreat, `${target.what}: trapped`).toBeGreaterThanOrEqual(Math.min(1, free.retreat * 0.5))
