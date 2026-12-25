@@ -700,7 +700,7 @@ test('what is gone from Nexus is not called saved, also when it cannot be sent a
   writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in *--filter=object:type=blob*) exit 3 ;; esac\nexec "${execFileSync('which', ['git'], { encoding: 'utf8' }).trim()}" "$@"\n`, { mode: 0o700 })
   assert.deepEqual(saved('--backup'), [false, false], 'git failed before the first file')
   assert.match(said.stderr, /the files were not all saved/)
-  assert.match(said.stdout, /gone from Nexus since an earlier backup: 1 files and 1 bundles/)
+  assert.match(said.stderr, /^GONE {2}1 files of .*\/repo, saved in mira-rescue\/\S+, is not there any more\..*\nGONE {2}the commits up to \w{9}, saved in mira-rescue\/\S+\.bundle, is not/m)
   rmSync(join(bin, 'git'))
   assert.deepEqual([saved(), saved('--backup'), saved()], [[false, false], [false, false], [false, false]], 'nothing could be sent')
   rmSync(join(there, day)); chmodSync(join(repo, 'new.ts'), 0o000)
@@ -711,9 +711,35 @@ test('what is gone from Nexus is not called saved, also when it cannot be sent a
   const tars = () => readdirSync(there, { recursive: true }).filter((f) => f.endsWith('.tgz')), first = tars()
   write('later.ts', 'y\n'); saved('--backup')
   assert.equal(tars().length, first.length + 1)
+  for (const f of tars()) assert.match(f, /\/\d{6}-\d{3}\.tgz$/, 'a second one within the same second would never arrive, and count as saved')
   for (const f of first) rmSync(join(there, f))
   rmSync(join(repo, 'new.ts'))
-  assert.deepEqual([saved('--backup'), saved()], [[true, true], [true, true]], 'all that is still here is held, so it is saved')
+  assert.deepEqual(saved('--backup'), [true, true], 'all that is still here is held, so it is saved')
+  assert.equal(said.status, 1)
+  assert.match(said.stderr, /^GONE {2}1 files of .*\n$/)
+  assert.deepEqual([saved(), said.status, said.stderr], [[true, true], 0, ''])
+})
+
+// Bug: when origin did not answer, or had a newer main than this Mac, every file that is on the release line counted
+// as gone and was sent once more (the reviewer, 24 December 2026).
+test('a file on the release line counts as gone only when origin says so', () => {
+  const { at, repo, nexus, env, git, commit, write, tool } = setUp('lasting')
+  git('checkout', '-q', '-b', 'release/1'); commit('src/there.ts', 'on the release line\n'); git('push', '-q', 'origin', 'release/1'); git('checkout', '-q', 'main')
+  write('copy.ts', 'on the release line\n')
+  const backup = () => {
+    const r = tool('--backup', '--files'), sent = readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => f.endsWith('.tgz')).length
+    return [!!r.record.rows.find((x) => x.branch === 'main').copiedAt, sent, /^GONE {2}1 files of .*\/repo, /m.test(r.stderr)]
+  }
+  assert.deepEqual(backup(), [true, 0, false])
+  git('remote', 'set-url', 'origin', join(at, 'nowhere'))
+  assert.deepEqual(backup(), [true, 0, false], 'origin did not answer')
+  git('remote', 'set-url', 'origin', join(at, 'origin.git'))
+  const other = join(at, 'other'), there = (...a) => execFileSync('git', ['-C', other, ...a], { env })
+  execFileSync('git', ['clone', '-q', '-b', 'release/1', join(at, 'origin.git'), other], { env })
+  write('src/more.ts', 'x\n', other); there('add', '-A'); there('commit', '-qm', 'more'); there('push', '-q')
+  assert.deepEqual(backup(), [true, 0, false], 'its newest commit is not on this Mac')
+  git('push', '-q', 'origin', ':release/1'); git('branch', '-qD', 'release/1')
+  assert.deepEqual(backup(), [true, 1, true], 'the branch is gone')
 })
 
 // Bug: private notes in the main checkout, and worktrees nobody may look into, were opened to be searched

@@ -732,11 +732,12 @@ async function survey(main, only, index, save, places) {
       skipped: said?.skipped ?? null, own,
     })
   }
+  const lasting = [...origin?.tips ?? []].filter(([r]) => /^(main|release\/.+)$/.test(r)).map(([, tip]) => tip)
   // What the rule keeps on this disk only, each commit once: those of the listed places and of what stands on them.
   const counted = rows.filter((r) => r.closed).flatMap((r) => Object.values(r.skipped?.places ?? {})), sum = (what) => counted.reduce((n, k) => n + k[what], 0)
   // `copies` are the commits that match a closed one, `withCopies` all that stay here because of them.
   const byRule = { places: places.length, worktrees: theirs.length, commits: kept.size, files: sum('files'), bytes: sum('bytes'), copies: copied.copies.length, withCopies: [...second].filter((c) => !open.has(c) && !kept.has(c)).length, without: copied.without, scratched }
-  return { rows, byRule, problems, allowed: [...allowed.values()].map((a) => ({ ...a, versions: a.versions.size })), notWorktrees, unreadable, total: worktrees.length, read: read.size, rested: resting.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: [...origin?.tips ?? []].filter(([r, tip]) => /^(main|release\/.+)$/.test(r) && onOrigin.has(tip)).map(([, tip]) => tip) }
+  return { rows, byRule, problems, allowed: [...allowed.values()].map((a) => ({ ...a, versions: a.versions.size })), notWorktrees, unreadable, total: worktrees.length, read: read.size, rested: resting.size, origin, looked: reach, unseen, closed, closedFiles: copied.files, lasting: lasting.filter((tip) => onOrigin.has(tip)), lastingWhole: lasting.length > 0 && lasting.every((tip) => onOrigin.has(tip)) }
 }
 
 /** Pushes the ready rows. `origin` is what the survey saw there, `looked` the commits it looked at, by branch. */
@@ -860,7 +861,7 @@ async function saveCommits({ rows, origin }, main, index, save, archives, told) 
  * searched and put into a scratch folder, from which the tar is made. So nothing goes out that was
  * written after the search.
  */
-async function saveFiles({ rows, lasting, closed: places, closedFiles }, main, index, save, archives, told) {
+async function saveFiles({ rows, lasting, lastingWhole, closed: places, closedFiles }, main, index, save, archives, told) {
   const closed = {}
   for (const [place, n] of rows.flatMap((r) => Object.entries(r.skipped?.places ?? {}))) closed[place] = { files: (closed[place]?.files ?? 0) + n.files, bytes: (closed[place]?.bytes ?? 0) + n.bytes }
   for (const place of places.filter((p) => !closed[p])) console.log(`closed  ${place}  no uncommitted files seen in it`) // a wrong path that happens to exist shows here
@@ -870,14 +871,17 @@ async function saveFiles({ rows, lasting, closed: places, closedFiles }, main, i
   const blobs = lasting.length ? await git(main, ['rev-list', '--objects', '--filter=object:type=blob', '--no-object-names', '--stdin'], { input: lasting.map((t) => `${t}\n`).join('') }) : ''
   const published = new Set(blobs.split('\n').filter(Boolean)), there = new Set(published)
   for (const a of archives) there.add(a)
-  forgetGone(index, (f) => there.has(f.blob ?? f.in)) // a file may also have been on a release branch that is gone
+  // A file may also have been on a release branch that is gone. Only a whole answer from origin can tell.
+  if (!lastingWhole) for (const copy of Object.values(index.copies)) for (const f of Object.values(copy.files)) if (f.blob) there.add(f.blob)
+  told.gone.push(...forgetGone(index, (f) => there.has(f.blob ?? f.in)))
   for (const row of rows) if (row.path) claim(row, index.copies[row.path])
   save()
   for (const [i, row] of todo.entries()) {
     const stop = await mustStop()
     if (stop) { told.leftOut.push(`the files of ${todo.length - i} of ${todo.length} worktrees left to do. The backup stopped, because ${stop}`); break }
     const { deleted, skipped, startedAt } = row.own, known = index.copies[row.path]?.files ?? {}, name = folderFor(row.path, main), when = new Date(startedAt)
-    const archive = `${when.toLocaleDateString('sv')}/${name}/${when.toLocaleTimeString('sv').replaceAll(':', '')}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
+    // To the millisecond: nothing is ever replaced on Nexus, so a second tar of the same name would not be there, and its files would count as saved.
+    const archive = `${when.toLocaleDateString('sv')}/${name}/${when.toLocaleTimeString('sv').replaceAll(':', '')}-${`${when.getMilliseconds()}`.padStart(3, '0')}.tgz`, scratch = mkdtempSync(join(tmpdir(), 'mira-files-'))
     // An older copy stays in the manifest until a newer one is held.
     const due = dueFiles(row.own.files, known, there), take = [], out = {}, holds = Object.fromEntries(row.own.files.filter(({ path }) => known[path] && there.has(known[path].blob ?? known[path].in)).map(({ path }) => [path, known[path]]))
     let bytes = 0, left = 0, news = String(deleted) !== String(index.copies[row.path]?.deleted ?? '') || index.copies[row.path]?.at === null
@@ -934,13 +938,14 @@ async function saveFiles({ rows, lasting, closed: places, closedFiles }, main, i
   }
 }
 
-/** Takes every file out of the index that is held nowhere any more, by `there`, and counts them. What is left of that worktree is no whole copy. */
+/** Takes every file out of the index that is held nowhere any more, by `there`, and names those worktrees. What is left of one is no whole copy. */
 function forgetGone(index, there) {
-  let gone = 0
-  for (const copy of Object.values(index.copies)) {
+  const gone = []
+  for (const [path, copy] of Object.entries(index.copies)) {
     const all = Object.entries(copy.files), held = all.filter(([, f]) => there(f))
-    if (held.length < all.length) Object.assign(copy, { at: null, files: Object.fromEntries(held) })
-    gone += all.length - held.length
+    if (held.length === all.length) continue
+    Object.assign(copy, { at: null, files: Object.fromEntries(held) })
+    gone.push(`${all.length - held.length} files of ${path}, saved in ${copy.to}`)
   }
   return gone
 }
@@ -957,10 +962,13 @@ async function backup(found, main, index, save, told) {
   const [folder, ...paths] = there.out.split('\n').filter(Boolean), archives = new Set(paths.map((l) => l.replace(/^mira-rescue\//, '')))
   if (!/^drwx------[ @.]/.test(folder)) return told.problems.push(`nothing was copied, because others could read the folder on Nexus: ${folder}`) // a plus sign there is one more rule about who may
   // First of all, so that nothing which fails after this can leave the old word standing.
-  const files = forgetGone(index, (f) => f.blob || archives.has(f.in)), bundles = Object.keys(index.bundles).filter((h) => !archives.has(index.bundles[h].to.replace('mira-rescue/', '')))
-  for (const head of bundles) delete index.bundles[head]
-  // The worktree or branch may be gone from this Mac as well, and then no row would ever tell.
-  if (files || bundles.length) console.log(`gone from Nexus since an earlier backup: ${files} files and ${bundles.length} bundles. What is still on this Mac is not saved until it is sent again`)
+  // They are named, because this is the last that anyone hears of them if the worktree or branch has gone from this Mac too.
+  told.gone.push(...forgetGone(index, (f) => f.blob || archives.has(f.in)))
+  const bundles = Object.keys(index.bundles).filter((h) => !archives.has(index.bundles[h].to.replace('mira-rescue/', '')))
+  for (const head of bundles) {
+    told.gone.push(`the commits up to ${head.slice(0, 9)}, saved in ${index.bundles[head].to}`)
+    delete index.bundles[head]
+  }
   for (const row of found.rows) {
     if (row.path) claim(row, index.copies[row.path])
     if (row.bundledTo && !index.bundles[row.head]) Object.assign(row, { bundledTo: null, bundledAt: null })
@@ -997,7 +1005,7 @@ async function main() {
     process.exitCode = 1
     return
   }
-  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [] }
+  const { rows, byRule, problems, allowed, notWorktrees, unreadable, total, read, rested, unseen } = found, told = { problems, leftOut: [], gone: [] }
   if (flag('--push') && found.origin) try { problems.push(...await push(rows, main, found)) } catch (e) { problems.push(`pushing stopped: ${e.message}`) }
   if (BACKUP) await backup(found, main, index, save, told)
   save()
@@ -1042,6 +1050,7 @@ async function main() {
     for (const [folder, n] of rows.flatMap((r) => Object.entries(r.skipped?.testOutput ?? {}))) console.log(`    browser test output, not copied: ${n.files} files, ${(n.bytes / MB).toFixed(1)} MB, in ${folder}`)
   }
   for (const u of unreadable) console.error(`NOT READ  ${u.path}: ${u.why}`)
+  for (const g of told.gone) console.error(`GONE  ${g}, is not there any more. It is sent again only if this Mac still has it`)
   for (const l of told.leftOut) console.error(`NOT SAVED  ${l}`)
   for (const p of problems) console.error(`PROBLEM  ${p}`)
 
@@ -1052,7 +1061,7 @@ async function main() {
   const ok = !problems.length
   // A look at one worktree must not replace the record of all of them.
   if ((!only || option('--out')) && !flag('--commits')) writeWhole(file, { version: 1, source: 'local-rescue', at, goodAt: ok ? at : previous?.goodAt ?? null, ok, problem: ok ? null : `${problems.length} problems, the first: ${problems[0]}`, worktrees: total, read, oldestReadAt, notWorktrees, unreadable, closed: byRule, allowed, rows })
-  if (!ok || told.leftOut.length) process.exitCode = 1
+  if (!ok || told.leftOut.length || told.gone.length) process.exitCode = 1
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) await main()
