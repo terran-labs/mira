@@ -1,6 +1,7 @@
 /** Everything a world is planted and strewn with, for the tests of what a player's work does to it (#542). */
-import { PLANETS } from '../../src/world/planets'
-import { settingsForRecipe } from '../../src/world/planetMap'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { KIND_VOLCANIC, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
@@ -22,6 +23,13 @@ import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantTalus } from '../../src/world/terrain/graniteBoulders/talus'
+import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
+import { plantBankStones } from '../../src/world/terrain/LavaBankRocks'
+import { waterRiverLines } from '../../src/world/water/falls'
+import { faunaFrameOf, hasWorldFaunaRecipe } from '../../src/world/creatures/worldFauna'
+import { SIERRA_DEER_FAMILY, homeIn } from '../../src/world/creatures/worldFauna/species'
+import { SIERRA_SMALL_GROUPS } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
 
 export type Spot = { x: number; z: number }
 export type Named = Record<string, readonly Spot[]>
@@ -41,6 +49,15 @@ export function planted(data: TerrainData): Named {
   const tropic = buildTropicFloraLayout(data, sea)
   const erratics = plantGlacialErratics(data, s), outcrops = plantAlpineOutcroppings(data, s)
   const cliffs = outcrops.length ? composeBands(s, outcrops) : []
+  const lake = buildLakeFloorLayout(data, s), herds = faunaFrameOf(data, s)
+  // The banks as volcanics.ts lists them: every river, then the pools.
+  const cell = (v: number) => Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(v, data.size) + data.size / 2) / data.cell)))
+  const road = (x: number, z: number) => data.roadDist[cell(z) * data.resolution + cell(x)]
+  const lines = data.settings.kind === KIND_VOLCANIC ? waterRiverLines(data, s, sea) ?? data.lava.rivers.map(r => r.points) : []
+  const stones = plantBankStones({
+    strips: lines.map((points, i) => ({ points, half: (data.lava.rivers[i].width + 1.5) / 2 })),
+    discs: lines.length ? data.lava.pools : [], worldSize: data.size,
+  }, { size: data.size, heightAt: (x, z) => s.heightAt(x, z), roadDistanceAt: road, world: data }, data.seed)
   return {
     'mushroom grottos': grottos.flatMap(g => g.plants),
     'mire giants': mireSites(s, level, laid),
@@ -57,6 +74,10 @@ export function planted(data: TerrainData): Named {
     'glacial boulders': erratics,
     outcrops, cliffs, talus: cliffs.length ? plantTalus(data, s, cliffs) : [],
     'shore stones': plantShoreBoulders(data, s, erratics),
+    'lake logs': lake.logs.map(l => ({ x: l.start.x, y: l.start.y, z: l.start.z, yaw: l.roll, scale: l.length, kind: l.kind })),
+    'beaver lodges': lake.lodges.map(l => ({ ...l.anchor.lodgeCenter, yaw: l.outX })), 'lake bubbles': lake.bubbles,
+    'lava stones': stones.map(b => ({ x: b.x, y: b.y, z: b.z, yaw: b.yaw, scale: b.sx, kind: b.rank })),
+    'herd homes': hasWorldFaunaRecipe(data) ? [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(herds, g).home) : [],
   }
 }
 
@@ -66,9 +87,11 @@ export const key = (o: Spot) => {
   return [p.x, p.y, p.z, p.yaw, p.scale].map(v => v?.toFixed(3)).join() + `,${String(p.kind)},${String(p.variant)}`
 }
 
-/** A planet as the game stands on it, with what a player made of it. */
-export function world(id: string, work?: Pick<GenerateOptions, 'sculpt' | 'scatterKeepOut'>): TerrainData {
-  const d = generateTerrain(11, settingsForRecipe(PLANETS.find(p => p.id === id)!), work ? { ...work, made: true } : {})
+/** The world somebody starting one on a planet today gets, with what a player made of it: Alpine's lakes, cliffs and herds are in no older one. */
+export function world(id: string, work?: Pick<GenerateOptions, 'sculpt' | 'paths' | 'scatterKeepOut'>): TerrainData {
+  applyPlanet(id, 11, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  const d = generateTerrain(11, currentTerrainSettings(), work ? { ...work, made: true } : {})
   sealSeam(d)
   if (d.made) sealSeam(d.made)
   return d

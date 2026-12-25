@@ -579,6 +579,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
+  | { type: 'voice-mic'; open: boolean }
   /**
    * `resume` is a random secret this tab keeps for this room. In a room with `game.rejoin`
    * on, a player who drops and says hello again with the same secret within the grace time
@@ -761,6 +763,12 @@ export type ServerMessage =
   /** Player `from` joined (enabled) or left voice. */
   | { type: 'voice-ready'; from: number; enabled: boolean }
   | { type: 'voice-channel'; from: number; channel: VoiceChannel }
+  /**
+   * Whose microphone is open to this room and whose is off, by player id, sent to everyone in it
+   * (#966). The whole list each time, so nobody can be left showing an old word. A player in
+   * neither list is not in voice, is only listening, or has an older build that cannot say.
+   */
+  | { type: 'voice-mics'; open: number[]; off: number[] }
   | {
       type: 'welcome'
       v: number
@@ -826,6 +834,11 @@ export type ServerMessage =
   | { type: 'yoink'; from: number; y: YoinkWire }
   /** Player `from` placed or closed a portal (#37). Older clients ignore it. */
   | { type: 'portal'; from: number; portal: PortalWire }
+  /**
+   * To its owner only: the room did not take the portal placed in `slot` at `p` (#1038). `held` is
+   * what the room still has in that slot, null for nothing. Older clients ignore it.
+   */
+  | { type: 'portal-refused'; slot: 0 | 1; p: [number, number, number]; held: Omit<PortalEntryWire, 'from' | 'slot'> | null }
   /** Player `from`'s Plasma Thunder charge and aim (shared/chargeAim.ts), relayed; -1 when it ends. Older clients ignore it. */
   | { type: 'charge'; from: number; c: number }
   /** Player `from` sounded their horn at this pitch in Hz (#847), relayed. Older clients ignore it. */

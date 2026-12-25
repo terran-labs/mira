@@ -28,10 +28,17 @@ export const DIP_Z = -0.04
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
-/** The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was made with. */
+/**
+ * The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was
+ * made with. Each is the caller's own copy: the ground baked for a cliff is written on it (contact.ts), and
+ * on the planting every stroke starts from it would pass for the ground of the next world.
+ */
 export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
   const laid = asLaid(anchors) as TerrainOutcropping[]
-  return settled(now, 'cliffs', laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid)), ROAD_FLAT_HALF + 6, skirtLeft)
+  const cliffs = settled(now, 'cliffs', laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid)), ROAD_FLAT_HALF + 6, skirtLeft)
+  // In place: `asLaid` knows this list.
+  for (let i = 0; i < cliffs.length; i++) cliffs[i] = { ...cliffs[i] }
+  return cliffs
 }
 
 function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {

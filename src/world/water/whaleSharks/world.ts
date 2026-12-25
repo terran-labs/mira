@@ -11,12 +11,14 @@
  * client builds the same plan.
  */
 import { wrapCoord } from '../../../../shared/wrap'
+import { drain } from '../../../core/sliced'
 import {
   whaleSharkAdultLength, whaleSharkBreaches, whaleSharkCruise, whaleSharkCycle, whaleSharkFamilies,
   whaleSharkMinDepth, whaleSharksOn,
 } from '../../../../shared/whaleSharkParams'
 import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
+import { changedGround, movedShore, sameValue } from '../../terrain/groundTiles'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
@@ -26,8 +28,8 @@ import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/c
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
-import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharks, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
-import { vetPlan } from './pose'
+import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharksSteps, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
+import { vetPlanSteps } from './pose'
 import { inlandBodyClaims, waterBodiesForData } from '../waterProperties'
 
 /** Rough standing height of a reef formation per unit of its vertical scale, metres. Generous: it only keeps routes above. */
@@ -181,10 +183,9 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
   }
 
   const oceanDepthAt = (x: number, z: number): number => {
-    if (isInlandWaterAt(data, x, z, sea)) return 0
-    const bed = Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
-    const d = sea - bed
-    return d > 0 && Number.isFinite(d) ? d : 0
+    // Dry ground first: it answers for most of a world, and costs far less than asking every lake and river.
+    const d = sea - Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
+    return d > 0 && Number.isFinite(d) && !isInlandWaterAt(data, x, z, sea) ? d : 0
   }
   return { seed: data.seed, size, sea, oceanDepthAt, sites }
 }
@@ -203,6 +204,26 @@ export function whaleSharkOptions(): WhaleSharkPlanOptions {
 
 /** Every family of a world, planned and checked against its water. */
 export function planWorldWhaleSharks(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions = DEFAULT_PLAN_OPTIONS): WhaleSharkPlan {
+  return drain(planWorldWhaleSharksSteps(data, s, o))
+}
+
+/** The same a few milliseconds at a time. */
+export function* planWorldWhaleSharksSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<undefined, WhaleSharkPlan> {
   if (!(o.families > 0) || !hasMarineEcosystem(data)) return emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
-  return vetPlan(planWhaleSharks(whaleSharkWorldOf(data, s), o))
+  const world = whaleSharkWorldOf(data, s)
+  yield
+  return yield* vetPlanSteps(yield* planWhaleSharksSteps(world, o))
+}
+
+/**
+ * The plan of a world somebody has shaped since `plan` was made on `from` (#542): `plan` itself while no
+ * shore or sea bed moved, or while the families would swim the same routes.
+ */
+export function* replanWhaleSharksSteps(plan: WhaleSharkPlan, from: TerrainData, data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<undefined, WhaleSharkPlan> {
+  const moved = changedGround(from, data)
+  yield
+  if (moved && !movedShore(moved, data, s.sea + 1)) return plan
+  yield
+  const next = yield* planWorldWhaleSharksSteps(data, s, o)
+  return sameValue(plan, next) ? plan : next
 }

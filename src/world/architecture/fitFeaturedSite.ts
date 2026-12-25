@@ -1,12 +1,15 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
 import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
-import { fitSpaceBaseDistrict } from './districtLayout'
+import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
-import { districtFootprintClear, planDistrictSite } from './siteFootprint'
-import { applySiteGrade, planSiteGrade } from './siteGrading'
+import { districtFootprintClear, givesLanding, planDistrictSite, type Opens } from './siteFootprint'
+import { applySiteGrade, planSiteGrade, type SiteGrade } from './siteGrading'
+import { isRoadFord } from '../../bots/nav/fords'
+import { opensOnCountry } from '../terrain/arrivalView'
 import type { TerrainData } from '../terrain/generate'
+import { lavaSurfaceAt } from '../terrain/lava'
 import { HeightSampler } from '../terrain/sampler'
 
 // Where a rigid apron cannot follow a hillside across its entire width, let the
@@ -59,6 +62,57 @@ function broadsideYaws(s: HeightSampler, x: number, z: number, y: number): numbe
   return YAWS.map(yaw => ({ yaw, closed: closed(yaw) })).sort((a, b) => a.closed - b.closed).map(v => v.yaw)
 }
 
+/**
+ * The ground wheels can reach from the original pad and come back from, by the bots' route map's own lattice and
+ * rules (src/bots/nav/grid.ts): cells two samples wide, climbing 0.45 at most, standing on 0.675 at most, 0.5 m over
+ * liquid except at a marked ford. That pad always has a way to the mountain. A base picked for its shelf alone stood
+ * on another isle or a high ledge in a third of worlds, and nobody could drive away from it (#1119).
+ */
+function groundFromPad(data: TerrainData, sea: number) {
+  const { size, cell, resolution: n, heights, lava, layout, roads } = data, sampler = new HeightSampler(data)
+  const across = (v: number) => 2 * Math.floor((v + size / 2) / (2 * cell)) + 1
+  const node = (x: number, z: number) => {
+    const i = across(x), j = across(z)
+    return i < 1 || j < 1 || i > n - 2 || j > n - 2 ? 0 : j * n + i
+  }
+  // Roads are only ever laid through shallow water, never lava.
+  const ground = {
+    heightAt: (x: number, z: number) => sampler.heightAt(x, z), liquidKindAt: () => 'water' as const,
+    liquidHeightAt: (x: number, z: number) => lavaSurfaceAt(lava, x, z, sea), roadPaths: () => roads,
+  }
+  const climb = 0.45 * cell, steepest = (0.675 * 2 * cell) ** 2
+  const footing = new Uint8Array(n * n)
+  const stands = (k: number): boolean => {
+    if (!footing[k]) {
+      const x = (k % n) * cell - size / 2, z = Math.floor(k / n) * cell - size / 2
+      footing[k] = (heights[k + 1] - heights[k - 1]) ** 2 + (heights[k + n] - heights[k - n]) ** 2 <= steepest
+        && (heights[k] >= ground.liquidHeightAt(x, z) + 0.5 || isRoadFord(ground, x, z)) ? 1 : 2
+    }
+    return footing[k] === 1
+  }
+  const passes = (k: number, dx: number, dz: number) => {
+    const to = k + dz * n + dx
+    if (!stands(to)) return false
+    if (!dx || !dz) return Math.abs(heights[to] - heights[k]) <= climb
+    // A cell's two triangles meet on the diagonal between its other corners, or lie along this one.
+    const middle = dx === dz ? (heights[k + dx] + heights[k + dz * n]) / 2 : (heights[k] + heights[to]) / 2
+    return Math.max(Math.abs(middle - heights[k]), Math.abs(heights[to] - middle)) <= climb * Math.SQRT1_2
+  }
+  const met = new Uint8Array(n * n), start = node(layout.spawns[0].x, layout.spawns[0].z), next = [start]
+  met[start] = 1
+  for (let k = next.pop(); k !== undefined; k = next.pop()) {
+    const i = k % n, j = (k - i) / n
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const to = k + 2 * (dz * n + dx)
+      if (i + 2 * dx < 1 || i + 2 * dx > n - 2 || j + 2 * dz < 1 || j + 2 * dz > n - 2 || met[to]) continue
+      if (!passes(k, dx, dz) || !passes(k + dz * n + dx, dx, dz)) continue
+      met[to] = 1
+      next.push(to)
+    }
+  }
+  return (x: number, z: number) => met[node(x, z)] === 1
+}
+
 // Roads converge at the original pad. Search between them, preferring broad
 // shelves where the core needs little earthwork and the district has room.
 function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => boolean, line = false) {
@@ -88,6 +142,11 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
   return level.sort((a, b) => a.score - b.score)
 }
 
+/** Shelves tried for the whole base before its core alone will do. */
+const DISTRICT_SHELVES = 16
+/** Shelves tried past the first that takes the base, for a landing with an open side. */
+const OPEN_SHELVES = 24
+
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
@@ -112,9 +171,13 @@ export function fitFeaturedSite(
   }
   // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
-  const positions = function* () {
+  const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
-      for (const p of worldShelves(sampler, clear, line).slice(0, 160)) yield { ...p, grade: arrival }
+      // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
+      const shelves = worldShelves(sampler, clear, line), reach = groundFromPad(data, sea)
+      for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach, joined: true }
+      if (best) return
+      for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
       return
     }
     for (const p of candidates) yield { ...p, grade: false }
@@ -125,26 +188,46 @@ export function fitFeaturedSite(
     }
     for (const p of candidates) yield { ...p, grade: true }
   }
+  const levelDistrict = regularCore && layDistrict(regularCore, design)
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
-    fitSpaceBaseDistrict(base, design, groundY)
-  const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number) => {
+    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
+  // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
+  const joins = ({ grade }: { grade: SiteGrade }): boolean => {
+    const graded = { ...data, heights: data.heights.slice() }
+    applySiteGrade(graded, grade)
+    return !!grade.landing && groundFromPad(graded, sea)(grade.landing.x, grade.landing.z)
+  }
+  const seat = (core: SpaceBasePlan, placed: NonNullable<ReturnType<typeof planDistrictSite>>, yaw: number, joined: boolean) => {
     const { cx: x, cz: z, y } = placed.grade
     applySiteGrade(data, placed.grade)
     const plan: SpaceBasePlan = {
       ...placed.plan,
       avenueTerrainGrid: { baseX: x + data.size / 2, baseZ: z + data.size / 2, yaw, cell: data.cell },
     }
-    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade }
+    return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined }
   }
+  const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
   if (design === 'tropic-harbour') {
-    const found = fitHarbourSite(sampler, seed, sea, (x, z) =>
-      Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z)))
-    return found && seat(found.core, found.placed, found.yaw)
+    const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
+    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens)
+    if (found) return seat(found.core, found.placed, found.yaw, true)
+    const isle = fitHarbourSite(sampler, seed, sea, open)
+    return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
-  let compact: Parameters<typeof seat> | undefined
+  // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
+  // faces the base or a cliff (#1119). A whole base with an open landing is taken at once.
+  let best: { rank: number; args: Parameters<typeof seat> } | undefined, last = Infinity
+  const offer = (open: boolean | undefined, whole: boolean, ...args: Parameters<typeof seat>) => {
+    const rank = (whole ? 2 : 0) + (open ? 1 : 0)
+    if (best && rank <= best.rank) return
+    // Only a better seat moves the end of the search. A core with an open landing waits for a whole base no longer than any core does.
+    last = Math.max(DISTRICT_SHELVES, open ? shelves : shelves + OPEN_SHELVES)
+    best = { rank, args }
+  }
+  const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
-  for (const { x, z, grade } of positions()) {
-    if (compact && shelves >= 16) break
+  for (const { x, z, grade, reachable, joined = false } of positions()) {
+    if (shelves >= last) break
     shelves++
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
@@ -156,17 +239,22 @@ export function fitFeaturedSite(
       const core = grade ? gradedCourt(original) : original
       const plinth = arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56))
       if (available && !planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
-      if (available && !districtFootprintClear(core, 0, (u, v) =>
-        clear(x + u * cos + v * sin, z - u * sin + v * cos))) continue
-      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, !!available)
-      if (placed && (!available || placed.grade.lanes.length)) return seat(core, placed, yaw)
+      // Asked last, of the few poses that pass all else: it samples every structure.
+      let free: boolean | undefined
+      const coreFree = () => free ??= !available || districtFootprintClear(core, 0, (u, v) =>
+        clear(x + u * cos + v * sin, z - u * sin + v * cos))
+      const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable, opens)
+      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
+        if (!available || !joined || placed.open) return seat(core, placed, yaw, joined)
+        offer(false, true, core, placed, yaw, joined)
+      }
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
-      if (available && !compact) {
-        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, true)
-        if (site?.grade.lanes.length) compact = [core, site, yaw]
+      if (available && standsAlone && (!best || best.rank < 1)) {
+        const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable, opens)
+        if (site?.grade.lanes.length && (!best || site.open) && coreFree() && (!joined || joins(site))) offer(site.open, false, core, site, yaw, joined)
       }
     }
   }
-  return compact ? seat(...compact) : null
+  return best ? seat(...best.args) : null
 }

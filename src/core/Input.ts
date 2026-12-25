@@ -305,7 +305,12 @@ export class Input {
         this.forgetThrottlePad()
       }
     })
-    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyT') this.releaseHorn('key') })
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
+      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyT') this.releaseHorn('key')
+      // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
+      // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
+      if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
+    })
     // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
     listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return

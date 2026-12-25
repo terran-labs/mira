@@ -11,8 +11,8 @@ import { changedGround } from '../../src/world/terrain/groundTiles'
 import { pieceGap, type KeepOut } from '../../src/world/terrain/scatter'
 import { key, planted, world, type Spot } from './planted'
 
-/** Whole wrecks stand, fish swim and crabs walk: none of them is planted. */
-const STAYS = ['wrecks', 'fish', 'space crabs']
+/** Whole wrecks stand, fish swim, crabs and herds walk, and bubbles are air: none of them is planted. */
+const STAYS = ['wrecks', 'fish', 'space crabs', 'herd homes', 'lake bubbles']
 const WIDE = 12
 
 describe.each(PLANETS.map(p => p.id))('pieces built on %s', id => {

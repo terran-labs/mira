@@ -107,6 +107,12 @@ function roadDistAt(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * n + ix]
 }
 
+/** Whether a road has come within `within` metres of a place since the world was made. */
+export function roadCame(now: HeightSampler, x: number, z: number, within: number): boolean {
+  const road = roadDistAt(now.data, x, z)
+  return road < within && road < roadDistAt(madeGround(now).data, x, z)
+}
+
 /**
  * How far the ground has carried a thing planted at (x, z) up or down, m: 0 where nothing changed,
  * null where the ground no longer takes it.
@@ -125,8 +131,7 @@ export function carried(now: HeightSampler, water: WaterIn, x: number, z: number
   }
   if (floods(x, z, footing.dry)) return null
   for (const [c, s] of RING) if (floods(x + c * footing.radius, z + s * footing.radius, Math.min(0, footing.dry))) return null
-  const road = roadDistAt(data, x, z)
-  if (road < footing.road && road < roadDistAt(before, x, z)) return null
+  if (roadCame(now, x, z, footing.road)) return null
   if (changed && now.normalAt(x, z, normal).y < Math.min(footing.up, made.normalAt(x, z, normal).y)) return null
   if (footing.trees !== undefined && forestOccupancy(data).overlaps(x, z, footing.radius, footing.trees)) return null
   return now.heightAt(x, z) - made.heightAt(x, z)
@@ -163,8 +168,7 @@ export function settled<R extends Rock>(now: HeightSampler, name: string, laid: 
   const out: R[] = []
   for (const rock of laid) {
     if (builtOver(now.data, rock, rockRoom)) continue
-    const near = roadDistAt(now.data, rock.x, rock.z)
-    if (near < road + rock.radius && near < roadDistAt(made.data, rock.x, rock.z)) continue
+    if (roadCame(now, rock.x, rock.z, road + rock.radius)) continue
     let least = now.heightAt(rock.x, rock.z) - made.heightAt(rock.x, rock.z), changed = least !== 0
     let foot = now.heightAt(rock.x, rock.z), high = foot, footWas = made.heightAt(rock.x, rock.z)
     // Close enough together that no brush fits between two of them unseen.

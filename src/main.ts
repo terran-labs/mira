@@ -38,8 +38,8 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
-import { landInPlay } from './build/landStore'
-import { pathsInPlay } from './build/pathStore'
+import { landFor, landInPlay } from './build/landStore'
+import { pathsFor, pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
@@ -48,9 +48,8 @@ import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideK
 import { makesRoom } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
-import { keepOutFor, scatterInPlay } from './build/scatterStore'
+import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
 import { setPathsSource } from './world/terrain/playerPaths'
-import { worldArrivalCourt, worldSpaceBases } from '../shared/previewParams'
 import { shareLocation } from './ui/players/shareLocation'
 import { pwaInstall } from './ui/pwa/install'
 import { BotManager } from './bots/BotManager'
@@ -68,7 +67,7 @@ import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptu
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
-import { showStartFailure, startupTiming } from './core/diagnostics'
+import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
@@ -169,6 +168,7 @@ async function main(): Promise<void> {
         const link = document.createElement('a')
         link.href = returnLobbyURL().href
         link.textContent = 'Return to the lobby'
+        link.style.cssText = `${BUTTON_STYLE};text-decoration:none`
         document.getElementById('fatal')?.append(link)
       }
       return
@@ -355,6 +355,10 @@ async function main(): Promise<void> {
     setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
     setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
+    shell.handWorkOf = (planet, seed, name) => {
+      const key = `${planet}:${seed}:${name}`
+      return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
+    }
     terrain = createTerrain(game, worldSeed.value)
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)
@@ -755,12 +759,6 @@ async function main(): Promise<void> {
         appliedPreset = true
       }
     }
-    // Only a fresh galaxy drop opts in. Old saves omit the original off value,
-    // and a room that is already occupied supplies its own terrain on welcome.
-    if (target.recipe && !created && !saved && !shell.enteringSavedWorld && !query.has('world')
-        && !query.has('world.spaceBases') && !worldArrivalCourt.value && !worldSpaceBases.value) {
-      params.set(worldSpaceBases.def.id, 2, 'preset')
-    }
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
@@ -991,7 +989,6 @@ async function main(): Promise<void> {
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
-      if (!created && !worldArrivalCourt.value && !worldSpaceBases.value) params.set(worldSpaceBases.def.id, 2, 'preset')
     })
     sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
     return true

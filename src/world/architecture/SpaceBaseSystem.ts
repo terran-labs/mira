@@ -784,8 +784,9 @@ export class SpaceBaseSystem implements System {
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
-    const { settings, seed } = this.sampler.data
-    if (!settings.arrivalCourt) return null
+    const { settings, seed, spaceBases } = this.sampler.data
+    // Planet arrival puts its own base at the pad. An old link that names only the court gets one base, not two.
+    if (!settings.arrivalCourt || spaceBases?.[0]?.featured) return null
     const pad = materializationPointOf(this.sampler)
     return {
       x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,

@@ -539,6 +539,7 @@ export class Volcanics implements System {
       },
       // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
+      world: data,
     }, data.seed)
   }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */

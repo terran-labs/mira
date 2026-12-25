@@ -68,12 +68,21 @@ describe('a base on ground that has moved', () => {
   it('takes whoever is on it with it, and nobody it only passes over', () => {
     // Six metres higher from the foot of the ramp eastward, so its foot stays and its head goes up.
     const base = village(), ground: Ground = x => x > -60 ? 36 : 30
-    const moved = reseated(base, takeSeats(base, null, '', flat), ground), by = (x: number, y: number) => carriedBy({ x, y, z: 0 }, moved, 0)
+    const moved = reseated(base, takeSeats(base, null, '', flat), ground), by = (x: number, y: number) => carriedBy({ x, y, z: 0 }, moved, base.map(p => moved.get(p) ?? p), 0)
     expect(by(3, 31.2), 'on the pad').toBe(6)
     expect(by(50, 30.25 + STOREY + 0.9), 'halfway over the bridge').toBe(6)
     expect(by(50, 30.9), 'on the ground under the bridge').toBe(0)
     expect(by(-41.25, 30 + STOREY / 2 + 1), 'halfway up the ramp').toBeCloseTo(3, 1)
     expect(by(300, 31), 'nowhere near').toBe(0)
+  })
+
+  it('goes by the floor under the wheels, whatever moved below it', () => {
+    const low = piece('pad', 0, 30), high = piece('pad', 0, 40, { g: 0 }), at = { x: 3, y: 41.2, z: 0 }
+    const up = (p: BuildPiece, by: number) => ({ ...p, y: p.y + by })
+    // The deck they were on stayed, and the one beneath it rose.
+    expect(carriedBy(at, new Map([[low, up(low, 5)]]), [up(low, 5), high], 0)).toBe(0)
+    // Both moved, the lower one further.
+    expect(carriedBy(at, new Map([[low, up(low, 5)], [high, up(high, 2)]]), [], 0)).toBe(2)
   })
 
   it('does not make a ramp too steep to drive to keep its foot down', () => {

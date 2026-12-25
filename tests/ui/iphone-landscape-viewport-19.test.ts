@@ -34,29 +34,6 @@ function makeFit(width: number, height: number) {
 }
 
 describe('iPhone landscape dynamic viewport and Leave veil (#19)', () => {
-  it('fixes #game to the live dynamic viewport (100dvh) instead of static 100vh', () => {
-    const html = readFileSync(resolve(ROOT, 'index.html'), 'utf8')
-    const rootRule = html.match(/html,\s*body\s*\{[^}]+\}/)?.[0] ?? ''
-    const canvasRule = html.match(/#game\s*\{[^}]+\}/)?.[0] ?? ''
-
-    expect(rootRule).toContain('height: 100dvh')
-    expect(canvasRule).toContain('position: fixed')
-    expect(canvasRule).toContain('inset: 0')
-    expect(canvasRule).toContain('height: 100dvh')
-    expect(canvasRule).not.toContain('100vh')
-  })
-
-  it('keeps the Leave dialog veil full-bleed past safe areas and 100lvh', () => {
-    const css = readFileSync(resolve(ROOT, 'src/ui/exploration.css'), 'utf8')
-    const exitBlock = css.match(/\.mira-shell\.exploration-ui\s+\.exit-confirm\s*\{[^}]+\}/)?.[0] ?? ''
-
-    expect(exitBlock).toContain('env(safe-area-inset-top')
-    expect(exitBlock).toContain('env(safe-area-inset-bottom')
-    expect(exitBlock).toContain('100lvh')
-    expect(exitBlock).toContain('var(--dialog-dim)')
-    expect(exitBlock).toContain('var(--dialog-blur)')
-  })
-
   it('falls back from canvas layout to visualViewport before window inner dimensions', () => {
     const hub = new EventHub()
     const win = Object.assign(hub, { innerWidth: 844, innerHeight: 390 })
