@@ -146,6 +146,17 @@ export interface Position { x: number; y: number; z: number }
 const SPEECH_NEAR_DISTANCE = 40
 const SPEECH_MAX_GAIN = 2
 const SPEECH_GAIN_TIME = 0.025
+/**
+ * How far water closes over a Nearby voice at full depth (#868). The world's own lowpass closes to
+ * 320 Hz, which leaves a motor a rumble but takes every consonant from a voice: two players side by
+ * side under water would hear a mumble and think voice was broken.
+ */
+const SPEECH_WATER_HZ = 1200
+/** Move a Nearby voice's lowpass to this depth, 0 above the surface to 1 well under it, as fast as the world's own (applySubmerge). */
+function sinkSpeech(water: BiquadFilterNode, depth: number, now: number): void {
+  const hz = 20_000 * (SPEECH_WATER_HZ / 20_000) ** unit(depth)
+  water.frequency.setTargetAtTime(clampAudioHz(water, hz, 1), now, 0.08)
+}
 // The dip under heard speech (#854, audio.voiceDuck): depth at the slider's top. How fast the game
 // steps back and returns is on the registry (audio.voiceDuckAttack, audio.voiceDuckRelease): a
 // quick attack keeps the first word clear; the slow release stops the mix pumping between sentences.
@@ -829,7 +840,7 @@ export class GameAudio implements System {
   private speechCount = 0
   /**
    * Send Nearby speech straight to the speech bus (the default), or with audio.voiceWorld through
-   * the world: a lowpass that closes with the listener's own depth under a liquid, and the
+   * the world: a lowpass that closes with the listener's own depth under a liquid (sinkSpeech), and the
    * cavern's reverberation (#868). It has its own lowpass, beside the world's, because the world's
    * output ends at master, which a pause fades to silence while voice goes on (#966). The cave's
    * reverberation does end there, so a paused player hears the voice without the ring.
@@ -845,15 +856,15 @@ export class GameAudio implements System {
     if (!world) { near.connect(bus); return }
     const context = near.context, water = this.speechWater = context.createBiquadFilter()
     water.type = 'lowpass'; water.frequency.value = clampAudioHz(context, 20000, 1)
-    kRate(water.frequency, water.Q)
-    applySubmerge(water, this.submergeDepth, context.currentTime)
+    kRate(water.frequency)
+    sinkSpeech(water, this.submergeDepth, context.currentTime)
     near.connect(water).connect(bus)
     if (this.cavernAcoustics) near.connect(this.cavernAcoustics.input)
   }
   /** Close the world's lowpass, and the Nearby voices' own when they have one, to this depth. */
   private sink(depth: number, now: number): void {
     applySubmerge(this.submerge!, depth, now)
-    if (this.speechWater) applySubmerge(this.speechWater, depth, now)
+    if (this.speechWater) sinkSpeech(this.speechWater, depth, now)
   }
   /**
    * The player's own pause keeps voice (#966). Speech plays on the audio clock, so while the page
