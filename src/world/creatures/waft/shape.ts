@@ -72,7 +72,7 @@ function ring(n: number, point: (a: number, i: number) => number) {
 }
 
 const reed = new Color(0x3b6352), sage = new Color(0x85a776), wax = new Color(0xe9c882)
-const shade = new Color(0x213d38)
+const shade = new Color(0x213d38), teal = new Color(0x286465)
 
 // Angle with the fold relaxed, angle at the overlap, height above the
 // surface and tint. Keep the return shallow enough to follow the rolled
@@ -128,6 +128,9 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root
         p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
         const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + wrist * .69)
+        // Keep the sleeve visible against copper caps, fading back into
+        // the same gold as the palm before the end of the wrist.
+        paint.lerp(teal, .65 * smooth(t, .27, .73) * (1 - wrist))
         const light = MathUtils.lerp((.51 + .27 * flute + 1.15 * root) * (1 - .21 * rib), .72, wrist)
         const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute - .42 * root, .96, wrist)
         return shell.point(p, paint, light, film, aBone, bBone, smooth(joint, index, index + 1))
@@ -237,10 +240,13 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const cheek = smooth(cos(a), -.09, .76) * smooth(y, .085, .28) * (1 - smooth(y, .435, .95))
       const p = new V(sin(a) * MathUtils.lerp(r, .493, cheek) - .058 * t * t,
         y, cos(a) * MathUtils.lerp(r * .913, .369, cheek))
-      // Lift the tips of the two front petals beneath the eyes, fading
-      // back to the unaltered side arcs where the two gardeners meet.
-      const corner = smooth(Math.abs(sin(a)), .19, .64) * smooth(cos(a), .42, .66)
-      p.y += .108 * corner * smooth(t, 0, .15) * (1 - smooth(t, .245, .41))
+      // Ease the two front lobes apart over the same continuous lining.
+      // Level the roll under the eyes, leaving the side contact arcs alone.
+      const edge = Math.abs(sin(a))
+      const part = exp(-((edge / .16) ** 2))
+      const drape = smooth(cos(a), .24, .55) * smooth(t, 0, .16) * (1 - smooth(t, .26, .4))
+      p.y += drape * (.044 * smooth(edge, .13, .79) - .016 * part - .087 * wave)
+      p.z -= .055 * drape * part
       // The rest of the bell can lean, but the two touching arcs need
       // the same radius and height at every mesh resolution.
       const side = smooth(Math.abs(sin(a)), .9, 1) * (1 - smooth(Math.abs(t - rim), .037, .095))
@@ -252,8 +258,8 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         .lerp(shade, .72 * (1 - warmth))
       tissue.multiplyScalar(.85 + .08 * cos(a * 11 - t * 9) + .07 * sin(a * 4 + t * 8))
       const light = .012 + .64 * lip + warmth * (.68 + .58 * heart + 1.19 * (1 - fold))
-      const edge = MathUtils.lerp(1, tint, roll)
-      const v = bodyPoint(shell, p, tissue.multiplyScalar(edge), light * edge, .74 + .16 * fold + .07 * top + .075 * lip)
+      const edgeTint = MathUtils.lerp(1, tint, roll)
+      const v = bodyPoint(shell, p, tissue.multiplyScalar(edgeTint), light * edgeTint, .74 + .16 * fold + .07 * top + .075 * lip)
       const swing = smooth(t, 0, .17) * (1 - smooth(t, .28, .4)) * (1 - .85 * cheek)
       if (swing > 0) {
         const sector = MathUtils.euclideanModulo((4 * a + .26 - PI) / tau, 4)
