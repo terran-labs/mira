@@ -7,11 +7,12 @@ import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
-import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_SMALL, MEET_STAY, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
+import type { MeetPose } from '../../src/world/Terrain'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
@@ -198,6 +199,61 @@ describe('a link to an animal', () => {
         const middle = meetThrough(lens, x, y + 1, z, aspect)
         expect(middle.ahead > .1 && middle.at > 0 && middle.at < 1, `${say}, ${later} s: the vehicle is in the picture`).toBe(false)
       }
+    }
+  })
+
+  // A link is shared. The second to open it had the first one's vehicle, and the beam it arrives in, before the lens (25 December 2026).
+  it('gives the second and the third to open a link a place and a picture clear of the others, on phones and desktops', () => {
+    for (const walks of [false, true]) for (const [first, second, third] of [[1.6, 390 / 844, 1.6], [390 / 844, 1.6, 390 / 844], [1.6, 1.6, 1.6], [390 / 844, 390 / 844, 390 / 844]]) {
+      const ask = (t: number) => ({ ...hare, tall: 1.8, keep: 8, x: walks ? .95 * (t - T) : 0 }), cars: { x: number; y: number; z: number }[] = [], theirs: { pose: MeetPose; aspect: number }[] = []
+      for (const [i, aspect] of [first, second, third].entries()) {
+        const start = meetReply('yeti', ask, T, FLAT, aspect, cars), pose = start?.position && start.pose, say = `${walks ? 'walking' : 'standing'}, ${[first, second, third].map(a => a.toFixed(1)).join(' ')}, visitor ${i + 1}`
+        expect(pose, `${say}: no lens`).toBeDefined()
+        const { x, y, z } = start!.position!, shows = (lens: MeetPose, at: { x: number; y: number; z: number }, shape: number) => { const s = meetThrough(lens, at.x, at.y + 1, at.z, shape); return s.ahead > .1 && s.at > 0 && s.at < 1 }
+        for (const car of cars) {
+          expect(Math.hypot(car.x - x, car.z - z), `${say}: put at another's vehicle`).toBeGreaterThanOrEqual(7)
+          expect(Math.hypot(car.x - pose!.x, car.z - pose!.z), `${say}: the lens is at another's vehicle`).toBeGreaterThanOrEqual(CROWD_LENS)
+          // For the second one it is nowhere in the picture of an animal that stands. A third may see one behind the animal, never before it.
+          const nearer = Math.hypot(car.x - pose!.x, car.z - pose!.z) < Math.hypot(start!.animal.x - pose!.x, start!.animal.z - pose!.z)
+          expect(shows(pose!, car, aspect) && (nearer || i === 1 && !walks), `${say}: another's vehicle is in the picture`).toBe(false)
+        }
+        // Nor does it come down in the picture of somebody who is looking already.
+        for (const one of theirs) expect(shows(one.pose, { x, y, z }, one.aspect) && Math.hypot(one.pose.x - x, one.pose.z - z) < Math.hypot(one.pose.x - start!.animal.x, one.pose.z - start!.animal.z), `${say}: put before another's animal`).toBe(false)
+        cars.push({ x, y, z }); theirs.push({ pose: pose!, aspect })
+      }
+    }
+  })
+
+  // The lens beside one goat of four had the others out of a phone's picture (#820, 25 December 2026).
+  it('steps back for the company of one that is met as a family, and never so far that it is a speck', () => {
+    const places = [[0, 0], [2.4, .6], [-1.8, 2.6], [3.4, -2.4]]
+    for (const aspect of [1.6, 390 / 844]) for (const pace of [0, .8]) for (let k = 0; k < 8; k++) {
+      const hx = Math.sin(k * Math.PI / 4), hz = Math.cos(k * Math.PI / 4), say = `${aspect.toFixed(1)}, ${k * 45} degrees, ${pace} m/s`
+      const at = (i: number, t: number) => ({ x: places[i][0] + hx * pace * (t - T), y: 0, z: places[i][1] + hz * pace * (t - T), hx, hz, tall: 1.1 })
+      const start = meetReply('goat', t => ({ ...at(0, t), company: 1, herd: [1, 2, 3].map(i => at(i, t)) }), T, FLAT, aspect), pose = start?.position && start.pose
+      expect(pose, `${say}: no lens`).toBeDefined()
+      for (let later = 0; later <= MEET_LATER + MEET_STAY; later += 3) {
+        const by = pace * (later - MEET_LATER), lens = { ...pose!, x: pose!.x + hx * by, z: pose!.z + hz * by }
+        const whole = places.filter((_, i) => [-.7, .7].every(end => {
+          const one = at(i, T + later), { at: across, up, ahead } = meetThrough(lens, one.x + hx * end, 0, one.z + hz * end, aspect)
+          return ahead > .1 && across > 0 && across < 1 && up > 0
+        }))
+        expect(whole.length, `${say}, ${later} s: alone in the picture`).toBeGreaterThan(1)
+        const one = at(0, T + later), feet = meetThrough(lens, one.x, 0, one.z, aspect)
+        expect(1.1 / (2 * MEET_LENS * feet.ahead), `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+      }
+    }
+  })
+
+  // One nanny on a narrow shelf had no room for a vehicle beside her, and her visitors saw a speck past their own (#820).
+  it('meets another in place of one that has no room beside it, and the same one as a friend who is there already', () => {
+    const x = [0, 300, 600], ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at, z) < 70 ? .5 : 1 }
+    const ask = (instead?: string[]) => (_t: number, name = 'goat') => { const i = ['goat', 'goat:4', 'goat:8'].indexOf(name); return i < 0 ? undefined : { ...hare, tall: 1.1, x: x[i], instead, about: () => ({ home: x[i], way: [] }) } }
+    for (const aspect of [1.6, 390 / 844]) {
+      const met = (others: { x: number; y: number; z: number }[], instead?: string[]) => { const start = meetReply('goat', ask(instead), T, ground, aspect, others); return start?.position ? { follow: start.follow, home: start.home, x: start.animal.x } : undefined }
+      expect(met([], ['goat:4', 'goat:8'])).toEqual({ follow: 'goat:4', home: 300, x: 300 })
+      expect(met([{ x: 612, y: 0, z: 8 }], ['goat:4', 'goat:8']), 'apart from the friend').toEqual({ follow: 'goat:8', home: 600, x: 600 })
+      expect(met([]), 'one that names nobody is met where it is').toEqual({ follow: undefined, home: 0, x: 0 })
     }
   })
 
