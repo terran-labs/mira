@@ -133,7 +133,7 @@ test('work merged for the next beta is accounted for but not called live', () =>
     const bin = join(dir, 'bin'), repo = join(dir, 'repo')
     mkdirSync(bin); mkdirSync(join(repo, 'release-notes'), { recursive: true })
     const issue = (number) => ({ number, state: 'OPEN', title: '', labels: [{ name: 'graphics' }] })
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14, 15, 16, 17].map(issue))}'\n`, { mode: 0o755 })
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho '${JSON.stringify([11, 12, 13, 14, 15, 16, 17, 18, 19].map(issue))}'\n`, { mode: 0o755 })
     const env = { ...process.env, PATH: bin + delimiter + process.env.PATH, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
       GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.test' }
     const git = (...args) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8' }).trim()
@@ -143,7 +143,9 @@ test('work merged for the next beta is accounted for but not called live', () =>
     const base = commit('game', 'base'); remote('main', base)
     const picked = commit('picked', 'first piece'); remote('fix/15-picked', picked)
     remote('fix/17-half', commit('half', 'second piece, never taken'))
-    git('checkout', '-q', '--detach', base)
+    git('checkout', '-q', '--detach', picked); git('commit', '-q', '--allow-empty', '-m', 'changes nothing'); remote('fix/18-empty', git('rev-parse', 'HEAD'))
+    git('checkout', '-q', '--detach', base); remote('fix/19-picture', commit('picture', Buffer.from([0, 1, 2])))
+    git('checkout', '-q', '--detach', base); commit('picture', Buffer.from([0, 1, 3]))
     const undone = commit('undone', 'taken out again'); git('revert', '--no-edit', undone)
     git('cherry-pick', picked)
     const shipped = commit('live', 'in the beta'); remote('fix/11-live', shipped)
@@ -152,6 +154,11 @@ test('work merged for the next beta is accounted for but not called live', () =>
     const next = commit('next', 'merged for the next beta'); remote('fix/13-next', next); remote('release/beta-3527', next)
     remote('fix/14-unmerged', commit('later', 'on no release branch'))
     git('checkout', '-q', '--detach', next); git('cherry-pick', undone); remote('fix/16-put-back', git('rev-parse', 'HEAD'))
+    // Somebody fetches a new tip of the release branch while the report reads.
+    const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+    git('checkout', '-q', '--detach', next)
+    const fetched = commit('fetched', 'while the report was reading')
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n[ "$1" = patch-id ] && '${real}' update-ref refs/remotes/origin/release/beta-3527 ${fetched}\nexec '${real}' "$@"\n`, { mode: 0o755 })
     const rows = JSON.parse(execFileSync(process.execPath, [fileURLToPath(new URL('./unshipped-report.mjs', import.meta.url)), '--all', '--json'], { cwd: repo, env, encoding: 'utf8' }))
     const state = (branch) => { const { state, tracked } = rows.find((r) => r.branch === `origin/${branch}`); return { state, tracked } }
     assert.deepEqual(state('fix/11-live'), { state: 'ON BETA v26.12.2308', tracked: true })
@@ -161,7 +168,8 @@ test('work merged for the next beta is accounted for but not called live', () =>
     // Work counts as taken by its patch, under any id, but only when all of it was, and not when it was
     // taken out again before the branch put it back.
     assert.deepEqual(state('fix/15-picked'), { state: 'ON BETA v26.12.2308', tracked: true })
-    for (const [branch, ahead] of [['fix/14-unmerged', 1], ['fix/16-put-back', 1], ['fix/17-half', 2]]) {
+    assert.equal(git('rev-parse', 'refs/remotes/origin/release/beta-3527'), fetched)
+    for (const [branch, ahead] of [['fix/14-unmerged', 1], ['fix/16-put-back', 1], ['fix/17-half', 2], ['fix/18-empty', 2], ['fix/19-picture', 1]]) {
       assert.deepEqual(state(branch), { state: 'OPEN, NO STATE LABEL', tracked: false })
       assert.equal(rows.find((r) => r.branch === `origin/${branch}`).ahead, ahead, branch)
     }
