@@ -166,8 +166,15 @@ it.each([13,16])('seats every frog on a plant that grows, on its own side of the
 
 // In sight of the start (#863) the mother and calf are on open ground, where a wrong step shows: a paw over or under the turf, the
 // calf walking through its mother, or a jump where the round starts again.
-it.each([373048,7])('grazes the mother and calf on even ground near the start, the third still at the bank, seed %i',seed => {
+it.each(['first','second'])('grazes the mother and calf on even ground near the start, the third still at the bank, on the %s start with a lawn',nth => {
   params.set(worldSeaKind.def.id,1)
+  // Which starts have a lawn ahead is the ground's and the base's to say, so the test looks for them.
+  let left = nth === 'first' ? 1 : 2
+  const seed = [373048,4242,2,13,41,77,349433,894493].find(s => {
+    const sampler = new HeightSampler(sharedTerrain(s,settings)), {data} = sampler
+    return planMire({sampler,data,arrival:new Arrival(data,sampler),game:{} as Game,liquidHeightAt:() => 0})?.lawn && --left === 0
+  })
+  if (seed === undefined) throw Error('no start with a lawn ahead')
   const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler, scene = new T.Scene(), camera = new T.PerspectiveCamera()
   let now = 1800000000
   setDayClock(() => now)

@@ -124,7 +124,7 @@ describe.each(['desert', 'badlands', 'swamp'])('the first animal on %s', id => {
 })
 
 describe('choosing who lives in the first view', () => {
-  const ask: ArrivalAsk = { size: 2, room: 6, drawn: 100, tries: 3 }
+  const ask: ArrivalAsk = { size: 2, room: 2, drawn: 100, tries: 3 }
   const family = (id: string, arrival: number | undefined, suits: boolean, asked: string[]): CastFamily => ({
     id, arrival, matches: () => true,
     create(ctx) {
@@ -135,7 +135,7 @@ describe('choosing who lives in the first view', () => {
   })
 
   it('asks the largest animal first, passes to the next when the ground does not suit it, and gives the place once', () => {
-    const asked: string[] = [], ctx = world('desert')
+    const asked: string[] = [], ctx = world('swamp')
     const cast = createCast(ctx, [family('birds', undefined, true, asked), family('small', .5, true, asked), family('middling', 1, true, asked), family('large', 3, false, asked)])!
     expect(asked).toEqual(['large', 'middling', 'small', 'birds'])
     expect(cast.arrival.taken?.family).toBe('middling')
