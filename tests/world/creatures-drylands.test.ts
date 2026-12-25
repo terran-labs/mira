@@ -26,6 +26,40 @@ afterEach(() => {
   setDayClock(() => Date.now()/1000)
 })
 
+it('lets a quiet visitor wake the fennec in stages without advancing her route', () => {
+  const site = { seed:1,town:false,x:0,z:0,dx:0,dz:1,phase:0,floor:0 }
+  const now: Moment = { ground:() => 0, visitors:[], size:4096, seconds:0, watch:14, hour:16, reach:.24 }
+  const quiet = newFrame(), moving = newFrame(), alone = newFrame()
+  const visitor = { id:1,x:-2,y:.55,z:6 }
+  let front = false, back = false, stood = false
+  for (let i=0;i<=16*30;i++) {
+    now.seconds = i/30
+    drylandPose(site,'fox',now,alone)
+    drylandPose(site,'fox',{ ...now,visitors:[{ ...visitor,vx:5 }] },moving)
+    drylandPose(site,'fox',{ ...now,visitors:i<8*30 ? [visitor] : [] },quiet)
+    const p = quiet.look
+    if (i===9) {
+      expect(p.earLeft).not.toBe(alone.look.earLeft)
+      expect(p.earRight).toBe(alone.look.earRight)
+      expect(p.curl).toBe(1)
+    }
+    if (p.frontStretch>.5) front = true
+    if (!back && p.backStretch>.5) {
+      expect(front).toBe(true)
+      back = true
+    }
+    if (!stood && p.recline===0) {
+      expect(back).toBe(true)
+      stood = true
+    }
+    expect(moving.look.recline).toBe(1)
+    expect([quiet.x,quiet.y,quiet.z,quiet.yaw]).toEqual([alone.x,alone.y,alone.z,alone.yaw])
+  }
+  expect(stood).toBe(true)
+  expect(quiet.look.curl).toBe(1)
+  expect(quiet.look.blink).toBe(1)
+})
+
 for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
   biome+' on seed %i', seed => {
     const recipe = PLANETS.find(r => r.id === biome)!

@@ -38,7 +38,7 @@ function fixture<T>(name: string, variant: number, build: (ctx: Coat, root: THRE
       expect(mesh.geometry.index!.count).toBeGreaterThan(position.count)
       const n = new THREE.Vector3()
       for (let i = 0; i < position.count; i++) {
-        for (const k of slotsOf(mesh, i)) if (!level) bound.add(k)
+        for (const k of slotsOf(mesh, i, true)) if (!level) bound.add(k)
         if (!(Math.abs(n.fromBufferAttribute(normal,i).length()-1) < .001)) throw Error('Invalid normal')
         const r = color.getX(i), g = color.getY(i), b = color.getZ(i)
         const chroma = Math.max(r,g,b)-Math.min(r,g,b)
@@ -177,6 +177,11 @@ it.each([0,1,2,3,4])('Glasswing %i spreads a joined wing and turns about the per
     place({ ...glide,spread:0,legs:1,grip:1,hang:step/10,sleep:1 })
     const centre = ankles[0].getWorldPosition(a).lerp(ankles[1].getWorldPosition(b),.5)
     expect(centre.distanceTo(model.perch)).toBeLessThan(1e-6)
+    // The body can hang vertically. No link from chest to beak should
+    // double back on its parent as the Glasswing takes its weight.
+    for (let link = model.nose.parent; link && link.parent !== root; link = link.parent) {
+      expect(a.set(1,0,0).applyQuaternion(link.quaternion).x).toBeGreaterThan(0)
+    }
   }
   place({ ...glide, hang:1 })
   expect(ankles[0].getWorldPosition(a).lerp(ankles[1].getWorldPosition(b),.5).distanceTo(model.perch)).toBeLessThan(1e-6)

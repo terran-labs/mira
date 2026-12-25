@@ -76,7 +76,8 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
     const sz = body.z + forward * body.hz + height * sr * body.hx
     const sy = body.y + .44 * scale + height * cr
     const angle = t * (.81 + .08 * index + .04 * j) + phase + j * Math.PI
-    const rise = .5 + .5 * Math.sin(.38 * t + phase + j * 1.7)
+    const thermal = .38 * t + phase + j * 1.7
+    const rise = .5 + .5 * Math.sin(thermal)
     const radius = (.82 + .48 * index + .35 * rise) * (1 - .38 * day)
     moth.x = sx + (body.x - sx + Math.cos(angle) * radius) * drift + (stop.x - body.x) * plume
     moth.z = sz + (body.z - sz + Math.sin(angle) * radius) * drift + (stop.z - body.z) * plume
@@ -84,10 +85,27 @@ export function volcanicPose(plan: CreaturePlan, index: number, t: number, hour:
     const seat = sy - ground(sx, sz)
     moth.y = ground(moth.x, moth.z) + seat + (high - seat) * lift
     moth.yaw = side * 1.13 + 1.35 * Math.sin(angle) * lift
-    moth.bank = .26 * Math.sin(angle + .7) * lift
-    moth.wings.spread = ease(air / .27)
-    moth.wings.beat = Math.sin(t * (23 + j * 3 + index) * beatRate + phase) * moth.wings.spread
-    moth.wings.feelers = .62 * Math.sin(2 * angle)
-    moth.wings.glow = Math.min(1, glow * (.38 + .31 * rise + .26 * Math.sin(angle)))
+    // Express the shell normal in the moth's heading. Its feet open
+    // onto the same plane even when the grazer stops on a slope.
+    const delta = body.yaw - moth.yaw
+    const nx = -sp * Math.cos(delta) + sr * cp * Math.sin(delta)
+    const nz = sp * Math.sin(delta) + sr * cp * Math.cos(delta)
+    const seated = 1 - ease(lift / .12)
+    const wings = moth.wings
+    moth.bank = Math.atan2(nz, cr * cp) * seated + .26 * Math.sin(angle + .7) * lift
+    wings.pitch = -Math.asin(nx) * seated
+
+    // Sail on the rising part of the column. Keep the phase running
+    // through the glide so that the first returning stroke eases in.
+    const glide = ease((Math.cos(thermal) - .49) / .36)
+    const strength = ease((lift - .06) / .22) * (1 - glide)
+    const stroke = t * (23 + j * 3 + index) * beatRate + phase
+    wings.spread = ease(air / .27)
+    wings.beat = Math.sin(stroke) * strength
+    wings.sweep = Math.cos(stroke) * strength
+    wings.breath = (.5 + .5 * Math.sin(1.14 * t + phase + j * 2)) * (1 - wings.spread)
+    wings.feelers = .62 * Math.sin(2 * angle)
+    wings.feelerTips = .62 * Math.sin(2 * angle - .34)
+    wings.glow = Math.min(1, glow * (.38 + .31 * rise + .26 * Math.sin(angle)))
   }
 }

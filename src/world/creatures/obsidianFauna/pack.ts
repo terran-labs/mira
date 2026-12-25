@@ -210,7 +210,9 @@ export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number,
     const side = unit(beat, 13, pack.seed) < .5 ? -1 : 1
     // Between tilts each scans a little on its own; for a tilt all five face the same way.
     look.headYaw = lookout * (facing * (.55 + .45 * tilting) + (1 - tilting) * .45 * Math.sin(safe * .6 + own))
-    look.tilt = lookout * tilting * side * .55
+    // All five hold the question for a beat, then try the other ear.
+    const reverse = ease((into - 1.16) / .24)
+    look.tilt = lookout * tilting * side * .61 * (1 - 2 * reverse)
     look.crest = Math.max(look.crest, lookout * tilting * .9)
     // One of them hops for a better view: a crouch, a spring, arms out, a soft landing.
     const turn = Math.floor(clock / HOP_EVERY), air = clock - turn * HOP_EVERY - 1.2
@@ -232,13 +234,15 @@ export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number,
     const peck = ease((round - 4.3) / .3) * ease((5.6 - round) / .3)
     bath = joined * shuffle
     look.fluff = joined * (.5 + .5 * shuffle)
-    look.arms = Math.max(look.arms, bath * .8)
-    look.armFlap = bath * Math.sin(safe * 19 + own)
-    look.tailYaw += bath * .55 * Math.sin(safe * 4.1 + own)
+    look.arms = Math.max(look.arms, bath * .62)
+    // Flick one wing then the other, with one slow roll in the dust.
+    const roll = Math.sin(Math.PI * clamp01((round - .64) / 2.24))
+    look.armFlap = bath * Math.sin(TAU * (round - .5) / .94)
+    look.tailYaw += bath * .32 * Math.sin(safe * 4.1 + own)
     look.neck += (.25 - look.neck) * bath
     look.dip = joined * peck * .95
     look.headPitch += joined * peck * .1 * Math.sin(safe * 9)
-    pose.roll += bath * .2 * Math.sin(safe * 3.1 + own)
+    pose.roll += bath * .46 * roll
   }
 
   // Asleep: a loaf with the tail over the nose.
@@ -254,7 +258,7 @@ export function emberlingPose(pack: EmberlingPackPlan, index: number, t: number,
     look.tailYaw *= 1 - napping
     look.tailPitch *= 1 - napping
   }
-  const curl = Math.max(napping, .45 * bath)
+  const curl = Math.max(napping, bath)
   pose.y -= (EMBERLING_HIP - EMBERLING_CURLED_HIP) * scale * curl
   if (hop > 0) {
     // A planned leap: body and both feet leave the ground together and come back to the same spot.
