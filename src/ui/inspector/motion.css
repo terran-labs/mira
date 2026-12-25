@@ -20,9 +20,10 @@
 /* Rows, fold summaries and controls. Visuals stay slim; the hit areas grow. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row { min-height: var(--wi-row); padding-block: 0; grid-template-columns: minmax(0,1fr) var(--wi-slide) var(--wi-num); }
 /* Numbers too long for that column, in the row and in the field that edits them (#1213): a seed runs to
-   999,999 and a world's name seed to 999,999,998. The slider gives up the room, so names keep their width
+   999,999, a world's name seed to 999,999,998, and two settings start at 0.000008 and 0.00035. The slider gives up the room, so names keep their width
    and every slider still starts on the same line. */
-.mira-shell.exploration-ui .world-inspector .wi-row:is([data-id="world.seed"], [data-id="weather.cloudSpeed"], [data-id="post.volumetricFogDensity"]) { --wi-num: 74px; --wi-slide: 76px; }
+.mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.seed"] { --wi-num: 74px; --wi-slide: 76px; }
+.mira-shell.exploration-ui .world-inspector .wi-row:is([data-id="weather.cloudSpeed"], [data-id="post.volumetricFogDensity"]) { --wi-num: 88px; --wi-slide: 62px; }
 .mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.nameSeed"] { --wi-num: 102px; --wi-slide: 48px; }
 /* A setting's name is never cut short (the owner): a long one wraps onto a second line, the
    row grows past its 44 px, and the control stays centred beside it. */
