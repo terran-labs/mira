@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 2:45 PM PST): space bases stay on in every world (`#542`)
+
+**Decided** by the owner: "Are space bases turned off right now? If so, this is wrong. Please turn them back on and continue improving them."
+
+**Why.** `#665` had paused them in active worlds while they were reworked, so a world a player made, or a private one, opened without a base.
+
+**What it changes.** `world.spaceBases` defaults to 2: every new world opens at its planet's base, on beta and production alike (`#680`). The bases improve in place, with no setting that keeps an older one. A saved world that stored "no bases" keeps that choice.
+
 ## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
 
 **Decided** by the owner after reading the art guide for modeling agents, in three parts:

@@ -121,10 +121,14 @@ const FULL_CHECKS = 240
 /**
  * Find a beach: dry sand for the court, both ramp toes and their lanes, with shallow water under
  * the crescent. A world without one still gets its harbour, on the best open ground: the second
- * pass drops the demand for water and keeps every other rule. `free` is ground no road, liquid, arrival pad or structure has claimed, wet or dry.
+ * pass drops the demand for water and keeps every other rule. `free` is ground no road, liquid, arrival pad or structure
+ * has claimed, wet or dry. Only sites that `reachable` accepts, and whose landing still `joins` the rest of the world
+ * once the ground is graded, are taken.
  */
 export function fitHarbourSite(
   sampler: HeightSampler, seed: number, sea: number, free: (x: number, z: number) => boolean,
+  reachable: (x: number, z: number) => boolean = () => true,
+  joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
 ) {
   const { size } = sampler.data
   const limit = size / 2 - 60
@@ -151,7 +155,7 @@ export function fitHarbourSite(
     for (let x = -limit; x <= limit; x += 16) {
       for (let z = -limit; z <= limit; z += 16) {
         const h = sampler.heightAt(x, z) - sea
-        if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z)) continue
+        if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z) || !reachable(x, z)) continue
         for (let k = 0; k < YAWS; k++) {
           const yaw = k * 2 * Math.PI / YAWS
           const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -191,12 +195,13 @@ export function fitHarbourSite(
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
       const before = audit && { ...gradeRefusals }
-      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, true)
+      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable)
       if (!placed?.grade.lanes.length) {
         const why = before && Object.keys(gradeRefusals).find(k => gradeRefusals[k] !== before[k])
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
         continue
       }
+      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
       if (audit && minWet) {
