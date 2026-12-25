@@ -184,6 +184,8 @@ function called(scene: THREE.Object3D, name: string): THREE.Object3D | undefined
 
 function mount(animal: Animal, phone: boolean): Live {
   const { cast, scene, camera, sampler, data, run } = mountFamily(animal.family, animal.world, phone)
+  // It hangs above the animal and looks down at it: a Yeti wears its full coat only where a camera sees it.
+  camera.rotation.x = -Math.PI / 2
   const bodies = [animal.body, ...animal.beside ?? []].map(name => {
     const node = called(scene, name)
     if (!node) { cast.dispose(); throw new Error(`${animal.family} has nobody called ${name}`) }
