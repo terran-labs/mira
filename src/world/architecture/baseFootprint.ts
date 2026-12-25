@@ -64,9 +64,11 @@ function solid(p: ArchPrimitive): number | undefined {
 function top(p: ArchPrimitive): number {
   switch (p.kind) {
     case 'dome': return p.y + p.radius * (p.biosphere ? 2.6 : 1.2)
-    case 'onion-dome': return p.y + p.drumHeight + p.domeHeight + (p.finialHeight ?? p.domeHeight * 0.5)
-    case 'minaret': return p.y + p.height + (p.finialHeight ?? p.height * 0.2)
-    case 'spire':
+    // The lit tips of finials and spires stand a little past the height their plan gives (meshBuilder.ts).
+    case 'onion-dome': return p.y + p.drumHeight + p.domeHeight + Math.max(2.6, p.finialHeight ?? p.radius * 0.52) * 1.06
+    // A minaret wears a small onion dome on its full height.
+    case 'minaret': return p.y + p.height + 0.75 + p.baseRadius * 1.56 + Math.max(2.6, p.finialHeight ?? p.height * 0.16) * 1.06
+    case 'spire': return p.y + p.height * 1.02
     case 'shard':
     case 'sail': return p.y + p.height
     case 'arch':
@@ -85,14 +87,14 @@ function top(p: ArchPrimitive): number {
 }
 
 /** The tallest of the older overlook stations, which carry no plan (m). */
-const STATION_TOP = 64
+const STATION_TOP = 72
 const tops = new WeakMap<SpaceBasePlan, number>()
 
 /** The height (m) a flying vehicle has to clear a base by. */
 export function spaceBaseTop({ y, plan }: Pick<SpaceBasePlacement, 'y' | 'plan'>): number {
   if (!plan) return y + STATION_TOP
   let high = tops.get(plan)
-  if (high === undefined) tops.set(plan, high = Math.max(...plan.primitives.map(top)))
+  if (high === undefined) tops.set(plan, high = Math.max(...plan.primitives.map(top)) + 0.5)
   return y + high
 }
 
