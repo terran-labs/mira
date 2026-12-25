@@ -4,8 +4,9 @@
  *
  * Animals come from the wildlife registry, so a new one is found as soon as it registers itself;
  * the whale sharks and the deep sea's mantas and jellyfish have their own sources (creatures.ts). Places
- * come from the terrain. Hidden things stay hidden: a grotto's sanctum (`Terrain.mapSanctum`) and
- * the finds inside a cave are never asked for here, only the cave's own mouth.
+ * come from the terrain, and the bots driving about from the room. Hidden things stay hidden: a
+ * grotto's sanctum (`Terrain.mapSanctum`) and the finds inside a cave are never asked for here,
+ * only the cave's own mouth.
  *
  * Pure: no renderer and no DOM.
  */
@@ -14,7 +15,7 @@ import type { Terrain, TerrainLandmark } from '../Terrain'
 import type { WildlifeSource } from '../wildlifeRegistry'
 import type { GeographyKind } from './geography'
 
-export type FindGroup = 'creature' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
+export type FindGroup = 'creature' | 'driver' | 'cave' | 'peak' | 'base' | 'water' | 'landmark' | 'exit'
 
 export interface WorldFind {
   /** Stable while the world stands, so a pinned row knows itself. */
@@ -32,7 +33,7 @@ export interface WorldFind {
   radius: number
   /** Reached by being on or over it, at any height. */
   over?: boolean
-  /** The registry id of an animal to follow live. */
+  /** What to follow live: an animal's registry id, or one bot (`botKey`). */
   live?: string
 }
 
@@ -51,17 +52,27 @@ export const HERD = 36
 /** The nearest few of a kind, so a beach of crabs does not bury everything else. */
 export const HERDS_EACH = 3
 
+/** What every animal answers to besides its own name. */
+const CREATURE_WORDS = 'creature animal wildlife fauna critter beast being living life mob npc character resident friend'
+
+/** What an animal answers to besides its name, by a word in the name. An entry may be here before its animal is. */
 const ALSO: readonly (readonly [RegExp, string])[] = [
-  [/cottontail/, 'rabbit bunny hare'],
-  [/chipmunk/, 'squirrel'],
-  [/beaver/, 'lodge dam'],
-  [/deer/, 'buck doe fawn stag herd'],
-  [/loon/, 'bird duck'],
-  [/turtle/, 'tortoise'],
-  [/whale shark/, 'whale shark fish'],
-  [/manta/, 'ray stingray'],
-  [/jelly/, 'jellyfish jellies glowing'],
-  [/crab/, 'crustacean shell'],
+  [/\byeti/, 'abominable snowman sasquatch bigfoot tribe family camp'],
+  [/\bbear/, 'cub ursine'], [/\bpolar bear/, 'ice white'],
+  [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
+  [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
+  [/\bwhale shark/, 'fish'], [/\bmanta/, 'ray stingray'], [/\bjelly(fish)?/, 'jellyfish jellies glowing'],
+  [/\boctopus/, 'squid tentacle cephalopod'], [/\bpuffer(fish)?/, 'fish blowfish'],
+  [/\bcrab/, 'crustacean shell'], [/\b(turtle|tortoise)/, 'turtle tortoise shell reptile'],
+  [/\belk/, 'moose stag antler deer wapiti bull herd'], [/\bmoose/, 'elk antler bull'], [/\bdeer/, 'buck doe fawn stag antler herd'],
+  [/\bgoat/, 'ibex sheep ram kid horn herd'], [/\b(sheep|bighorn)/, 'goat ram lamb horn herd'],
+  [/\bfox/, 'vixen cub'], [/\bwol[fv]/, 'dog howl pack'], [/\botter/, 'weasel'], [/\bbeaver/, 'lodge dam'],
+  [/\b(cottontail|rabbit|hare)/, 'rabbit bunny hare'], [/\bchipmunk/, 'squirrel'], [/\bjerboa/, 'mouse rodent hopping'],
+  [/\bprairie dog/, 'gopher marmot meerkat burrow'], [/\bcapybara/, 'rodent guinea pig'], [/\bfrog/, 'toad amphibian'],
+  [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
+  [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],
+  [/\b(booby|boobies|tern|gull|puffin|albatross|frigatebird|tropicbird|pelican)/, 'bird seabird seagull flock wing'],
+  [/\b(loon|duck|goose|geese)/, 'bird duck waterfowl'], [/\bbird/, 'flock wing'], [/\b(moth|glasswing|butterfly|butterflies)/, 'moth butterfly insect bug wing'],
 ]
 
 /** "a swimming beaver" as a title: "Swimming beaver". */
@@ -89,39 +100,53 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const lower = name.toLowerCase()
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
-      id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `creature animal wildlife ${also}`,
+      id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
       x: h.x, y: h.y, z: h.z, radius: 11, live: h.live,
     }))
   }
   return out
 }
 
+/** Visits each bot driving in this world, wherever it is being simulated. */
+export type BotSource = (visit: (id: number, name: string, x: number, y: number, z: number) => void) => void
+/** What the marker follows one bot by. A bot is one driver, never any of its kind. */
+export const botKey = (id: number): string => `bot:${id}`
+
+export function botFinds(source: BotSource): WorldFind[] {
+  const out: WorldFind[] = []
+  source((id, name, x, y, z) => {
+    if (!name || !Number.isFinite(x + y + z)) return
+    out.push({ id: botKey(id), name, kind: 'Driver', group: 'driver', words: 'npc bot robot computer ai character racer racing', x, y, z, radius: 20, live: botKey(id) })
+  })
+  return out
+}
+
 const CAVES: Record<string, readonly [string, string]> = {
-  inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern underwater'], grotto: ['Coastal grotto', 'cave cavern'],
-  'spring-cave': ['Spring cave', 'cavern'], 'through-tunnel': ['Tunnel', 'cave cavern through'],
-  'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma'],
-  'lava-tube': ['Lava tube', 'cave cavern tunnel'], burrow: ['Burrow', 'cave cavern den'],
+  inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern grotto underwater'], grotto: ['Coastal grotto', 'cave cavern'],
+  'spring-cave': ['Spring cave', 'cavern'], 'through-tunnel': ['Tunnel', 'cave cavern through passage'],
+  'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
+  'lava-tube': ['Lava tube', 'cave cavern tunnel'], burrow: ['Burrow', 'cave cavern den lair nest'],
 }
 const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>, readonly [string, FindGroup, string, number]> = {
-  base: ['Space base', 'base', 'station spire dome city building', 45],
-  sanctuary: ['Desert sanctuary', 'base', 'base oasis palace dome minaret spire', 45],
-  shipwreck: ['Sunken wreck', 'landmark', 'shipwreck ship starship wreckage underwater', 25],
-  monument: ['Monument', 'landmark', 'monolith spire obelisk tower landmark', 25],
-  grove: ['Elder grove', 'landmark', 'mushroom forest trees', 25],
-  spring: ['Hot spring', 'water', 'pool geothermal', 18],
-  ramp: ['Launch ramp', 'landmark', 'jump kicker stunt', 18],
-  minor: ['Overlook', 'landmark', 'monolith arcade viewpoint', 18],
+  base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad', 45],
+  sanctuary: ['Desert sanctuary', 'base', 'base temple oasis palace dome minaret spire', 45],
+  shipwreck: ['Sunken wreck', 'landmark', 'shipwreck ship boat starship spaceship wreckage ruin crash underwater', 25],
+  monument: ['Monument', 'landmark', 'monolith spire obelisk tower ruin statue landmark', 25],
+  grove: ['Elder grove', 'landmark', 'mushroom forest trees woods', 25],
+  spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
+  ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad', 18],
+  minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
 }
 const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
-  range: ['Mountain range', 'peak', 'mountains peaks'], summit: ['Mountain', 'peak', 'peak summit top'],
-  volcano: ['Volcano', 'peak', 'mountain peak summit'], peak: ['Mountain', 'peak', 'summit horn spire'],
-  mesa: ['Mesa', 'peak', 'mountain plateau butte'], crater: ['Crater', 'peak', 'mountain'],
-  lake: ['Lake', 'water', 'tarn pond swim'], 'lava-lake': ['Lava lake', 'landmark', 'volcano crater magma'],
-  isle: ['Island', 'landmark', 'beach shore land'], waterfall: ['Waterfall', 'water', 'cascade river'],
+  range: ['Mountain range', 'peak', 'mountains peaks ridge hills'], summit: ['Mountain', 'peak', 'peak summit top hill'],
+  volcano: ['Volcano', 'peak', 'mountain peak summit lava magma'], peak: ['Mountain', 'peak', 'summit top hill horn spire'],
+  mesa: ['Mesa', 'peak', 'mountain plateau butte cliff'], crater: ['Crater', 'peak', 'mountain rim'],
+  lake: ['Lake', 'water', 'water tarn pond swim'], 'lava-lake': ['Lava lake', 'landmark', 'volcano crater magma'],
+  isle: ['Island', 'landmark', 'beach shore coast land'], waterfall: ['Waterfall', 'water', 'cascade river stream falls'],
   lavafall: ['Lavafall', 'landmark', 'waterfall cascade river lava'],
 }
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt'>>
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
 export function placeFinds(terrain: FindTerrain): WorldFind[] {
@@ -134,20 +159,23 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     const y = l.passage?.y ?? terrain.heightAt(l.x, l.z)
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
-    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge'; radius = 20 }
+    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway'; radius = 20 }
     else if (l.kind === 'cavern') {
       const cave = CAVES[l.feature ?? 'inland'] ?? CAVES.inland
-      name = cave[0]; words = `${cave[1]} underground`; group = 'cave'; radius = 14
+      name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
+  // Where everyone arrives in this world, and the nearest thing it has to a home.
+  const pad = terrain.materializationPoint?.().position
+  if (pad && Number.isFinite(pad.x + pad.y + pad.z)) out.push({ id: 'arrival-pad', name: 'Arrival pad', kind: 'Arrival pad', group: 'landmark', words: 'spawn home start landing launchpad materialization', x: pad.x, y: pad.y, z: pad.z, radius: 12 })
   return out
 }
 
 /** Directions and steps tried when feeling for the nearest shore or open water. */
 const SPOKES = 24, STRIDE = 12, STRIDES = 60
 
-const OPEN_GROUND = { kind: 'Open ground', group: 'exit' as const, words: 'surface exit out outside open ground land shore escape' }
+const OPEN_GROUND = { kind: 'Open ground', group: 'exit' as const, words: 'surface exit out outside open ground land shore escape leave' }
 /** Is the player asking for the way out by typing? Answered in words when there is nothing to get out of. */
 export function asksWayOut(query: string): boolean {
   return query.trim().length > 3 && findRank({ name: 'Way out', kind: OPEN_GROUND.kind, words: OPEN_GROUND.words }, query) >= 0
@@ -183,24 +211,53 @@ export function nearestSea(terrain: FindTerrain, from: { x: number; z: number })
     const body = terrain.liquidBodyAt(x, z)
     if (level - terrain.heightAt(x, z) < 4 || body?.kind !== 'sea' || body.frozen) continue
     const lava = terrain.liquidKindAt?.(x, z) === 'lava'
-    return { id: 'sea', name: lava ? 'Lava sea' : 'Open sea', kind: 'Sea', group: 'water', words: 'ocean dive swim beach coast', x: wrapCoord(x, size), y: level, z: wrapCoord(z, size), radius: 20, over: true }
+    return { id: 'sea', name: lava ? 'Lava sea' : 'Open sea', kind: 'Sea', group: 'water', words: 'water ocean dive swim beach coast shore', x: wrapCoord(x, size), y: level, z: wrapCoord(z, size), radius: 20, over: true }
   }
   return null
 }
 
-const singular = (word: string) => word.length > 3 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word
 const fold = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const tokens = (text: string): string[] => fold(text).match(/[\p{L}\p{N}]+/gu) ?? []
+/** One of them: "foxes" a fox, "berries" a berry, "wolves" a wolf, "caves" a cave. */
+export function singular(word: string): string {
+  if (word.length <= 3 || !word.endsWith('s') || word.endsWith('ss')) return word
+  if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`
+  if (word.endsWith('lves')) return `${word.slice(0, -3)}f`
+  return word.slice(0, /(ss|us|x|z|ch|sh|o)es$/.test(word) ? -2 : -1)
+}
+/** Does `text` have a word that is `word`, or begins with it once `prefix` letters are typed? */
+const says = (text: readonly string[], word: string, prefix: number) => {
+  const one = singular(word)
+  return text.some(t => t === word || singular(t) === one || (word.length >= prefix && (t.startsWith(word) || t.startsWith(one))))
+}
+/** Letters before the start of a word finds what merely answers to it, so "bea" is a beaver and not every beast. */
+const ASIDE_LETTERS = 4
 
 /** 0 exact name, 1 name begins with it, 2 in the name or kind, 3 a word it also answers to, -1 no match. */
 export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'>, query: string): number {
-  const words = fold(query).match(/[\p{L}\p{N}]+/gu)
-  if (!words) return -1
-  const name = fold(find.name), title = `${name} ${fold(find.kind)}`, all = `${title} ${find.words}`
+  const words = tokens(query)
+  if (!words.length) return -1
+  const name = fold(find.name), typed = words.join(' ')
+  if (singular(name) === singular(typed)) return 0
+  if (name.startsWith(singular(typed))) return 1
   // Every word must begin a word of the find, so "base" is not "Basement" nor "ray" an "array".
-  const begins = (text: string) => { const tokens = text.match(/[\p{L}\p{N}]+/gu) ?? []; return words.every(w => tokens.some(t => t.startsWith(singular(w)) || t.startsWith(w))) }
-  if (singular(name) === singular(words.join(' '))) return 0
-  if (name.startsWith(singular(words.join(' ')))) return 1
-  return begins(title) ? 2 : begins(all) ? 3 : -1
+  const title = tokens(`${name} ${find.kind}`)
+  if (words.every(w => says(title, w, 1))) return 2
+  const also = tokens(find.words)
+  return words.every(w => says(title, w, 1) || says(also, w, ASIDE_LETTERS)) ? 3 : -1
+}
+
+/** The next best thing, for a word nothing here truly answers to: a world with no tunnel still has caves. */
+const NEAR_ENOUGH: Partial<Record<FindGroup, string>> = {
+  cave: 'tunnel grotto den burrow lair passage', peak: 'mountain hill ridge summit peak cliff',
+  base: 'home camp village town house', water: 'water lake pond sea ocean river stream beach shore coast',
+}
+
+/** Is this an animal, or the word for one? Answered in words when this world has none. */
+export function asksCreature(query: string): boolean {
+  const words = tokens(query).map(singular)
+  // The whole word: a "bearing" among the settings is not a bear.
+  return words.some(w => ['creature', 'animal', 'wildlife', 'fauna', 'critter', 'npc', 'whale', 'shark', 'fish'].includes(w) || ALSO.some(([test]) => test.exec(w)?.[0] === w))
 }
 
 export function nearestFirst<T extends { x: number; z: number }>(finds: readonly T[], from: { x: number; z: number }, size: number): T[] {
@@ -211,12 +268,17 @@ export function nearestFirst<T extends { x: number; z: number }>(finds: readonly
 /**
  * The finds a query names, nearest first. A find that merely answers to the word comes after those
  * named by it, unless it is the same sort of place: "spire" leads with a spire and not with a base
- * that has one, while "cave" lists a burrow among the caves by how near it is.
+ * that has one, while "cave" lists a burrow among the caves by how near it is. A bot's name is
+ * made up, so it never comes before a place or an animal of that name.
  */
 export function searchFinds(finds: readonly WorldFind[], query: string, from: { x: number; z: number }, size: number, limit = 12): WorldFind[] {
-  const near = nearestFirst(finds, from, size).map(find => ({ find, rank: findRank(find, query) })).filter(e => e.rank >= 0)
+  const all = nearestFirst(finds, from, size), near = all.map(find => ({ find, rank: findRank(find, query) })).filter(e => e.rank >= 0)
+  if (!near.length) {
+    const words = tokens(query)
+    return !words.length ? [] : all.filter(find => { const also = tokens(NEAR_ENOUGH[find.group] ?? ''); return words.every(w => says(also, w, ASIDE_LETTERS)) }).slice(0, limit)
+  }
   const named = new Set(near.filter(e => e.rank < 3).map(e => e.find.group))
-  const aside = (e: typeof near[number]) => Number(e.rank === 3 && named.size > 0 && !named.has(e.find.group))
+  const aside = (e: typeof near[number]) => Number(e.find.group === 'driver' ? named.size > Number(named.has('driver')) : e.rank === 3 && named.size > 0 && !named.has(e.find.group))
   return near.sort((a, b) => aside(a) - aside(b)).slice(0, limit).map(e => e.find)
 }
 

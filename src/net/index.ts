@@ -1674,6 +1674,20 @@ export class NetClient implements System {
     list.length = n
   }
 
+  /** Each bot in the world, for Search (#1155). None while the world's settings keep players off the map. */
+  eachBot(visit: (id: number, name: string, x: number, y: number, z: number) => void): void {
+    if (!effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch).players) return
+    const size = this.wrapSize
+    const add = (id: number, vehicle: Vehicle): void => {
+      const p = vehicle.object.position
+      visit(id, this.displayName(id), size > 0 ? wrapCoord(p.x, size) : p.x, p.y, size > 0 ? wrapCoord(p.z, size) : p.z)
+    }
+    for (const [id, r] of this.remotes) if (isBotId(id) && this.shown(id)) add(id, r.vehicle)
+    if (this.bots && !this.bots.remote) {
+      for (const [id, bot] of liveBots(this.bots.vehicles, this.ctx.game.world)) if (!this.remotes.has(id)) add(id, bot)
+    }
+  }
+
   private mapMarkers(): MapMarker[] {
     const list: MapMarker[] = []
     const layers = effectiveMapLayers(hasCreatorAccess(), this.mapLayersScratch)

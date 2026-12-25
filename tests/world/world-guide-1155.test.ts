@@ -7,13 +7,14 @@ import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import { geographyOf, type GeographyPlace } from '../../src/world/guide/geography'
 import { LOST_AFTER, Waypoint, followFind, type CreatureTracker } from '../../src/world/guide/waypoint'
 import {
-  HERDS_EACH, asksWayOut, compassPoint, creatureFinds, findRank, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut,
+  HERDS_EACH, asksCreature, asksWayOut, botFinds, compassPoint, creatureFinds, findRank, nearestFirst, nearestSea, placeFinds, searchFinds, wayOut,
   type FindTerrain, type WorldFind,
 } from '../../src/world/guide/worldIndex'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import type { TerrainLandmark } from '../../src/world/Terrain'
-import type { WildlifeSource } from '../../src/world/wildlifeRegistry'
+import { registerWildlifeSource, type WildlifeSource } from '../../src/world/wildlifeRegistry'
+import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -88,6 +89,67 @@ describe('what Search finds', () => {
   })
   it('names compass points with north at -z and east at +x', () => {
     expect([[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1]].map(([x, z]) => compassPoint(x, z))).toEqual(['N', 'E', 'S', 'W', 'NE'])
+  })
+})
+
+describe('the words a player types', () => {
+  const HERE = { x: 0, z: 0 }
+  const names = (finds: readonly WorldFind[], query: string) => searchFinds(finds, query, HERE, SIZE).map(f => f.name)
+
+  it('finds every animal by any word for one, and a yeti by its own and its other names', () => {
+    const gone = [
+      registerWildlifeSource(herd('a Yeti family', 'glacial-yeti', [[300, 0, 0]])),
+      registerWildlifeSource(herd('polar bears', 'glacial-polar-bear', [[100, 0, 0]])),
+    ]
+    try {
+      const finds = creatureFinds(CREATURE_SOURCES, HERE, SIZE)
+      for (const word of ['creature', 'creatures', 'npc', 'npcs', 'NPC', 'animal', 'animals', 'wildlife', 'fauna', 'critters', 'mobs', 'beast', 'character', 'resident', 'friend', 'living', 'life'])
+        expect(names(finds, word), word).toEqual(['Polar bears', 'Yeti family'])
+      for (const word of ['yeti', 'yetis', 'bigfoot', 'sasquatch', 'abominable snowman', 'tribe']) expect(names(finds, word), word).toEqual(['Yeti family'])
+      for (const word of ['bear', 'polar bear', 'bears']) expect(names(finds, word), word).toEqual(['Polar bears'])
+      // On the way to "bear", which every "beast" also begins like.
+      expect(names(finds, 'bea')).toEqual(['Polar bears'])
+    } finally { for (const off of gone) off() }
+  })
+  it('finds an animal by one, by many and by what else it is called', () => {
+    const cast: [string, string[]][] = [
+      ['an arctic fox', ['foxes', 'fox']], ['wolves', ['wolf', 'wolves']], ['river otters', ['otter']], ['Elk', ['moose', 'elk', 'antlers']],
+      ['mountain goats', ['ibex', 'goat']], ['a Weddell seal', ['seals']], ['Red-footed boobies', ['booby', 'boobies', 'bird', 'birds', 'flock']],
+      ['Golden eagle', ['bird', 'hawk']], ['orcas', ['killer whale', 'orca']], ['cottontails', ['rabbit', 'bunnies']], ['beach crabs', ['crab']], ['Jellyfish', ['jellies']],
+    ]
+    for (const [label, words] of cast) for (const word of words)
+      expect(names(creatureFinds([herd(label, 'x', [[50, 0, 0]])], HERE, SIZE), word), `${word} for ${label}`).toHaveLength(1)
+  })
+  it('finds places by everyday words, and the true thing before the next best', () => {
+    const mark = (x: number, kind: string, feature?: string) => ({ x, z: 0, kind, feature }) as TerrainLandmark
+    const geo = (x: number, kind: string, name: string) => ({ x, y: 9, z: 0, radius: 20, kind, name })
+    const world = (landmarks: TerrainLandmark[]) => placeFinds({ ...flat({ landmarks: () => landmarks }),
+      geography: () => [geo(500, 'peak', 'Pyrtarion'), geo(600, 'lake', 'Lake Nym'), geo(700, 'waterfall', 'Nym Falls'), geo(800, 'volcano', 'Mount Oro')] as GeographyPlace[],
+      materializationPoint: () => ({ position: { x: 5, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })
+    const plain = world([mark(100, 'cavern', 'inland'), mark(200, 'base'), mark(300, 'shipwreck'), mark(400, 'monument', 'arch')])
+    const first: Record<string, string> = {
+      cavern: 'Cave', caves: 'Cave', den: 'Cave', tunnel: 'Cave', spacebase: 'Space base', 'space base': 'Space base', station: 'Space base', dome: 'Space base', camp: 'Space base',
+      hill: 'Pyrtarion', summit: 'Pyrtarion', cliffs: 'Pyrtarion', mountains: 'Pyrtarion', volcanoes: 'Mount Oro', lava: 'Mount Oro',
+      water: 'Lake Nym', pond: 'Lake Nym', stream: 'Nym Falls', waterfalls: 'Nym Falls', ship: 'Sunken wreck', ruins: 'Sunken wreck', bridge: 'Natural arch', arches: 'Natural arch',
+      spawn: 'Arrival pad', home: 'Arrival pad',
+    }
+    for (const [word, name] of Object.entries(first)) expect(names(plain, word)[0], word).toBe(name)
+    // With a real tunnel in the world, a nearer cave is not offered as one.
+    expect(names([...plain, ...placeFinds(flat({ landmarks: () => [mark(900, 'cavern', 'through-tunnel')] }))], 'tunnel')).toEqual(['Tunnel'])
+    expect(names(plain, 'xylophone')).toEqual([])
+  })
+  it('finds the bots driving about, and follows the one that was picked', () => {
+    const bots: [number, string, number][] = [[200, 'Temolin', 90], [201, 'Pippo', 40]]
+    const finds = botFinds(visit => bots.forEach(([id, name, x]) => visit(id, name, x, 0, 0)))
+    for (const word of ['npc', 'npcs', 'bot', 'bots', 'driver', 'drivers']) expect(names(finds, word), word).toEqual(['Pippo', 'Temolin'])
+    expect(finds.map(f => f.live)).toEqual(['bot:200', 'bot:201'])
+    // A place of the same name comes first, however near the bot is.
+    expect(names([...finds, find({ name: 'Pippo Peak', group: 'peak', x: 900 })], 'pippo')).toEqual(['Pippo Peak', 'Pippo'])
+    expect(names(finds, 'creature')).toEqual([])
+  })
+  it('knows a word for an animal when none is here, and not a setting that starts like one', () => {
+    for (const word of ['yeti', 'yetis', 'animals', 'npc', 'polar bear', 'wolves', 'jellyfish']) expect(asksCreature(word), word).toBe(true)
+    for (const word of ['bearing', 'volume', 'sea level', 'owlish', '']) expect(asksCreature(word), word).toBe(false)
   })
 })
 
