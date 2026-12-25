@@ -226,7 +226,7 @@ export class TerrainOutcroppings implements System {
   /** On reload or rebuild the collider may not have streamed in yet. Cast up through
    * its source triangles. An underside first means open space beneath a ledge. */
   buriedTop(x: number, y: number, z: number): number {
-    if (this.activeRecipe?.id !== 'mars-buttes') return -Infinity
+    if (this.activeRecipe?.buttresses !== 'single') return -Infinity
     for (const { item: it, geometry } of this.solidSpecs) {
       const dx = x - nearestImage(it.x, x, this.size), dz = z - nearestImage(it.z, z, this.size)
       if (dx * dx + dz * dz > it.radius * it.radius) continue
@@ -411,13 +411,9 @@ export class TerrainOutcroppings implements System {
       tile.setXYZ(i, wx - it.x, wz - it.z, it.sy * morph)
       const ground = it.ground!
       mesh.geometry.getAttribute('cliffGround').setXYZW(i, ground.x, ground.y, ground.z, ground.w)
+      const dip = it.dipCorrection ?? 0
+      mesh.geometry.getAttribute('cliffDip').setXY(i, dip, dip * morph)
       mesh.geometry.getAttribute('cliffMorph').setXYZW(i, m[0] * morph, m[8] * morph, m[2] * morph, m[10] * morph)
-    }
-    // Instanced shelves may carry a vertical offset without a granite contact tile.
-    const dip = mesh.geometry.getAttribute('cliffDip')
-    if (dip) {
-      const offset = it.dipCorrection ?? 0
-      dip.setXY(i, offset, offset * morph)
     }
   }
 
