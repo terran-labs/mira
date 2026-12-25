@@ -20,6 +20,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta } from '../../shared/wrap'
@@ -35,12 +36,14 @@ function worldOf(planet: RecipeId) {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
-  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, -80)
+  // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
+  const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
+  const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, ice === sea ? -Infinity : sea)
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
-    heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt, lavaAt: () => false,
-    upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
+    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
+    upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
   return { fauna, ground, size: data.size }
 }
@@ -99,6 +102,8 @@ describe('a link to an animal', () => {
         // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
           const now = T + i * 97, ask = (t: number) => fauna?.whereabouts?.(name, t), start = meetReply(name, ask, now, ground, aspect)
+          // The card's button promises a start beside it.
+          expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
           if (!start?.position || !start.pose) continue
           // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
           const at = start.follow ? ask(now + MEET_LATER)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
