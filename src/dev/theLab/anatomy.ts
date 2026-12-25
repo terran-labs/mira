@@ -6,6 +6,7 @@
  * The numbers follow what is on the stand: another level of detail, or the shapes a phone draws, may have fewer bones.
  */
 import * as THREE from 'three/webgpu'
+import { instanceSkinOf, type InstanceSkin } from '../../world/creatures/instanceSkin'
 import type { Model } from './types'
 
 /** A point goes with one bone alone from this share up, and no share under the second pulls it. */
@@ -28,6 +29,7 @@ interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
 interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3; all: number[] }
 /** One bone or joint as it is drawn: where it sits, what it hangs from, and its far end if nothing hangs from it. */
 interface Piece { node: THREE.Object3D; seat?: Held; up?: Piece; tip?: Held }
+type Line = (from: THREE.Vector3, to: THREE.Vector3) => void
 
 const ORIGIN = new THREE.Vector3(), point = new THREE.Vector3(), from = new THREE.Vector3(), to = new THREE.Vector3()
 const shown = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
@@ -40,21 +42,24 @@ export class Anatomy {
   private readonly known = new WeakSet<THREE.Object3D>()
   private shapes = ''
   private pieces: Piece[] = []
+  private readonly swimmers = new Map<InstanceSkin, (line: Line) => void>()
   private sentence = ''
 
   constructor(private readonly model: Model) {}
 
   /** The meshes of the animal itself that are drawn now. The ground and whoever stands with it are not among them. */
   drawn(): THREE.Mesh[] {
-    return this.meshes().filter(shown)
+    // Empty distance batches stay visible for shader warmup.
+    return this.meshes().filter(mesh => shown(mesh) && (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount !== 0)
   }
 
   /** How it moves, in a sentence. */
   get says(): string { this.read(); return this.sentence }
 
   /** Every bone as it lies now, from joint to joint, in the world. */
-  bones(line: (from: THREE.Vector3, to: THREE.Vector3) => void): void {
+  bones(line: Line): void {
     this.read()
+    for (const draw of this.swimmers.values()) draw(line)
     for (const piece of this.pieces) {
       seat(piece, from)
       if (piece.up) line(seat(piece.up, to), from)
@@ -102,7 +107,16 @@ export class Anatomy {
 
   private assemble(drawn: THREE.Mesh[]): void {
     const loads = new Map<THREE.Object3D, Load>(), shared = new Map<THREE.Object3D, Map<THREE.Object3D, number>>()
-    for (const mesh of drawn) if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || !bent(mesh) && !laidAnew(mesh)) weigh(mesh, loads, shared)
+    this.swimmers.clear()
+    let instanced = 0
+    for (const mesh of drawn) {
+      const skin = instanceSkinOf(mesh)
+      if (skin) {
+        if (this.swimmers.has(skin)) continue
+        this.swimmers.set(skin, swimmer(mesh, skin))
+        instanced += skin.bones.length
+      } else if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || !bent(mesh) && !laidAnew(mesh)) weigh(mesh, loads, shared)
+    }
     for (const load of loads.values()) comeIn(load)
     // A hard part that never moves against a bone of the skin belongs to that bone.
     const stiff = new Map([...shared.keys()].map(bone => [this.jointOf(bone), bone]))
@@ -111,7 +125,7 @@ export class Anatomy {
       const joint = this.jointOf(of), node = shared.has(of) ? of : stiff.get(joint) ?? joint
       parts.set(node, [...parts.get(node) ?? [], { of, load }])
     }
-    const skin = shared.size, hard = parts.size - skin
+    const skin = shared.size + instanced, hard = parts.size - shared.size
     this.sentence = skin ? `How it moves: skin over ${count(skin, 'bone')}${hard ? `, and hard parts on ${count(hard, 'more joint')}` : ''}.`
       : drawn.some(bent) ? 'How it moves: the shader bends it, with no bones.'
         : hard > 1 ? `How it moves: hard parts on ${count(hard, 'joint')}.`
@@ -165,6 +179,49 @@ const count = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 const place = ({ bone, at }: Held, out: THREE.Vector3) => out.copy(at).applyMatrix4(bone.matrixWorld)
 const seat = (piece: Piece, out: THREE.Vector3) => piece.seat ? place(piece.seat, out) : out.setFromMatrixPosition(piece.node.matrixWorld)
 
+/** A staged batch has its own placement and skeleton. Keep it separate
+ * from the animal beside it, even when both have a skin. At a leaf,
+ * follow the weighted vertices near its end, just inside the hide. */
+function swimmer(mesh: THREE.Mesh, skin: InstanceSkin): (line: Line) => void {
+  const { bones, root, inverseBind } = skin
+  const parent = bones.map(bone => {
+    for (let up = bone.parent; up && up !== root; up = up.parent) {
+      const slot = bones.indexOf(up)
+      if (slot >= 0) return slot
+    }
+    return -1
+  })
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+  const carried: number[][] = bones.map(() => [])
+  for (let i = 0; i < position.count; i++) {
+    let most = 0
+    for (let k = 1; k < 4; k++) if (skinWeight.getComponent(i, k) > skinWeight.getComponent(i, most)) most = k
+    carried[skinIndex.getComponent(i, most)].push(i)
+  }
+  const ends = carried.map((indices, slot) => {
+    if (parent.includes(slot)) return []
+    const local = (i: number) => point.fromBufferAttribute(position, i).applyMatrix4(inverseBind[slot])
+    const tip = new THREE.Vector3()
+    for (const i of indices) if (local(i).lengthSq() > tip.lengthSq()) tip.copy(point)
+    const near = endRegion(tip, indices.length, i => local(indices[i]))
+    return indices.filter(i => near(local(i)))
+  })
+  const joints = bones.map(() => new THREE.Vector3()), frame = new THREE.Matrix4()
+  return line => {
+    for (const row of skin.rows()) {
+      skin.frame(row, frame).premultiply(mesh.matrixWorld)
+      for (let i = 0; i < bones.length; i++) skin.joint(row, i, joints[i]).applyMatrix4(frame)
+      for (let i = 0; i < bones.length; i++) {
+        if (parent[i] >= 0) line(joints[parent[i]], joints[i])
+        if (!ends[i].length) continue
+        to.set(0, 0, 0)
+        for (const v of ends[i]) to.add(skin.place(row, mesh.geometry, v, point))
+        line(joints[i], to.divideScalar(ends[i].length).applyMatrix4(frame))
+      }
+    }
+  }
+}
+
 /** What each of these meshes hangs from: its bones, or itself. */
 function carriers(meshes: readonly THREE.Mesh[]): THREE.Object3D[] {
   return [...new Set(meshes.flatMap(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh).skeleton.bones as THREE.Object3D[] : [mesh]))]
@@ -181,11 +238,35 @@ function middle(carried: readonly { of: THREE.Object3D; load: Load }[]): Held {
   return { bone, at: bone.worldToLocal(at.divideScalar(points)) }
 }
 
+/** A broad jaw can have two equally distant corners. If the load
+ * balances about a local plane and the other corner is there too,
+ * include both neighbourhoods. Never pair opposite ends lengthwise. */
+function endRegion(tip: THREE.Vector3, count: number, at: (index: number) => THREE.Vector3) {
+  const reach = tip.length(), radius = (ROUND_ITS_END * reach) ** 2
+  const tolerance = reach * 1e-5
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const side = Math.abs(tip[axis])
+    if (side <= ROUND_ITS_END * reach || side >= reach * Math.SQRT1_2) continue
+    const other = tip.clone()
+    other[axis] *= -1
+    let sum = 0, paired = false
+    for (let i = 0; i < count; i++) {
+      const p = at(i)
+      sum += p[axis]
+      if (p.distanceToSquared(other) <= tolerance ** 2) paired = true
+    }
+    if (paired && Math.abs(sum) <= tolerance * count)
+      return (p: THREE.Vector3) => p.distanceToSquared(tip) <= radius || p.distanceToSquared(other) <= radius
+  }
+  return (p: THREE.Vector3) => p.distanceToSquared(tip) <= radius
+}
+
 /** Bring a far end in from the hide to the middle of what lies round it, and let go of the points. */
 function comeIn(load: Load): void {
-  const { tip, all } = load, near = (ROUND_ITS_END * tip.length()) ** 2, middle = new THREE.Vector3()
+  const { tip, all } = load, middle = new THREE.Vector3()
+  const near = endRegion(tip, all.length / 3, i => point.fromArray(all, i * 3))
   let points = 0
-  for (let i = 0; i < all.length; i += 3) if (point.fromArray(all, i).distanceToSquared(tip) <= near) { middle.add(point); points++ }
+  for (let i = 0; i < all.length; i += 3) if (near(point.fromArray(all, i))) { middle.add(point); points++ }
   tip.copy(middle.divideScalar(points))
   all.length = 0
 }

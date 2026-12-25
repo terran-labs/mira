@@ -59,6 +59,23 @@ export class InstanceSkin {
     return out.copy(this.frames[row])
   }
 
+  /** Rows actually posed for the current draw, in staging order. */
+  rows(): IterableIterator<number> {
+    return this.last.values()
+  }
+
+  /** Joint in the staged animal's frame. The live rig is scratch space
+   * and may already be posing another member of the same batch. */
+  joint(row: number, slot: number, out: T.Vector3): T.Vector3 {
+    const a = this.data, k = row*this.stride+12*slot
+    const { x,y,z } = out.setFromMatrixPosition(this.matrix.copy(this.inverseBind[slot]).invert())
+    return out.set(
+      a[k]*x+a[k+1]*y+a[k+2]*z+a[k+3],
+      a[k+4]*x+a[k+5]*y+a[k+6]*z+a[k+7],
+      a[k+8]*x+a[k+9]*y+a[k+10]*z+a[k+11],
+    )
+  }
+
   write(row: number, id: Identity = row, frame?: T.Matrix4): void {
     if (!Number.isInteger(row) || row<0 || row>=this.capacity) throw new RangeError('Swimmer outside its bone palette')
     if (frame) this.frames[row].copy(frame)
