@@ -33,6 +33,7 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { outdoorMinimum } from './alpineCliffs/surface'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
 
@@ -935,8 +936,12 @@ const footGlow: N = property('float', 'FootGlow')
  *
  * The mix goes into `diffuseColor` after three has applied the atlas, the vertex colours and the
  * instance's: a ground colour put into `colorNode` would be multiplied by the plant's tint again (#728).
- * The plant's own light is gone over the whole foot and whole again at twice its height. The night's
- * least light is not added here: the sky's light gives it to all that stands on the ground (dimLightNodes.ts).
+ * The plant's own light is gone over the whole foot and whole again at twice its height.
+ *
+ * The ground never goes black at night (`outdoorMinimum`), and what stands on it is given less, and less still the
+ * more it faces up (dimLightNodes.ts). So a foot painted and turned like the ground was a black hem on it. It is
+ * filled up to the ground's own minimum, once its lights are in; by day that is nothing. A `BarkMaterial` does this
+ * for all its bark (barkGround.ts).
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
@@ -1003,6 +1008,18 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const blend = mix(seen.xyz.div(seen.w).mul(shade).sqrt(), diffuseColor.rgb.max(0).sqrt(), own).toVar('footBlend')
       diffuseColor.assign(vec4(blend.mul(blend), diffuseColor.a))
     })
+  }
+  // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
+  if (!m.footUp) m.setupLighting = function rootedLighting(this: N, builder: unknown) {
+    const lit = vec3(Object.getPrototypeOf(this).setupLighting.call(this, builder))
+    return Fn(() => {
+      const out = lit.toVar('footLit')
+      If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
+        const { floor } = outdoorMinimum(normalView, diffuseColor.rgb, out.dot(vec3(0.2126, 0.7152, 0.0722)))
+        out.addAssign(floor.mul(turned().oneMinus()))
+      })
+      return out
+    })()
   }
   m.roughnessNode = mix(FOOT_ROUGH, float(m.roughnessNode ?? materialRoughness), turned())
   if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footGlow)
