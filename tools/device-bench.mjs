@@ -1026,8 +1026,14 @@ async function main() {
 
     /** Load the scene on an arm, verify origin and build identity, install the rig, and run `body` at each level. */
     async function withLoad(arm, round, body) {
-      if (arm.target !== 'desktop') await cool()
-      const { page, close } = await open(arm)
+      // A cool start waits with the bench's own tab in front and blank. Whatever tab was in front
+      // before the first load may be a running game, which holds the phone warm for the whole wait.
+      const early = coolStart && arm.target === 'android-chrome' ? await open(arm) : null
+      if (early) await early.page.goto('about:blank').catch(() => {})
+      if (arm.target !== 'desktop') {
+        try { await cool() } catch (e) { await early?.close(); throw e }
+      }
+      const { page, close } = early ?? await open(arm)
       try {
         const errors = []; page.on('pageerror', e => errors.push(e.message))
         const t0 = Date.now()
