@@ -2,7 +2,7 @@
  * the paired channels from the ribs to the hollow of the sounding crest. */
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { materials, smooth } from '../worldFauna/sculpt'
+import { scenery, smooth } from '../worldFauna/sculpt'
 
 const size = 512
 const tau = 2 * Math.PI
@@ -94,18 +94,14 @@ function texture(buffer: Uint8Array) {
 export function chimeSurface(mobile: boolean) {
   pixels ??= atlas()
   const map = texture(pixels.skin), glow = texture(pixels.light)
-  const palette = materials(mobile)
-  const { fur, polished } = palette
-  fur.name = 'Ash and scales'
-  fur.roughness = .61
-  fur.bumpMap = mobile ? null : map
-  polished.name = 'Blown glass and crest'
-  polished.transparent = true
-  for (const m of [fur, polished]) {
-    m.map = map
-    m.emissive.setRGB(1, 1, 1)
-    m.emissiveMap = glow
-  }
+  const base = { vertexColors: true, map, emissive: 0xffffff, emissiveMap: glow }
+  const fur = scenery(new THREE.MeshStandardNodeMaterial({
+    ...base, name: 'Ash and scales', roughness: .61, bumpMap: mobile ? null : map, bumpScale: .00043,
+  }), mobile)
+  const polished = scenery(new THREE.MeshStandardNodeMaterial({
+    ...base, name: 'Blown glass and crest', roughness: .23, transparent: true,
+  }), mobile)
+  const palette = { fur, polished, dispose() { fur.dispose(); polished.dispose() } }
   return {
     palette,
     breath(strength: number) {

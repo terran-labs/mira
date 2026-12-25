@@ -16,7 +16,7 @@ export type ChimePose = 'listen' | 'sing' | 'blow' | 'walk'
 const forms = {
   crane:  { hip: 1.56, ribs: .51, chest: .29, span: .157, throat: 1.01, reach: .17, arm: .642, tail: .74, beat: 1.46 },
   middle: { hip: 1.40, ribs: .56, chest: .40, span: .214, throat: .93, reach: .21, arm: .62, tail: .88, beat: 1.62 },
-  broad:  { hip: 1.26, ribs: .61, chest: .53, span: .279, throat: .82, reach: .25, arm: .61, tail: 1.06, beat: 1.86 },
+  broad:  { hip: 1.25, ribs: .61, chest: .54, span: .307, throat: .8, reach: .266, arm: .61, tail: 1.16, beat: 1.86 },
 }
 
 function skeleton(root: THREE.Group, form: ChimeForm) {
@@ -54,8 +54,12 @@ function gather(mouth: THREE.Group) {
     new THREE.MeshStandardNodeMaterial({ color: 0x8d748c, roughness: .29 }))
   stem.position.x = .46
   stem.rotation.z = -Math.PI / 2
-  const section = [[.015,.85],[.048,.917],[.096,.95],[.135,1.04],[.113,1.125],[.065,1.17],[0,1.18]]
-  const glass = new THREE.LatheGeometry(section.map(([r,x]) => new THREE.Vector2(r,x)), 16)
+  const section = [new THREE.Vector2(.018,.854)]
+  for (let i = 1; i <= 11; i++) {
+    const t = i * Math.PI / 11
+    section.push(new THREE.Vector2(.129*Math.sin(t), 1.044 - .139*Math.cos(t)))
+  }
+  const glass = new THREE.LatheGeometry(section, 22)
   const bulb = new THREE.Mesh(glass, new THREE.MeshStandardNodeMaterial({
     color: 0xff8647, emissive: 0xff7824, emissiveIntensity: 1.46, roughness: .18,
   }))
@@ -81,9 +85,9 @@ function poseStudy(b: ChimeBones, pose: ChimePose, seconds: number) {
   for (const leg of b.legs) {
     const s = leg.s, phase = ((turn / (2 * Math.PI) + (s > 0 ? 0 : .5)) % 1 + 1) % 1
     const t = Math.max(0, 2 * phase - 1)
-    const x = walk ? stride * (phase < .5 ? .5 - 2 * phase : t * t * (3 - 2 * t) - .5) : .158 * s
+    const x = walk ? stride * (phase < .5 ? .5 - 2 * phase : t * t * (3 - 2 * t) - .5) : (.15 + .26*f.span) * s
     const y = walk ? .135 * Math.sin(Math.PI * t) : 0
-    const z = s * f.span * .76
+    const z = s * f.span * .88
     const pitch = .42 + .18 * x + y
     leg.toes.rotation.z = -pitch
     miss = Math.max(miss, solveLimb(leg, root, { upper: thigh * 1.14, lower: thigh * 1.19, ankle: heel, fore: false },
@@ -107,10 +111,10 @@ function poseStudy(b: ChimeBones, pose: ChimePose, seconds: number) {
       at.set(s < 0 ? .16 : .385, 0, 0).applyMatrix4(stem)
       wrist.setFromRotationMatrix(stem).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-s * .92, 0, Math.PI)))
     } else {
-      const swing = walk ? -s * .33 * Math.cos(turn) : -.12 * s
-      at.set(f.chest + (sing ? .715 : .39) + swing, f.hip + f.ribs - (sing ? .14 : .591) + s * .088,
-        s * (f.span + (sing ? .36 : .14)))
-      wrist.setFromEuler(new THREE.Euler(-s * .39, s * .36, sing ? 2.32 : 1.25))
+      const swing = walk ? -s * .33 * Math.cos(turn) : -.145 * s
+      at.set(f.chest + (sing ? .715 : .45) + swing, f.hip + f.ribs - (sing ? .14 : .59) + s * .095,
+        s * (f.span + (sing ? .36 : .18)))
+      wrist.setFromEuler(new THREE.Euler(-s * .54, s * .39, sing ? 2.32 : .84))
     }
     arm.fingers.rotation.x = s * (blow ? 1.08 : .24)
     miss = Math.max(miss, solveLimb(arm, root, { fore: true, upper: f.arm, lower: f.arm },
