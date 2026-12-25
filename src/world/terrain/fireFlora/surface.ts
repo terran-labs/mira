@@ -218,7 +218,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(light)
   const heat = warmth.mul(pulse).mul(dusk.mul(2.6).add(1.2)).mul(tex.r.mul(0.8).add(0.2))
   material.emissiveNode = scatter.add(vec3(1, 0.28, 0.026).mul(heat))
-  material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+  material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
   return { material, clock, dusk }
 }

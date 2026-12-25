@@ -191,8 +191,9 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
   // A tree changing level is drawn at both levels for the fade, each pixel kept by one (#1015).
-  const kept = lodDitherKeep(attribute('lodFade', 'float'))
-  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage.mul(kept))
+  // Both scatters drop pixels outright; opacity is the leaf's own, whose edges are softened (#1158).
+  material.maskNode = fade.lessThanEqual(ditherThreshold()).and(lodDitherKeep(attribute('lodFade', 'float')))
+  material.opacityNode = coverage
 
   material.maskShadowNode = plantShadowMask(TROPIC_SHADOWS)
 
@@ -248,8 +249,8 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
     .sub(TROPIC_UNIFORMS.lagoonFar.sub(TROPIC_UNIFORMS.lagoonBand))
     .div(TROPIC_UNIFORMS.lagoonBand)
     .clamp()
-  const kept = lodDitherKeep(attribute('lodFade', 'float'))
-  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage.mul(kept))
+  material.maskNode = farFade.lessThanEqual(ditherThreshold()).and(lodDitherKeep(attribute('lodFade', 'float')))
+  material.opacityNode = coverage
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {
