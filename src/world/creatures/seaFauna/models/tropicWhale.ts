@@ -98,7 +98,7 @@ function headSurface(profile: Parameters<typeof swimBody>[2]) {
   }
 }
 
-export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult') {
+export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult', height?: THREE.Node<'float'>) {
   const root = new THREE.Group()
   root.name = 'Tropic whale'
   const length = tropicWhaleLength.value * (age === 'calf' ? .25 : 1)
@@ -151,7 +151,7 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
 
   const forehead = profile.find(row => row[0] === CROWN)!
   const look = whaleFace(ctx, root, body.spine[0], body.stations[0], forehead, offset, blink)
-  const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age)
+  const light = whaleLight(ctx.palette.fur, ctx.palette.polished, seed, age, height)
 
   // Both landmarks follow the skull, including its independent turn and lift.
   const skull = body.spine[0]
@@ -189,7 +189,7 @@ export function buildTropicWhale(ctx: Coat, seed = 1089, age: WhaleAge = 'adult'
       const breadth = 1 + .036 * breath
       body.spine[body.shoulder].scale.z = breadth
       body.spine[2].scale.z = body.spine[8].scale.z = 1 / breadth
-      look(seconds, visitor, up, breath)
+      look(seconds, visitor, up, breath, smooth(rise, 0, .39))
       for (const { s, arm, tip } of hands) {
         arm.rotation.x = s * .16 * Math.sin(cycle + s * .56)
         tip.rotation.x = s * .24 * Math.sin(cycle + s * .56 - .75)

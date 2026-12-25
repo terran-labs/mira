@@ -186,7 +186,7 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
   // The animals of the bed are sculpted into the same batch, so they share its two pipelines.
   const dwellers = new ReefDwellers(group, coat, mobile)
   batch.build(group, palette.fur, palette.polished, !mobile)
-  const whales = new GreatWhales(data, group, mobile, plan.sea)
+  const whales = new GreatWhales(data, group, mobile, plan.sea, game)
   // Only a near coat casts a shadow. Eyes, the middle and far levels and the strand do not: no
   // mesh here is culled by the view, so each one that casts is drawn again in every shadow
   // cascade, and a close pod came to 45 draws, two thirds of them shadows of things too small

@@ -10,6 +10,7 @@ import { subSeed } from '../../terrain/noise'
 import { liquidWaveOffset } from '../../water/liquidWaves'
 import { SEA_BODY } from '../../water/localSurface'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
+import { bodySplash } from '../../water/splash'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
@@ -31,7 +32,8 @@ export interface WhaleVoice {
 
 function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) {
   const batch = new FaunaBatch(), palette = seaSkin(mobile)
-  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult')
+  const height = surfaceOffsetNode(positionWorld).y
+  const model = buildTropicWhale({ mobile, batch, palette, random: randomStream(seed) }, seed, index === 2 ? 'calf' : 'adult', height)
   // The batch tests the horizon six metres above the root. Put its
   // anchor high enough that a submerged chest cannot hide a raised head.
   const root = new THREE.Group()
@@ -41,7 +43,6 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
 
   // Opaque skin writes depth before the water on either side. Only
   // reflectance changes at the moving seam. No transparent second skin.
-  const height = surfaceOffsetNode(positionWorld).y
   // The rest frame's X axis is nearly vertical during the watch. Water
   // drains towards the chest, staying in uneven tracks across the cheek.
   const runoff = uniform(0)
@@ -50,24 +51,28 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
   const front = runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
   const sheet = smoothstep(.04, .92, front).mul(runoff)
   const film = sheet.mul(.42).add(.48)
-  const wet = mix(float(1), film, smoothstep(.04, 1.15, height))
+  const wet = mix(float(1), film, smoothstep(.025, .22, height))
   palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(SEA_SKIN_ROUGHNESS), float(.17), wet), float(1))
   palette.fur.colorNode = skipInNormalsPrePass(materialColor.rgb.mul(mix(float(1), float(.72), wet)), materialColor.rgb)
   batch.build(top, palette.fur, palette.polished, false)
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
-  return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), aim: new THREE.Vector3() }
+  return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), aim: new THREE.Vector3(),
+    previousHeight: NaN, lastWash: -Infinity }
 }
 
 export class GreatWhales {
   private readonly family: ReturnType<typeof animal>[]
   readonly triangles: readonly number[]
   private readonly sky = new WhaleSky()
+  private readonly head = new THREE.Vector3()
+  private readonly at = new THREE.Vector3()
+  private readonly velocity = new THREE.Vector3()
   private water?: SwimSea
   private length = 0
   site: WhaleSite | null = null
 
-  constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea) {
+  constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
     this.settle(water)
     this.family = [0, 1, 2].map(i => animal(top, mobile, subSeed(data.seed, 10891 + i), i))
     this.triangles = [0, 1, 2].map(level => this.family.reduce((sum, a) => sum + a.batch.triangles[level], 0))
@@ -102,12 +107,17 @@ export class GreatWhales {
         if (d < best || (d === best && guest && v.id < guest.id)) { guest = v; best = d; guide = watch }
       }
     }
-    for (const { root, model, watch, batch, voice, aim, runoff } of this.family) {
+    for (const a of this.family) {
+      const { root, model, watch, batch, voice, aim, runoff } = a
       const scale = site.scale * (watch.index === 2 ? .25 : 1)
       watch.update(site, size, sea, t, dt, sky, watch === guide ? guest : undefined, vehicles)
       const p = watch.position, pos = root.position
       pos.set(nearestImage(p.x, eye.x, size), p.y, nearestImage(p.z, eye.z, size))
       const distance = pos.distanceTo(eye)
+      // A raised eye can be close while the chest is eight metres down.
+      // On a phone the chest alone selected the middle nape at 12 m.
+      const head = this.head.set(9.64 * scale, 0, 0).applyQuaternion(watch.turn).add(pos)
+      const detail = THREE.MathUtils.lerp(distance, Math.min(distance, head.distanceTo(eye)), watch.lift)
       const lift = Math.max(0, WHALE_REACH * scale - HORIZON_ROOM)
       pos.y += lift
       root.visible = watch.clear && distance < 360 * range
@@ -116,13 +126,25 @@ export class GreatWhales {
         model.root.position.y = -lift
         model.root.scale.setScalar(scale)
         model.root.quaternion.copy(watch.turn)
-        root.userData.level = distance < 21 * scale * range ? 0 : distance < 63 * scale * range ? 1 : 2
+        root.userData.level = detail < 21 * scale * range ? 0 : detail < 63 * scale * range ? 1 : 2
         aim.copy(watch.look).sub(p)
         aim.y -= lift
         const bend = .39 * watch.lift
         model.pose(t, aim, bend, 1 - sky.dark, 0, sky.target)
         const { vent } = model.landmarks()
         const surface = sea + liquidWaveOffset(SEA_BODY, vent.x, vent.z, site.depth)
+        // The same foam and surface impulse as a breaching whale shark,
+        // once per crossing. Never replay a splash on a cut, pause or load.
+        const above = vent.y - surface
+        const elapsed = t - voice.seconds
+        if (this.game && dt > 0 && elapsed > 0 && elapsed < .5 && t - a.lastWash > 4
+          && distance < 90 && a.previousHeight * above < 0) {
+          const speed = THREE.MathUtils.clamp((above - a.previousHeight) / elapsed, -3, 3)
+          bodySplash(this.game, this.at.set(vent.x, surface, vent.z), this.velocity.set(0, speed, 0),
+            2.35 * scale, 82000 * scale ** 3)
+          a.lastWash = t
+        }
+        a.previousHeight = above
         const breath = watch.breath * smooth(vent.y - surface, 0, .22)
         if (breath > 0) model.pose(t, aim, bend, 1 - sky.dark, breath, sky.target)
         Object.assign(voice, model.landmarks())

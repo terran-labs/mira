@@ -3,8 +3,8 @@
  * uses distance out from the spine instead of height up the flank. */
 import * as THREE from 'three/webgpu'
 import {
-  diffuseColor, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection,
-  select, smoothstep, texture, uniform, uv, vec2, vec3,
+  atan, cos as cosine, diffuseColor, float, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection,
+  select, sin, smoothstep, texture, uniform, uv, vec2, vec3,
 } from 'three/tsl'
 import { tropicWhaleGlow, tropicWhaleGlowBreath } from '../../../../../shared/faunaParams'
 import { skipInNormalsPrePass } from '../../../../core/prePassSkip'
@@ -84,7 +84,8 @@ export function whaleIntensity(seconds: number, daylight: number, offset: number
 }
 
 /** Attach once to the whale's own coat, before building its batch. */
-export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.MeshStandardNodeMaterial, seed: number, age: WhaleAge) {
+export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.MeshStandardNodeMaterial,
+  seed: number, age: WhaleAge, height?: THREE.Node<'float'>) {
   const mask = whaleMask(seed, age)
   coat.addEventListener('dispose', () => deferTextureDispose(mask))
   const p = positionGeometry, z = p.z.abs()
@@ -97,23 +98,45 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const night = uniform(0)
   const moon = uniform(new THREE.Vector3(0, 1, 0))
   const direct = normalWorld.dot(moon).clamp()
-  const horizon = normalWorld.y.mul(.5).add(.5)
-  const rim = normalView.dot(positionViewDirection).abs().oneMinus().clamp().pow(3)
-  // Use the posed normal for the long reflections down the wet cheek.
-  // Keep sky fill in the colour of the skin, including the throat folds.
-  const sky = diffuseColor.rgb.mul(vec3(.077, .117, .17))
-    .mul(horizon.add(.44).add(direct.mul(.63)))
-  const stripe = smoothstep(.08, .7, normalView.x.abs()).mul(smoothstep(.7, 1, normalView.x.abs()).oneMinus())
-  const sheen = vec3(.038, .067, .095).mul(rim.add(stripe.mul(.32))).mul(horizon.add(direct))
-  const fill = sky.add(sheen).mul(night).mul(smoothstep(.31, .48, p.length()))
+  const skyward = smoothstep(-.38, .86, normalWorld.y)
+  const distance = positionView.length()
+  const close = smoothstep(10, 15, distance).oneMinus()
+  const air = height ?? float(1)
+  const contact = smoothstep(0, .2, air).oneMinus()
+  // The pale underside sees mostly water. Limit the bounce there instead
+  // of adding the same sky colour to the throat and the upper cheek.
+  const exposure = skyward.mul(.52).add(.035).mul(direct.mul(.86).add(.14))
+  const bounce = diffuseColor.rgb.min(.26).mul(vec3(.077, .117, .17))
+    .mul(exposure).mul(mix(float(.5), float(.33), night))
+
+  // These marks follow the unbent skin, not the water or the camera.
+  const grain = sin(p.x.mul(7).add(p.y.mul(13))).mul(sin(z.mul(17).sub(p.x.mul(4))))
+  const trace = p.y.add(p.x.sub(9.1).mul(.24)).sub(.4).add(grain.mul(.014))
+  const scar = smoothstep(.003, .021, trace.abs()).oneMinus()
+    .add(smoothstep(.002, .014, trace.add(.09).abs()).oneMinus().mul(.54))
+    .mul(smoothstep(.06, .45, p.x.sub(9.1).abs()).oneMinus())
+  const down = p.y.negate().max(.01)
+  const valley = cosine(atan(z, down).mul(16)).mul(.5).add(.5)
+  const grooves = smoothstep(.68, 1, down).mul(valley.mul(valley))
+  const detail = grain.mul(.14).add(scar.mul(.69)).sub(grooves.mul(.29)).mul(close).add(1)
+  // The level of the live swell sweeps the narrow reflections across the
+  // curved cheek. The last hand's breadth above it carries a wet film.
+  const turn = normalView.x.add(sin(air.mul(1.62).add(p.y.mul(3))).mul(.033))
+  const streak = smoothstep(.008, .072, turn.add(.53).abs()).oneMinus()
+    .add(smoothstep(.005, .034, turn.add(.64).abs()).oneMinus().mul(.44))
+  const rim = normalView.dot(positionViewDirection).abs().oneMinus().clamp().pow(5)
+  const sheen = rim.mul(.5).add(streak).mul(skyward.add(direct).add(.14))
+  const wet = vec3(.009, .017, .024).mul(sheen.add(contact.mul(.55)))
+  const fill = bounce.mul(detail).add(wet).mul(night).mul(smoothstep(.31, .48, p.length()))
+    .mul(smoothstep(-.14, .02, air))
   // The eye joins the coat at middle distance. Its two reflection masks
   // follow the iris through that switch and fold under the lid in a blink.
   const reflected = vec3(.39, .53, .68).mul(uv().x).mul(night).mul(direct.mul(.45).add(.63))
     .add(vec3(.16, .067, .021).mul(uv().y).mul(light))
   // Keep the established distant brightness. At arm's length suppress
   // the last few quantised mask values before they can outline the glow.
-  const point = ink.mul(ink.mul(ink).mul(.88).add(.12)).mul(smoothstep(.012, .12, ink))
-  const radiance = mix(point, ink, smoothstep(10, 36, positionView.length()))
+  const point = ink.mul(ink.mul(ink).mul(.77).add(.23)).mul(smoothstep(.012, .12, ink))
+  const radiance = mix(point, ink, smoothstep(10, 36, distance))
   const stars = vec3(1, .75, .37).mul(light).mul(radiance).mul(smoothstep(.33, .43, z))
   gloss.emissiveNode = skipInNormalsPrePass(reflected, vec3(0))
   coat.emissiveNode = skipInNormalsPrePass(stars.add(reflected).add(fill), vec3(0))

@@ -9,6 +9,7 @@ import type { TerrainData } from '../../src/world/terrain/generate'
 import { setVehicleDeflector } from '../../src/world/people'
 import { liquidWaveOffset } from '../../src/world/water/liquidWaves'
 import { SEA_BODY } from '../../src/world/water/localSurface'
+import { setBodySplash } from '../../src/world/water/splash'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
 const data = {
@@ -75,6 +76,27 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(w.position.x - start.x).toBeCloseTo(boat.vx * 8)
   const cheek = new THREE.Vector3(eye.x, eye.y, eye.z).applyQuaternion(w.turn).add(w.position)
   expect(cheek.y).toBeGreaterThan(boat.y)
+})
+
+it('uses the game water at a crossing without replaying foam on a paused frame', () => {
+  const game = {}, splash = vi.fn()
+  const family = new GreatWhales(data, new THREE.Group(), true, sea, game)
+  const site = family.site!, camera = new THREE.Vector3(site.x, 1, site.z)
+  setBodySplash(game, splash)
+  try {
+    for (let i = 0; i < 480; i++) {
+      const t = i / 4
+      family.update(sea, t, .25, camera, 1, [])
+      const count = splash.mock.calls.length
+      if (i === 0) expect(count).toBe(0)
+      family.update(sea, t, 0, camera, 1, [])
+      expect(splash).toHaveBeenCalledTimes(count)
+    }
+    expect(splash).toHaveBeenCalled()
+  } finally {
+    setBodySplash(game, null)
+    family.dispose()
+  }
 })
 
 it('keeps opaque skin under a crossing hull and opens the breath only in air', () => {

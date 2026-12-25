@@ -116,7 +116,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
 
   const aim = new THREE.Vector3()
   const inverse = new THREE.Matrix4()
-  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, breath: number) => {
+  return (seconds: number, visitor: THREE.Vector3 | undefined, rise: number, breath: number, upright: number) => {
     const blink = 1 - smooth(1 - cos(strokePhase(seconds, 1 / 9.4, phase)), .001, .022)
     let attention = 0, follow = 0
     for (const { side, frame, iris, nostril } of eyes) {
@@ -138,6 +138,10 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
         follow += above * interest
         attention += interest
       }
+      // The skull has already followed the light during the rise. Keep the
+      // remaining gaze within the aperture instead of rolling under the lid.
+      yaw *= 1 - .82 * upright
+      pitch *= 1 - .78 * upright
       // Retract into the socket on a blink so the entire wet surface
       // passes under the fold, including the crescent below the pupil.
       iris.position.z = -eye.inset - .048 * blink
