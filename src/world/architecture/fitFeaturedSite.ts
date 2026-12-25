@@ -151,7 +151,7 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
 /**
  * How many of the best poses for a whole district are then tried in full. Of 420 worlds, 60 of each planet but the
  * Moon, Mars and Tropic, 126 find one with an open landing when 2,500 are tried and 121 when 250 are, the last at the
- * 206th. Two of 60 Moons search at all, and take the first or second (25 December 2026).
+ * 206th. Two of 60 Moons search at all, and take the 8th and the 36th (25 December 2026).
  */
 const BROAD_POSES = 250
 /** A district reaches some 300 m one way, so where it points matters more than for the base alone. */
