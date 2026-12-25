@@ -82,7 +82,7 @@ interface Body {
   /** Share of the greeting carried from the previous frame. */
   warmth: number
   yeti?: Yeti & { look: YetiLook; age: YetiAge | 'baby'; carries: boolean }
-  bear?: ReturnType<typeof polarBear> & { look: BearLook; kind: string; slideAt: (time: number) => number }
+  bear?: ReturnType<typeof polarBear> & { look: BearLook & { gazeAt?: number }; kind: string; slideAt: (time: number) => number }
 }
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
