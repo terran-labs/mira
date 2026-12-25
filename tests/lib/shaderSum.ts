@@ -65,10 +65,17 @@ export function sumOf(node: N, known: Known = new Map()): number[] {
     if (!way) return []
     return way.jsFunc ? runShader(way.jsFunc, known) : sum(way)
   }
+  if (node.isOperatorNode && node.op === '*') {
+    const a = sum(node.aNode), b = sum(node.bNode)
+    // A matrix, column by column, times a vector.
+    if (a.length === 16 && b.length === 4) return b.map((_, row) => b.reduce((total, v, column) => total + a[column * 4 + row] * v, 0))
+    return each(OPERATORS['*'], a, b)
+  }
   if (node.isOperatorNode && OPERATORS[node.op]) return each(OPERATORS[node.op], sum(node.aNode), sum(node.bNode))
   if (node.isMathNode) {
     const parts = [node.aNode, node.bNode, node.cNode].filter(part => part !== null && part !== undefined).map(sum)
     if (node.method === 'dot') return [parts[0].reduce((total, v, i) => total + v * parts[1][i], 0)]
+    if (node.method === 'normalize') { const long = Math.hypot(...parts[0]); return parts[0].map(v => v / long) }
     if (METHODS[node.method]) return each(METHODS[node.method], ...parts)
   }
   throw new Error(`no sum for a ${node.type} ${node.op ?? node.method ?? ''}`)

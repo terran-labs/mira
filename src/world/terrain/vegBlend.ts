@@ -33,10 +33,9 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
-import { DIM_GAIN_MAX, DIM_GAIN_MIN } from '../sky/dimLight'
-import { dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
+import { dimGainHere, dimMinimumLight, dimReflectance } from '../sky/dimLightNodes'
 import { outdoorMinimum } from './alpineCliffs/surface'
-import { nightFaceLight, skyAccessLight } from './caves/skyAccessNodes'
+import { skyAccessLight } from './caves/skyAccessNodes'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
 
@@ -887,14 +886,15 @@ const footState = new THREE.Vector3(1, 0.25, 0)
 const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() =>
   footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.02, vegFootHeight.value), Math.min(1, FOOT_SHADE * vegContactShade.value) * (1 - Math.min(1, Math.max(0, skyAccessLight.night)))))
 
-const footKeyValue = new THREE.Vector3()
-/** The night's one light, along its direction in the world. Nothing while the sun is up. */
-const footKeyU: N = uniform(footKeyValue).setGroup(renderGroup).onRenderUpdate(() => footKeyValue.copy(skyAccessLight.keyDir).multiplyScalar(skyAccessLight.key))
+const footTowardValue = new THREE.Vector3()
+/** The way along the ground towards the one light in the sky, the sun or the night's key. */
+const footTowardU: N = uniform(footTowardValue).setGroup(renderGroup).onRenderUpdate(() => footTowardValue.copy(skyAccessLight.keyDir).setY(0).normalize())
 /**
- * What ground with this normal takes of the night's light over level ground, below 0 where it slopes away.
- * That light stands 19 degrees high, so eleven degrees of slope towards it take over a third more: lit as level ground, a foot on a pale slope of the Desert was a dark ring at two thirds of its sand.
+ * How far ground with this normal leans towards the light. A foot leans as far, so the light falls on both alike.
+ * Facing straight up it did not: the night's light stands 19 degrees high and a setting sun 3, and a foot was a dark
+ * ring on a pale slope towards the one and a pale sock on ground just turned from the other.
  */
-export const footLean = (normal: N): N => vec3(normal).dot(footKeyU).max(0).sub(footKeyU.y.max(0))
+export const footLean = (normal: N): N => vec3(normal).dot(footTowardU).div(vec3(normal).y.max(0.2))
 
 /** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
 const FOOT_FULL = 0.2
@@ -969,7 +969,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. A `BarkMaterial` has room for it. */
   const place: N = m.footUp ? null : varyingProperty('vec2', 'vFootUp')
   const up: N = m.footUp ?? place.x
-  /** What the ground's slope adds to the night's light (`footLean`), weighted as the colour is. */
+  /** How far the ground leans towards the light (`footLean`), weighted as the colour is. */
   const lean: N = m.footSlope ?? place.y
 
   m.setupPosition = function rootedPosition(this: N, builder: unknown) {
@@ -1010,7 +1010,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     return Fn(() => {
       const out = bark.toVar()
       If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
-        const above = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
+        const above = cameraViewMatrix.mul(vec4(footTowardU.mul(lean.div(seen.w)).add(vec3(0, 1, 0)).normalize(), 0)).xyz
         // The sliver keeps bark that faces straight down from cancelling it half way.
         out.assign(mix(above, out, turned()).add(vec3(0, 0, 1e-5)).normalize())
       })
@@ -1034,20 +1034,22 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
   m.setupLighting = function rootedLighting(this: N, builder: unknown) {
+    const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(1))
+    // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts). Every light the rule reaches is
+    // multiplied by this one number, so the foot sets it to its ground's before they fall: whatever cuts or tints
+    // that light, a hill's shade or a low sun, does the same to both.
+    const gain = dimGainHere(builder as THREE.NodeBuilder)
+    If(onFoot(), () => {
+      const rgb = diffuseColor.rgb
+      gain.assign(mix(dimReflectance(rgb).div(rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4)), gain, turned()))
+    })
     const lit = vec3(Object.getPrototypeOf(this).setupLighting.call(this, builder))
     return Fn(() => {
       const out = lit.toVar('footLit')
-      If(seen.w.greaterThan(1e-4).and(up.lessThan(1)), () => {
-        // Ground takes half of the dim-light rule and a plant all of it (dimLight.ts): the same gain, squared. So the
-        // foot gives back what it has of the sky's light as a plant, and takes what the ground makes of the same light.
-        // Only the night's light. The sun is inside the rule too and is left as it is; a headlight is outside it.
-        // The foot faces straight up and its ground by its slope, so what the slope adds goes on the ground's side.
-        const rgb = diffuseColor.rgb, ground = dimReflectance(rgb).div(rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(1e-4)).toVar()
-        const plant = ground.mul(ground).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX), light = nightFaceLight(normalView).toVar()
-        const sloped = light.add(lean.div(seen.w)).max(0).toVar()
-        const more = rgb.mul(ground.mul(sloped).sub(plant.mul(light.add(dimMinimumLight(this, null).mul(1 / Math.PI)))))
-        const { floor } = outdoorMinimum(normalView, rgb, null, sloped)
-        out.assign(out.add(more.add(floor).mul(turned().oneMinus())).max(0))
+      If(onFoot(), () => {
+        // At night the ground's own least light, in place of the one for what stands on it.
+        const standing = diffuseColor.rgb.mul(gain).mul(dimMinimumLight(this, null)).mul(1 / Math.PI)
+        out.assign(out.add(outdoorMinimum(normalView).floor.sub(standing).mul(turned().oneMinus())).max(0))
       })
       return out
     })()

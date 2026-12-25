@@ -151,7 +151,7 @@ const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.s
 
 /**
  * What a vertex tells its pixels about its bark: x, how much of its ground is sand; y, how much of the ground's
- * colour it takes; z, how far up the foot's climb it is, and w, what the slope there adds to the night's light: only
+ * colour it takes; z, how far up the foot's climb it is, and w, how far its ground leans towards the light: only
  * `rootInGround` sets those two. One of the sixteen inputs a desktop's pixel shader has, not two: with the ground's
  * colour in it and the foot beside it, the Desert's and the Archipelago's plants had none left (#1067).
  */
@@ -172,7 +172,7 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
   readonly footUp: N = barkPlace.z
-  /** And where it puts what its ground's slope adds to the night's light (`footLean`). */
+  /** And where it puts how far its ground leans towards the light (`footLean`). */
   readonly footSlope: N = barkPlace.w
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
