@@ -9,8 +9,8 @@
  *   its burrow as something passes and rises again behind it, so a turtle gliding over the
  *   colony draws a slow dip across it.
  * - A white-spotted pufferfish and the circle it keeps in the sand: it ploughs one spoke
- *   from the rim to the middle, lifts, glides to the next spoke and starts again. It is never
- *   puffed up: an inflated pufferfish is a frightened one, and nothing here is frightened.
+ *   from the rim to the middle, lifts and glides to the next spoke. It gives a visitor
+ *   a small half puff on the glide, while its belly is clear of the sand.
  *
  * The world seed sets the homes and the outings. Each pose
  * follows the room clock. An octopus eases its coat and its response to nearby visitors locally.
@@ -197,6 +197,23 @@ export function pufferSpot(seed: number, t: number, out: PufferSpot): PufferSpot
   return out
 }
 
+/** The glide gives the belly room to expand and settle before the next spoke. */
+export function posePuffer(j: PufferJoints, seed: number, t: number, spot: PufferSpot, company: number) {
+  const puff = company * smooth((spot.y - .125)/.27)
+  const beat = t*19 + seed, work = spot.working
+  j.body.scale.setScalar(1 + .018*Math.sin(t*1.9 + seed))
+  j.belly.scale.set(1 + .08*puff, 1 + .3*puff, 1 + .22*puff)
+  j.tail.rotation.y = .35*Math.sin(t*7 + seed) + .3*work*Math.sin(t*13 + seed)
+  const flutter = .35 + .45*work
+  j.finL.rotation.set(-flutter*Math.sin(beat), .3 + .19*Math.cos(beat), 0)
+  j.finR.rotation.set(flutter*Math.sin(beat+.55), -.3 - .19*Math.cos(beat+.55), 0)
+
+  // Each eye searches on its own beat. Both turn forward for the greeting.
+  const left = 1.34*t + seed, right = 1.07*t + .71*seed
+  j.eyeL.rotation.set(.12*Math.sin(left*.71) + .12*puff, .23*Math.sin(left) - .2*puff, 0)
+  j.eyeR.rotation.set(.14*Math.cos(right*.83) - .12*puff, .22*Math.cos(right) + .2*puff, 0)
+}
+
 // ---------------------------------------------------------------------------------------
 // The set
 
@@ -220,6 +237,7 @@ interface Puffer {
   root: THREE.Group
   nest: THREE.Group
   joints: PufferJoints
+  company: number
   x: number
   y: number
   z: number
@@ -296,7 +314,7 @@ export class ReefDwellers {
       group.add(root)
       const joints = pufferJoints(root, PUFFER_SCALE)
       pufferSkin(coat, joints)
-      this.puffers.push({ root, nest, joints, x: 0, y: 0, z: 0 })
+      this.puffers.push({ root, nest, joints, company: 0, x: 0, y: 0, z: 0 })
     }
     this.eelMaterial = createGardenEelMaterial(mobile)
     this.eelGeometries = ([0, 1, 2] as const).map(level => gardenEelGeometry(level))
@@ -427,7 +445,7 @@ export class ReefDwellers {
       const d2 = far2(nx, d.y, nz)
       if (!(d2 < (PUFFER_FAR * reach) ** 2)) f.root.position.set(nx, d.y, nz)
       f.root.visible = f.nest.visible = d2 < (PUFFER_FAR * reach) ** 2
-      if (!f.root.visible) continue
+      if (!f.root.visible) { f.company = 0; continue }
       f.root.userData.level = f.nest.userData.level = d2 > (PUFFER_MID * reach) ** 2 ? 2 : d2 > (PUFFER_NEAR * reach) ** 2 ? 1 : 0
       // The circle lies along the bed's own slope, and the fish works along the same plane.
       const h = (x: number, z: number): number => { const depth = sea.oceanDepthAt(x, z); return depth > 0 ? sea.sea - depth : d.y }
@@ -443,12 +461,15 @@ export class ReefDwellers {
       // Working, it wriggles its whole body against the sand; gliding, it is steady.
       const wriggle = here.working * Math.sin(t * 11 + d.seed)
       f.root.rotation.set(0.12 * wriggle, Math.atan2(-hz, hx) + 0.22 * wriggle, -0.2 * here.working, 'YZX')
-      const j = f.joints
-      j.body.scale.setScalar(1 + 0.02 * Math.sin(t * 1.9 + d.seed))
-      j.tail.rotation.set(0, (0.35 + 0.3 * here.working) * Math.sin(t * (7 + 6 * here.working) + d.seed), 0)
-      const flutter = (0.35 + 0.45 * here.working) * Math.sin(t * 19 + d.seed)
-      j.finL.rotation.set(-flutter, 0.3, 0)
-      j.finR.rotation.set(flutter, -0.3, 0)
+      if (dt > 0) {
+        let near = 6
+        for (const visitor of crowd) {
+          const dx = wrapCoord(visitor.x - f.x, size), dz = wrapCoord(visitor.z - f.z, size)
+          near = Math.min(near, Math.hypot(dx, visitor.y - f.y, dz) - (visitor.radius ?? 0))
+        }
+        f.company += (smooth((6 - near)/4) - f.company) * (1 - Math.exp(-dt/.55))
+      }
+      posePuffer(f.joints, d.seed, t, here, f.company)
     }
 
     this.drawn = 0

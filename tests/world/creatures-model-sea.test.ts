@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { posePuffer } from '../../src/world/creatures/seaFauna/dwellers'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -213,7 +214,7 @@ it.each([false, true])('keeps the puffer fins and eyes attached during inflation
   const skin = pufferSkin({ mobile, palette, random: randomStream(1), batch }, joints)
   batch.build(group, palette.fur, palette.polished, false)
   // Inflating the belly must leave the eyes round and the four pivots inside the fish.
-  joints.belly.scale.set(1.08,1.3,1.22)
+  posePuffer(joints, 9, 1, { x: 0, y: .425, z: 0, working: 0 }, 1)
   group.updateMatrixWorld(true)
   const pivots = [skin.finL, skin.finR, skin.eyeL, skin.eyeR]
   const coats = group.children.filter(c => c.name.endsWith(' coat')) as THREE.SkinnedMesh[]
@@ -225,7 +226,7 @@ it.each([false, true])('keeps the puffer fins and eyes attached during inflation
     for (const part of pivots) {
       const pivot = part.parent!
       expect(pivot.parent).toBe(joints.body)
-      const ray = new THREE.Ray(pivot.position, new THREE.Vector3(0,0,Math.sign(pivot.position.z)))
+      const ray = new THREE.Ray(pivot.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0,0,Math.sign(pivot.position.z)))
       const hit = new THREE.Vector3()
       let inside = false
       for (let i = 0; i < index.length; i += 3) {
