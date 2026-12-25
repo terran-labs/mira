@@ -890,7 +890,12 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     return gx * gx + gz * gz <= L.slopeSq
   }
 
-  const unsubscribe = terrain.onRegenerate?.(() => { allocate(); void terrain.whenReady?.().then(allocate) }) // again once the rocks stand (#993)
+  let gone = false
+  const unsubscribe = terrain.onRegenerate?.(() => {
+    allocate()
+    // A world rebuilt in steps tells of its ground first: again once its rocks stand (#993).
+    if (terrain.ready === false) void terrain.whenReady?.().then(() => { if (!gone) allocate() })
+  })
   // The wet cells are cached; a sea that has glided to a new level makes them stale.
   const unsubscribeSea = onSeaSettled(() => allocate())
 
@@ -898,7 +903,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     route,
     passable,
     invalidate: allocate,
-    dispose() { unsubscribe?.(); unsubscribeSea() },
+    dispose() { gone = true; unsubscribe?.(); unsubscribeSea() },
     lastQuery,
     get memoryBytes() {
       const hashBytes =

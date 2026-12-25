@@ -115,15 +115,15 @@ describe('a staged terrain rebuild', () => {
       let is: RAPIER.Collider
       return { stand() { is = make(old) }, rebuild() { world.removeCollider(is, true); is = make(now) }, syncColliders() {} }
     }
-    const spaceBases = thing(-10, 10), outcroppings = thing(-20, 20), volcanics = thing(-30, 30)
-    const t = page({ game: { world }, spaceBases, outcroppings, volcanics })
-    for (const system of [spaceBases, outcroppings, volcanics]) system.stand()
+    const spaceBases = thing(-10, 10), outcroppings = thing(-20, 20), volcanics = thing(-30, 30), moonMarker = { ...thing(-40, 40), obstacles: () => [] }
+    const t = page({ game: { world }, spaceBases, outcroppings, volcanics, moonMarker })
+    for (const system of [spaceBases, outcroppings, volcanics, moonMarker]) system.stand()
     const solid = () => {
       const at: number[] = []
       world.forEachCollider(c => { const p = c.translation(); if (c.isEnabled() && p.y === HIGH) at.push(p.x) })
       return at.sort((a, b) => a - b)
     }
-    expect(solid()).toEqual([-30, -20, -10])
+    expect(solid()).toEqual([-40, -30, -20, -10])
     const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
     steps.next()
     expect(solid()).toEqual([])
@@ -133,7 +133,7 @@ describe('a staged terrain rebuild', () => {
     expect(unseen.wake(null, 0)).toBe(false)
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
-    expect(solid()).toEqual([10, 20, 30])
+    expect(solid()).toEqual([10, 20, 30, 40])
   }, 60_000)
 })
 
