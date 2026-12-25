@@ -206,8 +206,8 @@ const big = (id: string, name: string, body: string, kind: 'bear' | 'elk', index
     const { valley, frames } = family.cast as CastMember & { valley: ValleyPlan; frames: ValleyFrame[][] }
     const group = valley[kind === 'bear' ? 'bears' : 'elk'], frame = frames[group][index], herd = valley.plan.groups[group]
     return seen(family, Math.max(herd.cycle, kind === 'elk' ? day() : 0), () => frame.body.speed > .2 ? 'Walking' : kind === 'elk'
-      ? first(frame.elk, { bugle: 'Bugling', lie: 'Lying down', graze: 'Grazing', listen: 'Listening' }, 'Looking about')
-      : first({ dig: frame.dig, climb: frame.climb, play: frame.play }, { dig: 'Digging', climb: 'Climbing on its mother', play: 'Playing' }) || first(frame.bear, { roll: 'Rolling over', stand: 'Standing up', sit: 'Sitting' }, 'Looking about'))
+      ? first<'bugle' | 'lie' | 'graze' | 'listen'>(frame.elk, { bugle: 'Bugling', lie: 'Lying down', graze: 'Grazing', listen: 'Listening' }, 'Looking about')
+      : first({ dig: frame.dig, climb: frame.climb, play: frame.play }, { dig: 'Digging', climb: 'Climbing on its mother', play: 'Playing' }) || first<'roll' | 'stand' | 'sit'>(frame.bear, { roll: 'Rolling over', stand: 'Standing up', sit: 'Sitting' }, 'Looking about'))
   },
 })
 const tumbler = (id: string, name: string, body: string, index: number): Animal => ({
