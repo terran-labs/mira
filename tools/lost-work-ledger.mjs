@@ -385,6 +385,9 @@ async function main(argv) {
     const job = !/^[0-9a-f]{8}:/.test(key), said = text.replace(/\s+/g, ' ').trim(), [cure] = answerOf(said).cures
     if (job && /^passed\b/.test(said)) {
       try { await run('git', ['cat-file', '-e', `${cure ?? ''}^{commit}`], { cwd: root }) } catch { console.error(`Not recorded: "passed" has to name the commit it passed on, as "passed at <commit> ..." or "passed <Nexus job> ..."${cure ? `, and this checkout has no commit ${cure}. Fetch it first` : ''}.`); return 2 }
+      // The failed job's id ends in its commit. When this checkout does not have it, nobody can tell, and the word stands.
+      const failed = key.replace(/~\d+$/, '').split('-').at(-1), between = await run('git', ['rev-list', '-1', '--ancestry-path', `${cure}..${failed}`], { cwd: root }).catch(() => '')
+      if (between.trim()) { console.error(`Not recorded: ${cure} comes before the failure on ${failed}, so every branch with the failure has it too. Name the commit that holds the cure.`); return 2 }
     }
     // An answer never wipes out the one before: a fault once called real stays that for a branch without the cure.
     writeWhole(answersFile, JSON.stringify({ ...answers, [key]: job && answers[key] ? `${said}\n${answers[key]}` : said }, null, 1))

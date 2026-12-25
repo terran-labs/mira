@@ -49,7 +49,7 @@ export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFA
  * red. "I want it to shout the day it does" (the coordinator, 24 December 2026), so it comes before everything else. Only
  * how many: the rescue's own output names them.
  */
-export const scratchedText = (count) => `${count} work branch${count > 1 ? 'es' : ''} with commits on this Mac only that nobody saves, named by the local rescue. `
+export const scratchedText = (count) => `${count} work branch${count > 1 ? 'es hold' : ' holds'} commits on this Mac only that nobody saves, so this line is red. The local rescue names ${count > 1 ? 'them' : 'it'}. `
 
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`

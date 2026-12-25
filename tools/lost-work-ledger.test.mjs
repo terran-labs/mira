@@ -260,7 +260,7 @@ test('lost work stops new work after two hours, and a run that could not see nev
   assert.equal(verdict({ branches: [branch({ labels: ['built-unshipped', 'later'] })] }).stopped, false)
   assert.equal(verdict({ treesAt: NOW - H, nexusAt: NOW - H }).headline, 'New work may start')
   // Bug: commits of a work branch were saved by nobody and shown nowhere, because a scratch worktree had closed it.
-  assert.equal(verdict({ scratched: 2 }).headline, '2 work branches with commits on this Mac only that nobody saves, named by the local rescue. New work may start')
+  assert.equal(verdict({ scratched: 2 }).headline, '2 work branches hold commits on this Mac only that nobody saves, so this line is red. The local rescue names them. New work may start')
   assert.equal(verdict({ treesAt: NOW - 7 * H, nexusAt: null }).headline, 'New work may start, but this page has no recent reading of the worktrees or the Nexus jobs')
   // The coordinator, 24 December: past a day without a look at the worktrees, nobody can say nothing is lost.
   const day = (over) => { const v = verdict({ nexusAt: NOW, ...over }); return [v.stopped, v.headline] }
@@ -596,6 +596,13 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     // after the queue has forgotten the job, also when its file passes without the test that failed.
     const cure = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure'), other = git('commit-tree', `${job.tip}^{tree}`, '-p', job.tip, '-m', 'the cure on another branch'), says = async (text) => (await ledger('--answer', job.job, text)).status
     collected(job, pass(cut)); assert.equal(await says('real: the light is wrong'), 0); assert.equal(await hidden(), 1)
+    // Bug: a commit from before the failure is in every branch that has it, so naming one let them all through.
+    const before = git('rev-parse', `${job.tip}^`), answers = join(out, 'answers.json'), saved = readFileSync(answers)
+    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${before}: it was right here` })); assert.deepEqual([asked(null), asked(cut)], [['open'], ['open']])
+    writeFileSync(answers, JSON.stringify({ [job.job]: `passed at ${job.tip}: the same commit, run again` })); assert.deepEqual([asked(null), asked(cut)], [['settled'], ['settled']])
+    writeFileSync(answers, saved)
+    const early = await ledger('--answer', `1224-093409-run-${job.tip.slice(0, 9)}`, `passed at ${before}: it was right here`)
+    assert.equal(early.status, 2); assert.match(early.stderr, /comes before the failure/)
     assert.deepEqual([await says('passed: looks fine'), await says('passed at 0123456789: looks fine'), await says(`passed at ${cure}: the light is right`)], [2, 2, 0])
     assert.equal(await hidden(), 0); collected(pass(cut)); assert.equal(await hidden(), 0)
     assert.deepEqual([asked(null), asked(cure), asked(cut), asked(other)], [['settled'], ['settled'], ['open'], ['open']])

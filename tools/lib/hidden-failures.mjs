@@ -38,7 +38,8 @@ export function answerOf(text) {
  * record knows files and not tests (#925, 24 December 2026).
  * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate, and every pass
  * @param proves (failed, pass) whether that pass was made on a commit that speaks for the failed one
- * @param holds whether a commit named as the cure is in the work asked about; the page asks about none and takes the word
+ * @param holds (cure, failed) whether a commit named as the cure is one, and is in the work asked about. The page asks
+ *   about none: it takes the word, and a "passed" that names no commit
  */
 export function hiddenFailures(jobs, { settled = {}, proves, holds = () => true }) {
   const full = (files) => files?.length > 0 && files.every((f) => /\.test\.\w+$/.test(f))
@@ -49,7 +50,7 @@ export function hiddenFailures(jobs, { settled = {}, proves, holds = () => true 
     const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], { last: said, cures, real, bound } = answerOf(settled[j.job]), check = j.failedChecks?.length > 0
     // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
     const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
-    const answered = said && !/^real\b/.test(said) && (!bound || cures.some(holds) || holds(null))
+    const answered = said && !/^real\b/.test(said) && (!bound || (cures.length ? cures : [null]).some((cure) => holds(cure, j)))
     const verdict = answered ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length && !real ? 'passed' : 'open'
     // Words that may excuse it, and nobody's answer yet. The page shows it in amber; it is still open, and `accept` refuses it.
     // A WANT_FAIL mark the collector did not take is not such a word: something beside the proof failed too.
@@ -126,7 +127,13 @@ export function readHidden(root, folder, { within = null } = {}) {
     const name = branch(failed)
     return Boolean(name) && ((names.get(pass.job) === name && !graph.ground(pass.tip)) || named(pass) === name || graph.ranOn(pass.tip, name)) && graph.here(pass.tip) && !graph.contains(failed.tip, pass.tip)
   }
-  const rows = hiddenFailures(jobs, { settled, proves, holds: (cure) => !within || graph.contains(within, graph.full(cure)) }).map((j) => ({ ...j, branch: branch(j) }))
+  const holds = (named, failed) => {
+    const cure = graph.full(named)
+    // A commit from before the failure is in every branch that has the failure, so it cures none of them.
+    if (cure && cure !== failed.tip && graph.contains(failed.tip, cure)) return false
+    return !within || graph.contains(within, cure)
+  }
+  const rows = hiddenFailures(jobs, { settled, proves, holds }).map((j) => ({ ...j, branch: branch(j) }))
   return { readAt: usable ? at(record.goodAt) : null, graph, rows, keep: worthKeeping(jobs, rows, graph) }
 }
 
