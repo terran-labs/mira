@@ -1,7 +1,7 @@
 import { CoveredPipelines } from './coveredPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
-import { CoveredClimbRun, SLICED_CLIMB_TOP, slicedClimbTo } from './coveredClimb'
+import { CoveredClimbRun, SLICED_CLIMB_TOP, holdsPendingClimb, slicedClimbTo } from './coveredClimb'
 import { longFrames } from './longFrames'
 import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
@@ -1183,6 +1183,8 @@ export class Game {
    */
   /** Optional hook telling Game that the player has not yet entered a world (pre-entry lobby). */
   isPreEntry?: () => boolean
+  /** Optional hook telling Game that the player has left the world: from the yes to Leave world, through the lobby, until a world is entered. */
+  hasLeftWorld?: () => boolean
 
   private coveredTickSkipped(rafTime?: DOMHighResTimeStamp): boolean {
     // The galaxy owns the moving picture throughout a held flight, even though its
@@ -1429,10 +1431,11 @@ export class Game {
       // in slices (takeCoveredClimb). A climb to Cinematic or Ultra is applied on the covered frame
       // by frame() and prepared in one draw just after, as in v26.11.2204 (see SLICED_CLIMB_TOP for
       // why). The climb back in play to a level just dropped from (canClimbVisible) still happens
-      // inside frame(): its pipelines are alive.
+      // inside frame(): its pipelines are alive. Once the player has left the world, a climb to
+      // Cinematic or Ultra waits (holdsPendingClimb, #1217).
       const sliced = slicedClimbTo(this.quality.governor.pendingLevel)
       const before = this.quality.governor.level
-      this.quality.holdPendingClimb = sliced
+      this.quality.holdPendingClimb = holdsPendingClimb(this.quality.governor.pendingLevel, this.hasLeftWorld?.() ?? false)
       this.quality.deferPixelRatio = true
       this.quality.frame(metrics, view === 'playing')
       const lost = (this.renderer as unknown as GuardedRenderer)._isDeviceLost
