@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, cubeTexture, float, max, mix, positionWorldDirection, smoothstep, uniform, uniformArray, vec3, vec4 } from 'three/tsl'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
+import { postCloudHandover } from '../../fx/post/params'
 import type { AlienSkyMesh } from './AlienSkyMesh'
 import { evenClouds, paintedCloudsHidden } from './evenClouds'
 
@@ -63,7 +64,10 @@ export function skyRefreshDue(dot: number, sunY: number, elapsed: number, qualit
   return elapsed >= (dot < COS_BIG_JUMP ? 2 / (quality > 1 ? quality : 1) : 4)
 }
 
-/** How long the reflections take to follow the clouds from painted to volume and back: the clouds' own fade (post.cloudHandover, #824). */
+/**
+ * How long the reflections take to follow the clouds from painted to volume and back where the clouds themselves swap
+ * at once (post.cloudHandover at 0). Where the clouds fade, the reflections take as long as they do.
+ */
 const CLOUD_EASE_SECONDS = 0.6
 
 function target(mips: boolean, depthBuffer = false) {
@@ -292,7 +296,7 @@ export class SkyEnvironmentMap {
       // The volume clouds came or went: a still sun would keep the other sky in the reflections. The clouds
       // overhead fade, so what mirrors them is eased as well: laid in at once, the shapes jumped on still water.
       this.dirty = true
-      this.easeLeft = CLOUD_EASE_SECONDS
+      this.easeLeft = postCloudHandover.value || CLOUD_EASE_SECONDS
       this.sinceRound = 0
     }
     if (immediate) {
@@ -365,8 +369,12 @@ export class SkyEnvironmentMap {
         this.filterCamera.update(renderer, this.filter)
         this.nextLod++
       } while ((immediate || !this.ready) && this.nextLod <= LAST_LOD)
-      if (this.nextLod > LAST_LOD && this.easeLeft > 0) this.nextLod = 0
-      else if (this.nextLod > LAST_LOD) {
+      if (this.nextLod > LAST_LOD && this.easeLeft > 0) {
+        // The next round. A sun on the move is followed during an ease as at any other time.
+        this.nextLod = 0
+        const sun = this.sky.sunDirection.value
+        this.dirty = skyRefreshDue(this.capturedSun.dot(sun), sun.y, this.elapsed, quality)
+      } else if (this.nextLod > LAST_LOD) {
         this.nextLod = -1
         if (!this.ready) this.scene.environment = this.target.texture
         this.stats.captures++
