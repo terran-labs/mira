@@ -867,28 +867,38 @@ export class FarView {
   }
 
   /**
-   * Turn the far stars to that world's sun and leave the picture alone: they are not in it, the
-   * opening's shader sets them. So they turn on between two calls of `setSun`, in every tier.
+   * Turn the far stars, planets and the sun's disc to that world's sun and leave the picture alone: they are not in
+   * it, the opening's shader sets them. So they go on between two calls of `setSun`, in every tier.
    */
   turnStars(sun: readonly [number, number, number]): void {
     if (!this.dest || this.skyKey === '') return
     this.starSun = sun
-    const f = farStarFrame(farRecipe(this.dest), sun, this.sunPlace ?? undefined)
-    this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
   }
 
-  /** Stand that world's planets in its sky for the eye as it is now. `toRing`: from the eye to the middle of the opening. */
-  private setPlanets(camera: THREE.PerspectiveCamera, toRing: THREE.Vector3, filling: boolean): void {
+  /**
+   * Stand that world's sun, stars and planets in its sky for the eye as it is now, carried through the arch: where that
+   * world shows them once the driver is through. Its light on the land is the arch's own and is left alone. `toRing`: from the eye to the middle of the opening.
+   */
+  private setSky(camera: THREE.PerspectiveCamera, toRing: THREE.Vector3, filling: boolean): void {
     const shown = this.dayShown
     if (!shown) { this.planets.none(); return }
+    // The sun handed in last is the wanted world's, and the one on show may still be the world before it.
+    const sun: ArrayLike<number> = shown.dest === this.dest && this.starSun ? this.starSun : this.dayNow.at.sun, place = this.sunPlace
+    const turned = (sky: { sun: ArrayLike<number>; stars: readonly number[] }): void => {
+      const f = sky.stars
+      this.uOpenSun.value.fromArray(sky.sun)
+      this.uStarTurn.value.multiplyMatrices(this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]), this.turn)
+    }
+    // Until the far arch has its place there is no telling where a planet stands: the bare hour's sun and stars are shown.
+    if (!place) { this.planets.none(); turned({ sun, stars: farStarFrame(farRecipe(shown.dest), [sun[0], sun[1], sun[2]]) }); return }
     const [screen, ring] = this.sights, lens = camera.projectionMatrix.elements, off = toRing.length(), reach = this.sphere.radius
     // A sight line that leans on the opening's surface sees a little past either.
     const lean = this.pool.lean * POOL_STEEPEST
     screen.axis.copy(this.farLook); screen.angle = Math.atan(Math.hypot(1 / lens[0], 1 / lens[5])) + lean
     ring.angle = filling || off <= reach ? Math.PI : Math.asin(reach / off) + lean
     ring.axis.copy(toRing).divideScalar(Math.max(off, 1e-6)).applyMatrix3(this.turn)
-    // The sun handed in last is the wanted world's, and the one on show may still be the world before it.
-    this.planets.set(shown.dest, shown.dest === this.dest && this.starSun ? this.starSun : this.dayNow.at.sun, this.sunPlace, this.farEye, this.farRadius, this.sights)
+    this.planets.set(shown.dest, sun, place, this.farEye, this.farRadius, this.sights)
+    turned(this.planets)
   }
 
   /** True while the opening shows a painted picture, whose light is painted anew for a moved sun. */
@@ -1011,7 +1021,6 @@ export class FarView {
     const r1 = near.right, u1 = near.up, n1 = near.n, r2 = far.right, u2 = far.up, n2 = far.n
     const t = this.turn.elements // column major: turn = -r2 r1^T + u2 u1^T - n2 n1^T
     for (let c = 0; c < 3; c++) for (let r = 0; r < 3; r++) t[c * 3 + r] = -r2[r] * r1[c] + u2[r] * u1[c] - n2[r] * n1[c]
-    this.uStarTurn.value.multiplyMatrices(this.starFrame, this.turn)
 
     const fill = filling && front < HOLD_AT_ONCE ? 1 : Math.min(1, Math.max(0, this.fill))
     this.uFill.value = fill
@@ -1074,7 +1083,7 @@ export class FarView {
     const rows = this.renderer.getDrawingBufferSize?.(this.v2d.set(0, 0)).y
     this.uPoolGrain.value = rows ? 2 * Math.max(Math.hypot(a, b, depth), 1) / (camera.projectionMatrix.elements[5] * rows) : 0.05
     this.mirrorSky(exposure)
-    this.setPlanets(camera, this.v.set(-dx, -dy, -dz), filling)
+    this.setSky(camera, this.v.set(-dx, -dy, -dz), filling)
     const turned = this.shownFront !== this.front
     // Every line of sight goes through the opening, under its crown, until the view is held over the screen.
     this.trimGround(sill + (filling ? Math.max(H, over) : H), Math.max(FAR_PICTURE_BACK, filling ? Math.hypot(a, depth) : 0))
@@ -1591,9 +1600,6 @@ export class FarView {
     const round = Number.isFinite(this.farRadius) && this.farRadius > 0
     this.uRadius.value = round ? this.farRadius : 1e9
     this.uInvR.value = round ? 1 / this.farRadius : 0
-    const f = day.sky.stars.frame
-    this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8])
-    if (this.starSun) this.turnStars(this.starSun)
     if (!slide) { this.rest(); this.paintDirty = true; return }
     this.fade = 0
     // The painter needs the new light now, while the opening still shows the old one.
@@ -1631,12 +1637,11 @@ export class FarView {
     this.shade.blend = k
   }
 
-  /** And in the opening, which sets the sky, its sun, its cloud and its stars behind the land. */
+  /** And in the opening, which sets the sky, its sun's light, its cloud and its stars behind the land. Where they stand is `setSky`'s. */
   private lightOpening(k: number): void {
     const { dayWas: was, dayNow: now } = this, at = slideNumbers(was.at, now.at, k, this.lit)
     slideSky(was.sky, now.sky, k, this.openSky.image.data as Uint16Array)
     this.openSky.needsUpdate = true
-    this.uOpenSun.value.fromArray(at.sun)
     this.uOpenDisc.value.fromArray(at.keyLight).multiplyScalar(at.sunUp[0])
     this.uOpenSide.value.fromArray(at.side)
     this.farExposure = this.uOpenExpose.value = at.exposure[0]

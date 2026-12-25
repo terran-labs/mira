@@ -1,12 +1,13 @@
 /**
- * World arch (#993): the next world's planets and moon, in the sky behind the opening.
+ * World arch (#993): the next world's planets and moon, in the sky behind the opening, and where its sun and stars stand there.
  *
  * Which bodies there are, where each stands, how large it is and how much of it is lit comes from the
  * function the game's own sky asks (`surfaceSky`), and each is drawn by that sky's own disc and glow
  * (AlienSkyMesh.ts). So the planet in the ring is the one that hangs there once the driver is through.
  *
- * They are placed for the eye as it is carried through the arch and not for the arch itself: these worlds
- * are small, and on one four kilometres round eleven metres turn the sky by a degree.
+ * All of them are placed for the eye as it is carried through the arch and not for the arch itself: these worlds
+ * are small, and on one two kilometres round six metres turn the sky by a degree. The land's light and shade are
+ * worked out for the arch and stay so, or they would crawl over the ground as the driver comes nearer.
  *
  * Every form of the view takes its sky from the opening's shader, so these few lines there serve the
  * painted one as well as the live. The land covers a planet as it covers the sun; its light comes through
@@ -26,9 +27,10 @@ import { setBodyDisc, type SkyBody } from '../sky/bodyDisc'
 import { dayNow } from '../sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky } from '../sky/ephemeris'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, atmoMarch, createAtmoRay, limbSine } from '../sky/planetaryAtmo'
-import { luminance, nightAmount, solarCoordinates, twilightAmount, wrapHour, type Vec3 } from '../sky/skyMath'
+import { luminance, nightAmount, solarCoordinates, sunDirection, twilightAmount, wrapHour, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../sky/skyParams'
 import { skyBodyStyleForId, skyPlanetMaps, skyPlanetMapsDrawn } from '../sky/skyPlanetAtlas'
+import { starFrame } from '../sky/terminator'
 import { archWorldRecipe, archWorldSettings } from './archGround'
 import type { ArchDestination } from './contract'
 import { farHourOf } from './farLight'
@@ -70,12 +72,14 @@ export class FarPlanets {
   bodies: readonly SkyBody[] = []
   /** Those of them on show, in the shader's order. */
   readonly shown: SkyBody[] = []
+  /** Toward that world's sun, and the turn of its stars (`starFrame`), for that eye. */
+  readonly sun: Vec3 = [0, 1, 0]
+  readonly stars: number[] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
   private place: Place | null = null
   /** The hour at the arch as it was last told, when that was, and how fast it had come from the one before: hours, seconds, hours a second. */
   private readonly told = { hour: NaN, at: 0, pace: 0 }
   private readonly here = { longitude: 0, latitude: 0 }
   private readonly there = { longitude: 0, latitude: 0 }
-  private readonly sun: Vec3 = [0, 0, 0]
   private readonly toward: Vec3 = [0, 0, 0]
   private readonly ray = createAtmoRay()
   private readonly v = new THREE.Vector3()
@@ -96,22 +100,23 @@ export class FarPlanets {
   /** How many are on show; what a planet keeps of its light by day behind a whole sky of air; how strongly a moon glows; and the sine of the horizon. */
   private readonly uSky: N = uniform(new THREE.Vector4(0, 1, 0, 0))
 
-  /** Nothing is known of that sky yet. */
+  /** No planets: that sky has none, or nobody knows yet from where on that world it is seen. */
   none(): void { this.bodies = []; this.shown.length = 0; this.uSky.value.x = 0 }
 
   /**
-   * Set them for this frame. `sun` is toward that world's sun from `site` (its x and z; absent, from the world's origin), which says
-   * what hour it is; `eye` is the driver's, carried through the arch; `radius` the planet's; and only what stands in all of `sights` is drawn.
+   * Set them for this frame. `sun` is toward that world's sun from `site` (its x and z), which says what hour it is; `eye` is the driver's, carried through the arch; `radius` the planet's; and only what stands in all of `sights` is drawn.
    */
-  set(dest: ArchDestination, sun: ArrayLike<number>, site: readonly [number, number] | null, eye: THREE.Vector3, radius: number, sights: readonly FarSight[], now = dayNow()): void {
+  set(dest: ArchDestination, sun: ArrayLike<number>, site: readonly [number, number], eye: THREE.Vector3, radius: number, sights: readonly FarSight[], now = dayNow()): void {
     if (this.place?.dest !== dest) { this.place = placeOf(dest); this.told.hour = NaN }
     const { recipe, size, scale, tilt, azimuth, on } = this.place, { here, there, toward, ray, shown } = this
-    if (!on) { this.none(); return }
-    solarCoordinates(site?.[0] ?? 0, site?.[1] ?? 0, size, scale, tilt, here)
+    solarCoordinates(site[0], site[1], size, scale, tilt, here)
     solarCoordinates(eye.x, eye.z, size, scale, tilt, there)
     toward[0] = sun[0]; toward[1] = sun[1]; toward[2] = sun[2]
     const hour = wrapHour(this.hourNow(farHourOf(toward, azimuth), now) + (there.longitude - here.longitude) * HOURS)
-    this.bodies = surfaceSky(recipe.id, now, hour, there.latitude * DEGREES, azimuth, this.sun, there.longitude)
+    const latitude = there.latitude * DEGREES
+    starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour, this.stars)
+    if (!on) { sunDirection(hour, latitude, azimuth, this.sun); this.none(); return }
+    this.bodies = surfaceSky(recipe.id, now, hour, latitude, azimuth, this.sun, there.longitude)
     // From here on as Environment.ts and the sky's shader have it.
     const horizon = -limbSine(radius, Math.max(eye.y, ATMO_MIN_ALTITUDE)), high = this.sun[1], atmo = farAtmo(recipe)
     const byDay = Math.min(1, Math.max(0, (high + 0.1) / 0.45)), glow = atmo && skyAtmoOptics.value > 0 ? Math.max(nightAmount(high), Math.min(1, twilightAmount(high) * 0.55)) : 0
