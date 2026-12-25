@@ -105,6 +105,7 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
           if (i && (Math.hypot(x-beforeX,y-beforeY,z-beforeZ) > 6/hz || Math.cos(yaw-beforeYaw)<.9))
             throw Error(role+' jumped at '+i)
           const h = ground(x,z)
+          if (role==='owl' && y-h>.3 && a.look.open<.99) throw Error('the owl rises on folded wings at '+i)
           if (y<h || h<=lavaSurfaceAt(data.lava,x,z,0)) throw Error(role+' entered the ground or liquid')
           const ix = Math.round((x+data.size/2)/data.cell), iz = Math.round((z+data.size/2)/data.cell)
           if (data.roadDist[iz*data.resolution+ix] <= ROAD_FLAT_HALF) throw Error(role+' entered the road')

@@ -199,6 +199,12 @@ it('keeps the owl planted through a bob and head turn and opens each wing indepe
       const right = bounds(tier)
       expect(right.max.z).toBeGreaterThan(initial.max.z)
       expect(right.min.z).toBeCloseTo(initial.min.z)
+      // Its wings are out before it leaves the ground, and it still stands on its feet.
+      model.pose({ ...rest, open: 1 })
+      const ready = bounds(tier)
+      grounded(ready)
+      expect(ready.min.z).toBeLessThan(initial.min.z)
+      expect(ready.max.z).toBeGreaterThan(initial.max.z)
       for (const flap of [-1,0,1]) {
         model.pose({ ...rest, flight: 1, flap })
         const wing = bounds(tier)

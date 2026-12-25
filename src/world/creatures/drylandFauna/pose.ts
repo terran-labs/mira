@@ -24,7 +24,7 @@ export function newFrame() {
     look: {
       yaw: 0, pitch: 0, blink: 0, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0,
       hop: 0, phase: 0, steer: 0, earSettle: 0, tuftLift: 0, upright: 0, groom: 0,
-      bob: 0, flight: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
+      bob: 0, flight: 0, open: 0, flap: 0, stretchLeft: 0, stretchRight: 0,
       walk: 0, stand: 0, yip: 0, greet: 0, tilt: 0,
       travel: 0, strides: 0, distance: 0, arc: 0, turn: 0, spring: 0, slopeX: 0, slopeZ: 0,
       gather: 0, push: 0, land: 0, flick: 0, recline: 0, frontStretch: 0, backStretch: 0,
@@ -114,7 +114,9 @@ function town(site: DrylandPlan, role: Role, t: number, now: Moment, out: Frame)
     out.y = MOUND_HEIGHT+.82*fly
     out.yaw += PI*.5 + (t<16 ? -1 : 1)*PI*.5*interval(leg,5,10,.95)
     p.flight = ease((fly-.15)/.85)
-    p.flap = Math.sin(TAU*6*t)
+    // It leaves the ground on open wings and folds them only when it stands again. The beats begin as it lifts off.
+    p.open = interval(leg,5.5,9.3,.34)
+    p.flap = Math.sin(TAU*6*t)*ease(fly/.25)
     // One long look across the mound. Pause low before rising again.
     p.bob = interval(leg,.9,3.2,.84)
     p.stretchLeft = interval(t,11,14,.9)

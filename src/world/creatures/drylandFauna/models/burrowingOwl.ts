@@ -144,7 +144,7 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
   return {
     nose,length:.24,
     pose(p) {
-      const fly = p.flight, dip = p.bob*(1-fly)
+      const fly = p.flight, open = Math.max(fly,p.open ?? 0), dip = p.bob*(1-fly)
       pelvis.position.y = 13.7-2.17*dip
       pelvis.rotation.z = -.84*fly-.11*dip
       chest.rotation.z = -.29*fly-.16*dip
@@ -157,17 +157,17 @@ export const burrowingOwl: DrylandBuilder<OwlPose> = (ctx,root) => {
       }
       placeOf(chest,frame,point,parent)
       for (const {arm,elbow,wrist,mantle,coverts,s} of wings) {
-        const stretch = (s<0 ? p.stretchLeft : p.stretchRight)*(1-fly)
-        const fold = 1-fly-stretch
+        const stretch = (s<0 ? p.stretchLeft : p.stretchRight)*(1-open)
+        const fold = 1-open-stretch
         // Fold the elbow towards the breast and the wrist back towards
         // the tail. Each target is absolute, so length stays constant.
-        const beat = fly*p.flap
+        const beat = open*p.flap
         local.copy(parent)
         mantle.scale.x = 1-.56*fold
         coverts.scale.x = 1-.36*fold
         wrist.scale.x = 1-.55*fold
         function bend(bone: T.Group, tuck: number, sweep: number, lift: number, flex: number, camber: number) {
-          angles.set(s*(fold*tuck-stretch*lift-beat*flex+fly*camber),0,sweep*fold-.24*fly,'ZXY')
+          angles.set(s*(fold*tuck-stretch*lift-beat*flex+open*camber),0,sweep*fold-.24*open,'ZXY')
           absolute.setFromEuler(angles)
           bone.quaternion.copy(local).invert().multiply(absolute)
           local.copy(absolute)

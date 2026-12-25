@@ -5,12 +5,13 @@ import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
 import type { GroundNode } from '../material'
 
 /** The outdoor part of the ground's night minimum. Do not bind the cave
- * access field on exposed walls. Only add what the sky leaves unlit. */
-export function outdoorMinimum(viewNormal: GroundNode) {
+ * access field on exposed walls. Only add what the sky leaves unlit. `albedo` is the
+ * surface's own colour, unless it is to be filled as another one is (#863). */
+export function outdoorMinimum(viewNormal: GroundNode, albedo: GroundNode = diffuseColor.rgb) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
   const open = openGroundMinimumRadiance.mul(form).toVar()
   const weights = vec3(0.2126, 0.7152, 0.0722)
-  const already = dot(diffuseColor.rgb, weights).mul(nightGroundLightU)
+  const already = dot(albedo, weights).mul(nightGroundLightU)
   const openLum = dot(open, weights).max(1e-6)
   return { form, floor: open.mul(float(1).sub(already.div(openLum)).clamp(0, 1)) }
 }

@@ -54,6 +54,8 @@ export interface JerboaPose extends Gaze, Slope {
 export interface OwlPose extends Gaze {
   bob: number
   flight: number
+  /** How far the wings are out, 0 to 1. They open on the ground, before it flies. Never less than `flight`. */
+  open?: number
   flap: number
   stretchLeft: number
   stretchRight: number

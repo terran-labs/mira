@@ -109,7 +109,7 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
     const spread = role === 'owl' ? fit([-1, 0, 1].map(flap => ({ flight: 1, flap }))) : undefined
     root.userData.shieldBounds = bounds
     const actor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
-    const open = spread && (() => { shieldBetween(folded,spread,frame.look.flight,bounds); actor.radius = bounds.radius })
+    const open = spread && (() => { shieldBetween(folded,spread,frame.look.open,bounds); actor.radius = bounds.radius })
     return { ...rig, bounds, actor, open, shield: createCreatureShieldState(), visual: new CreatureShieldVisual(scene) }
   })
   let disposed = false, warming = false

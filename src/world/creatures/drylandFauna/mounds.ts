@@ -7,7 +7,7 @@
  * and more of the sand between them. Those gaps are cut out, not see-through, so the banks stay one solid draw.
  */
 import * as T from 'three/webgpu'
-import { attribute, Fn, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraViewMatrix, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
@@ -87,18 +87,18 @@ function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boole
   const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
   // Crumbs a centimetre or two across go before they are smaller than a pixel.
   const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
-  const soil: N = Fn(() => {
-    const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
-    const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
-    return vec4(vec3(ground?.col ?? sand).mul(mix(vec3(1),fresh,dug)).mul(float(1).sub(deep.mul(.8))),mix(ground?.roughness ?? float(.9),float(.96),dug))
-  })()
-  material.colorNode = soil.xyz
-  material.roughnessNode = soil.w
+  const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
+  const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
+  const bare: N = vec3(ground?.col ?? sand).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
+  material.colorNode = bare.mul(tint).mul(float(1).sub(deep.mul(.8)))
+  material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
   // Little of the sky reaches the bottom of the burrow, by day or by night.
   material.aoNode = float(1).sub(deep.mul(.88))
-  // The least light open ground has at night: the terrain's own.
-  material.emissiveNode = outdoorMinimum(normalView).floor.mul(float(1).sub(deep))
+  // The least light open ground has at night: what the level ground round it gets, darkened as its earth is. Asked for
+  // its own colour and slope, a bank would be filled up with grey just because it is darker, and stand out pale.
+  const up: N = cameraViewMatrix.mul(vec4(0,1,0,0)).xyz.normalize()
+  material.emissiveNode = outdoorMinimum(up,bare).floor.mul(tint).mul(float(1).sub(deep))
   // Clods lie thick at first and thin out to single crumbs. Nothing is left at the last ring.
   material.maskNode = clods.mul(.62).add(crumbs.mul(.38)).mul(.62).add(.5).greaterThan(kind.w.negate().mul(1.12).sub(.06))
   applyCurve(material)
@@ -137,7 +137,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
           pos.push(p.x-site.x,y-site.floor,p.z-site.z)
           kind.push(dug,rock,up.y,deep)
-          grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,.42,.56))
+          grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,BROW,.54))
           if (!j) continue
           const b = row+i, c = row+(i+1)%n
           if (previousCount === 1) indices.push(row-1,c,b)
