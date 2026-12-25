@@ -882,10 +882,12 @@ export class Underwater {
     const initFrozen = params.get('world.seaFrozen')?.value === true
     const initLook = Number(params.get('terrain.look')?.value ?? -1)
     const initCamKind = terrain.liquidKindAt?.(game.camera.position.x, game.camera.position.z) ?? null
-    this.waterInGraph = (!initDry && initSeaKind === 1 && !initFrozen) || initCamKind === 'water'
-    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
-    this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.waterInGraph = (!initDry && initSeaKind === 1 && !initFrozen) || initCamKind === 'water' || liquidsAhead.water
+    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
+    this.mireInGraph = this.waterInGraph && (initLook === MIRE_LOOK || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
+    // The sky's reflection is drawn under an entry's cover before this system's own turn there.
+    if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
     setLensCamera(game.camera)
   }
 
