@@ -17,6 +17,8 @@ import { createCampFire } from './fire'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
+import { createCampCelebration } from './celebration'
+import { keystoneCelebrationFor } from '../creatures/celebrations'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
@@ -46,9 +48,20 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
   const fire = createCampFire({ seed, mobile, ground, worldSize: size,
     surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
-  camp.add(objects.root, fire.root)
+  const celebration = createCampCelebration({
+    seed,
+    mobile,
+    ground,
+    initialCycle: keystoneCelebrationFor('glacial-yeti'),
+    onRebuild: rebuilt => {
+      fire.warm(rebuilt, 13)
+      markStaticCurveTree(rebuilt)
+    },
+  })
+  camp.add(objects.root, celebration.root, fire.root)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
+  fire.warm(celebration.root, 13)
   fire.warm(family.group)
   markStaticCurveTree(camp)
   game.scene.add(camp)
@@ -114,6 +127,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
     objects.update(room, night, detail, look)
+    celebration.update(room, night, detail, keystoneCelebrationFor('glacial-yeti'))
     fire.update(room, night, detail, look)
 
     const shown = family.shownSeconds
@@ -153,6 +167,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
       camp.removeFromParent()
       retire(camp)
       fire.dispose()
+      celebration.dispose()
       objects.dispose()
       camp.clear()
       meshes.length = 0
