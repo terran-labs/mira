@@ -107,8 +107,10 @@ const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
 const STANDING_REACH = 420
 /** How far beyond its edge a standing thing is kept clear of, m; the route planner (nav/grid.ts) keeps the same. */
 const STANDING_MARGIN = 14
-/** The same for one part of a base, m: a jet's half span and a little. */
+/** The same for one part of a base, a rock or a pier, m: a jet's half span and a little. */
 const PART_MARGIN = 7
+/** Rocks, piers and the monument are listed this far round, m: as far as a pilot reads the ground ahead. */
+const SOLID_REACH = 260
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
 const FLEE_COS = FLEE_TURNS.map(a => Math.cos(a))
 const FLEE_SIN = FLEE_TURNS.map(a => Math.sin(a))
@@ -429,6 +431,7 @@ export class Mind {
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
     goal.reverse = false
+    goal.placeAt = undefined; goal.rests = false
     if (this.pilot.profile.flies) goal.standing = this.standingNear(here)
     const invFlatF = 1 / (Math.sqrt(this.forward.x * this.forward.x + this.forward.z * this.forward.z) || 1)
     const fwdX = this.forward.x * invFlatF, fwdZ = this.forward.z * invFlatF
@@ -444,6 +447,7 @@ export class Mind {
     const act = this.activity
     this.wildlifeObs.count = 0
     if (act.kind === 'pause') {
+      goal.placeAt = 0; goal.rests = true
       goal.x = here.x + this.forward.x * 10; goal.z = here.z + this.forward.z * 10; goal.speed = 0; goal.stopWithin = 1e6
       if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
     } else if (act.kind === 'donut') {
@@ -468,6 +472,10 @@ export class Mind {
         this.followDest.x = wrap ? nearestImage(rawL.x, here.x, wrap) : rawL.x
         this.followDest.z = wrap ? nearestImage(rawL.z, here.z, wrap) : rawL.z
         target = this.followDest
+      }
+      if (this.pilot.profile.flies && target !== here) {
+        goal.placeAt = Math.hypot(target.x - here.x, target.z - here.z)
+        goal.rests = act.kind === 'hold'
       }
       this.aimFor(here, target, speed, dt)
       let aimX = this.waypoint?.x ?? target.x, aimZ = this.waypoint?.z ?? target.z
@@ -1333,7 +1341,7 @@ export class Mind {
   }
 
   /**
-   * The space bases, arches and the like a flying bot may cross soon, for its pilot to climb over or
+   * The space bases, arches, rocks and the like a flying bot may cross soon, for its pilot to climb over or
    * go round (#1208): the terrain under them says nothing of them. A base it only passes is one hill.
    * A base it is in, or that its place is in (somebody to keep up with, a hill to hold, a sight), is its
    * separate towers, decks and roads, each at its own height, so that it comes down between them.
@@ -1348,21 +1356,22 @@ export class Mind {
     for (const o of this.terrain.staticObstacles?.() ?? []) {
       if (o.groundOnly && !among) continue
       const x = wrap ? nearestImage(o.x, here.x, wrap) : o.x, z = wrap ? nearestImage(o.z, here.z, wrap) : o.z
-      const r = o.radius + (o.groundOnly ? PART_MARGIN : STANDING_MARGIN), dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
-      if (!o.groundOnly) among = false
-      if (apart > (STANDING_REACH + r) * (STANDING_REACH + r)) continue
-      const under = here.y < o.topY, leaving = dx * this.forward.x + dz * this.forward.z < 0
-      if (o.groundOnly) {
-        if (under && apart < o.radius * o.radius) continue
-      } else {
+      const whole = Boolean(o.airOnly && !o.groundOnly), far = whole || Boolean(o.groundOnly)
+      const r = o.radius + (whole ? STANDING_MARGIN : PART_MARGIN), reach = (far ? STANDING_REACH : SOLID_REACH) + r
+      const dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
+      if (whole) among = false
+      if (apart > reach * reach) continue
+      const under = here.y < o.topY
+      if (whole) {
+        const leaving = dx * this.forward.x + dz * this.forward.z < 0
         among = under && apart < (leaving ? r * r : o.radius * o.radius)
         if (!among && place) {
           const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
           among = px * px + pz * pz < r * r
         }
         if (among) continue
-      }
-      this.standing.push({ x, z, r, topY: o.topY })
+      } else if (under && apart < o.radius * o.radius) continue
+      this.standing.push({ x, z, r, topY: o.topY, far })
     }
     return this.standing
   }
