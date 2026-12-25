@@ -13,11 +13,13 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
 import { sierraWorld } from './sierraWorlds'
 
-// What a player would see as a bug: two players in one room who disagree about where an animal goes, or an animal that will
-// not step aside because it stands off its own walking map. In the preview, on 24 December 2026, planning the polar bears
-// moved the corner of the Yeti family's map in 9 or 10 of 96 runs, and the family lost the way to its camp (#1144).
-// So every plan is copied as it is made, and read again after all the others have been made: it must be what it was, field
-// for field, and what the first one was.
+// What a player would see as a bug: an animal that will not step aside, or loses its way, because its walking map took
+// another family's corner; or two players who disagree about where an animal goes. In the preview a Yeti family lost the
+// way to its camp like that (#1144): seen only in Node 24.18 with both of its optimising compilers on; not reproduced
+// outside the game; not seen in a browser.
+// This checks the shape and does not prove the cure: every map keeps a corner of its own, and a plan is the same however
+// often it is made and whatever is planned after it, field for field. The plans came out the same on the old planner too,
+// 48 runs of 48.
 
 const ROUNDS = 8, SEED = 373048
 
@@ -54,6 +56,12 @@ function differs(a: unknown, b: unknown, at = ''): string | undefined {
   if (!Object.is(a, b)) return `${at}: ${a} and ${b}`
 }
 
+/** Every walking map in what a planner returned. */
+function mapsIn(plan: unknown): { corner?: Float64Array }[] {
+  const { groups } = ((plan as { plan?: unknown }).plan ?? plan) as { groups?: { grid?: { corner?: Float64Array } }[] }
+  return (groups ?? []).flatMap(group => group.grid ? [group.grid] : [])
+}
+
 function planners(): [string, () => unknown][] {
   const alpine = planetById('alpine')!, obsidian = planetById('obsidian')!
   const lake = sierraWorld(SEED, 1), { frame, world } = lake
@@ -70,7 +78,7 @@ function planners(): [string, () => unknown][] {
   ]
 }
 
-it('plans every walking family the same however often it is planned, and planning one leaves the others as they were', () => {
+it('gives every walking map a corner of its own, and plans every family the same each time', () => {
   const all = planners(), made: { name: string; plan: unknown; then: unknown; first: unknown }[] = [], first = new Map<string, unknown>()
   for (let round = 0; round < ROUNDS; round++) for (const [name, make] of all) {
     const plan = make(), then = copy(plan)
@@ -82,4 +90,9 @@ it('plans every walking family the same however often it is planned, and plannin
     return [...later ? [`${turn}, changed after it was planned: ${later}`] : [], ...other ? [`${turn}, planned another way: ${other}`] : []]
   })
   expect(wrong).toEqual([])
+  // Two maps never share the array their corners are kept in.
+  const corners = made.flatMap(({ plan }) => mapsIn(plan)).map(map => map.corner)
+  expect(corners.length).toBeGreaterThanOrEqual(2 * ROUNDS)
+  for (const corner of corners) expect(corner).toBeInstanceOf(Float64Array)
+  expect(new Set(corners).size, 'maps that share a corner').toBe(corners.length)
 }, 120_000)

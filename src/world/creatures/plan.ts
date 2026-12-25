@@ -210,10 +210,9 @@ export type CreatureGrid = Grid
 interface Grid {
   n: number; cell: number
   /**
-   * World x and z of its corner, in an array of its own. As two loose numbers here, two maps made by the same line came to
-   * share one stored number, so planning the second moved the first; an array of its own cannot be shared. The Yeti family
-   * lost its way to its camp by it in 9 or 10 of 96 runs, in Node 24.18; never with either of the engine's two optimising
-   * compilers off, 96 runs each. Whether a browser does it is not known (#1144).
+   * World x and z of its corner, in an array of its own. As two loose numbers here, the maps of two families planned one
+   * after the other were found sharing one stored number, so planning the second moved the first (#1144). Seen only in Node
+   * 24.18 with both of its optimising compilers on; not reproduced outside the game; not seen in a browser.
    */
   corner: Float64Array
   /** Metres to the nearest blocked cell, 0 when blocked. */
