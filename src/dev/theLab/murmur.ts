@@ -16,11 +16,13 @@
  *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
  *   murmurView=among          fly inside the flock at the drawing's place, to see birds thin round the camera
  *   murmurHeight=<metres>     fly the vehicle this high (for aircraft)
+ *   murmurBirds=<count>       draw this many birds: the laboratory applies no graphics level of its own
  */
 import * as THREE from 'three/webgpu'
 import { positionWorld, sin, uniform, vec3, mix } from 'three/tsl'
 import { gameVehicles } from '../vehicleLab/exhibits/gameVehicles'
 import type { LabState } from '../vehicleLab/types'
+import { params } from '../../../shared/params'
 import { Murmur } from '../../world/murmur/Murmur'
 import { murmurBirdSize, murmurBirds, murmurDrawingScale } from '../../world/murmur/params'
 import { T_GATHER, type MurmurPerson } from '../../world/murmur/score'
@@ -46,6 +48,7 @@ export const exhibits: Exhibit[] = [{
     const height = Number(query.get('murmurHeight') ?? 0) || 0
     const view = query.get('murmurView')
     const stepped = query.get('murmurStep') === '1'
+    if (query.has('murmurBirds')) params.set(murmurBirds.def.id, Number(query.get('murmurBirds')))
 
     const object = new THREE.Group()
     model.setLod?.(0)
