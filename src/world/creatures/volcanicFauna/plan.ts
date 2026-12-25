@@ -73,7 +73,7 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
       if (safe(a, b, offRoad, inView)) return [a, b]
     }
   }
-  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, tries: 60 },
+  const first = arrival?.settle('basalt tortoises', { size: TORTOISE_SIZE, room: HALF_BANK + 3, drawn: 85, onward: 75, tries: 400 },
     place => bankAt(place, hash2(1, 4, seed), true))
   if (first) return first
   // Fire's base fills the first view. Then the nearest level ground beyond all that was graded for it, a short drive off.

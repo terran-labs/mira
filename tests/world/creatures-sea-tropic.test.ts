@@ -3,10 +3,13 @@
  *
  * Bugs these catch: a home on dry land, inside a wreck or in a sea of lava or ice; two players seeing an animal in
  * different places; animals that move while the game is paused; a hole in a skin where a fin grows; a pipeline left out of
- * the loading cover; a family still drawn, warmed or reported after its world is gone.
+ * the loading cover; a family still drawn, warmed or reported after its world is gone; a frame that throws because the sea
+ * was drained; a lit force field left standing where nobody is; a whole sea lost because one animal could not be built.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { faunaRange } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { setWorldVehicles } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
@@ -34,6 +37,7 @@ function worldFor(planet: string, seed: number) {
   return { data: sharedTerrain(seed, currentTerrainSettings()), sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
 }
 afterEach(() => {
+  params.set('fauna.range', faunaRange.def.default)
   setWorldVehicles(() => [])
   setDayClock(() => Date.now() / 1000)
   applyPlanet('volcanic', 1)
@@ -50,35 +54,63 @@ const fish: TropicSeaPart = ({ group, coat, fields }) => {
   swimBody(coat, body, [[-0.8, 0, 0.03, 0.02], [-0.4, 0, 0.1, 0.07], [0, 0, 0.18, 0.12], [0.4, 0, 0.14, 0.1], [0.7, 0, 0.04, 0.03]], grey, [
     { from: 2, to: 3, angle: Math.PI / 2, sections: [[0.2, 0, 0.1, 0.12, 0.03], [0.1, -0.02, 0.3, 0.06, 0.015], [0.02, -0.04, 0.45, 0.02, 0.005]], paint: grey, ...swimArm(chest, -0.05, 0, 0.1, 0, 0, 0.2) },
   ])
-  const pose = newSwimPose(), field = newShielded()
-  const place = (t: number, plan: ReturnType<typeof planTropicSea>) => dwellerPose(plan.octopuses.dwellers[0], plan.bed, 0.8, t, pose)
+  const pose = newSwimPose(), asked = newSwimPose(), field = newShielded()
+  let home = false
   return {
     update(frame, plan) {
-      place(frame.t, plan)
+      const den = plan.octopuses.dwellers[0]
+      home = root.visible = den !== undefined
+      if (!den) return
+      dwellerPose(den, plan.bed, 0.8, frame.t, pose)
       const x = nearX(frame, pose.x), z = nearZ(frame, pose.z), d2 = fromEye2(frame, x, pose.y, z)
       placeRoot(root, pose, x, z, pose.pitch, pose.roll)
       swimWave(body, strokePhase(frame.t, 0.8, 0), 1, pose.roll, 0, 0, 0)
       root.visible = d2 < (80 * frame.view.reach) ** 2
       root.userData.level = levelAt(frame, d2, 10, 30)
       if (root.visible) fields.sync(field, { radius: 0.5, rx: 0.8, ry: 0.3, rz: 0.3 }, x, pose.y, z, pose.yaw, frame, false)
-      else fields.release(field)
     },
     hide() { root.visible = false },
-    visit(visit) { visit(pose.x, pose.y, pose.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0) },
+    visit(visit) { if (home) visit(pose.x, pose.y, pose.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0) },
     whereabouts(animal, t, plan) {
-      if (animal !== 'plain-fish') return undefined
-      const p = place(t, plan)
+      const den = plan.octopuses.dwellers[0]
+      if (animal !== 'plain-fish' || !den) return undefined
+      const p = dwellerPose(den, plan.bed, 0.8, t, asked)
       return { x: p.x, y: p.y, z: p.z, hx: p.hx, hz: p.hz }
     },
     dispose() {},
   }
 }
 
-function mount(seed: number) {
+function mount(seed: number, parts: readonly TropicSeaPart[] = [fish]) {
   const { data } = worldFor('archipelago', seed)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), systems = new Set<System>()
   const game = { scene, camera, isPaused: false, add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) }
-  return { data, scene, camera, systems, game, family: createTropicSea({ data, game: game as unknown as Game }, [fish]) }
+  return { data, scene, camera, systems, game, family: createTropicSea({ data, game: game as unknown as Game }, parts) }
+}
+const told = () => {
+  const out: unknown[][] = []
+  forEachWildlife((...animal) => { if (animal[5] === 'plain-fish') out.push(animal) })
+  return out
+}
+/** Every force field that hangs in the scene, lit or not. */
+const shields = (scene: THREE.Scene) => {
+  const out: THREE.Object3D[] = []
+  scene.traverse(o => { if (o.name === 'creature-zorb-shield') out.push(o) })
+  return out
+}
+/** Mounted, with the fish in view and its field lit by a car that has just run into it. */
+function touched(parts?: readonly TropicSeaPart[]) {
+  const sea = mount(373048, parts), room = 500000
+  setDayClock(() => room)
+  const at = sea.family.whereabouts('plain-fish', room)!
+  sea.camera.position.set(at.x, at.y + 1, at.z + 4)
+  sea.camera.updateMatrixWorld(true)
+  sea.family.update(10)
+  setWorldVehicles(() => [{ id: 1, x: at.x + 1, y: at.y, z: at.z, vx: -8, vy: 0, vz: 0, radius: 1.5 }])
+  sea.family.update(10.05)
+  expect(coats(sea.scene).filter(mesh => mesh.visible).length).toBe(1)
+  expect(shields(sea.scene).filter(field => field.visible).length).toBe(1)
+  return sea
 }
 const coats = (scene: THREE.Scene) => {
   const out: THREE.SkinnedMesh[] = []
@@ -130,9 +162,9 @@ describe('the family in a game', () => {
     expect(root.visible).toBe(true)
     expect(root.position.distanceTo(camera.position)).toBeLessThan(6)
     expect(coats(scene).filter(mesh => mesh.visible).length).toBe(1)
-    const told: unknown[][] = []
-    forEachWildlife((...animal) => { if (animal[5] === 'plain-fish') told.push(animal) })
-    expect(told).toEqual([[at.x, at.y, at.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0]])
+    // Asked about another hour in between, as a link does.
+    family.whereabouts('plain-fish', room + 5000)
+    expect(told()).toEqual([[at.x, at.y, at.z, 0.8, 3, 'plain-fish', 'a plain fish', true, 0]])
 
     const bones = () => { scene.updateMatrixWorld(true); return coats(scene)[0].skeleton.bones.flatMap(b => b.matrixWorld.toArray()) }
     const held = bones()
@@ -156,6 +188,50 @@ describe('the family in a game', () => {
     family.dispose()
     expect([systems.size, wildlifeSourceCount(), activeSeaFamily(), family.whereabouts('plain-fish', room)]).toEqual([0, sources, null, undefined])
     expect(coats(scene)).toEqual([])
+  })
+
+  it('goes on without a home when the sea is taken away in play, and no field stays lit where nobody is', () => {
+    const { scene, family } = touched()
+    // The host lets the lava in. The same frame plans again, and nobody has a home.
+    params.set('world.seaKind', 0)
+    family.update(10.1)
+    expect(coats(scene).filter(mesh => mesh.visible)).toEqual([])
+    expect(shields(scene)).toEqual([])
+    expect(told()).toEqual([])
+    expect(family.whereabouts('plain-fish', 500000)).toBeUndefined()
+    params.set('world.seaKind', 1)
+    family.update(10.15)
+    expect(coats(scene).filter(mesh => mesh.visible).length).toBe(1)
+    family.dispose()
+  })
+
+  it('takes its lit fields along when the animals are switched off, and when the world goes', () => {
+    const off = touched()
+    params.set('fauna.range', 0)
+    off.family.update(10.1)
+    expect(shields(off.scene)).toEqual([])
+    off.family.dispose()
+    params.set('fauna.range', faunaRange.def.default)
+    const gone = touched()
+    gone.family.dispose()
+    expect(shields(gone.scene)).toEqual([])
+    expect(gone.scene.children).toEqual([])
+  })
+
+  it('keeps the other animals when one of them cannot be built', () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken: TropicSeaPart = ({ group, coat }) => {
+      swimBody(coat, swimSpine(group, [0.2, -0.2], 1), [[-0.3, 0, 0.1, 0.1], [0.3, 0, 0.1, 0.1]], () => color(0x708090), [])
+      throw Error('no such animal')
+    }
+    try {
+      const { scene, systems, family } = touched([fish, broken])
+      expect(said).toHaveBeenCalledTimes(1)
+      expect(scene.children.filter(o => o.name === 'Tropic sea fauna').length).toBe(1)
+      expect(systems.size).toBe(1)
+      family.dispose()
+      expect(scene.children).toEqual([])
+    } finally { said.mockRestore() }
   })
 
   it('has every material it draws with in the loading cover', () => {

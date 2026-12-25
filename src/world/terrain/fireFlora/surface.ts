@@ -197,6 +197,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaTest: 0.5,
     alphaToCoverage: true,
   })
+  material.userData.foliage = true
   const leaf = attribute('leaf', 'float'),
     warmth = attribute('warmth', 'float')
   const tex = texture(map, uv())
