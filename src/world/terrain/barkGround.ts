@@ -6,7 +6,8 @@
  * the bark of glowing trees fails to match the terrain they are planted in."
  *
  * Three things kept a trunk apart from its ground, and all are put right here for the Archipelago, the
- * Mire and the Desert, whose plants call `bark()`:
+ * Mire and the Desert, whose plants call `bark()`, and for the Glacial trees, which use the same parts
+ * in a material of their own (glacialFlora/glacialMaterial.ts):
  *
  *  - Its colour was picked for the plant. Bark now takes its ground's colour from the root up,
  *    all of it at the foot and a share of it to the top, and keeps its own ribs and rings as
