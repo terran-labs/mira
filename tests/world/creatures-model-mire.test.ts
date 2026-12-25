@@ -226,6 +226,11 @@ it.each([false,true])('folds the heron neck and trails its legs in flight (mobil
     if (Math.abs(p.z) > .23 || Math.abs(p.y) > .15) throw Error('Unfolded wing at rest '+p.toArray())
   })
   expect(feathers).toBeGreaterThan(0)
+  // When the capybara dips into the pool, both wings must clear the flanks.
+  bird.pose({...still,dip:1},0)
+  const braced = check.bounds()
+  expect(braced.min.z).toBeLessThan(-.23)
+  expect(braced.max.z).toBeGreaterThan(.23)
   const flight = {...still,spread:1,level:1,legs:0}
   bird.pose(flight,0)
   const flying = check.bounds()
