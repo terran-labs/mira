@@ -18,10 +18,10 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import type { RAPIER } from '../../core/physics'
-import { scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { rigidCurve, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
 import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
-import { curveParam, syncCurveObject, updateCurve } from '../curve'
+import { curveParam, curveRadius, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
@@ -2154,6 +2154,8 @@ export class ProceduralTerrain implements Terrain {
       size: this.wrapSize,
       // By the sun over the place at this moment of the room's clock: a link that sets the hour asks again once it has.
       sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      // As the chase camera asks (ChaseCamera `armRadius`): the planet it keeps its true distance on, where that is on.
+      curve: rigidCurve.value ? curveRadius(this.size, curveParam.value) : undefined,
     }
   }
 
