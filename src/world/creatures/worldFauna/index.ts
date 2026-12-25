@@ -586,13 +586,18 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
         const { x, y, z, yaw } = own
         if (along || away) {
           // Where a diver draws it hangs on how far off they are, and they drive off faster than any otter. So it swims
-          // there itself, no further in a frame than its own round takes it or SWIM does, and faces the way it goes.
+          // there itself, no further in a frame than its own round takes it or SWIM does, and goes the way it faces: a curve,
+          // slower the more it still has to turn. Over the last metre it may slip sideways, or it would circle the place.
           const most = Math.max(SWIM * dt, Math.hypot(x - was.x, y - was.y, z - was.z)), turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
           const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z, far = Math.hypot(dx, dy, dz), late = far > most
-          const veer = angle((late ? Math.atan2(-dz, dx) : aPose.yaw) - at.yaw)
+          const veer = angle((late ? Math.atan2(-dz, dx) : aPose.yaw) - at.yaw), turned = Math.max(-turns, Math.min(turns, veer))
           away = late || Math.abs(veer) > turns
-          if (late) { aPose.x = at.x + dx * most / far; aPose.y = at.y + dy * most / far; aPose.z = at.z + dz * most / far }
-          aPose.yaw = at.yaw + Math.max(-turns, Math.min(turns, veer))
+          aPose.yaw = at.yaw + turned
+          if (late) {
+            const slip = (veer - turned) * THREE.MathUtils.smoothstep(1.4 - far, 0, 1.1), course = aPose.yaw + slip
+            const run = Math.hypot(dx, dz) * most / far * Math.max(.25, Math.cos(veer - turned - slip))
+            aPose.x = at.x + Math.cos(course) * run; aPose.y = at.y + dy * most / far; aPose.z = at.z - Math.sin(course) * run
+          }
         }
         was.x = x; was.y = y; was.z = z; was.yaw = yaw
         at.x = aPose.x; at.y = aPose.y; at.z = aPose.z; at.yaw = aPose.yaw
