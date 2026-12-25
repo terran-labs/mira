@@ -29,7 +29,7 @@ ln -s "$H/elsewhere/file" "$O/link-in/new"; old link-in                         
 A="$(ls "$R" | cksum)"
 tidy --look > "$H/look.txt"; ok '--look names what would go and removes nothing' 'grep -q "^would remove 2 folders" "$H/look.txt" && [ -d "$O/whole" ] && [ ! -e "$Q/tidied.tsv" ]'
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/lsof"; chmod +x "$H/bin/lsof"; tidy > "$H/deaf.txt"; rm "$H/bin/lsof"
-ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 3" "$H/deaf.txt" && [ -d "$O/whole" ]'
+ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 7" "$H/deaf.txt" && [ -d "$O/whole" ]'
 tidy > "$H/said.txt"
 ok 'one whose archive holds all of it goes' '[ ! -e "$O/whole" ]'
 ok 'and it can be had back as it was' 'mkdir "$O/whole" && tar -xzf "$R/$(awk -F"\t" "\$2 == \"whole\" { print \$5 }" "$Q/tidied.tsv")" -C "$O/whole" --strip-components 1 out && [ "$(cat "$O/whole/capture.log")" = whole ] && [ "$(stat -f %z "$O/whole/shots/a.png")" = 70000 ]'
@@ -38,7 +38,7 @@ for c in "young: a file in it is new" "added: a file is not in the archive" "cha
   "waits: a waiting job names it" "runs: a running job writes it" "shots-before: a waiting job names it by a pattern" "listed: a script names it that a waiting job runs" "cut: its archive is half written" \
   "broken: its archive fails its checksum" "open: a program has it open" "a-link: it is a link" "target: a link points to it and it is new"; do ok "stays, $c" '[ -e "$O/${c%%:*}/capture.log" ]'; done
 ok 'no archive was removed' '[ "$(ls "$R" | cksum)" = "$A" ]'
-tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/said.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
+tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/deaf.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
 rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when something is' '[ ! -e "$O/added" ]'
 kill "$OPEN"; wait "$OPEN" 2>/dev/null; made late
 # The worker does it by itself.

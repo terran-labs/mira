@@ -140,7 +140,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return print('another one is at work')
-    # Folders whose archive did not hold all of it, and when they had last changed: not read again until something is new.
+    # Folders whose archive did not hold all of it, as they were then: not read again until something about them is different.
     note = ROOT / 'tidy.json'
     try:
         stays = json.loads(note.read_text())
@@ -166,12 +166,12 @@ def main():
             why = 'young'
         elif not archive or not archive.is_file():
             why = 'no archive'
-        elif stays.get(p.name) == [last, archive.name]:
+        elif stays.get(p.name) == [last, len(held), archive.name]:
             why, now[p.name] = 'not all in the archive', stays[p.name]
         else:
             lack = missing(held, archive)
             if lack:
-                why, now[p.name] = 'not all in the archive', [last, archive.name]
+                why, now[p.name] = 'not all in the archive', [last, len(held), archive.name]
                 print(f'{p.name} stays: {lack}')
         if not why:  # last, because it can change while an archive is read
             busy = in_use()
