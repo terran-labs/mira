@@ -418,9 +418,11 @@ export function riverEdgeDistance(data: TerrainData, x: number, z: number, withi
   const rivers = data.lava.rivers
   for (let i = 0; i < rivers.length; i++) {
     const r = rivers[i]
-    const b = r.bounds
-    if (x < b.minX - within || x > b.maxX + within || z < b.minZ - within || z > b.maxZ + within) continue
-    const halfW = r.width * 0.5
+    const b = r.bounds, halfW = r.width * 0.5
+    // The box holds the river's middle line, so its outermost bend reaches half a width past it (#542). The world's own
+    // rivers are asked as they always were: a tree that answer let grow stays in the worlds people already have.
+    const reach = r.player ? within + halfW : within
+    if (x < b.minX - reach || x > b.maxX + reach || z < b.minZ - reach || z > b.maxZ + reach) continue
     const cap = (best < within ? best : within) + halfW
     const d = distanceToPolylineCapped(r.points, false, x, z, cap) - halfW
     if (d < best) best = d

@@ -140,7 +140,7 @@ export function surveyResidents(data: TerrainData, sampler: HeightSampler, clear
     if (roadIn(data, x, z) < ROAD_FLAT_HALF + 2 + r) return false
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
-    if (drawn.length && riverEdgeDistance(rivers, x, z, 2 + r) < 2 + r) return false
+    if (drawn.length && riverEdgeDistance(rivers, wrapCoord(x, size), wrapCoord(z, size), 2 + r) < 2 + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
     if (nearCavern(data, x, z, 2 + r)) return false
     return clear?.(x, z, r) ?? true
