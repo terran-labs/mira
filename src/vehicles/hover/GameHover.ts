@@ -108,7 +108,6 @@ export class GameHover {
   /** The exhaust and lift fields share a draw while the air drive is active. */
   readonly plume: JetPlume
   private readonly fields: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
-  private running = true
   private readonly rear: { x: number; y: number; z: number; r: number; ry: number }
   /** The four hover pads in the craft's frame, where the pad fields hang. */
   readonly liftPorts: { x: number; y: number; z: number; r: number; rz: number }[]
@@ -183,9 +182,7 @@ export class GameHover {
   }
 
   setLevel(level: 0 | 1 | 2): void {
-    if (this.level !== level && level !== 2) {
-      this.plume.mesh.geometry = this.plume.beyond.geometry = this.fields[level]
-    }
+    this.plume.setDetail(level, level === 2 ? undefined : this.fields[level])
     this.level = level
     this.showLevel()
   }
@@ -197,7 +194,6 @@ export class GameHover {
   }
 
   private showLevel(): void {
-    this.showFields()
     const sub = this.showsSub(this.subFold)
     const showMain = (!sub || this.warmingSub) && !this.warmingSubOnly
     const showSub = sub || this.warmingSub
@@ -205,10 +201,6 @@ export class GameHover {
     if (this.subLevels) {
       for (let i = 0; i < 3; i++) this.subLevels[i].object.visible = showSub && i === this.level
     }
-  }
-
-  private showFields(): void {
-    this.plume.mesh.visible = this.running && this.airDrive > 0 && this.level !== 2
   }
 
   /** The simulation supplies the target mode and normalized dive trim. */
@@ -223,7 +215,7 @@ export class GameHover {
     const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
     this.airDrive = 1 - stage(fold, .06, WATER_JET_START)
-    this.showFields()
+    this.plume.setEnabled(this.airDrive > 0)
     // Skip redundant Torpedo fitting poses and emissive writes while retracted or unchanged.
     if (fold !== this.lastSubFold || (fold > 0 && pitch !== this.lastSubPitch)) {
       this.lastSubFold = fold
@@ -308,7 +300,6 @@ export class GameHover {
    * steering and the pads to their push. Only the visible level is touched.
    */
   update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0, night = 1, fade?: number): void {
-    if (this.running !== running) { this.running = running; this.showFields() }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0
     const safeThrottle = Number.isFinite(throttle) ? throttle : 0
     const safeSteer = Number.isFinite(steer) ? steer : 0

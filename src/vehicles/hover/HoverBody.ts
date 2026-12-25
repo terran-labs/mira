@@ -15,7 +15,8 @@ import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { fittingTriangles, stage, Torpedo, TORPEDO_AQUA, WATER_JET_START } from './Torpedo'
-import { MovingBatch } from '../jetgen/MovingBatch'
+import type { MovingBatch } from '../jetgen/MovingBatch'
+import { movingSurfaces } from '../skins/movingSurfaces'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
 export const R3_BUDGET = [12000, 2500, 500] as const
@@ -60,31 +61,6 @@ function mergedMaterial(materials: T.MeshStandardMaterial[]): T.MeshStandardNode
   material.colorNode = vColor; material.emissiveNode = vEmit; material.roughnessNode = vRM.x; material.metalnessNode = vRM.y
   mergedSurfaces.set(material, materials); standardEmission.add(vEmit)
   return material
-}
-
-/**
- * The pads and stern wings already carry packed surface indices. Remap these
- * once into the folding assembly's palette. The fins and water jets join it
- * as plain surfaces. Only positions and normals change during deployment.
- */
-function foldBatch(root: T.Group, parts: T.Mesh[]): MovingBatch {
-  const batch = new MovingBatch(root, parts, 'Lowwing dive surfaces')
-  const ids = new Float32Array(batch.mesh.geometry.attributes.position.count)
-  const palette: T.MeshStandardMaterial[] = []
-  let offset = 0
-  for (const { geometry, material } of parts) {
-    const sources = mergedSurfaces.get(material as T.Material) ?? [material as T.MeshStandardMaterial]
-    const remap = sources.map(m => {
-      const slot = palette.indexOf(m)
-      return slot >= 0 ? slot : palette.push(m) - 1
-    })
-    const local = geometry.getAttribute('surfaceId')
-    const count = geometry.index?.count ?? geometry.attributes.position.count
-    for (let i = 0; i < count; i++) ids[offset++] = remap[local ? local.getX(geometry.index?.getX(i) ?? i) : 0]
-  }
-  batch.mesh.geometry.setAttribute('surfaceId', new T.BufferAttribute(ids, 1))
-  batch.mesh.material = mergedMaterial(palette)
-  return batch
 }
 
 /** A generated hovercraft body at one detail level, on the shared vehicle materials. */
@@ -235,7 +211,7 @@ export class HoverBody {
         if (level === 1) for (const mesh of this.object.children) {
           if (mesh instanceof T.Mesh && mergedSurfaces.has(mesh.material)) parts.push(mesh)
         }
-        this.foldBatch = foldBatch(this.object, parts)
+        this.foldBatch = movingSurfaces(this.object, parts, 'Lowwing dive surfaces')
         this.sources.push(this.foldBatch.mesh.material as T.Material)
       }
     }

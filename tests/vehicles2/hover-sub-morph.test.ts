@@ -52,6 +52,7 @@ describe('Lowwing submarine model', () => {
     model.setLevel(0)
     expect(model.plume.mesh.visible).toBe(false)
     model.setSubMode(false, 0, hoverSubMorphTime.value)
+    model.update(0, 1, false, true)
     expect(model.plume.mesh.visible).toBe(true)
     model.update(0, 0, false, false)
     model.setLevel(1)

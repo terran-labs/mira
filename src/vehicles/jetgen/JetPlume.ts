@@ -108,6 +108,8 @@ export interface PlumeShape {
  */
 const MAIN_LENGTH = 8
 const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', portWidth: [.76, 1.04] }
+// Match the vertex shader's cutoff even when eased thrust approaches zero asymptotically.
+const MIN_THRUST = .001
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
@@ -323,7 +325,7 @@ function plumeMaterial(): THREE.Material {
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
   const strength: N = mix(state.y, state.w, port).mul(nacellePower).toVar()
   const strBright: N = strength.mul(brightness).toVar()
-  const coneActive: N = strBright.greaterThan(0.001).toVar()
+  const coneActive: N = strBright.greaterThan(MIN_THRUST).toVar()
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
   // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0)
@@ -662,10 +664,20 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
   return geometry
 }
 
-let mk2PlumeGeometry: THREE.BufferGeometry | undefined
-
 /** Geometries shared between vehicles of one kind (registered by their owner): never disposed by a plume. */
 export const shareable = new WeakSet<THREE.BufferGeometry>()
+
+const jetFields: THREE.BufferGeometry[] = []
+export function jetField(level: 0 | 1): THREE.BufferGeometry {
+  if (!jetFields[level]) {
+    const segments = level === 0
+      ? { rearSides: 10, core: 14, sheath: 7, portSides: 16, port: 4 }
+      : { rearSides: 5, core: 2, sheath: 2, portSides: 5, port: 1 }
+    jetFields[level] = createPlumeGeometry(MK2_FITTINGS, { ...JET_SHAPE, segments })
+    shareable.add(jetFields[level])
+  }
+  return jetFields[level]
+}
 
 /** The water a plume samples to tell which of its thrusters are under (a Terrain). */
 export interface PlumeWater {
@@ -680,12 +692,14 @@ const scratch = new THREE.Vector3(), direction = new THREE.Vector3()
 
 /**
  * The jet's thrust plume: a soft cone behind each rear nozzle and under each belly port, drawn
- * as one mesh in one draw at every detail level. Generated; no image, no particles.
+ * together in one draw per visible water pass while active.
  */
 export class JetPlume implements ThrusterOutletSource {
   readonly mesh: THREE.Mesh
   readonly beyond: THREE.Mesh
   private readonly ownsGeometry: boolean
+  private enabled = true
+  private distant = false
   private readonly detachHalf: () => void
   private readonly state = new THREE.Vector4(.3, .3, .3, 0)
   private readonly colour = new THREE.Color()
@@ -754,10 +768,8 @@ export class JetPlume implements ThrusterOutletSource {
       const nx = fittings.nozzles[i].x
       this.nozzleSides[i] = Math.abs(nx) < .01 ? 0 : Math.sign(nx)
     }
-    geometry ??= fittings === MK2_FITTINGS
-      ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
-      : createPlumeGeometry(fittings, shape)
-    this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
+    geometry ??= fittings === MK2_FITTINGS ? jetField(0) : createPlumeGeometry(fittings, shape)
+    this.ownsGeometry = !shareable.has(geometry)
     this.mesh = new THREE.Mesh(geometry, plumeMaterial())
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.beyond = new THREE.Mesh(geometry, plumeMaterial())
@@ -838,6 +850,27 @@ export class JetPlume implements ThrusterOutletSource {
     this.rearView.x = Math.max(0, look.rearGlow ?? 0)
     this.portJet.y = Math.min(1, Math.max(0, look.portJet ?? 0))
     this.under.set(underLen, underBub, underGlow, opacity)
+    this.syncVisibility()
+  }
+
+  /** Gameplay can suppress a live drive independently of camera distance. */
+  setEnabled(enabled: boolean): void {
+    if (enabled === this.enabled) return
+    this.enabled = enabled
+    this.syncVisibility()
+  }
+
+  /** Both water halves use the same cached field. The silhouette needs neither. */
+  setDetail(level: 0 | 1 | 2, field?: THREE.BufferGeometry): void {
+    if (field) this.mesh.geometry = this.beyond.geometry = field
+    this.distant = level === 2
+    this.syncVisibility()
+  }
+
+  private syncVisibility(): void {
+    // The child half has its own water visibility. Suppress the entire subtree here.
+    const rear = this.state.y * Math.max(1, this.widths.z * .7 + .3)
+    this.mesh.visible = this.enabled && !this.distant && Math.max(rear, this.state.w) * this.look.z > MIN_THRUST
   }
 
   /**
@@ -853,6 +886,7 @@ export class JetPlume implements ThrusterOutletSource {
     )
     this.widths.x = Number.isFinite(rearWidth) ? Math.max(0.05, rearWidth) : 1
     this.widths.y = Number.isFinite(portWidth) ? Math.max(0.05, portWidth) : 1
+    this.syncVisibility()
   }
 
   /**
@@ -917,6 +951,7 @@ export class JetPlume implements ThrusterOutletSource {
     }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
     this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1 + PORT_LOAD_WIDTH, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
+    this.syncVisibility()
   }
 
   private sampleWaterPoint(water: PlumeWater | undefined, e: readonly number[], step: number, x: number, y: number, z: number, i: number): number {
