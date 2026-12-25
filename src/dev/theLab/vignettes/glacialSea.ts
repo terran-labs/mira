@@ -11,7 +11,7 @@ import type { VignetteSet } from './set'
 const shore = (x: number, z: number) => {
   const along = .8 * x - .6 * z, across = .6 * x + .8 * z
   const middle = 1.1 * Math.sin(along * .16 + .4) + .4 * Math.sin(along * .61 + 1)
-  const half = 2.5 + .35 * Math.sin(along * .83) + .22 * Math.sin(along * 2.1 + 2) + .1 * Math.sin(along * 5.3)
+  const half = 1.65 + .3 * Math.sin(along * .83) + .22 * Math.sin(along * 2.1 + 2) + .1 * Math.sin(along * 5.3)
   return Math.abs(across - middle) - half
 }
 const ground = (x: number, z: number) => {
@@ -24,7 +24,7 @@ const ground = (x: number, z: number) => {
 export default {
   planet: 'ice',
   sun: { bearing: 62, height: 19 },
-  eye: [-.4, 1.5, 7.2], look: [.15, .62, -.3], fov: 36,
+  eye: [-.5, 1.75, 6.6], look: [.15, .5, -1], fov: 36,
   ground, fine: 9, sea: 0, shadow: 11, at: 1.3,
   furnish({ mobile, add }) {
     const skin = iceSkin(mobile), coat = materials(mobile, true)
@@ -44,16 +44,16 @@ export default {
     }
     const poses: ((seconds: number) => void)[] = []
     // Up through the lead with its tusk to the sky, as a narwhal rests between breaths.
-    poses.push(place(buildNarwhal(smooth, 1), swimmers, { ...newWhalePose(), arch: .35, flipperL: .4, flipperR: .3, headPitch: -.1 }, -.5, .35, .42, -.42, .5))
+    poses.push(place(buildNarwhal(smooth, 1), swimmers, { ...newWhalePose(), arch: .35, flipperL: .4, flipperR: .3, headPitch: -.1 }, -.55, 1.15, .62, -.42, .5))
     const file: readonly (readonly [number, number, number, number, number])[] = [
-      [1.95, -2.15, 2.5, 0, .1], [2.75, -2.7, 2.9, .4, -.2], [3.3, -2, 3.3, .15, .3], [2.35, -3.5, 2.2, .7, 0], [4.1, -3.1, 2.7, 0, -.35],
+      [1.75, -2.75, 3.9, 0, .1], [2.55, -3.25, 3.7, .4, -.2], [3.3, -3.9, 3.5, .15, .3], [2.05, -4.2, 4.3, .7, 0], [3.9, -4.9, 3.6, 0, -.35],
     ]
     for (const [i, [x, z, yaw, flap, headYaw]] of file.entries()) {
       poses.push(place(buildPenguin(smooth, 1 + .05 * (i % 3)), swimmers, { ...newPenguinPose(), flap, flipperSpread: .2 + flap, headYaw, headPitch: i === 0 ? .25 : -.05 }, x, z, yaw))
     }
     poses.push(place(buildSeal(smooth, 1), swimmers, { ...newSealPose(), arch: .5, headYaw: .35, headPitch: -.2, bend: .25 }, -3.4, -2.6, -.35))
     poses.push(place(buildFox({ mobile, batch: furred, palette: coat, random: randomStream(863) }, 1), walkers,
-      { ...newFoxPose(), headYaw: .3, tailLift: .35, ears: .4 }, 2.75, 1.75, 2.85))
+      { ...newFoxPose(), headYaw: .3, tailLift: .35, ears: .4 }, 1.25, 2.95, 2.6))
     batch.build(swimmers, skin.fur, skin.polished, !mobile)
     furred.build(walkers, coat.fur, coat.polished, !mobile)
     add(swimmers, () => { batch.dispose(); skin.dispose() })

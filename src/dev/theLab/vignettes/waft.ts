@@ -17,8 +17,8 @@ const grove: readonly (readonly [number, number, number, number, number])[] = [
 export default {
   planet: 'swamp',
   sun: { bearing: 28, height: -4 },
-  eye: [1.15, 1.95, 4.5], look: [.02, 1.62, .05], fov: 40,
-  ground, fine: 9, exposure: 1.1, shadow: 8, at: 12.6,
+  eye: [1.5, 1.75, 6.1], look: [.05, 1.85, .05], fov: 40,
+  ground, fine: 9, shadow: 8, at: 12.6,
   furnish({ mobile, night, add }) {
     const waft = createWaftStudy(1098, mobile ? 'phone' : 'near')
     add(waft.root, waft.dispose)

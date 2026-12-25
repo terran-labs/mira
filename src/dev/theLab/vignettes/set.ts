@@ -1,6 +1,6 @@
 /**
  * The small stage every home vignette is photographed on: a planet's own sky, ground and sea round
- * a few square metres of scenery, with one key light and the sky's fill.
+ * a few square metres of scenery, in the light the game gives that planet at that hour.
  *
  * Nothing here generates a world. A set gives its ground as a function of x and z, in local metres,
  * and furnishes it with the models the game itself builds. The grid under it is fine at the middle
@@ -12,13 +12,12 @@ import { currentTerrainSettings } from '../../../world/terrain/settings'
 import { createTerrainMaterial } from '../../../world/terrain/material'
 import { paletteFor } from '../../../world/terrain/palettes'
 import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
-import {
-  TWILIGHT_LEVEL, autoExposure, betaM, betaR, horizonColors, luminance, nightAmount, nightTint, sanitizeRGB,
-  sunE, sunlightColor, twilightAmount, twilightTint, type Vec3,
-} from '../../../world/sky/skyMath'
-import { cloudCoverage, currentSkyParams, skyAurora, skyAutoExposure, skyExposure, skyStars } from '../../../world/sky/skyParams'
+import type { Vec3 } from '../../../world/sky/skyMath'
 import { cameraInWater, liquidDaylight } from '../../../world/water/daylight'
 import { createWaterSurface } from '../../../world/water/surface'
+import { WATER_RENDER_ORDER } from '../../../world/terrain/volcanics'
+import { syncShowroomEnvironment } from '../../../vehicles/skins/showroom'
+import { lightSet } from './light'
 
 type Point = readonly [number, number, number]
 
@@ -70,9 +69,8 @@ export interface VignetteSet {
 const SEGMENTS = 200
 const REACH = 1500
 
-/** Rows close together at the middle, a hundred metres apart at the edge. */
-function groundGeometry(height: (x: number, z: number) => number, middle: Point, fine: number, coarse: boolean) {
-  const n = coarse ? 130 : SEGMENTS
+/** A sheet with its rows close together at the middle and a hundred metres apart at the edge. */
+function sheet(height: (x: number, z: number) => number, middle: Point, fine: number, n: number) {
   const geometry = new THREE.PlaneGeometry(2, 2, n, n).rotateX(-Math.PI / 2)
   const position = geometry.getAttribute('position')
   const spread = (u: number) => fine * u + (REACH - fine) * u ** 5
@@ -80,11 +78,27 @@ function groundGeometry(height: (x: number, z: number) => number, middle: Point,
     const x = middle[0] + spread(position.getX(i)), z = middle[2] + spread(position.getZ(i))
     position.setXYZ(i, x, height(x, z), z)
   }
-  geometry.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(position.count), 1))
-  geometry.setAttribute('road', new THREE.BufferAttribute(new Float32Array(position.count).fill(9999), 1))
+  return geometry
+}
+
+function groundGeometry(height: (x: number, z: number) => number, middle: Point, fine: number, coarse: boolean) {
+  const geometry = sheet(height, middle, fine, coarse ? 130 : SEGMENTS), { count } = geometry.getAttribute('position')
+  geometry.setAttribute('volcanic', new THREE.BufferAttribute(new Float32Array(count), 1))
+  geometry.setAttribute('road', new THREE.BufferAttribute(new Float32Array(count).fill(9999), 1))
   geometry.computeVertexNormals()
   return geometry
 }
+
+/** Still water, knowing how deep it is at every point: that is what colours it. */
+function seaGeometry(level: number, bed: (x: number, z: number) => number, middle: Point, fine: number) {
+  const geometry = sheet(() => level, middle, fine, 110), position = geometry.getAttribute('position')
+  const depth = Float32Array.from({ length: position.count }, (_, i) => bed(position.getX(i), position.getZ(i)))
+  geometry.setAttribute('groundHeight', new THREE.BufferAttribute(depth, 1))
+  return geometry
+}
+
+/** How far from the deep's colour to the light's the water is at eye level, where the bed fades into it. */
+const HAZE = .45
 
 /** Water seen from inside it: light from above, the deep below. */
 function waterBackdrop(tint: number, deep: number) {
@@ -92,7 +106,7 @@ function waterBackdrop(tint: number, deep: number) {
   const position = geometry.getAttribute('position'), colours = new Float32Array(position.count * 3)
   const above = new THREE.Color(tint), below = new THREE.Color(deep), mixed = new THREE.Color()
   for (let i = 0; i < position.count; i++) {
-    mixed.lerpColors(below, above, THREE.MathUtils.smoothstep(position.getY(i) / 900, -.28, .62)).toArray(colours, i * 3)
+    mixed.lerpColors(below, above, THREE.MathUtils.clamp(HAZE + position.getY(i) / 900, 0, 1)).toArray(colours, i * 3)
   }
   geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3))
   return new THREE.Mesh(geometry, new THREE.MeshBasicNodeMaterial({
@@ -104,7 +118,7 @@ function waterBackdrop(tint: number, deep: number) {
 export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile: boolean) {
   applyPlanet(set.planet, 7, { source: 'preset', fresh: true, nameSeed: 1, resetWorld: true })
   const scene = new THREE.Scene()
-  const camera = new THREE.PerspectiveCamera(set.fov ?? 34, 16 / 9, .05, 22000)
+  const camera = new THREE.PerspectiveCamera(set.fov ?? 34, 16 / 9, .2, 22000)
   camera.position.set(...set.eye)
   camera.lookAt(...set.look)
   const spent: (() => void)[] = []
@@ -116,36 +130,17 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
 
   const bearing = THREE.MathUtils.degToRad(set.sun.bearing), height = THREE.MathUtils.degToRad(set.sun.height)
   const sun: Vec3 = [Math.sin(bearing) * Math.cos(height), Math.sin(height), -Math.cos(bearing) * Math.cos(height)]
-  const air = currentSkyParams(), airless = air.atmosphere === 0
-  const night = nightAmount(sun[1])
-  const day = THREE.MathUtils.smoothstep(sun[1], -.12, .45)
-  const horizon = horizonColors(sun, air)
-  sanitizeRGB(horizon.mean); sanitizeRGB(horizon.zenith)
-
+  const settings = currentTerrainSettings()
   const sky = new AlienSkyMesh()
-  let backdrop: THREE.Object3D | undefined
-  if (!set.underwater) {
-    sky.scale.setScalar(19000)
-    backdrop = sky
-    sky.sunDirection.value.set(...sun)
-    sky.sunE.value = sunE(sun[1])
-    sky.betaM.value.fromArray(betaM(air))
-    sky.betaR.value.fromArray(betaR(air))
-    sky.mieDirectionalG.value = air.mieDirectionalG
-    sky.twilightColor.value.fromArray(twilightTint(air)).multiplyScalar(airless ? 0 : twilightAmount(sun[1]) * TWILIGHT_LEVEL)
-    sky.nightColor.value.fromArray(nightTint(air)).multiplyScalar(airless ? 0 : night * .08 * air.nightBrightness)
-    sky.starBrightness.value = airless ? 1 : night
-    sky.starFieldGain.value = skyStars.value * (airless ? 1 : night) * 1.4
-    sky.auroraStrength.value = airless ? 0 : night * skyAurora.value
-    sky.cloudCoverage.value = airless ? 0 : cloudCoverage.value
-    add(sky, () => { sky.geometry.dispose(); (sky.material as THREE.Material).dispose() })
-  }
+  const light = lightSet(scene, renderer, sky, sun, settings.look)
+  free(() => { light.dispose(); sky.geometry.dispose(); (sky.material as THREE.Material).dispose() })
+  const { key, fill, from, day, night } = light
+  renderer.toneMappingExposure = (set.exposure ?? 1) * (set.underwater ? .8 : light.exposure)
+  let backdrop: THREE.Object3D = sky
+  sky.scale.setScalar(19000)
+  if (!set.underwater) add(sky)
 
-  const key = new THREE.DirectionalLight(0xffffff, 1), fill = new THREE.HemisphereLight()
   const reach = set.shadow ?? 14
-  // Below the horizon the sun has gone: what is left comes from high on the side it set.
-  const from = new THREE.Vector3(...sun)
-  if (from.y < .14) from.set(sun[0] * .8, .5, sun[2] * .8).normalize()
   key.target.position.set(...set.look)
   key.position.copy(key.target.position).addScaledVector(from, reach * 6)
   key.castShadow = true
@@ -153,42 +148,26 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
   Object.assign(key.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: reach * .5, far: reach * 14 })
   key.shadow.normalBias = reach * .0016
   key.shadow.radius = 2.4
-  if (night > .65) {
-    key.color.setRGB(.62, .74, .98)
-    key.intensity = .62
-  } else {
-    const tint = sanitizeRGB(sunlightColor(sun, air), 4)
-    key.color.setRGB(...tint.map(c => THREE.MathUtils.clamp(c, .2, 1)) as Vec3)
-    key.intensity = .7 + 2.4 * day
-  }
-  const zenith = 1 / Math.max(.08, luminance(horizon.zenith))
-  fill.color.setRGB(...horizon.zenith.map((c, i) => Math.min(1, c * zenith * .45 + (i === 2 ? .4 : .35))) as Vec3)
-  fill.groundColor.setRGB(...horizon.mean.map(c => Math.min(1, c * .2 + .15)) as Vec3)
-  fill.intensity = airless ? .16 : .35 + .65 * day
-  add(key, () => key.dispose())
+  add(key)
   add(key.target)
   add(fill)
-
-  const seen = Math.max(.02, luminance(horizon.mean) * .6 + luminance(horizon.zenith) * .4)
-  renderer.toneMappingExposure = (set.exposure ?? 1) * (airless || set.underwater
-    ? Math.max(.25, skyExposure.value * 1.1)
-    : THREE.MathUtils.clamp(skyExposure.value * autoExposure(seen, skyAutoExposure.value) * 1.15, .24, 2.6))
 
   if (set.underwater) {
     const { tint, deep, haze } = set.underwater
     const water = waterBackdrop(tint, deep)
     backdrop = water
     add(water, () => { water.geometry.dispose(); water.material.dispose() })
-    scene.fog = new THREE.FogExp2(new THREE.Color(deep).lerp(new THREE.Color(tint), .45), haze)
-    key.color.set(tint).lerp(new THREE.Color(0xffffff), .55)
-    fill.color.set(tint)
-    fill.groundColor.set(deep)
-    fill.intensity = 1.1
-  } else if (!airless) {
-    scene.fog = new THREE.FogExp2(new THREE.Color(...horizon.mean), .00028)
+    scene.fog = new THREE.FogExp2(new THREE.Color(deep).lerp(new THREE.Color(tint), HAZE), haze)
+    // What is left of the daylight down here has the water's own colour.
+    key.color.set(tint).lerp(new THREE.Color(0xffffff), .6)
+    key.intensity = 3.4
+    fill.color.set(tint).lerp(new THREE.Color(0xffffff), .2)
+    fill.groundColor.set(deep).lerp(new THREE.Color(tint), .3)
+    fill.intensity = 2.2
+  } else if (light.air > 0) {
+    scene.fog = new THREE.FogExp2(new THREE.Color(...light.mean), .00028)
   }
 
-  const settings = currentTerrainSettings()
   const palette = paletteFor(settings.look)
   if (set.ground) {
     const material = createTerrainMaterial()
@@ -208,22 +187,25 @@ export async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer,
   if (set.sea !== undefined && !set.underwater) {
     const water = createWaterSurface('still')
     water.setColours(palette.seaShallow, palette.seaDeep)
+    water.setEnvironment(scene.environment)
     water.setSun(from, key.color)
     water.update(set.sea)
-    const geometry = new THREE.CircleGeometry(REACH, 96).rotateX(-Math.PI / 2)
+    const geometry = seaGeometry(set.sea, set.ground ?? (() => -40), set.look, set.fine ?? 14)
     const sea = new THREE.Mesh(geometry, water.material as THREE.Material)
-    sea.position.y = set.sea
+    sea.renderOrder = WATER_RENDER_ORDER
+    sea.frustumCulled = false
     add(sea, () => { geometry.dispose(); water.material.dispose() })
   }
 
   const ground = set.ground ?? (() => 0)
   const animate = await set.furnish({ scene, camera, renderer, sky, mobile, ground, night, add, free })
   scene.updateMatrixWorld(true)
+  syncShowroomEnvironment()
   animate?.(set.at ?? 0, .1)
   return {
     scene, camera, animate,
     draw() {
-      backdrop?.position.copy(camera.position)
+      backdrop.position.copy(camera.position)
       cameraInWater.value = set.underwater ? 1 : 0
       liquidDaylight.value = set.underwater ? set.underwater.daylight : Math.min(1, day)
       renderer.render(scene, camera)

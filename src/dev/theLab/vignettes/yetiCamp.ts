@@ -9,6 +9,7 @@ import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../../worl
 import { yeti, yetiLookAtRest, type YetiLook } from '../../../world/creatures/glacialFauna/yeti'
 import { foldKnees, restHands } from '../../../world/creatures/glacialFauna/yetiHands'
 import { YETI_FAMILY } from '../../../world/creatures/glacialFauna/yetiSpecies'
+import { auroraStyleFor, skyAuroraHeight } from '../../../world/sky/aurora'
 import { FaunaBatch } from '../../../world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../../world/creatures/worldFauna/sculpt'
 import type { VignetteSet } from './set'
@@ -19,7 +20,7 @@ const seats: readonly { who: number; round: number; out: number; look: Partial<Y
   { who: 2, round: -34, out: 3.5, look: { sit: 1, tilt: .5 } },
   { who: 1, round: -4, out: 3.7, look: { sit: 1, alert: .5 } },
   { who: 3, round: 25, out: 3, look: { sit: 1, tilt: -.6, alert: .4 } },
-  { who: 7, round: 58, out: 3.6, look: { wave: 1, alert: 1, turn: -.75 } },
+  { who: 7, round: 52, out: 4.1, look: { wave: 1, alert: 1, turn: .7 } },
 ]
 
 const ground = (x: number, z: number) => {
@@ -33,9 +34,16 @@ export default {
   planet: 'ice',
   sun: { bearing: 205, height: -11 },
   eye: [2.4, 1.75, 8.6], look: [.1, 1.62, -1], fov: 40,
-  ground, exposure: 1.25, at: 4.2,
-  furnish({ mobile, night, add }) {
+  ground, at: 4.2,
+  furnish({ sky, mobile, night, add }) {
     const seed = 1087
+    // Glacial's quiet aurora, out over the ridge behind the shelter.
+    const { aurora } = sky, high = skyAuroraHeight.value
+    aurora.style.value = auroraStyleFor(4, 4, 3, seed, 0).style
+    aurora.gate.value = sky.auroraStrength.value
+    aurora.height.value = high
+    aurora.invHeight.value = 1 / Math.max(1e-4, high)
+    aurora.clock.value = 64
     const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
     const fire = createCampFire({ seed, mobile, ground })
     const palette = materials(mobile, true), batch = new FaunaBatch(), group = new THREE.Group()

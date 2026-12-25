@@ -40,7 +40,7 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
     await renderer.init()
     renderer.setPixelRatio(1)
     renderer.setSize(width, height, false)
-    renderer.toneMapping = THREE.AgXToneMapping
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.shadowMap.enabled = true
     renderer.shadowMap.type = THREE.PCFShadowMap
     const print = document.createElement('canvas')

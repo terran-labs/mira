@@ -36,7 +36,7 @@ export default {
     add(stone, () => { geometry.dispose(); shared.release() })
 
     // Alpine, where the Moon's own sky draws it: the marker looks to it.
-    const [neighbour] = sky.bodies, to = new THREE.Vector3(.5, .47, -.73).normalize()
+    const [neighbour] = sky.bodies, to = new THREE.Vector3(.64, .36, -.73).normalize()
     const [r, g, b] = new THREE.Color(paletteFor(2).groundLight).toArray()
     sky.celestialEnabled.value = 1
     neighbour.disk.value.set(to.x, to.y, to.z, Math.sin(.085))

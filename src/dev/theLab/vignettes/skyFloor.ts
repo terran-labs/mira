@@ -14,7 +14,7 @@ export default {
   sun: { bearing: 20, height: 62 },
   eye: [5, 11.5, 33], look: [-.5, 1.2, -1], fov: 44,
   ground, fine: 34, sea: SEA, shadow: 40, at: 2,
-  underwater: { daylight: .3, haze: .0105, tint: 0x2c86a4, deep: 0x062d49 },
+  underwater: { daylight: .3, haze: .013, tint: 0x2c86a4, deep: 0x062d49 },
   furnish({ scene, camera, free }) {
     const floor = new SkyFloor(scene)
     free(() => floor.dispose())
@@ -26,7 +26,7 @@ export default {
     free(() => sharks.dispose())
     return seconds => {
       floor.update(camera.position)
-      sharks.stage([{ x: -5.5, y: 9.6, z: 3, length: 12, yaw: Math.PI * .62, tail: seconds * .88, speed: .6, activity: .5, spotSeed: 717, glowSeed: 4171 }], 3)
+      sharks.stage([{ x: -5.5, y: 9.6, z: 3, length: 13, yaw: Math.PI * .62, tail: seconds * .88, speed: .6, activity: .5, spotSeed: 717, glowSeed: 4171 }], 3)
     }
   },
 } satisfies VignetteSet

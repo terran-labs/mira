@@ -44,7 +44,7 @@ export async function mountScene(panel: HTMLElement, query: URLSearchParams, sig
   try {
     await renderer.init()
     if (signal.aborted) return
-    renderer.toneMapping = THREE.AgXToneMapping
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.shadowMap.enabled = true
     const source = await loadVignette(id)
     const built = await buildSet(source, renderer, resolvedQualityProfile() === 'mobile')

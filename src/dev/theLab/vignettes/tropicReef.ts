@@ -41,13 +41,18 @@ export default {
     batch.build(group, palette.fur, palette.polished, !mobile)
     reef.built()
     const stone = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: .25, name: 'benthic-polyp' })
+    const placing = new THREE.Object3D()
     for (const [kind, seed, scale, x, z] of coral) {
-      const mesh = new THREE.Mesh(solidGeometry(buildReefShape(kind, seed, 3), true), stone)
-      mesh.position.set(x, ground(x, z) - .04, z)
-      mesh.scale.setScalar(scale)
-      mesh.rotation.y = seed
+      // The reef's stone is drawn in batches in the game and reads its place from one, so each piece is a batch of one.
+      const geometry = solidGeometry(buildReefShape(kind, seed, 3), true), mesh = new THREE.InstancedMesh(geometry, stone, 1)
+      placing.position.set(x, ground(x, z) - .04, z)
+      placing.scale.setScalar(scale)
+      placing.rotation.y = seed
+      placing.updateMatrix()
+      mesh.setMatrixAt(0, placing.matrix)
+      mesh.frustumCulled = false
       mesh.castShadow = mesh.receiveShadow = true
-      add(mesh, () => mesh.geometry.dispose())
+      add(mesh, () => { geometry.dispose(); mesh.dispose() })
     }
     add(group, () => { batch.dispose(); palette.dispose(); stone.dispose() })
     const bed = { seed: 1065, size: SIZE, sea: SEA, oceanDepthAt: (x: number, z: number) => SEA - ground(x, z) } as unknown as SwimSea
