@@ -21,7 +21,7 @@ import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
-import { nightVisNode } from '../../terrain/bioGlow'
+import { nightBloomNode } from '../../terrain/bioGlow'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
 import { coralGeometry, stoneGeometry } from './shape'
 import type { SkyFloorSite } from './site'
@@ -101,8 +101,10 @@ export class SkyFloor {
     const mottle = (fastNoise3((positionGeometry as N).mul(3.1).add(tint.xyz.mul(37))) as N).mul(0.5).add(0.5)
     const colour = tint.xyz.mul(mottle.mul(0.22).add(0.86))
     material.colorNode = skipInNormalsPrePass(colour, vec3(0.5))
-    // Living glow (docs/ART-STYLE.md): dim and steady, after dark only, never pulsing together.
-    material.emissiveNode = skipInNormalsPrePass(colour.mul(tint.w).mul(glow).mul(nightVisNode).mul(0.3), vec3(0))
+    // Living glow (docs/ART-STYLE.md): dim and steady, never pulsing together. Not for the night
+    // only: the floor lies on the deep plain where no daylight reaches (site.ts), and its own light
+    // is what a diver finds it by. Brighter after dark with every other glow in the sea.
+    material.emissiveNode = skipInNormalsPrePass(colour.mul(tint.w).mul(glow).mul(nightBloomNode).mul(0.3), vec3(0))
     applyCurve(material)
     return material
   }
@@ -142,7 +144,8 @@ export class SkyFloor {
       this.near.setMatrixAt(i, this.m)
       // Pale coral: bone to a breath of rose or sea green, head by head.
       const warm = rand(), shade = 0.72 + rand() * 0.14
-      tint.setXYZW(i, shade * (1 + 0.04 * warm), shade * (0.97 + 0.03 * (1 - warm)), shade * (0.9 + 0.06 * (1 - warm)), 0)
+      // Each head a little light of its own, none quite alike, so the chart can be read in the dark.
+      tint.setXYZW(i, shade * (1 + 0.04 * warm), shade * (0.97 + 0.03 * (1 - warm)), shade * (0.9 + 0.06 * (1 - warm)), (k.part === 'north' ? 0.3 : 0.1) + rand() * 0.08)
     }
     this.near.count = n
     this.far.count = n

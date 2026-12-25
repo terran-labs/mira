@@ -2,9 +2,14 @@
  * The whales' sky floor (issue #1089): where on a world's seabed the floor lies.
  *
  * One floor per world, found by computation from the bed, never placed by hand: the most level
- * clear disc of open sea bed with enough water over it for a grown whale to hang above it and
- * little enough that daylight still reaches it, as near the home island as such ground comes.
+ * clear disc of open sea bed with enough water over it for a grown whale to hang above it, as
+ * near the home island and as little deeper than that as such ground comes.
  * Nothing here reshapes the bed, so a saved world needs nothing.
+ *
+ * Where that is, measured on archipelago seeds 3, 7 and 17 (24 December 2026): the Tropic's bed
+ * falls steeply from its shoals to a plain about 60 m down. Between 26 and 46 m no disc this wide
+ * had less than 17 m of relief, so the floor lies on the deep plain, below the reach of daylight,
+ * and is read by its own soft light (SkyFloor.ts).
  *
  * Every input is the generated world and its settled sea, so every client finds the same place.
  */
@@ -27,11 +32,12 @@ export interface SkyFloorSite {
 
 /** The Tropic look (terrain.look): the whales' world. */
 export const TROPIC_LOOK = 3
-/** Water over the floor, metres: least anywhere on it, and the most wanted at its centre. */
+/** Least water over any part of the floor, metres. */
 const DEPTH_LEAST = 26
-const DEPTH_MOST = 46
 /** Bed relief across the floor above which a place is not a floor at all, metres. */
-const RELIEF_MOST = 5
+const RELIEF_MOST = 6
+/** A metre of water beyond the least costs as much as this many metres of distance. */
+const DEPTH_WEIGHT = 6
 /** Scan step, metres. */
 const STEP = 24
 /** A metre of relief costs as much as this many metres of distance from the home island. */
@@ -60,7 +66,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
     for (let x = -half + edge; x <= half - edge; x += STEP) {
       const y = sampler.heightAt(x, z)
       const depth = sea - y
-      if (!(depth >= DEPTH_LEAST && depth <= DEPTH_MOST)) continue
+      if (!(depth >= DEPTH_LEAST)) continue
       let low = y, high = y, clear = true
       for (let ring = 1; ring <= 3 && clear; ring++) {
         const r = reach * ring / 3
@@ -78,7 +84,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
       if (!clear) continue
       if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
       const relief = high - low
-      const score = relief * RELIEF_WEIGHT + Math.hypot(x, z)
+      const score = relief * RELIEF_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + Math.hypot(x, z)
       if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief } }
     }
   }

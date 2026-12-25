@@ -41,7 +41,7 @@ export interface Stone {
   radius: number
   /** Pale stone tinted a little toward its world, linear 0..1. */
   tint: [number, number, number]
-  /** 0 dark, 1 its light is above the horizon and the sky draws it. */
+  /** Its own soft light, 0..1: faint for a stone that only marks a place, full while its light is above the horizon and the sky draws it. */
   glow: number
 }
 
@@ -56,6 +56,13 @@ export const STONE_RADIUS = {
 } as const
 
 const PALE: readonly [number, number, number] = [0.80, 0.79, 0.74]
+/**
+ * The floor lies below the reach of daylight (site.ts), so every stone carries a little light of
+ * its own or it could not be found: a world below the horizon rests at REST_GLOW, a world no eye
+ * sees at UNSEEN_GLOW.
+ */
+export const REST_GLOW = 0.16
+export const UNSEEN_GLOW = 0.1
 const SUN_TINT: readonly [number, number, number] = [0.90, 0.78, 0.52]
 const base = (id: string) => id.split('~')[0]
 const tintOf = (colour: number, toward: number, out: [number, number, number]) => {
@@ -102,9 +109,11 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
   }
   const home = put(base(recipe), 'home', STONE_RADIUS.home)
   home.tint[0] = 0.90; home.tint[1] = 0.90; home.tint[2] = 0.87
+  home.glow = 0.55
   const sunStone = put('sun', 'sun', STONE_RADIUS.sun)
   skyToFloor(sun, radius, at)
   sunStone.x = at.x; sunStone.z = at.z
+  sunStone.glow = REST_GLOW + (1 - REST_GLOW) * risen(sun)
   sunStone.tint[0] = SUN_TINT[0]; sunStone.tint[1] = SUN_TINT[1]; sunStone.tint[2] = SUN_TINT[2]
   // Planets first, so a moon can be set against its parent's stone.
   for (let pass = 0; pass < 2; pass++) {
@@ -122,7 +131,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
         if (!seen) continue
         const s = put(id, 'pebble', STONE_RADIUS.pebble)
         skyToFloor(body.direction, radius, at)
-        s.x = at.x; s.z = at.z; s.glow = risen(body.direction) * 0.6
+        s.x = at.x; s.z = at.z; s.glow = REST_GLOW + 0.5 * risen(body.direction)
         continue
       }
       const size = world!.body?.size ?? 1
@@ -135,13 +144,14 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
         const gap = parent.radius + STONE_RADIUS.moon * 0.9
         s.x = parent.x + parent.x / reach * gap; s.z = parent.z + parent.z / reach * gap
         tintOf(world!.swatch[0], 0.12, s.tint)
+        s.glow = UNSEEN_GLOW
         continue
       }
       const s = put(world!.id, seen ? 'world' : 'unseen', seen ? STONE_RADIUS.world(size) : STONE_RADIUS.unseen(size))
       skyToFloor(body.direction, radius, at)
       s.x = at.x; s.z = at.z
       tintOf(world!.swatch[0], seen ? 0.22 : 0.1, s.tint)
-      s.glow = seen ? risen(body.direction) : 0
+      s.glow = seen ? REST_GLOW + (1 - REST_GLOW) * risen(body.direction) : UNSEEN_GLOW
     }
   }
   out.length = n

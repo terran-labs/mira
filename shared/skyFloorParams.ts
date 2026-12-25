@@ -27,7 +27,7 @@ export const skyFloorDetail = defineParam<number>({
 export const skyFloorStoneScale = defineParam<number>({
   ...C, id: 'water.skyFloorStoneScale', label: 'Sky floor stone size (scale)', default: 1, min: 0.5, max: 2, step: 0.05,
 })
-/** Soft light of a marker whose world is above the horizon, after dark. 0 none. */
+/** The stones' and coral heads' own soft light, which the deep floor is found by. 0 none. */
 export const skyFloorGlow = defineParam<number>({
-  ...C, id: 'water.skyFloorGlow', label: 'Sky floor night glow', default: 1, min: 0, max: 3, step: 0.05,
+  ...C, id: 'water.skyFloorGlow', label: 'Sky floor glow', default: 1, min: 0, max: 3, step: 0.05,
 })
