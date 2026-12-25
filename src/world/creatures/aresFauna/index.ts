@@ -28,6 +28,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { Arrival, ArrivalPlace } from '../arrival'
 import { creatureRoom } from '../events'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -40,7 +41,7 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { ARES_SMALL, planAres, SKIMMERS, smallSite, TUMBLERS, type AresPlan, type AresWorld } from './plan'
+import { ARES_SMALL, planAres, SKIMMERS, SMALL_WIDE, smallSite, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
 
 /** A dust skimmer from wing tip to wing tip, metres. */
@@ -79,6 +80,37 @@ export function aresKeepOut(data: TerrainData, extra?: (x: number, z: number, ra
     for (const built of data.architectures ?? []) if (d2(x, z, built.x, built.z) < (built.radius * built.scale + ARES_KEEP.monolith + radius) ** 2) return false
     return extra ? extra(x, z, radius) : true
   }
+}
+
+/**
+ * The small playground in the first view, or nothing where none fits. The ground is asked for what the animals use: the tumblers' disc
+ * open to roll on, and the skimmers' reach round it off every pad's level ground, every verge and the way ahead. The nearest place that
+ * holds the skimmers' full circles is taken, with a dune if there is one; only a start without such a place has them drawn in.
+ */
+function firstPlan(data: TerrainData, world: AresWorld, arrival: Arrival, clear: (x: number, z: number, radius: number) => boolean = () => true): AresPlan | undefined {
+  const ground = { ...world, clear: (x: number, z: number, r: number) => arrival.open(x, z, r) && clear(x, z, r) }, sky = { ...world, clear }
+  const room = (x: number, z: number) => {
+    let room = arrival.room(x, z)
+    for (const { x: bx, z: bz, r } of [
+      ...(data.spaceBases ?? []).map(base => ({ x: base.x, z: base.z, r: base.footprintRadius })),
+      ...(data.architectures ?? []).map(built => ({ x: built.x, z: built.z, r: built.radius * built.scale })),
+    ]) {
+      const dx = wrapDelta(bx, x, data.size), dz = wrapDelta(bz, z, data.size)
+      room = Math.min(room, Math.sqrt(dx * dx + dz * dz) - r)
+    }
+    return room
+  }
+  const ask = { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 110 }, name = 'tumblers and skimmers'
+  // The best so far first: whole circles before a dune, and the nearer of two alike.
+  const found: { place: ArrivalPlace; plan: AresPlan; rank: number }[] = []
+  const whole = arrival.settle(name, ask, place => {
+    const site = smallSite(ground, sky, place.x, place.z, room(place.x, place.z)), plan = site && planAres(world, arrival, site)
+    if (!plan) return
+    const rank = (plan.wide === SMALL_WIDE ? 2 : 0) + (plan.dune ? 1 : 0)
+    if (rank === 3) return plan
+    if (!found.length || rank > found[0].rank) found.unshift({ place, plan, rank })
+  })
+  return whole ?? (found.length ? arrival.settle(name, ask, () => found[0].plan, [found[0].place]) : undefined)
 }
 
 interface Shielded {
@@ -125,12 +157,9 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
     clear: aresKeepOut(data, ctx.clear),
     windX: data.layout.windX, windZ: data.layout.windZ,
   }
-  const pad = data.layout.spawns[0], firstClear = ctx.clear ?? (() => true)
+  const pad = data.layout.spawns[0]
   // A small playground in the first view when the desert is open there (#863), else a wide one further out.
-  const { arrival } = ctx
-  const first = arrival?.settle('tumblers and skimmers', { size: SKIMMER_SIZE, room: ARES_SMALL, drawn: 90, clear: 28, tries: 60 }, ({ x, z }) =>
-    smallSite({ ...world, clear: (px, pz, r) => arrival.open(px, pz, r) && firstClear(px, pz, r) }, x, z))
-  const plan = pad ? planAres(world, pad, first) : undefined
+  const plan = pad ? (ctx.arrival && firstPlan(data, world, ctx.arrival, ctx.clear)) ?? planAres(world, pad) : undefined
   if (!plan) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
   const site = plan.site
 

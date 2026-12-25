@@ -20,6 +20,7 @@ import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
 import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
 import { hash2, subSeed } from '../terrain/noise'
+import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
@@ -105,6 +106,24 @@ export class Arrival {
     if (ahead > -radius && ahead < PATH_LONG && off < PATH + radius) return false
     if (ahead * ahead + side * side < (SPAWN_FLAT_RADIUS + radius) ** 2) return false
     return !this.built.overlaps(x, z, radius)
+  }
+
+  /**
+   * How far a disc round a point may reach before it meets the level ground of any pad, a road's verge or the way a vehicle first
+   * drives, metres; below 0 inside one. For a family whose flyers range further than its own ground.
+   */
+  room(x: number, z: number): number {
+    const { data } = this, { size, cell, resolution: n, roadDist } = data, { side } = this.from(x, z)
+    let room = (side < 0 ? -side : side) - PATH
+    for (const pad of [this, ...data.layout.spawns]) {
+      const dx = wrapDelta(pad.x, x, size), dz = wrapDelta(pad.z, z, size), to = Math.sqrt(dx * dx + dz * dz) - SPAWN_FLAT_RADIUS
+      if (to < room) room = to
+    }
+    // Between four samples of the distance to the nearest road, and half a metre for what lies between them.
+    const u = (wrapDelta(0, x, size) + size / 2) / cell, v = (wrapDelta(0, z, size) + size / 2) / cell
+    const i = Math.min(n - 2, Math.floor(u)), j = Math.min(n - 2, Math.floor(v)), a = u - i, b = v - j, k = j * n + i
+    const road = (roadDist[k] * (1 - a) + roadDist[k + 1] * a) * (1 - b) + (roadDist[k + n] * (1 - a) + roadDist[k + n + 1] * a) * b
+    return Math.min(room, road - ROAD_FLAT_HALF - .5)
   }
 
   /** Whether something `up` metres over the ground at a point shows over the ground between. */

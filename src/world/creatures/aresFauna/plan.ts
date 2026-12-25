@@ -101,6 +101,8 @@ export interface AresPlan {
   site: { x: number; z: number; radius: number }
   /** 1 on open desert, smaller where only a smaller disc was free. */
   scale: number
+  /** The skimmers' circles as a share of the full ones. */
+  wide: number
   /** True when the round includes a dune face to roll down. */
   dune: boolean
   segments: Segment[]
@@ -125,36 +127,70 @@ const unit = (a: number, b: number) => hash(a, b) / 4294967296
 
 /**
  * A disc is a site when every point of an 8 m grid in it (`step`) is clear, dry and not a cliff. The
- * clearance asked at each point is wider than the grid, so nothing between two points is
- * nearer a road, a pad or a base than the animals may go.
+ * clearance asked at each point (`room`) is wider than the grid, so nothing between two points is
+ * nearer a road, a pad or a base than the animals may go. The grid runs `past` the disc's edge.
  */
-function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8): boolean {
-  const n = Math.ceil(radius / step) + 1, edge = radius + step * .75
+function siteOk(world: AresWorld, x: number, z: number, radius: number, step = 8, past = step * .75, room = step * 1.75): boolean {
+  const n = Math.ceil(radius / step) + 1, edge = radius + past
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
     const dx = i * step, dz = j * step
     if (dx * dx + dz * dz > edge * edge) continue
-    const px = x + dx, pz = z + dz
-    if (!world.clear(px, pz, step * 1.75)) return false
-    const g = world.ground(px, pz)
-    if (!(g > world.liquid(px, pz) + 1.2)) return false
-    // Nothing here rolls up or skims over a wall.
-    const rise = world.ground(px + 5, pz) - g, run = world.ground(px, pz + 5) - g
-    if (rise * rise + run * run > 4.4 * 4.4) return false
+    if (!fair(world, x + dx, z + dz, room)) return false
   }
   return true
 }
 
-/** Where they play: a disc of open desert, and its size against the full one. */
-export interface AresSite { x: number; z: number; radius: number; scale: number }
+/** Whether the ground at a point is clear, dry and not a cliff. */
+function fair(world: AresWorld, px: number, pz: number, room: number): boolean {
+  if (!world.clear(px, pz, room)) return false
+  const g = world.ground(px, pz)
+  if (!(g > world.liquid(px, pz) + 1.2)) return false
+  // Nothing here rolls up or skims over a wall.
+  const rise = world.ground(px + 5, pz) - g, run = world.ground(px, pz + 5) - g
+  return rise * rise + run * run <= 4.4 * 4.4
+}
 
-/** How far the round of a small playground in sight of the start goes from its middle, metres (#863). The skimmers turn a little inside it. */
+/** Where they play: a disc of open desert, and its size against the full one. */
+export interface AresSite {
+  x: number
+  z: number
+  /** How far from the middle the tumblers go; on a full playground the skimmers too, metres. */
+  radius: number
+  scale: number
+  /** How far from the middle of a small one the skimmers may go, wing tips included, metres. */
+  reach?: number
+}
+
+/** How far the tumblers' round of a small playground in sight of the start goes from its middle, metres (#863). */
 export const ARES_SMALL = 17
+/**
+ * How far the skimmers over it may ever ask to go, metres. They circle the tumblers' line wherever it is and need room to bank, so they
+ * leave the tumblers' ground: by how much is the plan's to say (`planAres`), and the home is chosen for it.
+ */
+const ARES_SMALL_REACH = 31
+/** The skimmers' circles over a small playground as a share of the full ones, and the least they are ever drawn in to. */
+export const SMALL_WIDE = .5
+const LEAST_WIDE = .3
+/** Half a dust skimmer's span with its wings at their widest, metres. */
+const WING = 1.1
 /** The same as a share of the full playground. */
 const SMALL_SCALE = .28
 
-/** A small playground at a point, where the ground allows one: the same animals, shorter rolls. */
-export function smallSite(world: AresWorld, x: number, z: number): AresSite | undefined {
-  return siteOk(world, x, z, ARES_SMALL, 3) ? { x, z, radius: ARES_SMALL, scale: SMALL_SCALE } : undefined
+/**
+ * A small playground at a point, where the ground allows one: the same animals, shorter rolls. `room` is how far from there the pads,
+ * the roads and the way ahead leave free, `sky` the world with only what stands in a skimmer's way.
+ */
+export function smallSite(world: AresWorld, sky: AresWorld, x: number, z: number, room: number): AresSite | undefined {
+  if (room < ARES_SMALL) return undefined
+  // A fine grid whose points stand no further apart than their own clearance: the disc itself is clear, and no more is asked.
+  if (!siteOk(world, x, z, ARES_SMALL, 1.5, .4, 1.1)) return undefined
+  let reach = Math.min(room, ARES_SMALL_REACH)
+  const step = 3, near = 2.2, n = Math.ceil((reach + near) / step)
+  for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+    const dx = i * step, dz = j * step, d = Math.sqrt(dx * dx + dz * dz)
+    if (d > ARES_SMALL && d - near < reach && !fair(sky, x + dx, z + dz, near)) reach = d - near
+  }
+  return { x, z, radius: ARES_SMALL, scale: SMALL_SCALE, reach }
 }
 
 /** The nearest free disc to the pad, largest scale first. */
@@ -211,7 +247,8 @@ const SPREAD = 2.4
 const PILE_MID = -.11
 
 /**
- * The plan for one world, or nothing where no open desert lies in reach of the pad.
+ * The plan for one world, or nothing where no open desert lies in reach of the pad, or where a small playground's `reach` is too
+ * short for the skimmers even with their circles drawn in.
  */
 export function planAres(world: AresWorld, pad: { x: number; z: number }, site = findSite(world, pad)): AresPlan | undefined {
   if (!site) return undefined
@@ -339,11 +376,19 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }, site =
   const RING3: readonly (readonly [number, number])[] = [[1, 0], [-.5, .8660254037844386], [-.5, -.8660254037844386]]
   const skimmers: SkimmerPlan[] = []
   // Over a small playground they still need room to bank.
-  const wide = Math.max(scale, .5)
+  let wide = Math.max(scale, SMALL_WIDE)
+  const radius = (j: number) => 13 + 4 * j + 3 * unit(seed, 60 + j), swell = (j: number) => 4 + 2 * unit(seed, 70 + j)
+  if (site.reach !== undefined) {
+    // The furthest the middle of the line gets: it goes straight from stop to stop. Round it the widest circle, its breath and a wing.
+    let line = 0
+    for (const seg of segments) line = Math.max(line, Math.sqrt((seg.ax[N] - site.x) ** 2 + (seg.az[N] - site.z) ** 2))
+    for (let j = 0; j < SKIMMERS; j++) wide = Math.min(wide, (site.reach - WING - line) / (radius(j) + swell(j)))
+    if (wide < LEAST_WIDE) return undefined
+  }
   for (let j = 0; j < SKIMMERS; j++) {
     skimmers.push({
-      radius: (13 + 4 * j + 3 * unit(seed, 60 + j)) * wide,
-      swell: (4 + 2 * unit(seed, 70 + j)) * wide,
+      radius: radius(j) * wide,
+      swell: swell(j) * wide,
       rate: .27 - .035 * j,
       phase: j * 2.0943951023931953 + unit(seed, 80 + j),
       beat: 5.2 + .7 * unit(seed, 90 + j),
@@ -351,5 +396,5 @@ export function planAres(world: AresWorld, pad: { x: number; z: number }, site =
       inX: -RING3[j][0], inZ: -RING3[j][1],
     })
   }
-  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, dune: Boolean(run), segments, cycle: clock, skimmers }
+  return { seed, site: { x: site.x, z: site.z, radius: site.radius }, scale, wide, dune: Boolean(run), segments, cycle: clock, skimmers }
 }
