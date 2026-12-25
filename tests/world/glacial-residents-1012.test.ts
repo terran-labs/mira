@@ -4,7 +4,7 @@ import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
 import { levelsForProfile } from '../../src/core/quality'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
+import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, type CreatureEvent, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { roomSeconds } from '../../src/core/clock'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -361,61 +361,91 @@ describe('Glacial residents (#1012)', () => {
     expect(again.bearPlan.groups.map(g => g.stops)).toEqual(plans.bearPlan.groups.map(g => g.stops))
   })
 
-  // The family sits here long enough for a driver to come round again.
-  function seatedYeti() {
+  // Use the whole camp. Some seats have no clear route in a given direction.
+  function seatedFamily() {
     const family = new Residents(plans, sampler, data.size)
-    const one = family.yeti[8], group = plans.yetiPlan.groups[0], rest = plans.campRest!
+    const group = plans.yetiPlan.groups[0], rest = plans.campRest!
     const start = group.cycle + (rest.arrive + rest.leave) / 2 - group.phase
-    family.advance(one, start, start, [], [])
-    expect(one.pose.rest).toBe(1)
-    return { family, one, start, x: one.pose.x, z: one.pose.z }
+    for (const one of family.yeti) family.advance(one, start, start, [], [])
+    return { family, start }
   }
 
   it.each(['a circling car', 'two cars 25 seconds apart'])('settles smoothly after stepping aside for %s', traffic => {
-    const { family, one, start, x, z } = seatedYeti()
+    const { family, start } = seatedFamily()
     const ids = traffic === 'a circling car' ? [1] : [1, 2]
-    const cars = ids.map(id => ({ id, x, y: one.pose.y, z }))
-    const dt = 1 / 60
-    let largest = 0
-    for (let frame = 0; frame < 42 * 60; frame++) {
-      const t = frame * dt, now = start + t
-      if (cars.length === 1) {
-        const angle = t * 8 / 5.5
-        cars[0].x = x + 5.5 * Math.cos(angle)
-        cars[0].z = z + 5.5 * Math.sin(angle)
-      } else {
-        for (const [i, car] of cars.entries()) {
-          car.x = x + 12 * (t - 3 - i * 25)
-          car.z = z + 4
+    const dt = 1 / 60, drive = 42
+    const returned: number[] = [], firstTrips: string[] = []
+    for (const one of family.yeti) {
+      const { x, y, z } = one.pose
+      const cars = ids.map(id => ({ id: 2 * one.index + id, x, y, z }))
+      let largest = 0, finish = drive, end: number | undefined
+      for (let frame = 0; frame * dt < finish; frame++) {
+        const t = frame * dt, now = start + t
+        if (cars.length === 1) {
+          const angle = t * 8 / 5.5
+          cars[0].x = x + 5.5 * Math.cos(angle)
+          cars[0].z = z + 5.5 * Math.sin(angle)
+        } else {
+          for (const [i, car] of cars.entries()) {
+            car.x = x + 12 * (t - 3 - i * 25)
+            car.z = z + 4
+          }
+        }
+        const before = one.pose.rest, vehicles = t < drive ? cars : []
+        family.watch(vehicles, now, dt)
+        family.advance(one, now, now, vehicles, vehicles)
+        largest = Math.max(largest, Math.abs(one.pose.rest - before))
+        // A late first step can still be on the way home when the driver leaves.
+        if (t < drive && one.trip && !one.trip.gaze) {
+          if (end === undefined) firstTrips.push(`${one.index} at ${(one.trip.start - start).toFixed(2)} to ${(one.trip.end - start).toFixed(2)} s`)
+          end = one.trip.end
+          finish = Math.max(finish, end - start + 2)
         }
       }
-      const before = one.pose.rest
-      family.watch(cars, now, dt)
-      family.advance(one, now, now, cars, cars)
-      largest = Math.max(largest, Math.abs(one.pose.rest - before))
+      expect(largest, `Yeti ${one.index} snapped into or out of its seat`).toBeLessThan(.05)
+      if (end === undefined) continue
+      expect(one.tripEnd, `Yeti ${one.index} finished its last step aside`).toBe(end)
+      returned.push(one.index)
     }
-    expect(one.tripEnd, 'came back from a step aside').toBeDefined()
-    expect(largest, 'dropped through half a sit in one frame').toBeLessThan(.5)
+    console.info('Yeti steps aside', { traffic, count: returned.length, firstTrips })
+    expect(returned.length, 'a Yeti stepped aside and returned').toBeGreaterThan(0)
     family.dispose()
   })
 
-  it('keeps the return pose when the room announces the next trip early', () => {
-    setCreatureRoom({ active: () => true, speaksFor: () => true, send: receiveCreatureEvent })
-    for (const delay of [.2, .8, 1.4]) {
-      const { family, one, start, x, z } = seatedYeti()
-      const next = proposeCreatureTrip(one.plan, one.planKey, one.group, one.index, CREATURE_ASIDE, start, x + 5, z, 2)!
-      // While the room's record is in flight, the Yeti has begun sitting down.
+  it.each([.2, .8, 1.4])('keeps the return pose when the room announces another trip %s seconds into a sit', delay => {
+    const { family, start } = seatedFamily()
+    const sent: CreatureEvent[] = []
+    setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => sent.push(e) })
+    const accepted: number[] = [], alternate: number[] = []
+    for (const one of family.yeti) {
+      const { x, z } = one.pose
+      // Only a proposal that the room can relay can interrupt the return.
+      for (let i = 0; !sent.length && i < 12; i++) {
+        const angle = i * Math.PI / 6
+        proposeCreatureTrip(one.plan, one.planKey, one.group, one.index, CREATURE_ASIDE, start,
+          x + 5 * Math.cos(angle), z + 5 * Math.sin(angle), 2)
+        if (i && sent.length) alternate.push(one.index)
+      }
+      const next = sent.pop()
+      if (!next) continue
       one.tripEnd = next.start - delay
       const t = next.start - 1 / 60
-      family.advance(one, t, t, [], [], true)
+      family.advance(one, t, t, [], [])
       const sitting = one.pose.rest
       expect(sitting).toBeGreaterThan(0)
       expect(sitting).toBeLessThan(1)
+      receiveCreatureEvent(next)
       family.advance(one, t, t, [], [])
       expect(one.trip?.start).toBe(next.start)
       expect(one.pose.rest).toBeCloseTo(sitting)
-      family.dispose()
+      family.advance(one, next.start, next.start, [], [])
+      expect(one.visiting).toBeGreaterThanOrEqual(0)
+      expect(Math.abs(one.pose.rest - sitting)).toBeLessThan(.05)
+      accepted.push(one.index)
     }
+    console.info('Yeti room trips', { delay, count: accepted.length, accepted, alternate })
+    expect(accepted.length, 'a Yeti took the next step aside').toBeGreaterThan(0)
+    family.dispose()
   })
 
   it('a vehicle driven at each of them never makes one hurry, bolt or leave its ground', () => {
