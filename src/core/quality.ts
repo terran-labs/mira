@@ -381,6 +381,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
