@@ -58,7 +58,7 @@ import { atmoShade, setAtmoShadeMaps, shaftSkyFloorAt, spaceSunCrisp, writeAtmoL
 import { shadeTableBuilt, shadeTableStrength, skyShadeWanted } from './sky/shadeTable'
 import { iceHaloWeight, twilightOpticsWeight } from './sky/atmoOptics'
 import { SUN_LOOK_PHYSICAL, freezingAir, sunOptics, sunOpticsLive, type SunAirInput } from './sky/sunOptics'
-import { marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../fx/post/cloudHandover'
+import { newStepHold, steppedCloudShadows, steppedLimbShafts, steppedMarchIce } from '../fx/post/cloudHandover'
 import { postCloudBase, postCloudBillow, postCloudCirrus, postCloudDepth, postCloudHandover, postCloudLook, postClouds, postCloudStarlight, postCloudWeather } from '../fx/post/params'
 import { FLAT_CLOUD_FILL, cloudPalette, cloudStarlightFill, deckThickness, nightAmbientShare, sierraCloudSheets, strataFor, type CloudPalette, type CloudSky } from '../fx/post/cloudLook'
 import { aerialMie, aerialRayleigh, aerialScattering, skyAtmoOptics, skyLimbShafts, skyMilkyWay, skyShaftCloudShade, skyShaftSkyFloor, skyShaftSkyFloorLow, skyMilkyWayByDay, skyOrbitalStarBoost, skyOrbitalStars, skySpaceSun, skyUpperDaylight, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightSunrise, skyUpperDaylightTo, weatherCloudShadows } from '../../shared/previewParams'
@@ -1389,11 +1389,13 @@ export function createEnvironment(
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24
     const sunDogGate = sunDogOccurrence(lookIdx, worldSeed.value, sunDogDays, sun[1], sunDogFrequency.value)
     const optics = sky.optics.value
+    // #954: read every frame, halo or not, so the hold has the level's value when a step comes.
+    const marchIce = steppedMarchIce(stepHold, postClouds.value, volumetricClouds, cloudVolumeShare, postCloudHandover.value)
     if (skyAtmoOptics.value > 0 && airVis > 0) {
       const halo = iceHaloWeight(sun[1])
       const cold = lookIdx === 2 || lookIdx === 4
       const cirrus = halo > 0 && !cold && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds))
+        ? strataFor(lookIdx, air).cirrus * postCloudCirrus.value * marchIce
         : 0
       optics.set(airVis, twilightOpticsWeight(sun[1]), halo * (cold ? 1 : Math.min(1, cirrus)) * sunDogGate, nightVis)
     } else optics.set(0, 0, 0, 0)
@@ -1407,7 +1409,7 @@ export function createEnvironment(
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
       // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
-        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
+        ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * marchIce)
         : 0
       const rawIce = Math.max(cold, cirrusIce)
       const si = sunAirInput

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts } from '../../src/fx/post/cloudHandover'
+import { CLOUD_HANDOVER_WARM_FRAMES, CloudHandover, marchSetting, newStepHold, steppedCloudShadows, steppedLimbShafts, steppedMarchIce } from '../../src/fx/post/cloudHandover'
 import { postClouds } from '../../src/fx/post/params'
 
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
@@ -166,6 +166,10 @@ describe('cloud handover between the dome and the march (#954)', () => {
     expect(steppedLimbShafts(hold, 0, false, false, 1, off)).toBe(0)
     expect(steppedCloudShadows(hold, 1, false, true, off)).toBe(1)
     expect(steppedLimbShafts(hold, 1, false, true, 1, off)).toBe(1)
+    // The halo's ice likewise: the live number, whatever the level before had.
+    expect(steppedMarchIce(hold, 1, true, 1, off)).toBe(1)
+    expect(steppedMarchIce(hold, 0, true, 1, off)).toBe(0)
+    expect(steppedMarchIce(hold, 0.5, false, 1, off)).toBe(0.5)
 
     // The post chain's side at 0: the pass stops on the step frame, it is not called a quiet fade end, and
     // the march's own level settings are read live, not held.
@@ -197,5 +201,36 @@ describe('cloud handover between the dome and the march (#954)', () => {
     // The fade over, the dome alone: the lower level's own value.
     expect(steppedLimbShafts(hold, 0, false, false, 1, on)).toBe(0)
     expect(steppedCloudShadows(hold, 0, false, false, on)).toBe(0)
+  })
+
+  // Bug: the world is updated before the post chain steps, so on the step frame the sun's ice halo read the lower
+  // level's post.clouds 0 and went out for that frame. Then it was held whole, and went out in one frame at the
+  // fade's end. Going up, it stood whole over a march that did not show yet.
+  it('fades the ice halo round the sun with the march, with no frame that jumps in either direction', () => {
+    const h = new CloudHandover(), hold = newStepHold(), dt = 1 / 60
+    let drawn = false, share = 1
+    /** One frame in the game's order: the world reads the setting, then the post chain steps. */
+    const frame = (setting: number) => {
+      const ice = drawn ? steppedMarchIce(hold, setting, drawn, share, seconds) : 0
+      const s = live(h, setting > 0, dt)
+      drawn = s.draw
+      share = s.draw ? s.share : 1
+      return ice
+    }
+    // No frame may move it further than twice the fade's own mean rate.
+    const most = 2 * dt / seconds
+    const cross = (setting: number, from: number, to: number) => {
+      let ice = from
+      for (let i = 0; i < 200; i++) {
+        const next = frame(setting)
+        expect(Math.abs(next - ice), `frame ${i} toward post.clouds ${setting}`).toBeLessThanOrEqual(most)
+        ice = next
+      }
+      expect(ice).toBe(to)
+    }
+    frame(1)
+    expect(frame(1)).toBe(1)
+    cross(0, 1, 0)
+    cross(1, 0, 1)
   })
 })

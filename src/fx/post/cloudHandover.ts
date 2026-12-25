@@ -17,6 +17,9 @@ import { postCloudDetailFootprint, postCloudFarSmooth, postClouds, postCloudUpsa
  * values on the step frame: `post.clouds` 0 would empty the volume in that frame, half a swap. For the
  * length of a fade out the march is drawn as the level it is leaving drew it, so each is held at the last
  * value it had while the level still asked for the march.
+ *
+ * One hold for the page, not one a post chain: the march's shader reads the settings with no chain in hand, and
+ * the game makes one chain (main.ts). A second one stepping beside it would release this hold, or start it, for both.
  */
 const HELD_MARCH_SETTINGS = [postClouds, postCloudUpsample, postCloudDetailFootprint, postCloudFarSmooth] as const
 const heldValues = new Map<object, number>()
@@ -33,11 +36,12 @@ export function marchSetting(param: { value: unknown }): number {
 }
 
 /**
- * What the two level-driven numbers outside the post chain remember across a level step (Environment.ts):
- * the cloud shadow strength and the limb shaft strength. A level row moves both on the step frame.
+ * What the three level-driven numbers outside the post chain remember across a level step (Environment.ts):
+ * the cloud shadow strength, the limb shaft strength and the ice in the march's high cloud. A level row moves
+ * all of them on the step frame, and the world is updated before the post chain has begun the fade.
  */
-export interface StepHold { cloudShadows: number; limbWithMarch: number; limbWithDome: number; lastLimb: number }
-export const newStepHold = (): StepHold => ({ cloudShadows: 0, limbWithMarch: 0, limbWithDome: 0, lastLimb: 0 })
+export interface StepHold { cloudShadows: number; limbWithMarch: number; limbWithDome: number; lastLimb: number; marchClouds: number }
+export const newStepHold = (): StepHold => ({ cloudShadows: 0, limbWithMarch: 0, limbWithDome: 0, lastLimb: 0, marchClouds: 0 })
 
 /**
  * weather.cloudShadows as the shadow must read it. A step below the march takes the setting to 0 on the
@@ -76,6 +80,18 @@ export function steppedLimbShafts(hold: StepHold, live: number, marchDrawn: bool
   else hold.limbWithDome = live
   hold.lastLimb = live
   return limb
+}
+
+/**
+ * How much of the march's high ice cloud the sun's halo has to ring it, 0 to 1: post.clouds, up to 1. Only the
+ * march has that cloud, so across a fade the halo keeps the strength of the level with the march and moves with
+ * the march's `share`. It is not marchSetting: on the step frame down nothing is held yet, so the halo would go
+ * out for that frame, come back whole, and go out again in one frame at the end of the fade. With `seconds` at 0
+ * it is the live setting on every frame, as before #954.
+ */
+export function steppedMarchIce(hold: StepHold, live: number, marchDrawn: boolean, share: number, seconds: number): number {
+  if (live > 0) hold.marchClouds = live
+  return seconds > 0 && marchDrawn ? Math.min(1, live > 0 ? live : hold.marchClouds) * share : Math.min(1, live)
 }
 
 /** Frames the march draws at a share of 0 before it starts to show, so its history is settled when it does. */
