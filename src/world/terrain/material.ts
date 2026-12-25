@@ -3769,7 +3769,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             p, pN, dpx: pDx, dpy: pDy, normal: surfaceNormal, aboveWater: aboveSea, big, mid, fine,
             bed: bedHeight.add(sin(bedHeight.mul(BED_UNEVEN.k).add(BED_UNEVEN.p)).mul(BED_UNEVEN.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
-            bedFade: min(max(float(0.06), smoothFootprint().mul(2.6)).div(geologyRock.x), 0.25),
+            bedFade: min(max(float(0.03), smoothFootprint().mul(2.6)).div(geologyRock.x), 0.25),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.
