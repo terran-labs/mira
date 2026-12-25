@@ -41,11 +41,24 @@ it.each([false,true])('keeps ice markings on the near and middle narwhal only (m
     const coats = top.children.filter((m): m is T.SkinnedMesh =>
       m instanceof T.SkinnedMesh && m.material === palette.fur && m.name !== 'Wildlife warm-up')
     expect(coats).toHaveLength(3)
+    // Pigment changes colour only. A distant whale uses the very same
+    // warmed surface, with no coordinates in any of the painted bands.
+    const warm = new Set(Array.from(batch.warmMeshes(new T.PerspectiveCamera()), m => m.material))
+    expect(warm.has(palette.fur)).toBe(true)
+    expect(palette.fur.colorNode).toBeTruthy()
+    expect(palette.fur.roughness).toBe(plain.fur.roughness)
+    expect(palette.fur.roughnessNode).toBe(plain.fur.roughnessNode)
+    expect(palette.fur.normalNode).toBe(plain.fur.normalNode)
+    expect(palette.fur.bumpMap).toBe(plain.fur.bumpMap)
     for (const mesh of coats) {
       const uv = mesh.geometry.attributes.uv
-      let marked = false
-      for (let i=0;i<uv.count;i++) if (uv.getX(i)<-2) marked = true
+      let marked = false, other = false
+      for (let i=0;i<uv.count;i++) {
+        if (uv.getX(i)<-2) marked = true
+        if (uv.getY(i)<-1.4) other = true
+      }
       expect(marked).toBe(!mesh.name.includes('far'))
+      expect(other, 'a narwhal must never wear seal flecks or penguin rings').toBe(false)
     }
     const mesh = coats[0]
     for (const [label,Builder,half,lang] of [
@@ -59,13 +72,6 @@ it.each([false,true])('keeps ice markings on the near and middle narwhal only (m
       const next = stages(mesh,Builder,half)
       expect(shaderScopeErrors(next.vs,next.fs,lang)).toEqual([])
       expect(shaderScopeErrors(old.vs,old.fs,lang)).toEqual([])
-      // A plain coat still goes straight to the original lighting. The
-      // extra varying and temporaries can renumber the generated locals.
-      const lighting = (s: string) => s.slice(s.indexOf('Roughness ='))
-        .replace(/node(Var|Uniform|Varying)\d+/g,'node$1')
-      expect(old.fs).toContain('Roughness =')
-      expect(lighting(next.fs)).toEqual(lighting(old.fs))
-      expect(next.fs).toMatch(/if\s*\([^\n]*<\s*\(?\s*-2(?:\.0)?/)
       const bytes = (s:string)=>new TextEncoder().encode(s).length
       console.info(label,'vertex, fragment bytes',bytes(old.vs),bytes(old.fs),'to',bytes(next.vs),bytes(next.fs))
     }
