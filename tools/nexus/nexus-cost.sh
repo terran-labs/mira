@@ -3,8 +3,9 @@
 # Desktop frame cost of B against A, with A measured twice as its own control. Runs alone among our jobs.
 # Same commit twice measures the noise floor. Options: --rounds 6  --levels 2,3  --params '{"id":1}'
 #   --sky (camera tilted up)  --passes (GPU time of each render pass too)
+#   --params-b '{"id":1}' (settings of B alone)  --cube (a reflection cube refresh forced in every frame: a worst case)
 set -u
-[ $# -ge 2 ] || { sed -n 2,6p "$0"; exit 2; }
+[ $# -ge 2 ] || { sed -n 2,7p "$0"; exit 2; }
 R="$HOME/mira-runner"
 . "$R/nexus-lanes.sh"; queue_only cost "$@"
 A="$("$R/nexus-build.sh" "$1" | tail -1)" || exit 1
@@ -13,6 +14,7 @@ B="$("$R/nexus-build.sh" "$2" | tail -1)" || exit 1
 shift 2
 NAME="cost-$(basename "$A")-$(basename "$B")-$(date +%m%d-%H%M%S)"
 case "${1:---}" in --*) ;; *) NAME="$1"; shift ;; esac
+case "$NAME" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._~-]*) echo "the name is one folder name" >&2; exit 2 ;; esac
 OUT="$HOME/mira-out/$NAME"; mkdir -p "$OUT"
 . "$R/nexus-lib.sh"
 # The measuring tool comes from one fixed checkout, so both builds are timed by the same code.

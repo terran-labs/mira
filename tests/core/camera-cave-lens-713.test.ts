@@ -137,15 +137,18 @@ function spots(data: ReturnType<typeof generateTerrain>, ground: HeightSampler, 
 /**
  * Worlds that between them hold every cave kind: Alpine 7 and 373048 each hold all eight,
  * Archipelago 8526 is the owner's report, Volcanic 1 and Badlands 3 add other rock and seeds.
- */
+ */import { LONG_SWEEPS, sweepName } from '../longSweeps'
+
+/** The first three block a beta; the last two run with the long sweeps, with the every-kind check. */
+const BLOCKING_WORLDS = 3
 const WORLDS: readonly [string, number][] = [
-  ['alpine', 7], ['alpine', 373048], ['archipelago', 8526], ['volcanic', 1], ['badlands', 3],
+  ['alpine', 373048], ['archipelago', 8526], ['volcanic', 1], ['alpine', 7], ['badlands', 3],
 ]
 
 describe('the chase and orbit lens stays in the open cavity in every cave (#713)', () => {
   const kinds = new Set<string>()
-  for (const [planet, seed] of WORLDS) {
-    it(`${planet} ${seed}`, () => {
+  for (const [i, [planet, seed]] of WORLDS.entries()) {
+    it.runIf(LONG_SWEEPS || i < BLOCKING_WORLDS)(sweepName(i >= BLOCKING_WORLDS, `${planet} ${seed}`), () => {
       const { data, ground, physics, free } = buildWorld(planet, seed)
       const seen = new Set<string>()
       let poses = 0
@@ -209,7 +212,8 @@ describe('the chase and orbit lens stays in the open cavity in every cave (#713)
     }, 180_000)
   }
   // Every kind of enclosed space must actually have been visited, or the test proves nothing.
-  it('the worlds above put the camera in every cave kind', () => {
+  it('the worlds that ran put the camera in a cave', () => { expect(kinds.size).toBeGreaterThan(0) })
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above put the camera in every cave kind'), () => {
     for (const kind of ['cavern', 'through-tunnel', 'spring-outlet', 'volcano-chamber', 'lava-tube', 'submarine', 'grotto', 'spring-cave']) {
       expect([...kinds], `no ${kind} visited`).toContain(kind)
     }
