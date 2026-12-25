@@ -56,7 +56,9 @@ export async function drawVignettes(frames: readonly VignetteFrame[], signal: Ab
       const started = performance.now()
       let set: BuiltSet | undefined
       try {
-        set = await studio.build(await loadVignette(id))
+        const source = await loadVignette(id)
+        if (signal.aborted) return
+        set = await studio.build(source)
         if (signal.aborted) return
         // On WebGPU the shaders are built between the page's own frames. On WebGL three (r187) can wait for ever
         // for a program that a model has already let go, so there the first drawing builds them.

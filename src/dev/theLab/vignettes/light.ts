@@ -47,9 +47,10 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   // The same goes for its air: a phone's sky leaves the dome's own out unless that is asked for.
   const shell = skyIonosphereAurora.value, planetary = skyPlanetaryAtmo.value
   skyIonosphereAurora.value = skyPlanetaryAtmo.value = 0
-  sky.syncShaderFeatures()
-  skyIonosphereAurora.value = shell
-  skyPlanetaryAtmo.value = planetary
+  try { sky.syncShaderFeatures() } finally {
+    skyIonosphereAurora.value = shell
+    skyPlanetaryAtmo.value = planetary
+  }
 
   sky.sunDirection.value.set(...sun)
   sky.sunE.value = sunE(sun[1])

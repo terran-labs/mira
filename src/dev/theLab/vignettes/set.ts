@@ -222,7 +222,17 @@ async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile
   }
 
   const ground = set.ground ?? (() => 0)
-  const animate = await set.furnish({ scene, camera, renderer, sky, mobile, ground, night, add, free })
+  const dispose = () => {
+    for (const undo of spent.reverse()) undo()
+    scene.clear()
+    cameraInWater.value = 0
+    liquidDaylight.value = 1
+  }
+  let animate: Animate | void
+  try { animate = await set.furnish({ scene, camera, renderer, sky, mobile, ground, night, add, free }) } catch (error) {
+    dispose()
+    throw error
+  }
   scene.updateMatrixWorld(true)
   syncShowroomEnvironment()
   animate?.(set.at ?? 0, .1)
@@ -235,14 +245,8 @@ async function buildSet(set: VignetteSet, renderer: THREE.WebGPURenderer, mobile
       // The game settles its mirrored shores over several frames. A single one would only show their grain.
       const mirrors = waterSsr.value
       waterSsr.value = 0
-      renderer.render(scene, camera)
-      waterSsr.value = mirrors
+      try { renderer.render(scene, camera) } finally { waterSsr.value = mirrors }
     },
-    dispose() {
-      for (const dispose of spent.reverse()) dispose()
-      scene.clear()
-      cameraInWater.value = 0
-      liquidDaylight.value = 1
-    },
+    dispose,
   }
 }
