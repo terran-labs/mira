@@ -3,7 +3,7 @@ import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, milk, neckMotion, onSand, paw, skeleton, socket, V, whiskers } from './skeleton'
 import { coatDetail } from './coat'
 import type { DrylandBuilder, FennecPose } from './types'
 
@@ -105,24 +105,26 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
   return {
     nose, length:.68,
     pose(p) {
-      const c = smooth(p.curl,.28,1), rest = smooth(p.curl,0,.68), up = 1-c
+      onSand(frame,p)
+      const c = smooth(p.curl,.28,1), rest = Math.max(smooth(p.curl,0,.68),p.recline ?? 0), up = 1-c
+      const front = p.frontStretch ?? 0, back = p.backStretch ?? 0
       // As the coat comes to rest on the sand it takes over from the
       // haunches. Do not add the sitting drop to the sleeping one.
       const sit = p.sit*(1-rest), dig = p.dig*up, jump = p.spring ?? 0
       const pace = p.trot*up*(1-jump), beat = Math.sin(p.stride)
       const gather = p.gather ?? 0, push = p.push ?? 0, land = p.land ?? 0
       const tuck = jump*(1-push)*(1-land)
-      const lift = .48*pace*beat*beat - 4.04*gather - 1.16*land
+      const lift = .48*pace*beat*beat - 4.04*gather - 1.16*land + 2.45*front - .96*back
       pelvis.position.set(-9.5-rest+2.1*gather,14.4+lift-5.65*sit-restDrop*rest+.54*dig,0)
-      pelvis.rotation.set(.025*pace*beat,0,.31*sit-.11*dig+.2*gather+.24*push-.21*land+.12*tuck)
+      pelvis.rotation.set(.025*pace*beat,0,.31*sit-.11*dig+.2*gather+.24*push-.21*land+.12*tuck-.14*front+.09*back)
       chest.rotation.set(0,-.11*p.yaw*up-.13*c,.08*sit-.21*dig+.026*pace*beat-.36*tuck-.21*gather+.14*land)
-      look(-p.yaw*up-2.86*c,p.pitch*up-.57*dig+.07*c,-.45*p.yaw*up-1.44*c,
-        -.8*dig-.41*sit-.36*c+.03*beat*pace,.045*(p.earRight-p.earLeft)*up)
+      look(-p.yaw*up-2.86*c,p.pitch*up-.57*dig+.07*c-.19*front+.11*back,-.45*p.yaw*up-1.44*c,
+        -.8*dig-.41*sit-.36*c+.03*beat*pace-.19*front,.045*(p.earRight-p.earLeft)*up)
       blink(p.blink)
       ears.forEach((ear,i) => {
         const s = sides[i], sound = i ? p.earRight : p.earLeft
-        ear.rotation.set(s*(.33+.38*c+.085*sound*up),-.76*sound*up-s*.19,
-          .11+.56*c+.6*gather+.55*push+.064*pace*Math.sin(p.stride-.54-i*.23),'YZX')
+        ear.rotation.set(s*(.27+.06*c+.055*sound),-.76*sound-s*.19,
+          .07+.09*c+.32*gather+.28*push+.064*pace*Math.sin(p.stride-.54-i*.23),'YZX')
       })
       for (const l of legs) {
         const ft = stride(l,p,p.stride,27,2.75)
@@ -131,8 +133,8 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         const scoop = Math.max(0,l.side*Math.cos(p.stride))
         l.plant(l.foot.x+walk*(ft.x-l.foot.x)+stroke*(4.45+6.24*l.side*beat)
           +(l.fore ? 1.8 : 3.8)*sit+(l.fore ? 2.39 : -2.15)*rest
-          +(l.fore ? 8*push-5*tuck+5*land : -8*push+4*tuck+7*land),
-          walk*ft.y+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
+          +(l.fore ? 8*push-5*tuck+5*land+6.42*front : -8*push+4*tuck+7*land-5.18*back),
+          walk*ft.lift+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
           l.foot.z+walk*(ft.z-l.foot.z)-l.side*1.46*rest,-.55*stroke*scoop-(l.fore ? .92 : .54)*tuck-.32*push,ft.yaw)
       }
       // In a curl, the last length turns towards the actual nose, so
@@ -142,11 +144,12 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         a.z = .46-.37*jump-.11*rest+.062*pace*Math.cos(t)
       })
       rootBrush.rotation.z -= pelvis.rotation.z
-      if (sit || c) {
+      const folded = Math.max(c,p.recline ?? 0)
+      if (sit || folded) {
         // Each section has a ground-relative direction. Undo the parent
         // turn so the brush can lie flat even as the pelvis tips back.
         parent.copy(pelvis.quaternion)
-        const amount = sit+c, sleep = c/amount
+        const amount = sit+folded, sleep = folded/amount
         for (let i=0;i<3;i++) {
           const yaw = i===0 ? 1.39-.13*sleep : i===1 ? 2.91 : 3.36+.16*(p.flick ?? 0)
           const pitch = (1-sleep)*(i===0 ? .45 : i===1 ? .065 : -.03)

@@ -8,19 +8,25 @@ export interface Gaze {
   blink: number
 }
 
+export interface Slope {
+  slopeX?: number
+  slopeZ?: number
+}
+
 /** Local route distances in centimetres and turns in radians. The lab
  * can still pose a stationary animal without supplying a world route. */
-export interface Route {
+export interface Route extends Slope {
   travel?: number
   strides?: number
   distance?: number
   arc?: number
   turn?: number
-  slopeX?: number
-  slopeZ?: number
 }
 
 export interface FennecPose extends Gaze, Route {
+  recline?: number
+  frontStretch?: number
+  backStretch?: number
   spring?: number
   gather?: number
   push?: number
@@ -35,8 +41,10 @@ export interface FennecPose extends Gaze, Route {
   earRight: number
 }
 
-export interface JerboaPose extends Gaze {
+export interface JerboaPose extends Gaze, Slope {
   steer?: number
+  earSettle?: number
+  tuftLift?: number
   hop: number
   phase: number
   upright: number

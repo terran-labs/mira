@@ -3,6 +3,7 @@ import { Chain, carryHead, placeOf } from '../../chain'
 import { solveLimb } from '../../rig'
 import { joint, mix, color, sides, smooth, Sculpt, type Coat, type Socket } from '../../worldFauna/sculpt'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
+import type { Slope } from './types'
 
 /** A centimetre frame keeps even the jerboa's ankles above Sculpt's
  * metre-scale detail cutoffs. Only explicitly marked trim disappears. */
@@ -17,6 +18,13 @@ export const grain = .032
 export const dark = color(0x261b20), milk = color(0xffedcf)
 const down = V(0,-1)
 const at = V(), pole = V(), turn = new T.Quaternion()
+const up = V(0,1), normal = V()
+
+/** Tilt the whole stance onto the sampled plane. The long toes, heels
+ * and tail then share one surface even as the animal turns in place. */
+export function onSand(frame: T.Group, { slopeX = 0, slopeZ = 0 }: Slope) {
+  frame.quaternion.setFromUnitVectors(up,normal.set(-slopeX,1,-slopeZ).normalize())
+}
 
 /** Cutting a socket can leave complete rings of unused vertices inside
  * the opening. They have no surface normal and would still be skinned
@@ -80,7 +88,8 @@ export function limbSkin(back: Hold, l: Leg, width: number) {
 }
 
 export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: number,
-  reach: number, coat: T.Color | ((p: T.Vector3) => T.Color), pad: T.Color, fine = false, thickness = 1) {
+  reach: number, coat: T.Color | ((p: T.Vector3) => T.Color), pad: T.Color, fine = false, thickness = 1,
+  upper?: number[][]) {
   const { pivot, knee, foot, ankle, side } = l
   const z = foot.z, x = foot.x, y = foot.y, h = ankle*.48
   const first = pivot.clone().lerp(knee,.57)
@@ -88,10 +97,13 @@ export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: numbe
   const wristRadius = h*(fine ? .72 : thickness)
   // Each foot ends in a single flattened pad. Its centre moves forwards
   // as the section broadens, leaving the heel behind the wrist.
-  body.over(limbSkin(back,l,width)).limb(hole,[
+  const shoulder = upper ?? [
     [first.x,first.y,first.z,width,width*.69],
     [knee.x,knee.y+width*.26,z,width*.81,width*.61],
     [knee.x,knee.y,z,width*.68,width*.53],
+  ]
+  body.over(limbSkin(back,l,width)).limb(hole,[
+    ...shoulder,
     [wrist.x,wrist.y,z,wristRadius*.93,wristRadius*.88],
     [x,y+ankle,z,wristRadius,wristRadius*.91],
     [x+reach*.26,y+h,z,reach*.63,h*1.31],
@@ -112,6 +124,8 @@ export function neckMotion(frame: T.Group, chest: T.Group, base: T.Group, middle
   return (yaw: number, pitch: number, bend: number, nod: number, tilt = 0) => {
     neck.spread(bend,nod)
     placeOf(chest,frame,position,parent)
+    // Look in the visitor's direction independently of the slope underfoot.
+    parent.premultiply(frame.quaternion)
     wanted.setFromEuler(angles.set(tilt,yaw,pitch,'YZX')).premultiply(parent.invert())
     carryHead(neck,head,centre,wanted,1.68)
   }

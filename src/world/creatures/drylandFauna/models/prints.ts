@@ -9,7 +9,7 @@ const tau = 2*Math.PI
  * the spot. No previous frame or camera distance enters a footfall. */
 export function prints() {
   const from = { x:0, z:0, yaw:0 }, to = { ...from }
-  const foot = { ...from, lift:0, y:0 }
+  const foot = { ...from, lift:0 }
   return function stride(l: Leg, p: Route, phase: number, length: number, height: number) {
     const n = p.strides || Infinity, u = p.strides ? p.travel! : phase/tau
     const offset = (l.fore ? 1 : -1)*l.side > 0 ? .5 : 0
@@ -35,7 +35,6 @@ export function prints() {
     foot.z = from.z+(to.z-from.z)*t
     foot.yaw = from.yaw+(to.yaw-from.yaw)*t
     foot.lift = 4*t*(1-t)*height
-    foot.y = foot.lift + foot.x*(p.slopeX ?? 0) + foot.z*(p.slopeZ ?? 0)
     return foot
   }
 }

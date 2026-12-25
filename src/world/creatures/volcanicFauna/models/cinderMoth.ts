@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { paintedEyes } from '../../worldFauna/paintedEyes'
 import { color, joint, mix, randomStream, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
 
@@ -10,6 +11,8 @@ export interface MothPose {
   breath?: number
   pitch?: number
   feelers: number
+  /** The same sweep a little earlier, sampled from the family clock. */
+  feelerTips?: number
   glow: number
 }
 
@@ -145,16 +148,31 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   const body = new Sculpt(coat,root,'Cinder down',false,strand(root,down,[
     { bone:abdomen, at:abdomen.position, way:new V(-1,0,0), soft:.016 },
   ]))
+  // One continuous ruff. The down rolls over the shoulder in low waves,
+  // so the edge stays soft even when the whole collar is a few pixels.
+  const cream = color(0xefdac1)
   body.loft([[-.062,-.004,0,.001],[-.054,-.003,0,.007],[-.043,-.002,0,.011],
     [-.031,-.001,0,.013],[-.018,0,0,.012],[-.01,0,0,.014],
-    [.001,.001,0,.018,.017],[.012,.002,0,.019,.018],[.021,.003,0,.015],
-    [.029,.003,0,.013,.015],[.036,.001,0,.009,.011],[.04,0,0,.002,.004]],
-  (p,h) => {
+    [.001,.001,0,.017,.017],[.012,.002,0,.021,.02],[.021,.003,0,.018,.0185],
+    [.029,.003,0,.013,.015],[.036,.0018,0,.01,.011],[.039,.0012,0,.00625,.0072],[.0405,.001,0,.0018,.0024]],
+  (p,h,f) => {
     const band = smooth(Math.cos((p.x+.031)*553),-.1,.77)
     if (p.x<-.014) return mix(wine,fawn,.23+.65*band)
-    const bib = smooth(p.x,.009,.019)*(1-smooth(p.x,.023,.029))
-    return mix(mix(copper,wine,.28+.25*h),silk,Math.max(.16-.37*h,bib,.5*smooth(p.x,.026,.038)))
-  },{ rings:11,nearRings:14,steps:2,coat:.0049,grain:7 })
+    const bib = smooth(p.x,.003,.013)*(1-smooth(p.x,.022,.028))
+    const a = Math.atan2(f,h)
+    const wave = .67*Math.cos(7*a+132*p.x)+.33*Math.sin(4*a-194*p.x)
+    const roll = bib*(.0008+.0016*wave)
+    p.x -= roll
+    p.y += h*roll
+    p.z += f*roll
+    const collar = mix(mix(copper,wine,.28+.25*h),cream,Math.max(.16-.37*h,bib*(.91+.09*wave)))
+    // Carry the collar down over the face, darker where it meets each eye.
+    // On phones this shading replaces the few isolated hairs under the chin.
+    const socket = Math.hypot(p.x-.03,p.y-.004,Math.abs(p.z)-.012)
+    const nap = mix(fawn,silk,.66+.09*h+.07*Math.cos(1420*p.z+310*p.x))
+    const cheek = mix(ash,nap,smooth(socket,.0068,.013))
+    return mix(collar,cheek,smooth(p.x,.019,.029))
+  },{ rings:13,nearRings:ctx.mobile ? 22 : 24,steps:2,grain:7 })
 
   // Three pairs settle on the same plane, 32 mm below the thorax.
   const feet = [-1,0,1].map(i => {
@@ -173,10 +191,19 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   body.finish()
   const face = new Sculpt(coat,eyes,'Dew eyes',true,fixed(root,head))
   for (const s of sides) {
-    face.oval([0,0,s*.012],[.008,.0083,.0074],0x180f20,0,12,true)
-    face.oval([.0046,.0038,s*.0169],[.00145,.00155,.00132],0xfff4de,0,5,'only')
+    // Sections in millimetres, facing halfway between front and side so
+    // the round rim and its small reflection read from either direction.
+    const lens = (depth: number, radius: number, up = 0) => {
+      const d = .001*depth*Math.SQRT1_2
+      return [d,.001*up,s*(.012+d),.001*radius]
+    }
+    face.loft([lens(-6.2,4.6),lens(-3.7,7.05),lens(-.6,8.03),lens(2.4,7.65),
+      lens(4.95,6.12),lens(6.97,3.61),lens(7.76,.86)],0x180f20,
+    { rings:10,nearRings:ctx.mobile ? 20 : 15,steps:1,fixedUp:[0,1,0],near:true })
+    face.loft([lens(6.14,1.24,3.22),lens(7.65,1.28,3.22)],0xfff4de,
+      { rings:11,nearRings:ctx.mobile ? 16 : 11,steps:1,fixedUp:[0,1,0],near:'only' })
   }
-  face.finish()
+  face.finish(false,paintedEyes(.012,.008,Math.SQRT1_2,.0048,color(0x180f20),ash))
 
   // Draw the combs in millimetres. Even the far silhouette needs
   // both shafts. Only the teeth fall away with distance.
@@ -184,8 +211,17 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   mm.scale.setScalar(.001)
   const feelers = sides.map(side => {
     const base = joint(head,'Feeler',.004,.009,side*.006)
-    const feather = new Sculpt(coat,mm,'Feather comb',false,fixed(root,base))
     const shaft = (t: number) => [28+34*t,12+34*t-21*t*t,side*(6+15*t+16*t*t)]
+    // Sculpt works in millimetres here. The skin cuts and pivots are in metres.
+    const start = new V().fromArray(shaft(0)).multiplyScalar(.001)
+    const bend = new V().fromArray(shaft(.5)).multiplyScalar(.001)
+    const tip = joint(base,'Feeler tip')
+    tip.position.subVectors(bend,start)
+    const way = new V(1,.25,side)
+    const feather = new Sculpt(coat,mm,'Feather comb',false,strand(root,down,[
+      { bone:base, at:start.clone().lerp(bend,.29), way, soft:.009 },
+      { bone:tip, at:bend, way, soft:.018 },
+    ]))
     feather.loft([[...shaft(0),1.4],[...shaft(.36),1.25,3.2],
       [...shaft(.73),1,2.8],[...shaft(1),.43]],(_,__,___,u) => mix(soot,fawn,u),
     { rings:6,steps:1,fixedUp:[0,1,0] })
@@ -196,7 +232,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
         mix(fawn,silk,.37*t),{ rings:4,steps:1,near:'only' })
     }
     feather.finish()
-    return base
+    return { base, tip, side }
   })
 
   const fans = [true,false].flatMap(fore => sides.map(side => {
@@ -238,9 +274,13 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
       // The front pair reach forward. Folding them back through the
       // contact plane would put the toes inside the shell on departure.
       for (let i=0;i<feet.length;i++) feet[i].rotation.z = (i===2 ? .71 : -.92)*carry
-      for (let i=0;i<feelers.length;i++) {
-        const twitch = p.feelers+.14*sides[i]*breath-.1*sweep
-        feelers[i].rotation.set(0,sides[i]*.24*twitch,.28*twitch)
+      for (const { base, tip, side } of feelers) {
+        const twitch = p.feelers+.14*side*breath-.1*sweep
+        // The tip inherits the base turn. Add only the difference to the
+        // trailing angle, including the small flick on each wing reversal.
+        const lag = (p.feelerTips ?? p.feelers)-p.feelers+.012*sweep-.048*beat
+        base.rotation.set(0,side*.24*twitch,.28*twitch)
+        tip.rotation.set(0,side*.24*lag,.28*lag)
       }
     },
   }

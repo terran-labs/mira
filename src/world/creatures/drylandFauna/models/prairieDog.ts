@@ -1,10 +1,11 @@
 import type { Vector3 } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
+import { paintedEyes } from '../../worldFauna/paintedEyes'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { coatDetail } from './coat'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, grain, leg, milk, neckMotion, paw, skeleton, socket, V } from './skeleton'
 import type { DrylandBuilder, PrairieDogPose } from './types'
 
 export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
@@ -16,7 +17,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const base = joint(chest,'neck',4.1,.63)
   const middle = joint(base,'nape',2.58,1.04)
   const head = joint(middle,'face',3,1.23)
-  const nose = joint(head,'nose',7.31,-.24)
+  const nose = joint(head,'nose',7.98,.03)
   const look = neckMotion(frame,chest,base,middle,head)
   const legs = [false,true].flatMap(front => sides.map(s =>
     leg(frame,front ? chest : pelvis,front,s,V(front ? 4.12 : .6,.3,s*(front ? 4.4 : 4.91)),
@@ -39,18 +40,30 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
     const fleck = Math.sin(p.x*3.29+p.z*1.83)*Math.cos(p.y*4.19-p.z*2.21)
     const saddleColor = mix(tawny,bark,(.21+.22*fleck)*saddle)
     const coat = mix(saddleColor,oat,Math.max(0,-fleck)*.14*saddle)
-    return mix(coat,mix(oat,milk,.54+.44*throat),bib)
+    const brow = smooth(p.y,13.2,14.6)*(1-smooth(p.y,14.6,16.9))
+      *smooth(p.x,13.1,15.1)*(1-smooth(p.x,16.9,18.3))
+    return mix(mix(coat,oat,.42*brow),mix(oat,milk,.54+.44*throat),bib)
   }
   const fur = new Sculpt(ctx,frame,'barrel and cheeks',false,back)
+  // On the phone trade a row between sections for more points around
+  // each cheek and socket. The lip follows the same rows as the face.
+  const steps = ctx.mobile ? 4 : 3
   fur.loft([[-15.12,8.22,0,1.36],[-13.57,8.74,0,5.28,5.42],[-10.84,9.16,0,7.19,7.54],
     [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
     [5.44,9.01,0,6.12,5.94],[8.25,9.52,0,4.43,4.37],[9.94,10.57,0,3.7,3.94],
-    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[17.19,11.23,0,4.58,5.21],
-    [18.44,10.86,0,3.34,4.09],[19.26,10.79,0,2.55,3.54],[20.08,10.86,0,1.53,2.03]],
-  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:18, steps:3, grain })
+    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[16.68,11.16,0,5.03,5.65],
+    [17.79,10.91,0,4.18,5.32],[18.73,10.74,0,3.13,4.63],[19.54,10.72,0,2.19,3.47],
+    [20.18,10.76,0,1.38,2.12],[20.47,10.87,0,.56,.71]],
+  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:13, nearRings:ctx.mobile ? 29 : 18, steps, grain })
   for (const [i,l] of legs.entries()) {
     const reach = l.fore ? 3.59 : 4.85
-    paw(fur,back,l,holes[i],l.fore ? 3.04 : 4.26,reach,coatAt,oat,false,1.23)
+    // The elbow and knee sit inside the low barrel. Start on its surface
+    // and turn out with the flank before the skin narrows to the wrist.
+    const s = l.side
+    const upper = l.fore
+      ? [[5.46,4.88,s*4.34,2.89,2.08],[4.81,4.26,s*4.67,2.48,1.93],[4.68,3.71,s*4.65,2.14,1.61]]
+      : [[-6.57,4.98,s*5.51,3.99,3.06],[-6.35,4.39,s*5.85,3.55,2.46],[-6.47,3.82,s*5.79,2.91,2.1]]
+    paw(fur,back,l,holes[i],l.fore ? 3.04 : 4.26,reach,coatAt,oat,false,1.23,upper)
     if (l.fore) joint(l.paw,'fingertips',reach,.54)
     fur.over(fixed(frame,l.paw))
     const { x,z } = l.foot
@@ -67,21 +80,41 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   }
   fur.over(fixed(frame,head))
   for (const s of sides) {
-    fur.oval([11.91,13.19,s*4.69],[1.34,1.37,.79],oat,.09,9)
-    fur.oval([12.1,13.22,s*5.12],[.87,.89,.44],0x8a503a,.18,7,'only')
-    fur.oval([17.28,10.21,s*3.24],[2.36,1.98,2.01],0xf5d4ae,-.09,8,'only')
-    fur.loft([[17.31,9.48,s*4.56,.05],[18.89,9.26,s*2.94,.11],
-      [19.72,9.58,s*.59,.043]],bark,{ rings:6,steps:2,near:'only',grain })
-    fur.loft([[14.88,14.48,s*4.55,.15],[16.09,14.64,s*4.21,.34],
-      [17.32,14.51,s*3.43,.22]],oat,{ rings:7,steps:2,near:true,grain })
+    // Five or more slices allow the distant profile to skip alternate rings.
+    fur.oval([11.94,12.62,s*4.7],[1.17,.72,.56],mix(tawny,oat,.32),.14,ctx.mobile ? 11 : 9)
+    fur.oval([11.97,12.53,s*5.19],[.64,.135,.11],mix(tawny,bark,.52),.16,7,'only')
+    fur.loft([[17.79,9.46,s*4.95,.036],[18.73,8.98,s*3.81,.085],
+      [19.54,9.32,s*2.62,.082],[20.18,9.87,s*1.59,.073],[20.38,10.02,0,.062]],
+    mix(bark,tawny,.41),{ rings:5,steps,near:'only',grain })
+    for (const i of [-1,1]) {
+      fur.loft([[19.23,10.48+.31*i,s*3.84,.032],[19.42,10.53+.58*i,s*5.42,.026],
+        [19.09+.36*i,10.18+1.17*i,s*(7.86+.34*i),.008]],
+      mix(oat,bark,.57),{ rings:5,steps:1,near:'only',grain })
+    }
   }
-  whiskers(fur,18.76,10.46,3.55,3.71)
+  fur.loft([[20.38,10.02,0,.066],[20.49,10.41,0,.079],[20.51,10.84,0,.083]],
+    mix(bark,tawny,.31),{ rings:5,steps:1,near:'only',grain })
   fur.finish(false,coatDetail(ctx,362,p => p.x>16.85 || p.y<3.74 ? 0 : p.x<7.21 ? .83 : .57))
   const leather = new Sculpt(ctx,head,'soft nose',true,fixed(frame,head))
-  leather.loft([[5.73,-.34,0,.87,1.35],[6.54,-.27,0,1.02,1.72],
-    [7.08,-.25,0,.78,1.51],[7.31,-.24,0,.38,.84]],bark,{ rings:9, steps:2 })
+  leather.loft([[6.87,.06,0,.66,1.28],[7.37,.07,0,.89,1.61],
+    [7.8,.05,0,.62,1.15],[7.98,.03,0,.16,.4]],bark,{ rings:9, steps:2 })
   leather.finish()
-  const blink = eyes(ctx,frame,head,3.22,1.71,5.02,1.25)
+  // Spend the cornea's sections around the visible rim. The catchlight
+  // is a small round cap on the same axis, tucked into the upper third.
+  const lids = joint(head,'eyes',3.22,1.71)
+  const glass = new Sculpt(ctx,lids,'corneas',true,fixed(frame,lids))
+  const iris = color(0x653925)
+  for (const s of sides) {
+    const lens = (depth: number, radius: number, up = 0, across = 0) =>
+      [.61*depth+.792*across,up,s*(5.02+.792*depth-.61*across),radius]
+    glass.loft([lens(-.8,.59),lens(-.39,1.15),lens(-.09,1.25),lens(.16,1.19),
+      lens(.36,1),lens(.5,.65),lens(.57,.11)],
+    (_,h,__,u) => mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
+    { rings:10,nearRings:ctx.mobile ? 24 : 22,steps:1,fixedUp:[0,1,0] })
+    glass.loft([lens(.45,.137,.36,.2),lens(.57,.163,.36,.2),lens(.63,.07,.36,.2)],
+      0xfff7e5,{ rings:12,nearRings:ctx.mobile ? 17 : 12,steps:1,fixedUp:[0,1,0],near:'only' })
+  }
+  glass.finish(false,paintedEyes(5.02,1.21,.42,.51,mix(dark,iris,.47),tawny))
   const stump = joint(pelvis,'tail root',-3.4,.64)
   const brush = joint(stump,'black tip',-4.18)
   const end = joint(brush,'tail tip',-4.93)
@@ -107,21 +140,25 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
       chest.rotation.set(0,-.1*p.yaw,.19*up-.09*greet)
       chest.position.x = 11.5+2.86*greet
       look(-p.yaw*(1-.65*stretch),p.pitch*(1-stretch)+.54*stretch-.1*greet,-.43*p.yaw*(1-stretch),-.27*up+.06*greet,p.tilt ?? 0)
-      blink(p.blink)
+      lids.scale.y = 1-.958*p.blink
       // The tail clears the sand as the spine rolls up over the hips.
       tail.spread(.12*step,.38-1.24*up-.24*stretch)
       for (const l of legs) {
         const ft = stride(l,p,p.stride,15,1.87)
         const walking = p.strides ? 1 : walk
-        let x = l.foot.x+walking*(ft.x-l.foot.x), y = walking*ft.y+6.93*stretch
+        let x = l.foot.x+walking*(ft.x-l.foot.x)
         const z = l.foot.z+walking*(ft.z-l.foot.z)
+        // Ending a stride takes away the lift. The slope under each pad stays.
+        const sx = p.slopeX ?? 0, sz = p.slopeZ ?? 0
+        let y = x*sx+z*sz+walking*ft.lift+6.93*stretch
+        const pitch = Math.atan(sx*Math.cos(ft.yaw)-sz*Math.sin(ft.yaw))
         if (l.fore) {
           placeOf(l.arm,frame,shoulder)
           const reach = smooth(up,0,.87)
           x += reach*(shoulder.x+5.38-6.04*stretch-x)
           y += reach*(shoulder.y-.8+11.34*stretch-y)
-          l.plant(x,y,z+l.side*(1.16*reach+5.5*stretch),-.47*reach+2.34*stretch,ft.yaw,.68*reach,1.26*reach)
-        } else l.plant(x,y,z-l.side*2.94*stretch,-.28*stretch,ft.yaw)
+          l.plant(x,y,z+l.side*(1.16*reach+5.5*stretch),pitch*(1-reach)-.47*reach+2.34*stretch,ft.yaw,.68*reach,1.26*reach)
+        } else l.plant(x,y,z-l.side*2.94*stretch,pitch*(1-stretch)-.28*stretch,ft.yaw)
       }
     },
   }
