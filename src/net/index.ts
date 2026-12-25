@@ -242,6 +242,12 @@ export interface NetContext {
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
+  /**
+   * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
+   * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
+   * Undefined, as it nearly always is, means the pad.
+   */
+  arrivalStart?(): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -1048,7 +1054,9 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
+          const start = this.askedStart()
+          if (start) this.placePlayerAtMaterialization(start, [])
+          else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
       }
     }
@@ -2908,6 +2916,14 @@ export class NetClient implements System {
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
 
+  /** The places round a start the visit asked for: the pad's own are across the world from it. */
+  private besideStart?: readonly { x: number; z: number }[]
+  private askedStart() {
+    const start = this.ctx.arrivalStart?.()
+    this.besideStart = start && (start.beside ?? [])
+    return start
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
@@ -2920,7 +2936,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
-      places: this.ctx.terrain.arrivalPlaces?.(),
+      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -2945,7 +2961,7 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
+    const pad = this.askedStart() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -3640,7 +3656,7 @@ export class NetClient implements System {
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
-    this.chat?.clearPendingEcho()
+    if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     this.pendingPadStack = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
