@@ -204,9 +204,9 @@ describe('terrain collider', () => {
 })
 
 describe('spawn points', () => {
-  it('share one level arrival pad without overlapping and face the volcano', () => {
+  it('share one level arrival pad without overlapping and face the volcano in a world without a base', () => {
     for (const seed of [1, 2, 3, 99]) {
-      const d = sharedTerrain(seed, settings)
+      const d = sharedTerrain(seed, { ...settings, spaceBases: 0 })
       const s = new HeightSampler(d)
       const pts = Array.from({ length: 24 }, (_, i) => spawnPointAt(s, i))
       const n = { x: 0, y: 0, z: 0 }

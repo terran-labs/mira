@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float, step, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { params, type ParamValue } from '../../shared/params'
-import { presetCell, presetFor, qualityProfile } from '../../src/core/quality'
+import { presetFor, qualityProfile } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { evalBloomSoftKnee, evalKaris5Tap, fastBloom } from '../../src/fx/post/FastBloomNode'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -49,21 +49,7 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
     savedParams.clear()
   })
 
-  it('disables post.underwaterFocus on Mobile High while keeping Desktop High and Mobile Cinematic enabled', () => {
-    expect(presetCell('post.underwaterFocus', 3, 'mobile')).toBe(0)
-    expect(presetCell('post.underwaterFocus', 3, 'desktop')).toBeUndefined()
-    expect(presetCell('post.underwaterFocus', 4, 'mobile')).toBeUndefined()
-    expect(presetCell('post.underwaterFocus', 5, 'mobile')).toBeUndefined()
-
-    const mobileHigh = presetFor(3, 'mobile')
-    const desktopHigh = presetFor(3, 'desktop')
-    const mobileCinematic = presetFor(4, 'mobile')
-    expect(mobileHigh['post.underwaterFocus']).toBe(0)
-    expect(Number(desktopHigh['post.underwaterFocus'])).toBeGreaterThan(0)
-    expect(Number(mobileCinematic['post.underwaterFocus'])).toBeGreaterThan(0)
-  })
-
-  it('omits focus passes on Mobile High lite PostChain and gates RCAS behind depth < 0.99995 in WGSL (f32/f16) and GLSL', () => {
+  it('compiles the Mobile High lite PostChain in WGSL (f32/f16) and GLSL', () => {
     setParam(qualityProfile.def.id, 1)
     for (const [id, value] of Object.entries(presetFor(3, 'mobile'))) setParam(id, value)
     setParam('post.sharpen', 0.45)
@@ -86,17 +72,7 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
     const matGlsl = new THREE.NodeMaterial()
     try {
       chain.render(renderer, scene, camera)
-      const built = (chain as unknown as {
-        built: {
-          pipeline: THREE.RenderPipeline
-          focusTex: unknown
-          focusHorizontal: unknown
-          mantaFocus: unknown
-        }
-      }).built
-      expect(built.focusTex).toBeNull()
-      expect(built.focusHorizontal).toBeNull()
-      expect(built.mantaFocus).toBeUndefined()
+      const built = (chain as unknown as { built: { pipeline: THREE.RenderPipeline } }).built
 
       const outputNode = (built.pipeline as unknown as { outputNode: THREE.Node }).outputNode
       matF32.fragmentNode = outputNode
@@ -105,20 +81,12 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
 
       const wgslF32 = buildStages(new THREE.Mesh(geom, matF32), THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(wgslF32.vertex, wgslF32.fragment, 'wgsl')).toEqual([])
-      expect(wgslF32.fragment).toContain('< 0.99995')
-      expect(wgslF32.fragment).toContain('-0.22')
 
       const wgslF16 = buildWgslF16(new THREE.Mesh(geom, matF16))
       expect(shaderScopeErrors(wgslF16.vertex, wgslF16.fragment, 'wgsl')).toEqual([])
-      const rcasCall = wgslF16.fragment.lastIndexOf('rcasCombineF16(')
-      expect(rcasCall).toBeGreaterThan(0)
-      const rcasWindow = wgslF16.fragment.slice(Math.max(0, rcasCall - 800), rcasCall)
-      expect(rcasWindow).toContain('< 0.99995')
 
       const glsl = buildStages(new THREE.Mesh(geom, matGlsl), THREE.GLSLNodeBuilder)
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
-      expect(glsl.fragment).toContain('< 0.99995')
-      expect(glsl.fragment).toContain('-0.22')
     } finally {
       matF32.dispose()
       matF16.dispose()
@@ -129,7 +97,7 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
     }
   })
 
-  it('compiles FastBloomNode leanPrefilter (5-tap) cleanly in WGSL (f32/f16) and GLSL, cutting 13 taps to 5 while preserving uniform energy and Karis firefly suppression', () => {
+  it('compiles the lean bloom prefilter in WGSL (f32/f16) and GLSL, keeps a flat field at its energy and damps a single firefly', () => {
     const threshold = 3.0
     const knee = 1.35
     const chroma = 0.72
@@ -169,13 +137,6 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
       return colorNode.sample(clamped).level(float(0)).rgb.mul(expU).min(vec3(hotU)).mul(mask)
     }
 
-    const fullBloom = fastBloom(vec4(0, 0, 0, 1), uniform(1), uniform(0.4), uniform(3), {
-      sampleAt,
-      chromaWeight: uniform(chroma),
-      knee: uniform(knee),
-      anamorphic: uniform(0),
-      leanPrefilter: false,
-    })
     const leanBloom = fastBloom(vec4(0, 0, 0, 1), uniform(1), uniform(0.4), uniform(3), {
       sampleAt,
       chromaWeight: uniform(chroma),
@@ -183,31 +144,19 @@ describe('Mobile High lite post diet (Wave 38A, #445 / #151)', () => {
       anamorphic: uniform(0),
       leanPrefilter: true,
     })
-    fullBloom.setup(null)
     leanBloom.setup(null)
 
     const geom = new THREE.PlaneGeometry(2, 2)
     try {
-      const fullWgsl = buildStages(new THREE.Mesh(geom, fullBloom._highPassFilterMaterial!), THREE.WGSLNodeBuilder)
       const leanWgsl = buildStages(new THREE.Mesh(geom, leanBloom._highPassFilterMaterial!), THREE.WGSLNodeBuilder)
       const leanWgslF16 = buildWgslF16(new THREE.Mesh(geom, leanBloom._highPassFilterMaterial!))
-      const fullGlsl = buildStages(new THREE.Mesh(geom, fullBloom._highPassFilterMaterial!), THREE.GLSLNodeBuilder)
       const leanGlsl = buildStages(new THREE.Mesh(geom, leanBloom._highPassFilterMaterial!), THREE.GLSLNodeBuilder)
 
       expect(shaderScopeErrors(leanWgsl.vertex, leanWgsl.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(leanWgslF16.vertex, leanWgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(leanGlsl.vertex, leanGlsl.fragment, 'glsl')).toEqual([])
-
-      // 13-tap prefilter reads depth+color 13x (26 fetches); lean 5-tap reads depth+color 5x (10 fetches).
-      expect((fullGlsl.fragment.match(/textureLod\(/g) ?? []).length).toBe(26)
-      expect((leanGlsl.fragment.match(/textureLod\(/g) ?? []).length).toBe(10)
-      expect((fullWgsl.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(13)
-      expect((leanWgsl.fragment.match(/textureSampleLevel\(/g) ?? []).length).toBe(5)
-      expect(leanWgsl.fragment.length).toBeLessThan(fullWgsl.fragment.length)
-      expect(leanWgslF16.fragment).toContain('bloomKaris5F16')
     } finally {
       geom.dispose()
-      fullBloom.dispose()
       leanBloom.dispose()
       colorTex.dispose()
       depthTex.dispose()

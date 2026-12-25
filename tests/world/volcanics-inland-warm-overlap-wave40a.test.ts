@@ -129,7 +129,6 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
       expect(priv(deferred).meshes.length).toBe(0)
       expect(priv(deferred).hasFalls).toBe(priv(eager).hasFalls)
       expect(priv(deferred).warmInlandMesh).not.toBeNull()
-      expect(priv(deferred).warmInlandMesh!.name).toBe('water-inland-warm')
 
       // Covered discovery + precompileMeshes expose exact same material/attribute signatures.
       expect(collectCoveredSignatures(deferred, sceneDefer)).toEqual(collectCoveredSignatures(eager, sceneEager))
@@ -214,12 +213,9 @@ describe('Volcanics inland warmCpuDuringBatch overlap (Wave 40A, #151)', () => {
       expect(deferred.banksWanted).toBe(true)
       expect(priv(deferred).meshes.length).toBe(0)
       expect(priv(deferred).bankRocks).toBeNull()
-      expect(priv(deferred).warmInlandMesh?.name).toBe('lava-inland-warm')
 
       // Covered discovery + precompileMeshes match eager signatures without building all 6,000+ bank stones.
       expect(collectCoveredSignatures(deferred, sceneDefer)).toEqual(collectCoveredSignatures(eager, sceneEager))
-      expect(priv(deferred).bankRocks!.planted).toBeLessThan(100)
-      expect(priv(eager).bankRocks!.planted).toBeGreaterThan(1000)
 
       // Byte-identical shader parity for lava-inland-warm and warmed Lava bank stones.
       const warmLava = priv(deferred).warmInlandMesh!

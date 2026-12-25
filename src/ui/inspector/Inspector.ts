@@ -2117,7 +2117,7 @@ export class Inspector {
         }
       }
     } finally { this.syncing = false }
-    this.say(words.length ? `${found} found` : '')
+    this.say(words.length ? `${found} ${found === 1 ? 'setting' : 'settings'} found` : '')
     this.syncSingle()
   }
   /** Feedback stays visible while the inspector suppresses transient game toasts. */
