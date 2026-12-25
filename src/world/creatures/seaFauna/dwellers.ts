@@ -650,15 +650,6 @@ export function poseOctopus(root: THREE.Object3D, joints: OctopusJoints, pose: S
       }
       segment.setFromEuler(turn.set(roll,-yaw,pitch,'YZX'))
       part.quaternion.copy(previous).invert().multiply(segment)
-      if (i >= 3) {
-        // A short chord cuts across the inside of each tight curl. Its
-        // midpoint follows both segments without moving the planted tip.
-        const bend = OCTOPUS_ARM.bends[i-3]
-        const guide = joints[bend.name(k)], half = .5*bend.span
-        guide.position.set(half,0,0).applyQuaternion(part.quaternion)
-        guide.position.x += OCTOPUS_ARM.length[i-1] - half
-        guide.quaternion.identity().slerp(part.quaternion,.5)
-      }
       previous.copy(segment)
       y += length*Math.sin(pitch)
     }

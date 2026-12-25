@@ -3,7 +3,7 @@ import { perlin } from '../../../terrain/noise'
 import { LOOK_NAMES, paletteFor } from '../../../terrain/palettes'
 import { reefPaletteFor } from '../../../terrain/reefShapes'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
-import { fixed, grip, restOf, strand, type Shares } from '../../worldFauna/skin'
+import { fixed, grip, restOf, type Shares } from '../../worldFauna/skin'
 import { octopusPupil } from './reefPaint'
 
 const V = THREE.Vector3
@@ -14,23 +14,19 @@ const sector = Math.PI / 4
 type Link = typeof links[number]
 type Arm = `arm${0|1|2|3|4|5|6|7}${Link}`
 const arm = (k: number, part: Link) => `arm${k}${part}` as Arm
-const bends = [
-  { at: 3, span: .031, name: (k: number) => `curl${k}` as const },
-  { at: 4, span: .026, name: (k: number) => `tip${k}` as const },
-]
+const centres = links.map((_,i) => (stations[i]+stations[i+1])*.5)
 export const OCTOPUS_ARM = {
   drop: .03,
   length: stations.slice(1).map((s, i) => s - stations[i]),
   radius: radii.slice(1),
   joints: Array.from({ length: 8 }, (_, k) => links.map(link => arm(k,link))),
-  bends,
 } as const
 
 export function octopusJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
   const head = joint(root, 'head')
   const mantle = joint(head, 'mantle', -.03, .03)
-  const arms = {} as Record<Arm | ReturnType<typeof bends[number]['name']>, THREE.Group>
+  const arms = {} as Record<Arm, THREE.Group>
   // Bind straight. Each cut across the skin is then perpendicular to its arm.
   for (let k = 0; k < 8; k++) {
     const theta = (k + .5) * sector
@@ -40,9 +36,6 @@ export function octopusJoints(root: THREE.Group, scale = 1) {
     for (const [i,link] of links.slice(1).entries()) {
       part = joint(part, arm(k,link), OCTOPUS_ARM.length[i])
       arms[arm(k,link)] = part
-    }
-    for (const { at, name } of bends) {
-      arms[name(k)] = joint(arms[arm(k,links[at-1])], name(k), OCTOPUS_ARM.length[at-1])
     }
   }
   const gaze = joint(head, 'gaze', .009, .054)
@@ -82,7 +75,6 @@ function radius(distance: number) {
 // rims. Close one over the mantle and the other under the mouth. The saddle
 // between each pair of arms is a single vertex shared by all four surfaces.
 function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
-  const root = j.head.parent!
   const bones = Object.values(j)
   const count = [mobile ? 8 : 12, 8, 4][level], half = count / 2
   const positions: number[] = [], colors: number[] = [], slots: number[] = [], weights: number[] = [], indices: number[] = []
@@ -116,22 +108,22 @@ function crown(j: OctopusJoints, coat: number, level: number, mobile: boolean) {
   for (let k = 0; k < 8; k++) {
     const angle = sector*(k+.5), c = Math.cos(angle), s = Math.sin(angle)
     const point = (d: number, h: number, w: number) => new V((d+.05)*c - w*s, h-.03, (d+.05)*s + w*c)
-    const limb = strand(root, j.head, links.map((link, i) => ({
-      bone: j[arm(k,link)], at: point(stations[i],0,0), way: new V(c,0,s),
-      soft: [.062,.064,.043,.031,.026][i],
-    })))
     function onArm(p: THREE.Vector3, shade: THREE.Color) {
-      // Two bones pivoting at a common point always make a corner there.
-      // A third follows the chord of the bend. Quadratic weights round the
-      // centre line while leaving both ends and the web on their own bones.
+      // Blend between segment centres. Each bone draws the point halfway
+      // towards its own centre, so their weights trace a quadratic bend
+      // through the turn instead of pinning a ring at the hinge.
       const d = p.x*c + p.z*s - .05
-      const bend = bends.find(b => Math.abs(d-stations[b.at]) < b.span)
-      if (bend) {
-        const t = .5 + .5*(d-stations[bend.at])/bend.span
-        shares.set(j[arm(k,links[bend.at-1])], (1-t)**2)
-        shares.set(j[bend.name(k)], 2*t*(1-t))
-        shares.set(j[arm(k,links[bend.at])], t*t)
-      } else limb.weigh(p, 1, shares)
+      let i = 0
+      while (i < links.length-2 && d > centres[i+1]) i++
+      const a = centres[i], b = centres[i+1]
+      const t = THREE.MathUtils.clamp((d-a)/(b-a),0,1)
+      shares.set(j[arm(k,links[i])],1-t)
+      shares.set(j[arm(k,links[i+1])],t)
+      // Outside the two end centres just one bone acts. Restore the
+      // full length at the tip and the original radius of the web.
+      const extra = d - (a + t*(b-a))
+      p.x += extra*c
+      p.z += extra*s
       return vertex(p, shade)
     }
     function pigment(d: number, p: THREE.Vector3, top: number, side: number) {
@@ -265,8 +257,15 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   const body = new THREE.Object3D()
   body.name = 'Web and mantle'
   j.head.add(body)
+  const rests = bones.map(b => restOf(b,root))
+  // Inverting this bind puts x at (x + centre) / 2 in the segment's
+  // frame. The transverse axes stay full size, including the suckers.
+  for (const arm of OCTOPUS_ARM.joints) for (const [i,name] of arm.entries()) {
+    const offset = centres[i] - stations[i]
+    rests[bones.indexOf(j[name])].multiply(new THREE.Matrix4().makeScale(2,1,1).setPosition(-offset,0,0))
+  }
   ctx.batch.add(body, false, [0,1,2].map(level => crown(j,coat,level,ctx.mobile)), {
-    root, bones, frame: restOf(j.head,root), rests: bones.map(b => restOf(b,root)),
+    root, bones, frame: restOf(j.head,root), rests,
   })
 
   const brow = new Sculpt(ctx, j.head, 'Brows and funnel', false, fixed(root,j.head))
