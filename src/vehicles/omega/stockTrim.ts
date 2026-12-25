@@ -1,6 +1,7 @@
 // Authored fixed roof and configuration-specific running gear from blender/omega_class_a.py.
 // All stations are in its forward-positive, Z-up frame.
 import { Vector3 } from 'three/webgpu'
+import { take } from '../skins/study1065'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS, omegaSpareCollider } from './omegaChassis'
 import { StockParts, type Point } from './stockGeometry'
@@ -379,6 +380,26 @@ function mudguard(parts: StockParts, foot: ArchPoint, side: number, lip: number,
   }), 52)
 }
 
+// The pod rocks up to 0.5 rad either way. Bound the belt at full lock by
+// its mounted length, half width, and 0.49 m drop from the pivot.
+const podYaw = TRACK_POD_MAX_STEER_DEG * Math.PI / 180
+const podFore = TRACK_POD_TARGET_LENGTH / 2 * Math.cos(0.5) + 0.49 * Math.sin(0.5)
+const podInboard = stockSpec.hubX + OMEGA_BUILDS[2].outset
+  - podFore * Math.sin(podYaw) - TRACK_POD_HALF_WIDTH * Math.cos(podYaw)
+
+/** The open front arch needs a back wall for both moving drive shafts.
+ * Tuck the lower corners behind the sill and the front apron. */
+function trackDriveHousing(parts: StockParts, spec: OmegaShapeSpec) {
+  const x = podInboard - 0.060
+  const axle = spec.axles[0], aft = axle - spec.wheelRadius, fore = axle + spec.wheelRadius
+  const top = spec.archHeight(axle) + 0.04, base = nominalHubHeight(spec, true) - 0.08
+  parts.rings('matte', [-x, x].map(side => [
+    [side, aft, top], [side, fore, top],
+    [side, fore, base + 0.16], [side, fore - 0.14, base],
+    [side, aft + 0.11, base], [side, aft, base + 0.09],
+  ]), 28)
+}
+
 /** Rolled bumper end with a recessed lamp cut directly into the corner skin. */
 function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number) {
   const rearAxle = spec.axles[spec.axles.length - 1]
@@ -390,13 +411,7 @@ function rearBumperCorner(parts: StockParts, spec: OmegaShapeSpec, side: number)
   // edge it retreats from the tyre while the shoulder can close at the arch.
   const wheelReach = Math.hypot(spec.wheelRadius, spec.wheelHalfWidth) * Math.hypot(1, rise)
   const wheelLimit = (z: number) => rearAxle + rise * (z - rearBump) - wheelReach
-  // The pod rocks up to 0.5 rad either way. Bound its belt at nominal size
-  // by its mounted length, half width, and 0.49 m drop from the pivot.
-  const podYaw = TRACK_POD_MAX_STEER_DEG * Math.PI / 180
-  const podFore = TRACK_POD_TARGET_LENGTH / 2 * Math.cos(0.5) + 0.49 * Math.sin(0.5)
   const podReach = Math.hypot(podFore, TRACK_POD_HALF_WIDTH)
-  const podInboard = stockSpec.hubX + OMEGA_BUILDS[spec.build].outset
-    - podFore * Math.sin(podYaw) - TRACK_POD_HALF_WIDTH * Math.cos(podYaw)
   const podLimit = rearAxle - podReach
   const spare = omegaSpareCollider(spec.stretch)
   // Tracks has about 45 mm between the rear collider plane and the pod-side
@@ -626,6 +641,7 @@ function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: numbe
 
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
+  if (spec.build === 2 && take) trackDriveHousing(parts, spec)
   fixedRoof(parts, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
