@@ -81,11 +81,6 @@ it.each(['archipelago', 'alpine'])('%s keeps swimmers and Search drops their hom
   expect(props.habitat.jellies).toBe(true)
   expect(planWorldWhaleSharks(data, sea).families.length).toBeGreaterThan(0)
   expect(buildSeabedLifeLayout(data, sea.sea, 1, false).fish.length).toBeGreaterThan(0)
-  if (planet === 'archipelago') {
-    expect(TROPIC_SEA_FAMILY.matches(data)).toBe(true)
-    const reef = planTropicSea(data, sea)
-    for (const group of [reef.eels, reef.octopuses, reef.puffers]) expect(group.dwellers.length).toBeGreaterThan(0)
-  }
 
   const camera = new PerspectiveCamera()
   camera.position.y = sea.sea - 12
@@ -113,6 +108,13 @@ it.each(['archipelago', 'alpine'])('%s keeps swimmers and Search drops their hom
     fauna.dispose()
     params.set('gfx.quality', quality)
   }
+})
+
+it('keeps reef dwellers on a Tropic seed with dens and clear sand', () => {
+  const { data, sea } = ocean('archipelago', 373048)
+  expect(TROPIC_SEA_FAMILY.matches(data)).toBe(true)
+  const reef = planTropicSea(data, sea)
+  for (const group of [reef.eels, reef.octopuses, reef.puffers]) expect(group.dwellers.length).toBeGreaterThan(0)
 })
 
 it('keeps the ice animals, polar bears and Yeti, with a narwhal pod where a lead fits it', () => {
