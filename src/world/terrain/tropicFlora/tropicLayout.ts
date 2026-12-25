@@ -59,11 +59,16 @@ export const MAX_TROPIC_LAGOON = 420
 
 const settled = new WeakMap<TerrainData, { sea: number; layout: TropicFloraLayout }>()
 
-/** Shared, read-only sites for a liquid sea. Either the birds or the plants
- * can ask first under the loading cover. Retain only the latest waterline. */
-export function tropicFloraAt(data: TerrainData, sea: number): Readonly<TropicFloraLayout> {
+/** Shore birds may read the planted sites without starting a layout scan. */
+export function plantedTropicFlora(data: TerrainData, sea: number): Readonly<TropicFloraLayout> | undefined {
   const known = settled.get(data)
-  if (known && known.sea === sea) return known.layout
+  return known?.sea === sea ? known.layout : undefined
+}
+
+/** Retain only the latest waterline for each terrain. */
+export function tropicFloraAt(data: TerrainData, sea: number): Readonly<TropicFloraLayout> {
+  const known = plantedTropicFlora(data, sea)
+  if (known) return known
   const layout = buildTropicFloraLayout(data, sea, 1, false)
   settled.set(data, { sea, layout })
   return layout
