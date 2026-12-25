@@ -28,8 +28,8 @@ function fakeTrain(dir) {
   // Stands in for the read of the Nexus queue: it writes the jobs it is given, or fails as when Nexus is away.
   writeFileSync(join(repo, 'tools/nexus-collector.mjs'), `import { readFileSync, writeFileSync } from 'node:fs'
 const at = new Date().toISOString(), jobs = JSON.parse(readFileSync(${JSON.stringify(join(dir, 'jobs.json'))}, 'utf8'))
-if (!jobs) { console.error('Nexus could not be read: no answer'); process.exit(1) }
-writeFileSync(process.argv[3], JSON.stringify({ version: 1, fields: 3, at, goodAt: at, ok: true, rows: jobs }))
+if (!jobs) { console.error('Nexus unreachable: no answer'); process.exit(1) }
+writeFileSync(process.argv[process.argv.indexOf('--out') + 1], JSON.stringify({ version: 1, fields: 3, at, goodAt: at, ok: true, rows: jobs }))
 `)
   const nexus = (jobs) => writeFileSync(join(dir, 'jobs.json'), JSON.stringify(jobs))
   nexus([])
@@ -217,7 +217,7 @@ describe('the real tools on a small train', { concurrency: true }, () => {
     assert.deepEqual([held.includes(`1224-111111-run-bbbbbbbbb on ${own.slice(0, 9)}`), held.includes(onMain.slice(0, 9)), held.includes(job.job)], [true, false, false], held)
     // Nexus is away: no answer is not a clean one, and going without it is said out loud.
     nexus(null)
-    assert.match(await refused('fix/7-other'), /could not check Nexus/)
+    assert.match(await refused('fix/7-other'), /accepted: Nexus unreachable: no answer\. Try again/)
     assert.match((await accepted('accept', 'fix/7-other', '--unchecked', 'Nexus is down')).stdout, /for the next beta\. Not checked for hidden test failures: Nexus is down\./)
     nexus([])
     // Bug: a local commit nobody reviewed could be named, and the push would have published it.

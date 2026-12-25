@@ -9,14 +9,15 @@
  * people read: `accept` and `withdraw` print the line to put on it.
  *
  *   node tools/accepted.mjs list                      every accepted branch and its tip
- *   node tools/accepted.mjs accept <branch> [<tip>]   the coordinator: accept a branch at its tip on origin
+ *   node tools/accepted.mjs accept <branch> [<tip>]   the coordinator: accept a branch at its tip on origin; asks Nexus
  *   node tools/accepted.mjs withdraw <branch> "<why>" it is accepted no longer: dropped, or shipped under another name
  *   node tools/accepted.mjs check [<rev>]             tools/ship.sh: does this train (HEAD) carry them all?
  *
  * `accept` takes only commits that are on the branch on origin: it publishes nothing. It first reads the
  * Nexus queue (tools/nexus-collector.mjs) and refuses a branch when a job on it, or on a commit inside
- * it, reported a pass while a test in it failed and nothing inside the tip proves otherwise. When Nexus
- * cannot be read it refuses too; --unchecked "<why>" accepts without that check and says so.
+ * it, reported a pass while a test in it failed and nothing inside the tip proves otherwise. That opens a
+ * connection to Nexus. When Nexus takes none within five seconds, or cannot be read, it refuses too;
+ * --unchecked "<why>" accepts without that check, opens no connection and says so.
  *
  * `check` exits 0 when the train carries everything, 1 when an accepted tip is missing or was taken back
  * by a revert, 2 when the list could not be read. To leave a branch behind on purpose, say so in an
@@ -127,7 +128,7 @@ export function checkTrain(cwd, rev, accepted = readAccepted(cwd)) {
 /** Hidden test failures that speak against accepting `sha` on `branch`, and those every branch starts from: { mine, ground }. Throws when Nexus cannot be read. */
 function hiddenIn(cwd, sha, branch) {
   const folder = ledgerFolder(dirname(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir')))
-  execFileSync(process.execPath, [COLLECTOR, '--out', join(folder, 'nexus-collector.json')], { cwd, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] })
+  execFileSync(process.execPath, [COLLECTOR, '--wait', '5', '--out', join(folder, 'nexus-collector.json')], { cwd, encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'ignore', 'pipe'] })
   const { rows, readAt, graph } = readHidden(cwd, folder, { within: sha })
   if (!readAt || Date.now() - readAt > 600_000) throw new Error('the record of Nexus jobs is not a new one')
   const issue = issueOf(branch), open = rows.filter((r) => r.verdict === 'open')
@@ -151,8 +152,12 @@ function accept(cwd, name, tip, unchecked) {
   if (!inside(cwd, sha, onOrigin)) return refuse(`${sha.slice(0, 9)} is not on ${branch} on origin, which is at ${onOrigin.slice(0, 9)}. Push it and have it reviewed there.`)
   let said = `Not checked for hidden test failures: ${unchecked}`
   if (!unchecked) {
+    console.log('Asking Nexus for hidden test failures in it.')
     let hidden
-    try { hidden = hiddenIn(cwd, sha, branch) } catch (error) { return refuse(`could not check Nexus for hidden test failures (${firstLine(error)}). Try again, or accept without the check: --unchecked "<why>"`) }
+    try { hidden = hiddenIn(cwd, sha, branch) } catch (error) {
+      const text = firstLine(error)
+      return refuse(`${text.startsWith('Nexus unreachable') ? text : `could not check Nexus for hidden test failures (${text})`}. Try again, or accept without the check: --unchecked "<why>"`)
+    }
     for (const r of hidden.ground) console.log(`Not held against this branch, it is on ${r.on} already: ${r.job} on ${r.tip.slice(0, 9)}, ${r.text}`)
     if (hidden.mine.length) {
       for (const r of hidden.mine) console.error(`accepted: Nexus job ${r.job} on ${r.tip?.slice(0, 9)}${r.branch ? ` (${r.branch})` : ''} reported a pass, ${r.cures.length ? `a ${r.failedChecks?.length ? 'check' : 'test'} failed, and ${sha.slice(0, 9)} does not hold the commit where somebody saw it pass (${r.cures.join(', ')}): ${r.failedChecks?.join('; ') || r.files.join(', ') || r.text}` : r.failedChecks?.length ? `a check failed, and nobody has said it is fixed: ${r.failedChecks.join('; ')}` : r.real ? `a test failed, somebody called it real, and nobody has said it is fixed: ${r.files.join(', ') || r.text}` : `a test failed, and no pass inside ${sha.slice(0, 9)} covers it: ${r.files.join(', ') || r.text}`}`)
@@ -205,7 +210,7 @@ function main([command, ...args]) {
     console.log(`TRAIN CHECK: ${result.missing.length ? 'STOP' : 'OK'}, ${result.carried.length} accepted in the train, ${result.left.length} left behind by name, ${result.missing.length} missing`)
     return result.missing.length ? 1 : 0
   }
-  console.error('usage: node tools/accepted.mjs list | accept <branch> [<tip>] [--unchecked "<why>"] | withdraw <branch> "<why>" | check [<rev>]')
+  console.error('usage: node tools/accepted.mjs list | accept <branch> [<tip>] [--unchecked "<why>"] | withdraw <branch> "<why>" | check [<rev>]\naccept asks Nexus for hidden test failures, and accepts nothing when Nexus does not answer; --unchecked does not ask.')
   return 2
 }
 

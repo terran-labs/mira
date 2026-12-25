@@ -4,7 +4,8 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { run } from './lib/lost-work.mjs'
 import { failedChecks, failedFiles, failedTests, mayBeMeant, meantToFail, merge, passedTests, resultLine, rowOf, stateOf, testsNamed, unreachable, whoQueued } from './nexus-collector.mjs'
 
@@ -67,6 +68,18 @@ test('when Nexus cannot be read the old rows stay, with their real age', () => {
 })
 
 // Bug: a guess at who queued a job sends a result to the wrong thread.
+// `accept` sat through the whole wait for a dead Nexus and then only said that a check could not be made (24 December 2026).
+test('a Nexus that takes no connection is called unreachable, after the wait that was asked for', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mira-reach-'))
+  try {
+    writeFileSync(join(dir, 'ssh'), `#!/bin/sh\necho "$*" > '${join(dir, 'asked')}'\necho 'ssh: connect to host nexus port 22: Operation timed out' >&2\nexit 255\n`, { mode: 0o755 })
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./nexus-collector.mjs', import.meta.url)), '--wait', '5', '--out', join(dir, 'record.json')], { env: { ...process.env, PATH: dir + delimiter + process.env.PATH }, encoding: 'utf8' })
+    assert.deepEqual([r.status, r.stderr.trim()], [1, 'Nexus unreachable: ssh: connect to host nexus port 22: Operation timed out'])
+    assert.match(readFileSync(join(dir, 'asked'), 'utf8'), /^-o ConnectTimeout=5 /)
+    assert.equal(JSON.parse(readFileSync(join(dir, 'record.json'), 'utf8')).ok, false)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('the thread is named only when the queue recorded it', () => {
   assert.equal(rowOf(job('a')).thread, null)
   assert.match(whoQueued(rowOf(job('a'))), /not recorded/)

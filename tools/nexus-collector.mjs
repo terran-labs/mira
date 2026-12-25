@@ -6,6 +6,7 @@
 //   node tools/nexus-collector.mjs --full       read the whole 48 hours again
 //   node tools/nexus-collector.mjs --job <id>   one job from the record, with who queued it and its last lines
 //   node tools/nexus-collector.mjs --out <file> another record than .runtime/ledger/nexus-collector.json
+//   node tools/nexus-collector.mjs --wait <s>   give up when Nexus takes no connection for this long (10 s)
 //
 // The record is private and belongs to the lost work ledger. It ends 0 only when it has read everything
 // up to now. Otherwise `ok` is false, the old rows stay and `goodAt` says how old they are. No timer:
@@ -297,12 +298,13 @@ async function main() {
   // Since the last good read by the clock on Nexus, which may differ from this one.
   let since = previous?.readTo && previous.reading === FIELDS && !process.argv.includes('--full') ? previous.readTo - OVERLAP_S : Date.now() / 1000 - HOURS * 3600
   let record = previous
+  const wait = Number(option('--wait')), reach = wait > 0 ? ['-o', `ConnectTimeout=${wait}`, ...SSH] : SSH // ssh takes the first value it is given
   for (let part = 1; part === 1 || !record.ok; part++) {
-    const r = await run('ssh', [...SSH, 'python3', '-I', '-', String(since)], { input: readFileSync(READER), limitMs: 60_000 })
+    const r = await run('ssh', [...reach, 'python3', '-I', '-', String(since)], { input: readFileSync(READER), limitMs: 60_000 })
     let read = null
     try { read = r.code === 0 ? JSON.parse(r.out) : null } catch { /* half an answer counts as none */ }
     if (!read || part > PARTS) {
-      const problem = read ? `there was more to read after ${PARTS} parts: run it again` : `Nexus could not be read: ${r.err.split('\n').at(-1) || `ssh ended with ${r.code}`}`
+      const problem = read ? `there was more to read after ${PARTS} parts: run it again` : `${r.code === 255 ? 'Nexus unreachable' : 'Nexus could not be read'}: ${r.err.split('\n').at(-1) || `ssh ended with ${r.code}`}`
       writeWhole(file, unreachable(record, problem, at))
       console.error(problem)
       process.exit(1)
