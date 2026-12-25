@@ -11,7 +11,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
-import { planWay, planWhereabouts, type Whereabouts } from '../meet'
+import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -70,7 +70,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
   if (!plan) return { update() {}, dispose() {} }
-  const group = plan.groups[0], home = group.stops[0]
+  const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Volcanic wildlife')
   freezeMatrix(top)
@@ -164,7 +164,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     let extra = mobile ? 3 : residents.length
     for (const { root, moth } of residents) {
       const d = root.userData.distance
-      root.visible = d < ((mobile ? 85 : 145) * range * (moth ? .36 : 1)) ** 2
+      root.visible = range > 0 && d < Math.max((mobile ? 85 : 145) * range * (moth ? .36 : 1), moth ? 0 : firstSight) ** 2
       const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
       // Down to about 60 pixels tall on a phone held upright, at every level: the far shape is for less than that.
       const middle = near * (faunaDetail.value ? 4 : mobile ? 3 : 2)
@@ -193,8 +193,8 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   update(0)
   /** For `?meet=tortoise`: the largest, at the head of the file. A link asks before anybody has passed, so its timetable is the plan's own. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    const at = disposed || animal !== 'tortoise' ? undefined : planWhereabouts(plan, 0, 0, t, land)
-    return at && { ...at, tall: TORTOISE_TALL * group.members[0].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
+    const which = disposed ? undefined : memberOf(animal, 'tortoise'), at = which === undefined ? undefined : planWhereabouts(plan, 0, which, t, land)
+    return at && { ...at, tall: TORTOISE_TALL * group.members[which!].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
   }
   const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
   top.userData.fauna = handle
