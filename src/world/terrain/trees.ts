@@ -202,6 +202,8 @@ export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
 /** What a tree can be planted in, on every world this system plants (#1067). */
 const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
+/** The widest conifer's root flare at unit scale (coniferTree.ts ringPoints): 0.58 m of stem, swollen 2.2 times. */
+const CONIFER_FOOT = 1.3
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
@@ -885,7 +887,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
-      rootInGround(material, { layers: TREE_GROUND, wood: float(1).sub(attribute('leaf', 'float')) })
+      rootInGround(material, { layers: TREE_GROUND, wood: float(1).sub(attribute('leaf', 'float')), trunk: CONIFER_FOOT })
       prepare(material)
       this.coniferMaterial = material
     }

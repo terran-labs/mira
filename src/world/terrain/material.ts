@@ -697,6 +697,21 @@ export type GroundNode = any
 /** How much a full crevice darkens the ground's colour, and a full crest pales it (baked cavity, issue 428). */
 export const CREVICE_TINT = 0.16, CREST_WEAR = 0.05
 
+/**
+ * The dappled shade and litter under tree crowns, `shade` of it, for the ground and for a trunk's foot
+ * alike. The granitic valley's texture pack paints its own forest floor instead (pbrAlpineSurface).
+ */
+function paintForestFloor(out: GroundNode, can: GroundNode, shade: GroundNode, mid: GroundNode, fine: GroundNode): void {
+  If(shade.greaterThan(0.002), () => {
+    const dapple = smoothstep(0.14, 0.70, float(fine).mul(0.65).add(float(mid).mul(0.35)))
+      .mul(float(1).sub(smoothstep(0.62, 0.92, can)))
+    const litter = smoothstep(0.35, 0.85, can.add(float(fine).mul(0.16)))
+    const deepShade = mix(vec3(0.44, 0.49, 0.42), vec3(0.46, 0.37, 0.27), litter.mul(0.45))
+    const floorTone = mix(deepShade, vec3(0.86, 0.88, 0.78), dapple.mul(0.68))
+    out.assign(mix(out, out.mul(floorTone), shade.mul(0.88)))
+  })
+}
+
 const terrainBaseBlendF16 = wgslFn(`
 fn terrainBaseBlendF16(
   c: f32, huge: f32, big: f32, mid: f32, grit: f32, atY: f32, uScree: f32,
@@ -2986,16 +3001,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // texture bindings: reads atlas channel B). Treeless worlds bake 0 and skip the branch.
         const can = float(clipmap.canopy).toVar()
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
-        const canopyShade = smoothstep(0.08, 0.72, can)
-          .mul(float(1).sub(base.cliff.clamp(0, 1))).mul(natural).toVar()
-        If(canopyShade.greaterThan(0.002), () => {
-          const dapple = smoothstep(0.14, 0.70, float(fine).mul(0.65).add(float(mid).mul(0.35)))
-            .mul(float(1).sub(smoothstep(0.62, 0.92, can)))
-          const litter = smoothstep(0.35, 0.85, can.add(float(fine).mul(0.16)))
-          const deepShade = mix(vec3(0.44, 0.49, 0.42), vec3(0.46, 0.37, 0.27), litter.mul(0.45))
-          const floorTone = mix(deepShade, vec3(0.86, 0.88, 0.78), dapple.mul(0.68))
-          out.assign(mix(out, out.mul(floorTone), canopyShade.mul(0.88)))
-        })
+        paintForestFloor(out, can, smoothstep(0.08, 0.72, can)
+          .mul(float(1).sub(base.cliff.clamp(0, 1))).mul(natural).toVar(), mid, fine)
       }
       if (withWetShore) {
         // Sierra's natural bank already darkens toward the water. Keep the
@@ -4312,6 +4319,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (layers.alpine) {
         // The valley's ground is painted whole by its texture pack. Without the pack (terrain.pbrRocks off)
         // the ground is another function of many of the pixel's own nodes, and the foot keeps the base colour.
+        // Under its crowns the ground is shade and needle litter, and a foot without them stands there bright.
+        const can = float(reading.canopy).toVar()
         If(uGranitic.equal(1), () => {
           const sunward = smoothstep(0.08, 0.83, n.dot(sunDir)).mul(sunDaylight).toVar()
           const lying = vec4(0).toVar()
@@ -4319,13 +4328,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             lying.assign(zoneSnow(at, n, zTop, reading.cavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
               uGlacialPhases, float(0.5)))
           })
-          // Its forest floor under a canopy is shade and litter, not ground colour: no canopy is handed in.
           const land = pbrAlpineSurface(
             at, atN, vec3(0), vec3(0), n, summit, reading.cavity, big, mid, fine, smoothstep(0, 1, above), sunward,
-            undefined, zTop, zOn, zTalusU, zTintU, lying, false, float(0), inlandWaterAt(at), true,
+            can, zTop, zOn, zTalusU, zTintU, lying, false, float(0), inlandWaterAt(at), true,
           )
           out.assign(mix(land.colour, zoneSnowColour(lying, n, sunDir, mid, fine), lying.x.mul(zSnowOn)))
           rough.assign(mix(land.roughness, float(0.42), lying.x.mul(zSnowOn)))
+        }).ElseIf(uGranitic.lessThan(0.5), () => {
+          paintForestFloor(out, can, smoothstep(0.08, 0.72, can).mul(float(1).sub(cliff.clamp(0, 1))).toVar(), mid, fine)
         })
       }
       if (layers.shore) {

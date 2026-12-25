@@ -271,6 +271,8 @@ const unpackNormal = (bits: GroundNode) => {
   const xz = vec2(lo, hi).mul(2 / (NORMAL_RANGE - 1)).sub(1).toVar()
   return vec3(xz.x, float(1).sub(xz.x.abs()).sub(xz.y.abs()).max(0), xz.y).normalize()
 }
+/** The forest canopy a packed texel carries as the fraction of its road distance (canopyCover.ts). */
+const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
 /** (volcanic share, occlusion, signed cavity) of one atlas texel, while the cavity bake is in it. */
 const unpackCavity = (p: GroundNode) => {
   const code = p.y.floor().toVar()
@@ -666,7 +668,6 @@ export class ClipmapField {
     // B carries road distance in whole 1/16 m steps and the forest canopy as its fraction: take each
     // corner apart before interpolating, as with the cavity code (a mix of packed values means nothing).
     const unpackRoad = (p: GroundNode) => p.z.floor().mul(1 / ROAD_STEPS)
-    const unpackCanopy = (p: GroundNode) => p.z.sub(p.z.floor()).mul(1 / CANOPY_SCALE)
     const clipAttrs = Fn(() => {
       const out = vec4(sample.y, 1, 0, interpolateTri(unpackRoad(corner), unpackRoad(b), unpackRoad(c))).toVar()
       If(this.cavity.greaterThan(0.5), () => {
@@ -759,6 +760,8 @@ export interface GroundReading {
   rock: GroundNode
   /** Signed cavity, -1 a crest to 1 a crevice; 0 with terrain.cavityAO off. */
   cavity: GroundNode
+  /** Tree crowns over the ground, 0 to 1 (canopyCover.ts). Worked out only where it is used. */
+  canopy: GroundNode
 }
 
 /**
@@ -814,6 +817,7 @@ export class GroundReader {
       normal: mix(vec3(0, 1, 0), normal, this.on).normalize().toVar(),
       rock: made.x,
       cavity: made.z,
+      canopy: across(unpackCanopy(corner), unpackCanopy(b), unpackCanopy(c)),
     }
   }
 

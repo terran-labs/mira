@@ -30,9 +30,11 @@ import * as THREE from 'three/webgpu'
 import {
   Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, renderGroup, roughness, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
+import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
+import { outdoorMinimum } from './alpineCliffs/surface'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
 
@@ -889,7 +891,15 @@ export interface FootOptions {
   reach?: number
   /** How much of a point is wood or stalk, 0 to 1. Leaves keep their own colour where they touch the ground. */
   wood?: N
+  /**
+   * For a tree with boughs: how far its trunk stands from its axis at the foot, root flare and all (metres,
+   * in the shape's own frame). Wood further out is a bough passing over the ground and keeps its bark.
+   */
+  trunk?: number
 }
+
+/** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
+const BOUGH_LIFT = 3
 
 /**
  * How much of its own colour a trunk shows `height` metres over the ground under it, with the blend
@@ -912,15 +922,17 @@ export function footShare(height: number, reach: number): number { return 1 - be
  *
  * The mix goes into `diffuseColor` after three has applied the atlas, the vertex colours and the
  * instance's: a ground colour put into `colorNode` would be multiplied by the plant's tint again (#728).
- * The plant's own light fades out by the same curve, so nothing glows where it meets the ground.
+ * The plant's own light fades out by the same curve, so nothing glows where it meets the ground. What comes
+ * in is the ground's own least light at night (`outdoorMinimum`, #715), nothing by day: without it a foot in
+ * the ground's exact colour stands black on ground that never goes fully dark.
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
   const m = material as N
   if (!from || m.rootedIn) return
-  const { layers, reach = 1, wood } = options
+  const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
-  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}`
+  m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ?? ''}`
   const height = footU.y.mul(reach)
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
@@ -945,7 +957,8 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const ground = from.reader.read(at.xz)
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
-      const above = at.y.sub(floor).toVar()
+      const lift = at.y.sub(floor)
+      const above = (trunk ? lift.add(positionGeometry.xz.length().sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).toVar()
       stand.x.assign(above)
       If(above.lessThan(height), () => {
         const here = from.look.footGround(vec3(at.x, floor, at.z), ground, layers)
@@ -983,6 +996,11 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     })()
   }
   m.roughnessNode = mix(stand.y.div(found), float(m.roughnessNode ?? materialRoughness), own)
-  if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(own)
+  const nightFloor = skipInNormalsPrePass(Fn(() => {
+    const out = vec3(0).toVar()
+    If(own.lessThan(0.999), () => { out.assign(outdoorMinimum(normalView).floor.mul(float(1).sub(own))) })
+    return out
+  })(), vec3(0))
+  m.emissiveNode = m.emissiveNode ? vec3(m.emissiveNode).mul(own).add(nightFloor) : nightFloor
   m.needsUpdate = true
 }

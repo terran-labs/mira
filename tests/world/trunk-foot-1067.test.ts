@@ -144,6 +144,31 @@ describe('trunks rooted in the ground (#1067)', () => {
     expect(inputs(true) - bare).toBeLessThanOrEqual(2)
   })
 
+  // Bug: a fir's foot stood bright meadow green on the dark needle litter under its own crown.
+  it('asks how much crown stands over the ground, so a foot in a wood is as dark as the forest floor', () => {
+    const asked = new Set<PropertyKey>()
+    const watched = { on: reader.on, read: (xz: unknown) => new Proxy(reader.read(xz), { get: (r, k) => { asked.add(k); return Reflect.get(r, k) } }) }
+    setFootGround({ reader: watched as unknown as GroundReader, look })
+    const material = coniferMaterial(atlas(), { fade: true })
+    rootInGround(material, { layers: layerSets.trees })
+    const mesh = planted(material)
+    try { buildStages(mesh, THREE.WGSLNodeBuilder); expect([...asked]).toContain('canopy') }
+    finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
+  })
+
+  // Bug: at night the ground keeps a least light and the foot did not: a black stump on pale ground.
+  it('gives the foot of bark that has no light of its own the ground\'s least light at night', () => {
+    const luminance = (rooted: boolean) => {
+      const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
+      if (rooted) rootInGround(material, { layers: {} })
+      const mesh = planted(material), { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
+      mesh.geometry.dispose(); material.dispose()
+      return /0\.7152/.test(fragment)
+    }
+    expect(luminance(false)).toBe(false)
+    expect(luminance(true)).toBe(true)
+  })
+
   // Bug: a lab or a preview with no terrain draws plants black, or not at all.
   it('leaves a plant alone where there is no terrain to stand in', () => {
     setFootGround(null)
