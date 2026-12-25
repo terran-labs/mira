@@ -180,7 +180,7 @@ describe('songs by rule: what is sung', () => {
   })
 
   it('maps a Yeti gathering to a circle, seating only those at their own seat', () => {
-    const gathering = { seed: 77, phase: 12.5, stop: 0, hearth: { x: 10, y: 3, z: -4 }, approach: { x: 0, z: 1 }, seats: [{ x: 12, y: 3, z: -4, hx: -1, hz: 0 }, { x: 8, y: 3, z: -4, hx: 1, hz: 0 }, { x: 10, y: 3, z: -2, hx: 0, hz: -1 }] }
+    const gathering = { seed: 77, phase: 12.5, stop: 0, hearth: { x: 10, y: 3, z: -4 }, approach: { x: 0, z: 1 }, parking: { x: 10, z: 8 }, seats: [{ x: 12, y: 3, z: -4, hx: -1, hz: 0 }, { x: 8, y: 3, z: -4, hx: 1, hz: 0 }, { x: 10, y: 3, z: -2, hx: 0, hz: -1 }] }
     const circle = yetiSongCircle(gathering, 4, true, [{ x: 12, z: -4, size: 1 }, { x: 30, z: 30, size: 0.9 }, { x: 10.1, z: -2.1, size: 0.1 }])
     expect(circle).toMatchObject({ id: 4, tribeSeed: 77, phase: 12.5, burning: true, fire: { x: 10, y: 3, z: -4 } })
     expect(circle.singers.map(s => s.seated)).toEqual([true, false, true])
