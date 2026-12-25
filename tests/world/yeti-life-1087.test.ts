@@ -5,7 +5,11 @@ import { createSingingPose } from '../../src/world/yetiCamp/life/singing'
 import { surveyResidents, yetiHome, type ResidentHome } from '../../src/world/creatures/glacialFauna/habitat'
 import { atFire, cueFor, gatheringAt, gatheringWeight, newYetiCue, type YetiContext } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yetiGroup, YETI_HOME_RADIUS } from '../../src/world/creatures/glacialFauna/yetiSpecies'
-import { legOn, type CreatureWorld } from '../../src/world/creatures/plan'
+import { bodiesOverlap, legOn, type CreatureWorld } from '../../src/world/creatures/plan'
+import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
+import { sunDayLength } from '../../src/world/sky/skyParams'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -17,7 +21,7 @@ import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { DEFAULT_ROCK_RECIPES } from '../../src/world/terrain/MarsRocks'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { plantShoreBoulders } from '../../src/world/terrain/shoreBoulderLayout'
 
@@ -34,6 +38,14 @@ const home: ResidentHome = {
 }
 
 describe('Glacial camp (#1087)', () => {
+  it('does not close the only way between two cliffs with a shelter', () => {
+    const pass = { ...flat, ground: (x: number) => 10 + Math.max(0, Math.abs(x) - 10) }
+    expect(nearbySites(seed, home, pass, dry).next().done).toBe(true)
+    expect(gatheringAt(seed, home, pass, dry)).toBeUndefined()
+    const ledge = { ...flat, ground: (x: number) => 10 + Math.max(0, x - 10) }
+    expect(gatheringAt(seed, home, ledge, dry)).toBeDefined()
+  })
+
   it('leaves the family apart and active when the only clearing crosses its old walk', () => {
     const family = { ...home, group: { ...home.group, members: home.group.members.map((m, i) => ({ ...m, seed: seed + i * 13 })) } }
     const clearing = { ...flat, clear: (x: number, z: number, r: number) => r < 10 || Math.hypot(x, z) < 1 }
@@ -89,9 +101,7 @@ describe('Glacial camp (#1087)', () => {
     }
   })
 
-  it('leaves the fire, every seat and the view from behind a parked vehicle on open land', () => {
-    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-    const sampler = new HeightSampler(data)
+  function obstacles(data: ReturnType<typeof generateTerrain>, sampler: HeightSampler) {
     // Glacial has no Alpine cliff batches, so drawnOver adds no exclusions to ctx.bare here.
     // Same recipe choice and obstacle radii as MarsRocks.rebuild and ProceduralTerrain.refreshFauna.
     const forest = forestOccupancy(data), rocks = new SceneryOccupancy(data.size)
@@ -102,7 +112,99 @@ describe('Glacial camp (#1087)', () => {
       rocks.register({ x: rock.x, z: rock.z, radius: rock.radius + (group === shore ? .3 : .45), clearance: 0, category: 'rock' })
       solids++
     }
-    const survey = surveyResidents(data, sampler, (x, z, r) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r))
+    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    return { clear, solids }
+  }
+
+  // The child crossed the parked truck in 58. In 91 an adult caught the carrier at the bend.
+  it.each([44, 58, 91, 526290])('keeps walkers apart as a truck parks or leaves at dusk in %i', seed => {
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const day = sunDayLength.value
+    try {
+      sunDayLength.value = 1200
+      const plans = planResidents(data, sampler, 1, obstacles(data, sampler).clear)
+      const { gathering, yeti } = plans
+      if (!gathering || !yeti) throw Error('Missing camp')
+      const { hearth: h, approach: a } = gathering, { group } = yeti
+      const cars = [{ id: 1, x: h.x - 5.2*a.x, y: h.y + 1.4, z: h.z - 5.2*a.z, driving: false }]
+      const radii = group.members.map(m => m.spec.scale * m.spec.species.radius)
+      const ends = group.members.map(m => {
+        const into = m.legs.find(l => !l.still && l.to === group.stops.length - 1)
+        return into ? into.start + into.pre + into.move : 0
+      })
+      const { width, length } = LEVIATHAN_ENVELOPE
+      expect(ends.every(end => end > 0)).toBe(true)
+      const first = Math.min(...ends.slice(0, 4))
+      function replay(enter?: number, leave = Infinity, dawn = false) {
+        const family = new Residents(plans, sampler, data.size)
+        const brushes = new Map<number, number>()
+        const departures = group.members.map(({ legs: [leg] }) => (leg.turn ?? leg).start)
+        const origin = dawn ? group.cycle + Math.min(...departures) : first
+        const span = dawn ? Math.max(...departures) - Math.min(...departures) : Math.max(...ends) - first
+        let gap = Infinity
+        for (let k = -300; k <= Math.ceil((span + 16) / .05); k++) {
+          const elapsed = k * .05, t = origin + elapsed
+          const v = (enter === undefined ? -5.2 : Math.max(-5.2, -2 - (elapsed - enter) * 1.5)) +
+            Math.max(0, elapsed - leave) * 1.5
+          cars[0].x = h.x + v*a.x
+          cars[0].z = h.z + v*a.z
+          cars[0].driving = v > -5.2
+          const shown = group.cycle + t - group.phase
+          family.watch(cars, shown, .05)
+          for (const one of family.yeti) family.advance(one, shown, shown, [], cars)
+          for (const { pose: p, index: i } of family.yeti) {
+            const x = p.x - h.x, z = p.z - h.z
+            if (x*x + z*z > 36) continue
+            const across = Math.abs(x*a.z - z*a.x), along = Math.abs(x*a.x + z*a.z + 5.2)
+            gap = Math.min(gap, Math.hypot(Math.max(0, across - width/2), Math.max(0, along - length/2)) - radii[i])
+            for (let j = i+1; j < family.yeti.length; j++) {
+              const q = family.yeti[j].pose
+              if (!bodiesOverlap(p.x, p.z, p.hx, p.hz, radii[i], q.x, q.z, q.hx, q.hz, radii[j])) continue
+              // World 44 brushes by 3 mm for one sample. Allow at most 1 cm
+              // for 0.1 s. A separating axis must clear within that centimetre.
+              const key = i * family.yeti.length + j
+              const samples = (brushes.get(key) ?? 0) + 1
+              brushes.set(key, samples)
+              const separates = (x: number, z: number) => {
+                const distance = (p.x - q.x)*x + (p.z - q.z)*z >= 0 ? .01 : -.01
+                return !bodiesOverlap(p.x + distance*x, p.z + distance*z, p.hx, p.hz, radii[i],
+                  q.x, q.z, q.hx, q.hz, radii[j])
+              }
+              if (samples > 2 || !(separates(p.hx, p.hz) || separates(-p.hz, p.hx) ||
+                separates(q.hx, q.hz) || separates(-q.hz, q.hx))) {
+                throw Error(`Walkers ${i} and ${j} overlap at ${t}`)
+              }
+            }
+          }
+        }
+        // Only the parked run has a fixed hull. The other runs prescribe
+        // car motion even when a field would turn it away in play.
+        if (enter === undefined && !dawn) expect(Number.isFinite(gap) && gap > 0).toBe(true)
+        family.dispose()
+      }
+      replay()
+      if (seed === 526290) {
+        // One second in, the elder and neighbour used different routes
+        // for five seconds. Seven seconds in, the next pair brushed.
+        replay(1)
+        replay(7)
+        replay(1, 4)
+        // At dawn the second walker must not cross back to its usual
+        // seat once the first has committed to leaving on the outside.
+        replay(undefined, -5, true)
+        replay(-5, Infinity, true)
+      }
+    } finally { sunDayLength.value = day }
+  })
+
+  it('leaves the fire, every seat and the view from behind a parked vehicle on open land', () => {
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    const sampler = new HeightSampler(data)
+    const { clear, solids } = obstacles(data, sampler)
+    const survey = surveyResidents(data, sampler, clear)
     const family = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, 1))!
     expect(family).toBeDefined()
     const world = survey.worldAt(false)

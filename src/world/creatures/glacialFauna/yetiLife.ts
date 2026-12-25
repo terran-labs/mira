@@ -71,8 +71,8 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   return out
 }
 
-export function atFire(gathering: YetiGathering | undefined, index: number, x: number, z: number): boolean {
-  const seat = gathering?.seats[index]
+export function atFire(gathering: YetiGathering | undefined, index: number, x: number, z: number, spare?: YetiPoint): boolean {
+  const seat = spare ?? gathering?.seats[index]
   return !!seat && Math.hypot(x - seat.x, z - seat.z) <= .35
 }
 

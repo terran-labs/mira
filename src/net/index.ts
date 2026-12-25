@@ -246,9 +246,10 @@ export interface NetContext {
    * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
    * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
-   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer, and null takes
+   * it back for the pad.
    */
-  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
   /**
    * World arch (#993): true while the player's vehicle is held between worlds. The arrival is
    * not placed and no position is published until it is released, so a player on the far world
@@ -2973,8 +2974,8 @@ export class NetClient implements System {
   private besideStart?: readonly { x: number; z: number }[]
   private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
     const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
-    if (start || !again) this.besideStart = start && (start.beside ?? [])
-    return start
+    if (start !== undefined || !again) this.besideStart = start ? start.beside ?? [] : undefined
+    return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
   private placePlayerAtMaterialization(

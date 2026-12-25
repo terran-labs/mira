@@ -10,7 +10,7 @@
  * Importing this file joins the two, once, when the code loads. It makes no sound and needs none:
  * a muted player's family sings, rests and talks on the same clock as everybody else's.
  */
-import { atFire, type YetiGathering } from '../../world/creatures/glacialFauna/yetiLife'
+import { atFire, type YetiGathering, type YetiPoint } from '../../world/creatures/glacialFauna/yetiLife'
 import { onYetiGathering } from '../../world/yetiCamp/gathering'
 import { setYetiSpeechWindow } from '../../world/yetiCamp/language/timing'
 import { yetiSongRest } from './rest'
@@ -20,6 +20,7 @@ import { YETI } from './people'
 /** The part of a walking resident the circle reads, in the gathering's group order. */
 export interface YetiWalker {
   pose: { x: number; z: number; moving: boolean }
+  spareSeat?: YetiPoint
   /** Set while it is away on a trip. */
   trip?: unknown
 }
@@ -38,8 +39,10 @@ export function yetiSongCircle(gathering: YetiGathering, id: number, burning: bo
   for (let i = 0; i < gathering.seats.length; i++) {
     const seat = gathering.seats[i], walker = walkers?.[i]
     const singer = singers[i] ?? (singers[i] = { x: 0, y: 0, z: 0, size: 1, seated: false })
-    singer.x = seat.x; singer.y = seat.y; singer.z = seat.z; singer.size = seat.size
-    singer.seated = !walkers || (!!walker && !walker.trip && !walker.pose.moving && atFire(gathering, i, walker.pose.x, walker.pose.z))
+    const place = walker?.spareSeat ?? seat
+    singer.x = place.x; singer.y = place.y; singer.z = place.z; singer.size = seat.size
+    singer.seated = !walkers || (!!walker && !walker.trip && !walker.pose.moving &&
+      atFire(gathering, i, walker.pose.x, walker.pose.z, walker.spareSeat))
   }
   return circle
 }
