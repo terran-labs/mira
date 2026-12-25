@@ -44,6 +44,7 @@ import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, me
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
+import { liquidsAhead } from './liquidsAhead'
 import { waterSceneCopy } from './refraction'
 import { waterClarity, waterNightLight, waterCausticDepth } from './params'
 import { fogLayersOf, fogSource, materialAir, scaleSourceFog, type FogLayerValues } from '../weather/fog'
@@ -912,10 +913,12 @@ export class Underwater {
     const initCamKind = terrain.liquidKindAt?.(game.camera.position.x, game.camera.position.z) ?? null
     // A frozen sea with open leads has water to dive into (#1019): it is in the first graph, or the first
     // camera over a lead would rebuild every material in the scene in view.
-    this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water'
-    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
-    this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
+    this.waterInGraph = (!initDry && initSeaKind === 1 && (!initFrozen || seaLeadsWanted())) || initCamKind === 'water' || liquidsAhead.water
+    this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava' || liquidsAhead.lava
+    this.mireInGraph = this.waterInGraph && (initLook === MIRE_LOOK || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
+    // The sky's reflection is drawn under an entry's cover before this system's own turn there.
+    if (liquidsAhead.water || liquidsAhead.lava) this.findSky()?.ensureLiquidMedia?.(this.waterInGraph, this.lavaInGraph)
     setLensCamera(game.camera)
   }
 
@@ -1185,9 +1188,9 @@ export class Underwater {
     const seaIsWater = !dry && seaKind === 1 && this.seaFrozenParam?.value !== true
     // Open water in a frozen sea (seaLeads.ts): the leads, at the sea's level and without its swell.
     const leadWater = !dry && seaKind === 1 && !seaIsWater && seaLeadsWanted()
-    const wantWater = seaIsWater || leadWater || kind === 'water'
-    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0
-    const wantMire = !dry && this.look === MIRE_LOOK && waterMireNightGlow.value > 0
+    const wantWater = seaIsWater || leadWater || kind === 'water' || liquidsAhead.water
+    const wantLava = (!dry && this.seaKindParam !== undefined && seaKind === 0) || kind === 'lava' || this.lava.value > 0 || liquidsAhead.lava
+    const wantMire = ((!dry && this.look === MIRE_LOOK) || liquidsAhead.mire) && waterMireNightGlow.value > 0
     this.ensureMediaInGraph(wantWater, wantLava, wantMire)
     sky?.ensureLiquidMedia?.(wantWater, wantLava)
     const inWater = this.lava.value === 0 && (wet || split || nearSea) && kind === 'water'

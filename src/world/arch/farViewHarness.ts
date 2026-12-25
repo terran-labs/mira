@@ -222,7 +222,7 @@ renderer.setAnimationLoop(() => {
     view.setDestination(next)
     readyAt = 0
   }
-  // Settled: the ground has cleared out of the haze and the dim has returned.
-  bench.settled = !!readyAt && now - readyAt > 2500 && (!change || changed)
+  // Settled: the ground has cleared out of the haze, the dim has returned, and the light is at rest.
+  bench.settled = !!readyAt && now - readyAt > 2500 && view.settled && (!change || changed)
 })
 addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix() })

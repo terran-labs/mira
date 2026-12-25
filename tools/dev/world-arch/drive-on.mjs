@@ -333,6 +333,26 @@ export function frameLengths({ from, to }) {
   return frames.flatMap((t, i) => (i > 0 && frames[i - 1] >= from && t <= to ? [{ at: frames[i - 1] - from, ms: t - frames[i - 1] }] : []))
 }
 
+/** Runs in the page: the same frames, with the pictures this tool took in each and the pipelines asked for in it. */
+export function approachFrames({ from, to }) {
+  const { frames, pipelines } = window.__archProbe, pictures = window.__archShots?.pictures ?? []
+  const name = label => label.replace(/^renderPipeline_/, '').replace(/[_\s]?\d+$/, '') || '(no name)'
+  return frames.flatMap((t, i) => {
+    const began = frames[i - 1], inside = at => at >= began && at < t
+    if (!(i > 0 && began >= from && t <= to)) return []
+    return [{ before: to - began, ms: t - began, pictures: pictures.filter(p => inside(p.about?.at)).length, asked: pipelines.filter(p => inside(p.at)).map(p => name(p.label)) }]
+  })
+}
+
+/** What was made ready on the way must not cost the driver a frame there: the longest of the last seconds before the plane. */
+export function describeApproach(frames, length) {
+  const name = `APPROACH the last ${(length / 1000).toFixed(0)} s before the plane`
+  if (!frames.length) return `${name}: no frame seen`
+  const told = f => `${ms(f.ms)}, ${(f.before / 1000).toFixed(1)} s before it${f.pictures ? ' (this tool took a picture in it)' : ''}${f.asked.length ? ` (asked for ${[...new Set(f.asked)].slice(0, 6).join(', ')})` : ''}`
+  const worst = [...frames].sort((a, b) => b.ms - a.ms), asked = frames.reduce((n, f) => n + f.asked.length, 0)
+  return `${name}: longest frame ${worst.slice(0, 3).map(told).join('; then ')}; over 50 ms ${frames.filter(f => f.ms > 50).length} of ${frames.length}, over 34 ms ${frames.filter(f => f.ms > 34).length}; ${asked} pipelines asked for`
+}
+
 const ms = v => `${Math.round(v)} ms`
 const metres = v => (typeof v === 'number' ? `${v.toFixed(1)} m` : 'unknown')
 const speed = v => (typeof v === 'number' ? `${v.toFixed(1)} m/s` : 'unknown')

@@ -5,7 +5,7 @@
  * are the look, the player's to keep. No three.js imports.
  */
 import { defineParam } from '../../../shared/params'
-import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH } from './farLayers'
+import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_SPARE_BYTES } from './farLayers'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
 
 /**
@@ -45,8 +45,8 @@ export const archShimmer = defineParam({
 
 /**
  * How the painted tier's picture is painted: 1 with four samples a pixel, 0 with one sample in a
- * picture 1.4 times the size each way, smoothed down. It is painted a slice at a time, so either
- * way holds a few megabytes while it lasts, under the 16 MB a phone may spend, and frees them when
+ * picture 1.4 times the size each way, smoothed down. It is painted a piece a frame, so either
+ * way holds a few megabytes for a fifth of a second, under the 16 MB a phone may spend, and frees them when
  * it ends (`farViewPaintBytes`). Set by the quality level's row, which is 0 on the mobile profile.
  */
 export const archFarPaint = defineParam({
@@ -71,11 +71,11 @@ export function farViewTier(value: number = archFarView.value): FarViewTier {
 }
 
 /**
- * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers.
+ * Bytes of GPU memory the far view's picture holds at a tier. Painted: the three layers, their light twice.
  * Low rate and live: the shown colour, and the many-sample colour and depth behind it.
  */
 export function farViewTargetBytes(tier: FarViewTier, openingAspect: number): number {
-  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * FAR_LAYERS_BYTES
+  if (tier === FAR_VIEW_PAINTED) return FAR_LAYERS_WIDTH * FAR_LAYERS_HEIGHT * (FAR_LAYERS_BYTES + FAR_SPARE_BYTES)
   const w = FAR_PLANE_WIDTH[tier], h = Math.round(w / openingAspect)
   return w * h * (4 + FAR_PLANE_SAMPLES * 8)
 }

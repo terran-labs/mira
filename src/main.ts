@@ -1094,6 +1094,7 @@ async function main(): Promise<void> {
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
     vehicle: () => slot.current,
+    playing: () => shell.playing && !shell.transitioning,
   })
   /** This world's arch in the wrap image nearest `at`, or null when it has none. */
   function archNear(at: { x: number; z: number }): PortalPose | null {
@@ -1178,6 +1179,7 @@ async function main(): Promise<void> {
       // The rebuild runs in slices with worker heights while the far view covers it.
       archStagedBefore = terrain.staged === true
       terrain.staged = true
+      ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
       // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
@@ -1205,6 +1207,7 @@ async function main(): Promise<void> {
       if (on) return
       archUnstage()
       terrain.stagedBudgetMs = undefined
+      ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
     // that stands. A private room is asked first: its friends may have changed that world.

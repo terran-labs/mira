@@ -35,6 +35,28 @@ describe('a staged terrain rebuild', () => {
       expect(warn).toHaveBeenCalledOnce()
     } finally { warn.mockRestore() }
   })
+
+  /**
+   * A crossing (#993) holds its driver until the far ground stands, and each frame waited for is one
+   * more they stand still. Nor may the rebuild begin before the draw of the frame that asked has put
+   * back what it hid: what the rebuild takes off the screen itself would be switched on again.
+   */
+  it('begins behind the frame that asked while a driver is held for it, and only that once', async () => {
+    let seen: string[] = []
+    const t = terrain(function* () { seen.push('ground') }) as ReturnType<typeof terrain> & { stagedAtOnce: boolean }
+    /** The change of world in the physics step, then the draw, then the next frame. */
+    const frame = async () => {
+      seen = []
+      queueMicrotask(() => { void t.regenerateStaged() })
+      queueMicrotask(() => { seen.push('the draw puts back what it hid') })
+      setTimeout(() => { seen.push('the next frame') }, 0)
+      await new Promise(resolve => setTimeout(resolve, 50))
+      return seen
+    }
+    t.stagedAtOnce = true
+    expect(await frame()).toEqual(['the draw puts back what it hid', 'ground', 'the next frame'])
+    expect(await frame()).toEqual(['the draw puts back what it hid', 'the next frame', 'ground'])
+  })
 })
 
 // The room's welcome sets its world and places the player in one task; the ground follows in the
