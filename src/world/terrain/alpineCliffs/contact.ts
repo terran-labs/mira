@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, float, storage, vec4 } from 'three/tsl'
-import { cachedShade, sampleCavity } from '../cavity'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { cachedCavitySteps, cachedShade, sampleCavity } from '../cavity'
 import type { GroundNode } from '../material'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
@@ -12,7 +13,14 @@ import { CONTACT_STRIDE } from './buttress'
  * the ground still reaches full terrain shading exactly at the cut. */
 export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
   target: Float32Array, variantShell?: THREE.BufferGeometry): void {
+  drain(contactSteps(sampler, sites, shell, target, variantShell))
+}
+
+function* contactSteps(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry,
+  target: Float32Array, variantShell?: THREE.BufferGeometry): Generator<SliceStep, void> {
   const { data } = sampler
+  yield* cachedCavitySteps(data)
+  yield
   const field = cachedShade(data)
   const ao = { ...field, cavity: field.ao }
   const d = data.cell
@@ -38,6 +46,7 @@ export function bakeContacts(sampler: HeightSampler, sites: TerrainOutcropping[]
       target[k + 2] = (h(x, z + d) - h(x, z - d)) / (2 * d)
       target[k + 3] = sampleCavity(ao, data.size, d, x, z)
     }
+    if ((i & 15) === 15) yield
   }
 }
 
@@ -73,8 +82,8 @@ export function contactTable(p: GroundNode) {
   })().toVarying('vCliffGround')
   return {
     sample,
-    bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry) {
-      bakeContacts(sampler, sites, shell, buffer.array as Float32Array, variantShell)
+    *bake(sampler: HeightSampler, sites: TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<SliceStep, void> {
+      yield* contactSteps(sampler, sites, shell, buffer.array as Float32Array, variantShell)
       buffer.needsUpdate = true
     },
     *bakeShade(sampler: HeightSampler, sites: readonly TerrainOutcropping[], shell: THREE.BufferGeometry, variantShell?: THREE.BufferGeometry): Generator<void, () => void> {

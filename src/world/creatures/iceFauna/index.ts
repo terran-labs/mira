@@ -27,6 +27,7 @@ import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree, overHorizon } from '../../curve'
 import { currentPlanet } from '../../planets'
@@ -148,12 +149,20 @@ interface Animal<P> {
 }
 
 export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
+  return drain(iceFaunaSteps(ctx))
+}
+
+/** `createIceFauna`, an animal at a time (#866). Closed early, it takes back what it had made. */
+const iceFaunaSteps = (ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> => orTakenBack(made => build(made, ctx))
+
+function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> {
   const { game, data } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const group = new THREE.Group()
   group.name = 'Glacial fauna'
   scene.add(group)
+  made.drop = () => { scene.remove(group) }
 
   // The ice top follows the settled sea level: a changed level replans once.
   let plan!: IcePlan
@@ -179,6 +188,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     return plan
   }
   current()
+  yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
   // the skin palette's polished material for eyes, so the family adds exactly one material (the
@@ -186,6 +196,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const skin = iceSkin(mobile)
   const fur = materials(mobile, true)
   const smoothBatch = new FaunaBatch(), furBatch = new FaunaBatch()
+  made.drop = () => { smoothBatch.dispose(); furBatch.dispose(); skin.dispose(); fur.dispose(); scene.remove(group) }
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
@@ -199,20 +210,25 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     group.add(holder)
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
+  const each = function* <T>(count: number, one: (i: number) => T): Generator<SliceStep, T[]> {
+    const all: T[] = []
+    for (let i = 0; i < count; i++) { all.push(one(i)); yield }
+    return all
+  }
   // Built once for the most the plan can hold, so a replanned world never builds in view.
   // Built for the most a crossing can hold, so leads planned anew never build in view.
-  const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
+  const crossers: Animal<PenguinPose>[][] = yield* each(LEAD_FILES, i =>
     Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose(), true)))
   // The narwhal pod: three adults and a calf, on the ice skin.
-  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
+  const narwhals: Animal<WhalePose>[] = yield* each(4, m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
   // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
   // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
   // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
-  const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
+  const penguins: Animal<PenguinPose>[][] = yield* each(PENGUIN_FILES, i =>
     Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
-  const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
+  const seals = yield* each(SEALS, i => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
   for (const seal of seals) seal.root.userData.bellyShade = true
-  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
+  const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
   // A seal's belly polishes a shallow track through the snow. It stays
   // on the ice during the hitch, and uses the coat's warmed draw path.
@@ -231,8 +247,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   { rings: 10, nearRings: 12, steps: 1, near: true, fixedUp: [0,1,0] })
   trail.finish()
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
-  smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
-  furBatch.build(group, fur.fur, skin.polished, !mobile, footing)
+  yield
+  yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
+  yield* furBatch.buildSteps(group, fur.fur, skin.polished, !mobile, footing)
+  yield
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
   for (const part of group.children) if (part.name.startsWith('Narwhal') || part.name.startsWith(track.name)) part.castShadow = false
   markStaticCurveTree(group)
@@ -654,5 +672,5 @@ export function activeIceFauna(): IceFaunaHandle | null { return active }
 export const ICE_FAMILY = {
   id: 'glacial-ice',
   matches: (data: Pick<TerrainData, 'settings'>): boolean => isGlacial(data),
-  create: (ctx: IceFaunaContext): IceFaunaHandle => createIceFauna(ctx),
+  create: iceFaunaSteps,
 } as const
