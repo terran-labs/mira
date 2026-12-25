@@ -32,19 +32,25 @@ export const GROVE_FERN = {
    * Ferns have no collider and lie down under a hull, so a lane is somewhere to see down, not a wall
    * to steer between.
    */
-  lane: 0.07, drift: 0.66, most: 0.86,
+  lane: 0.07, drift: 0.56, most: 0.8,
   /** From one drift to the next, metres. */
   driftSpan: 16,
-  /** The share a stump or log, and a road's verge, raise to, and within how many metres of its edge. */
-  relic: 0.8, relicReach: 6, verge: 0.72, vergeReach: 7,
+  /**
+   * The share a stump or log, and a road's verge, raise to, and within how many metres of its edge.
+   * Every frond stops the same distance short of a road, so a full verge drew a clipped hedge along
+   * it (frames of the joined build, 24 December 2026): the verge holds under half.
+   */
+  relic: 0.8, relicReach: 6, verge: 0.45, vergeReach: 7,
   /** How much a stream or a lake's bank adds, and within how many metres of its edge. */
   wet: 0.5, wetReach: 26,
   /**
-   * A clump is 2.9 m across and about 1.1 m tall at unit size (largeFern.ts): 1.6 to 2.9 m across,
-   * and one in `greatOneIn` in the deep shade is a great fern up to 3.5 m (the Alpine lead, 24
-   * December 2026).
+   * A clump is 2.9 m across and 1.2 m tall at unit size (largeFern.ts): 2.1 to 3.5 m across and
+   * 0.9 to 1.45 m tall, and one in `greatOneIn` in the deep shade is a great fern up to 4.2 m
+   * across and 1.75 m tall. Beside a buggy's 0.9 m wheel the first range (1.6 to 2.9 m across, from
+   * 0.65 m tall) stood hub high along a road, where the owner asked for "large graceful ferns"
+   * (#1044; frames of the joined build, 24 December 2026).
    */
-  scaleMin: 0.55, scaleMax: 1, scaleGreat: 1.2, greatOneIn: 12,
+  scaleMin: 0.72, scaleMax: 1.2, scaleGreat: 1.45, greatOneIn: 12,
   /** How far a frond's tip lies from the root at unit size, metres. */
   reach: 1.45,
   /** Metres kept clear between a frond's tip and a road's painted edge. */
