@@ -136,6 +136,12 @@ function makeMotif(people: SongPeople, seed: number, salt: number, kind: SongSec
     if (limit - (pos + len) === 1) len++
     starts.push(pos); lens.push(len); pos += len
   }
+  // A refrain has room for its first word: a short bar can draw one long note, which is split.
+  while (kind === 'refrain' && starts.length < (wordEnds[0] ?? 1)) {
+    const long = lens.indexOf(Math.max(...lens)), first = lens[long] >> 1
+    if (first < 1) break
+    starts.splice(long + 1, 0, starts[long] + first); lens.splice(long, 1, first, lens[long] - first)
+  }
   const n = starts.length
   // The last note is never a short one.
   if (n > 1 && lens[n - 1] < 2) { lens[n - 2] = Math.max(1, lens[n - 2] - 1); starts[n - 1]--; lens[n - 1]++ }
