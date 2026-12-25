@@ -11,20 +11,20 @@ import type { Exhibit, Model } from './types'
 
 const STUDY = 2
 const LEVELS = ['near', 'middle', 'far'] as const
-/** One whole step cycle, seconds. A walking moment that starts over does so in the same step. */
+/** One step of each foot at full stride, seconds. A moment that starts over after whole ones does so in the same step. */
 const { stride, speed } = bigfootSpecies(STUDY).walk, CYCLE = stride / speed
+const LAST = moments[moments.length - 1].to
 
 /**
- * Seconds of the moment shown after `t` on the stand: there and back where he stands, whole step cycles where he walks.
- * The walk fits inside its moment, after he has picked up his pace. The look back begins a little before its own.
+ * Seconds of his walk shown after `t` on the stand. Standing goes there and back. His first steps are short, so the
+ * walk that is shown over and over is the one he goes on with after the look back, at full stride.
  */
 export function momentAt(id: string, t: number): number {
   const one = moments.find(each => each.id === id)
-  if (!one) return t % moments[moments.length - 1].to
+  if (!one) return t % LAST
   const { from, to } = one, long = to - from
   if (id === 'stand') return from + long - Math.abs(t % (2 * long) - long)
-  const cycles = (id === 'walk' ? Math.max(1, Math.floor(long / CYCLE)) : Math.ceil(long / CYCLE)) * CYCLE
-  return to - cycles + t % cycles
+  return id === 'walk' ? LAST + t % CYCLE : from + t % (Math.ceil(long / CYCLE) * CYCLE)
 }
 
 export function standBigfoot(camera: THREE.Object3D): Model {
