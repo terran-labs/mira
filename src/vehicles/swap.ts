@@ -24,7 +24,7 @@ import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
-import { seabedFloor } from './effects/Materialize'
+import { seabedFloor, type MaterializeOptions } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
 export { seabedFloor }
@@ -166,6 +166,8 @@ export interface VehicleSwapper {
    */
   prepare(kind: VehicleKind, config?: number): Promise<void> | null
   swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose, presentation?: SwapPresentation): Vehicle
+  /** Only a successfully staged dismount supplies its own arrival visuals. */
+  arrivalOptions(next: Vehicle, pose: PlayerSwapPose): MaterializeOptions
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
 }
@@ -304,6 +306,11 @@ export function createVehicleSwapper(
 
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
+    arrivalOptions(next, pose) {
+      // On entry the truck still needs to appear and land before Rey climbs aboard.
+      const dismount = transfer?.look.active === next && !transfer.look.entering
+      return { swap: pose.atRest ? 'resting' : 'moving', visuals: !dismount }
+    },
     prepare(kind, config = 0) {
       if (disposed) return null
       const cfg = resolveVehicleConfig(canonicalVehicleKind(kind), config)
