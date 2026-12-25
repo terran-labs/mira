@@ -3,18 +3,20 @@
  *
  * A bank is ground, not an animal. It is drawn with the terrain's own colour, grain and small bumps, worked out at
  * every pixel (`openGround`), so the clouds in the sand run on through it. Towards the mouth the earth is freshly dug:
- * a little darker and redder, never paler. The outer third has no edge: it is thrown out in clods and crumbs, with more
- * and more of the sand between them. Those gaps are cut out, not see-through, so the banks stay one solid draw.
+ * a little darker and redder, never paler. On Mars it is the other way round: dark sand and wind ripples lie on top
+ * there, and the digging brings up the paler dust from under them. The outer third has no edge: it is thrown out in
+ * clods and crumbs, with more and more of the sand between them. Those gaps are cut out, not see-through, so the banks
+ * stay one solid draw.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraViewMatrix, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
 import type { TerrainData } from '../../terrain/generate'
+import { LOOK_MARS } from '../../terrain/marsRegolith'
 import type { TerrainMaterial } from '../../terrain/material'
 import { paletteFor } from '../../terrain/palettes'
-import { LOOK_BADLANDS } from '../../terrain/regionalGeology'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { joint, type Ground } from '../worldFauna/sculpt'
 import { locate, MOUND_HEIGHT, mounds, type DrylandPlan } from './plan'
@@ -78,27 +80,32 @@ export function moundGround(site: DrylandPlan, ground: Ground): Ground {
 }
 
 /** The desert's ground with fresh earth in it. Without the terrain's material (labs, tests) the sand is the palette's. */
-function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boolean): T.MeshStandardNodeMaterial {
+function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number): T.MeshStandardNodeMaterial {
   const material = new T.MeshStandardNodeMaterial({ name: 'Burrow bank', roughness: .9, metalness: 0 })
   useAdaptiveRoughEnvironment(material)
   // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth, and below 0 how far gone at the rim.
   const kind: N = attribute('aEarth','vec4'), deep: N = kind.w.max(0)
-  const ground = look?.openGround(kind.z,kind.y,badlands)
+  const ground = terrain?.openGround(kind.z,kind.y,look)
   const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
   // Crumbs a centimetre or two across go before they are smaller than a pixel.
   const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
   const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
-  const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
+  const grain: N = clods.mul(.1).add(crumbs.mul(.13)).add(1)
+  const fresh: N = vec3(.72,.6,.53).mul(grain)
   const bare: N = vec3(ground?.col ?? sand).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
-  material.colorNode = bare.mul(tint).mul(float(1).sub(deep.mul(.8)))
+  // Mars's dust from under the sand. It is gone before the bank comes apart, so the crumbs are the sand's own.
+  const dust: N = look === LOOK_MARS ? mix(bare,vec3(color(sand)).mul(grain),dug.mul(.8)).toVar() : null
+  material.colorNode = (dust ?? bare.mul(tint)).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
   // Little of the sky reaches the bottom of the burrow, by day or by night.
   material.aoNode = float(1).sub(deep.mul(.88))
   // The least light open ground has at night: what the level ground round it gets, darkened as its earth is. Asked for
   // its own colour and slope, a bank would be filled up just because it is darker or turned away, and stand out pale.
+  // Paler dust asks for its own colour: paler ground is given a little more everywhere (#1035).
   const up: N = cameraViewMatrix.mul(vec4(0,1,0,0)).xyz.normalize()
-  material.emissiveNode = outdoorMinimum(up,bare).floor.mul(tint).mul(float(1).sub(deep))
+  const least: N = dust ? outdoorMinimum(up,dust).floor : outdoorMinimum(up,bare).floor.mul(tint)
+  material.emissiveNode = least.mul(float(1).sub(deep))
   // So the night's light follows the ground's rule here, and the sky light adds no second minimum (#1156).
   material.userData.ownNightMinimum = true
   // Clods lie thick at first and thin out to single crumbs. Nothing is left at the last ring.
@@ -163,7 +170,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     return g
   }
   const pal = paletteFor(data.settings.look)
-  const material = earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look === LOOK_BADLANDS)
+  const material = earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look)
   const meshes = [40,26,14].map((sides,level) => {
     const mesh = new T.Mesh(bank(sides),material)
     mesh.name = 'Burrow town, '+['near','middle','far'][level]

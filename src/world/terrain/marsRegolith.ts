@@ -23,6 +23,8 @@ export const MARS_MEGA_FREQ = 0.58 // ~1.7 m Transverse Aeolian Ridges (megaripp
 export const MARS_FINE_FREQ = 3.45 // ~0.29 m fine wind-sculpted dust ripples
 export const MARS_MEGA_AMP = 0.105
 export const MARS_FINE_AMP = 0.028
+/** How much steeper than those amplitudes the ripples shade. */
+export const MARS_RIPPLE_RELIEF = 2.35
 /** Maximum camera distance (m) for megaripples and fine dust ripples. */
 export const MARS_MEGA_REACH = 135
 export const MARS_FINE_REACH = 36
