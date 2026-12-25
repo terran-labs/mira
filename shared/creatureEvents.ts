@@ -32,10 +32,9 @@ export const CREATURE_ASIDE = 2
 
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = {
-  sierraDeer: 1,
-  alpineGoats: 2,
-  glacialYeti: 3,
-  glacialBears: 4,
+  sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
+  // 5 belongs to Bigfoot in the Alpine treeline.
+  mireWaft: 6,
   fireChime: 8,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
@@ -57,6 +56,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
+  // Only the first gardener leaves its mushroom to welcome a visitor.
+  [CREATURE_PLANS.mireWaft]: [1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */

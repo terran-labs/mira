@@ -350,6 +350,7 @@ export class ProceduralTerrain implements Terrain {
         reserved.every(p => (x-p.x)**2 + (z-p.z)**2 >= (r+p.radius)**2),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      garden: this.grottos,
       plants: this.data.settings.look === 0 ? this.firePlants() : this.glacialFlora.plan.map(glacialFootprint),
       look: this.look,
       drawnGround: {
@@ -2043,8 +2044,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetReply | undefined {
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others)
   }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */

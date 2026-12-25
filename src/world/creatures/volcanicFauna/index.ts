@@ -70,7 +70,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const plan = planVolcanic(data, land, worldLavaAltitude.value, ctx.clear, ctx.arrival, ctx.plants)
   if (!plan) return { update() {}, dispose() {} }
-  const group = plan.groups[0], home = group.stops[0]
+  const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Volcanic wildlife')
   freezeMatrix(top)
@@ -164,7 +164,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     let extra = mobile ? 3 : residents.length
     for (const { root, moth } of residents) {
       const d = root.userData.distance
-      root.visible = d < ((mobile ? 85 : 145) * range * (moth ? .36 : 1)) ** 2
+      root.visible = range > 0 && d < Math.max((mobile ? 85 : 145) * range * (moth ? .36 : 1), moth ? 0 : firstSight) ** 2
       const near = (mobile ? 4 : 6) * range * (moth ? .5 : 1)
       // Down to about 60 pixels tall on a phone held upright, at every level: the far shape is for less than that.
       const middle = near * (faunaDetail.value ? 4 : mobile ? 3 : 2)
