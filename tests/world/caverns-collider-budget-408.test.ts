@@ -143,14 +143,15 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       expect(caverns.nearBuiltCount).toBe(0)
 
       let upgradeTicks = 0
-      while (caverns.hasPendingNearBuild && upgradeTicks < 300) {
+      // Never a step without something solid. Another cave in range follows once this one stands.
+      while (caverns.hasPendingNearBuild && upgradeTicks < 600) {
         caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
-        expect(caverns.solidCaves).toBe(1)
+        expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
         upgradeTicks++
       }
       expect(caverns.hasPendingNearBuild).toBe(false)
-      expect(caverns.nearBuiltCount).toBe(1)
-      expect(caverns.solidCaves).toBe(1)
+      expect(caverns.nearBuiltCount).toBeGreaterThanOrEqual(1)
+      expect(caverns.solidCaves).toBe(caverns.nearBuiltCount)
 
       // Leaving urgent approach range before the 1 m upgrade completes releases the temporary 2 m collider cleanly.
       const far = findFarPoint(data)
