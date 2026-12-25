@@ -241,7 +241,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'sky.viewLut': [0, 0, 0, 0, 0, 0],
   // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
-  // an aurora. Minimal and Low keep the dome's auroras.
+  // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
