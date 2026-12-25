@@ -10,8 +10,8 @@
  *
  * LANDMARK, a count only and no rule (the coordinator, 24 December 2026, after Mars seed 4 arrived
  * facing bare dunes): is anything worth looking at in view on the arrival bearing?
- *   A landmark is one of: the central mountain (the highest ground within 200 m of the layout's
- *   mountain centre), the monument, an architecture, an arch, a space base, each at its top, and
+ *   A landmark is one of: the central mountain (any sampled ground within 200 m of the layout's
+ *   mountain centre that stands in the top third between the pad and its summit), the monument, an architecture, an arch, a space base, each at its top, and
  *   the primary inland lake at nine places on its surface (seen when any one is).
  *   In view means both: it lies within LANDMARK_FIELD degrees of the arrival bearing, and a
  *   straight line from the eye (arrival.eyeHeight over the pad) to that point clears the ground
@@ -56,12 +56,17 @@ const CAMERA_BACK = 9.25, CAMERA_UP = 2
 function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: number; z: number }[] {
   const data = sampler.data, out: { name: string; x: number; y: number; z: number }[] = []
   const v = data.layout.volcano
-  let top = { x: v.x, z: v.z, y: sampler.heightAt(v.x, v.z) }
+  // The mountain is seen when any of its upper ground is: every sampled place within 200 m of its centre that stands
+  // in the top third between the pad and the summit. Its highest point alone is often on the far rim of a crater,
+  // hidden by the near rim while the mountain fills the view.
+  const pad = data.layout.spawns[0], base = sampler.heightAt(pad.x, pad.z)
+  const body: { x: number; z: number; y: number }[] = [{ x: v.x, z: v.z, y: sampler.heightAt(v.x, v.z) }]
   for (let r = 25; r <= 200; r += 25) for (let k = 0; k < 16; k++) {
-    const x = v.x + r * Math.cos(k * Math.PI / 8), z = v.z + r * Math.sin(k * Math.PI / 8), y = sampler.heightAt(x, z)
-    if (y > top.y) top = { x, z, y }
+    const x = v.x + r * Math.cos(k * Math.PI / 8), z = v.z + r * Math.sin(k * Math.PI / 8)
+    body.push({ x, z, y: sampler.heightAt(x, z) })
   }
-  out.push({ name: 'mountain', ...top })
+  const summit = Math.max(...body.map(p => p.y))
+  for (const p of body) if (p.y >= base + (summit - base) * 2 / 3) out.push({ name: 'mountain', ...p })
   const m = data.monument
   if (m) out.push({ name: 'monument', x: m.x, z: m.z, y: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
   for (const a of data.architectures ?? []) out.push({ name: 'architecture', x: a.x, z: a.z, y: a.y + 22 })
