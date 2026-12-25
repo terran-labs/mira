@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
@@ -20,34 +21,36 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const legs = [false,true].flatMap(front => sides.map(s =>
     leg(frame,front ? chest : pelvis,front,s,V(front ? 4.12 : .6,.3,s*(front ? 4.4 : 4.91)),
       V(front ? 8.76 : -9.3,0,s*(front ? 4.43 : 4.93)),front ? 5.55 : 4.2,front ? 5.43 : 4.74,2.27)))
-  const holes = legs.map(l => socket(l,l.fore ? 6.96 : -6.5,l.fore ? 5.17 : 4.15,
-    l.fore ? 4.24 : 4.92,l.fore ? 3.21 : 4.33,l.fore ? 2.47 : 3.12))
+  const holes = legs.map(l => socket(l,l.fore ? 5.78 : -6.5,l.fore ? 5.17 : 4.67,
+    l.fore ? 4.35 : 5.42,l.fore ? 3.21 : 4.46,l.fore ? 2.67 : 3.43))
   const back = strand(frame,pelvis,[
     { bone:chest, at:V(.58,9), way:V(1), soft:8.6 },
     { bone:base, at:V(8.32,10.7), way:V(1,.31), soft:4.15 },
     { bone:head, at:V(11.8,11.92), way:V(1,.37), soft:3.22 },
   ])
-  const fur = new Sculpt(ctx,frame,'barrel and cheeks',false,back)
-  fur.loft([[-15.12,8.22,0,1.36],[-13.57,8.74,0,5.43,5.42],[-10.84,9.16,0,7.23,7.54],
-    [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
-    [5.44,9.01,0,6.29,5.94],[8.25,9.52,0,4.34,4.37],[9.94,10.57,0,3.7,3.94],
-    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[17.19,11.23,0,4.58,5.21],
-    [18.44,10.86,0,3.34,4.09],[19.26,10.79,0,2.55,3.54],[20.08,10.86,0,1.53,2.03]],
-  (p,h,f) => {
+  // Paint in the resting animal's coordinates. The leg and belly share
+  // a colour wherever they meet, even with the hands up at the chest.
+  function coatAt(p: Vector3) {
     const cheek = smooth(p.x,12.41,18.8)
     const throat = smooth(p.x,5,11)
+    const h = (p.y-9-2.18*throat)/(7.42-2.24*throat)
     const bib = smooth(-h+.24*throat+.13*cheek,-.26,.57)
-    // Mottle the guard hairs over the saddle. Centre the variation on
-    // the same warm base at every distance, including the bare far mesh.
     const saddle = smooth(h,.04,.75)*(1-throat)
-    const fleck = Math.sin(p.x*4.1+f*23)*Math.cos(p.z*5.7-p.x*1.9)
-    const saddleColor = mix(tawny,bark,(.24+.32*fleck)*saddle)
-    const coat = mix(saddleColor,oat,Math.max(0,-fleck)*.21*saddle)
+    const fleck = Math.sin(p.x*3.29+p.z*1.83)*Math.cos(p.y*4.19-p.z*2.21)
+    const saddleColor = mix(tawny,bark,(.21+.22*fleck)*saddle)
+    const coat = mix(saddleColor,oat,Math.max(0,-fleck)*.14*saddle)
     return mix(coat,mix(oat,milk,.54+.44*throat),bib)
-  },{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:17, steps:2, grain })
+  }
+  const fur = new Sculpt(ctx,frame,'barrel and cheeks',false,back)
+  fur.loft([[-15.12,8.22,0,1.36],[-13.57,8.74,0,5.28,5.42],[-10.84,9.16,0,7.19,7.54],
+    [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
+    [5.44,9.01,0,6.12,5.94],[8.25,9.52,0,4.43,4.37],[9.94,10.57,0,3.7,3.94],
+    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[17.19,11.23,0,4.58,5.21],
+    [18.44,10.86,0,3.34,4.09],[19.26,10.79,0,2.55,3.54],[20.08,10.86,0,1.53,2.03]],
+  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:18, steps:3, grain })
   for (const [i,l] of legs.entries()) {
     const reach = l.fore ? 3.59 : 4.85
-    paw(fur,back,l,holes[i],l.fore ? 3.04 : 4.26,reach,tawny,oat,false,1.23)
+    paw(fur,back,l,holes[i],l.fore ? 3.04 : 4.26,reach,coatAt,oat,false,1.23)
     if (l.fore) joint(l.paw,'fingertips',reach,.54)
     fur.over(fixed(frame,l.paw))
     const { x,z } = l.foot
@@ -73,7 +76,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
       [17.32,14.51,s*3.43,.22]],oat,{ rings:7,steps:2,near:true,grain })
   }
   whiskers(fur,18.76,10.46,3.55,3.71)
-  fur.finish(false,coatDetail(ctx,488,p => p.x>16.85 || p.y<3.74 ? 0 : p.x<7.21 ? .83 : .57))
+  fur.finish(false,coatDetail(ctx,362,p => p.x>16.85 || p.y<3.74 ? 0 : p.x<7.21 ? .83 : .57))
   const leather = new Sculpt(ctx,head,'soft nose',true,fixed(frame,head))
   leather.loft([[5.73,-.34,0,.87,1.35],[6.54,-.27,0,1.02,1.72],
     [7.08,-.25,0,.78,1.51],[7.31,-.24,0,.38,.84]],bark,{ rings:9, steps:2 })
@@ -89,7 +92,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   ]))
   tip.loft([[-11.36,9.06,0,1.12],[-13.14,9.06,0,1.26],[-15.62,9.06,0,1.13],
     [-16.81,9.36,0,1.07],[-17.68,9.71,0,.92],[-18.65,10.13,0,.65],[-19.13,10.41,0,.17]],
-  p => mix(tawny,dark,smooth(-p.x,15.8,18.46)),{ rings:9, nearRings:12, steps:2, grain })
+  p => mix(tawny,dark,smooth(-p.x,15.8,18.46)),{ rings:9, steps:2, grain })
   tip.finish()
 
   const stride = prints(), shoulder = V()

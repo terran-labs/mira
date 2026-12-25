@@ -80,7 +80,7 @@ export function limbSkin(back: Hold, l: Leg, width: number) {
 }
 
 export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: number,
-  reach: number, coat: T.Color, pad: T.Color, fine = false, thickness = 1) {
+  reach: number, coat: T.Color | ((p: T.Vector3) => T.Color), pad: T.Color, fine = false, thickness = 1) {
   const { pivot, knee, foot, ankle, side } = l
   const z = foot.z, x = foot.x, y = foot.y, h = ankle*.48
   const first = pivot.clone().lerp(knee,.57)
@@ -98,8 +98,10 @@ export function paw(body: Sculpt, back: Hold, l: Leg, hole: Socket, width: numbe
     [x+reach*.33,y+h*.6,z,reach*.69,h*1.38],
     [x+reach*.34,y+h*.16,z,reach*.57,h*1.23],
     [x+reach*.34,y,z,reach*.4,h*.88],
-  ], (p,_,f) => mix(coat,pad,smooth(knee.y-p.y,-width,width*1.1)+.26*smooth(-f*side,0,1)),
-  { rings:9, nearRings:fine ? 10 : 12, steps:2, fixedUp:[1,0,0], grain })
+  ], (p,_,f) => typeof coat==='function'
+    ? mix(coat(p),pad,smooth(ankle-p.y,-1.62,.8))
+    : mix(coat,pad,smooth(knee.y-p.y,-width,width*1.1)+.26*smooth(-f*side,0,1)),
+  { rings:9, nearRings:10, steps:2, fixedUp:[1,0,0], grain })
 }
 
 /** Hold the face in the animal frame even while the back and neck bend. */
@@ -118,14 +120,15 @@ export function neckMotion(frame: T.Group, chest: T.Group, base: T.Group, middle
 /** A dark limbal ring around a shallow cornea, with the catchlight
  * tucked into the upper third. Both eyes close on a level seam. */
 export function eyes(ctx: Coat, frame: T.Group, head: T.Group, x: number, y: number, z: number,
-  radius: number, iris = color(0x653925)) {
+  radius: number, iris = color(0x653925), owl = false) {
   const line = joint(head,'eyes',x,y)
   const glass = new Sculpt(ctx,line,'corneas',true,fixed(frame,line))
   for (const s of sides) {
     const profile = [[-.64,.47],[-.31,.95],[0,1],[.21,.88],[.32,.67],[.39,.57],[.44,.08]]
-    const face = .61, flank = .792
+    const face = owl ? 1 : .61, flank = owl ? 0 : .792
     glass.loft(profile.map(([d,r]) => [d*radius*face,0,s*(z+d*radius*flank),r*radius]),
-      (_,h,__,u) => mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
+      (_,h,__,u) => owl ? mix(iris,dark,smooth(u,.69,.84))
+        : mix(dark,iris,smooth(u,.19,.41)*(1-smooth(u,.67,.82))*(.87-.12*h)),
       { rings:10, nearRings:12, steps:2, fixedUp:[0,1,0] })
     glass.oval([radius*(.37*face+.19*flank),.31*radius,s*(z+radius*(.37*flank-.19*face))],
       [radius*.12,radius*.138,radius*.13],0xfff7e5,0,6,'only')
