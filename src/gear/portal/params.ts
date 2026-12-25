@@ -3,11 +3,18 @@
  * this file, so nothing of the player's own lives here (that is ./access.ts). Registered with
  * identical defaults on beta and production (#680) and clean non-violence labels
  * (tests/ui/wording.test.ts).
+ *
+ * Settings lists show the two only to a player who is offered the tool (./access.ts sets that):
+ * it is not open to every player yet (#1075). A value already set stays, shown or not.
  */
 import { defineParam } from '../../../shared/params'
 
 const group = 'Portals'
 const scope = 'world' as const
+
+let shown: () => boolean = () => false
+/** Show the room's portal settings to a player for whom `when` holds. Nobody, until this is called. */
+export function showPortalSettings(when: () => boolean): void { shown = when }
 
 /** Allow players to open linked portal pairs in this world. */
 export const portalAllowed = defineParam<boolean>({
@@ -16,6 +23,7 @@ export const portalAllowed = defineParam<boolean>({
   group,
   scope,
   default: true,
+  get hidden() { return !shown() },
 })
 
 /** Maximum placement reach in metres when aiming at terrain or rock surfaces. */
@@ -28,6 +36,7 @@ export const portalRange = defineParam<number>({
   min: 20,
   max: 400,
   step: 10,
+  get hidden() { return !shown() },
 })
 
 /**

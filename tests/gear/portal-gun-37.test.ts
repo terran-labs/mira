@@ -344,6 +344,8 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       // Not offered: no rack place, digit, step or key reaches it, and its setting is hidden.
       setCreatorSession(false)
       expect(portalGunInGear.def.hidden).toBe(true)
+      // Nor do the room's two settings speak of a tool this player cannot see.
+      expect([portalAllowed.def.hidden, portalRange.def.hidden]).toEqual([true, true])
       expect(rack.list()).toEqual(['beam', 'red', 'pester', 'bungee', 'yoink'])
       for (let i = 0; i < 6; i++) { rack.next(); expect(rack.current).not.toBe('portal') }
       press('Digit5')
@@ -369,6 +371,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       // own pair, for the room too, and nobody else's.
       setCreatorSession(true)
       expect(portalGunInGear.def.hidden).toBe(false)
+      expect([portalAllowed.def.hidden, portalRange.def.hidden]).toEqual([false, false])
       expect(rack.list()).toContain('portal')
       rack.select('portal')
       expect(rack.current).toBe('portal')

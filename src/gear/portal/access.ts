@@ -9,7 +9,10 @@
  */
 import { defineParam, params } from '../../../shared/params'
 import { VEHICLE_ACCESS_EVENT, hasCreatorAccess } from '../../vehicles/available'
-import { portalAllowed } from './params'
+import { portalAllowed, showPortalSettings } from './params'
+
+// Whoever has the tool can see why a room refuses it, and a host among them can change that.
+showPortalSettings(hasCreatorAccess)
 
 /** The player's own choice to carry the tool. It counts only for a player who is offered it. */
 export const portalGunInGear = defineParam<boolean>({

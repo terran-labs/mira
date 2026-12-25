@@ -247,6 +247,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
   // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
+  // The arrival's cloud (src/vehicles/effects/Materialize.ts): the coarse cloud at Minimal, the full
+  // one with its second layer of noise from High. The phone profile stops at the standard cloud.
+  'materialize.detail': [0, 1, 1, 2, 2, 2],
+  // The arrival's light on the ground round it: an added glow on a 13 by 13 quad that follows the
+  // terrain. From High on desktop, as shipped, and from Medium on the phone profile (#1029).
+  'materialize.groundFlash': [0, 0, 0, 1, 1, 1],
   'post.bloom': highOn,
   'post.heat': [0, 0, 0, 0, 0, 0],
   'post.temporal': [false, false, false, false, true, true],
@@ -365,6 +371,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A second scene draw is draw calls as well as pixels, and phone High is already over its
   // budget: none through High until it is measured on the reference phone (issue 1075).
   'portal.viewSize': [0, 0, 0, 0, 512, 768],
+  // The full arrival cost a phone at High 2.2 ms a frame under 4x CPU throttling; its light on the
+  // ground is one added quad, so a phone's arrival no longer stands in an unlit patch (#1029).
+  'materialize.detail': [0, 1, 1, 1, 1, 1],
+  'materialize.groundFlash': [0, 0, 1, 1, 1, 1],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
