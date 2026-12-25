@@ -446,6 +446,8 @@ const PICTURE_HEAD = .78, PICTURE_FOOT = .08
  * whole turn round the animal.
  */
 const SIGHT_GIRTH = .3, SIGHT_FROM = 2, SIGHT_SHORT = 1.5, HIDDEN = 6
+/** What a place costs whose lens stands in a tree's boughs (`meetCrowned`): twice one with a trunk before the animal, since the boughs are the picture. */
+const CROWNED = 12
 
 /**
  * A place in the picture's depth: the animal this far ahead of the camera, the vehicle this far from the animal. With `side`,
@@ -574,6 +576,31 @@ export function meetSees(ground: MeetGround, x: number, y: number, z: number, he
 export function meetOpen(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: { x: number; y: number; z: number },
   arm: number = MEET_CAMERA_BACK): boolean {
   return sight(ground, meetEye(ground, x, y, z, heading, arm), animal.x, animal.y, animal.z, true)
+}
+
+/**
+ * How far a tree's boughs are taken to reach from its trunk at the height a lens stands, metres, and how far along the line
+ * to the animal a tree that near still fills the picture. The world's list of solids (`MeetGround.clear`) knows a tree by the
+ * girth of its trunk, and the camera's room (`meetCameraRoom`) keeps a metre and a half from that: a fir's boughs reach
+ * further. The black bear of preview round 21 (24 December 2026) was met on a 16 m arm whose lens stood in a fir, and the
+ * fir's needles were the left half of the picture, at the first frame and six seconds on.
+ */
+export const MEET_CROWN = 3.5
+const CROWN_AHEAD = 7, CROWN_BESIDE = 2
+
+/** Whether the lens of that camera stands under a tree's boughs, or looks through one within a few metres on its way to the animal. */
+export function meetCrowned(ground: MeetGround, x: number, y: number, z: number, heading: number, animal: { x: number; z: number },
+  arm: number = MEET_CAMERA_BACK): boolean {
+  if (!ground.clear) return false
+  const eye = meetEye(ground, x, y, z, heading, arm), size = ground.size
+  if (ground.clear(eye.x, eye.z, MEET_CROWN) === false) return true
+  const dx = size ? wrapCoord(animal.x - eye.x, size) : animal.x - eye.x, dz = size ? wrapCoord(animal.z - eye.z, size) : animal.z - eye.z
+  const length = Math.hypot(dx, dz)
+  // Short of the animal, which may stand at a tree, and of the vehicle's own place, which the start has already cleared.
+  for (let d = CROWN_BESIDE; d <= Math.min(CROWN_AHEAD, length - SIGHT_SHORT - CROWN_BESIDE); d += CROWN_BESIDE) {
+    if (ground.clear(eye.x + dx * d / length, eye.z + dz * d / length, CROWN_BESIDE) === false) return true
+  }
+  return false
 }
 
 /**
@@ -1071,6 +1098,7 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
           if (whole && meetLow(ground, { x, y, z, look, arm, seen: true }, animal, aspect)) { refuse(tally, 'its feet under the controls'); continue }
           if (!meetSeesHerd(ground, x, y, z, look, animal, arm)) alone = ALONE
           if (!meetOpen(ground, x, y, z, look, animal, arm)) hidden = HIDDEN
+          if (meetCrowned(ground, x, y, z, look, animal, arm)) hidden = CROWNED
         }
       }
       // From the animal to the lens along the ground is `right` along the camera's right less `ahead` along its line: the flank
