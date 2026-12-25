@@ -11,12 +11,9 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
 class MarshBatch extends FaunaBatch {
-  /** Its stiff parts by their own node, and every bone a vertex may follow. */
-  pieces = new Map<THREE.Object3D,THREE.BufferGeometry>()
   bound = new Set<THREE.Object3D>()
 
   override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend) {
-    if (!bend) this.pieces.set(anchor,levels[0]!)
     for (const bone of bend?.bones ?? [anchor]) this.bound.add(bone)
     for (const g of levels) {
       if (!g) continue
@@ -46,6 +43,15 @@ function sample(mobile: boolean) {
   return {mobile,palette:materials(mobile),batch:new MarshBatch(),random:randomStream(4)}
 }
 
+function nearSkin(root: THREE.Group, visit: (p: THREE.Vector3, mesh: THREE.SkinnedMesh, i: number) => void) {
+  root.updateMatrixWorld(true)
+  const v = new THREE.Vector3()
+  for (const m of root.parent!.children) if (m instanceof THREE.SkinnedMesh && m.name.startsWith(`${root.name}, near`)) {
+    const placed = skinPlacer(m,new THREE.Matrix4())
+    for (let i=0;i<m.geometry.attributes.position.count;i++) visit(placed(i,v),m,i)
+  }
+}
+
 function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[], bones: number) {
   const top = new THREE.Group()
   top.add(root)
@@ -64,7 +70,7 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
       const bound = new Set<THREE.Object3D>()
       for (const m of draws) {
         for (let i=0;i<m.geometry.attributes.position.count;i++) {
-          for (const slot of slotsOf(m,i)) bound.add(m.skeleton.bones[slot])
+          for (const slot of slotsOf(m,i,true)) bound.add(m.skeleton.bones[slot])
         }
       }
       for (const anchor of batch.bound) {
@@ -75,12 +81,8 @@ function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[]
   }
   return {
     bounds() {
-      root.updateMatrixWorld(true)
-      const box = new THREE.Box3(), v = new THREE.Vector3()
-      for (const m of top.children) if (m instanceof THREE.SkinnedMesh && m.name.startsWith(`${root.name}, near`)) {
-        const placed = skinPlacer(m,new THREE.Matrix4())
-        for (let i=0;i<m.geometry.attributes.position.count;i++) box.expandByPoint(placed(i,v))
-      }
+      const box = new THREE.Box3()
+      nearSkin(root,p=>box.expandByPoint(p))
       expect([...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)).toBe(true)
       return box
     },
@@ -99,15 +101,18 @@ it.each([false,true])('folds the heron neck and trails its legs in flight (mobil
   const standing = check.bounds()
   expect(standing.min.y).toBeCloseTo(bird.perch.y,2)
   // Folded feathers stay on the flank, below the crown and above the knees.
-  for (const [anchor,mesh] of ctx.batch.pieces) {
-    if (!/^(shoulder|wrist|hand)/.test(anchor.parent!.name)) continue
-    const p = new THREE.Vector3()
-    const pos = mesh.attributes.position
-    for (let i=0;i<pos.count;i++) {
-      p.fromBufferAttribute(pos,i).applyMatrix4(anchor.matrixWorld)
-      if (Math.abs(p.z) > .23 || Math.abs(p.y) > .15) throw Error('Unfolded wing at rest')
-    }
-  }
+  let feathers = 0
+  const wing = /^(shoulder|wrist|hand)/
+  nearSkin(root,(p,mesh,i)=>{
+    const onWing = slotsOf(mesh,i,true).some(slot=>{
+      const bone = mesh.skeleton.bones[slot]
+      return wing.test(bone.name) || wing.test(bone.parent!.name)
+    })
+    if (!onWing) return
+    feathers++
+    if (Math.abs(p.z) > .23 || Math.abs(p.y) > .15) throw Error('Unfolded wing at rest '+p.toArray())
+  })
+  expect(feathers).toBeGreaterThan(0)
   const flight = {...still,spread:1,level:1,legs:0}
   bird.pose(flight,0)
   const flying = check.bounds()
@@ -129,7 +134,8 @@ it.each([false,true])('folds the heron neck and trails its legs in flight (mobil
 it.each([false,true])('moves the capybara perch with its back and keeps the nose above water (mobile %s)',mobile => {
   const ctx = sample(mobile)
   const {model,root} = buildCapybara(ctx)
-  const check = rig(ctx,root,[9000,2400,500],11)
+  // Four three-bone legs, a rolling back in three parts, neck, head, two ears and lids.
+  const check = rig(ctx,root,[9000,2400,500],20)
   const rest = {headYaw:0,headPitch:0,blink:0,stride:0,gait:0,loaf:0,float:0,side:0}
   const point = new THREE.Vector3()
   model.pose(rest,0)
@@ -152,7 +158,8 @@ it.each([false,true])('moves the capybara perch with its back and keeps the nose
 it.each([false,true])('keeps the frog attached through a leap and expands the calling sac (mobile %s)',mobile => {
   const ctx = sample(mobile)
   const {model,root} = buildTreeFrog(ctx)
-  const check = rig(ctx,root,[6000,1600,400],16)
+  // Keep a smooth iris, brow and folded thigh at the leaf's viewing distance.
+  const check = rig(ctx,root,[7000,1600,400],16)
   const rest = {headYaw:0,headPitch:0,blink:0,crouch:0,leap:0,cling:0,call:0}
   model.pose(rest,0)
   const crouched = check.bounds()
@@ -174,20 +181,22 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
   const leaf = grow(kind,0,802).scale(1.3,1.3,1.3).rotateY(.7), corner = leaf.attributes.position, order = leaf.index!.array
   for (let i=0;i<3;i++) {
     const ctx = sample(false), {root,pose} = frog(ctx,plant,i)
+    const top = new THREE.Group()
+    top.add(root)
+    ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
     // Mid rest on each side of the hop, whatever the frog's own start.
     for (const t of [8,17.4]) {
       pose({t:t-3*i-(kind==='crown' ? 1 : 0)+20,now:5,night:1,ground:() => 0,visitors:[],size:2048} satisfies Moment)
       root.updateMatrixWorld(true)
       const near: THREE.Triangle[] = []
-      const at = root.position, q = new THREE.Vector3(), v = new THREE.Vector3(), n = new THREE.Vector3()
+      const at = root.position, q = new THREE.Vector3(), n = new THREE.Vector3()
       for (let k=0;k<order.length;k+=3) {
         const face = new THREE.Triangle(...([0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(corner,order[k+j])) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]))
         if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
       }
       expect(near.length).toBeGreaterThan(0)
       let deepest = 0, lowest = Infinity
-      for (const [anchor,g] of ctx.batch.pieces) for (let k=0;k<g.attributes.position.count;k++) {
-        v.fromBufferAttribute(g.attributes.position,k).applyMatrix4(anchor.matrixWorld)
+      nearSkin(root,v=>{
         let gap = Infinity, side = 0
         for (const face of near) {
           const d = face.closestPointToPoint(v,q).distanceTo(v)
@@ -195,8 +204,10 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
         }
         lowest = Math.min(lowest,gap)
         if (side<0) deepest = Math.max(deepest,gap)
-      }
+      })
       if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
     }
+    ctx.batch.dispose()
+    ctx.palette.dispose()
   }
 })

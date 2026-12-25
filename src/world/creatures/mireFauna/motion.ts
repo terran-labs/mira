@@ -1,4 +1,4 @@
-import { Group, Matrix4, Vector3 } from 'three/webgpu'
+import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
@@ -12,6 +12,10 @@ import {
   type CapybaraPose, type HeronPose, type TreeFrogPose,
 } from './models'
 import type { Coat, Ground } from '../worldFauna/sculpt'
+import { capyPads } from './models/capybara'
+import { heronPads } from './models/heron'
+import { print, step } from './models/limb'
+import { wetCoat } from './skin'
 
 const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
@@ -25,6 +29,9 @@ const rise = (t: number, start: number, end: number) => ease((t-start)/(end-star
 const bout = (t: number, start: number, end: number, ramp: number) =>
   rise(t,start,start+ramp)*(1-rise(t,end-ramp,end))
 const blink = (t: number) => bout(mod(t,7.5),0,.31,.15)
+// The visit straddles the end of the round. Ride from the loaf back to
+// the pool and leave before the first wading step of the next round.
+const visitAt = (t: number) => bout(mod(t-60,ROUND),0,65,4)
 const sun: [number, number, number] = [0,0,0]
 
 /** How far into its night the bank at `x` is, 0 to 1: the frogs sing in their own dark. */
@@ -60,59 +67,108 @@ function glance(root: Group, frame: Moment, phase: number) {
   return side/Math.max(1,weight) * (.15+.53*bout(mod(frame.now+phase,8),0,5,1.4))
 }
 
+// A route leg is either a walk or a turn. Solve the two prints on the
+// bank, then express each in the moving animal's frame before interpolation.
+type Crossing = [start:number,end:number,du:number,dv:number,turn:number]
+function footing(root: Group, pads: Vector3[], scale: number, length: number) {
+  const prints = pads.map(print)
+  function plant(frame: Moment, angle: number, progress: number, cycles: number,
+    du: number, dv: number, turn: number) {
+    const c = Math.cos(angle), s = Math.sin(angle)
+    const x = (c*du+s*dv)/scale, z = (c*dv-s*du)/scale
+    const cos = Math.cos(root.rotation.y), sin = Math.sin(root.rotation.y)
+    for (let j=0;j<pads.length;j++) {
+      const pad = pads[j]
+      step(progress,cycles,[0,.5,.75,.25][j],prints[j],(u,at)=>{
+        const a = (progress-u)*turn
+        at.x = x*(u-progress) + pad.x*Math.cos(a) + pad.z*Math.sin(a)
+        at.z = z*(u-progress) + pad.z*Math.cos(a) - pad.x*Math.sin(a)
+        const ground = frame.ground(root.position.x+scale*(cos*at.x+sin*at.z),
+          root.position.z+scale*(cos*at.z-sin*at.x))
+        at.y = (ground-root.position.y)/scale
+        return a
+      },length)
+    }
+  }
+  return {prints,plant}
+}
+
 export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const scale = [1,1.06,.72][i]
   const {root,model} = buildCapybara(ctx,scale)
   const {bank,water} = plan
+  if (!i) wetCoat(ctx,water)
+  const {prints,plant} = footing(root,capyPads,scale,.059)
   const base = Math.atan2(bank.dz,bank.dx)
   const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
+  p.prints = prints
+  const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i]
+  const quarter = tau/4
+  const route: Crossing[] = [
+    [14,31,distance,0,0],[31,36,0,0,quarter],[36,52,0,1.65,0],[52,57,0,0,quarter],
+    [77,81,0,0,quarter],[81,89,0,-1.65,0],[89,93,0,0,-quarter],[93,112,-distance,0,0],[112,119,0,0,-2*quarter],
+  ]
   root.name = ['Capybara', 'Capybara with a passenger', 'Capybara calf'][i]
   function pose(frame: Moment) {
     const t = mod(frame.t-i*.72,ROUND)
-    const out = rise(t,14,32), home = rise(t,93,112)
-    const across = rise(t,36,52)-rise(t,80,89)
-    const stop = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)
     const graze = bout(t,32,55,3)
-    const u = bank.pools[i]+(stop-bank.pools[i])*(out-home)
-    bankPoint(bank,u,lane(i)+1.65*across,root.position)
+    let u = bank.pools[i], v = lane(i), angle = 0, stride = 0
+    let progress = 0, cycles = 1, du = 0, dv = 0, turn = 0
+    p.gait = 0
+    for (const [start,end,x,z,a] of route) {
+      if (t<start) break
+      const f = rise(t,start,end)
+      const count = Math.ceil(Math.max(.36*Math.abs(a),Math.hypot(x,z)/scale)/.34)
+      u += f*x; v += f*z; angle += f*a; stride += f*count
+      if (t<end) {
+        progress=f; cycles=count; du=x; dv=z; turn=a
+        p.gait = bout(t,start,end,.85)
+      }
+    }
+    bankPoint(bank,u,v,root.position)
     const ground = frame.ground(root.position.x,root.position.z)
     // Turn in place at either end. In the middle all three face the water.
-    const turn = rise(t,31,36)+rise(t,52,57)+rise(t,77,81)-rise(t,88,93)-2*rise(t,112,119)
-    root.rotation.y = -base-turn*tau/4
+    root.rotation.y = -base-angle
     p.loaf = bout(t,56,78,2)
+    p.doze = bout(t,58,65,2.2) + bout(t,70,76,2)
     p.float = rise((water-ground)/scale,.16,.46)
-    const walk = bout(t,14,32,2)+bout(t,36,52,2)+bout(t,80,89,2)+bout(t,93,112,2)
-    p.gait = walk*(1-.62*p.float)
-    p.stride = (out+home)*(stop-bank.pools[i])*8/scale + (rise(t,36,52)+rise(t,80,89))*14 + i
+    p.stride = stride*tau
+    p.passenger = i===1 ? rise(visitAt(frame.t),.985,1) : 0
     const onFoot = ground + model.stand*scale
     const afloat = Math.max(ground+.26*scale,water-model.waterline*scale)
     root.position.y = onFoot+(afloat-onFoot)*p.float
+    plant(frame,angle,progress,cycles,du,dv,turn)
     p.headPitch = (.27+.105*Math.sin(1.7*t))*graze-.06*p.loaf
     p.headYaw = .11*Math.sin(frame.now*.46+2*i)+.065*graze*Math.sin(t*5)+glance(root,frame,1.7*i)
+    p.headYaw *= 1-.86*p.doze
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
-  return {root,pose,model}
+  return {root,pose,model,stance:p}
 }
 
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
   const root = new Group()
+  root.rotation.order = 'YXZ'
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
   const {bank} = plan
   const base = Math.atan2(bank.dz,bank.dx)
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
-  const perch = new Vector3()
+  const perch = new Vector3(), shift = new Vector3(), ride = new Quaternion()
+  const shiftEuler = new Euler()
+  const {prints,plant} = footing(root,heronPads,1,.085)
+  const route: Crossing[] = [[6,19,0,1.4,0],[25,31,0,0,-Math.PI],
+    [33,46,0,-1.4,0],[48,54,0,0,Math.PI]]
+  p.prints = prints
   function pose(frame: Moment) {
     const t = mod(frame.t+35*i,ROUND)
     const forward = rise(t,6,19), back = rise(t,33,46)
     const v = edge(i)+1.4*(forward-back)-.7
     bankPoint(bank,bank.wades[i],v,root.position)
     root.position.y = frame.ground(root.position.x,root.position.z)
-    const approach = i ? 0 : rise(t,60,64)
-    const leave = i ? 0 : rise(t,70,74)
-    const visit = approach-leave
+    const visit = i ? 0 : visitAt(t)
     const flight = 4*visit*(1-visit)
     // The host is posed first. Landing and takeoff use the very same
     // point on its back, even when the family straddles the map seam.
@@ -121,22 +177,43 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
       root.position.lerp(perch,visit)
       root.position.y += 1.94*flight
     }
-    const face = .25-.5*(rise(t,25,31)-rise(t,48,54))
-    root.rotation.y = -base-tau*(face+.25*rise(t,63,66)*(1-rise(t,73,76))+.25*(rise(t,68,70)-rise(t,74,77)))*(i ? -1 : 1)
-    root.position.x -= model.perch.x*Math.cos(root.rotation.y)
-    root.position.z += model.perch.x*Math.sin(root.rotation.y)
-    root.position.y -= model.perch.y
+    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
+    root.rotation.set(0,-base-angle,0)
+    // Match the host's roll as well as the point of support. A yaw change
+    // on the back would rake both sets of toes across the coat.
+    if (visit>0) root.quaternion.slerp(host.model.perch.getWorldQuaternion(ride),visit)
+    root.position.sub(shift.copy(model.perch).applyQuaternion(root.quaternion))
+    if (visit>0) {
+      for (let j=0;j<prints.length;j++) {
+        const pad = heronPads[j]
+        prints[j].at.copy(pad)
+        // Sink the pads into both the fine coat and the flatter phone rings.
+        prints[j].at.y -= .0075
+        prints[j].turn.setFromEuler(shiftEuler.set(.165*Math.sign(pad.z),0,-.077))
+        prints[j].lift = 0
+      }
+    } else {
+      const crossing = route.find(([a,b])=>t>=a && t<=b)
+      if (crossing) {
+        const [a,b,x,z,turn] = crossing
+        plant(frame,angle,rise(t,a,b),turn?2:4,x,z,turn)
+      } else plant(frame,angle,0,1,0,0,0)
+    }
+    const {stride,gait,float} = host.stance
+    const riding = rise(visit,.985,1)
+    p.balance = riding*gait*(1-float)*Math.sin(stride-.32)
+    p.dip = riding*rise(float,.08,.57)*(1-rise(float,.6,.99))
     p.level = p.spread = rise(flight,0,.72)
     p.legs = 1-p.level
     p.flap = Math.sin(t*tau*1.12)
     p.tail = flight
     p.step = bout(t,6,19,1.3)+bout(t,33,46,1.3)
-    p.stride = (forward+back)*tau*3
-    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))
+    p.stride = (forward+back)*tau*4
+    p.restLeg = (i ? -1 : 1)*(bout(t,20,25,1)+bout(t,80,118,2))*(1-visit)
     p.ruffle = bout(t,90,93,1)
     p.shake = bout(t,91,92,.46)
     p.stretch = .2+.7*bout(t,49,57,3)+.52*bout(t,65,69,1.5)
-    p.headPitch = .08*Math.cos(frame.now*.52+i)
+    p.headPitch = .08*Math.cos(frame.now*.52+i)+.47*bout(t,49,57,3)
     p.headYaw = .28*Math.sin(frame.now*.31+i)+glance(root,frame,i*3)
     model.pose(p,frame.now)
   }
@@ -189,9 +266,9 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
     ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
     root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
-    p.leap = u
+    p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
-    p.cling = 0
+    p.cling = steep ? 1 : 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)
