@@ -11,7 +11,8 @@
  *     references `vInstanceColor` strictly once in `DiffuseColor` (zero on cones, which carry
  *     their own `coneColour` attribute) and at most once in `EmissiveColor`.
  *  2. Across all of `src/`, no TSL material imports `instanceColor` into a `colorNode` or binds
- *     `attribute('instanceColor', ...)`.
+ *     `attribute('instanceColor', ...)`. The files in `READS_INSTANCE_COLOR` may read it, each for
+ *     the reason given there and each held by a compiled check here.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -22,6 +23,22 @@ import { LavaBankEmbers } from '../../src/world/terrain/LavaBankEmbers'
 import { createCavernCrystalMaterial } from '../../src/world/terrain/caves/cavernCrystals'
 import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
 import { createPulseGlowMaterial } from '../../src/gear/pulse'
+import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
+import { grow } from '../../src/world/terrain/biomeFlora/desertSpecies'
+import { createGlacialFloraAtlas } from '../../src/world/terrain/glacialFlora/glacialAtlas'
+import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
+import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { buildStages } from '../lib/shaderScope'
+
+/** The files that may import TSL's `instanceColor`. */
+const READS_INSTANCE_COLOR = [
+  // Reads it inside emissiveNode only, which nothing multiplies by it.
+  'world/terrain/caves/cavernCrystals.ts',
+  // The instance colour is the ground's: the body is divided by it first, so the one multiplication gives the plant its own colour back (#1056).
+  'world/terrain/glacialFlora/glacialMaterial.ts',
+  // Reads it for the light only: a plant with a tint of 1 or more has an open seam (#1117).
+  'world/terrain/biomeFlora/biomeFloraMaterial.ts',
+]
 
 function compileFragmentWgsl(mesh: T.Mesh): string {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
@@ -142,6 +159,65 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
     }
   })
 
+  // Bug: a Glacial plant's leaves tinted by the ground, or its bark the ground's colour squared, near black on dark rock.
+  it('gives a Glacial plant its ground colour once, and a leaf far above the ground none of it', () => {
+    const geo = buildGlacialVariants()[0].far
+    const atlas = createGlacialFloraAtlas()
+    const { material } = createGlacialFloraMaterial(atlas.texture)
+    const mesh = new T.InstancedMesh(geo, material, 1)
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    try {
+      const { vertex, fragment } = buildStages(mesh, WGSLNodeBuilder)
+      const diffuse = statementFor(fragment, 'DiffuseColor')
+      expect(countOccurrences(diffuse, '* vec4<f32>( vInstanceColor, 1.0 )'), 'multiplied by the ground').toBe(1)
+      expect(countOccurrences(diffuse, '/ vInstanceColor'), 'divided by the ground').toBe(1)
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'read at all').toBe(2)
+
+      // The compiled lines up to the diffuse colour, worked out in plain numbers for one channel of a grey plant.
+      const varying = (attribute: string) => vertex.match(new RegExp(`varyings\\.(\\w+) = ${attribute};`))![1]
+      const js = fragment.slice(fragment.indexOf('// code', fragment.indexOf('@fragment')), fragment.indexOf(diffuse) + diffuse.length)
+        .replace(/textureSample\([^)]*\)/g, 'texel').replace(/vec[234]<f32>\(/g, 'first(').replace(/\.xyz\b/g, '.x')
+        .replace(/^\s*let /gm, 'var ').replace(/^\s*(\w+) = /gm, 'var $1 = ')
+      const run = new Function('first', 'dot', 'mix', 'clamp', 'smoothstep', 'sqrt', 'max', 'texel', 'object', 'vInstanceColor',
+        varying('pigment'), varying('tissue'), varying('position'), `${js}\nreturn DiffuseColor`)
+      const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x))
+      const smoothstep = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
+      /** `leaf` is 1 on a leaf and -1 on bark, `up` metres above the root, and every uniform is `set`: 0 is day, 1 night with the ground's colour in full. */
+      const drawn = (leaf: number, up: number, ground: number, set: number): number => {
+        const uniform = Object.assign(Object(set), { x: set, y: set, z: set })
+        return run((x: number) => x, (x: number) => x, (a: number, b: number, t: number) => a + (b - a) * t, clamp, smoothstep, Math.sqrt, Math.max,
+          { x: 0.5, y: 0.5, z: 0.5, w: 1 }, new Proxy({}, { get: () => uniform }), ground,
+          { x: 0.12, y: 0.12, z: 0.12, w: 0 }, { x: 0, y: 0, z: leaf, w: 0 }, { x: 0, y: up, z: 0 })
+      }
+      for (const ground of [0.05, 0.3, 1]) {
+        expect(drawn(1, 5, ground, 0), `a leaf by day over ground ${ground}`).toBeCloseTo(0.12, 6)
+        expect(drawn(1, 5, ground, 1), `a leaf at night over ground ${ground}`).toBeCloseTo(drawn(1, 5, 1, 1), 6)
+        expect(drawn(-1, 0, ground, 1) / drawn(-1, 0, 1, 1), `bark at the foot on ground ${ground}`).toBeCloseTo(ground, 6)
+      }
+    } finally {
+      material.dispose()
+      geo.dispose()
+      atlas.texture.dispose()
+    }
+  })
+
+  // Bug: a Desert plant's tint, or the ground colour of its bark, squared.
+  it('tints a Desert plant once, and not at all in its light', () => {
+    const geo = grow('Sunvault', 2, 802)
+    const { mat } = desertSurface(new T.DataTexture(new Uint8Array(4), 1, 1), false)
+    const mesh = new T.InstancedMesh(geo, mat, 1)
+    mesh.setColorAt(0, new T.Color(1, 1, 1))
+    try {
+      const { fragment } = buildStages(mesh, WGSLNodeBuilder)
+      const diffuse = statementFor(fragment, 'DiffuseColor')
+      expect(countOccurrences(diffuse, 'vInstanceColor'), 'Desert DiffuseColor').toBe(1)
+      expect(countOccurrences(fragment, 'vInstanceColor'), 'the whole fragment stage: its input and the diffuse').toBe(2)
+    } finally {
+      mat.dispose()
+      geo.dispose()
+    }
+  })
+
   it('forbids TSL colorNode double-application of instanceColor across all of src/', () => {
     const srcRoot = new URL('../../src', import.meta.url).pathname
     const offenders: string[] = []
@@ -151,10 +227,8 @@ describe('instanced material instanceColor applied at most once (#728)', () => {
       if (/attribute\s*\(\s*['"]instanceColor['"]/.test(text)) {
         offenders.push(`${rel}: raw attribute('instanceColor') in TSL`)
       }
-      // Only allow importing TSL `instanceColor` in files explicitly verified to use it outside colorNode
-      // (currently cavernCrystals.ts reads it solely inside emissiveNode).
       if (/import\s*\{[^}]*\binstanceColor\b[^}]*\}\s*from\s*['"]three\/tsl['"]/.test(text)) {
-        if (rel !== 'world/terrain/caves/cavernCrystals.ts') {
+        if (!READS_INSTANCE_COLOR.includes(rel)) {
           offenders.push(`${rel}: imports TSL instanceColor (verify it is never multiplied into colorNode)`)
         }
       }
