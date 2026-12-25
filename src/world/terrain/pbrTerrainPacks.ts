@@ -397,6 +397,95 @@ const luma = (c: GroundNode) => dot(vec3(c), vec3(0.27, 0.54, 0.19))
 // neutral; the sky's fill still cools the shade.
 const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(0.83, 0.8, 0.765))
 
+// Terrain pixels supply measured texture luminance. Plant vertices use the mean
+// of the turf layer after the same 2.2 conversion (0.11718 at 1k, 0.11735 at 512).
+const TURF_MEAN_LUMA = 0.1173
+
+function alpineTurf(
+  turfLuma: GroundNode, y: GroundNode, top: GroundNode, hollow: GroundNode,
+  broad: GroundNode, mid: GroundNode, fine: GroundNode, sunward: GroundNode,
+) {
+  const turfVal = mix(float(0.38), float(1.72), smoothstep(0.025, 0.25, turfLuma)).toVar()
+  const mossMix = smoothstep(-0.32, 0.48, float(mid).mul(0.55).add(float(fine).mul(0.40)).add(hollow.mul(0.32)).sub(float(sunward).mul(0.22))).toVar()
+  const humusPocket = smoothstep(0.38, 0.80, float(1).sub(smoothstep(0.03, 0.22, turfLuma)).mul(0.68).add(hollow.mul(0.38)).sub(float(mid).mul(0.26))).toVar()
+  const meadowGreen = mix(vec3(0.056, 0.132, 0.036), vec3(0.108, 0.198, 0.048), float(sunward).mul(0.52).add(float(broad).mul(0.24).add(0.26))).mul(turfVal)
+  const deepMoss = vec3(0.030, 0.098, 0.035).mul(turfVal)
+  const coolHumus = mix(vec3(0.036, 0.030, 0.023), vec3(0.068, 0.050, 0.030), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal)
+  const lushGround = mix(meadowGreen, deepMoss, mossMix.mul(0.62))
+  const turfCol = mix(lushGround, coolHumus, humusPocket.mul(0.68))
+    .mul(float(0.84).add(float(broad).mul(0.20)).add(float(mid).mul(0.14))).toVar()
+  // #807: Sierra and San Juan meadows are a mosaic, not a lawn. Sun-facing, convex, wind-dried
+  // ground cures to straw-gold sedge in drifts tens of metres across; hollows and shade stay green.
+  const dryness = smoothstep(0.3, 0.85, float(sunward).mul(0.55).add(float(broad).mul(0.4)).add(float(mid).mul(0.2))
+    .sub(hollow.mul(0.6)).sub(mossMix.mul(0.25))).mul(0.5).toVar()
+  const straw = mix(vec3(0.17, 0.15, 0.07), vec3(0.25, 0.21, 0.1), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal.mul(0.5).add(0.5))
+  turfCol.assign(mix(turfCol, straw, dryness))
+  // #807: the KTX2 path skipped the zone band colours, so lawn-green turf ran up to the snow's
+  // edge. Above the tree limit (zones 0.37 of the top) turf thins to alpine tundra: olive sedge,
+  // straw, rust heath and grey-green lichen crust, a mosaic by the mid and fine fields, drier on
+  // sunny ground. Same bands as elevationZones.ts; no noise beyond the shared fields.
+  const tundraW = smoothstep(top.mul(0.3), top.mul(0.4), y.add(float(broad).mul(22)).add(hollow.mul(-12))).toVar()
+  If(tundraW.greaterThan(0.004), () => {
+    const m = smoothstep(-0.5, 0.5, float(mid))
+    const f2 = smoothstep(-0.6, 0.6, float(fine))
+    const sedge = mix(vec3(0.1, 0.12, 0.055), vec3(0.2, 0.18, 0.09), smoothstep(0.1, 0.9, m.mul(0.6).add(float(sunward).mul(0.4))))
+    const heath = mix(vec3(0.12, 0.08, 0.045), vec3(0.15, 0.1, 0.05), f2)
+    const crust = mix(vec3(0.12, 0.125, 0.1), vec3(0.19, 0.19, 0.16), f2)
+    const tundra = mix(mix(sedge, heath, smoothstep(0.6, 0.9, m.mul(0.5).add(f2.mul(0.5))).mul(0.5)), crust,
+      smoothstep(0.62, 0.95, f2.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.6)).mul(turfVal.mul(0.35).add(0.65))
+    turfCol.assign(mix(turfCol, tundra, tundraW.mul(0.85)))
+  })
+  return { turfCol, turfVal, humusPocket }
+}
+
+function bankAndCanopy(
+  turfCol: GroundNode, turfVal: GroundNode, yW: GroundNode, mid: GroundNode, fine: GroundNode,
+  canopy: GroundNode | undefined, rockMask: GroundNode, target?: GroundNode,
+) {
+  // Gentle bank transition into deep mossy damp earth near the lake (y < 2.6 m).
+  const bankBand = float(1).sub(smoothstep(0.15, 2.65, yW.add(float(mid).mul(0.42))))
+  const bankRich = mix(vec3(0.66, 0.80, 0.62), vec3(0.94, 0.98, 0.90), smoothstep(0.25, 2.3, yW))
+  const bank = mix(turfCol, turfCol.mul(bankRich), bankBand)
+  const outCol = target ?? bank.toVar()
+  if (target) outCol.assign(bank)
+
+  // High-contrast dappled forest floor under tree crowns: deep cool woodland moss & dark
+  // pine-needle duff directly beneath dense crowns, broken by crisp sunlit mossy gaps.
+  if (canopy) {
+    const can = float(canopy).toVar()
+    const shade = smoothstep(0.12, 0.74, can).mul(float(1).sub(rockMask)).toVar()
+    const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
+      .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
+    const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
+    // The paint tints the floor; the trees' own shadow darkens it. Real needle duff is a pale, dry
+    // brown, and with the moss at 0.38 to 0.48 of the turf a shaded floor drew near black. The four
+    // tints below are the look the Alpine lead picked from frames of the running page on 24 December
+    // 2026 (#1044): the moss barely darker than the turf, the duff and the sun fleck half again as
+    // bright as before. It is all in the constants, so the shader does no more work than it did.
+    const coolMossShade = outCol.mul(vec3(0.87, 0.99, 0.84))
+    // Dry red-brown needle duff: 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in
+    // linear light, each half again as bright.
+    const pineDuff = mix(vec3(0.0705, 0.0375, 0.0195), vec3(0.225, 0.099, 0.0435), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
+    const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
+    const shadedFloor = mix(floorBase, outCol.mul(vec3(1.56, 1.62, 1.41)), dapple.mul(0.72))
+    outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
+  }
+  return outCol
+}
+
+function hollowShade(hollow: GroundNode): GroundNode {
+  return float(1).sub(hollow.mul(0.22))
+}
+
+/** Natural soil at a plant. Omit surface grit, bare rock and submerged beds. */
+export function alpinePlantSoil(
+  y: GroundNode, yW: GroundNode, top: GroundNode, hollow: GroundNode, canopy: GroundNode,
+  broad: GroundNode, mid: GroundNode, fine: GroundNode, sunward: GroundNode,
+): GroundNode {
+  const { turfCol, turfVal } = alpineTurf(float(TURF_MEAN_LUMA), y, top, hollow, broad, mid, fine, sunward)
+  return bankAndCanopy(turfCol, turfVal, yW, mid, fine, canopy, float(0)).mul(hollowShade(hollow))
+}
+
 export interface PbrAlpineSurfaceResult {
   colour: GroundNode
   normalDelta: GroundNode
@@ -507,41 +596,8 @@ export function pbrAlpineSurface(
       })
     }
 
-    // Re-palette from the KTX2 turf luminance (`turfVal`) so we keep 100% of the photographic
-    // micro-texture while stripping the raw texture's muddy yellow-brown cast. Calibrated for
-    // `sky.exposure = 0.2` + warm sun so hillsides read as natural deep woodland moss, lush
-    // mountain meadow, and dark humus/needle pockets rather than yellow mud or flat lawn (#762).
     const turfLuma = luma(turfRaw).toVar()
-    const turfVal = mix(float(0.38), float(1.72), smoothstep(0.025, 0.25, turfLuma)).toVar()
-    const mossMix = smoothstep(-0.32, 0.48, float(mid).mul(0.55).add(float(fine).mul(0.40)).add(hollow.mul(0.32)).sub(float(sunward).mul(0.22))).toVar()
-    const humusPocket = smoothstep(0.38, 0.80, float(1).sub(smoothstep(0.03, 0.22, turfLuma)).mul(0.68).add(hollow.mul(0.38)).sub(float(mid).mul(0.26))).toVar()
-    const meadowGreen = mix(vec3(0.056, 0.132, 0.036), vec3(0.108, 0.198, 0.048), float(sunward).mul(0.52).add(float(broad).mul(0.24).add(0.26))).mul(turfVal)
-    const deepMoss = vec3(0.030, 0.098, 0.035).mul(turfVal)
-    const coolHumus = mix(vec3(0.036, 0.030, 0.023), vec3(0.068, 0.050, 0.030), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal)
-    const lushGround = mix(meadowGreen, deepMoss, mossMix.mul(0.62))
-    const turfCol = mix(lushGround, coolHumus, humusPocket.mul(0.68))
-      .mul(float(0.84).add(float(broad).mul(0.20)).add(float(mid).mul(0.14))).toVar()
-    // #807: Sierra and San Juan meadows are a mosaic, not a lawn. Sun-facing, convex, wind-dried
-    // ground cures to straw-gold sedge in drifts tens of metres across; hollows and shade stay green.
-    const dryness = smoothstep(0.3, 0.85, float(sunward).mul(0.55).add(float(broad).mul(0.4)).add(float(mid).mul(0.2))
-      .sub(hollow.mul(0.6)).sub(mossMix.mul(0.25))).mul(0.5).toVar()
-    const straw = mix(vec3(0.17, 0.15, 0.07), vec3(0.25, 0.21, 0.1), smoothstep(-0.4, 0.5, float(fine))).mul(turfVal.mul(0.5).add(0.5))
-    turfCol.assign(mix(turfCol, straw, dryness))
-    // #807: the KTX2 path skipped the zone band colours, so lawn-green turf ran up to the snow's
-    // edge. Above the tree limit (zones 0.37 of the top) turf thins to alpine tundra: olive sedge,
-    // straw, rust heath and grey-green lichen crust, a mosaic by the mid and fine fields, drier on
-    // sunny ground. Same bands as elevationZones.ts; no noise beyond the shared fields.
-    const tundraW = smoothstep(top.mul(0.3), top.mul(0.4), y.add(float(broad).mul(22)).add(hollow.mul(-12))).toVar()
-    If(tundraW.greaterThan(0.004), () => {
-      const m = smoothstep(-0.5, 0.5, float(mid))
-      const f2 = smoothstep(-0.6, 0.6, float(fine))
-      const sedge = mix(vec3(0.1, 0.12, 0.055), vec3(0.2, 0.18, 0.09), smoothstep(0.1, 0.9, m.mul(0.6).add(float(sunward).mul(0.4))))
-      const heath = mix(vec3(0.12, 0.08, 0.045), vec3(0.15, 0.1, 0.05), f2)
-      const crust = mix(vec3(0.12, 0.125, 0.1), vec3(0.19, 0.19, 0.16), f2)
-      const tundra = mix(mix(sedge, heath, smoothstep(0.6, 0.9, m.mul(0.5).add(f2.mul(0.5))).mul(0.5)), crust,
-        smoothstep(0.62, 0.95, f2.mul(0.5).add(float(1).sub(m).mul(0.5))).mul(0.6)).mul(turfVal.mul(0.35).add(0.65))
-      turfCol.assign(mix(turfCol, tundra, tundraW.mul(0.85)))
-    })
+    const { turfCol, turfVal, humusPocket } = alpineTurf(turfLuma, y, top, hollow, broad, mid, fine, sunward)
 
     // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 95 m on rich tiers).
     if (rich) {
@@ -556,32 +612,7 @@ export function pbrAlpineSurface(
       })
     }
 
-    // Gentle bank transition into deep mossy damp earth near the lake (y < 2.6 m).
-    const bankBand = float(1).sub(smoothstep(0.15, 2.65, yW.add(float(mid).mul(0.42))))
-    const bankRich = mix(vec3(0.66, 0.80, 0.62), vec3(0.94, 0.98, 0.90), smoothstep(0.25, 2.3, yW))
-    outCol.assign(mix(turfCol, turfCol.mul(bankRich), bankBand))
-
-    // High-contrast dappled forest floor under tree crowns: deep cool woodland moss & dark
-    // pine-needle duff directly beneath dense crowns, broken by crisp sunlit mossy gaps.
-    if (canopy) {
-      const can = float(canopy).toVar()
-      const shade = smoothstep(0.12, 0.74, can).mul(float(1).sub(rockMask)).toVar()
-      const dapple = smoothstep(0.04, 0.56, float(fine).mul(0.62).add(float(mid).mul(0.38)))
-        .mul(float(1).sub(smoothstep(0.65, 0.94, can))).toVar()
-      const needleMat = smoothstep(0.30, 0.84, can.add(float(fine).mul(0.18)))
-      // The paint tints the floor; the trees' own shadow darkens it. Real needle duff is a pale, dry
-      // brown, and with the moss at 0.38 to 0.48 of the turf a shaded floor drew near black. The four
-      // tints below are the look the Alpine lead picked from frames of the running page on 24 December
-      // 2026 (#1044): the moss barely darker than the turf, the duff and the sun fleck half again as
-      // bright as before. It is all in the constants, so the shader does no more work than it did.
-      const coolMossShade = outCol.mul(vec3(0.87, 0.99, 0.84))
-      // Dry red-brown needle duff: 0x3d2c1e, and 0x604630 warmed toward the needles' 0x7d4c2e, in
-      // linear light, each half again as bright.
-      const pineDuff = mix(vec3(0.0705, 0.0375, 0.0195), vec3(0.225, 0.099, 0.0435), smoothstep(-0.3, 0.5, float(fine))).mul(turfVal)
-      const floorBase = mix(coolMossShade, pineDuff, needleMat.mul(0.66))
-      const shadedFloor = mix(floorBase, outCol.mul(vec3(1.56, 1.62, 1.41)), dapple.mul(0.72))
-      outCol.assign(mix(outCol, shadedFloor, shade.mul(0.86)))
-    }
+    bankAndCanopy(turfCol, turfVal, yW, mid, fine, canopy, rockMask, outCol)
 
     // #807: grus apron. Granite weathers to coarse pale sand (decomposed granite) that collects in
     // a skirt round the foot of every face, so walls rise out of their own debris instead of out
@@ -703,7 +734,7 @@ export function pbrAlpineSurface(
       })
     })
 
-    outCol.assign(outCol.mul(float(1).sub(hollow.mul(0.22))))
+    outCol.assign(outCol.mul(hollowShade(hollow)))
     return vec4(outCol, rockMask)
   })().toVar()
 

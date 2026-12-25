@@ -11,6 +11,7 @@ import { GroundCover } from '../../src/world/terrain/groundcover'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { terrainPbrRocks } from '../../src/world/terrain/pbrTerrainPacks'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { recordSierraErraticContacts } from '../../src/world/terrain/sceneryFootprints'
 import { SeabedLife } from '../../src/world/terrain/SeabedLife'
@@ -350,6 +351,20 @@ describe('plants blended into the ground (#330)', () => {
       const alpineBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(alpineBlend.vertex, alpineBlend.fragment, 'wgsl'), 'groundcover alpine blend').toEqual([])
       expect(alpineBlend.vertex.length).toBeGreaterThan(archBlend.vertex.length)
+
+      // A live change of the ground pack must not leave pale shingle on
+      // the grass after the bank itself has switched to meadow (#1154).
+      const previous = terrainPbrRocks.value
+      try {
+        look.setLook(2, false, false, 80, false, true, 4)
+        params.set(terrainPbrRocks.def.id, 1)
+        const turf = buildStages(mesh, THREE.WGSLNodeBuilder)
+        expect(shaderScopeErrors(turf.vertex, turf.fragment, 'wgsl')).toEqual([])
+        const turfVersion = mat.version
+        params.set(terrainPbrRocks.def.id, 0)
+        expect(mat.version).toBeGreaterThan(turfVersion)
+        expect(buildStages(mesh, THREE.WGSLNodeBuilder).vertex).not.toBe(turf.vertex)
+      } finally { params.set(terrainPbrRocks.def.id, previous) }
 
       // Toggling terrain.vegBlend off rebuilds to compact plain shader (omits coverSurfaceF16/vPack/vMine).
       const v1 = mat.version

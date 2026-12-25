@@ -298,7 +298,11 @@ export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometr
   return g
 }
 
-/** Screen-door threshold for dithered hand-overs, stable per pixel. */
+/**
+ * Screen-door threshold for dithered hand-overs, stable per pixel. Use it in maskNode, not to
+ * choose an opacity: select() is a branch, and a leaf texture read inside a branch that differs
+ * between neighbouring pixels gets an undefined mip, which dropped half the pixels kept (#1158).
+ */
 export const ditherThreshold = Fn(() => {
   // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
   // tree reads as an even screen of needles rather than clumped white noise.
@@ -464,8 +468,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.
   material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
   // Mips average coverage away; give it back so a far crown stays solid.
-  // Zero coverage where the mid mesh keeps the pixel; the alpha test drops it.
-  material.opacityNode = fade.lessThan(ditherThreshold()).select(float(0), colorTex.a.mul(coverageGain))
+  // Masked where the mid mesh keeps the pixel, the exact complement of the mesh's own mask. With the
+  // pattern in the opacity, sky showed through a crown halfway through the change (ditherThreshold).
+  material.maskNode = fade.greaterThanEqual(ditherThreshold())
+  material.opacityNode = colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   material.alphaToCoverage = true
   material.normalNode = Fn(() => {
