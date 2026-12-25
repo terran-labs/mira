@@ -50,11 +50,14 @@ export interface Plumage {
   split: number
 }
 
-/** Three overlapping rows, with staggered edges and plain roots. */
+/** Carry the bars across the shoulder, fading at the spine and the hand. */
+export function covertFade(z: number) {
+  return smooth(z,.012,.14) * (1 - smooth(z,.51,.76))
+}
+
 export function covertRows(z: number, chord: number) {
   const bow = .033 * Math.cos(65*z + 7*chord)
-  const fade = smooth(z,.045,.21) * (1 - smooth(z,.51,.76))
-  return -.5 * Math.cos(6*Math.PI*(chord + bow)) * fade
+  return -.5 * Math.cos(6*Math.PI*(chord + bow)) * covertFade(z)
 }
 
 /** A distant flight feather can be thinner than a nearby toe. Choose the

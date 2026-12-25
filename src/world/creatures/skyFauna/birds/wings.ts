@@ -67,11 +67,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
-    // The elbow comes in against the flank. Leave the shoulder on
-    // its original arc so it cannot pull the socket through the breast.
-    // Let the web follow the forearm while it folds. Turning towards
-    // the breast too early puts its outer corner ahead of the feathers.
-    const overlap = pack * (1 - smooth(pack,.68,1))
+    // Follow the forearm at first so the web stays behind the leading
+    // edge. Ease out of the twist before it pulls the rim over the back.
+    const overlap = pack * (1 - pack * pack)
     coverts.rotation.set(0, side * (close - .39 * overlap), -.74 * pack - .4 * overlap)
     inner.rotation.z = twist + .16 * settle + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
@@ -87,6 +85,16 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const u = (t-rootAt) / (plum.split-rootAt), v = 1-u
     const [a,b,c,d] = plum.outline
     return v*v*v*a[k] + 3*u*v*v*b[k] + 3*u*u*v*c[k] + u*u*u*d[k]
+  }
+
+  // The inner feathers and the wing share a pattern, including the
+  // shadow cast by each feather on the one underneath.
+  function scallop(u: number, chord: number) {
+    return .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
+  }
+
+  function shade(u: number, chord: number, top: number, rim: number) {
+    return plum.wing(u,chord,top).multiplyScalar(.98 - .18*rim)
   }
 
   // The web and the inner flight feathers ride on the upper arm. They
@@ -111,7 +119,8 @@ export function wing(body: Group, side: number, plum: Plumage) {
         const across = (side*v.z-inner)/(outer-inner)
         v.x += across*(lead*(1-chord) + trail*chord)
         v.y += .012*(1-side*f)
-        return plum.wing(Math.max(rootAt,(side*v.z-shoulder)/reach),chord,top).multiplyScalar(1-.13*chord)
+        const u = Math.max(0,(side*v.z-shoulder)/reach)
+        return shade(u,chord,top,scallop(u,chord) * smooth(u,0,.075))
       },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
@@ -144,13 +153,13 @@ export function wing(body: Group, side: number, plum: Plumage) {
       v.x += centers[row]
       const relief = smooth(rows[row][4],.01,.075)
       v.y += .018 * Math.sin(Math.PI*chord) * (1 - .7*u) * relief
-      const scallop = .5 - .5*Math.cos(2*Math.PI*(u*21 - .3*chord))
+      const rim = scallop(u,chord)
       // Keep the shoulder's trailing corner forward of the breast as
       // the wing closes. Soften the edge only beyond the elbow so the
       // surface normals at the shoulder also keep the same direction.
       const inset = row <= cuts[0] ? .009 : .005
-      v.x += inset * relief * scallop * smooth(chord,.77,1)
-      return plum.wing(u,chord,top).multiplyScalar(.98 - .18*scallop)
+      v.x += inset * relief * rim * smooth(chord,.77,1)
+      return shade(u,chord,top,rim)
     }, { axis, rings: [16,8,4][tier], steps: 1, grain: 1.4 })
 
     // The vanes start inside the continuous hand. At distance keep every
