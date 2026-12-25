@@ -1,7 +1,7 @@
 /**
  * World arch (#993): the far view in the game's own arch, in the game's own frame.
  *
- *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade] [--solid]
+ *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade] [--solid] [--motion]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
@@ -76,6 +76,10 @@
  *    a second, and solid-pass-<now|before>-moving and -standing, the same place under way and at rest, with no waves and
  *    no motion blur. The SHARP line says how much of the fine detail is left under way, in the opening and round it.
  *    Live, or painted with --phone.
+ *  - with --motion, and nothing else: that last pass by alone, on a level whose temporal antialiasing is told how each
+ *    pixel moved (Cinematic, and a phone's Ultra). Once as the opening is (-now), which tells it how what is seen
+ *    through it moved, and once telling how its own sheet did, as before (-sheet). Judge by the two SHARP lines: with
+ *    its own motion the opening should keep about as much of its detail as what is round it.
  *
  * For each take it prints where this world draws its sill, and where the picture puts the far sill,
  * the far deck's far edge and level far ground's horizon, as rows of the frame down its middle. The
@@ -108,8 +112,11 @@ const SHADE = has('--shade') ? {
 } : null
 const SHADES = { hills: 'light.landShadow', clouds: 'weather.cloudShadows', hollows: 'terrain.cavityAO' }
 /** The solid opening's places: which world, by its public seed, or the seeds to try until one has an arch by the sea. */
-const SOLID = has('--solid') ? {
-  scenes: [
+const MOTION = has('--motion')
+const SOLID = has('--solid') || MOTION ? {
+  // The level to hold, or the one the page chose; and the two ways to draw the opening as it is passed.
+  level: MOTION ? (has('--phone') ? 5 : 4) : null, ways: MOTION ? ['now', 'sheet'] : ['now', 'before'],
+  scenes: MOTION ? [{ near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['pass'] }] : [
     { near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['clear', 'range', 'pass'] },
     { near: 'swamp', seeds: [seedOf('swamp')], far: 'desert', does: ['mist'] },
     { near: 'archipelago', seeds: [seedOf('archipelago'), '1', '3'], far: 'desert', does: ['sea'] },
@@ -641,11 +648,14 @@ const lightOf = page => page.evaluate(async () => {
 
 /**
  * Draw the opening as it is, or see-through and sorted against the water as it was before it was made solid (it had a
- * dissolve too, at the end of its range alone). What the page then says of it.
+ * dissolve too, at the end of its range alone), or solid with its sheet's motion in place of its picture's. What the page then says of it.
  */
 const drawOpening = (page, how) => page.evaluate(async how => {
   const { registerAcrossWater, unregisterAcrossWater } = await import('/src/world/water/acrossSurface.ts')
   const mesh = window.mira.worldArch.view.apertureMesh, m = mesh.material, before = how === 'before'
+  // Its own motion hangs on a `setup` of its own. Without that the material is built as any other, and it is a new program.
+  const own = (m.userData.ownSetup ??= Object.hasOwn(m, 'setup') ? m.setup : null)
+  if (how === 'sheet') { if (!own) throw new Error('this build gives the opening no motion of its own'); delete m.setup } else if (own) m.setup = own
   // three's own numbers: NoBlending 0, CustomBlending 5, ZeroFactor 200, OneFactor 201.
   if (!before && (m.userData.wasSolid ??= !m.transparent) !== true) throw new Error('this build has no solid opening')
   unregisterAcrossWater(mesh); mesh.renderOrder = 0
@@ -814,7 +824,9 @@ async function solidTakes(page, scene, row, take) {
         return { ...got, ring: await ringOnScreen(page) }
       } finally { await page.evaluate(() => window.mira.capture.end()).catch(() => {}) }
     }
-    for (const how of ['now', 'before']) {
+    const keeps = await page.evaluate(() => window.mira.game.postChain?.built?.hasVelocityMrt === true)
+    if (MOTION && !keeps) throw new Error('the pass keeps no motion on this level: there is nothing to compare')
+    for (const how of SOLID.ways) {
       await take(`solid-pass-${how}`, async () => {
         const stem = `solid-pass-${how}`, frames = path.join(out, stem), file = path.join(out, `${stem}.mp4`)
         await rm(frames, { recursive: true, force: true }); await mkdir(frames, { recursive: true })
@@ -838,7 +850,7 @@ async function solidTakes(page, scene, row, take) {
           const files = []
           for (const [name, got] of [['moving', moving], ['standing', standing]]) { const file = path.join(out, `${stem}-${name}.png`); await writeFile(file, Buffer.from(got.jpg, 'base64')); files.push(file) }
           const [a, b] = await Promise.all(files.map(pixelsOf)), mask = maskOf(standing.ring, b.w, b.h), [inA, roundA] = detail(a, mask), [inB, roundB] = detail(b, mask), apart = Math.hypot(...moving.at.map((v, i) => v - standing.at[i]))
-          console.log(`SHARP ${stem}: under way at ${moving.speed.toFixed(1)} m/s the opening keeps ${(100 * inA / inB).toFixed(0)}% of its fine detail at rest, what is round it ${(100 * roundA / roundB).toFixed(0)}%; the two eyes ${(apart * 100).toFixed(1)} cm apart (${clock()})`)
+          console.log(`SHARP ${stem}: under way at ${moving.speed.toFixed(1)} m/s the opening keeps ${(100 * inA / inB).toFixed(0)}% of its fine detail at rest, what is round it ${(100 * roundA / roundB).toFixed(0)}%; the two eyes ${(apart * 100).toFixed(1)} cm apart, motion ${keeps ? 'told by each pixel' : 'worked out from depth'} (${clock()})`)
           return { files, inside: inA / inB, round: roundA / roundB, apart }
         } finally { if (blur !== null) await page.evaluate(v => window.mira.params.set('post.motionBlur', v), blur); await setStrength(page, 1); await drawOpening(page, 'now').catch(() => {}) }
       })
@@ -926,7 +938,7 @@ try {
       await setTier(page, PHONE ? 0 : 2)
       await seat(page, 25, 1)
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
-      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, DAY) }, q = row.quality = await holdQuality(page)
+      const hours = row.hours = { near: await setHour(page, false, DAY), far: await setHour(page, true, DAY) }, q = row.quality = await holdQuality(page, SOLID.level)
       console.log(`HOURS ${row.name}: ${sayHour(scene.near, hours.near)}; ${sayHour(scene.far, hours.far)}; quality held at level ${q.level}, scale ${q.ratio.toFixed(2)}, canvas ${q.canvas.join(' x ')} (${clock()})`)
       await setStrength(page, 1)
       await hideInterface(page)
