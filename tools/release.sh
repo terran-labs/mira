@@ -348,6 +348,7 @@ elif [ -n "$PROMOTE" ]; then
   else
     # Here too before anything moves: a failed check must not leave `current` on this build.
     echo "The production checks run on this machine (MIRA_PRODUCTION_TIER_ON_MAC=$MIRA_PRODUCTION_TIER_ON_MAC)."
+    export MIRA_TIER_PROMOTING=1 # the tier's LOOK count then reads READ THIS: the promotion goes on in this run
     if [ -n "${MIRA_TIER_FORCE:-}" ]; then
       run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json" --force
     else

@@ -200,6 +200,16 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
 
 ## The two steps
 
+**Two stops the operator meets first** (24 December 2026, `#1050`, `#1103`):
+
+- **A beta stops before freezing** unless a Nexus suite pass for the exact commit has been copied
+  to the Mac (`../Syn3h-stable/nexus-suites/suite-<commit>.json`). Queue the suite on Nexus and
+  pull its result before starting `tools/ship.sh --beta`; the refusal prints the lines.
+- **A promotion stops before anything moves** unless the M5's receipt for the frozen build is in
+  `../Syn3h-stable/tiers/<id>.json`. Run the core browser checks and the production checks on the
+  M5 ahead of the promotion and carry the receipt over ("Production checks always run on the
+  M5", above); the refusal prints the lines.
+
 1. **Beta.** The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
    then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging

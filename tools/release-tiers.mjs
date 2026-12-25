@@ -588,7 +588,7 @@ export function hashFrozenCopy(dir) {
   let files = 0
   const walk = (folder, part) => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
-      if (entry.name === 'node_modules') continue
+      if (entry.name === 'node_modules' || entry.name === '.DS_Store') continue // .DS_Store: Finder leaves one in any folder it opens
       if (entry.name.startsWith('.') && folder === dir && entry.isDirectory()) continue
       const path = join(folder, entry.name)
       const top = part ?? entry.name
@@ -825,7 +825,8 @@ export function progressSaver({ path, head, tools, state = () => checkoutState(R
 /** One line when something under a summary says LOOK, so it is read before a promotion and not after it. */
 export function lookLine(report) {
   // Inside a promotion, which goes on in the same second, "before promoting" would be untrue.
-  const lead = report.promoting ? 'READ THIS' : 'READ BEFORE PROMOTING'
+  // release.sh sets MIRA_TIER_PROMOTING when it runs the tier inside one.
+  const lead = report.promoting || process.env.MIRA_TIER_PROMOTING === '1' ? 'READ THIS' : 'READ BEFORE PROMOTING'
   const looks = (report.reports ?? []).filter((r) => !r.ok).map((r) => r.name)
   for (const c of report.checks ?? []) if (/LOOK AT THIS/.test(c.report ?? '')) looks.push(`${c.name} (Ultra)`)
   return looks.length ? `${lead}: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
@@ -1131,7 +1132,7 @@ async function caveDriveReportFor(commit, frozenId, timeoutMs, given = '') {
   const path = given || process.env.MIRA_NEXUS_CAVE_REPORT || nexusCaveReportPath(of)
   if (!existsSync(path)) {
     console.log(`   No Nexus cave driving report for ${of} at ${path}. To get one:\n${nexusCaveHowTo(of, path)}`)
-    throw new Error(`no Nexus report for ${of.slice(0, 9)}: queue it with the lines above`)
+    throw new Error(`no Nexus report for ${of.slice(0, 9)} at ${path}: queue it with the lines above`)
   }
   const tree = spawnSync('git', ['-C', REPO_ROOT, 'rev-parse', `${of}^{tree}`], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
   return readNexusCaveReport(JSON.parse(readFileSync(path, 'utf8')), { commit: of, tree: tree.status === 0 ? tree.stdout.trim() : '' })
