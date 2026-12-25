@@ -251,9 +251,10 @@ export function judge(record, overrides = {}) {
     else if (a.inTrain) add({ ...row, level: 'ok', reasons: [{ kind: 'accepted', text: `Accepted, and in ${beta.train} for the next beta.` }] })
     else {
       // Accepted after the newest beta left is not a missed train. The ref has no date, so this goes by
-      // when the ledger first saw it, or by a tip newer than the beta; without either, it is missed.
+      // when the ledger first saw it, or by a tip newer than the beta; without either, it is missed. One
+      // accepted just before that beta left was too late for it too, and is red once it misses the next.
       const after = beta?.at && Math.max(a.seenAt ?? 0, branch?.sha === a.sha ? branch.at : 0) > beta.at
-      add({ ...row, level: after ? 'watch' : 'red', since: beta?.at ?? null, reasons: [{ kind: 'accepted-left', text: after ? 'Accepted since the newest beta. It rides the next one.' : `Accepted, and not on the newest beta${beta ? `, ${beta.version}` : ''}.` }], next: `Merge ${row.tip} into the next train, leave it behind by name in an empty commit there, or: node tools/accepted.mjs withdraw ${a.branch} "why"` })
+      add({ ...row, level: after ? 'watch' : 'red', since: beta?.at ?? null, reasons: [{ kind: 'accepted-left', text: after ? 'Accepted, and first seen here after the newest beta left. It rides the next one.' : `Accepted, and not on the newest beta${beta ? `, ${beta.version}` : ''}.` }], next: `Merge ${row.tip} into the next train, leave it behind by name in an empty commit there, or: node tools/accepted.mjs withdraw ${a.branch} "why"` })
     }
   }
 

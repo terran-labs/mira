@@ -314,7 +314,8 @@ async function readRecord({ root, out, state, memory, start }) {
   record.nexusAt = hidden?.readAt ?? null
 
   const list = await accepted
-  record.accepted = list?.map((a) => ({ ...a, seenAt: memory.accepted?.[a.branch]?.sha === a.sha ? memory.accepted[a.branch].seenAt : null,
+  // A tip the last list did not have is seen now. The first list ever has nothing to compare with, so its tips have no time.
+  record.accepted = list?.map((a) => ({ ...a, seenAt: memory.accepted?.[a.branch]?.sha === a.sha ? memory.accepted[a.branch].seenAt : memory.accepted ? now : null,
     onBeta: record.beta ? carries(root, record.beta.commit, a.sha) : false, inTrain: record.beta ? carries(root, record.beta.ref, a.sha) : false })) ?? null
 
   const unshipped = (record.branches ?? []).filter((b) => !b.beta && !b.next && b.issue && b.state !== 'ISSUE NOT FOUND')
@@ -494,7 +495,8 @@ async function main(argv) {
       actions.push(`Told "${pick.who.title}" about ${pick.row.branch}.`)
     } catch (error) { actions.push(`Could not tell "${pick.who.title}": ${why(error)}`) }
   }
-  const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
+  // A list that could not be read forgets nothing, or every old tip would look new on the next page.
+  const accepted = record.accepted ? Object.fromEntries(record.accepted.map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt }])) : memory.memory?.accepted
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, scratched: record.scratched, lost: record.lost, counts: verdict.counts,
     problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, oldestReadAt: record.oldestReadAt, compared: record.compared, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,

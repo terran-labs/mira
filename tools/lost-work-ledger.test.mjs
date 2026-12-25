@@ -108,6 +108,7 @@ test('red: an accepted tip that is not on the newest beta, and one whose tip was
   const b = branch({ labels: ['ready-to-merge'], state: 'ready-to-merge' })
   assert.deepEqual([only({ branches: [b], accepted: [accepted()] })].map((r) => [r.level, ...kinds(r)]), [['red', 'accepted-left']])
   assert.equal(only({ branches: [b], accepted: [accepted({ seenAt: NOW - H / 2 })] }).level, 'watch')
+  assert.equal(only({ branches: [b], accepted: [accepted({ seenAt: NOW - 2 * H })] }).level, 'red')
   assert.equal(only({ branches: [b], accepted: [accepted({ inTrain: true })] }).level, 'ok')
   assert.equal(only({ branches: [b], accepted: [accepted({ onBeta: true })] }).level, 'done')
   assert.match(only({ branches: [branch({ sha: 'b'.repeat(40), tip: 'bbbbbbbbb' })], accepted: [accepted()] }).notes[0], /moved since you accepted it/)
@@ -480,6 +481,17 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     await ledger('--nudge')
     assert.equal(writes().filter((l) => l.startsWith('paseo')).length, 2, 'once per tip')
     assert.equal(refs(), before)
+  }))
+
+  // Bugs these guard: a tip accepted a minute ago shown as one that missed its beta, which stops new work, and an old one
+  // that looks newly accepted after a page that could not read the list, which hides a missed beta.
+  test('a tip is late for a beta only when it was accepted before it', inFolder(async ({ git, ledger, data, dir }) => {
+    const level = (name) => data().rows.find((r) => r.key === `accepted:fix/${name}`)?.level, origin = join(dir, 'origin.git')
+    const first = await ledger(); assert.equal(level('13-accepted'), 'red', first.stdout + first.stderr)
+    git('push', '-q', 'origin', 'fix/12-nobody:refs/accepted/fix/12-nobody')
+    await ledger(); assert.deepEqual([level('13-accepted'), level('12-nobody')], ['red', 'watch'])
+    renameSync(origin, `${origin}.away`); await ledger(); assert.equal(level('13-accepted'), undefined)
+    renameSync(`${origin}.away`, origin); await ledger(); assert.deepEqual([level('13-accepted'), level('12-nobody')], ['red', 'watch'])
   }))
 
   // Bug this guards: a bundle nobody has looked at, or one that is gone, taken for a second copy.
