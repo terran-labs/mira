@@ -20,12 +20,16 @@ import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, t
 import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
+import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
 import { campRound, localRound } from './yetiRound'
 import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
+import { campClearing } from '../../yetiCamp/life/site'
 
 export interface ResidentPlans {
   /** The family's home, and each bear group's, where the ground allowed one. */
@@ -47,7 +51,8 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
-  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear): ResidentPlans {
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
+  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): ResidentPlans {
   const survey = surveyResidents(data, sampler, clear)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
@@ -55,9 +60,17 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   if (yeti) {
+    const clearSite = campClearing(data.size, plants)
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
     let local: YetiGathering | undefined, original = true
-    for (const site of gatheringSites(data.seed, yeti, world, data)) {
+    // If a plant displaces the old camp, every alternative must pass
+    // the extra car access and footpath checks, even at the same stop.
+    const accept = (site: YetiGathering) => {
+      if (clearSite(site)) return true
+      original = false
+      return false
+    }
+    for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
@@ -69,7 +82,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       let attempts = 0
       // A route search plans ten walkers. Bound the extra work at entry.
       for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
-        if (!accessible(site)) continue
+        if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
         round = campRound(yeti, site, data.size, undefined, world.ground)
@@ -205,8 +218,8 @@ export class Residents {
       }
       if (one.visiting >= 0) one.play = visitPlay(one.trip, shown)
       if (!frozen && shown >= one.trip.end) { one.tripEnd = one.trip.end; one.trip = undefined }
-    // A child learning the sign stays by the elder when a visitor parks
-    // across the fire. It can still visit on the daytime round.
+    // A visit can start on a daytime walk. From the seats the direct
+    // route would cross the fire or another sitter, even by day.
     } else if (!byFire && !frozen && one.curious && one.free && !pose.moving && pose.since > 2 && shown > (one.settled ?? 0)) {
       const spare = creatureStanding(plan, group, index, shown, standing) - 3
       let guest: WorldPerson | undefined, best = VISIT_FAR

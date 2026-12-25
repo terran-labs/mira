@@ -3,6 +3,7 @@ import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
+import { plantClearance, type WorldPlant } from '../../creatures/plantClearance'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, smoothstep } from '../../terrain/noise'
@@ -17,6 +18,14 @@ const RING = 3.8
 const PARK = 12, BUGGY = 3.3
 
 type Waters = Pick<TerrainData, 'size' | 'lava'>
+
+/** The circle includes the shelter and 1.5 m beyond. The driver's lane
+ * includes both stopping distances and room for the parked buggy. */
+export function campClearing(size: number, plants: readonly WorldPlant[]) {
+  const clear = plantClearance(size, plants, 'reach')
+  return ({ hearth: { x, z }, approach: a }: YetiGathering) =>
+    clear.circle(x, z, FOOTPRINT + 1.5) && clear.leg(x + 8*a.x, z + 8*a.z, x + 24*a.x, z + 24*a.z, 4)
+}
 
 /** The summit tarn, spring pools and rivers are separate from the resident survey's lakes. */
 function dry(data: Waters, x: number, z: number, radius: number): boolean {
@@ -142,7 +151,8 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
 
 /** Give the original site first refusal so returning drivers keep their camp.
  * Only search for a snowy alternative if the walk to that site failed. */
-export function* gatheringSites(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters): Generator<YetiGathering, undefined> {
+export function* gatheringSites(seed: number, home: ResidentHome | undefined, survey: CreatureWorld, data: Waters,
+  accept?: (site: YetiGathering) => boolean): Generator<YetiGathering, undefined> {
   const clear = survey.clear
   if (!home || !clear || !home.group.members.length || home.group.members.length > PLACES.length) return
   const world: CreatureWorld = { ...survey, clear: (x, z, r) => clear(x, z, r) && dry(data, x, z, r) }
@@ -174,6 +184,7 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
         const site = { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
+        if (accept && !accept(site)) continue
         if (!original) {
           original = site
           yield site
