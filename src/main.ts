@@ -87,6 +87,7 @@ import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
+import { ArchLink } from './world/arch/archLink'
 import { worldArch } from './world/arch/params'
 import { UnseenCars } from './world/arch/unseenCars'
 import { WorldArch } from './world/arch/WorldArch'
@@ -163,6 +164,9 @@ async function main(): Promise<void> {
   }
   const { saved, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  // ?arch=1 (#993): the arch is part of the first ground built, in a room this visit opens.
+  const archLink = new ArchLink(flashSwitches.arch)
+  archLink.start(query, currentPlanet().id, Boolean(saved))
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -730,6 +734,7 @@ async function main(): Promise<void> {
       && !query.has('world') && !query.has('time') && !query.has('autoplay') ? entry?.timeOfDay : undefined
     const target = joinRoom(asked, currentPlanet().id)
     joinedRoom = target.room
+    archLink.join(target.recipe === null)
     let appliedPreset = false
     if (target.recipe && !createdPublicRoom(target.room)) {
       const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
@@ -795,6 +800,7 @@ async function main(): Promise<void> {
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
       onWelcome: () => {
+        archLink.welcome(connection.isHost)
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())

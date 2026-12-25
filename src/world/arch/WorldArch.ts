@@ -36,6 +36,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
+import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
@@ -58,6 +59,10 @@ const RELEASE_SECONDS = 0.6
 const LATE_SECONDS = 3
 /** Seconds between looks at the far world's clock while its opening is on screen. */
 const SUN_LOOK_SECONDS = 0.25
+/** The longest a world's entry waits for the picture in its arch, milliseconds. Past it the opening shows that world's sky and haze, and clears in play. */
+const ENTRY_PICTURE_MS = 10_000
+/** Steps of a tenth of a second the picture is given under the cover once the far ground is in it: its haze is gone in less. */
+const ENTRY_PICTURE_STEPS = 12
 /** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
 const SUN_STEP = Math.cos(2 * Math.PI / 180)
 /**
@@ -497,6 +502,36 @@ export class WorldArch implements System {
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()
       yield* this.overPicture()
+    }
+  }
+
+  /**
+   * While a world is entered and its cover is up: a player who starts in sight of the arch finds the
+   * picture whole in the ring, not still clearing. The far ground is made in its worker, beside the
+   * graphics pipelines this same step waits for, and the picture is then stepped through its clearing
+   * as it is seen from in front of the opening, whatever the game's camera looks at under the cover.
+   */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    const view = this.view, opening = this.aperture, vehicle = this.options.vehicle?.()
+    if (!view || !opening || !vehicle) return
+    const { p, n } = opening, at = vehicle.body.translation(), x = at.x - p[0], y = at.y - p[1], z = at.z - p[2]
+    if (!(Math.hypot(x, y, z) < archFarRange.value)) return
+    const side = x * n[0] + y * n[1] + z * n[2] < 0 ? -20 : 20
+    const eye = new THREE.PerspectiveCamera(60, this.game.camera.aspect, 0.1, 2000)
+    eye.position.set(p[0] + n[0] * side, p[1] + n[1] * side, p[2] + n[2] * side)
+    eye.lookAt(p[0], p[1], p[2])
+    eye.updateMatrixWorld()
+    view.prepare()
+    const until = performance.now() + ENTRY_PICTURE_MS
+    for (let left = ENTRY_PICTURE_STEPS; left > 0 && this.view === view && this.aperture === opening && performance.now() < until;) {
+      // Where there is no worker the far ground is made a slice at each update.
+      if (view.farSite || view.stats.sliced) {
+        this.lookFrom(eye)
+        view.update(eye, this.face!, 0.1)
+        this.followSun(SUN_LOOK_SECONDS)
+        if (view.ready) left--
+      } else await new Promise(resolve => setTimeout(resolve, 15))
+      await yieldFrame('Preparing world')
     }
   }
 
