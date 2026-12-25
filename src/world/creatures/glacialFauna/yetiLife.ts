@@ -1,6 +1,6 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
 import { gestures } from '../../yetiCamp/life/gestures'
-export { gatheringAt } from '../../yetiCamp/life/site'
+export { gatheringAt, gatheringSites } from '../../yetiCamp/life/site'
 
 export interface YetiPoint { x: number; y: number; z: number }
 export interface YetiSeat extends YetiPoint {

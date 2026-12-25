@@ -24,7 +24,7 @@ import type { HeightSampler } from '../../terrain/sampler'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { bearHomes, fishingHole, iceOrLand, surveyResidents, yetiHome, type ResidentHome } from './habitat'
 import { campRound } from './yetiRound'
-import { atFire, gatheringAt, type YetiGathering } from './yetiLife'
+import { atFire, gatheringSites, type YetiGathering } from './yetiLife'
 import { yetiGroup } from './yetiSpecies'
 
 export interface ResidentPlans {
@@ -53,10 +53,15 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
-  const gathering = gatheringAt(data.seed, yeti, world, data)
-  const round = yeti && gathering && campRound(yeti, gathering, data.size)
+  let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
+  // Failed walks leave the original round intact. Keep the old camp if
+  // even one member cannot reach the snowy site.
+  if (yeti) for (const site of gatheringSites(data.seed, yeti, world, data)) {
+    round = campRound(yeti, site, data.size)
+    if (round) { gathering = site; break }
+  }
   return {
-    yeti, bears, gathering: round && gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),

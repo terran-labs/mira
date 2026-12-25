@@ -7,6 +7,8 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
+import { gatheringSites } from '../../src/world/yetiCamp/life/site'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { DEFAULT_ROCK_RECIPES } from '../../src/world/terrain/MarsRocks'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -48,6 +50,8 @@ describe('Glacial camp (#1087)', () => {
     expect(site, 'the Glacial family has a safe camp').toBeDefined()
     expect(gatheringAt(seed, family, world, data)).toEqual(site)
     const { hearth, approach, seats } = site
+    // Existing visitors have saved their positions beside the public camp.
+    expect(Math.hypot(hearth.x - 674.148611, hearth.y - 18.187174, hearth.z - 712.335742)).toBeLessThan(.001)
     expect(survey.apart(hearth.x, hearth.z, family.x, family.z)).toBeLessThanOrEqual(YETI_HOME_RADIUS)
     expect(Math.hypot(approach.x, approach.z)).toBeCloseTo(1)
     expect(seats).toHaveLength(family.group.members.length)
@@ -104,6 +108,18 @@ describe('Glacial camp (#1087)', () => {
     for (const [i, a] of home.group.members.entries()) for (const [j, b] of home.group.members.entries()) {
       expect(Math.sign(sizes[i] - sizes[j])).toBe(Math.sign(a.spec.scale - b.spec.scale))
     }
+  })
+
+  it('prefers a snowy circle and parking, keeping a safe alternative for a blocked walk or bare home', () => {
+    // At the origin of field 1 the first safe apron crosses a tongue of rock.
+    const phases = glacialFieldPhases(1)
+    const cover = (p: {x: number; z: number}) => sampleGlacialField(p.x, p.z, dry.size, phases)
+    const [snow, backup] = gatheringSites(1, home, flat, dry)
+    expect(cover(backup.hearth)).toBeLessThan(.9)
+    for (const p of [snow.hearth, ...snow.seats, snow.parking]) expect(cover(p)).toBeGreaterThanOrEqual(.9)
+    // The same ground just over the waterline has its ice masked off.
+    expect(gatheringAt(1, home, { ...flat, ground: () => .5 }, dry)?.parking).toEqual(backup.parking)
+    expect(gatheringAt(3, home, flat, dry)).toBeDefined()
   })
 
   it('refuses flooded ground, steep diagonals and unverified clearance', () => {
