@@ -12,6 +12,10 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { forEachWildlife, forEachWildlifeNear, wildlifeCompanyAt, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { createCast } from '../../src/world/creatures/cast'
+import { Arrival } from '../../src/world/creatures/arrival'
+import { mireHome, planMire } from '../../src/world/creatures/mireFauna/bank'
+import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -276,7 +280,7 @@ it('chooses the garden at the base entrance when the old pad is on the other sid
   try { expect('route' in resident && resident.route?.site).toBe(sites[0]) } finally { resident.dispose() }
 })
 
-it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
+function mireWorld(seed: number) {
   const settings = settingsForRecipe(PLANETS.find(p => p.id === 'swamp')!)
   const data = sharedTerrain(seed, { ...settings, spaceBases: 2 })
   const sampler = new HeightSampler(data), normal = new Vector3(), trees = forestOccupancy(data)
@@ -286,9 +290,34 @@ it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the re
   let layout = buildGrottoLayout(data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     water, (x, z) => height(x, z) <= water(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value)
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false, add() {}, remove() {} }
-  const cast = createCast({ data, game, sampler, clear, liquidHeightAt: water,
+  const ctx = { data, game, sampler, clear, liquidHeightAt: water, arrival: new Arrival(data, sampler, clear),
     grove: { waterAt: water, grottos: layout }, garden: { layout: () => layout, tend() {}, lantern() {} },
-  } as unknown as WorldFaunaContext)!
+  } as unknown as WorldFaunaContext
+  return { ctx, height, water, clearLayout() { layout = [] } }
+}
+
+it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps every bank plant and capybara route when sharing seed %i with the Waft', seed => {
+  const { ctx, water } = mireWorld(seed)
+  const { data, sampler, clear, garden } = ctx
+  const wild = () => ({
+    mushrooms: garden!.layout(),
+    plants: mireSites(sampler, water, garden!.layout()),
+    blooms: bloomSites(sampler, water, garden!.layout()),
+  })
+  const before = structuredClone(wild())
+  const alone = planMire({ ...ctx, garden: undefined, arrival: new Arrival(data, sampler, clear) })
+  const home = mireHome(ctx)
+  expect(planMire(ctx)).toBe(home.plan)
+  expect(home.plan).toEqual(alone)
+  for (const p of [...before.plants, alone?.bank, alone?.lawn, alone?.rise]) {
+    if (p) expect(home.free(p.x, p.z, 0)).toBe(false)
+  }
+  expect(wild()).toEqual(before)
+})
+
+it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
+  const { ctx, height, clearLayout } = mireWorld(seed)
+  const cast = createCast(ctx)!
   try {
     const t = 1_800_000_000, first = cast.whereabouts('waft', t)!
     const { x, y, z, hx, hz, tall, herd } = first
@@ -304,7 +333,7 @@ it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the re
     expect([later.x, later.z]).not.toEqual([x, z])
     expect({ x: first.x, z: first.z, companion: first.herd![0] }).toEqual(saved)
     expect(cast.whereabouts('waft', t)).toMatchObject({ x, y, z, hx, hz, tall, herd })
-    layout = []
+    clearLayout()
     expect(cast.whereabouts('waft', t)).toBeUndefined()
   } finally { cast.dispose() }
 })
