@@ -40,4 +40,3 @@ export function plantGrottos(sampler: HeightSampler, liquid: (x: number, z: numb
   return buildGrottoLayout(sampler.data, height, (x, z) => 1 - sampler.normalAt(x, z, normal).y,
     liquid, (x, z) => height(x, z) <= liquid(x, z), worldGrottos.value, worldGrottoSeed.value, worldGrottoDensity.value)
 }
-

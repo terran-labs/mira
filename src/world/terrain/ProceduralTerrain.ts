@@ -834,10 +834,18 @@ export class ProceduralTerrain implements Terrain {
     this.tropicFlora = game.add(new TropicFlora(game.scene, this.sampler, game.camera, () => game.renderer, game.world), 'Tropic flora')
     yield
     yield* this.tropicFlora.planSteps()
+    this.biomeFlora = new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera,
+      (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null)
+    yield* this.biomeFlora.planSteps()
     yield
+    // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
+    // even if a lead opens or freezes over after the first player arrives.
+    const grottoWater = (x: number, z: number) => this.data.settings.look === LOOK_GLACIAL
+      ? this.restLevelAt(x, z) : this.liquidHeightAt(x, z)
     this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
-      (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null, true,
-      () => this.tropicFlora.canopySpace(), true)
+      grottoWater, (x, z) => this.data.settings.look === LOOK_GLACIAL
+        ? this.sampler.heightAt(x, z) <= grottoWater(x, z) : this.liquidKindAt(x, z) !== null, true,
+      () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
     yield* this.grottos.rebuildSteps()
     game.add(this.grottos, 'Grottos')
     yield
@@ -845,7 +853,7 @@ export class ProceduralTerrain implements Terrain {
       isFloraActive, () => this.grottos.layout(),
       this.plantWaterAt, (x, z) => this.liquidHeightAt(x, z), () => this.sunDirScratch.y, game.world), 'Mire flora')
     yield
-    this.biomeFlora = game.add(new BiomeFloraSystem(game.scene, game.world, this.sampler, game.camera, (x, z) => this.liquidHeightAt(x, z), (x, z) => this.liquidKindAt(x, z) !== null), 'Biome flora')
+    game.add(this.biomeFlora, 'Biome flora')
     this.biomeFlora.setRenderer(() => game.renderer)
     this.marsRocks = new MarsRocks(game.scene, game.world, this.sampler, game.camera, true, true)
     yield
@@ -958,6 +966,7 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
+      this.biomeFlora.syncSeaLevel()
     })
   }
 
@@ -1748,6 +1757,7 @@ export class ProceduralTerrain implements Terrain {
       this.cascadeFerns.rebuild()
       yield* this.tropicFlora.planSteps()
       this.tropicFlora.rebuild()
+      yield* this.biomeFlora.planSteps()
       yield* this.grottos.rebuildSteps()
       this.mireFlora.rebuild()
       this.starBlooms = undefined

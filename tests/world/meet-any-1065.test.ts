@@ -46,7 +46,7 @@ import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegi
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 import { firePlants, firePlantSites } from './firePlants'
-import { plantGrottos } from '../../tools/lib/plantGround'
+import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
@@ -112,7 +112,8 @@ function worldOf(planet: RecipeId) {
     return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
   }
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), world: shelf, isPaused: false, add() {}, remove() {} }
-  const grottos = ['swamp', 'ice', 'volcanic'].includes(planet) ? plantGrottos(sampler, liquidHeightAt) : undefined
+  const grottos = planet === 'ice' || planet === 'volcanic' ? plantGrottos(sampler, plantGround(sampler, sea).liquid)
+    : planet === 'swamp' ? plantGrottos(sampler, liquidHeightAt) : undefined
   const garden = planet === 'swamp' && grottos && { grove: { waterAt: liquidHeightAt, grottos }, garden: { layout: () => grottos, tend() {}, lantern() {}, plantGarden: () => true } }
   const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
   // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).

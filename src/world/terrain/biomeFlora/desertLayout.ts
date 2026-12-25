@@ -9,7 +9,8 @@ import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { designedArrival } from '../spawn'
-import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, type Slide } from '../plantSpace'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatSteps, type Slide } from '../plantSpace'
 import type { Species } from './desertSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -85,13 +86,17 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
  * Compute deterministic Desert vegetation groves and drivable-corridor plant sites.
  * Returns an empty layout immediately for any non-Desert biome (`look !== LOOK_DESERT`).
  */
-export function buildDesertFloraLayout(
+export function buildDesertFloraLayout(...args: Parameters<typeof desertLayoutSteps>): DesertFloraLayout {
+  return drain(desertLayoutSteps(...args))
+}
+
+export function* desertLayoutSteps(
   data: TerrainData,
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
   options: { unfiltered?: boolean; space?: PlantSpace } = {},
-): DesertFloraLayout {
+): Generator<SliceStep, DesertFloraLayout> {
   if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
 
   const size = data.size
@@ -104,7 +109,9 @@ export function buildDesertFloraLayout(
 
   const spawns: { x: number; z: number }[] = [...data.layout.spawns]
   // The world's own bearing, not the way this player faces: that follows live settings, and every player's grove has the same solid trunks.
+  yield
   const arrival = designedArrival(sampler)
+  yield
   spawns.push({ x: arrival.x, z: arrival.z })
 
   const exclusions: { x: number; z: number; r2: number }[] = []
@@ -192,6 +199,7 @@ export function buildDesertFloraLayout(
 
   // 1. Scenic Arrival Sightline Grove (~58 to 96 m from arrival pad, clear of pad & roads)
   for (let attempt = 0; attempt < 48; attempt++) {
+    if (attempt % 16 === 0) yield
     const h = hash2(attempt, 11, seed)
     const ang = arrival.heading + (attempt % 2 === 0 ? 1 : -1) * (0.28 + unit(h) * 1.45)
     const dist = 58 + unit(h, 10) * 38
@@ -254,6 +262,7 @@ export function buildDesertFloraLayout(
   const candidates: { x: number; z: number; score: number; angle: number }[] = []
   const ringSteps = 180
   for (let i = 0; i < ringSteps; i++) {
+    if (i % 24 === 0) yield
     const h = hash2(i, 71, seed)
     const h2 = hash2(i, 73, seed)
     const ang = unit(h) * Math.PI * 2
@@ -285,6 +294,7 @@ export function buildDesertFloraLayout(
 
   const sites: DesertFloraSite[] = []
   for (let gIdx = 0; gIdx < groves.length; gIdx++) {
+    yield
     const g = groves[gIdx]
     const cosC = Math.cos(g.corridorAngle)
     const sinC = Math.sin(g.corridorAngle)
@@ -373,5 +383,6 @@ export function buildDesertFloraLayout(
     },
   }
   const space = options.space ?? new PlantSpace(size)
-  return { sites: seatInOrder(sites, landKinds.desert, s => s.species, desertPlantStack, space, slide), groves }
+  const planted = yield* seatSteps(sites, landKinds.desert, s => s.species, desertPlantStack, space, slide)
+  return { sites: planted, groves }
 }

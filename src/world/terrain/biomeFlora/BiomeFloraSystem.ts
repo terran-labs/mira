@@ -17,7 +17,10 @@ import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
 import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
 import { desertSurface } from './biomeFloraMaterial'
-import { buildDesertFloraLayout, LOOK_DESERT, type DesertFloraLayout } from './desertLayout'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { seaLevel } from '../../seaLevel'
+import { PlantSpace } from '../plantSpace'
+import { desertLayoutSteps, LOOK_DESERT, type DesertFloraLayout } from './desertLayout'
 import { species } from './desertSpecies'
 
 export { LOOK_DESERT } from './desertLayout'
@@ -138,6 +141,33 @@ export class BiomeFloraSystem implements System {
     return false
   }
 
+  // The grottos need these exact plants before the renderer warms its meshes.
+  private planting?: { data: HeightSampler['data']; sea: number; space: PlantSpace; layout: DesertFloraLayout }
+
+  *planSteps(): Generator<SliceStep, void> {
+    const data = this.sampler.data, sea = seaLevel()
+    if (this.planting?.data === data && this.planting.sea === sea) return
+    this.planting = undefined
+    if (data.settings.look !== LOOK_DESERT) return
+    const space = new PlantSpace(data.size)
+    const layout = yield* desertLayoutSteps(data, this.sampler, this.liquidTop, this.wet, { space })
+    if (this.sampler.data === data && seaLevel() === sea) this.planting = { data, sea, space, layout }
+  }
+
+  canopySpace(): PlantSpace | undefined {
+    drain(this.planSteps())
+    return this.planting?.space
+  }
+
+  syncSeaLevel(): void {
+    if (this.planting && this.planting.sea !== seaLevel()) this.rebuild()
+  }
+
+  private plannedLayout(): DesertFloraLayout {
+    drain(this.planSteps())
+    return this.planting!.layout
+  }
+
   rebuild(): void {
     this.revision++
     this.release()
@@ -178,7 +208,7 @@ export class BiomeFloraSystem implements System {
   private plant(mobile: boolean, prebuiltLayout?: DesertFloraLayout, prebuiltVariants?: readonly DesertVariant[]) {
     this.pending = false
     const { data } = this.sampler
-    this.currentLayout = prebuiltLayout ?? buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
+    this.currentLayout = prebuiltLayout ?? this.plannedLayout()
     if (!this.plantCount) {
       if (this.surfaceStage) {
         this.clearWarmMeshes()
@@ -310,8 +340,7 @@ export class BiomeFloraSystem implements System {
       await yieldFrame('Desert flora')
       if (rev !== this.revision || this.disposed || this.resources) return
     }
-    const { data } = this.sampler
-    const layout = buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
+    const layout = this.plannedLayout()
     await yieldFrame('Desert flora')
     if (rev !== this.revision || this.disposed || this.resources) return
     if (!layout.sites.length) {
