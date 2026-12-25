@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Scene, Vector3, type WebGPURenderer } from 'three/webgpu'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -15,6 +15,7 @@ import { createFireFlora } from '../../src/world/terrain/fireFlora/FireFlora'
 import { grow, species } from '../../src/world/terrain/fireFlora/plants'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { fireLevels } from '../../src/world/terrain/fireFlora/mips'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 describe('Fire vegetation (#802)', () => {
   it('allocates no scene or atlas resources outside Fire', () => {
@@ -62,7 +63,7 @@ describe('Fire vegetation (#802)', () => {
           pads.some((p) => distance(p) < 38) ||
           distance(v) < v.calderaRadius ||
           data.caves?.some((c) => distance(c) < c.clearRadius) ||
-          data.spaceBases?.some((b) => distance(b) < Math.max(b.footprintRadius, b.gradeRadius ?? 0))
+          spaceBaseBlocker(data.spaceBases, (d) => wrapDelta(0, d, size))(x, z, 0)
         )
       }),
     ).toBeUndefined()
