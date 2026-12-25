@@ -241,65 +241,48 @@ fn cloudAtlasDirectF16(
 `)
 
 const cloudAtlasShapeLook3F16 = wgslFn(`
-fn cloudAtlasShapeLook3F16(shape : vec4<f32>, needIn : f32, wIn : f32, blur15 : f32) -> vec2<f32> {
-  let sh = vec4<f16>(shape);
-  let need = f16(needIn);
-  if (sh.r + f16(${CREASE_CUT * 0.5}) <= need) { return vec2<f32>(0.0, 0.0); }
-  let cells3 = dot(sh.gba, vec3<f16>(0.625h, 0.25h, 0.125h));
-  let body = sh.r - (1.0h - cells3) * f16(${CREASE_CUT}) + f16(${CREASE_CUT * 0.5});
-  if (body <= need) { return vec2<f32>(0.0, 0.0); }
-  let edge = f16(wIn) * 0.03h + 0.025h + f16(blur15);
-  let t = clamp((body - need) / max(edge, 1e-4h), 0.0h, 1.0h);
-  return vec2<f32>(f32(t * t * (3.0h - t * 2.0h)), f32(1.0h - cells3));
+fn cloudAtlasShapeLook3F16(shape:vec4<f32>,needIn:f32,wIn:f32,blur15:f32)->vec2<f32>{
+let sh=vec4<f16>(shape);let nd=f16(needIn);if(sh.r+f16(${CREASE_CUT * 0.5})<=nd){return vec2<f32>(0.0);}
+let c3=dot(sh.gba,vec3<f16>(0.625h,0.25h,0.125h));let bd=sh.r-(1.0h-c3)*f16(${CREASE_CUT})+f16(${CREASE_CUT * 0.5});
+if(bd<=nd){return vec2<f32>(0.0);}
+let t=clamp((bd-nd)/max(f16(wIn)*0.03h+0.025h+f16(blur15),1e-4h),0.0h,1.0h);
+return vec2<f32>(f32(t*t*(3.0h-t*2.0h)),f32(1.0h-c3));
+}`)
+
+const cloudSdfSkipF16 = wgslFn(`
+fn cloudSdfSkipF16(sdf:vec4<f32>,nd:f32,mg:f32,sc:f32,chkA:f32)->vec2<f32>{
+if(nd>=f32(${SDF_BAND_THRESHOLDS[0]})&&sdf.r>0.05){
+let sf=sdf.r*f32(${SDF_MAX_TILES})-mg;
+if(sf>0.001){return vec2<f32>(sf*f32(${SDF_SAFETY_SCALE})/max(sc,1e-6),1.0);}
 }
-`)
+if(chkA>0.5&&sdf.a*f32(${SDF_BODY_CEIL})+0.015<nd){return vec2<f32>(0.0,1.0);}
+return vec2<f32>(0.0,0.0);
+}`)
+
+const cloudCurlWarpF16 = wgslFn(`
+fn cloudCurlWarpF16(pl:vec3<f32>,cRgb:vec3<f32>,hb:f32,cAmt:f32)->vec3<f32>{
+if(cAmt<=0.001){return pl;}
+let cv=cRgb*2.0-1.0;let t=clamp((hb-0.06)/0.34,0.0,1.0);
+let s=cAmt*f32(${CURL_SHAPE_AMP})*(0.25+0.75*t*t*(3.0-2.0*t));
+return pl+vec3<f32>(cv.x,cv.y*f32(${CURL_VERTICAL_SCALE}),cv.z)*s;
+}`)
 
 const cloudAtlasDirectLook3F16 = wgslFn(`
 fn cloudAtlasDirectLook3F16(
-  tauIn: f32, rhoIn: f32, crevasseIn: f32, lowerIn: f32, powderIn: f32, backlitIn: f32,
-  singleIn: vec3<f32>, oct1In: vec3<f32>, oct2In: vec3<f32>, floorIn: vec3<f32>, bleedIn: vec3<f32>
-) -> vec4<f32> {
-  let tau = f16(min(max(tauIn, 0.0), 64.0));
-  let bk = f16(clamp(backlitIn, 0.0, 1.0));
-  var e0: f16 = 1.0h;
-  var e1: f16 = 1.0h;
-  var e2: f16 = 1.0h;
-  var e0Fwd: f16 = 1.0h;
-  if (tau > 0.0001h) {
-    e0 = exp(-tau);
-    e1 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e0)' : `exp(tau * f16(${-MS_ATTENUATION}))`};
-    e2 = ${MS_ATTENUATION === 0.5 ? 'sqrt(e1)' : `exp(tau * f16(${-MS_ATTENUATION * MS_ATTENUATION}))`};
-    e0Fwd = e0;
-    if (bk > 0.001h) {
-      e0Fwd = e0 * exp(-tau * bk * 2.6h);
-    }
-  }
-  let s0 = vec3<f16>(min(singleIn, vec3<f32>(60000.0)));
-  let s1 = vec3<f16>(min(oct1In, vec3<f32>(60000.0)));
-  let s2 = vec3<f16>(min(oct2In, vec3<f32>(60000.0)));
-  let sf = vec3<f16>(min(floorIn, vec3<f32>(60000.0)));
-  let bl = vec3<f16>(min(bleedIn, vec3<f32>(60000.0)));
-  var many = s1 * e1 + s2 * e2 + sf * max(e0, e2 * f16(${DEEP_SHARE}));
-  let powShare = f16(powderIn);
-  if (powShare > 0.001h) {
-    let dPow = tau + f16(rhoIn) * 0.65h;
-    let env = 1.0h - f16(${1 - POWDER_FLOOR}) * exp(dPow * -2.2h);
-    let fold = 1.0h - f16(${POWDER_CREVASSE_DEPTH}) * f16(clamp(crevasseIn, 0.0, 1.0)) * (1.0h - exp(dPow * -1.6h));
-    many = many * (1.0h + (env * fold - 1.0h) * powShare);
-  }
-  if (bk > 0.001h) {
-    let ct = clamp((tau - 0.25h) * ${(1 / 1.05).toFixed(6)}h, 0.0h, 1.0h);
-    let coreOcc = ct * ct * (3.0h - ct * 2.0h) * bk;
-    many = many * (1.0h - coreOcc * 0.78h);
-  }
-  let low = f16(lowerIn);
-  let shaded = low * (1.0h - e1);
-  many = many * (1.0h - shaded * f16(${BASE_SHADE}));
-  let ambScale = 1.0h - shaded * f16(${BASE_SHADE * 0.6});
-  let direct = s0 * e0Fwd + many + bl * (low * (1.0h - e2));
-  return vec4<f32>(vec3<f32>(direct), f32(ambScale));
-}
-`)
+tauIn:f32,rhoIn:f32,crevasseIn:f32,lowerIn:f32,powderIn:f32,backlitIn:f32,
+singleIn:vec3<f32>,oct1In:vec3<f32>,oct2In:vec3<f32>,floorIn:vec3<f32>,bleedIn:vec3<f32>
+)->vec4<f32>{
+let tau=f16(min(max(tauIn,0.0),64.0));let bk=f16(clamp(backlitIn,0.0,1.0));
+var e0:f16=1.0h;var e1:f16=1.0h;var e2:f16=1.0h;var e0F:f16=1.0h;
+if(tau>0.0001h){e0=exp(-tau);e1=${MS_ATTENUATION === 0.5 ? 'sqrt(e0)' : `exp(tau*f16(${-MS_ATTENUATION}))`};e2=${MS_ATTENUATION === 0.5 ? 'sqrt(e1)' : `exp(tau*f16(${-MS_ATTENUATION * MS_ATTENUATION}))`};e0F=e0;if(bk>0.001h){e0F=e0*exp(-tau*bk*2.6h);}}
+var mn=vec3<f16>(min(oct1In,vec3<f32>(60000.0)))*e1+vec3<f16>(min(oct2In,vec3<f32>(60000.0)))*e2+vec3<f16>(min(floorIn,vec3<f32>(60000.0)))*max(e0,e2*f16(${DEEP_SHARE}));
+let pS=f16(powderIn);
+if(pS>0.001h){let dP=tau+f16(rhoIn)*0.65h;let ev=1.0h-f16(${1 - POWDER_FLOOR})*exp(dP*-2.2h);let fl=1.0h-f16(${POWDER_CREVASSE_DEPTH})*f16(clamp(crevasseIn,0.0,1.0))*(1.0h-exp(dP*-1.6h));mn=mn*(1.0h+(ev*fl-1.0h)*pS);}
+if(bk>0.001h){let ct=clamp((tau-0.25h)*${(1 / 1.05).toFixed(6)}h,0.0h,1.0h);mn=mn*(1.0h-ct*ct*(3.0h-ct*2.0h)*bk*0.78h);}
+let lo=f16(lowerIn);let sh=lo*(1.0h-e1);mn=mn*(1.0h-sh*f16(${BASE_SHADE}));
+let dr=vec3<f16>(min(singleIn,vec3<f32>(60000.0)))*e0F+mn+vec3<f16>(min(bleedIn,vec3<f32>(60000.0)))*(lo*(1.0h-e2));
+return vec4<f32>(vec3<f32>(dr),f32(1.0h-sh*f16(${BASE_SHADE * 0.6})));
+}`)
 
 function cloudAtlasDirectLook3Node(
   tau: N, rho: N, crevasse: N, lower: N, powderShare: N, hasPowder: N, backlit: N,
@@ -1010,30 +993,42 @@ export function cloudVolumeStrata(
           // sdf.a holds dilated 3x3x3 max(body)/SDF_BODY_CEIL for exact per-step shape-read skip;
           // sdf.r holds Band-0 EDT (T = 0.30, valid globally across every weather front).
           const sdfTex = sdfNode.sample(place).level(float(0)).toVar()
-          const skipShape = float(0).toVar()
           const margin = look3 ? float(SDF_VOXEL_MARGIN).add(curlAmount.mul(CURL_SHAPE_AMP)) : float(SDF_VOXEL_MARGIN)
-          If(need.greaterThanEqual(SDF_BAND_THRESHOLDS[0]).and(sdfTex.r.greaterThan(0.05)), () => {
-            const safeTiles = sdfTex.r.mul(SDF_MAX_TILES).sub(margin).toVar()
-            If(safeTiles.greaterThan(0.001), () => {
-              sdfSkip.assign(safeTiles.mul(SDF_SAFETY_SCALE).div(tileScale.mul(max(float(1), upward)).max(1e-6)))
-              skipShape.assign(1)
+          const skipShape = float(0).toVar()
+          if (useF16) {
+            const sk = (cloudSdfSkipF16({
+              sdf: sdfTex, nd: need, mg: margin, sc: tileScale.mul(max(float(1), upward)), chkA: float(look3 ? 0 : 1),
+            }) as N).toVar()
+            sdfSkip.assign(sk.x); skipShape.assign(sk.y)
+          } else {
+            If(need.greaterThanEqual(SDF_BAND_THRESHOLDS[0]).and(sdfTex.r.greaterThan(0.05)), () => {
+              const safeTiles = sdfTex.r.mul(SDF_MAX_TILES).sub(margin).toVar()
+              If(safeTiles.greaterThan(0.001), () => {
+                sdfSkip.assign(safeTiles.mul(SDF_SAFETY_SCALE).div(tileScale.mul(max(float(1), upward)).max(1e-6)))
+                skipShape.assign(1)
+              })
             })
-          })
-          // Exact per-step shape early-out when 3x3x3 neighborhood is strictly below need.
-          if (!look3) {
-            If(skipShape.lessThan(0.5).and(sdfTex.a.mul(SDF_BODY_CEIL).add(0.015).lessThan(need)), () => {
-              skipShape.assign(1)
-            })
+            if (!look3) {
+              If(skipShape.lessThan(0.5).and(sdfTex.a.mul(SDF_BODY_CEIL).add(0.015).lessThan(need)), () => {
+                skipShape.assign(1)
+              })
+            }
           }
           If(skipShape.lessThan(0.5), () => {
             if (look3) {
-              const curlVec = curlNode.sample(place).level(float(0)).rgb.mul(2).sub(1).toVar()
-              const samplePlace = place.toVar()
-              If(curlAmount.greaterThan(0.001), () => {
-                const cEnv = float(0.25).add(smoothstep(0.06, 0.4, hb).mul(0.75))
-                const cScale = curlAmount.mul(CURL_SHAPE_AMP).mul(cEnv)
-                samplePlace.addAssign(vec3(curlVec.x, curlVec.y.mul(CURL_VERTICAL_SCALE), curlVec.z).mul(cScale))
-              })
+              const cRgb = curlNode.sample(place).level(float(0)).rgb.toVar()
+              const curlVec = cRgb.mul(2).sub(1)
+              const samplePlace = useF16
+                ? cloudCurlWarpF16({ pl: place, cRgb, hb, cAmt: curlAmount })
+                : (() => {
+                  const sp = place.toVar()
+                  If(curlAmount.greaterThan(0.001), () => {
+                    const cEnv = float(0.25).add(smoothstep(0.06, 0.4, hb).mul(0.75))
+                    const cScale = curlAmount.mul(CURL_SHAPE_AMP).mul(cEnv)
+                    sp.addAssign(vec3(curlVec.x, curlVec.y.mul(CURL_VERTICAL_SCALE), curlVec.z).mul(cScale))
+                  })
+                  return sp
+                })()
               evalShape(samplePlace, curlVec)
             } else {
               evalShape(place, null)

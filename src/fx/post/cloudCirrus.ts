@@ -51,108 +51,69 @@ export const CIRRUS_OPACITY_CAP = 0.62
 
 /** Compact WGSL spherical/flat slab intersection for WebGPU cirrus (keeps mobile f16 well under 50k chars). */
 const cirrusSlabIntervalWgsl = wgslFn(`
-fn cirrusSlabIntervalWgsl(
-  origY : f32, dirY : f32, b : f32, relSq : f32, radius : f32, invR : f32,
-  uLow : f32, uHigh : f32, viewLen : f32
-) -> vec4<f32> {
-  var stop = select(min(viewLen, 22000.0), viewLen, invR > 0.0);
-  if (invR > 0.0 && dirY < 0.0) {
-    let dp = b * b - (relSq - radius * radius);
-    if (dp >= 0.0) {
-      let hit = -b - sqrt(max(dp, 0.0));
-      if (hit > 0.0) { stop = min(stop, hit); }
-    }
-  }
-  var cStart = 0.0;
-  var cEnd = 0.0;
-  var cGapStart = 1e9;
-  var cGap = 0.0;
-  if (invR > 0.0) {
-    let rH = radius + uHigh;
-    let dH = b * b - (relSq - rH * rH);
-    if (dH >= 0.0) {
-      let rtH = sqrt(max(dH, 0.0));
-      let s0 = max(0.0, -b - rtH);
-      let e0 = min(stop, -b + rtH);
-      cStart = s0;
-      cEnd = e0;
-      let rL = radius + uLow;
-      let dL = b * b - (relSq - rL * rL);
-      if (dL >= 0.0) {
-        let rtL = sqrt(max(dL, 0.0));
-        let inX = -b - rtL;
-        let inY = -b + rtL;
-        if (origY < uLow) {
-          cStart = max(s0, inY);
-        } else if (inX > s0 && inX < e0) {
-          if (e0 > inY) { cGapStart = inX; cGap = inY - inX; }
-          else { cEnd = inX; }
-        }
-      }
-    }
-  } else if (abs(dirY) > 1e-5) {
-    let invY = 1.0 / dirY;
-    let h0 = (uLow - origY) * invY;
-    let h1 = (uHigh - origY) * invY;
-    cStart = max(0.0, min(h0, h1));
-    cEnd = min(stop, max(h0, h1));
-  } else if (origY >= uLow && origY <= uHigh) {
-    cEnd = stop;
-  }
-  let effLen = min(max(0.0, cEnd - cStart - cGap), 5400.0);
-  return vec4<f32>(cStart, effLen, cGapStart, cGap);
-}
-`)
+fn cirrusSlabIntervalWgsl(oY:f32,dY:f32,b:f32,r2:f32,R:f32,iR:f32,lo:f32,hi:f32,vL:f32)->vec4<f32>{
+var st=select(min(vL,22000.0),vL,iR>0.0);
+if(iR>0.0&&dY<0.0){let dp=b*b-(r2-R*R);if(dp>=0.0){let h=-b-sqrt(max(dp,0.0));if(h>0.0){st=min(st,h);}}}
+var s=0.0;var e=0.0;var gs=1e9;var g=0.0;
+if(iR>0.0){
+let rH=R+hi;let dH=b*b-(r2-rH*rH);
+if(dH>=0.0){let tH=sqrt(max(dH,0.0));let s0=max(0.0,-b-tH);let e0=min(st,-b+tH);s=s0;e=e0;
+let rL=R+lo;let dL=b*b-(r2-rL*rL);
+if(dL>=0.0){let tL=sqrt(max(dL,0.0));let iX=-b-tL;let iY=-b+tL;
+if(oY<lo){s=max(s0,iY);}else if(iX>s0&&iX<e0){if(e0>iY){gs=iX;g=iY-iX;}else{e=iX;}}}}
+}else if(abs(dY)>1e-5){let iy=1.0/dY;let h0=(lo-oY)*iy;let h1=(hi-oY)*iy;s=max(0.0,min(h0,h1));e=min(st,max(h0,h1));}
+else if(oY>=lo&&oY<=hi){e=st;}
+return vec4<f32>(s,min(max(0.0,e-s-g),5400.0),gs,g);
+}`)
+
+/** Compact WGSL prep for mobile f16: ice phase, weather outflow mid/cirrus amps, and limb vis. */
+const cirrusPrepF16 = wgslFn(`
+fn cirrusPrepF16(cosA:f32,w:vec4<f32>,mW:f32,cW:f32,outW:f32,farF:f32,gGlow:f32)->vec3<f32>{
+let gd=max(1e-4,1.5184-cosA*1.44);let ig=inverseSqrt(gd);
+let ph=(min(f32(${PHASE_CAP}),0.4816*ig*ig*ig)*0.11+0.16)*gGlow;
+let st=clamp(w.g*2.0-1.0,0.0,1.0);
+let mC=mix(1.0,clamp(f32(${MID_FLOOR})+max(w.a,w.r*st)*1.7,0.0,1.0),outW);
+let cC=mix(1.0,clamp(f32(${CIRRUS_FLOOR})+w.r*max(st,w.b*0.6)*2.2,0.0,1.0),outW);
+return vec3<f32>(ph,mW*mC*farF,cW*cC*farF);
+}`)
 
 /** Compact f16 volumetric altostratus + cirrus step opacity evaluator for mobile WebGPU f16. */
 const cirrusStepEvalF16 = wgslFn(`
-fn cirrusStepEvalF16(
-  ms : vec4<f32>, cs : vec4<f32>, uIn : f32, midAmp : f32, cirAmp : f32,
-  stepDist : f32, d : f32
-) -> f32 {
-  let nf = clamp((d - f32(${CIRRUS_NEAR_FADE_START})) / f32(${CIRRUS_NEAR_FADE_END - CIRRUS_NEAR_FADE_START}), 0.0, 1.0);
-  let nearFade = f16(nf * nf * (3.0 - 2.0 * nf));
-  let u = f16(uIn);
-  var dens : f16 = 0.0h;
-  if (midAmp > 0.002 && u < 0.62h) {
-    let e0 = clamp(u * 6.25h, 0.0h, 1.0h);
-    let e1 = clamp((u - 0.38h) * 4.1667h, 0.0h, 1.0h);
-    let envM = (e0 * e0 * (3.0h - 2.0h * e0)) * (1.0h - e1 * e1 * (3.0h - 2.0h * e1));
-    let m = f16(ms.r) * 0.72h + f16(ms.g) * 0.28h;
-    let bm = clamp((m - 0.52h) * 2.9412h, 0.0h, 1.0h);
-    dens += (bm * bm * (3.0h - 2.0h * bm)) * envM * f16(midAmp) * 0.00145h;
-  }
-  if (cirAmp > 0.002 && u > 0.26h) {
-    let e0 = clamp((u - 0.26h) * 3.8462h, 0.0h, 1.0h);
-    let e1 = clamp((u - 0.82h) * 5.5556h, 0.0h, 1.0h);
-    let envC = (e0 * e0 * (3.0h - 2.0h * e0)) * (1.0h - e1 * e1 * (3.0h - 2.0h * e1));
-    let c = f16(cs.r) * 0.55h + f16(cs.b) * 0.45h;
-    let fc = clamp((c - 0.56h) * 3.0303h, 0.0h, 1.0h);
-    let wc = clamp((f16(cs.a) - 0.35h) * 2.1277h, 0.0h, 1.0h);
-    let wisp = wc * wc * (3.0h - 2.0h * wc);
-    dens += (fc * fc * (3.0h - 2.0h * fc)) * (wisp * 0.65h + 0.35h) * envC * f16(cirAmp) * 0.00185h;
-  }
-  if (dens <= 1e-5h) { return 0.0; }
-  return f32((1.0h - exp(-dens * f16(min(stepDist, 2400.0)))) * nearFade);
+fn cirrusStepEvalF16(sh:vec4<f32>,uIn:f32,mA:f32,cA:f32,sD:f32,d:f32)->f32{
+let nf=clamp((d-f32(${CIRRUS_NEAR_FADE_START}))/f32(${CIRRUS_NEAR_FADE_END - CIRRUS_NEAR_FADE_START}),0.0,1.0);
+let u=f16(uIn);var dn:f16=0.0h;
+if(mA>0.002&&u<0.62h){
+let e0=clamp(u*6.25h,0.0h,1.0h);let e1=clamp((u-0.38h)*4.1667h,0.0h,1.0h);
+let bm=clamp((f16(sh.r)*0.72h+f16(sh.g)*0.28h-0.52h)*2.9412h,0.0h,1.0h);
+dn+=(bm*bm*(3.0h-2.0h*bm))*(e0*e0*(3.0h-2.0h*e0))*(1.0h-e1*e1*(3.0h-2.0h*e1))*f16(mA)*0.00145h;
 }
-`)
+if(cA>0.002&&u>0.26h){
+let e0=clamp((u-0.26h)*3.8462h,0.0h,1.0h);let e1=clamp((u-0.82h)*5.5556h,0.0h,1.0h);
+let fc=clamp((f16(sh.r)*0.55h+f16(sh.b)*0.45h-0.56h)*3.0303h,0.0h,1.0h);
+let wc=clamp((f16(sh.a)-0.35h)*2.1277h,0.0h,1.0h);
+dn+=(fc*fc*(3.0h-2.0h*fc))*((wc*wc*(3.0h-2.0h*wc))*0.65h+0.35h)*(e0*e0*(3.0h-2.0h*e0))*(1.0h-e1*e1*(3.0h-2.0h*e1))*f16(cA)*0.00185h;
+}
+if(dn<=1e-5h){return 0.0;}
+return f32((1.0h-exp(-dn*f16(min(sD,2400.0))))*f16(nf*nf*(3.0-2.0*nf)));
+}`)
 
 /** Compact WGSL spherical geodesic point + altitude + far-side fade helper for cirrus march. */
 const cirrusGeoPointWgsl = wgslFn(`
-fn cirrusGeoPointWgsl(pt : vec3<f32>, origXZ : vec2<f32>, centre : vec3<f32>, radius : f32, invR : f32) -> vec4<f32> {
-  if (invR <= 0.0) { return vec4<f32>(pt.x, pt.z, pt.y, 1.0); }
-  let r = pt - centre;
-  let r2 = max(dot(r, r), 1e-8);
-  let invLen = inverseSqrt(r2);
-  let alt = r2 * invLen - radius;
-  let n = r * invLen;
-  let s2 = dot(n.xz, n.xz);
-  let f = min(1.0 + s2 * (0.16666667 + s2 * 0.075), 1.32);
-  let pXZ = origXZ + n.xz * (f * radius);
-  let farT = clamp((n.y - f32(${CIRRUS_FAR_COS_TO})) / f32(${CIRRUS_FAR_COS_FROM - CIRRUS_FAR_COS_TO}), 0.0, 1.0);
-  return vec4<f32>(pXZ.x, pXZ.y, alt, farT * farT * (3.0 - 2.0 * farT));
-}
-`)
+fn cirrusGeoPointWgsl(pt:vec3<f32>,oXZ:vec2<f32>,ce:vec3<f32>,R:f32,iR:f32)->vec4<f32>{
+if(iR<=0.0){return vec4<f32>(pt.x,pt.z,pt.y,1.0);}
+let r=pt-ce;let r2=max(dot(r,r),1e-8);let il=inverseSqrt(r2);
+let n=r*il;let s2=dot(n.xz,n.xz);let f=min(1.0+s2*(0.16666667+s2*0.075),1.32);
+let p=oXZ+n.xz*(f*R);let t=clamp((n.y-f32(${CIRRUS_FAR_COS_TO}))/f32(${CIRRUS_FAR_COS_FROM - CIRRUS_FAR_COS_TO}),0.0,1.0);
+return vec4<f32>(p.x,p.y,r2*il-R,t*t*(3.0-2.0*t));
+}`)
+
+/** Compact WGSL curl-warped cirrus UVW computation for mobile f16 single-sample step. */
+const cirrusStepUvwWgsl = wgslFn(`
+fn cirrusStepUvwWgsl(pXZ:vec2<f32>,u:f32,ev:f32,tS:f32,dC:vec2<f32>,cRgb:vec3<f32>,cS:f32)->vec3<f32>{
+let cv=cRgb*2.0-1.0;let hi=step(0.32,u);
+let sx=mix(0.75,0.34,hi);let sz=mix(0.52,1.18,hi);let ca=cS*mix(1.0,1.5,hi);
+return vec3<f32>(pXZ.x*tS*sx+dC.x+cv.x*ca,u*0.35+ev+mix(0.17,0.53,hi)+cv.y*(cS*0.42),pXZ.y*tS*sz+dC.y+cv.z*ca);
+}`)
 
 export interface CirrusSlabBounds {
   low: number
@@ -373,12 +334,9 @@ export function createVolumetricCirrus(deps: {
       const cStart = float(0).toVar(), effLen = float(0).toVar()
       const cGapStart = float(1e9).toVar(), cGap = float(0).toVar()
       if (useF16) {
-        If(deps.invR.greaterThan(0).and(direction.y.lessThan(0)).and(orbitBlend.greaterThan(0)), () => {
-          vis.mulAssign(cirrusLimbVisibilityNode(orbitBlend, origin.y.add(deps.radius).mul(deps.invR), length(direction.xz), limbRing))
-        })
         If(vis.greaterThan(0.001), () => {
           const hit = (cirrusSlabIntervalWgsl({
-            origY: origin.y, dirY: direction.y, b, relSq, radius: deps.radius, invR: deps.invR, uLow, uHigh, viewLen,
+            oY: origin.y, dY: direction.y, b, r2: relSq, R: deps.radius, iR: deps.invR, lo: uLow, hi: uHigh, vL: viewLen,
           }) as N).toVar()
           cStart.assign(hit.x); effLen.assign(hit.y); cGapStart.assign(hit.z); cGap.assign(hit.w)
         })
@@ -430,74 +388,92 @@ export function createVolumetricCirrus(deps: {
         const midDist = cStart.add(effLen.mul(0.5)).toVar()
         const midPos = origin.add(direction.mul(midDist)).toVar()
 
-        let slabSun: N
-        let slabDir: N
-        let slabNight: N
-        let slabAmbMul: N
-        if (deps.reduced) {
-          slabSun = uSun
-          slabDir = uDir
-          slabNight = uNight
-          slabAmbMul = float(1)
-        } else {
-          const sunAtSlab = float(0).toVar()
-          If(terminatorOn, () => {
-            sunAtSlab.assign(drawnSunHeight(midPos.sub(deps.centre).normalize()).add(SUN_LIFT.cirrus))
-          })
-          const lit = placeLight(sunAtSlab, uSun, uDir, uFullNightMoon)
-          slabSun = lit.sunlight.toVar()
-          slabDir = lit.toward
-          slabNight = select(terminatorOn, lit.night, uNight).toVar()
-          slabAmbMul = lit.ambient
-        }
-        const cos = dot(direction, slabDir).toVar()
-        const gDen = max(1e-4, float(1 + 0.72 * 0.72).sub(cos.mul(2 * 0.72)))
-        const invG = inverseSqrt(gDen).toVar()
-        const icePhase = min(PHASE_CAP, float(1 - 0.72 * 0.72).mul(invG).mul(invG).mul(invG)).mul(0.11).add(0.16)
-        const directCol = slabSun.mul(uSunriseGlow).mul(icePhase).toVar()
-        const baseAmb = uAmbient.mul(slabAmbMul).add(uAurora).add(uStarlight.mul(slabNight)).toVar()
-
-        const midHoriz = midPos.xz.toVar()
-        const farFade = float(1).toVar()
-        if (useF16) {
+        let directCol: N
+        let baseAmb: N
+        let midAmp: N
+        let cirAmp: N
+        if (useF16 && deps.reduced) {
           const gMid = (cirrusGeoPointWgsl({
-            pt: midPos, origXZ: origin.xz, centre: deps.centre, radius: deps.radius, invR: deps.invR,
+            pt: midPos, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR,
           }) as N).toVar()
-          midHoriz.assign(gMid.xy)
-          farFade.assign(gMid.w)
+          const w0 = deps.weatherNode.sample(gMid.xy.mul(deps.invTileSize).add(0.5).sub(vec2(CIRRUS_NEAR, 0))).level(float(0))
+          const prep = (cirrusPrepF16({
+            cosA: dot(direction, uDir), w: w0, mW: uMidWeight, cW: uCirrusWeight,
+            outW: uOutflow.mul(uWeather), farF: gMid.w, gGlow: uSunriseGlow,
+          }) as N).toVar()
+          directCol = uSun.mul(prep.x).toVar()
+          baseAmb = uAmbient.add(uAurora).add(uStarlight.mul(uNight)).toVar()
+          midAmp = prep.y
+          cirAmp = prep.z
         } else {
-          If(deps.invR.greaterThan(0), () => {
-            const rad = midPos.sub(deps.centre).toVar()
-            const rSq = dot(rad, rad).max(1e-8).toVar()
-            const invLen = inverseSqrt(rSq).toVar()
-            const nVec = rad.mul(invLen).toVar()
-            const s2 = dot(nVec.xz, nVec.xz)
-            midHoriz.assign(origin.xz.add(nVec.xz.mul(geodesicTangentFactorNode(s2).mul(deps.radius))))
-            farFade.assign(smoothstep(CIRRUS_FAR_COS_TO, CIRRUS_FAR_COS_FROM, nVec.y))
-          })
-        }
-        const place01 = midHoriz.mul(deps.invTileSize).add(0.5).toVar()
-        const outW = uOutflow.mul(uWeather).toVar()
-        const midCoup = float(1).toVar()
-        const cirCoup = float(1).toVar()
-        if (deps.reduced) {
-          const w0 = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
-          const storm = clamp(w0.g.mul(2).sub(1), 0, 1)
-          midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(w0.a, w0.r.mul(storm)).mul(1.7)), 0, 1), outW))
-          cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(w0.r.mul(max(storm, w0.b.mul(0.6))).mul(2.2)), 0, 1), outW))
-        } else {
-          const wNear = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
-          const wFar = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_FAR, 0))).level(float(0)).toVar()
-          const wMid = deps.weatherNode.sample(place01.sub(vec2(MID_LEE, 0))).level(float(0)).toVar()
-          const midStorm = wMid.r.mul(clamp(wMid.g.mul(2).sub(1), 0, 1))
-          midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(wMid.a, midStorm).mul(1.7)), 0, 1), outW))
-          const cirSrcNear = wNear.r.mul(max(clamp(wNear.g.mul(2).sub(1), 0, 1), wNear.b.mul(0.6)))
-          const cirSrcFar = wFar.r.mul(max(clamp(wFar.g.mul(2).sub(1), 0, 1), wFar.b.mul(0.6)))
-          cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(max(cirSrcNear, cirSrcFar.mul(0.8)).mul(2.2)), 0, 1), outW))
-        }
+          let slabSun: N
+          let slabDir: N
+          let slabNight: N
+          let slabAmbMul: N
+          if (deps.reduced) {
+            slabSun = uSun
+            slabDir = uDir
+            slabNight = uNight
+            slabAmbMul = float(1)
+          } else {
+            const sunAtSlab = float(0).toVar()
+            If(terminatorOn, () => {
+              sunAtSlab.assign(drawnSunHeight(midPos.sub(deps.centre).normalize()).add(SUN_LIFT.cirrus))
+            })
+            const lit = placeLight(sunAtSlab, uSun, uDir, uFullNightMoon)
+            slabSun = lit.sunlight.toVar()
+            slabDir = lit.toward
+            slabNight = select(terminatorOn, lit.night, uNight).toVar()
+            slabAmbMul = lit.ambient
+          }
+          const cos = dot(direction, slabDir).toVar()
+          const gDen = max(1e-4, float(1 + 0.72 * 0.72).sub(cos.mul(2 * 0.72)))
+          const invG = inverseSqrt(gDen).toVar()
+          const icePhase = min(PHASE_CAP, float(1 - 0.72 * 0.72).mul(invG).mul(invG).mul(invG)).mul(0.11).add(0.16)
+          directCol = slabSun.mul(uSunriseGlow).mul(icePhase).toVar()
+          baseAmb = uAmbient.mul(slabAmbMul).add(uAurora).add(uStarlight.mul(slabNight)).toVar()
 
-        const midAmp = uMidWeight.mul(midCoup).mul(farFade).toVar()
-        const cirAmp = uCirrusWeight.mul(cirCoup).mul(farFade).toVar()
+          const midHoriz = midPos.xz.toVar()
+          const farFade = float(1).toVar()
+          if (useF16) {
+            const gMid = (cirrusGeoPointWgsl({
+              pt: midPos, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR,
+            }) as N).toVar()
+            midHoriz.assign(gMid.xy)
+            farFade.assign(gMid.w)
+          } else {
+            If(deps.invR.greaterThan(0), () => {
+              const rad = midPos.sub(deps.centre).toVar()
+              const rSq = dot(rad, rad).max(1e-8).toVar()
+              const invLen = inverseSqrt(rSq).toVar()
+              const nVec = rad.mul(invLen).toVar()
+              const s2 = dot(nVec.xz, nVec.xz)
+              midHoriz.assign(origin.xz.add(nVec.xz.mul(geodesicTangentFactorNode(s2).mul(deps.radius))))
+              farFade.assign(smoothstep(CIRRUS_FAR_COS_TO, CIRRUS_FAR_COS_FROM, nVec.y))
+            })
+          }
+          const place01 = midHoriz.mul(deps.invTileSize).add(0.5).toVar()
+          const outW = uOutflow.mul(uWeather).toVar()
+          const midCoup = float(1).toVar()
+          const cirCoup = float(1).toVar()
+          if (deps.reduced) {
+            const w0 = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
+            const storm = clamp(w0.g.mul(2).sub(1), 0, 1)
+            midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(w0.a, w0.r.mul(storm)).mul(1.7)), 0, 1), outW))
+            cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(w0.r.mul(max(storm, w0.b.mul(0.6))).mul(2.2)), 0, 1), outW))
+          } else {
+            const wNear = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
+            const wFar = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_FAR, 0))).level(float(0)).toVar()
+            const wMid = deps.weatherNode.sample(place01.sub(vec2(MID_LEE, 0))).level(float(0)).toVar()
+            const midStorm = wMid.r.mul(clamp(wMid.g.mul(2).sub(1), 0, 1))
+            midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(wMid.a, midStorm).mul(1.7)), 0, 1), outW))
+            const cirSrcNear = wNear.r.mul(max(clamp(wNear.g.mul(2).sub(1), 0, 1), wNear.b.mul(0.6)))
+            const cirSrcFar = wFar.r.mul(max(clamp(wFar.g.mul(2).sub(1), 0, 1), wFar.b.mul(0.6)))
+            cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(max(cirSrcNear, cirSrcFar.mul(0.8)).mul(2.2)), 0, 1), outW))
+          }
+          midAmp = uMidWeight.mul(midCoup).mul(farFade).toVar()
+          cirAmp = uCirrusWeight.mul(cirCoup).mul(farFade).toVar()
+        }
 
         const trans = float(1).toVar()
         const radAcc = vec3(0).toVar()
@@ -516,7 +492,7 @@ export function createVolumetricCirrus(deps: {
             let pXZ: N
             if (useF16) {
               const gPt = (cirrusGeoPointWgsl({
-                pt, origXZ: origin.xz, centre: deps.centre, radius: deps.radius, invR: deps.invR,
+                pt, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR,
               }) as N).toVar()
               pXZ = gPt.xy
               alt = gPt.z
@@ -535,28 +511,15 @@ export function createVolumetricCirrus(deps: {
             }
             const u = alt.sub(uLow).mul(uInvDepth).toVar()
             If(u.greaterThan(0).and(u.lessThan(1)), () => {
-              const baseUVW = vec3(pXZ.x.mul(deps.tileScale), u.mul(0.35).add(ev), pXZ.y.mul(deps.tileScale)).toVar()
-              const curlVec = deps.curlNode.sample(vec3(baseUVW.x.mul(0.55).add(driftC.x), baseUVW.y, baseUVW.z.mul(0.55).add(driftC.y))).level(float(0)).rgb.mul(2).sub(1).toVar()
               const aStep = float(0).toVar()
               if (useF16) {
-                const ms = vec4(0).toVar()
-                const cs = vec4(0).toVar()
-                If(midAmp.greaterThan(0.002).and(u.lessThan(0.62)), () => {
-                  ms.assign(deps.shapeNode.sample(vec3(
-                    baseUVW.x.mul(0.75).add(driftM.x).add(curlVec.x.mul(curlScale)),
-                    baseUVW.y.mul(0.8).add(0.17).add(curlVec.y.mul(curlScale.mul(0.35))),
-                    baseUVW.z.mul(0.52).add(driftM.y).add(curlVec.z.mul(curlScale)),
-                  )).level(float(0)))
-                })
-                If(cirAmp.greaterThan(0.002).and(u.greaterThan(0.26)), () => {
-                  cs.assign(deps.shapeNode.sample(vec3(
-                    baseUVW.x.mul(0.34).add(driftC.x).add(curlVec.x.mul(curlScale.mul(1.6))),
-                    baseUVW.y.add(0.53).add(curlVec.y.mul(curlScale.mul(0.45))),
-                    baseUVW.z.mul(1.18).add(driftC.y).add(curlVec.z.mul(curlScale.mul(1.3))),
-                  )).level(float(0)))
-                })
-                aStep.assign(cirrusStepEvalF16({ ms, cs, uIn: u, midAmp, cirAmp, stepDist, d }))
+                const cRgb = deps.curlNode.sample(vec3(pXZ.x.mul(deps.tileScale).mul(0.55).add(driftC.x), u.mul(0.35).add(ev), pXZ.y.mul(deps.tileScale).mul(0.55).add(driftC.y))).level(float(0)).rgb
+                const sUVW = cirrusStepUvwWgsl({ pXZ, u, ev, tS: deps.tileScale, dC: driftC, cRgb, cS: curlScale })
+                const sh = deps.shapeNode.sample(sUVW).level(float(0))
+                aStep.assign(cirrusStepEvalF16({ sh, uIn: u, mA: midAmp, cA: cirAmp, sD: stepDist, d }))
               } else {
+                const baseUVW = vec3(pXZ.x.mul(deps.tileScale), u.mul(0.35).add(ev), pXZ.y.mul(deps.tileScale)).toVar()
+                const curlVec = deps.curlNode.sample(vec3(baseUVW.x.mul(0.55).add(driftC.x), baseUVW.y, baseUVW.z.mul(0.55).add(driftC.y))).level(float(0)).rgb.mul(2).sub(1).toVar()
                 const nearFade = smoothstep(CIRRUS_NEAR_FADE_START, CIRRUS_NEAR_FADE_END, d)
                 const dens = float(0).toVar()
                 If(midAmp.greaterThan(0.002).and(u.lessThan(0.62)), () => {
