@@ -21,8 +21,8 @@ echo '{"id": "2", "args": ["abc", "runs"]}' > "$Q/running/2.json"
 echo '{"id": "3", "args": ["abc", "pair", "--", "ls ~/mira-out/shots-*"]}' > "$Q/waiting/3.json"
 echo 'cp $HOME/mira-out/listed/shots/a.png .' > "$H/pair.sh"; echo '{"id": "4", "args": ["abc", "p", "--", "bash ~/pair.sh"]}' > "$Q/waiting/4.json"
 mkdir "$H/lists"; echo '{"before": "in-json"}' > "$H/lists/pairs.json"; echo '{"id": "5", "args": ["abc", "p5", "--", "cd ~/lists && node $T/pair.mjs pairs.json"]}' > "$Q/waiting/5.json"
-echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-trim"]' > "$H/lists/trim-1.json"; echo by-star > "$H/lists/star-1.txt"; echo '["by-path"]' > "$H/lists/path.json"; echo by-pick > "$H/lists/pick-b.txt"; mkdir "$H/many"; for n in $(seq 201); do echo "$n" > "$H/many/$n.txt"; done
-echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/trim-$(basename $(dirname $n)).json; done; cat ~/lists/st*.txt ~/lists/$n.csv; C=~/many; C=~/lists; D=~/lists; D=~/many; E=$D/; cat ${E}path.json $C/pick-{a,b}.txt"]}' > "$Q/waiting/7.json"
+echo '["by-var"]' > "$H/lists/var-1.json"; echo '["by-trim"]' > "$H/lists/trim-1.json"; echo by-star > "$H/lists/star-1.txt"; echo '["by-path"]' > "$H/lists/path.json"; echo by-pick > "$H/lists/pick-b.txt"; mkdir "$H/heap"; for n in $(seq 201); do echo "$n" > "$H/heap/$n.txt"; done
+echo '{"id": "7", "args": ["abc", "p7", "--", "for n in 1 2; do node pair.mjs ~/lists/var-$n.json ~/lists/trim-$(basename $(dirname $n)).json; done; cat ~/lists/st*.txt ~/lists/$n.csv; C=~/heap; C=~/lists; D=~/lists; D=~/heap; E=$D/; cat ${E}path.json $C/pick-{a,b}.txt"]}' > "$Q/waiting/7.json"
 printf '%s' '{"id": "6", "args": ["abc", "p6", "--", "ls ~/mira-out/\"quot\"*/a.png; ls \"$NEXUS_OUT\"/../'"'bes'"'*"]}' > "$Q/waiting/6.json"
 head -c 40000 "$R/cut.tgz" > "$H/half"; mv "$H/half" "$R/cut.tgz"                            # an archive that is half written
 printf '\0\0\0\0' | dd of="$R/broken.tgz" bs=1 seek=$(($(stat -f %z "$R/broken.tgz") - 8)) conv=notrunc 2>/dev/null  # whole, but its checksum is wrong
@@ -48,7 +48,7 @@ rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when somet
 # A job that may read any of them, however it says so, keeps them all, and the last line names it.
 all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$1" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
-all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/many/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
+all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/heap/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
 for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000'; do
   python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"
@@ -73,7 +73,7 @@ echo "{\"id\": \"1\", \"args\": [\"$WHOLE\", \"x\", \"--\", \"node a.mjs ${SHORT
 there() { [ -e "$B/${1:0:9}/dist/build.json" ]; }
 tidy --look > "$H/b-look.txt"; ok '--look names the build that would go' 'grep -q "^would remove 1 builds" "$H/b-look.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "ls ~/mira-builds | head -3"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'a job that looks at all of them keeps all of them' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'
-echo '{"id": "2", "args": ["abc", "y", "--", "cat ~/many/*.txt"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'and so does one that may say any name' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'; rm "$Q/waiting/2.json"
+echo '{"id": "2", "args": ["abc", "y", "--", "cat ~/heap/*.txt"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'and so does one that may say any name' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'; rm "$Q/waiting/2.json"
 git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
 git -C "$M" checkout -q release/beta-1; git -C "$M" rm -q release-notes/betas.tsv; for n in $(seq 30); do commit "$n"; done > /dev/null; git -C "$M" branch -q short; tidy > "$H/b-none.txt"
 ok 'nor while the ledger cannot be read, however many commits a release branch has' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" reset -q --hard "$LATER"; git -C "$M" checkout -q work
