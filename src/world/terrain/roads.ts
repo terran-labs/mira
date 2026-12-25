@@ -32,7 +32,7 @@ import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from
 import { HeightSampler } from './sampler'
 import { ALPINE_VALLEY_START } from './alpineValley'
 import { ROAD_WIDTH, ROAD_FLAT_HALF, ROAD_SHOULDER, MAX_GRADE } from './roadConstants'
-import { KIND_ALPINE } from './settings'
+import { LOOK_ALPINE } from './settings'
 import { keepBaseSite } from '../architecture/spaceBaseLayout'
 import { keepGround, onKeptGround } from './keptGround'
 import { TURNOUT_RADIUS, arrivingApproaches, gradeTurnouts, levelRoadEndsInTurnouts, levelThroughDisc, planLap, readDisc, summitTurnout } from './roadArrivals'
@@ -492,13 +492,13 @@ function keptSurvey(data: TerrainData, s: HeightSampler, foot: Road): { index: n
  * there would have moved the bases of 64 for nothing.
  */
 function keptForBase(data: TerrainData, trunk: readonly Road[]): (x: number, z: number) => boolean {
-  if (data.settings.spaceBases !== 2 || data.settings.kind !== KIND_ALPINE) return () => false
+  if (data.settings.spaceBases !== 2 || data.settings.look !== LOOK_ALPINE) return () => false
   const trial: TerrainData = { ...data, heights: data.heights.slice(), roadDist: data.roadDist.slice(), roads: [...trunk] }
   flattenRoads(trial, trial.roads)
   const site = keepBaseSite(trial)
   planLap(data, 'base site')
   if (!site) return () => false
-  data.keptBase = { x: site.x, z: site.z }
+  data.keptBase = { x: site.x, z: site.z, yaw: site.yaw }
   keepGround(data, site.ground)
   return (x, z) => onKeptGround(data, x, z)
 }

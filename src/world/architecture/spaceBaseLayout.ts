@@ -242,7 +242,7 @@ function fitPlanetBase(data: TerrainData, options: Parameters<typeof fitFeatured
  * planet base or no place for one that wheels can leave. The base pass then asks for this same place first
  * (fitPlanetBase), so a world is searched once.
  */
-export function keepBaseSite(trial: TerrainData): { x: number; z: number; ground: { x: number; z: number }[] } | null {
+export function keepBaseSite(trial: TerrainData): { x: number; z: number; yaw: number; ground: { x: number; z: number }[] } | null {
   if (trial.settings.spaceBases !== 2) return null
   const before = trial.heights.slice(), fitted = fitPlanetBase(trial, { joinedOnly: true })
   if (!fitted) return null
@@ -256,7 +256,7 @@ export function keepBaseSite(trial: TerrainData): { x: number; z: number; ground
   for (let i = 0; i < before.length; i++) {
     if (Math.abs(trial.heights[i] - before[i]) > 0.05) need((i % n) * trial.cell - half, Math.floor(i / n) * trial.cell - half)
   }
-  return { x, z, ground }
+  return { x, z, yaw, ground }
 }
 
 export const spaceBasesPass = createSpaceBasesPass()

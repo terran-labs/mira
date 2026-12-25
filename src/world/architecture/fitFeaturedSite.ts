@@ -102,8 +102,8 @@ function worldShelves(sampler: HeightSampler, clear: (x: number, z: number) => b
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
   available?: (x: number, z: number) => boolean,
-  /** `kept`: a place to ask first, and take if the base still fits there. `joinedOnly`: no place cut off from the pad. */
-  { kept, joinedOnly = false }: { kept?: { x: number; z: number }; joinedOnly?: boolean } = {},
+  /** `kept`: a place and heading to ask first, and take if the base still fits there. `joinedOnly`: no place cut off from the pad. */
+  { kept, joinedOnly = false }: { kept?: { x: number; z: number; yaw: number }; joinedOnly?: boolean } = {},
 ) {
   const sampler = new HeightSampler(data)
   const pad = data.layout.spawns[0]
@@ -123,7 +123,7 @@ export function fitFeaturedSite(
   }
   // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
-  const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
+  const positions = function* (): Generator<{ x: number; z: number; yaw?: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
       // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
       const reach = groundFromPad(data, sea)
@@ -166,12 +166,12 @@ export function fitFeaturedSite(
   let compact: Parameters<typeof seat> | undefined
   const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
-  for (const { x, z, grade, reachable, joined = false } of positions()) {
+  for (const { x, z, yaw: known, grade, reachable, joined = false } of positions()) {
     if (compact && shelves >= 16) break
     shelves++
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
-    for (const yaw of [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]) {
+    for (const yaw of known !== undefined ? [known] : [0, Math.PI / 2, -Math.PI / 2, Math.PI, Math.PI / 4, -Math.PI / 4, 3 * Math.PI / 4, -3 * Math.PI / 4]) {
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       const localGroundY = (lx: number, lz: number) =>
         sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y

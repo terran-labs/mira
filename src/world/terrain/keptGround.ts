@@ -10,8 +10,8 @@ import type { TerrainData } from './generate'
 
 declare module './generate' {
   interface TerrainData {
-    /** Where room was kept for the planet's base. The base pass asks for this place first. */
-    keptBase?: { x: number; z: number }
+    /** Where room was kept for the planet's base, and its heading. The base pass asks for this first. */
+    keptBase?: { x: number; z: number; yaw: number }
     /** The ground kept, on a square lattice KEPT_STEP apart. Dropped once the base is stood. */
     keptGround?: Uint8Array
   }

@@ -83,7 +83,9 @@ export function lengths(line: readonly Point[]): number[] {
 /** The Buggy settled at the first point of a line on a world's own collider, facing along the line. */
 function onLine(data: TerrainData, ground: HeightSampler, line: readonly Point[], gravity: number, build?: (world: RAPIER.World) => void) {
   const h = harness(gravity, false)
-  createTerrainCollider(h.world, data, line[0].x, line[0].z)
+  // Centred on the line, not its start: the ground reaches 1152 m each way, and a world is 2048 m across.
+  const middle = (of: (p: Point) => number) => (Math.min(...line.map(of)) + Math.max(...line.map(of))) / 2
+  createTerrainCollider(h.world, data, middle(p => p.x), middle(p => p.z))
   build?.(h.world)
   const terrain = h.terrain as unknown as Record<string, unknown>
   terrain.size = data.size
