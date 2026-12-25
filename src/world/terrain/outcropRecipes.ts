@@ -18,14 +18,13 @@ import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
 import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
-import { TREE_STRIDE } from './forest'
+import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
-import { HERO_CLIFF_SKIRT_LOCAL_Y } from './heroCliffKit'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
 import { freshwaterLakesOf, isMultiLakeWorld, sierraWildlifeClear } from './forestLayout'
@@ -33,6 +32,7 @@ import {
   OUTCROP_ARCHETYPES,
   type OutcropArchetype, type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
+import { drain, type SliceStep } from '../../core/sliced'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
@@ -99,6 +99,10 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  * Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
 export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
+  return drain(plantingSteps(data, sampler))
+}
+
+function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   if (!hasGlacialLandform(data)) return []
 
   const seed = subSeed(data.seed, 7629)
@@ -111,7 +115,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   const faunaFrame = basinFrame ?? multiLakeFaunaFrame(data, sampler)
   const top = zoneTop(data)
   const treeLineCeiling = top * ZONE_BANDS.krummholz
-  const treeClear = buildTreeGrid(data.trees, size)
+  const treeClear = buildTreeGrid(plannedTrees(data), size)
   const animalHomes = [SIERRA_DEER_FAMILY, ...SIERRA_SMALL_GROUPS].map(g => homeIn(faunaFrame, g))
   const caverns = data.caverns ?? []
   const out: TerrainOutcropping[] = []
@@ -249,10 +253,9 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     const slopeSpan = footMaxY - footMinY
     if (slopeSpan > sy * 0.95) return null
 
-    // Deeply grounded skirt: both solid-backed Hero Cliff Kit monoliths (HERO_CLIFF_SKIRT_LOCAL_Y = -0.75)
-    // and procedural outcrops (OUTCROP_SKIRT_LOCAL_Y = -0.75) extend down to -0.75, keeping the bottom
-    // rim >= 0.27 * sy strictly underground at every perimeter sample while standing proudly above trees.
-    const skirtLocalY = archetype <= 1 ? HERO_CLIFF_SKIRT_LOCAL_Y : OUTCROP_SKIRT_LOCAL_Y
+    // Deeply grounded skirt: every outcrop extends down to OUTCROP_SKIRT_LOCAL_Y (-0.75), keeping the
+    // bottom rim >= 0.27 * sy strictly underground at every perimeter sample while standing above trees.
+    const skirtLocalY = OUTCROP_SKIRT_LOCAL_Y
     const y = Math.min(centerY, footMinY + sy * 0.48)
     const skirtBottomY = y + skirtLocalY * sy
     if (skirtBottomY > footMinY - 2.0) return null
@@ -379,6 +382,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     }
   }
 
+  yield
   // --- Band B: Near-valley framing hillside shelves & treeline bastions around the opening lake ---
   const nearTarget = Math.min(OUTCROP_MAX_INSTANCES, out.length + 14)
   const nearMinY = multiLake ? (primaryLake?.elevation ?? 10) + 4.5 : 6.0
@@ -399,6 +403,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
     }
   }
 
+  yield
   // --- Band C: Full-planet 2,048 x 2,048 m stratified spherical coverage ---
   // Covers ALL 4 quadrants, the closed backdrop chain, cross range, far-side massifs, ridgelines,
   // forested flanks, and the exact antipode (~1,024-1,448 m from lake.centre).
@@ -416,6 +421,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
   for (let pass = 0; pass < 3 && out.length < OUTCROP_MAX_INSTANCES; pass++) {
     const passLimit = pass === 0 ? Math.min(OUTCROP_MAX_INSTANCES, 132) : OUTCROP_MAX_INSTANCES
     for (let ci = 0; ci < cells.length && out.length < passLimit; ci++) {
+      if ((ci & 31) === 31) yield
       const { gx, gz } = cells[ci]
       const x0 = -half + gx * cellSpan
       const z0 = -half + gz * cellSpan
@@ -478,9 +484,8 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
-  heroCliffKitId: 'alpine',
   matches: (data: TerrainData) => hasGlacialLandform(data),
-  plant: plantAlpineOutcroppings,
+  plant: plantingSteps,
   buildGeometry: lod => buildButtress(lod),
   createMaterial: createGranite,
 }

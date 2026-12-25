@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { MODE_EXPLORE, MODE_KOTH, MODE_TAG, PROTOCOL_VERSION } from '../../shared/protocol'
 import { params } from '../../shared/params'
+import { parseResume, prepareResume, ResumeSession } from '../../src/core/resume'
 import { gameMode } from '../../src/modes/params'
 import { NetClient } from '../../src/net'
 import { emptyInputLike } from './helpers'
@@ -220,5 +221,62 @@ describe('Lobby HillMarker hiding and in-SPA room-switch mode reset', () => {
     } finally {
       net.dispose()
     }
+  })
+})
+
+// #1071: the departure cleared who was host before the saved spot was written, so a host's own settings
+// were refused on every reload. Both halves are the real ones, in the order the page runs them.
+describe('a page that closes or reloads', () => {
+  const closeAs = (host: number) => {
+    const { net, sockets } = makeNetHarness('my-own-world')
+    const writes: string[] = [], gravity = params.get('world.gravity')!
+    const pose = { p: [1, 11, 2], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }
+    const session = new ResumeSession({
+      game: { input: { state: { special: false } } },
+      player: { kind: 'buggy', colors: { body: '#112233', accent: '#ffffff' }, wingsOpen: false, getState: () => pose },
+      terrain: {}, room: 'my-own-world', saved: null, network: net, entrySearch: '?room=my-own-world',
+      storage: { setItem: (_key: string, value: string) => { writes.push(value) } },
+    } as never)
+    try {
+      net.conn.open()
+      sockets[0].onopen?.()
+      sockets[0].onmessage?.({
+        data: JSON.stringify({
+          type: 'welcome', v: PROTOCOL_VERSION, id: 1, slot: 0, room: 'my-own-world',
+          players: [1, 2].map(id => ({ id, name: `P${id}`, slot: id - 1, score: 0, kind: 'buggy', colors: ['#112233', '#ffffff'] })),
+          params: {},
+          game: {
+            it: 0, scores: {}, host, locked: false, mode: MODE_EXPLORE,
+            koth: { zone: null, holder: 0, contested: false, winner: 0, resetAt: 0, out: {} },
+          },
+          serverTime: 100,
+        }),
+      })
+      session.update(0.1)
+      params.set(gravity.def.id, 3, 'local')
+      window.dispatchEvent(new Event('pagehide'))
+      const raw = writes.at(-1)!
+      params.set(gravity.def.id, gravity.def.default, 'remote')
+      const back = prepareResume(new URLSearchParams('room=my-own-world'), { getItem: () => raw })
+      return { saved: parseResume(raw), back, gravity: gravity.value }
+    } finally {
+      session.dispose()
+      net.dispose()
+      params.set(gravity.def.id, gravity.def.default, 'remote')
+    }
+  }
+
+  it('brings a host back to the settings they changed', () => {
+    const { saved, back, gravity } = closeAs(1)
+    expect(saved?.wasHost).toBe(true)
+    expect(back).not.toBeNull()
+    expect(gravity).toBe(3)
+  })
+
+  it('never brings a guest back to settings of their own', () => {
+    const { saved, back, gravity } = closeAs(2)
+    expect(saved?.wasHost).toBe(false)
+    expect(back).not.toBeNull()
+    expect(gravity).toBe(params.get('world.gravity')!.def.default)
   })
 })

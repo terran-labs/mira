@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -31,7 +32,7 @@ import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
-import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
+import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -452,12 +453,14 @@ export class Caverns implements System {
      * more to compile (#762). Other worlds keep the shipped look.
      */
     private readonly groundMaterial: () => THREE.Material | null = () => null,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   /** The terrain made its materials anew (a clipmap rebuild): every mesh wearing the ground takes the new one. */
@@ -911,8 +914,17 @@ export class Caverns implements System {
   }
 
   private buildFarEntry(c: CavernPlacement): CavernEntry {
-    const data = this.sampler.data
-    const farVol = buildCavernVolume(data, c, 2)
+    return this.addFarEntry(c, buildCavernVolume(this.sampler.data, c, 2))
+  }
+
+  private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
+    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    yield
+    this.addFarEntry(c, volume)
+    yield
+  }
+
+  private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
@@ -1038,6 +1050,10 @@ export class Caverns implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
@@ -1062,12 +1078,12 @@ export class Caverns implements System {
         const d2 = wx * wx + wz * wz
         if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
       }
-      this.buildFarEntry(caverns[nearestIdx])
+      yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i !== nearestIdx) this.pendingFar.push(caverns[i])
       }
     } else {
-      for (const c of caverns) this.buildFarEntry(c)
+      for (const c of caverns) yield* this.farEntrySteps(c)
     }
     this.sunCursor = 0
     this.lastSyncX = NaN

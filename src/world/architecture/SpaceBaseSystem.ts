@@ -13,6 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { horizonState, markStaticCurveTree } from '../curve'
@@ -45,6 +46,7 @@ import {
   type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
+import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -127,6 +129,8 @@ export class SpaceBaseSystem implements System {
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
+  private humSites: BaseHumSite[] = []
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -153,6 +157,7 @@ export class SpaceBaseSystem implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly streamColliders = false,
+    deferBuild = false,
   ) {
     this.group.name = 'space-bases'
     this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
@@ -160,7 +165,7 @@ export class SpaceBaseSystem implements System {
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   setDrawDistance(distance: number): void {
@@ -229,7 +234,13 @@ export class SpaceBaseSystem implements System {
     return tris
   }
 
+  /** How near the listener is to a base and whether they are under a dome (#850). Allocates nothing. */
+  humAt(p: { x: number; y: number; z: number }, out: BaseHumSample): BaseHumSample {
+    return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
+  }
+
   private clear(): void {
+    this.humSites = []
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -341,6 +352,11 @@ export class SpaceBaseSystem implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  /** `rebuild`, a piece at a time. It pauses only where a base has nothing yet that `clear` would miss. */
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
@@ -358,7 +374,10 @@ export class SpaceBaseSystem implements System {
       const isArrival = p === arrival
       const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
       const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+      yield
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
+      const hum = baseHumSite(p, plan)
+      if (hum) this.humSites.push(hum)
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -388,6 +407,7 @@ export class SpaceBaseSystem implements System {
         // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
         // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
         const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        yield
         refBuilt = built3
         initLod = 3
         lodTris[3] = built3.triangleCount
@@ -419,8 +439,11 @@ export class SpaceBaseSystem implements System {
         // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
         // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
         const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
+        yield
         const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
+        yield
         const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
+        yield
         const builtByLod = [null, built1, built2, built3] as const
         refBuilt = built1
         initLod = Math.max(1, this.minLod) as SpaceBaseLod
