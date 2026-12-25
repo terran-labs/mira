@@ -1388,7 +1388,7 @@ export class Inspector {
     this.rows.set(def.id, { row, sync, def })
     return row
   }
-  /** Swap a row's number for a text field, preselected. Enter or leaving commits; Escape cancels. */
+  /** Swap a row's number for a text field, preselected. Enter or leaving commits changed text; Escape cancels. */
   private edit(def: PropertyDef, number: HTMLButtonElement): void {
     if (number.disabled || number.hidden) return
     this.editing?.finish(true, false)
@@ -1414,7 +1414,9 @@ export class Inspector {
     }
     const finish = (commit: boolean, refocus: boolean) => {
       if (done) return
-      if (commit) {
+      // Text nobody changed is not an edit: the value may sit off the step grid, and committing it would
+      // move it, for the whole room when the setting is shared (#971).
+      if (commit && field.value !== before) {
         // A percentage field holds the number without its sign; parseEdit reads "60%" as 0.6.
         const typed = percent && !/%\s*$/.test(field.value) ? `${field.value.trim()}%` : field.value
         const typedValue = parseEdit(typed, shownDef(def)), value = typedValue === null ? null : storedValue(def, typedValue)
