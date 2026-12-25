@@ -105,7 +105,7 @@ const FOOTSTEP_HEARING = 35
 const UI_TRANSIENT_LIMIT = TRANSIENT_LIMIT - 2
 import { synthMaterialize, synthMaterializeDrop, synthZorbPulse, type MaterializeVoice } from './VehicleCues'
 import type { SurfaceKind } from '../world/terrain/surface'
-import { synthHoverJump } from './VehicleCues'
+import { synthHoverJump, synthHoverLanding } from './VehicleCues'
 import {
   WorldAudio, lavaProximity, sampleAlpineAscentAmbience,
   type AlpineAscentAmbience, type AudioTerrain, type WorldAudioMix,
@@ -1867,7 +1867,7 @@ export class GameAudio implements System {
     if (v.kind === 'hovercraft') {
       // This history belongs to the current listener's vehicle record. A newly audible bot
       // starts with its present sequence, so a jump from before it entered range stays silent.
-      const jump: typeof next & { sequence?: number; lastJumpAt?: number } = next
+      const jump: typeof next & { sequence?: number; lastJumpAt?: number; landings?: number; lastLandingAt?: number } = next
       const seq = v.object.userData.hoverJumpSeq ?? 0
       const advanced = jump.sequence !== undefined && seq > jump.sequence
       jump.sequence = seq
@@ -1880,6 +1880,23 @@ export class GameAudio implements System {
         if (air && hull && this.engine) {
           jump.lastJumpAt = now
           const stop = synthHoverJump(this.context, air, hull, this.engine.noise, () => this.cueStops.delete(stop), effectsVolume.value)
+          this.cueStops.add(stop)
+        }
+      }
+      // A touchdown on the cushion after a real drop (#1159), counted by the craft itself: Hovercraft.watchLanding.
+      const landings = v.object.userData.hoverLandSeq ?? 0
+      const landed = jump.landings !== undefined && landings > jump.landings
+      jump.landings = landings
+      if (landed && this.enabled && !this.paused && !v.zorbed && now - (jump.lastLandingAt ?? -Infinity) >= .5) {
+        jump.lastLandingAt = now
+        const speed = v.object.userData.hoverLandSpeed ?? 0
+        // The cushion gives where wheels do not, so it is felt half as hard as the same landing on tyres.
+        if (v === this.local) hapticPulse(landingFeel(speed) * .5)
+        const remote = this.remote.get(v)?.panner
+        const air = v === this.local ? this.airMix?.filter : remote
+        const hull = v === this.local ? this.worldOut : remote
+        if (air && hull && this.engine && this.context?.state === 'running' && effectsVolume.value > 0 && this.cueStops.size < ACTION_TRANSIENT_LIMIT) {
+          const stop = synthHoverLanding(this.context, air, hull, this.engine.noise, impactStrength(speed), () => this.cueStops.delete(stop), effectsVolume.value)
           this.cueStops.add(stop)
         }
       }

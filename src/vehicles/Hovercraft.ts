@@ -6,7 +6,7 @@ import type { Game } from '../core/Game'
 import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
-import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
+import { hoverJumpFeedback, hoverLandingDrop, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { hoverLowGravityDrive, hoverSkidFriction, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
@@ -378,6 +378,9 @@ export class Hovercraft extends Vehicle {
   private creep = false
   get creeping(): boolean { return this.creep }
   private landingFlare = 0
+  /** Seconds the pads have carried next to nothing, and the speed the craft was closing on the ground at when they last did (#1159). */
+  private offCushion = 0
+  private closing = 0
   private lastRemoteSpecial = false
   private hitStructure = false
   private remoteSpecialSynced = false
@@ -657,7 +660,7 @@ export class Hovercraft extends Vehicle {
     const forces=this.padForces
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.clearSubDiveTransition();this.returningToHover=false;this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
+    if(this.zorbed){this.clearSubDiveTransition();this.returningToHover=false;this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;this.offCushion=0;forces.fill(0);return}
     if (!this.specialSynced || this.wasZorbed) {
       this.lastSpecial = this.input.special
       this.specialSynced = true
@@ -740,6 +743,7 @@ export class Hovercraft extends Vehicle {
         this.wheelsGrounded = 0
         this.airBlend = 0
         this.airTime = 0
+        this.offCushion = 0
         this.yawCmd = 0
         this.yawBrakeRelease = false
         this.lastRevEngage = 0
@@ -920,6 +924,7 @@ export class Hovercraft extends Vehicle {
     } else {
       alt = this.verticalGap(pos.x, pos.y, pos.z, this.groundNormal)
     }
+    this.watchLanding(dt, cushion, inLiquid || this.hitLiquid, v, rootScale)
     const airTarget = hoverAirTarget(alt, cushion, inLiquid, DEFAULT_HOVER_TRANSITION)
     this.airBlend = inLiquid ? 0 : stepHoverAirBlend(this.airBlend, airTarget, dt, DEFAULT_HOVER_TRANSITION)
     const lead = (hoverLandingLead.value * DEFAULT_HOVER_TRANSITION.leadScale) / rootScale
@@ -1335,6 +1340,27 @@ export class Hovercraft extends Vehicle {
     // The base constructor tints before the body exists.
     this.study?.setColors(this.colors.body,this.colors.accent,this.colors.trim)
   }
+  /**
+   * Counts a touchdown on the cushion (#1159). The pads catch the craft over about ten steps, too softly for the
+   * crash rule, so it is found here: they take the weight again after real time off it, over ground, not liquid.
+   */
+  private watchLanding(dt: number, cushion: number, liquid: boolean, v: THREE.Vector3, rootScale: number): void {
+    if (liquid) { this.offCushion = 0; return }
+    if (cushion < .15) {
+      this.offCushion += dt
+      this.closing = -v.dot(this.groundNormal)
+      return
+    }
+    // Still being caught. A brush in passing, over a crest or a kerb, does not end the drop as a landing.
+    if (cushion < .98) return
+    const least = hoverLandingDrop.value * Math.max(4, hoverJumpSpeed.value) * rootScale
+    if (this.offCushion > .35 && least > 0 && this.closing > least) {
+      this.object.userData.hoverLandSpeed = this.closing
+      this.object.userData.hoverLandSeq = (this.object.userData.hoverLandSeq ?? 0) + 1
+    }
+    this.offCushion = 0
+  }
+
   private startJumpFeedback(): void {
     if (this.zorb.followsRemotePose) {
       if (this.remoteJumpWait > 0) return
@@ -1541,6 +1567,7 @@ export class Hovercraft extends Vehicle {
     this.planeViewDeflection = 0
     this.remoteJumpWait = 0
     this.object.userData.hoverJumpWash = 0
+    this.offCushion = 0
     this.wingsOpen = false
     this.remoteWasSub = false
     this.lastRenderedSub = false

@@ -935,6 +935,14 @@ export const hoverJumpFeedback = defineParam<boolean>({
   id: 'hover.jumpFeedback', label: 'Jump sound and grass wash', group: 'Hovercraft',
   scope: 'client', default: true,
 })
+/**
+ * A hovercraft coming down on its cushion after a real drop is heard, and felt on a phone that vibrates (#1159).
+ * The least fall is counted in its own hops, so an ordinary jump on level ground stays quiet at any gravity.
+ */
+export const hoverLandingDrop = defineParam<number>({
+  id: 'hover.landingDrop', label: 'Landing heard above (its own hops, 0 is never)', group: 'Hovercraft',
+  scope: 'client', default: 1.2, min: 0, max: 3, step: 0.05,
+})
 export const hoverJumpGrassRadius = defineParam<number>({
   id: 'hover.jumpGrassRadius', label: 'Jump wash extra grass radius (m)', group: 'Hovercraft',
   scope: 'client', default: 4.5, min: 0, max: 12, step: 0.5,
