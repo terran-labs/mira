@@ -16,6 +16,7 @@ export type PufferJoints = ReturnType<typeof pufferJoints>
 export type PufferSkin = ReturnType<typeof pufferSkin>
 
 const ivory = color(0xffefc7), honey = color(0xe9a049), umber = color(0x966537)
+const crease = color(0x482b26)
 const lagoon = color(0x386661), kelp = color(0x193a40), pupil = color(0x0d1926)
 
 const fan: Paint = (_p, top, side, t) => mix(honey, ivory,
@@ -35,7 +36,16 @@ const spots: Paint = (p, top, side, t) => {
   const back = 1 - smooth(Math.abs(p.x + .049 - .019*arc), .004, .024)
   const front = 1 - smooth(Math.abs(p.x - .027 - .011*arc), .006, .023)
   const bands = Math.max(back,front) * smooth(top,-.39,.28)
-  return base.lerp(ivory, .89*bands*(1-dark*.62))
+  base.lerp(ivory, .89*bands*(1-dark*.62))
+
+  // The last ring closes the two lips on a narrow, dark seam.
+  if (t === 1) return crease
+  if (p.x > .09) {
+    const lip = mix(ivory, honey, .24 + .54*smooth(top,-.7,.6))
+    base.lerp(lip, smooth(p.x,.09,.097))
+    base.lerp(crease, smooth(p.x,.094,.098)*smooth(Math.abs(side),.8,1))
+  }
+  return base
 }
 
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
@@ -55,10 +65,10 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     [-.069,.008,0,.025,.021],[-.052,.006,0,.044,.04],[-.031,.003,0,.059,.056],
     [-.008,.001,0,.068,.064],[.017,0,0,.07,.066],[.039,0,0,.065,.061],
     [.056,.001,0,.055,.051],[.071,.002,0,.04,.039],[.082,.003,0,.024,.028],
-    [.088,.005,0,.016,.022],[.091,.005,0,.012,.017],[.095,.005,0,.007,.012],
+    [.090,.005,0,.013,.018],[.095,.005,0,.006,.012],
+    [.0974,.005,0,.003,.0105],[.098,.005,0,.0009,.009],
   ], spots, { rings: 23, steps: 2, fixedUp: [0,1,0] })
   for (const s of sides) {
-    body.oval([.093,.005+s*.004,0],[.006,.004,.011],s > 0 ? honey : ivory,0,7,'only')
     body.loft([[-.056,.007+s*.025,0,.01,.004],[-.059,.007+s*.04,0,.009,.003],
       [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
     fan, { rings: 8, steps: 1, near: true })
