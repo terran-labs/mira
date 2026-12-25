@@ -56,7 +56,7 @@ const ink = color(0x192e43), cape = color(0x364d65), silver = color(0x99b6c5), p
 
 // A shallow smile in metres. The shrinking beak would pull a line drawn
 // at a constant fraction of the section down where it meets the forehead.
-const mouth = (x: number) => -.041 + .014 * (1 - smooth(x, .48, .662)) + .005 * smooth(x, .685, .843)
+const mouth = (x: number) => -.041 + .014 * (1 - smooth(x, .455, .707)) + .005 * smooth(x, .699, .843)
 const opening = (dx: number) => .0083 * Math.max(.16, Math.max(0, 1 - (dx / .014) ** 2) ** .7)
 
 function latitude(angle: number, around: number, x: number, y: number, height: number) {
@@ -74,7 +74,10 @@ function latitude(angle: number, around: number, x: number, y: number, height: n
     if (i < row) {
       const h = opening(dx)
       const lids = [-h - .002, -h + .00085, h - .00085, h + .002]
-      if (around >= 32) lids.push(h + .006, .021)
+      // An unpainted row above the lid keeps its shadow off the forehead.
+      const outer = .015 + .0035 * bell(dx / .012)
+      if (around >= 24) lids.push(outer)
+      if (around >= 32) lids.push(outer + .007)
       const last = row - 1 - lids.length
       const brow = Math.acos(.24)
       const socket = i < last ? brow * i / (last - 1) :
@@ -96,9 +99,15 @@ function contour(p: THREE.Vector3, _top: number, side: number, level: number) {
   if (abs(dx) > .066 || abs(dy) > .04) return
   const edge = abs(dy) - opening(dx)
   const socket = .0031 * bell(dx / .034) * bell((dy - .003) / .018)
-  const fold = .0008 * bell((edge - .005) / .002) * bell(dx / .022)
-  const globe = centre.z + Math.sqrt(Math.max(0, radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2))
-  const rim = Math.max(abs(p.z) + socket - fold, globe + .0021)
+  const fold = .00045 * bell((edge - .005) / .002) * bell(dx / .022)
+  // Continue the outer surface along its tangent. A flat continuation
+  // would extend to the beak, leaving a step in the smile below the eye.
+  const round = radius ** 2 - (p.x - centre.x) ** 2 - (p.y - centre.y) ** 2
+  const cap = .009
+  const globe = centre.z + (round > cap * cap ? Math.sqrt(round) : (round + cap * cap) / (2 * cap))
+  const cheek = abs(p.z) + socket - fold
+  const join = Math.max(0, .004 - abs(cheek - globe - .0021))
+  const rim = Math.max(cheek, globe + .0021) + join * join / .016
   const tuck = (1 - smooth(abs(dx), .011, .015)) * (1 - smooth(edge, -.0009, .0017))
   p.z = Math.sign(side) * lerp(rim, globe - .002, tuck)
 }
@@ -109,17 +118,19 @@ function spinner(mark: number): Paint {
     const back = .46 - (.37 + .06*mark)*Math.exp(-10*(x+.12)**2) + .19*smooth(-x,.35,1)
     const belly = -.54 + .13*smooth(-x,.3,1) + .13*smooth(x,.31,.66)
     const flank = mix(pearl,silver,smooth(top,belly-.23,belly+.29))
-    const skin = mix(flank,cape,smooth(top,back-.16,back+.13))
+    const skin = mix(flank, cape, clamp(.5 + (top - back) * 1.52, 0, 1))
     const chin = mix(pearl,silver,smooth(top,-.88,-.28))
     const beak = mix(chin,cape,smooth(top,-.24,.47))
     const lip = bell((p.y - mouth(x)) / .00115) * smooth(x, .474, .502)
     const crease = smooth(top,.45,.91)*(1-smooth(Math.abs(x-.636),.003,.026))
     const dx = x - eyeX, dy = p.y - eyeY
-    const socket = bell(dx / .034) * bell(dy / .022)
-    const lid = bell((abs(dy) - opening(dx)) / .0022) * (1 - smooth(abs(dx), .01, .019))
-    const mask = Math.max(.52 * socket + .39 * lid, lip, .3 * crease, .62 * smooth(x, .81, .846))
-    const edge = dy + opening(dx) + .002
-    const lower = .17 * bell(edge / .0019) * (1 - smooth(abs(dx), .009, .018))
+    const gap = opening(dx)
+    const socket = bell(dx / .03) * bell(dy / .012) * (1 - smooth(dy - gap, .0008, .007))
+    const lid = bell((abs(dy) - gap) / .0018) * (1 - smooth(abs(dx), .01, .019))
+    const stripe = .47 * bell((dy - .224 * dx) / .022) * smooth(x, .182, .252) * (1 - smooth(x, .392, .49))
+    const mask = Math.max(.42 * socket + .35 * lid, stripe, lip, .3 * crease, .62 * smooth(x, .81, .846))
+    const edge = dy + gap + .002
+    const lower = .09 * bell(edge / .0017) * (1 - smooth(abs(dx), .009, .018))
     return mix(mix(skin,beak,smooth(x,.59,.68)),ink,mask).lerp(pearl, lower)
   }
 }
@@ -193,7 +204,7 @@ function cornea(n: number) {
   const g = new THREE.SphereGeometry(radius, n, angles.length - 1, 0, 2 * PI, 0, PI / 2)
   const { position, normal, uv } = g.attributes
   const shades = new THREE.Float32BufferAttribute(new Float32Array(3 * position.count), 3)
-  const pupil = color(0x100f19), brown = color(0x754125), glint = color(0xdceff5)
+  const pupil = color(0x030507), brown = color(0x492f1c), glint = color(0xdceff5)
   for (let i = 0; i < position.count; i++) {
     const angle = angles[Math.floor(i / (n+1))]
     const a = 2 * PI * (i % (n+1)) / n
@@ -205,7 +216,9 @@ function cornea(n: number) {
     uv.setXY(i, 0, 0)
     const gold = (.78 + .16 * sin(9 * a) + .06 * cos(13 * a)) * (.83 - .32 * y)
     const shade = mix(pupil, brown, smooth(angle, .36, .43) * (1 - smooth(angle, .6, .72)) * gold)
-    if (spot) shade.lerp(glint, .86 * bell(angle / .071))
+    // The outer glint ring shares long triangles with the pupil. End the
+    // light here or even a faint glow will wash across the black centre.
+    if (spot) shade.lerp(glint, .86 * bell(angle / .071) * (1 - smooth(angle, .077, .12)))
     shades.setXYZ(i, shade.r, shade.g, shade.b)
   }
   g.setAttribute('color', shades)
