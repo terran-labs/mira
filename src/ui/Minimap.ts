@@ -72,7 +72,7 @@ export function mapScroll(c: number, size: number, pixels: number): number {
  * out from a map no brighter than MAP_LUMA[1].
  */
 export const MAP_LUMA = [.16, .55] as const
-type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKindAt'>
+type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'viewHeightAt' | 'mapColourAt' | 'liquidKindAt'>
 /**
  * The map's picture, sampled once per world (and again when its sea changes); drawing marks
  * never resamples. With Terrain.mapColourAt it is the world's own colours under a hillshade
@@ -94,7 +94,8 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
     const row = z * pixels
     for (let x = 0; x < pixels; x++) {
       const wx = ((x + .5) * invPixels - .5) * size
-      const value = terrain.heightAt(wx, wz)
+      // From above, shade the hill over a magma chamber. The heightfield there is its buried floor.
+      const value = terrain.viewHeightAt?.(wx, wz, Infinity) ?? terrain.heightAt(wx, wz)
       const height = Number.isFinite(value) ? value : 0
       heights[row + x] = height
       if (height < min) min = height

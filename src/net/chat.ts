@@ -51,7 +51,7 @@ export type ChatListener = (line: ChatLine) => void
 
 export class ChatChannel {
   readonly lines: ChatLine[] = []
-  /** Player ids muted on this screen, for this session. */
+  /** Player ids muted on this screen, while in this room. */
   readonly muted = new Set<number>()
   private readonly shown = new Set<ChatListener>()
   private readonly heard = new Set<ChatListener>()
@@ -211,6 +211,18 @@ export class ChatChannel {
     if (!lost.length || this.disposed) return
     this.note('The connection dropped before the room had your last line.')
     this.giveBack(lost)
+  }
+
+  /**
+   * Another room: its players are other people under the same small ids, so the mutes and the
+   * log of the last one go (#985). A reconnect to the same room keeps both.
+   */
+  newRoom(): void {
+    this.clearPendingEcho()
+    this.refusedUntil = 0
+    this.lines.length = 0
+    this.muted.clear()
+    for (const l of this.changed) l()
   }
 
   /** Forget lines still unanswered, without a word, when leaving or switching rooms. */

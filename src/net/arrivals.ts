@@ -32,7 +32,7 @@ export interface ParkableVehicle {
  * mounts out of sight, so a person is never shown a stand-in that then changes in front of the
  * player. Bounded: a request that never answers shows the stand-in after the limit.
  */
-function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
+export function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
   if (!vehicle.mountsUnseen || vehicle.bodyReady !== false || !vehicle.waitForCoveredBody || !runningGame(vehicle)) return null
   return settled(vehicle.waitForCoveredBody())
 }
@@ -87,34 +87,24 @@ export class RemoteArrivals {
   /**
    * A waiting remote's vehicle was rebuilt (a change of kind): park the new one in the old
    * one's place in the queue. The old one has been disposed and must never be touched again.
+   * The new one's own body is waited for: the old body being ready says nothing about it (#1092).
    * True when the remote was waiting (the caller then shows nothing itself).
    */
   replace(id: number, vehicle: ParkableVehicle): boolean {
     const list = this.waiting
     for (let i = 0; i < list.length; i++) {
       if (list[i].id === id) {
-        list[i].vehicle = vehicle
+        const body = bodyWait(vehicle)
         vehicle.setParked(true)
+        if (!body) { list[i].vehicle = vehicle; return true }
+        // A fresh entry, so the old body's wait can no longer mark this one ready.
+        const entry: Waiting = { id, vehicle, person: list[i].person, ready: false }
+        list[i] = entry
+        void body.then(() => { entry.ready = true })
         return true
       }
     }
     return false
-  }
-
-  /**
-   * A shown remote's vehicle was rebuilt (a change of kind or configuration). When the new one's
-   * body is still on its way it waits here as a person does, and is revealed once it has mounted.
-   * True when it now waits (the caller then shows nothing itself).
-   */
-  admitForBody(id: number, vehicle: ParkableVehicle, person: boolean): boolean {
-    const body = bodyWait(vehicle)
-    if (!body) return false
-    this.drop(id)
-    vehicle.setParked(true)
-    const entry: Waiting = { id, vehicle, person, ready: false }
-    this.waiting.push(entry)
-    body.then(() => { entry.ready = true })
-    return true
   }
 
   /** The remote left. If it was still waiting it is forgotten; the caller disposes its vehicle. */
