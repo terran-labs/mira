@@ -22,7 +22,7 @@ import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '..
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
-import { applyBubbleRide, newBubbleRide, RAISE, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
+import { applyBubbleRide, CLIMB, newBubbleRide, RAISE, stepBubbleRide, turnRate, wayAhead, type Heading } from '../../src/world/creatures/bubbleRide'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
@@ -997,6 +997,91 @@ it('let no leg snap as they change from their own stride to making way and back'
   expect(met, 'frames with a hoof in the air for making way while its own stride has the foot up').toBeGreaterThan(500)
 }, 60_000)
 
+it('put no hoof somewhere else at once as their bubble picks them up and sets them down, or as a bound ends', () => {
+  // On level ground, with the bubble on as it is in the game, at any moment of a band's round. In frames this short no hoof goes far, so one
+  // that is drawn elsewhere in the next has jumped: with the field's pick-up it was .35 m, set down .15 m, all of it seen by whoever drives by.
+  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), level: CreatureGround = () => 0, epoch = 1_800_000_000, dt = 1 / 240
+  const own = newCreaturePose(4), pose = newCreaturePose(4), was = newCreaturePose(4), ownWas = newCreaturePose(4), { members, cycle } = plan.groups[0]
+  // As the game has it, across the edge of the map.
+  const wraps = (from: number, to: number) => wrapDelta(from, to, data.size)
+  const drives = [[2, 3, Infinity], [6, 3, Infinity], [.3, 6, Infinity], [3, 3, 7]] as const
+  let lifted = 0, set = 0, leapt = 0
+  for (const [m, member] of members.entries()) {
+    const { species, scale } = member.spec, worst = { along: 0, up: 0, body: 0 }, says = { along: '', up: '', body: '' }
+    for (let from = epoch + m; from < epoch + cycle; from += 13) for (const [d, [speed, near, leaves]] of drives.entries()) {
+      const ride = newBubbleRide(), side = (from - epoch) % 2 ? 1 : -1
+      creaturePose(plan, 0, m, from + 3, level, own)
+      const { hx, hz } = own, gx = own.x + .4 * hx, gz = own.z + .4 * hz
+      let up = false, bound = false
+      for (let k = 0; k < 10 / dt; k++) {
+        // It drives past, or it stops beside them and backs off again.
+        const t = k * dt, parks = leaves < Infinity, v = !parks || t < near ? speed : t < leaves ? 0 : -speed, gone = !parks || t < near ? speed * (t - near) : t < leaves ? 0 : -speed * (t - leaves)
+        for (const at of [own, pose]) creaturePose(plan, 0, m, from + t, level, at)
+        const { x: beforeX, z: beforeZ } = ride, high = ride.lift
+        if (stepBubbleRide(ride, pose, { legs: species.legs, walk: species.walk, radius: species.radius * scale, scale, ahead: goatAhead.def.default, pace: goatPace.def.default, least: goatHeed.def.default, field: true },
+          [{ id: 7, x: gx - side * hz * gone, y: 0, z: gz + side * hx * gone, vx: -side * hz * v, vz: side * hx * v, hull: 2 }], k ? dt : 0, wraps, () => 0)) applyBubbleRide(ride, member, level, pose)
+        const carried = Math.hypot(ride.x - beforeX, ride.z - beforeZ) + Math.abs(ride.lift - high)
+        lifted += Number(!up && ride.lift > 0); set += Number(up && ride.lift === 0); up = ride.lift > 0
+        const leaps = own.moving && own.gait?.bound !== undefined
+        leapt += Number(bound && !leaps && (ride.x !== 0 || ride.z !== 0)); bound = leaps
+        const note = (kind: keyof typeof worst, far: number, i?: number) => { if (far > worst[kind]) { worst[kind] = far; says[kind] = `drive ${d}, side ${side}, ${from - epoch} s into its round, at ${t.toFixed(3)} s${i === undefined ? '' : `, hoof ${i}`}, lift ${ride.lift.toFixed(3)}` } }
+        if (k > 1) {
+          note('body', Math.abs(pose.y - was.y) - Math.abs(own.y - ownWas.y) - carried)
+          for (const [i, foot] of pose.feet.entries()) {
+            const then = was.feet[i], mine = own.feet[i], before = ownWas.feet[i], swung = Math.hypot(mine.x - before.x, mine.y - before.y, mine.z - before.z)
+            note('along', Math.hypot(foot.x - then.x, foot.z - then.z) - swung - carried, i); note('up', Math.abs(foot.y - then.y) - swung - carried, i)
+          }
+        }
+        for (const [from, to] of [[pose, was], [own, ownWas]] as const) { to.y = from.y; for (const [i, { x, y, z }] of from.feet.entries()) Object.assign(to.feet[i], { x, y, z }) }
+      }
+    }
+    // A hoof that steps for a goat in a hurry goes nine metres a second at most, and up at two.
+    expect.soft(worst.along, `metres a hoof of goat ${m} jumps, ${says.along}`).toBeLessThan(12 * dt)
+    expect.soft(worst.up, `metres a hoof of goat ${m} jumps up or down, ${says.up}`).toBeLessThan(5 * dt)
+    expect.soft(worst.body, `metres the body of goat ${m} jumps up or down, ${says.body}`).toBeLessThan(5 * dt)
+  }
+  expect(lifted, 'times they were picked up').toBeGreaterThan(20)
+  expect(set, 'times they were set down').toBeGreaterThan(20)
+  expect(leapt, 'times they came out of a bound off their place').toBeGreaterThan(5)
+}, 60_000)
+
+it('are drawn in the middle of their own step when first seen beside somebody, and are done with it when they stand at home again', () => {
+  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), level: CreatureGround = () => 0, epoch = 1_800_000_000
+  const own = newCreaturePose(4), pose = newCreaturePose(4), { members, cycle } = plan.groups[0], wraps = (from: number, to: number) => wrapDelta(from, to, data.size)
+  let seen = 0, rested = 0
+  for (const [m, member] of members.entries()) {
+    const { species, scale } = member.spec
+    const goat = { legs: species.legs, walk: species.walk, radius: species.radius * scale, scale, ahead: goatAhead.def.default, pace: goatPace.def.default, least: goatHeed.def.default, field: false }
+    let most = 0, says = '', busy = ''
+    for (let from = epoch; from < epoch + cycle; from += .37) {
+      for (const at of [own, pose]) creaturePose(plan, 0, m, from, level, at)
+      if (own.feet.every(foot => foot.stance)) continue
+      const ride = newBubbleRide()
+      seen++
+      if (stepBubbleRide(ride, pose, goat, [{ id: 7, x: own.x - 4 * own.hz, y: 0, z: own.z + 4 * own.hx, vx: 3 * own.hz, vz: -3 * own.hx, hull: 2 }], 1 / 60, wraps, () => 0)) applyBubbleRide(ride, member, level, pose)
+      for (const [i, foot] of pose.feet.entries()) { const mine = own.feet[i], far = Math.hypot(foot.x - mine.x, foot.y - mine.y, foot.z - mine.z); if (far > most) { most = far; says = `${(from - epoch).toFixed(2)} s into its round, hoof ${i}` } }
+    }
+    expect.soft(most, `metres a hoof of goat ${m} is off its own step at first sight, ${says}`).toBeLessThan(.02)
+    // A bubble that is thought to be still making way does not flash when it is touched.
+    for (let from = epoch + 5 * m; from < epoch + 2 * cycle; from += 20) for (const speed of [3, 6]) {
+      const ride = newBubbleRide()
+      creaturePose(plan, 0, m, from + 3, level, own)
+      const { x, z, hx, hz } = own
+      let home = 0
+      for (let k = 0; k < 24 / FRAME; k++) {
+        const t = k * FRAME, gone = speed * (t - 3)
+        creaturePose(plan, 0, m, from + t, level, pose)
+        const on = stepBubbleRide(ride, pose, goat, [{ id: 7, x: x + .4 * hx - hz * gone, y: 0, z: z + .4 * hz + hx * gone, vx: -hz * speed, vz: hx * speed, hull: 2 }], k ? FRAME : 0, wraps, () => 0)
+        home = !pose.moving && ride.x === 0 && ride.z === 0 && t > 8 ? home + FRAME : 0
+        if (home > 3) { rested++; if (on) busy ||= `${from - epoch} s into its round, ${speed} m/s, at ${t.toFixed(2)} s` }
+      }
+    }
+    expect.soft(busy, `goat ${m} is still making way`).toBe('')
+  }
+  expect(seen, 'moments with a hoof in the air').toBeGreaterThan(100)
+  expect(rested, 'frames they stood at home').toBeGreaterThan(1000)
+}, 60_000)
+
 it('keep their height while they walk on turned aside, and do not sink to hooves their stride has left behind', () => {
   // On level ground, with someone who drives up beside them and stops, at every few seconds of a band's round. A leg that
   // cannot reach its hoof pulls the body down. Twice what its own walk lifts a hoof is as much as a hurried step may cost.
@@ -1368,9 +1453,9 @@ it('are carried clear in their bubble when a Buggy is driven right at them, and 
       expect(through, `${name} at ${speed} m/s, off the line of the Buggy`).toBeGreaterThan(1.2)
       // Its field shows as it picks each of them up, and is dark for the rest of the ride.
       expect(flashes, `${name} at ${speed} m/s, flashes`).toBeLessThanOrEqual(names.length)
-      // Over the ground, and up or down it: a ledge is steep on both sides.
+      // Over the ground, and up or down it, where a ledge is steep on both sides: never faster than its bubble goes up over rock.
       expect(fastest, `${name} at ${speed} m/s does not jump`).toBeLessThan(11)
-      expect(climb, `${name} at ${speed} m/s does not shoot up or down`).toBeLessThan(5)
+      expect(climb, `${name} at ${speed} m/s does not shoot up or down`).toBeLessThan(CLIMB + RAISE)
       // Gone, and the goat comes back down on the ground.
       for (let i = 0; i < 120; i++) drive(buggy.x + .5, buggy.z, 10, 0)
       expect(Math.abs(body.position.y - worlds.get(SEEDS[0])!.ground(body.position.x, body.position.z)), `${name} is down again`).toBeLessThan(.45)

@@ -15,13 +15,16 @@ import { REACH, creatureHip, legReach, settlePose, type CreatureGround, type Cre
 /** One hoof: how far it is off the place its pose gives it, and how far into a step, 1 on the ground. */
 interface Hoof {
   x: number; z: number; step: number
-  /** The print it stands on or lifted from, and the one it is on its way to, in the world. */
+  /** The print it stands on or lifted from, and the one it is on its way to, in the world: of one that goes with its own stride, off that stride's. No number until that is reckoned. */
   px: number; pz: number; toX: number; toZ: number
   /** How far off where it is reckoned to land that is, since its own walk began or ended under it: no hoof changes its mind in the air. */
   offX: number; offZ: number
   /** Whether it steps by the stride of the goat making way. If not it goes with its own stride, and in the air changes from
-   * `fromX`, `fromZ` off that to where it is wanted, from `late` into the swing on. */
+   * `fromX`, `fromZ` off that to where it is wanted. Either way it sets about that `late` into the swing, not at once. */
   free: boolean; fromX: number; fromZ: number; late: number
+  /** How far into the swing it was when it came off the ground, going with its own stride, or changed to the other. That much
+   * higher or lower than this one has it there it was, `over`, metres, and is less and less until it lands. */
+  since: number; over: number
 }
 
 /** How far a goat is off its place, metres, how high its bubble holds it, and whose vehicle it is making way for. */
@@ -55,7 +58,7 @@ export interface BubbleRide {
 export const newBubbleRide = (): BubbleRide => ({
   x: 0, z: 0, lift: 0, y: 0, side: 1, hx: 1, hz: 0, round: false, carried: false, idle: 0, rest: 0, turn: 0, aim: 0, px: NaN, pz: NaN, vx: 0, vz: 0, spin: 0, holds: Infinity,
   lead: 0, walks: false, strides: 0, hisX: NaN, hisZ: NaN, bends: 0,
-  hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, step: 1, px: NaN, pz: NaN, toX: 0, toZ: 0, offX: 0, offZ: 0, free: false, fromX: 0, fromZ: 0, late: 0 })),
+  hooves: Array.from({ length: 4 }, () => ({ x: 0, z: 0, step: 1, px: NaN, pz: NaN, toX: 0, toZ: 0, offX: 0, offZ: 0, free: false, fromX: 0, fromZ: 0, late: 0, since: 0, over: 0 })),
 })
 
 /** What there is to know of a goat besides its pose. */
@@ -158,12 +161,17 @@ const STRETCH = .3, QUICK = 3
 const SQUARES = .6, CATCH = .25
 /** How soon a turn of its own way is taken up, a share a second. */
 const SOON = 12
+/** How far behind its place a hoof of unit scale may trail in the bubble, metres, and how fast one left further behind is brought in, metres a second. */
+const TRAILS = .12, GATHERS = 2.5
+/** The fastest that the place a hoof in the air is to land may move, metres a second, for what is reckoned anew at once is no reason to jump;
+ * and how fast one goes that changes over with little of its step left. */
+const SHIFTS = 5, HURRIES = 4
 /** The fastest a bubble goes, metres a second, and how long it keeps hold once the goat could stand clear by itself, seconds. */
 const OUT = 9, HOLD = .5
-/** How high it floats, metres, how fast it comes down into a drop it is carried over, and goes up a step in the rock, metres a second. */
-const LIFT = .3, SINK = 1.2, CLIMB = 4
-/** How fast it is raised to that height, metres a second. */
-export const RAISE = 1
+/** How high it floats, metres, and how fast it comes down into a drop it is carried over, metres a second. */
+const LIFT = .3, SINK = 1.2
+/** How fast it is raised to that height, and how fast it goes up a step in the rock, metres a second. */
+export const RAISE = 1, CLIMB = 4
 /** How close two of them stand side by side, as a share of the room their bodies take. */
 const ABREAST = .9
 /** The tightest circle a goat supposes a vehicle will go on round, one over metres. */
@@ -189,6 +197,14 @@ const OWN = .5, PEER = .4
 /** The speed from which it can stop in `left`, slowing by `gets` a second, in frames of `dt`. */
 const brakes = (left: number, gets: number, dt: number) => Math.sqrt((gets * dt / 2) ** 2 + 2 * gets * left) - gets * dt / 2
 const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t * (3 - 2 * t) }
+/** How far through what is left of a swing from `since` on one is that is `step` into it. */
+const onward = (step: number, since: number) => Math.max(0, (step - since) / (1 - since))
+/** How high a hoof making way is lifted, over the line between its prints: as its own walk lifts one, a short step less than a long one. */
+const lifts = (hoof: Hoof, walk: GaitSpec, scale: number) =>
+  walk.lift * scale * Math.min(1, .25 + Math.hypot(hoof.toX - hoof.px, hoof.toZ - hoof.pz) / (.5 * walk.stride * scale)) * Math.sin(Math.PI * hoof.step)
+/** How high its own stride lifts one: all the way, or, if it came off the ground late, from there. */
+const raised = (hoof: Hoof, foot: { swing: number; lift: number }) =>
+  hoof.since > 0 ? foot.lift * Math.min(1, Math.sin(Math.PI * onward(foot.swing, hoof.since)) / Math.max(1e-6, Math.sin(Math.PI * foot.swing))) : foot.lift
 
 /**
  * Move a goat on by `dt` seconds. `delta(from, to)` is the short way round the world, `rise` the ground
@@ -478,9 +494,9 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const part = Math.min(1 / dt, pace / Math.max(1e-9, Math.hypot(ride.x - wasX, ride.z - wasZ)))
     ride.vx = (ride.x - wasX) * part; ride.vz = (ride.z - wasZ) * part
   }
-  // After a frame that long, or one that takes it further than it can bound or past a whole stride, its hooves have all stepped.
-  const stepped = dt > 2 * STEP * Math.sqrt(goat.scale) || went > .25 + 7 * dt || (at.moving && at.stride > (ride.walks ? ride.strides : 0) + 1)
-  walkHooves(ride, at, goat, dt, delta, pushed, pushed && gap > 0 ? speed : 0, rise, stepped)
+  // After a frame that long, or one that takes it further than it can bound or past a whole stride, its hooves have all stepped. Seen for the first time they are where its own stride has them.
+  const stepped = dt > 2 * STEP * Math.sqrt(goat.scale) || (!Number.isNaN(hooves[0].px) && (went > .25 + 7 * dt || (at.moving && at.stride > (ride.walks ? ride.strides : 0) + 1)))
+  walkHooves(ride, at, goat, dt, delta, pushed, pushed && gap > 0 ? speed : 0, rise, stepped, Math.hypot(ride.x - wasX, ride.z - wasZ))
   return off()
 }
 
@@ -489,10 +505,17 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
  * hoof stays exactly where it is until its turn to step, and comes down where its leg will rest halfway through its next stand.
  * A bound keeps its own time, for its leaps hang on that: its hooves only land where the body is going.
  */
-function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number, delta: (from: number, to: number) => number, pushed: boolean, wants: number, rise: (dx: number, dz: number) => number, stepped: boolean): void {
+function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number, delta: (from: number, to: number) => number, pushed: boolean, wants: number, rise: (dx: number, dz: number) => number, stepped: boolean, moved: number): void {
   const { hooves } = ride, { scale, legs, walk } = goat, arm = legs.reduce((sum, leg) => sum + Math.hypot(leg.footX, leg.footZ), 0) / legs.length * scale
   const bounds = at.moving && at.gait?.bound !== undefined, { phases, duty } = bounds ? at.gait! : walk
-  for (const [i, hoof] of hooves.entries()) if (Number.isNaN(hoof.px)) { hoof.px = at.feet[i].x + hoof.x; hoof.pz = at.feet[i].z + hoof.z }
+  if (Number.isNaN(hooves[0].px)) {
+    for (const [i, hoof] of hooves.entries()) {
+      const foot = at.feet[i]
+      // One about to come down has gone none of the way to anywhere else either.
+      Object.assign(hoof, { px: foot.x + hoof.x, pz: foot.z + hoof.z, step: foot.stance ? 1 : Math.min(.99, foot.swing), late: foot.stance ? 0 : foot.swing })
+    }
+    ride.walks = at.moving; ride.strides = at.stride
+  }
   // How far its own stride went, and how fast its own way turns.
   const starts = at.moving !== ride.walks || at.stride < ride.strides || at.stride > ride.strides + 1, went = starts ? 0 : at.stride - ride.strides
   const bend = starts || Number.isNaN(ride.hisX) ? 0 : Math.atan2(ride.hisX * at.hz - ride.hisZ * at.hx, ride.hisX * at.hx + ride.hisZ * at.hz) / dt
@@ -506,7 +529,7 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
     for (const [i, hoof] of hooves.entries()) {
       const foot = at.feet[i]
       if (foot.stance) { hoof.px = foot.x; hoof.pz = foot.z }
-      Object.assign(hoof, { step: foot.stance ? 1 : Math.min(.999, foot.swing), fromX: 0, fromZ: 0, late: 0 })
+      Object.assign(hoof, { step: foot.stance ? 1 : Math.min(.999, foot.swing), fromX: 0, fromZ: 0, late: 0, since: 0, toX: 0, toZ: 0 })
     }
     ride.lead = 0
     return
@@ -521,19 +544,23 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
   if (ride.carried || ride.lift > .02 || stepped) {
     // Off the ground they hang under it, trailing a little, and do nothing: it is not running anywhere.
     for (const [i, hoof] of hooves.entries()) {
-      const { x: px, z: pz } = at.feet[i], [x, z] = wanted(i, 0), dx = hoof.x - x, dz = hoof.z - z, k = stepped ? 0 : Math.min(Math.max(0, 1 - dt * 14), .12 * scale / Math.max(1e-6, Math.hypot(dx, dz)))
+      const foot = at.feet[i], [x, z] = wanted(i, 0), dx = hoof.x - x, dz = hoof.z - z, far = Math.max(1e-6, Math.hypot(dx, dz))
+      const trails = TRAILS * scale, k = stepped ? 0 : (far - moved > trails ? Math.max(trails, far - moved - GATHERS * dt) : Math.min(trails, far * Math.max(0, 1 - dt * 14))) / far
       hoof.x = x + dx * k; hoof.z = z + dz * k
-      if (hoof.free) {
+      if (hoof.free && hoof.step < 1) {
         // One picked up in the middle of a step ends that where it is carried, not over the ground it left.
-        const on = ease(hoof.step), mx = delta(hoof.px + delta(hoof.px, hoof.toX) * on, px + hoof.x), mz = delta(hoof.pz + delta(hoof.pz, hoof.toZ) * on, pz + hoof.z)
+        const on = ease(onward(hoof.step, hoof.late)), mx = delta(hoof.px + delta(hoof.px, hoof.toX) * on, foot.x + hoof.x), mz = delta(hoof.pz + delta(hoof.pz, hoof.toZ) * on, foot.z + hoof.z)
         hoof.px += mx; hoof.toX += mx; hoof.pz += mz; hoof.toZ += mz
+        hoof.step = Math.min(1, hoof.step + dt / own)
       }
-      hoof.step = stepped ? 1 : Math.min(1, hoof.step + dt / own)
-      hoof.free &&= hoof.step < 1
-      if (!hoof.free) { hoof.px = px + hoof.x; hoof.pz = pz + hoof.z }
-      // One in the middle of its own step, or a leap, goes on from there: taken for a planted one it would miss its turn.
-      const { stance, swing } = at.feet[i]
-      if (stepped && !stance && !ride.carried && ride.lift <= .02) Object.assign(hoof, { step: Math.min(.99, swing), fromX: hoof.x, fromZ: hoof.z, late: Math.min(.99, swing) })
+      // One that hung straight goes on so until its own stride has that foot on the ground: it would be up in the air at once.
+      hoof.free &&= !stepped && (hoof.step < 1 || !foot.stance)
+      if (!hoof.free) {
+        // One in the middle of its own step, or a leap, goes on from there: taken for a planted one it would be put down, and miss its turn.
+        Object.assign(hoof, { step: foot.stance ? 1 : Math.min(.99, foot.swing), fromX: hoof.x, fromZ: hoof.z, late: foot.stance ? 0 : Math.min(.99, foot.swing), toX: hoof.x, toZ: hoof.z })
+        if (stepped || foot.stance) hoof.since = 0
+      }
+      if (!hoof.free || hoof.step >= 1) { hoof.px = foot.x + hoof.x; hoof.pz = foot.z + hoof.z }
     }
     ride.lead = 0
     return
@@ -560,7 +587,7 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
   if (apart) {
     const still = !at.moving && hooves.every(hoof => hoof.step >= 1)
     if (still && !stirs && hooves.every((_, i) => placed(i))) {
-      for (const hoof of hooves) hoof.free = false
+      for (const hoof of hooves) { hoof.free = false; if (home) hoof.x = hoof.z = 0 }
       return
     }
     // From a stand a hind hoof goes first, whichever is further from where it is wanted.
@@ -601,6 +628,12 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
   // About to bound, or done with it, it can be making way faster than that takes it: whichever hoof is furthest behind then steps by itself,
   // two in the air at the most. One already in a leap ends that first.
   const outruns = bounds && (at.speed < STILL * scale ? 0 : at.speed + .3) < Math.hypot(ride.vx, ride.vz, arm * ride.spin)
+  /** `x`, `z`, or, unless it only now sets out, as near to that as the place it lands may move in this frame from `wasX`, `wasZ`. */
+  const steady = ([x, z]: [number, number], hoof: Hoof, wasX: number, wasZ: number): [number, number] => {
+    if (Number.isNaN(hoof.toX)) return [x, z]
+    const far = Math.hypot(x - wasX, z - wasZ), most = SHIFTS * dt
+    return far > most ? [wasX + (x - wasX) * most / far, wasZ + (z - wasZ) * most / far] : [x, z]
+  }
   let last = -1
   if (outruns) {
     const room = hooves.filter(hoof => hoof.step < 1).length < 2
@@ -618,40 +651,52 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
       const waits = apart || i === last || (outruns && foot.stance > 0) || (!foot.stance && foot.swing >= .5)
       // Off its own stride it stays on its print, wherever that stride has the foot.
       if (hoof.free || waits) { hoof.x = delta(foot.x, hoof.px); hoof.z = delta(foot.z, hoof.pz) }
-      if (!waits && !foot.stance) { hoof.step = 0; hoof.fromX = hoof.x; hoof.fromZ = hoof.z; hoof.late = hoof.free ? foot.swing : 0 }
+      // From here on in that stride's swing, and from the ground.
+      if (!waits && !foot.stance) Object.assign(hoof, { step: 0, fromX: hoof.x, fromZ: hoof.z, late: foot.swing, since: foot.swing, toX: NaN, toZ: NaN })
       hoof.free = waits
       if (waits) {
         if (i !== last && (!apart || Math.floor(after) <= Math.floor(after - steps))) continue
         const [x, z] = lands(i, 0)
         if (!at.moving && Math.hypot(x - hoof.x, z - hoof.z) <= close) continue
-        hoof.step = hoof.offX = hoof.offZ = 0
+        Object.assign(hoof, { step: 0, late: 0, since: 0, over: 0, offX: 0, offZ: 0, toX: NaN, toZ: NaN })
       }
     }
     // One in the air by its own stride goes on by this one, to the print it was on its way to.
-    let keeps = starts && hoof.free && hoof.step > 0
+    let keeps = starts && hoof.free && hoof.step > 0, on = goes
     if (apart && !hoof.free && hoof.step > 0 && hoof.step < 1 && !foot.stance) {
-      hoof.step = Math.max(0, (foot.swing - hoof.late) / (1 - hoof.late)); hoof.free = true; hoof.offX = hoof.offZ = 0
-      const k = ease(hoof.step), [x, z] = wanted(i, until(hoof.step)), hereX = hoof.fromX * (1 - k) + x * k, hereZ = hoof.fromZ * (1 - k) + z * k
+      const part = onward(foot.swing, hoof.late), k = ease(part), [x, z] = steady(wanted(i, until(foot.swing)), hoof, hoof.toX, hoof.toZ), hereX = hoof.fromX * (1 - k) + x * k, hereZ = hoof.fromZ * (1 - k) + z * k
+      const high = raised(hoof, foot)
+      // It is as far into its step as it looks, and as far on its way as it is.
+      hoof.step = onward(foot.swing, hoof.since); hoof.late = (hoof.step - part) / (1 - part); hoof.free = true; hoof.offX = hoof.offZ = 0
+      // Its own stride has already brought it this frame's part of the way.
+      on = 0
       keeps = k > .5
       if (keeps) {
         const fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
         hoof.toX = foot.x + fx + (hereX - fx) / k; hoof.toZ = foot.z + fz + (hereZ - fz) / k
       } else {
-        // So soon after it lifted that says little of where it was going. It goes on from where it is to where it is reckoned to land.
-        const [toX, toZ] = lands(i, hoof.step)
+        // So soon after it lifted that says little of where it was going. It goes on from where it is to where it is reckoned to land, or, with
+        // no time for that, toward it.
+        const [x, z] = lands(i, hoof.step), go = Math.min(1, HURRIES * (1 - hoof.step) * (1 - walk.duty) / pace / Math.max(1e-6, Math.hypot(x - hereX, z - hereZ))), toX = hereX + (x - hereX) * go, toZ = hereZ + (z - hereZ) * go
         hoof.px = foot.x + (hereX - toX * k) / (1 - k); hoof.pz = foot.z + (hereZ - toZ * k) / (1 - k)
+        hoof.toX = foot.x + toX; hoof.toZ = foot.z + toZ
       }
+      // And as high.
+      const up = (x: number, z: number) => rise(delta(at.x, x), delta(at.z, z)), a = up(hoof.px, hoof.pz), line = a + (up(hoof.toX, hoof.toZ) - a) * k
+      hoof.since = hoof.step; hoof.over = high - Math.max(0, line - up(foot.x + hereX, foot.z + hereZ)) - lifts(hoof, walk, scale)
     }
     if (hoof.free) {
       if (keeps) { const [x, z] = lands(i, hoof.step); hoof.offX = delta(foot.x + x, hoof.toX); hoof.offZ = delta(foot.z + z, hoof.toZ) }
-      hoof.step = Math.min(1, hoof.step + goes / (1 - walk.duty))
-      const to = lands(i, hoof.step), x = to[0] + hoof.offX, z = to[1] + hoof.offZ, k = ease(hoof.step), fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
+      hoof.step = Math.min(1, hoof.step + on / (1 - walk.duty))
+      const to = lands(i, hoof.step), [x, z] = steady([to[0] + hoof.offX, to[1] + hoof.offZ], hoof, delta(foot.x, hoof.toX), delta(foot.z, hoof.toZ)), k = ease(onward(hoof.step, hoof.late)), fx = delta(foot.x, hoof.px), fz = delta(foot.z, hoof.pz)
       hoof.x = hoof.step < 1 ? fx + (x - fx) * k : x; hoof.z = hoof.step < 1 ? fz + (z - fz) * k : z
       hoof.toX = foot.x + x; hoof.toZ = foot.z + z
     } else if (hoof.step < 1) {
-      const part = foot.stance ? 1 : Math.min(1, (foot.swing - hoof.late) / (1 - hoof.late)), [x, z] = wanted(i, until(part)), k = ease(part)
-      hoof.step = foot.stance ? 1 : Math.min(.999, part)
+      const swing = foot.stance ? 1 : foot.swing, k = ease(onward(swing, hoof.late)), [x, z] = steady(wanted(i, until(swing)), hoof, hoof.toX, hoof.toZ)
+      hoof.step = foot.stance ? 1 : Math.min(.999, swing)
       hoof.x = foot.stance ? x : hoof.fromX + (x - hoof.fromX) * k; hoof.z = foot.stance ? z : hoof.fromZ + (z - hoof.fromZ) * k
+      hoof.toX = x; hoof.toZ = z
+      if (foot.stance) hoof.since = 0
     }
     if (hoof.step >= 1) { hoof.px = foot.x + hoof.x; hoof.pz = foot.z + hoof.z }
   }
@@ -675,6 +720,7 @@ export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: 
     if (!hoof.free) {
       // It goes with its own stride, wherever that is taken.
       if (foot.stance) foot.lift = 0
+      else if (hoof.since > 0) { foot.lift = raised(hoof, foot); foot.swing = onward(foot.swing, hoof.since) }
       foot.y = down + foot.lift
       if (led?.foot === i) for (const at of [led.from, led.to]) { at.x += hoof.x; at.z += hoof.z; at.y = ground(at.x, at.z) }
       continue
@@ -682,9 +728,9 @@ export function applyBubbleRide(ride: BubbleRide, member: CreatureMember, land: 
     foot.stance = hoof.step < 1 ? 0 : 1; foot.swing = hoof.step < 1 ? hoof.step : 0
     if (led?.foot === i) pose.sway.led = undefined
     if (foot.stance) { foot.y = down; foot.lift = 0; continue }
-    // As its own walk lifts one: over the line between two prints and clear of the rock, a short step less than a long one.
-    const { walk } = member.spec.species, long = Math.hypot(hoof.toX - hoof.px, hoof.toZ - hoof.pz), a = ground(hoof.px, hoof.pz), line = a + (ground(hoof.toX, hoof.toZ) - a) * ease(hoof.step)
-    foot.y = Math.max(line, down) + walk.lift * scale * Math.min(1, .25 + long / (.5 * walk.stride * scale)) * Math.sin(Math.PI * hoof.step)
+    // Over the line between two prints and clear of the rock.
+    const a = ground(hoof.px, hoof.pz), line = a + (ground(hoof.toX, hoof.toZ) - a) * ease(onward(hoof.step, hoof.late))
+    foot.y = Math.max(down, Math.max(line, down) + lifts(hoof, member.spec.species.walk, scale) + hoof.over * (1 - ease(onward(hoof.step, hoof.since))))
     foot.lift = foot.y - line
   }
   settlePose(member, ground, pose)
