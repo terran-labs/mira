@@ -53,6 +53,9 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
         p.z += side*.142
         p.x += .022*(1+side*f)
         p.y -= .009*side*f
+        // Slide the brown patch under the outer coverts without pulling
+        // the shoulder rim or the breast along with it.
+        if (bib) { p.x *= .7; p.y -= .012 }
         const row = Math.cos(62*p.x + .7*Math.cos(91*p.z))
         // These are the brown scapulars even where the patch curls
         // under. The pale lining belongs to the wing beneath them.
@@ -118,9 +121,7 @@ export function mantle(ctx: Coat, body: Group, spine: Hold, plum: Plumage, cover
       inner.scale.x *= 1 - .41*closed
       inner.rotation.z += .13*closed
       hand.parent!.rotation.y -= .186*turn
-      // The booby's short hand rests on the tail. Lay the scapulars
-      // under the coverts so they do not bulge at the front of the fold.
-      shoulder.scale.x *= 1 - .36*bib*closed
+      // The booby's short hand rests on the tail.
       hand.parent!.rotation.x += (.44+.12*bib)*turn
       hand.scale.z *= 1 + .44*cover.extraReach*closed
       hand.scale.x += (.22-.08*bib)*closed
