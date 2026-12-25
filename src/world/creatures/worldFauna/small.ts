@@ -365,21 +365,18 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     return mix(coat(p,h,0,0), straw, .17+.12*h)
   })
   skin.finish(true, groom(ctx, {
-    hairs: [1140,630,120,0], length: .005, root: 1.07, tip: 1.16,
-    thick(p) {
-      if (p.x < tailX) return 2
-      if (p.y > earY+.01) return .4
-      if (p.y < .027) return 0
-      if (p.x > .095) return p.y < .18 && p.x < snout-.028 ? .52 : 0
-      return 1-smooth(p.y,.045,.086)
-    },
+    hairs: [2700,1610,420,0], length: .009, root: .82, tip: 1.14,
+    thick: p => p.y > earY+.01 ? .82 : p.x > .093 || p.y < .022 ? 0 : p.x < tailX ? 2 : 1,
     lie(p,n,random,along,hair) {
-      const ear = p.y > earY+.01, tail = p.x < tailX
-      along.set(ear ? -.15 : -.82,ear ? 1 : tail ? .72 : -.5,.12*n.z)
-      along.addScaledVector(n,-along.dot(n)).normalize()
-      hair.lift = .62
-      hair.spread = 1.42
-      return (ear ? .0024 : tail || kit ? .006 : .004) * (.78+.34*random())
+      if (p.y > earY+.01) {
+        along.set(-.12,.8,-n.z*.56).normalize()
+        return .004
+      }
+      const tail = p.x < tailX
+      along.set(-.74,(tail ? .78 : -.46)+.14*random(),n.z*.25).normalize()
+      hair.shade.multiplyScalar(.67+.62*random())
+      hair.spread = 1.25
+      return (tail ? .012 : kit ? .011 : .008)*(.69+.54*random())
     },
   }))
   return {
