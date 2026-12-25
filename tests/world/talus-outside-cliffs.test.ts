@@ -7,7 +7,7 @@ import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
-import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
+import { planBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
 import { outsideCliffs, plantTalus, talusCore } from '../../src/world/terrain/graniteBoulders/talus'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -59,10 +59,12 @@ it.each([894493, 373048, 4, 7, 12345])('plants no talus inside a cliff and moves
   const sampler = new HeightSampler(data)
   const cliffs = new TerrainOutcroppings(new THREE.Scene(), createWorld(9.81), sampler, new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, false)
   try {
-    const items = composeBands(sampler, plantAlpineOutcroppings(data, sampler))
+    const { standing: items, planned } = planBands(sampler, plantAlpineOutcroppings(data, sampler))
     const shell = buildButtress(0)
     const t0 = performance.now()
-    const raw = plantTalus(data, sampler, items)
+    // From the whole plan, cliffs left out by #1169 included: planted from the standing ones alone, new
+    // boulders appeared on open ground at the foot of cliffs that had none, where someone may be parked.
+    const raw = plantTalus(data, sampler, planned)
     const t1 = performance.now()
     outsideCliffs(raw, items, shell, data.size)
     const t2 = performance.now()

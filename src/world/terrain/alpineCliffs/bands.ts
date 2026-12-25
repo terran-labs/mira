@@ -30,6 +30,12 @@ const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
 export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+  return planBands(sampler, anchors).standing
+}
+
+/** The cliffs that stand, and the whole plan with the places of those the ground does not back: loose rock
+ * is planted from the plan (TerrainOutcroppings), so a cliff left out never moves a stone (#1169). */
+export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): { standing: TerrainOutcropping[]; planned: TerrainOutcropping[] } {
   const data = sampler.data
   const { size, resolution, heights, cell, seed } = data
   const height = (x: number, z: number) => sampler.heightAt(x, z)
@@ -86,7 +92,7 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
   // lake anchors and let the actual steep terrain dictate the rest of the chain.
   if (!isMultiLakeWorld(data)) {
     for (const it of anchors.slice(0, MAX_PIECES)) seat(it)
-    return out.filter(it => !unbacked.has(it))
+    return { standing: out.filter(it => !unbacked.has(it)), planned: out }
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
 
@@ -180,5 +186,5 @@ export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping
     if (out.length >= MAX_PIECES) break
     if (it.archetype >= 2 && !out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) seat(it)
   }
-  return out.filter(it => !unbacked.has(it))
+  return { standing: out.filter(it => !unbacked.has(it)), planned: out }
 }
