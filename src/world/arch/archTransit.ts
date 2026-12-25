@@ -224,13 +224,14 @@ const alive = (v: TransitVehicle | undefined): v is TransitVehicle =>
  * the settings veil. Not in a crossing. The veil would stand over the picture, nothing of the world is drawn under it,
  * and a hold that runs out would let the vehicle go where its driver cannot see. So from the switch until the far world
  * is shown such a change is made at once, as the shell makes it on the way down from the lobby, and its shaders are
- * built with the rest of that world's: `made` is called after each.
+ * built with the rest of that world's: `made` is called after each. One that fails half way ends there, as it would
+ * under the veil: the room's message that brought it goes on, and what was made of it is built and waited for.
  */
 export function withoutVeil(quality: { preparePostChange: (label: string, apply: () => void, rollback?: () => void) => void }, crossing: () => boolean, made: () => void): void {
   const veil = quality.preparePostChange
   quality.preparePostChange = (label, apply, rollback) => {
     if (!crossing()) { veil.call(quality, label, apply, rollback); return }
-    apply()
+    try { apply() } catch (error) { console.warn(`World arch: '${label}' failed inside a crossing`, error) }
     made()
   }
 }

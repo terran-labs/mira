@@ -12,7 +12,7 @@
  * stone when the ground under it is rebuilt, one drawn in the wrong order ever after, and a group of
  * friends sent to different rooms. Nothing here pins a tuned number.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
   applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
@@ -525,6 +525,16 @@ describe('the sequence', () => {
     expect(taken).toEqual(['the near room\'s, back at rest', 'the far room\'s'])
     set('in play again')
     expect(veiled).toEqual(['in play', 'in play again'])
+  })
+
+  it('goes on when such a setting fails half way, and still waits for what was made of it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let again = 0
+    const quality = { preparePostChange: (_label: string, _apply: () => void): void => {} }
+    withoutVeil(quality, () => true, () => { again++ })
+    expect(() => quality.preparePostChange('the far room\'s', () => { throw new Error('half made') })).not.toThrow()
+    expect([again, warn.mock.calls.length]).toEqual([1, 1])
+    warn.mockRestore()
   })
 
   it('seats at the pad, released, when the far world has no arch', () => {
