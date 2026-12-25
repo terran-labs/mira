@@ -4,7 +4,8 @@
  * Bug this would catch: the whole base was one solid disc to a bot, arrival pad included. A player
  * parked there was out of reach, so no bot followed them, and each drove for the nearest spot
  * outside the disc, shoving the player's empty vehicle out of the way. Daydream, asked to drive from
- * the pad, was told there was no way anywhere and sat there with its brakes on (#1200).
+ * the pad, was told there was no way anywhere and sat there with its brakes on (#1200). The same goes for
+ * whoever arrives second, on one of the places beside the pad.
  */
 import { expect, it } from 'vitest'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
@@ -12,6 +13,7 @@ import { cleanRecipeId } from '../../../shared/recipes'
 import { createNavigator } from '../../../src/bots/nav/grid'
 import type { Terrain, TerrainStaticObstacle } from '../../../src/world/Terrain'
 import { spaceBaseDiscs, spaceBaseSolids } from '../../../src/world/architecture/baseFootprint'
+import type { SpaceBasePlacement } from '../../../src/world/architecture/spaceBaseLayout'
 import { settingsForRecipe } from '../../../src/world/planetMap'
 import { PLANETS, lobbyOrbitPlanets } from '../../../src/world/planetRecipes'
 import { generateTerrain } from '../../../src/world/terrain/generate'
@@ -47,7 +49,20 @@ it.each(PLANETS)('there is a way between the arrival pad of $label and open grou
   expect(nav.route(from!, pad, GROUND)?.reached, `from ${Math.round(apart(from!, pad))} m away`).toBe(true)
   // And out again, which is what Daydream asks first (#1200).
   expect(nav.route(pad, from!, GROUND)?.reached, `from the pad to ground ${Math.round(apart(from!, pad))} m away`).toBe(true)
+  // Everybody after the first arrives beside the pad, by a plinth or under a ramp's edge as the ground gives it.
+  for (const [i, spot] of pad.spots.entries()) {
+    expect(nav.passable(spot.x, spot.z, GROUND), `arrival place ${i}, ${Math.round(apart(spot, pad))} m from the pad`).toBe(true)
+    expect(nav.route(spot, from!, GROUND)?.reached, `a way out from arrival place ${i}`).toBe(true)
+  }
   // Still solid: the decks and ramps themselves. Scenery keeps clear of more than bots do.
   expect(obstacles.length).toBeGreaterThan(0)
   expect(spaceBaseDiscs(base).length).toBeGreaterThan(obstacles.length)
 }, 30000)
+
+it('keeps the graded ground round an older station open', () => {
+  const [disc, ...more] = spaceBaseSolids({ x: 40, y: 3, z: -20, yaw: 0, archetype: 'overlook', look: 0, seed: 1, footprintRadius: 30, plinthRadius: 24, gradeRadius: 95 } as unknown as SpaceBasePlacement)
+  expect(more).toEqual([])
+  // Its ramps come down past the footprint and inside the graded ground: bots drive there.
+  expect(disc.r).toBeGreaterThan(30)
+  expect(disc.r).toBeLessThan(95 / 2)
+})
