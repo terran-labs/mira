@@ -410,6 +410,20 @@ export class OmegaBody {
   }
   get level(): 0 | 1 | 2 { return this.current }
 
+  /** Replace the invisible loading proxy even if the shell could not be
+   * generated. Call while the showroom is detached, as for a body mount. */
+  mountDriver(): void {
+    if (this.driver instanceof ReyDriver) return
+    const proxy = this.driver
+    this.driver = new ReyDriver(OMEGA_SEAT)
+    this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
+    this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
+    proxy.object.removeFromParent()
+    proxy.dispose()
+    this.object.add(this.driver.object)
+    this.setTransferDriverHidden(this.transferDriverHidden)
+  }
+
   setTransferDriverHidden(hidden: boolean): void {
     this.transferDriverHidden = hidden
     const driver = this.driver.object
@@ -696,7 +710,8 @@ export class OmegaBody {
 
     // The stand-in is retired under cover, before the showroom binds the playable rig.
     const keep = new Set<T.Material>(Object.values(this.palette!))
-    const retired = [...this.near, ...this.far]
+    this.mountDriver()
+    const retired = [...this.near.filter(part => part !== this.driver.object), ...this.far]
     const geometries = new Set<T.BufferGeometry>(), materials = new Set<T.Material>()
     for (const part of retired) {
       part.removeFromParent()
@@ -710,10 +725,7 @@ export class OmegaBody {
     for (const m of materials) m.dispose()
     if (retired.length) retire(...retired)
 
-    const suppressed = this.driver.object.userData.rideSuppressed
-    this.driver = new ReyDriver(OMEGA_SEAT)
-    this.driver.object.userData.rideSuppressed = suppressed
-    this.object.add(close, lod1, lod2, this.driver.object)
+    this.object.add(close, lod1, lod2)
     this.near = [close, this.driver.object]
     this.far = [lod1, lod2]
     this.poseDistantRoof = [distantRoofMotion(lod1, this.is6x6), distantRoofMotion(lod2, this.is6x6)]

@@ -28,13 +28,30 @@ export function carveSockets(geometry: T.BufferGeometry): void {
       if (r >= .077 || local.z > .056) continue
       const cheek = smoothstep(-local.y, .019, .05)
       const brow = smoothstep(local.y, .022, .05)
-      const ridge = (.008 * cheek + .016 * brow) * (1 - smoothstep(r, .053, .077))
+      const ridge = (.005 * cheek + .014 * brow) * (1 - smoothstep(r, .053, .077))
       local.z = lerp(.034 - .038 * (r / .06) ** 2, local.z - ridge, smoothstep(r, .038, .064))
       local.applyMatrix4(frame)
       p.setXYZ(i, local.x, local.y, local.z)
     }
   }
-  geometry.computeVertexNormals()
+  // Keep the loft's smooth tangent across the buried join. The exposed
+  // edge and the eyelid use the same outward normal field.
+  const n = new T.Vector3()
+  for (const side of [-1, 1]) {
+    const frame = socket(side), inverse = frame.clone().invert()
+    for (let i = 0; i < p.count; i++) {
+      local.fromBufferAttribute(p, i).applyMatrix4(inverse)
+      const r = Math.hypot(local.x, local.y)
+      if (r > .085 || Math.abs(local.z) > .05) continue
+      n.fromBufferAttribute(geometry.attributes.normal, i)
+      n.lerp(orbitNormal(local).transformDirection(frame), 1 - smoothstep(r, .059, .085)).normalize()
+      geometry.attributes.normal.setXYZ(i, n.x, n.y, n.z)
+    }
+  }
+}
+
+function orbitNormal(v: T.Vector3): T.Vector3 {
+  return v.set(v.x * 10, .1 + Math.max(0, v.y) * 11, -1).normalize()
 }
 
 type Ring = readonly [number, number, number]
@@ -74,7 +91,7 @@ export class ReyEyes {
     ring('sclera', [[.049, .046, 0], [.033, .033, 0]])
     ring('irisRim', [[.033, .033, 0], [.030, .030, .0006]])
     ring('iris', [[.030, .030, .0006], [.024, .025, .0007], [.017, .021, .0004]],
-      i => i < sides || (i < 2 * sides && (i % 3 === 0 || i % sides < sides / 2)) ? 'irisRim' : 'iris')
+      i => i < sides ? 'irisRim' : 'iris')
     ring('pupil', [[.017, .021, .0004], [.012, .014, .0008], [0, 0, .001]])
     for (const [x, y, size] of [[.009, .013, .005], [-.009, -.010, .002]]) {
       const glint = frontPatch([x, y], [[size, size, .0013], [0, 0, .0018]], (u, v) => -dome(u, v), 8)
@@ -92,8 +109,8 @@ export class ReyEyes {
       const x = .042 * c
       // Bury the outside loop. Roll the brow over its crease, then follow the
       // sphere until the wet inner edge dips back underneath it.
-      p.setXYZ(i, .068 * c, .062 * s, .036)
-      p.setXYZ(sides + i, .057 * c, .053 * s, -.007 - .015 * arch)
+      p.setXYZ(i, .077 * c, .070 * s, .032)
+      p.setXYZ(sides + i, .056 * c, .053 * s, -.006 - .014 * arch)
       p.setXYZ(2 * sides + i, .050 * c, .046 * s, -.005 - .007 * arch)
       for (let row = 3; row < 7; row++) {
         const u = row === 3 ? .28 : row === 4 ? .68 : row === 5 ? .95 : 1
@@ -104,6 +121,10 @@ export class ReyEyes {
       }
     }
     g.computeVertexNormals()
+    for (let i = 0; i < 2 * sides; i++) {
+      const n = orbitNormal(this.normal.fromBufferAttribute(p, i))
+      g.attributes.normal.setXYZ(i, n.x, n.y, n.z)
+    }
   }
 
   update(head: T.BufferGeometry, blink: number, gaze: number, depth: number): void {
@@ -114,7 +135,7 @@ export class ReyEyes {
     const first = this.blink < 0
     const write = (span: Span, lid: boolean) => {
       const attributes = span.geometry.attributes
-      const dx = .009 * gaze - .006 * span.side
+      const dx = .0065 * gaze - .009 * span.side
       for (let i = 0; i < attributes.position.count; i++) {
         const v = this.point.fromBufferAttribute(attributes.position, i)
         const n = this.normal
@@ -123,6 +144,7 @@ export class ReyEyes {
           if (i >= (span.fixed ?? 0)) {
             const lift = v.z + dome(v.x, v.y)
             v.x += dx
+            v.y -= .002
             v.z = lift - dome(v.x, v.y)
           }
           n.set(v.x, v.y, v.z - centreDepth)

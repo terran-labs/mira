@@ -54,8 +54,8 @@ function makePalette(level: SculptLevel): Record<Exclude<Surface, 'jaw' | 'jawBl
     skin: craftMaterial('trim', GECKO_COLOURS.skin, { roughness: .64 }),
     mouth: craftMaterial('trim', 0x6a2e10, { roughness: .57 }),
     sclera: craftMaterial('trim', 0xffefd7, { roughness: level === 2 ? .21 : .16 }),
-    iris: craftMaterial('trim', 0xffbc31, { roughness: eyeRoughness, metalness: .12 }),
-    irisRim: craftMaterial('trim', 0x652508, { roughness: level === 2 ? .29 : eyeRoughness }),
+    iris: craftMaterial('trim', 0xf79923, { roughness: eyeRoughness, metalness: .12 }),
+    irisRim: craftMaterial('trim', 0x45200a, { roughness: level === 2 ? .29 : eyeRoughness }),
     pupil: craftMaterial('trim', 0x110906, { roughness: level === 2 ? .13 : .10 }),
   }
 }

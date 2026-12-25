@@ -6,7 +6,7 @@ import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { ReyDriver } from '../../src/vehicles/drivers/ReyDriver'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
-import { OMEGA_WHEEL } from '../../src/vehicles/omega/omegaBody'
+import { OmegaBody, OMEGA_WHEEL } from '../../src/vehicles/omega/omegaBody'
 import { STEERING_AXIS } from '../../src/vehicles/omega/omegaGlb'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -107,6 +107,20 @@ async function fixture(config = 0) {
 }
 
 describe('Rey in the cabin and on foot', () => {
+  it('also replaces the loading driver if the detailed shell fails to mount', () => {
+    const body = new OmegaBody()
+    try {
+      const proxy = body.driver.object
+      body.mountDriver()
+      expect(proxy.parent).toBeNull()
+      expect(body.driver).toBeInstanceOf(ReyDriver)
+      body.setLevel(1)
+      expect(body.driver.object.visible).toBe(false)
+      body.setLevel(0)
+      expect(body.driver.object.visible).toBe(true)
+    } finally { body.dispose() }
+  })
+
   it.each([0, 1, 2, 3])('uses the playable head, suit and limb lengths in Omega build %i', async config => {
     const { rey, omega, dispose } = await fixture(config)
     try {

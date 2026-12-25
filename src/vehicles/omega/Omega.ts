@@ -490,7 +490,10 @@ export class Omega extends Vehicle {
       ]).then(([[baseScene, deltaScene], pod]) => this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene))
         .catch(err => {
           console.warn('Omega mesh failed to load or mount; keeping the box build', err)
-          return false
+          if (this.gone || this.craft.sculpted) return false
+          return this.whenUnseen(() => {
+            if (!this.gone) this.replaceModel(() => this.craft.mountDriver(), 'remount')
+          }).then(() => false)
         })
     // The covered entry waits for every body in the room, whatever its configuration (#1025).
     if (typeof window !== 'undefined') trackUnseenBody(this.sculpting)

@@ -245,11 +245,12 @@ export class OmegaTransfer {
     const body = current.body, p = body.translation(), v = body.linvel(), spin = body.angvel(), q = body.rotation()
     const angularSpeed = Math.hypot(spin.x, spin.y, spin.z)
     const waitingForLanding = this.entering && !this.started
+    const horizontalSpeed = Math.hypot(v.x, v.z)
     if (!Number.isFinite(p.y + v.y + q.y + q.w + angularSpeed)
       || !(1 - 2 * (q.x * q.x + q.z * q.z) > .94)
       || Math.abs(p.y - this.launchPosition.y) > 6
       || !(Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) <= .25)
-      || !(Math.hypot(v.x, v.z) <= .22)
+      || !Number.isFinite(horizontalSpeed) || (!waitingForLanding && horizontalSpeed > .22)
       || Math.abs(spin.y) > .3 || angularSpeed > (waitingForLanding ? 1.5 : .3)
       || !Number.isFinite(dryGround(this.terrain, p.x, p.z))
       || (this.entering && this.omega.underwaterSeal)) {
@@ -259,10 +260,10 @@ export class OmegaTransfer {
 
     if (waitingForLanding) {
       this.waiting += dt
-      // A moment of low vertical speed at the top of a suspension bounce can still have wheel
-      // contact. Require quiet support across several frames before lifting either boot.
+      // Tracks kick briefly along the ground on compression. Limit displacement
+      // throughout the drop and require quiet support on all axes before boarding.
       const supported = !arrivalHeld && this.omega.object.visible && this.omega.wheelsGrounded > 0
-      this.settled = supported && Math.abs(v.y) <= .26 && angularSpeed <= .3
+      this.settled = supported && horizontalSpeed <= .22 && Math.abs(v.y) <= .26 && angularSpeed <= .3
         ? this.settled + Math.min(dt, .05)
         : 0
       if (this.waiting > 6) { this.cancel(); return true }
