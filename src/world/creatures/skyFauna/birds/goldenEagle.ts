@@ -19,13 +19,13 @@ export const goldenEagle = bird({
   nape: (p, top, side, t) => mix(back(p, top, side, t), hackles(p, top, side, t), smooth(t, .05, .6)),
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
-  fan: .215, wedge: .048, neck: 0,
+  fan: .215, wedge: .048, neck: 0, wristLead: 1.81,
   outline: [[.127, -.152], [.134, -.378], [.237, -.105], [.145, -.166]],
   split: .785,
   tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
-    const rows = covertRows(z,chord)
+    const rows = covertRows(z,chord*1.6) * (1 - smooth(chord,.24,.51))
     const shoulder = mix(umber, mantle, .62 + 1.12*rows)
     const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + .28*rows + .01*covertFade(z)))
     // The inner feather roots disappear into brown scapulars. Keep the

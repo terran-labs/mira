@@ -32,6 +32,8 @@ export interface Plumage {
   /** How much the outer wing sweeps in and trails the stroke. */
   sweep?: number
   wristLag?: number
+  /** Forward reach of the forearm halfway through a fold, in radians. */
+  wristLead?: number
   /** Extra reach of the neck beyond the shoulders in flight. */
   neck: number
   breast: Paint
