@@ -6,7 +6,7 @@
  * spires, the plinth, and each road as a string of discs along its centreline. Everything between
  * them is open ground.
  *
- * Scenery and bots read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
+ * Scenery, bots and animals read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
  * full disc, so no terrain moves.
  */
 import type { ArchPrimitive, SpaceBasePlan } from './grammar'

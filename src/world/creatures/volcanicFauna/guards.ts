@@ -1,0 +1,102 @@
+import type * as THREE from 'three/webgpu'
+import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import type { Game } from '../../../core/Game'
+import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
+import { deflectVehicle, type WorldPerson } from '../../people'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
+  createShieldBounce, stepCreatureShield, type ShieldActor } from '../shield'
+import { CreatureShieldVisual } from '../shieldVisual'
+import type { ShieldEllipsoid } from '../worldFauna/batch'
+
+export interface Resident {
+  root: THREE.Group
+  bounds: ShieldEllipsoid
+  moth: boolean
+}
+
+export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean, looks: () => number) {
+  const shields = residents.map(({ root, bounds, moth }) => {
+    const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
+    return { root, bounds, moth, actor, state: createCreatureShieldState(), pulse: 0,
+      visual: undefined as CreatureShieldVisual | undefined }
+  })
+  const bounce = createShieldBounce(), cooldown = new Map<number, number>()
+  const pool = [new CreatureShieldVisual(game.scene)]
+  pool[0].resetForPool()
+  let now = 0, step = 0, warmed: CreatureShieldVisual | undefined
+
+  const unregister = registerWildlifeSource(visit => {
+    if (!faunaRange.value) return
+    for (const { actor, moth } of shields) {
+      visit(actor.x, actor.y, actor.z, actor.radius, moth ? 1 : 3, moth ? 'cinder-moth' : 'basalt-tortoise',
+        moth ? 'Cinder moths' : 'Basalt tortoises', true, moth ? 0 : looks())
+    }
+  })
+  const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
+    if (!faunaShield.value || game.isPaused || kind !== DISTURBANCE_LASER) return
+    for (const { root, state, actor } of shields) {
+      if (root.visible) absorbCreatureShieldLaser(state, actor, x, y, z, radius, now, size)
+    }
+  })
+  const shot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+    for (const { root, state, actor } of shields) {
+      if (root.visible) absorbCreatureShieldShot(state, actor, x, y, z, vx, vy, vz, step, now, size)
+    }
+  }
+  function update(dt: number, seconds: number, vehicles: readonly WorldPerson[], tile: THREE.Vector3) {
+    now = seconds
+    step = dt
+    for (const { root, actor, bounds } of shields) {
+      actor.x = root.position.x + bounds.offsetX * Math.cos(root.rotation.y)
+      actor.z = root.position.z - bounds.offsetX * Math.sin(root.rotation.y)
+      actor.y = root.position.y + bounds.offsetY
+    }
+    if (faunaShield.value && dt > 0) forEachActiveShot(shot)
+    for (const field of shields) {
+      const { root, actor, bounds, state } = field
+      if (root.visible && faunaShield.value && dt > 0) {
+        if (stepCreatureShield(state, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldown, size)) {
+          deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
+        }
+        if (state.pulseSeq > field.pulse && !field.visual) {
+          field.visual = pool.pop() ?? new CreatureShieldVisual(game.scene)
+          field.visual.activateFromPool()
+        }
+        field.pulse = state.pulseSeq
+        if (!field.visual) continue
+        field.visual.update(dt, now, state, actor.x + tile.x, actor.y, actor.z + tile.z,
+          bounds.rx, bounds.ry, bounds.rz, root.rotation.y, mobile)
+        if (field.visual.mesh.visible) continue
+      }
+      if (field.visual) {
+        field.visual.resetForPool()
+        pool.push(field.visual)
+        field.visual = undefined
+      }
+    }
+    if (cooldown.size > 32) for (const [id, at] of cooldown) if (now - at > 10) cooldown.delete(id)
+  }
+  return {
+    update,
+    *warm() {
+      warmed = pool[0]
+      if (warmed) {
+        warmed.prepareForWarm(game.camera)
+        yield warmed.mesh
+      }
+    },
+    finishWarm() {
+      warmed?.resetForPool()
+      warmed = undefined
+    },
+    dispose() {
+      unregister()
+      unhear()
+      for (const field of shields) field.visual?.dispose()
+      for (const visual of pool) visual.dispose()
+      pool.length = shields.length = 0
+      cooldown.clear()
+    },
+  }
+}

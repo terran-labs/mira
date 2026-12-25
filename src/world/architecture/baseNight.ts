@@ -78,7 +78,9 @@ export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {
         .mul(smoothstep(0, 4, to.y.negate()))
         .mul(beacon.w.greaterThan(0.5).select(1, 0))
       const warm = vec3(1, 0.93, 0.78)
-      const swept = warm.mul(tone.mul(0.6).add(0.4)).mul(patch.mul(0.2))
+      // Light on paint, so it follows the paint: a floor under `tone` turned Kalraith's black
+      // blades to beige plaster each time the beam passed.
+      const swept = warm.mul(tone).mul(patch.mul(0.3))
 
       out.assign(chase.add(warm.mul(lamp.mul(3))).add(swept).mul(night))
     })

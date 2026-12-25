@@ -22,7 +22,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 
 const SIZE = 2048
-const herd = (label: string, id: string, at: [number, number, number][]): WildlifeSource => visit => at.forEach(([x, y, z], i) => visit(x, y, z, 1, i, id, label))
+const herd = (label: string, id: string, at: [number, number, number][]): WildlifeSource => visit => at.forEach(([x, y, z], i) => visit(x, y, z, 1, i, id, label, undefined, 0))
 const find = (over: Partial<WorldFind>): WorldFind => ({ id: 'a', name: 'Cave', kind: 'Cave', group: 'cave', words: '', x: 0, y: 0, z: 0, radius: 10, ...over })
 const flat = (over: Partial<FindTerrain> = {}): FindTerrain => ({ size: SIZE, heightAt: () => 5, ...over })
 

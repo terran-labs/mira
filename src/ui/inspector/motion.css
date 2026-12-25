@@ -5,7 +5,7 @@
 
 /* Rows are as tall as the 44 px hit areas inside them, so neighbouring rows never overlap
    and steal the edge of a target. */
-.mira-shell.exploration-ui .world-inspector { --wi-head: 44px; --wi-hit: 44px; --wi-row: var(--wi-hit); --wi-num: 50px; }
+.mira-shell.exploration-ui .world-inspector { --wi-head: 44px; --wi-hit: 44px; --wi-row: var(--wi-hit); --wi-num: 50px; --wi-slide: 100px; }
 /* A finger needs more than a pointer. */
 .mira-shell.exploration-ui.has-touch .world-inspector { --wi-head: 48px; }
 @media (pointer: coarse) { .mira-shell.exploration-ui .world-inspector { --wi-head: 48px; } }
@@ -18,7 +18,13 @@
 .mira-shell.exploration-ui .world-inspector .wi-card.is-moving > .wi-body { overflow: hidden; }
 
 /* Rows, fold summaries and controls. Visuals stay slim; the hit areas grow. */
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row { min-height: var(--wi-row); padding-block: 0; grid-template-columns: minmax(0,1fr) 100px var(--wi-num); }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row { min-height: var(--wi-row); padding-block: 0; grid-template-columns: minmax(0,1fr) var(--wi-slide) var(--wi-num); }
+/* Numbers too long for that column, in the row and in the field that edits them (#1213): a seed runs to
+   999,999, a world's name seed to 999,999,998, and two settings start at 0.000008 and 0.00035. The slider gives up the room, so names keep their width
+   and every slider still starts on the same line. */
+.mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.seed"] { --wi-num: 74px; --wi-slide: 76px; }
+.mira-shell.exploration-ui .world-inspector .wi-row:is([data-id="weather.cloudSpeed"], [data-id="post.volumetricFogDensity"]) { --wi-num: 88px; --wi-slide: 62px; }
+.mira-shell.exploration-ui .world-inspector .wi-row[data-id="world.nameSeed"] { --wi-num: 102px; --wi-slide: 48px; }
 /* A setting's name is never cut short (the owner): a long one wraps onto a second line, the
    row grows past its 44 px, and the control stays centred beside it. */
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row .wi-label { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; line-height: 1.25; padding-block: 5px; }
@@ -143,7 +149,7 @@
   .mira-shell.exploration-ui .world-inspector .wi-cards .wi-resolution .wi-res-auto::after { inset: 0; }
 }
 /* Fine-tune rows lay out like every other row; their reset is the shared slot (reset-control.css). */
-.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine { grid-template-columns: minmax(0,1fr) 100px var(--wi-num); }
+.mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine { grid-template-columns: minmax(0,1fr) var(--wi-slide) var(--wi-num); }
 .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-fine.is-choice { grid-template-columns: minmax(0,82px) 1fr; }
 /* On narrow touch phones where the right reset slot is 44 px, mirroring that 44 px on the left
    squeezes fine-tune labels under 90 px; reclaim the empty left slot while keeping the 44 px reset target. */

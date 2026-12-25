@@ -19,18 +19,21 @@ import type { GroundNode } from '../material'
  * runs by day: the radiance is 0.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
  * (terminatorNodes.ts) adds the minimum light of everything else on top (#1156).
+ * `albedo` is the surface's own colour, unless it is to be filled as another one is (#863).
+ * `shown` is the luminance the surface shows already, for a caller whose lights are added up by then (bark, #1117).
+ * Left out, it is worked out from the night's light on the face.
  */
-export function outdoorMinimum(viewNormal: GroundNode) {
+export function outdoorMinimum(viewNormal: GroundNode, albedo: GroundNode = diffuseColor.rgb, shown: GroundNode | null = null) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
   const floor = Fn(() => {
     const out = vec3(0).toVar()
     const weights = vec3(0.2126, 0.7152, 0.0722)
     const minLum = dot(openGroundMinimumRadiance, weights).toVar()
     If(minLum.greaterThan(1e-7), () => {
-      const own = vec3(diffuseColor.rgb).toVar()
+      const own = vec3(albedo).toVar()
       const reflectance = dot(own, weights).toVar()
       const light = nightFaceLight(viewNormal).toVar()
-      const lit = dimReflectance(own).mul(light).div(minLum.mul(form))
+      const lit = (shown ?? dimReflectance(own).mul(light)).div(minLum.mul(form))
       const share = openGroundMinimumRise(reflectance, viewNormal, light).sub(lit).max(0)
       // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
       // surface has no hue worth scaling up: it keeps the cool tint.

@@ -10,6 +10,11 @@ import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureE
 import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
+it('gives each creature plan its own number so visits cannot reach another family', () => {
+  const numbers = Object.values(CREATURE_PLANS)
+  expect(new Set(numbers).size).toBe(numbers.length)
+})
+
 // Two clients given the same room record must draw the same animal in the same place at every
 // room time; otherwise players standing side by side watch the fawn walk to different spots.
 // Each client here builds its own world and plan from the seed, as a real client does.
