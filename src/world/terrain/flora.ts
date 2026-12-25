@@ -1066,8 +1066,9 @@ export function reeds(): THREE.BufferGeometry {
 const REED_FOOT = 0.004
 
 /**
- * A reed bed's tussock (#919): three tufts, the leaves of each springing from one place and
- * leaning outward, of every height from under half to full, with a seed head standing in each.
+ * A reed bed's tussock (#919): three loose tufts that run into one another, each leaf from its own
+ * place in the mud and leaning outward, of every height from under half to full, with a seed head
+ * standing in each. (Sprung from one point, seven leaves read as a single vase of blades.)
  * About one leaf in four is last year's, pale straw, and half of those are bent over. `far` is the
  * cheaper shape for the distance: fewer, wider leaves. Leaves take the plant's tint.
  *
@@ -1077,12 +1078,12 @@ const REED_FOOT = 0.004
  */
 export function reedBed(far = false): THREE.BufferGeometry {
   const b = new Builder(REED_FOOT)
-  const foot = C(0x241d13), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x3e2614)
+  const foot = C(0x241d13), mid = C(0x3e4a1c), tip = C(0x857f42), head = C(0x33261a)
   // Last year's leaves keep their own colour whatever the plant's tint.
   const dead = C(0x7d6c48), deadTip = C(0xab9a70)
-  const leaves = far ? 3 : 7, w = far ? 0.029 : 0.0155
+  const leaves = far ? 3 : 7, w = far ? 0.031 : 0.0165
   for (let t = 0; t < 3; t++) {
-    const at = t * 2.1 + 0.4, out = 0.15 + 0.25 * r01(t + 1, 41)
+    const at = t * 2.1 + 0.4, out = 0.13 + 0.14 * r01(t + 1, 41)
     const tx = Math.cos(at) * out, tz = Math.sin(at) * out
     b.blade(tx, tz)
     for (let i = 0; i < leaves; i++) {
@@ -1091,9 +1092,10 @@ export function reedBed(far = false): THREE.BufferGeometry {
       // The first leaf stands full height, so both shapes are as tall as the plant is planted.
       const h = k === 0 ? 1 : 0.42 + 0.55 * r01(k, 37)
       const straw = k % 4 === 3, bent = straw && k % 8 === 3
-      const lean = k === 0 ? 0.06 : 0.08 + 0.2 * r01(k, 59)
+      const lean = k === 0 ? 0.06 : 0.1 + 0.3 * r01(k, 59)
       const knee = bent ? 0.6 : 0.4
-      const p0 = [tx + ox * 0.03, REED_FOOT, tz + oz * 0.03]
+      const from = 0.03 + 0.12 * r01(k + 1, 73)
+      const p0 = [tx + ox * from, REED_FOOT, tz + oz * from]
       const p1 = [p0[0] + ox * h * lean * knee * 0.6, h * knee, p0[2] + oz * h * lean * knee * 0.6]
       const p2 = bent ? [p1[0] + ox * h * 0.3, h * 0.42, p1[2] + oz * h * 0.3] : [p0[0] + ox * h * lean, h, p0[2] + oz * h * lean]
       const c1 = straw ? dead : mid, c2 = straw ? deadTip : tip, tint = straw ? 0 : 1
@@ -1105,8 +1107,8 @@ export function reedBed(far = false): THREE.BufferGeometry {
     // A stalk seen flat, with a seed head that has volume from every side.
     const h = 0.8 + 0.17 * r01(t + 1, 31), sway = h - 0.16
     ribbon(b, [tx, REED_FOOT, tz], [tx + 0.02, sway, tz], w * 0.5, w * 0.45, foot, mid, 0, 0.8)
-    if (far) ribbon(b, [tx + 0.02, sway, tz], [tx + 0.024, h, tz], w * 0.8, w * 0.7, head, head, 0.8, 0.95)
-    else stem(b, [[tx + 0.02, sway, tz], [tx + 0.024, h, tz]], w * 1.3, w, head, head, { s0: 0.8, s1: 0.95 })
+    if (far) ribbon(b, [tx + 0.02, sway, tz], [tx + 0.024, h, tz], w * 0.55, w * 0.4, head, head, 0.8, 0.95)
+    else stem(b, [[tx + 0.02, sway, tz], [tx + 0.024, h, tz]], w * 0.95, w * 0.6, head, head, { s0: 0.8, s1: 0.95 })
   }
   return b.build()
 }
@@ -1138,36 +1140,40 @@ function archedLeaf(b: Builder, ox: number, oz: number, foot: number[], spine: n
 const CLOSE_LEAF = [-1, -1, -1] as const
 
 /** How many leaves a tussock has close up, and at a distance. */
-export const TUSSOCK = { leaves: 30, long: 10, skirt: 7, farLeaves: 6 } as const
+export const TUSSOCK = { leaves: 24, long: 7, skirt: 6, farLeaves: 6 } as const
 /** How tall a tussock's tallest leaf stands before its plant is scaled (m): the same in both shapes. */
 const TUSSOCK_TOP = 0.46
 
 /**
- * A sedge tussock (#919): what sedge is on open mud. A low dark mound of old roots; a skirt of
+ * A sedge tussock (#919): what sedge is on open mud. A low mound of old roots; a skirt of
  * last year's leaves, straw coloured, lying out from it over the mud; and from its crown a fountain
  * of narrow leaves that rise and arch over, the inner ones tall and nearly upright, the outer ones
  * swept out and drooping. Leaves run from dark olive at the crown to olive and to straw at the tip;
  * about one in six is dead, straw its whole length.
  *
- * Every part keeps its own colour to its foot (see `reedBed`), and the mound's rim is under the
- * ground, so nothing stands on air: the leaves end in the mound and the mound in the mud. The far
- * shape keeps the mound, the height and the spread in a seventh of the triangles.
+ * Every leaf keeps its own colour to its foot (see `reedBed`), and the mound's rim is under the
+ * ground, so nothing stands on air: the leaves end in the mound and the mound in the mud. The mound
+ * is the ground's own colour at its rim and darkens softly to its crown under the leaves: dark all
+ * over, it read as a hole in the crust. The far shape keeps the mound, the height and the spread in
+ * a tenth of the triangles.
  */
 export function mireTussock(far = false): THREE.BufferGeometry {
   const b = new Builder(REED_FOOT)
-  const peat = C(0x17120b), thatch = C(0x3a2f1e), crown = C(0x262410)
+  const thatch = C(0x3a2f1e), crown = C(0x262410)
   const olive = C(0x47501f), sage = C(0x66662f), straw = C(0x8c8050)
   const dead = C(0x77684a), deadTip = C(0xa3936a), lain = C(0x554a33), lainTip = C(0x857755)
-  // The mound: sunk rim, shoulder, crown. It takes no tint, so every tussock sits on the same dark seat.
-  const R = 0.15, shoulder = 0.085, top = 0.09, sides = far ? 5 : 7
-  const rim = (i: number) => { const a = i / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), R * (0.9 + 0.2 * r01(i + 1, 43)), -0.035) }
-  const mid = (i: number) => { const a = (i + 0.5) / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), shoulder * (0.85 + 0.3 * r01(i + 1, 61)), 0.058) }
+  // The mound: sunk rim, shoulder, crown. It takes no tint. The last number of each `b.v` is the share of the ground's colour it keeps.
+  const R = 0.15, shoulder = 0.08, top = 0.08, sides = 5
+  const rim = (i: number) => { const a = i / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), R * (0.9 + 0.2 * r01(i % sides + 1, 43)), -0.035) }
+  const mid = (i: number) => { const a = (i + 0.5) / sides * Math.PI * 2 + 0.3; return along(Math.cos(a), Math.sin(a), shoulder * (0.85 + 0.3 * r01(i % sides + 1, 61)), 0.05) }
   b.blade(0, 0)
+  const seat = (q: number[], c: THREE.Color, ground: number) => b.v(q[0], q[1], q[2], c, 0, 0, 0, ground)
+  const peak = [0, top, 0]
   for (let i = 0; i < sides; i++) {
-    if (far) { b.tri(rim(i), rim(i + 1), [0, top, 0], [peat, peat, thatch], [0, 0, 0]); continue }
-    b.tri(rim(i), rim(i + 1), mid(i), [peat, peat, thatch], [0, 0, 0])
-    b.tri(mid(i), rim(i + 1), mid(i + 1), [thatch, peat, thatch], [0, 0, 0])
-    b.tri(mid(i), mid(i + 1), [0, top, 0], [thatch, thatch, crown], [0, 0, 0])
+    if (far) { seat(rim(i), thatch, 1); seat(rim(i + 1), thatch, 1); seat(peak, thatch, 0.35); continue }
+    seat(rim(i), thatch, 1); seat(rim(i + 1), thatch, 1); seat(mid(i), thatch, 0.7)
+    seat(mid(i), thatch, 0.7); seat(rim(i + 1), thatch, 1); seat(mid(i + 1), thatch, 0.7)
+    seat(mid(i), thatch, 0.7); seat(mid(i + 1), thatch, 0.7); seat(peak, crown, 0.15)
   }
   if (far) {
     // Six broad leaves: four green ones that keep the full shape's height and spread, two of straw low at the sides.
@@ -1197,7 +1203,7 @@ export function mireTussock(far = false): THREE.BufferGeometry {
     const h = i === 0 ? TUSSOCK_TOP : 0.2 + 0.2 * inner + 0.04 * r01(i + 3, 29)
     const reach = 0.1 + 0.26 * (1 - inner) + 0.05 * r01(i + 4, 71)
     const droop = h * (0.9 - 0.5 * (1 - inner) - 0.12 * r01(i + 5, 43))
-    const w = 0.0105 + 0.004 * r01(i + 6, 61)
+    const w = 0.0118 + 0.0045 * r01(i + 6, 61)
     const old = i % 6 === 5
     const body = old ? dead : olive, end = old ? deadTip : i % 3 === 1 ? straw : sage, low = old ? thatch : crown
     const foot = along(ox, oz, 0.025 + 0.03 * (1 - inner), 0.07)
@@ -2083,14 +2089,14 @@ export const MIRE_REED_BAND = { wade: 0.3, full: 0.35, top: 0.9 } as const
  * The Mire's reed beds (#919): stands several metres across in which the tussocks overlap, with
  * open water and mud between stands. Densest in the first shallows, ending within a few metres
  * of the waterline on land. Few tussocks, each of many leaves, so a stand is closed and the ground
- * between stands is bare; most stand low, with a few tall ones in a stand's heart. One cell a
- * metre, so a stand closes up; at most MIRE_REED_SLOTS squared cells round the camera hold one.
+ * between stands is bare; most stand low, with a few tall ones in a stand's heart. Cells 80 cm
+ * across, so a stand closes up; at most MIRE_REED_SLOTS squared cells round the camera hold one.
  */
-export const MIRE_REED_SLOTS = 88
+export const MIRE_REED_SLOTS = 112
 function mireReedBeds(): LayerSpec {
   const cap = Math.min(1, Math.max(0.3, mireReedHeight.value))
   return {
-    n: MIRE_REED_SLOTS, spacing: 1, geometry: reedBed(), far: reedBed(true),
+    n: MIRE_REED_SLOTS, spacing: 0.8, geometry: reedBed(), far: reedBed(true),
     clumps: false, region: false, patch: false, flow: false, pockets: true,
     shoreMargin: -MIRE_REED_BAND.wade, maxHeight: seaLevel() + MIRE_REED_BAND.top,
     heightCap: cap,
@@ -2098,14 +2104,14 @@ function mireReedBeds(): LayerSpec {
       const rise = c.y - seaLevel()
       if (rise > MIRE_REED_BAND.top) return
       // The pocket noise (some eighteen metres across) gathers the reeds into stands.
-      const stand = smooth(0.48, 0.54, c.pocket)
+      const stand = smooth(0.52, 0.57, c.pocket)
       if (!(stand > 0)) return
       const band = rise < MIRE_REED_BAND.full ? 1 : smooth(MIRE_REED_BAND.top, MIRE_REED_BAND.full, rise)
       // A ragged rim: at a stand's edge only some cells hold a tussock.
       if (unit(h, 22) > 0.97 * band * (0.25 + 0.75 * stand)) return
       // Heights are shares of the reed height. Most of a stand is well under it; in its heart one
       // tussock in six stands nearly at it, and all are shorter up the bank.
-      const core = smooth(0.5, 0.66, c.pocket)
+      const core = smooth(0.54, 0.68, c.pocket)
       const tall = core > 0.25 && unit(h, 19) < 0.17
       const share = (tall ? 0.97 : 0.48 + 0.26 * unit(h, 2) + 0.1 * core) * (0.7 + 0.3 * band)
       // The cover presses every plant under its cap along a tanh curve, so ask for the inverse.
