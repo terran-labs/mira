@@ -26,6 +26,7 @@ import type { Grottos, GrottoSite } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { mireSites } from '../../terrain/mireFlora/grove'
+import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { madeGround, type WaterIn } from '../../terrain/madeGround'
@@ -278,6 +279,8 @@ export interface WorldFaunaContext {
   plants?: readonly WorldPlant[]
   /** The same plants as the world was made with them, where somebody may shape it: homes are chosen among these (home.ts). */
   asMade?: Pick<WorldFaunaContext, 'grove' | 'plants'>
+  /** The open leads in a frozen sea (#892), planned before the animals. */
+  leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
   look?: TerrainMaterial
   /** Small ground effects can follow the visible triangles instead of the collider. */

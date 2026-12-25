@@ -22,6 +22,7 @@ import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
+import type { LeadPlan } from './terrain/seaLeads'
 import type { GeographyPlace } from './guide/geography'
 
 export type { LandmarkKind, LandmarkTier, LiquidBody }
@@ -234,6 +235,10 @@ export interface Terrain {
    * ground stands above the liquid.
    */
   liquidKindAt?(x: number, z: number): 'lava' | 'water' | null
+  /** Open leads in a frozen sea (#892): the current plan (seaLeads.ts LeadPlan), empty where there are none. */
+  seaLeads?(): LeadPlan
+  /** Bumped whenever the leads are planned anew; anything drawn from seaLeads() rebuilds when it changes. */
+  seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
    * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
