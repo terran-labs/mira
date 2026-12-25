@@ -1,16 +1,23 @@
-import { Fn, If, abs, cos, fwidth, materialColor, max, positionGeometry, sin, smoothstep, uv, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, positionGeometry, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { blotches } from '../../swim/mantle'
 
 // The pod, seals and penguins share one coat. The pod marks negative U,
-// seals mark negative V. Compute all screen footprints before branching.
+// seals and penguins mark separate bands of negative V.
 export const iceColour = Fn(() => {
   const result = vec4(materialColor.rgb,1).toVar()
   const st = uv()
   const width = fwidth(st).toVar()
   const pixel = max(width.x,width.y).toVar()
+  If(st.y.lessThan(-3).and(pixel.lessThan(.016)),()=>{
+    const radius = vec2(st.x,st.y.add(4)).length()
+    const blur = max(.0007,pixel.mul(.52))
+    const ring = smoothstep(blur.negate(),blur,radius.sub(.0173).abs().sub(.0026)).oneMinus()
+    const pale = vec3(1,.96,.86).div(max(attribute('color','vec3'),vec3(.001)))
+    result.mulAssign(vec4(pale.sub(1).mul(ring).add(1),1))
+  })
   const z = positionGeometry.z
   const sealPixel = max(pixel,fwidth(z)).toVar()
-  If(st.y.lessThan(-1.4).and(sealPixel.lessThan(.055)),()=>{
+  If(st.y.greaterThan(-3).and(st.y.lessThan(-1.4)).and(sealPixel.lessThan(.055)),()=>{
     // Warp the two axes in rest space. Small flecks break the edges of
     // the larger pale islands, most densely on the seal's sides.
     const x = st.x, y = st.y.add(2).toVar()

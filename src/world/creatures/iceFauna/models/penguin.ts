@@ -37,7 +37,7 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     const wing = joint(chest,s < 0 ? 'flipperL' : 'flipperR',0,.06,s*.107)
     const tip = joint(wing,'blade',-.036,-.137,s*.052)
     const foot = joint(body,s < 0 ? 'footL' : 'footR',ANKLE.x,ANKLE.y,s*.058)
-    const shoulder = {at:new V(0,.13,s*.12),way:new V(0,0,s),along:.05,across:.038}
+    const shoulder = {at:new V(0,.13,s*.12),way:new V(0,0,s),along:.042,across:.031}
     const heel = {at:new V(-.02,-.241,s*.059),way:new V(0,-1,s*.37),along:.037,across:.028}
     return {s,wing,tip,foot,shoulder,heel}
   })
@@ -51,26 +51,33 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
   ],p => {
     const front = smooth(p.x+.012-Math.max(0,p.y-.085)*.55,-.023,.023)
     const bib = smooth(.194-.047*(p.z/.106)**2-p.y,-.014,.014)
-    return mix(night,snow,front*bib)
-  },{grain:.08,rings:17,steps:3,fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
+    // Keep the bib inside the flipper roots, even on the phone's wider facets.
+    const shoulder = smooth(p.y,.046,.105)*smooth(Math.abs(p.z),.079,.11)
+    return mix(night,snow,front*bib*(1-shoulder))
+  },{grain:.08,rings:17,nearRings:ctx.mobile ? 33 : 17,steps:ctx.mobile ? 2 : 3,
+    fixedUp:[-1,0,0],sockets:limbs.flatMap(l=>[l.shoulder,l.heel])})
   suit.over(fixed(root,head)).loft([[.098,.288,0,.026,.031],[.139,.29,0,.018,.024],
     [.176,.289,0,.011,.014],[.191,.284,0,.004]],
   (_,top,side,t) => mix(night,horn,smooth(t,.56,1)*(.65-.31*top+.04*side)),{grain:.08,rings:8})
   suit.over(fixed(root,jaw)).loft([[.097,.271,0,.009,.019],[.151,.272,0,.008,.016],
     [.184,.276,0,.004,.009]],0xb86748,{grain:.08,rings:7,near:true})
-  const glass = new Sculpt(ctx,eyes,'White eye rings',true)
+  const glass = new Sculpt(ctx,eyes,'Pupils',true)
   for (const {s,wing,tip,foot,shoulder,heel} of limbs) {
-    glass.loft([[-.003,-.001,s*.077,.021],[0,0,s*.083,.018],[.002,.0005,s*.086,.0095],
-      [.003,.001,s*.088,.002]],(_, _top, _side, t) => t < .57 ? snow : night,
-    {axis:[1,0,0],rings:10,steps:2,near:true})
+    // Set the shallow cap into the slant of the cheek. Only the dark
+    // lens blinks. Its pale border belongs to the feathers below.
+    glass.loft([[.005,0,s*.066,.009],[.005,0,s*.073,.015],[.005,0,s*.078,.014],
+      [.005,0,s*.081,.005]],p => {
+      p.z -= s*(.49*(p.x-.005)+.23*p.y)
+      return night
+    },{axis:[1,0,0],rings:10,steps:2,near:true})
     suit.over(strand(root,coat,[
       {bone:wing,at:shoulder.at,way:shoulder.way,soft:.029},
       {bone:tip,at:new V(-.036,-.007,s*.159),way:new V(-.17,-1,0),soft:.073},
     ])).limb(shoulder,[
-      [.002,.119,s*.139,.043,.019],[-.009,.067,s*.152,.063,.019],
+      [.002,.129,s*.134,.034,.015],[-.009,.067,s*.152,.063,.019],
       [-.032,.004,s*.158,.064,.017],[-.059,-.053,s*.16,.052,.013],
       [-.085,-.104,s*.16,.029,.009],[-.101,-.13,s*.155,.006,.004],
-    ],(_,top,flank)=>mix(night,snow,smooth(-top-.36*s*flank,.64,1)),{rings:9,steps:2,grain:.08})
+    ],(_,top,flank,t)=>mix(night,snow,smooth(-top-.36*s*flank,.64,1)*smooth(t,0,.29)),{rings:9,steps:2,grain:.08})
     suit.over(fixed(root,foot)).limb(heel,[
       [-.022,-.267,s*.058,.026,.027],[-.014,-.294,s*.062,.019,.033],
       [.038,-.305,s*.073,.014,.043],[.111,-.312,s*.084,.006,.039],
@@ -80,7 +87,14 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
     },{rings:7,steps:1,grain:.08})
   }
   glass.finish()
-  suit.finish()
+  suit.finish(false,({attributes:{position,uv}}) => {
+    // Measure the ring in the cheek plane. A separate V offset keeps
+    // these coordinates separate from the other animals in the batch.
+    for (let i=0;i<uv.count;i++) {
+      const y = position.getY(i)-.294
+      uv.setXY(i,1.12*(position.getX(i)-.07)+.11*y,y-4)
+    }
+  })
   return { root, model: {
     length:.70, stand:STAND, nose, halfExtents:new V(.225,.39,.21),
     pose(p) {
@@ -91,7 +105,9 @@ export const buildPenguin: IceBuilder<PenguinPose> = (ctx, scale = 1) => {
       const angle = Math.PI/2*prone
       body.rotation.set(.115*rock,0,-angle)
       body.position.set(0,.012*rock*rock,.022*rock)
-      tail.rotation.z = .08*prone-.08*gait
+      // The last feathers point back and down at rest. Fold them
+      // toward the feet as the bib lands so they trail the spine.
+      tail.rotation.z = 1.04*prone-.08*gait
       neck.spread(-.91*signed(p.headYaw),1.42*prone+1.03*call-signed(p.headPitch)*.8,
         .37*signed(p.headRoll)-.105*rock)
       throat.position.y = .092+.023*call
