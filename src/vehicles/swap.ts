@@ -24,7 +24,6 @@ import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
-import { BuggyDriver } from './rey/buggyDriver'
 import { seabedFloor, type MaterializeOptions } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
@@ -191,10 +190,7 @@ export function createVehicleSwapper(
   let detach = attachEffects(slot.current)
   let disposed = false
   let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
-  let driver: BuggyDriver | undefined
   const cancelTransfer = () => {
-    driver?.detach()
-    driver = undefined
     transfer?.look.cancel()
     transfer = null
   }
@@ -339,8 +335,7 @@ export function createVehicleSwapper(
       try {
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
-        const transferPair = (previous instanceof Rey && (baseKind === 'omega' || baseKind === 'buggy'))
-          || (previous instanceof Omega && baseKind === 'rey')
+        const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
         const animateTransfer = transferPair && presentation?.permitted()
           && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
@@ -397,10 +392,7 @@ export function createVehicleSwapper(
           game.remove(previous, false)
           previous.setParked(true)
         }
-        if (previous instanceof Rey && baseKind === 'buggy' && next instanceof MiraBuggy && presentation) {
-          driver = new BuggyDriver(previous.rig, next, terrain, presentation,
-            !!animateTransfer && !previous.isHoverboarding && !previous.isGliding)
-        } else if (animateTransfer && presentation) {
+        if (animateTransfer && presentation) {
           const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
             ? OmegaTransfer.start(game.scene, previous, next, true, terrain)
             : previous instanceof Omega && next instanceof Rey
@@ -432,7 +424,6 @@ export function createVehicleSwapper(
   game.add({
     warmInLobby: true,
     update(dt) {
-      driver?.update(dt)
       if (!transfer) return
       const { look, presentation } = transfer
       if (!presentation.permitted()) cancelTransfer()

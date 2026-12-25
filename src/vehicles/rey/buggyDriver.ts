@@ -3,8 +3,7 @@ import type { Terrain } from '../../world/Terrain'
 import type { MiraBuggy } from '../MiraBuggy'
 import type { Vehicle } from '../Vehicle'
 import type { ReyRig } from './ReyRig'
-import { BuggyClimb } from './buggyClimb'
-import { TRANSFER_SECONDS } from './omegaTransfer'
+import { BuggyClimb, BUGGY_ENTRY_SECONDS } from './buggyClimb'
 
 type Presentation = { isHeld(vehicle: Vehicle): boolean; permitted(): boolean }
 
@@ -79,7 +78,7 @@ export class BuggyDriver {
       this.elapsed = 0
       entry.open(this.animate)
     }
-    const t = this.animate ? Math.min(1, this.elapsed / TRANSFER_SECONDS) : 1
+    const t = this.animate ? Math.min(1, this.elapsed / BUGGY_ENTRY_SECONDS) : 1
     this.climb.pose(t, dt)
     if (t === 1) {
       entry.open(false)

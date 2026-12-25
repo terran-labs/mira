@@ -4,6 +4,7 @@ import type { ReyStopMotion } from './footGait'
 import { reyTailResponse } from './params'
 
 const links = 5
+const acrossSeat = new T.Vector3(1, 0, 0)
 // Coil from the root along the seat, then up the far side. Directions leave
 // the bind lengths alone, including the much shorter last link.
 const seated = [[0, -.04, 1], [.33, -.03, 1], [.47, .37, 1], [-.13, .9, .72], [-.58, .92, .04]]
@@ -96,6 +97,9 @@ export class ReyTail {
       const u = i / links
       const frequency = (23 - 12 * u) * reyTailResponse.value
       const turn = -steer * (.055 + .086 * board) - .006 * cross - counter * .63
+      // A reclined pelvis rolls the underside of the first ring into the
+      // floor. Seat the root in the soft tissue above it, leaving link lengths intact.
+      if (i === 0) bone.position.copy(bind[0]).applyAxisAngle(acrossSeat, -.29 * coil)
       const sway = this.sway[i].follow(climbing ? 0 : turn + (.035 + .085 * u) * Math.sin(this.phase - u * 3),
         frequency, dt, reset)
       // Gravity draws the end down at rest. Lift it clear of the deck and
