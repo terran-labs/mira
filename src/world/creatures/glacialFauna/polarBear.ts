@@ -647,7 +647,10 @@ export function polarBear(ctx: Coat, root: THREE.Group, kind: BearKind, variant:
     const yaw = follow('head', .1)
 
     // Lower the body, not its root. The shadow and feet stay in the terrain frame.
-    const seated = hipHeight - belly * lying - (cub ? .374 : .452) * w.sit
+    // Carry the weight lower in stride, especially on a grade. Otherwise the
+    // downhill elbow locks as the paw lands and the uphill knee snaps on lift.
+    const drop = pace * (.025 + Math.min(.065, .18 * Math.abs(trunk.rotation.z)))
+    const seated = hipHeight - drop - belly * lying - (cub ? .374 : .452) * w.sit
     const tuck = 1 - smooth(w.roll, .3, .5)
     const support = ((cub ? .306 : .348) + (.019 + .1 * tuck) * Math.sin(roll)) * b.girth
     trunk.position.y = THREE.MathUtils.lerp(seated, support, settle)
