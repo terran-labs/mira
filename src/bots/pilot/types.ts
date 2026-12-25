@@ -76,6 +76,9 @@ export interface SwimTarget {
   tethered?: boolean
 }
 
+/** Something standing on the ground, to an aircraft (`DriveGoal.standing`). `far`: big enough to begin the climb for from far off. */
+export interface StandingThing { x: number; z: number; r: number; topY: number; far: boolean }
+
 /** What the mind asks of the pilot each physics step. */
 export interface DriveGoal {
   /** The point to head for now (already a look-ahead point on the route, not the far goal). */
@@ -121,6 +124,16 @@ export interface DriveGoal {
   tow?: boolean
   /** Aircraft only: nearby airborne vehicle positions to keep clear of in flight. */
   avoidPeers?: readonly { x: number; y: number; z: number }[]
+  /**
+   * Aircraft only: what stands on the ground near the way (space bases, arches, the monument), each a
+   * disc `r` metres round and `topY` high. The pilot takes one for a hill of that height, and climbs
+   * over it or turns round it as it does a hill (#1208).
+   */
+  standing?: readonly StandingThing[]
+  /** Aircraft only: how far off the place it is really going to is, m. It climbs early for nothing that stands beyond. */
+  placeAt?: number
+  /** Aircraft only: it comes to rest at that place, so it need not clear what stands beyond at all. */
+  rests?: boolean
   /**
    * Hovercraft only (issue 455): 'dive' goes under where the water is deep enough and stays there, holding
    * `subDepth`; 'breach' drives up through the surface at full thrust and lets go of the planes in the air.

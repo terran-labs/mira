@@ -5,7 +5,8 @@ import { Input } from '../../src/core/Input'
 import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
-import type { ArchPrimitive, DeckSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan } from '../../src/world/architecture/grammar'
+import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import type { ArchPrimitive, DeckSpec, DomeSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan, SpireSpec } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { guardChains } from '../../src/world/architecture/guardChains'
 import { RouteGuards } from '../../src/world/architecture/routeJoins'
@@ -190,6 +191,88 @@ describe('Space-base guardrails (#542)', () => {
     for (const x of [-lane - 1, lane + 1]) expect(railAcross(marked, x), `beside x=${x}`).toBe(true)
     // An unmarked road that close is only passing over: the plaza keeps its rail.
     expect(railAcross(plaza, 0), 'unmarked').toBe(true)
+  })
+
+  it('lets a truck that rammed the rail round either Alpine glasshouse drive out of the lane', () => {
+    // #1115: it slid round until it stood across the lane between glass and rail, and rocking it moved it 0.3 m.
+    const plan = buildArrivalCourtPlan(0, 7, () => 0), built = buildSpaceBaseGeometry(plan, 1, true, () => 0)
+    const decks = plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck'), held: string[] = []
+    const glasshouses = plan.primitives.filter((p): p is DomeSpec => p.kind === 'dome')
+    expect(glasshouses).toHaveLength(2)
+    for (const dome of glasshouses) for (let k = 0; k < 8; k++) for (const way of [1, -1]) {
+      for (const [kind, config, name] of [['omega', 0, 'Omega'], ['cyber', 3, 'Leviathan']] as const) {
+        const deck = decks.find(d => Math.hypot(d.x - dome.x, d.z - dome.z) < 1)!, a = k * Math.PI / 4
+        const mid = (deck.radius + dome.radius) / 2, out = [Math.sin(a), Math.cos(a)], along = [out[1] * way, -out[0] * way]
+        const lean = 40 * Math.PI / 180, x = along[0] * Math.cos(lean) + out[0] * Math.sin(lean), z = along[1] * Math.cos(lean) + out[1] * Math.sin(lean)
+        const h = harness(9.81, true), input = new Input(new EventTarget() as unknown as Window)
+        const game = h.game as unknown as { input: Input; time: number }
+        game.input = input; game.time = 0
+        attachSpaceBaseCollider(h.world, built)
+        h.world.step()
+        try {
+          const at = new THREE.Vector3(deck.x + out[0] * mid, deck.y + 1.4, deck.z + out[1] * mid)
+          const v = createVehicle(h.game, h.terrain, kind, at, 0, config, false)
+          v.isLocal = true
+          v.teleport(at, Math.atan2(-x, -z))
+          h.step(v, 40)
+          const drive = (throttle: number, steer: number, seconds: number) => {
+            input.state.y = throttle; input.state.x = steer
+            for (let i = 0; i < seconds / FIXED_DT; i++) { h.step(v); game.time += FIXED_DT }
+          }
+          drive(1, 0, 4)
+          const from = { ...v.body.translation() }
+          let far = 0
+          // Back, then ahead and back with the wheels turned each way, as a player rocks a car loose.
+          for (const [throttle, steer] of [[-1, 0], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
+            for (let i = 0; i < 20 && far < 4; i++) {
+              drive(throttle, steer, 0.1)
+              const p = v.body.translation()
+              far = Math.max(far, Math.hypot(p.x - from.x, p.z - from.z))
+            }
+          }
+          if (far < 4) held.push(`${name} at ${k * 45} degrees, way ${way}, radius ${dome.radius}: ${far.toFixed(1)} m`)
+        } finally {
+          h.world.free()
+        }
+      }
+    }
+    expect(held, held.join('\n')).toEqual([])
+  }, 30_000)
+
+  it('stands a tower at the rail that is solid right through', () => {
+    // #1115: it was a hollow shell. A truck sliding along the rail got a corner inside, was pushed from both faces at once and stayed.
+    const at = { x: HALF_WIDTH, z: 20 }
+    const tower: SpireSpec = { kind: 'spire', ...at, y: ROAD_Y, baseRadius: 1.9, height: 26, fins: 3, haloRings: 0 }
+    const { world } = harness(9.81, false)
+    try {
+      attachSpaceBaseCollider(world, buildSpaceBaseGeometry(fixture(RAMP, tower)))
+      world.step()
+      const corner = new RAPIER.Ball(0.2)
+      for (const up of [0.7, 1.5, 2.5]) {
+        expect(world.intersectionWithShape({ ...at, y: ROAD_Y + up }, { x: 0, y: 0, z: 0, w: 1 }, corner), `${up} m up`).not.toBeNull()
+      }
+    } finally {
+      world.free()
+    }
+  })
+
+  it('stands every part of a base even when one piece is too flat to be solid', () => {
+    // #1115: the physics refuses a solid with no volume, which would have left the whole base without its towers.
+    const { collider } = buildSpaceBaseGeometry(fixture(RAMP)), n = collider.vertices.length / 3
+    const at = { x: 60, z: 20 }, flat = [[at.x - 1, 0, at.z], [at.x + 1, 0, at.z], [at.x + 1, 4, at.z], [at.x - 1, 4, at.z]]
+    const vertices = new Float32Array([...collider.vertices, ...flat.flat()])
+    const indices = new Uint32Array([...collider.indices, n, n + 1, n + 2, n, n + 2, n + 3])
+    const { world } = harness(9.81, false), others = world.colliders.len()
+    try {
+      const solids = [...collider.solids ?? [], [indices.length - 6, indices.length]] as const
+      const surface = attachSpaceBaseCollider(world, { collider: { ...collider, vertices, indices, solids } } as unknown as Parameters<typeof attachSpaceBaseCollider>[1])
+      world.step()
+      expect(world.intersectionWithShape({ ...at, y: 2 }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Ball(0.2))).not.toBeNull()
+      removeSpaceBaseCollider(world, surface)
+      expect(world.colliders.len()).toBe(others)
+    } finally {
+      world.free()
+    }
   })
 
   it('keeps the cut-back Pavilion roof approach open while retaining the guard beside it', () => {

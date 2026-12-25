@@ -959,7 +959,8 @@ export class BotManager implements System {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
         if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
         if (!clear(spawn.position.x, spawn.position.z)) continue
-        bot.teleport(spawn.position, spawn.heading); return true
+        // A jump, on every screen (#1201): not a slide to the pad, through whoever stands between.
+        bot.teleport(spawn.position, spawn.heading); bot.teleportSeq++; return true
       }
       for (let attempt = 0; attempt < 16; attempt++) {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
@@ -968,7 +969,7 @@ export class BotManager implements System {
           const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
           if (!isSafeGround(this.terrain, x, z)) continue
           if (!clear(x, z)) continue
-          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
+          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); bot.teleportSeq++; return true
         }
       }
       return false

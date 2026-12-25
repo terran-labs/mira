@@ -43,6 +43,7 @@ import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   removeSpaceBaseCollider,
+  spaceBaseStructure,
   translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
@@ -344,14 +345,14 @@ export class SpaceBaseSystem implements System {
   /** The colliders of everything players built here, for asking what is solid (build/builtSolid.ts). */
   playerColliders(): RAPIER.Collider[] {
     const out: RAPIER.Collider[] = []
-    for (const e of this.entries) if (e.player && e.collider) out.push(e.collider)
+    for (const e of this.entries) if (e.player && e.collider) out.push(...spaceBaseStructure(e.collider))
     return out
   }
 
   /** The colliders of everything built here that a vehicle can touch now: the planet's own bases and the player's. */
   builtColliders(): RAPIER.Collider[] {
     const out: RAPIER.Collider[] = []
-    for (const e of this.entries) if (e.collider) out.push(e.collider)
+    for (const e of this.entries) if (e.collider) out.push(...spaceBaseStructure(e.collider))
     return out
   }
 

@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, type RAPIER } from '../../src/core/physics'
 import { builtSolidAt } from '../../src/build/builtSolid'
 import { PlacementCache, STOREY, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
-import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry, spaceBaseStructure } from '../../src/world/architecture/meshBuilder'
 
 beforeAll(initPhysics)
 
@@ -24,9 +24,9 @@ const save = (...pieces: BuildPiece[]): BuildSave => ({ v: 1, n: pieces.length +
 /** The colliders the game makes for these pieces on flat ground at 0, as SpaceBaseSystem attaches them. */
 function built(...pieces: BuildPiece[]): RAPIER.Collider[] {
   const world = createWorld(-9.81)
-  return new PlacementCache().placements(save(...pieces), { look: 0, ground }).map(p => {
+  return new PlacementCache().placements(save(...pieces), { look: 0, ground }).flatMap(p => {
     const geometry = buildSpaceBaseGeometry(p.plan!, 1, true, () => -p.y)
-    return attachSpaceBaseCollider(world, geometry, { x: p.x, y: p.y, z: p.z }, p.yaw)
+    return spaceBaseStructure(attachSpaceBaseCollider(world, geometry, { x: p.x, y: p.y, z: p.z }, p.yaw))
   })
 }
 /** A vehicle standing on a floor at height `floor`. */

@@ -2339,7 +2339,6 @@ export class NetClient implements System {
   private readonly botKinds = new Map<number, string>()
   private lastPlayerTeleportSeq = 0
   private lastBotTeleportSeq?: WeakMap<Vehicle, number>
-  private forcedBotTeleport?: WeakSet<Vehicle>
 
   private vehicleState(vehicle: Vehicle) {
     // One spare state bit, read by kind: the hovercraft's submarine mode, a rider's wave (#889).
@@ -2389,7 +2388,7 @@ export class NetClient implements System {
     const seq = bot.teleportSeq ?? 0
     const seqMap = this.lastBotTeleportSeq ??= new WeakMap()
     const prevSeq = seqMap.get(bot)
-    const teleported = Boolean(this.forcedBotTeleport?.delete(bot)) || (prevSeq !== undefined && seq !== prevSeq)
+    const teleported = prevSeq !== undefined && seq !== prevSeq
     seqMap.set(bot, seq)
     if (bot.state) {
       const m = this.botWireOf(id, t, bot)
@@ -2441,7 +2440,8 @@ export class NetClient implements System {
         // The pads the bot manager itself uses (BotBrain): one past the bot's index.
         const s = this.ctx.terrain.spawnPoint(id - BOT_ID_BASE + 1)
         bot.teleport(s.position, s.heading)
-        ;(this.forcedBotTeleport ??= new WeakSet()).add(bot)
+        // Marked for guests, and any cord or tow on it lets go (#1201).
+        bot.teleportSeq++
       }
     }
   }

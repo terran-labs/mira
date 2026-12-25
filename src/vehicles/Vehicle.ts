@@ -755,6 +755,7 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(t.x + t.y + t.z)) {
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       reportRescue('nonfinite')
       return null
     }
@@ -767,6 +768,7 @@ export abstract class Vehicle implements System {
       const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       const fv = this.forceScratch
       fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
@@ -1535,7 +1537,12 @@ export abstract class Vehicle implements System {
     this.prevQuat.copy(rotation)
   }
 
-  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  /**
+   * Counts the jumps every screen must show as one: each portal transit (`teleportPose`), and each time a safety net
+   * puts a car back at its pad or a stuck bot hops to one (#1201). The network marks the next state with it; otherwise the car would slide there
+   * on other screens, through whoever stands between. Cords, tows, tracks and the camera let go on it too. Not raised
+   * by `teleport` itself, which also reseats a car where it stands.
+   */
   teleportSeq = 0
 
   /**
