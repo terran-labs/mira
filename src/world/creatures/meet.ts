@@ -341,18 +341,19 @@ export const MEET_AT = .29, MEET_SHARE = .1
  * How high in the picture an animal's feet stand at the least, as a share of its height from the
  * bottom: on a screen wider than tall, over the map; on a phone held upright, over the drag ring,
  * its hint and the map, which have the lower left to a third of the height (the ring's top is 33%
- * up a picture 780 by 1688; a hundredth more here). An animal near the camera stands low in a
+ * up a picture 780 by 1688; half a hundredth more here, which on level ground leaves a polar bear
+ * a whole place: the lane lead, 24 December 2026). An animal near the camera stands low in a
  * level picture, since the camera is above it. So the camera is tipped up to look from lower on
  * its arm (`meetTip`), by no more than `MEET_LOOK_UP`, and never with its lens nearer the ground
  * than `MEET_EYE_LEAST` metres.
  */
-export const MEET_FOOT_WIDE = .2, MEET_FOOT_TALL = .34, MEET_LOOK_UP = 12 * Math.PI / 180, MEET_EYE_LEAST = 1.2
+export const MEET_FOOT_WIDE = .2, MEET_FOOT_TALL = .335, MEET_LOOK_UP = 12 * Math.PI / 180, MEET_EYE_LEAST = 1.2
 export const meetFloor = (aspect: number = MEET_ASPECT): number => aspect < 1 ? MEET_FOOT_TALL : MEET_FOOT_WIDE
 /**
  * On a phone held upright the tip alone does not lift a near animal's feet over the ring: the
  * vehicle is kept its family's distance off, further along the line, so the arm is long and its
  * lens high. On level ground a doe a tenth of the height has her feet 32% up with the line tipped
- * all it may be, a hair under the ring's top; at 8% of the height they are 34.5% up, and where she
+ * all it may be, a hair under the ring's top; at 9% of the height they are 33.7% up, and where she
  * stands a metre over the vehicle's ground she is whole at a tenth with no tip at all. So a phone
  * tries these distances in turn, as shares of the one that makes the animal a tenth, and takes the
  * first that has a place showing it whole: a tenth, a ninth, then smaller down to a sixteenth. "A
