@@ -1,6 +1,7 @@
 import type * as THREE from 'three/webgpu'
 import { Mesh } from './kit'
 import { study } from '../study'
+import { shadePanels } from '../../skins/panelNormals'
 
 /**
  * The hub motor's stator, after the owner's RimSimple: an angular bow tie across the hub. Its
@@ -94,6 +95,7 @@ export function buildStator(detail: 0 | 1 | 2): { part: 'stator'; role: string; 
     const cache = useChrome ? chromeRings : metalRings
     m.skin(ring(m, cache, r0, orderSide[k]), ring(m, cache, r1, orderSide[k + 1]))
   }
+  const chromePanels = chrome.triangles / 2
   // Tip faces: the section is a concave bow tie, so fan it from its middle.
   const ends = [0, orderLen - 1]
   for (let e = 0; e < 2; e++) {
@@ -109,7 +111,12 @@ export function buildStator(detail: 0 | 1 | 2): { part: 'stator'; role: string; 
     }
   }
   // Flat panels: unshared corners, so each face keeps its own normal.
-  const flat = (m: Mesh) => { const g = m.geometry().toNonIndexed(); g.computeVertexNormals(); return g }
+  const flat = (m: Mesh) => {
+    const g = m.geometry().toNonIndexed()
+    g.computeVertexNormals()
+    if (study) shadePanels(g, m === chrome ? chromePanels : m.triangles / 2)
+    return g
+  }
   return [{ part: 'stator', role: 'frame', geometry: flat(metal) }, { part: 'stator', role: 'chrome', geometry: flat(chrome) }]
 }
 

@@ -70,13 +70,25 @@ function fairedBody(): CageData {
     })
     const edge = loop(mouth, 0), inner = loop(mouth - .14, .042)
     const bevel = data.roles.indexOf(lip), frame = data.roles.indexOf('frame')
-    v[26 * 3] = 805 + 1000 * flare
+    // Fold the back of the inlet into two dark pockets. Their common ridge tapers
+    // into the inner lip at both ends, so the divider has no floating edges.
+    const pocket = (side: number) => {
+      const dy = side * mouth * 66
+      const id = v.length / 3
+      v.push(805 + 1000 * flare, 269 + dy, 317 + tilt * dy)
+      return id
+    }
+    const top = pocket(1), bottom = pocket(-1)
+    v[26 * 3] = 937 + 1000 * flare
     for (let i = 0; i < border.length; i++) {
       const j = (i + 1) % border.length
       f.push(border[i], edge[i], border[j], edge[i], edge[j], border[j],
-        edge[i], inner[i], edge[j], inner[i], inner[j], edge[j], inner[i], 26, inner[j])
+        edge[i], inner[i], edge[j], inner[i], inner[j], edge[j], inner[i], i < 3 ? top : bottom, inner[j])
       t.push(paint, paint, bevel, bevel, frame)
     }
+    f.push(inner[0], 26, top, top, 26, inner[3], inner[3], 26, bottom, bottom, 26, inner[0])
+    const chrome = data.roles.indexOf('chrome')
+    t.push(chrome, chrome, frame, frame)
   }
   const { x, y, z, face, rx, ry } = NACELLE
   // Clockwise as seen from in front. Roll over the lip and return under the bezel.
