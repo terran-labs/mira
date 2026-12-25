@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { creatureTripFits, decodeCreatureEvent, encodeCreatureEvent } from '../../shared/creatureEvents'
+import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { validateShaderMesh } from '../lib/shaderScope'
@@ -8,6 +9,9 @@ import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatu
 import { WHALE_NOTICE, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { breathLife } from '../../src/world/creatures/seaFauna/whaleBreath'
 import { GreatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
+import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
+import { registerWildlifeSource } from '../../src/world/wildlifeRegistry'
 import { eye } from '../../src/world/creatures/seaFauna/models/tropicWhaleSkin'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { setVehicleDeflector } from '../../src/world/people'
@@ -167,6 +171,40 @@ it('lets Search find the family beyond draw range and keeps a parked visitor bes
     expect(places()).toEqual([])
   } finally {
     family.dispose()
+  }
+})
+
+it('marks the nearer adult and finds her by name on both sides of the world seam by day and night', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, true, sea)
+  const site = family.site!, size = data.size, camera = new THREE.Vector3(site.x, 1, site.z)
+  const unregister = registerWildlifeSource(visit => family.wildlife(visit))
+  const hour = sunTimeOfDay.value, length = sunDayLength.value
+  try {
+    sunDayLength.value = 0
+    for (const local of [12, 0]) {
+      const t = 1080 + 47 - local - site.bearing * 13
+      sunTimeOfDay.value = (sunTimeOfDay.value + local - hourWhere(site.x, size, t) + 24) % 24
+      family.update(sea, t, 0, camera, 1, [])
+      for (const i of [0, 1]) {
+        const adult = top.getObjectByName('Tropic whale ' + i)!.position
+        const from = { x: adult.x + (i ? size : -size), z: adult.z }
+        const mark = family.nearestAdult(from.x, from.z)!
+        expect(wrapDistance(mark.x, mark.z, adult.x, adult.z, size)).toBeLessThan(28 * site.scale)
+        const finds = creatureFinds(CREATURE_SOURCES, from, size)
+        for (const name of ['great whale', 'giant', 'stargazer', 'constellation', 'sky watcher']) {
+          const hit = searchFinds(finds, name, from, size)[0]
+          expect(hit?.live).toBe('great-whales')
+          expect(wrapDistance(mark.x, mark.z, hit.x, hit.z, size)).toBeLessThan(28 * site.scale)
+        }
+      }
+    }
+    family.hide()
+    expect(family.nearestAdult(site.x, site.z)).toBeUndefined()
+  } finally {
+    unregister()
+    family.dispose()
+    sunDayLength.value = length
+    sunTimeOfDay.value = hour
   }
 })
 

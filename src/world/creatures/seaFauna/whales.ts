@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
-import { nearestImage, wrapCoord } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
@@ -16,6 +16,7 @@ import type { Whereabouts } from '../meet'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
+import { activeTropicWhales, setActiveTropicWhales } from './activeWhales'
 import { buildTropicWhale } from './models/tropicWhale'
 import { seaSkin } from './skin'
 import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
@@ -209,6 +210,20 @@ export class GreatWhales {
     return { x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z }
   }
 
+  /** One mark for the family, even when both adults are submerged or
+   * beyond draw range. Borrow the nearer chest until the next frame. */
+  nearestAdult(x: number, z: number): Readonly<THREE.Vector3> | undefined {
+    if (!this.planned || !seaSettled()) return
+    let nearest: THREE.Vector3 | undefined, best = Infinity
+    for (const { watch } of this.family) {
+      if (watch.index === 2 || !watch.clear) continue
+      const p = watch.position
+      const d = wrapDistance(x, z, p.x, p.z, this.data.size)
+      if (d < best) { best = d; nearest = p }
+    }
+    return nearest
+  }
+
   wildlife(visit: WildlifeVisitor) {
     if (this.planned === false || !this.site || !this.water || !seaSettled()) return
     // The watch follows the plan even beyond draw range. Search wants
@@ -236,15 +251,13 @@ export class GreatWhales {
   }
 }
 
-let active: GreatWhales | null = null
-
 /** The sound stage borrows the live mouth and vent through voices(). */
-export function activeTropicWhales() { return active }
+export { activeTropicWhales }
 
 export const greatWhales: TropicSeaPart = (stage, plan) => {
   const family = new GreatWhales(stage.data, stage.group, stage.mobile, plan.sea, stage.game)
   const eye = new THREE.Vector3()
-  active = family
+  setActiveTropicWhales(family)
   return {
     update({ t, dt, view, vehicles }, current) {
       family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
@@ -254,7 +267,7 @@ export const greatWhales: TropicSeaPart = (stage, plan) => {
     meshes: () => family.warmMeshes(stage.game.camera),
     hide: () => family.hide(),
     dispose() {
-      if (active === family) active = null
+      if (activeTropicWhales() === family) setActiveTropicWhales(null)
       family.dispose()
     },
   }
