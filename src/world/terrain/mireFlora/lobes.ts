@@ -14,6 +14,11 @@ class Shell {
   private pigments: number[] = []
   private tissue: number[] = []
   private faces: number[] = []
+  private joints: { index: number; normal: T.Vector3; weight: number }[] = []
+
+  blendWithTrunk(normal: T.Vector3, weight: number) {
+    this.joints.push({ index: this.positions.length / 3, normal, weight })
+  }
 
   vertex(x: number, y: number, z: number, tint: T.Color, u: number, v: number, part: number, light = 0) {
     this.positions.push(x, y, z)
@@ -46,6 +51,23 @@ class Shell {
     sample(1, 0)
   }
 
+  // Three points on the rolled outline for every support under the blade.
+  // Both fans share that outline, so the leaf has just one tip and one heel.
+  lip(n: number, sample: Point) {
+    const first = this.positions.length / 3
+    const rim = first + n + 1, end = rim + 3 * n
+    sample(0, 0)
+    for (let i = 0; i < n; i++) sample(.27, tau * i / n)
+    for (let i = 0; i < 3 * n; i++) sample(.5, tau * i / (3 * n))
+    sample(1, 0)
+    for (let i = 0; i < n; i++) {
+      const a = first + 1 + i, b = first + 1 + (i + 1) % n
+      const c = rim + 3 * i, d = rim + 3 * ((i + 1) % n)
+      this.faces.push(first, a, b, a, c, c + 1, a, c + 1, b, b, c + 1, c + 2, b, c + 2, d)
+      this.faces.push(c, end, c + 1, c + 1, end, c + 2, c + 2, end, d)
+    }
+  }
+
   finish() {
     const g = new T.BufferGeometry()
     g.setAttribute('position', new T.Float32BufferAttribute(this.positions, 3))
@@ -53,26 +75,27 @@ class Shell {
     g.setAttribute('tissue', new T.Float32BufferAttribute(this.tissue, 4))
     g.setIndex(this.faces)
     g.computeVertexNormals()
+    const normals = g.getAttribute('normal'), v = new T.Vector3()
+    for (const { index, normal, weight } of this.joints) {
+      v.fromBufferAttribute(normals, index).lerp(normal, weight).normalize()
+      normals.setXYZ(index, v.x, v.y, v.z)
+    }
     g.computeBoundingSphere()
     return g
   }
 }
 
-// The leaf rolls over a continuous rounded lip. At distance two staggered
-// rings trace the upper and lower edges. Their poles sit in the hollow.
+// Sample the same curled profile at all three distances.
 export function lobe(kind: LobeKind, tier: Tier) {
   const pad = kind === 'ripple', g = new Shell()
-  const rings = [9, 5, 2][tier]
-  const sides = (pad ? [36, 14, 8] : [26, 12, 6])[tier]
   const green = new T.Color(pad ? 0x799661 : 0x81b987)
   const rim = new T.Color(pad ? 0xb87c77 : 0xb7cd73)
-  const shade = new T.Color(pad ? 0x50592a : 0x44b7a9), tint = new T.Color()
+  const shade = new T.Color(pad ? 0x667740 : 0x44b7a9), tint = new T.Color()
   const violet = new T.Color(0xc480cb)
-  g.sweep(rings, sides, (u, a) => {
-    const farRim = tier === 2 && u > 0 && u < 1
-    const d = farRim ? .98 : sin(Math.PI * u), up = -cos(Math.PI * u)
-    // Spend the pad's eight rim points around its broad nose.
-    const angle = farRim ? a - (pad ? .43 * sin(a) : 0) + (u > .5 ? 1 : -1) * .13 * tau / sides : a
+  const sample: Point = (u, a) => {
+    const farRim = tier === 2 && u === .5
+    const d = sin(Math.PI * u), up = farRim ? .12 : -cos(Math.PI * u)
+    const angle = tier === 2 ? a - (pad ? .32 : .12) * sin(a) : a
     const t = .5 + .5 * d * cos(angle), side = d * sin(angle)
     const lip = t ** 3, roll = side * side
     const flare = d ** 6
@@ -85,13 +108,15 @@ export function lobe(kind: LobeKind, tier: Tier) {
     const top = T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
     tint.copy(shade)
-    if (!pad) tint.lerp(violet, T.MathUtils.smoothstep(t + .27 * roll, .2, .96))
-    tint.lerp(green, top).lerp(rim, edge * (farRim ? .56 : 1) * (pad ? 1 : top))
+    if (!pad) tint.lerp(violet, T.MathUtils.smoothstep(t + .13 * roll, .45, 1))
+    tint.lerp(green, top).lerp(rim, edge * (farRim ? .5 : 1) * (pad ? 1 : top))
       .multiplyScalar(.68 + .42 * t + .16 * roll)
     // Fold the cup kind into the face weight so the material needs no
     // additional interpolator for its translucent underside.
     g.vertex(x, y, z, tint, .5 + .48 * side, t, 1, top + (pad ? 0 : 2))
-  })
+  }
+  if (tier === 2) g.lip(pad ? 4 : 3, sample)
+  else g.sweep(tier === 0 ? 9 : 5, (pad ? [36, 14] : [26, 12])[tier], sample)
   return g.finish()
 }
 
@@ -116,7 +141,7 @@ const padLeaves = Array.from({ length: 8 }, (_, i) => {
 
 function padRoot(g: Shell, tier: Tier) {
   const tint = new T.Color()
-  const rings = [18, 8, 3][tier]
+  const rings = [18, 8, 4][tier]
   g.sweep(rings, [20, 12, 6][tier], (u, a) => {
     const t = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
     const rib = tier === 2 ? 0 : cos(6 * a - 4 * t)
@@ -124,7 +149,7 @@ function padRoot(g: Shell, tier: Tier) {
     const y = t * 1.88 - .41 + (u === 1 ? .16 : 0)
     g.vertex(r * cos(a), y, r * sin(a), tint.set(0x747336).multiplyScalar(.83 + .17 * rib), a / tau, t, 0)
   })
-  seed(g, padFork, [11, 6, 3][tier], [12, 8, 4][tier])
+  seed(g, padFork, [11, 6, 2][tier], [12, 8, 4][tier])
 }
 
 export function ripplePad(tier: Tier) {
@@ -150,20 +175,22 @@ function treeLeaves(forks: Fork[]) {
   }))
 }
 
-function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean) {
+function limb(g: Shell, tier: Tier, f: Fork, parent?: T.CatmullRomCurve3) {
+  const trunk = !parent
   const V = T.Vector3, tip = new V(f.x, f.y, f.z)
   const rise = f.y - 3.19
   const path = new T.CatmullRomCurve3(trunk ? [
     new V(0, -.52, 0), new V(.16, 1.58, .19), new V(.6, 3.85, .16),
     new V(-.51, 6.42, -.05), new V(.21, 8.93, -.58), tip,
   ] : [
-    new V(.42, 3.19, .16), new V(.27 * f.x, 3.19 + .4 * rise, .27 * f.z),
+    new V(.42, 2.65 + .17 * f.size, .18), new V(.27 * f.x, 3.19 + .4 * rise, .27 * f.z),
     new V(.66 * f.x, 3.19 + .53 * rise, .66 * f.z), new V(.93 * f.x, f.y - .3 * rise, .93 * f.z), tip,
   ])
   const rings = (trunk ? [30, 16, 8] : [16, 8, 5])[tier]
   const sides = (trunk ? [30, 12, 5] : [16, 8, 3])[tier]
   const centre = new V(), axis = new V(), offset = new V(), up = new V(0, 1, 0)
   const tilt = new T.Quaternion(), tint = new T.Color()
+  const join = new V(), tangent = new V()
   g.sweep(rings, sides, (u, a) => {
     const along = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
     const t = trunk ? along ** 1.32 : along
@@ -175,15 +202,37 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean) {
     }
     const flute = cos((trunk ? 5 : 4) * a - 7 * t + .44 * sin(3 * a + t))
     const foot = trunk ? (1 - t) ** 8 : 0
-    const radius = trunk ? 1.23 - .99 * t + 1.9 * foot : .72 - .53 * t
+    const radius = trunk ? 1.23 - .99 * t + 1.9 * foot
+      : (.72 - .53 * t) * (.54 + .46 * T.MathUtils.smoothstep(t, 0, .18))
     const relief = tier < 2 ? .13 + .16 * foot : trunk ? .29 * foot : 0
     const breadth = tier < 2 ? 1 : trunk ? 1.08 : 1.24
     const r = (u === 0 || u === 1) ? 0 : radius * breadth * (1 + flute * relief + .28 * t ** 9)
     offset.set(r * cos(a), 0, r * sin(a)).applyQuaternion(tilt).add(centre)
     if (u === 1) offset.y += .13
-    tint.set(0x807739).multiplyScalar(.74 + .28 * flute + .14 * t)
-    g.vertex(offset.x, offset.y, offset.z, tint, a / tau, t, 0)
+    // Ease the branch normals and fluting into the parent where the two
+    // skins cross. Sample the trunk at the height of each vertex.
+    let grain = flute
+    if (parent && t < .4) {
+      let low = .1, high = .7
+      for (let i = 0; i < 9; i++) {
+        const mid = (low + high) / 2
+        if (parent.getPoint(mid, join).y < offset.y) low = mid
+        else high = mid
+      }
+      const h = (low + high) / 2
+      parent.getPoint(h, join)
+      parent.getTangent(h, tangent)
+      const radial = offset.clone().sub(join).projectOnPlane(tangent)
+      const weight = 1 - T.MathUtils.smoothstep(radial.length() - (1.23 - .99 * h), -.04, .76)
+      const angle = Math.atan2(radial.z, radial.x)
+      const root = cos(5 * angle - 7 * h + .44 * sin(3 * angle + h))
+      grain += weight * (root - grain)
+      g.blendWithTrunk(radial.normalize(), weight)
+    }
+    tint.set(0x807739).multiplyScalar(.76 + .46 * grain + .14 * t)
+    g.vertex(offset.x, offset.y, offset.z, tint, .5 + .062 * offset.x + .043 * offset.z, .06 + .07 * offset.y, 0)
   }, trunk && tier === 2)
+  return path
 }
 
 export function rainCatcher(tier: Tier, variant = 0) {
@@ -193,8 +242,9 @@ export function rainCatcher(tier: Tier, variant = 0) {
     const reach = 1 + .14 * sin(turn)
     return { ...f, x: f.x * reach, z: f.z * reach, y: f.y + (i ? .91 : .41) * cos(turn) }
   })
+  const trunk = limb(g, tier, branches[0])
   for (const f of branches) {
-    limb(g, tier, f, f === branches[0])
+    if (f !== branches[0]) limb(g, tier, f, trunk)
     seed(g, { ...f, y: f.y - .1 }, [7, 4, 1][tier], [10, 6, 4][tier])
   }
   return { trunk: g.finish(), blade: lobe('catcher', tier), forks: treeLeaves(branches) }
