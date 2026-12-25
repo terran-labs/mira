@@ -396,9 +396,10 @@ it('populates all land and freshwater wildlife at true elevated waterY on Alpine
  * The bug this catches: with the lodge or the otters' log by the pad built over, the animals took the next
  * in the world's list. It was another lake's, so a startled beaver swam overland to it, hundreds of metres,
  * and the otters rolled about under a hillside. World 33's own list began with another lake's log, and its
- * otters and turtles lived there with nothing built at all.
+ * otters and turtles lived there with nothing built at all. World 16's lake is across the seam from its pad,
+ * and its animals were drawn a whole world away from the water.
  */
-it.each([[6, true], [11, true], [33, false]] as const)('keeps the lake animals of world %i in the lake by the pad (building over their homes: %s)', (seed, buildOver) => {
+it.each([[6, true], [11, true], [16, true], [33, false]] as const)('keeps the lake animals of world %i in the lake by the pad (building over their homes: %s)', (seed, buildOver) => {
   const world = (sculpt?: SculptStamp[]) => {
     applyPlanet('alpine', seed, { nameSeed: 1, resetWorld: true, fresh: true })
     const data = generateTerrain(seed, currentTerrainSettings(), sculpt ? { sculpt, made: true } : {})
@@ -435,21 +436,23 @@ it.each([[6, true], [11, true], [33, false]] as const)('keeps the lake animals o
   })!
   try {
     const step = () => { clock += 0.25; seconds += 0.25; fauna.update(seconds) }
+    // Where it is drawn: the herd's group is carried to the player's side of the seam.
+    const seen = (name: string) => scene.getObjectByName(name)!.getWorldPosition(new THREE.Vector3())
     // Once round the otters' loop and through a turtle's whole day.
     for (let t = 0; t < 52; t += 0.25) {
       step()
       for (const name of ['River otter', 'Young river otter', 'Painted pond turtle', 'Pond turtle', 'Common loon', 'Swimming beaver']) {
-        const at = scene.getObjectByName(name)!.position
+        const at = seen(name)
         expect(fromLake(at), `${name} at ${t} s, metres from the middle of its lake`).toBeLessThan(lake.radius + 12)
         // A turtle basks on the bank. The others stay over water deep enough to float in.
         if (!name.includes('turtle')) expect(lake.elevation - sampler.heightAt(at.x, at.z), `water under ${name} at ${t} s`).toBeGreaterThan(0.4)
       }
     }
-    const beaver = scene.getObjectByName('Swimming beaver')!.position
+    const beaver = seen('Swimming beaver')
     emitDisturbance(beaver.x + 0.8, lake.elevation, beaver.z, 1.5, 4, DISTURBANCE_LASER)
     for (let t = 0; t < 5; t += 0.25) {
       step()
-      expect(fromLake(beaver), `a startled beaver after ${t} s`).toBeLessThan(lake.radius + 30)
+      expect(fromLake(seen('Swimming beaver')), `a startled beaver after ${t} s`).toBeLessThan(lake.radius + 30)
     }
     expect(scene.getObjectByName('Swimming pose')!.visible, 'the beaver is home').toBe(false)
   } finally {

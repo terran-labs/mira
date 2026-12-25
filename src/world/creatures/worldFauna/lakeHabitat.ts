@@ -10,6 +10,7 @@
  * All motion is pure, deterministic on the shared room clock (`dayNow`), calm, and non-violent:
  * zero fear, flinch, or teleport states.
  */
+import { nearestImage } from '../../../../shared/wrap'
 import type { FaunaFrame } from './species'
 import type { Ground } from './sculpt'
 
@@ -239,6 +240,20 @@ function loopsClear(log: SunkenLogAnchor, land: Ground, waterY: number): boolean
   return true
 }
 
+/**
+ * A home in the animals' own lake, written beside the rest of their country. Where the lake is across the
+ * world's seam from the pad, the lodge and logs are numbered from the other side of the world, and an
+ * animal sent to those numbers is drawn a whole world away from its lake.
+ */
+function beside<A extends BeaverLodgeAnchor | SunkenLogAnchor>(anchor: A, at: Vec3XYZ, frame: FaunaFrame, size: number): A {
+  if (anchor.lake || !(size > 0)) return anchor
+  const dx = nearestImage(at.x, frame.lake.centre.x, size) - at.x, dz = nearestImage(at.z, frame.lake.centre.z, size) - at.z
+  if (!dx && !dz) return anchor
+  const moved = (v: unknown): unknown => Array.isArray(v) ? v.map(moved)
+    : v && typeof v === 'object' ? { ...v, x: (v as Vec3XYZ).x + dx, z: (v as Vec3XYZ).z + dz } : v
+  return Object.fromEntries(Object.entries(anchor).map(([k, v]) => [k, moved(v)])) as unknown as A
+}
+
 function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
   return Boolean(l && finiteVec3(l.lodgeCenter) && finiteVec3(l.underwaterEntrance) && finiteVec3(l.surfaceExit))
 }
@@ -249,12 +264,14 @@ function validLodge(l: BeaverLodgeAnchor | undefined): l is BeaverLodgeAnchor {
  *
  * The animals live in the frame's lake, so only a lodge, a log or a perch in that lake is a home. Building
  * can take the last one there: the next in the list may be another lake's, a walk over the hills away.
+ * `size`: the world's width where it wraps.
  */
 export function resolveFreshwaterHabitat(
   land: Ground,
   frame: FaunaFrame,
   swimCenter: Vec2XZ | undefined,
   supplied?: FreshwaterHabitatAnchors,
+  size = 0,
 ): ResolvedFreshwaterHabitat {
   const frameWaterY = frame.waterY ?? (frame.lake as { waterY?: number }).waterY
   const waterY = supplied?.waterY !== undefined && Number.isFinite(supplied.waterY)
@@ -262,11 +279,11 @@ export function resolveFreshwaterHabitat(
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
 
   const suppliedLodges: BeaverLodgeAnchor[] = []
-  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(supplied.beaverLodge)
+  if (validLodge(supplied?.beaverLodge)) suppliedLodges.push(beside(supplied.beaverLodge, supplied.beaverLodge.lodgeCenter, frame, size))
   if (supplied?.beaverLodges) {
     for (let i = 0; i < supplied.beaverLodges.length; i++) {
       const l = supplied.beaverLodges[i]
-      if (validLodge(l) && !suppliedLodges.includes(l)) suppliedLodges.push(l)
+      if (validLodge(l) && l !== supplied.beaverLodge) suppliedLodges.push(beside(l, l.lodgeCenter, frame, size))
     }
   }
   const rawLodge = suppliedLodges.find(l => !l.lake) ?? defaultBeaverLodge(land, frame, waterY, swimCenter)
@@ -287,7 +304,7 @@ export function resolveFreshwaterHabitat(
     for (let i = 0; i < supplied.sunkenLogs.length; i++) {
       const l = supplied.sunkenLogs[i]
       if (finiteVec3(l.start) && finiteVec3(l.end) && Number.isFinite(l.radius) && l.radius > 0.05) {
-        logs.push(l)
+        logs.push(beside(l, l.start, frame, size))
       }
     }
   }

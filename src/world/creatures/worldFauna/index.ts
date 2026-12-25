@@ -377,7 +377,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
   const ripples: THREE.Mesh[] = []
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
