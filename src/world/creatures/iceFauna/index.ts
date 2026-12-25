@@ -42,7 +42,7 @@ import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
-import { leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
+import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import { MEET_SHOW, MEET_SHOW_REACH, MEET_SMALL, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
@@ -268,6 +268,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   }
   /** Who the pod is looking at this frame, on the pod's own image of the world. */
   const lookAt = { x: 0, z: 0 }
+  const airHole = { x: 0, z: 0, hx: 0, hz: 0, edge: 0, open: 0 }
   /** Deep enough for a narwhal to come over to. */
   const deepWater = (x: number, z: number): boolean => leadsNow !== null && leadDepthAt(leadsNow, world, x, z, data.cell) > 3.5
   /** Head yaw that turns an animal at `yaw` toward (tx, tz), within its neck's reach. */
@@ -407,6 +408,11 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
           // Any penguin sliding by within twenty metres is worth lifting a head for.
           for (const file of penguins) for (const pg of file) {
             if (pg.body.act === 'slide' && (pg.x - a.x) ** 2 + (pg.z - a.z) ** 2 < 400) { tx = pg.x; tz = pg.z }
+          }
+          // During the stretch, look towards open water if no visitor or passing bird has caught the eye.
+          if (!Number.isFinite(tx) && a.body.act === 'arch' && leadsNow && nearestLead(leadsNow, a.x, a.z, 20, airHole)) {
+            tx = airHole.x
+            tz = airHole.z
           }
         }
       }

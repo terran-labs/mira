@@ -17,6 +17,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/world/creatures/iceFauna'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin } from '../../src/world/creatures/iceFauna/models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
@@ -72,6 +75,62 @@ describe('the Glacial cast belongs on Glacial', () => {
     expect(ICE_FAMILY.matches(data)).toBe(false)
   })
 
+  it('a sliding penguin keeps its bib against the bank instead of rolling onto its back', async () => {
+    const { FaunaBatch } = await import('../../src/world/creatures/worldFauna/batch')
+    const { materials } = await import('../../src/world/creatures/worldFauna/sculpt')
+    const batch = new FaunaBatch(), top = new THREE.Group(), palette = materials(false)
+    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette, batch })
+    top.add(root)
+    batch.build(top, palette.fur, palette.polished, false)
+    batch.sync()
+    const skin = top.children.find((node): node is THREE.SkinnedMesh =>
+      node.visible && node instanceof THREE.SkinnedMesh && node.material === palette.fur)!
+    // Follow two opposing points on the coat at the waist, picked with the bird upright.
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), { position } = skin.geometry.attributes
+    const at = (i: number, v: THREE.Vector3) => skin.applyBoneTransform(i, v.fromBufferAttribute(position, i))
+    root.updateMatrixWorld(true)
+    const waist = (side: number) => {
+      let best = -Infinity, index = -1
+      for (let i = 0; i < position.count; i++) {
+        at(i, a)
+        const score = side*a.x - Math.hypot(a.y, a.z)
+        if (score > best) { best = score; index = i }
+      }
+      return index
+    }
+    const bib = waist(1), back = waist(-1), normal = new THREE.Vector3()
+    const body = newBody(), pose = newPenguinPose()
+    let least = Infinity, where = ''
+    for (const seed of SEEDS) {
+      const { plan, world } = iceOf(seed)
+      for (const file of plan.files) for (let m = 0; m < file.members.length; m++) {
+        const start = file.walkUp + file.dither - file.offset
+        let sampled = false
+        for (let dt = file.members[m].follow; dt < file.cascade; dt += .1) {
+          penguinAt(file, m, world, start + dt, body, pose)
+          if (body.act !== 'slide') continue
+          sampled = true
+          root.rotation.set(body.roll, body.yaw, body.pitch, 'YZX')
+          model.pose(pose, start + dt)
+          root.updateMatrixWorld(true)
+          const { x, z } = body
+          const g = world.ground
+          normal.set(g(x-.4,z) - g(x+.4,z), .8, g(x,z-.4) - g(x,z+.4)).normalize()
+          const above = at(back, b).sub(at(bib, a)).dot(normal)
+          if (above < least) {
+            least = above
+            where = `seed ${seed}, bird ${m}, ${dt.toFixed(2)} s at ${x.toFixed(1)}, ${z.toFixed(1)}`
+          }
+        }
+        expect(sampled).toBe(true)
+      }
+    }
+    batch.dispose()
+    palette.dispose()
+    expect(Number.isFinite(least)).toBe(true)
+    expect(least, where).toBeGreaterThan(0)
+  })
+
   it.each(SEEDS)('seed %i has penguins, and every animal it plans is finite and on the ground through a whole cycle', seed => {
     const { plan, world } = iceOf(seed)
     expect(plan.files.length).toBeGreaterThan(0)
@@ -121,18 +180,24 @@ describe('everyone agrees', () => {
 describe('the mounted family', () => {
   it('a penguin on its belly lies on the ice, as one on its feet stands on it', () => {
     // The bug: a sliding penguin hovered 16 cm up, since it tips over about its middle.
-    const parts: { anchor: THREE.Object3D; near: THREE.BufferGeometry }[] = []
-    const batch = { add: (anchor: THREE.Object3D, _: boolean, [near]: THREE.BufferGeometry[]) => { parts.push({ anchor, near }) } }
-    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette: {}, batch } as unknown as Parameters<typeof buildPenguin>[0], 1)
-    const v = new THREE.Vector3()
+    const batch = new FaunaBatch(), top = new THREE.Group(), palette = materials(false)
+    const { root, model } = buildPenguin({ random: () => 0.5, mobile: false, palette, batch })
+    top.add(root)
+    batch.build(top, palette.fur, palette.polished, false)
+    batch.sync()
+    const skin = top.children.find((node): node is THREE.SkinnedMesh =>
+      node.visible && node instanceof THREE.SkinnedMesh && node.material === palette.fur)!
+    const v = new THREE.Vector3(), worldFrame = new THREE.Matrix4()
     for (const prone of [0, 0.5, 1]) {
       model.pose({ ...newPenguinPose(), prone, headPitch: -0.35 * prone }, 0)
       root.updateMatrixWorld(true)
       let lowest = Infinity
-      for (const { anchor, near } of parts) for (let i = 0; i < near.getAttribute('position').count; i++)
-        lowest = Math.min(lowest, v.fromBufferAttribute(near.getAttribute('position'), i).applyMatrix4(anchor.matrixWorld).y + model.stand)
+      const at = skinPlacer(skin, worldFrame)
+      for (let i = 0; i < skin.geometry.attributes.position.count; i++) lowest = Math.min(lowest, at(i, v).y + model.stand)
       expect(Math.abs(lowest), `prone ${prone}`).toBeLessThan(0.03)
     }
+    batch.dispose()
+    palette.dispose()
   })
 
   it('has a body for every animal a replanned world can hold, and takes its warm-up with it on dispose', () => {

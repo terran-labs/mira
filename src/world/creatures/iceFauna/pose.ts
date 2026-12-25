@@ -117,7 +117,10 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     body.yaw = huddleSpot(file, m, t, spotA) + 0.35 * Math.sin(t * 0.37 + member.phase)
     body.x = spotA.x; body.z = spotA.z; ground()
     pose.headPitch = 0.35 + 0.15 * Math.sin(t * 0.6 + member.phase) // peering down the slope
-    pose.headYaw = 0.5 * Math.sin(t * 0.23 + member.phase * 1.7) // and round at the others
+    // Tip the bill down and bring first one eye, then the other, over the edge.
+    const peer = Math.sin(t * 1.17 + member.phase * 1.7)
+    pose.headYaw = .58 * peer
+    pose.headRoll = .47 * peer
     pose.flipperSpread = 0.4 + 0.25 * Math.max(0, Math.sin(t * 1.3 + member.phase))
     pose.gait = 0.25 * Math.max(0, Math.sin(t * 0.8 + member.phase))
     pose.stride = t * 3
@@ -173,7 +176,8 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
     const hy = huddleSpot(file, m, t, spotA)
     body.x = spotA.x + (sx - spotA.x) * into; body.z = spotA.z + (sz - spotA.z) * into; ground()
     body.yaw = turnTo(hy + 0.35 * Math.sin(t * 0.37 + member.phase) * (1 - into), sy, into)
-    body.pitch = slopePitch(world, body.x, body.z, at.hx, at.hz) * tip * (1 - pop)
+    // huddleSpot has reused at for the uphill path. Follow the bird through the turn onto the slide.
+    body.pitch = slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw)) * tip * (1 - pop)
     pose.prone = tip * (1 - pop)
     const pushing = 1 - Math.min(1, dist / Math.max(1, stopAt))
     pose.kick = (file.slope ? 0.4 : 1) * pose.prone * pushing
@@ -234,6 +238,26 @@ export function penguinAt(file: PenguinFile, m: number, world: IceWorld, t: numb
   const call = wrap(t + member.phase * 3, 47)
   pose.display = call < 3 ? Math.sin(call / 3 * Math.PI) * (1 - back) : 0
   pose.bill = pose.display * (0.5 + 0.5 * Math.sin(t * 9))
+  // Neighbours bow to each other on the existing call. Only the caller opens its bill.
+  const mate = m ^ 1
+  if (file.members[mate] && out > 0 && back < 1) {
+    const reply = wrap(t + file.members[mate].phase * 3, 47)
+    const meet = Math.min(call, reply)
+    if (meet < 3) {
+      const face = ease(meet/.6) * ease((3-meet)/.6) * out * (1-back)
+      // Use the same two spots through the turn. Crossing behind a partner cannot reverse it.
+      millSpot(file,m,t-meet,spotA)
+      millSpot(file,mate,t-meet,spotB)
+      const towards = yawOf(spotB.x-spotA.x, spotB.z-spotA.z)
+      const begin = yaw - .05*meet
+      body.yaw += (turnTo(begin,towards,1)-yaw)*face
+      pose.gait *= 1-face
+      pose.headYaw *= 1-face
+      const bow = Math.sin(Math.PI*clamp01((meet-1.9)/1.1))
+      pose.headPitch += (1.06*bow - pose.headPitch)*face
+      pose.flipperSpread += .28*face
+    }
+  }
   body.act = 'mill'
 }
 
@@ -327,8 +351,10 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     body.act = 'scratch'
   } else if (f < 0.78) {
     // The banana: head and tail up at once, held, let down.
-    const k = (f - 0.6) / 0.18
-    pose.arch = 0.9 * ease(k / 0.25) * ease((1 - k) / 0.25)
+    const stretch = (f - 0.6) * span
+    // The pause at full stretch lasts two and a half seconds even on a long lounging round.
+    const rise = (0.18 * span - 2.5) / 2
+    pose.arch = 0.9 * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
     body.act = 'arch'
   } else if (f < 0.88) {
     const k = (f - 0.78) / 0.1
