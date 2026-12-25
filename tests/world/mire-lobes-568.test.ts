@@ -218,6 +218,9 @@ for (const kind of ['ripple', 'catcher'] as const) {
     const draw = () => grove.update(FIXED_DT, site, 111)
     const step = () => springs.step(b.body, FIXED_DT, undefined, () => b.getWaterWheels())
     try {
+      // Whoever is given a place to start (#1065) is kept out of the low leaves, and may stand under the high cups.
+      expect(springs.solidWithin(site.x, 3.5, .5), 'a cup at the height of a car, out from the trunk').toBe(pad)
+      expect(springs.solidWithin(site.x, 8, .5), 'open ground').toBe(false)
       draw()
       const item = grove.items[0], base = item.base[0].mesh
       const before = new T.Matrix4(), during = new T.Matrix4(), rest = new T.Quaternion()
