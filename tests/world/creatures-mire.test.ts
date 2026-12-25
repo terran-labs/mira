@@ -224,7 +224,9 @@ it.each([90210,41])('stands the wading heron on the rise near the start, everybo
   const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler, scene = new T.Scene(), camera = new T.PerspectiveCamera()
   let now = 1800000000
   setDayClock(() => now)
-  const arrival = new Arrival(data,sampler)
+  // In front of the base the capybaras find a lawn here. Without one, whatever the ground of the day, she has to stand well.
+  const arrival = new Arrival(data,sampler), settle = arrival.settle.bind(arrival)
+  arrival.settle = (who,ask,plan,spots) => who === 'capybaras' ? undefined : settle(who,ask,plan,spots)
   const family = MIRE_CAST.create({sampler,data,arrival,game:{scene,camera,isPaused:false} as unknown as Game,liquidHeightAt:() => 0})
   try {
     const {bank,lawn,rise,water} = family.plan!, wader = family.roots[4]
