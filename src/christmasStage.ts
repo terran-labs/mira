@@ -395,6 +395,11 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
         arm.clavicle.rotation.x = -s*(tall ? .09 : .23)*kick
         arm.upper.rotation.set(-s*lift, 0, .19+.18*sin(t+s))
         arm.lower.rotation.set(-s*(high ? (tall ? 1.16 : .28) : .55), .19*s, .53+.21*cos(t))
+        if (id === 9 && s > 0) {
+          // Sweep the elder's free hand out below the shoulder as the knee comes up.
+          arm.upper.rotation.set(-1.12,0,.22)
+          arm.lower.rotation.set(-.31,.17,.36+.12*cos(t))
+        }
         arm.foot.rotation.set(.12*s,-s*.66,.16*sin(t))
         arm.fingers.rotation.z = .11+.09*cos(t)
       }
