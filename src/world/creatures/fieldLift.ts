@@ -151,7 +151,8 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
     const takes = () => (2 * Math.sqrt(by * left + ride.rises ** 2 / 2) - ride.rises) / by
     // Over the roof already, it has all the time it wants for the rest.
     while (left > OVER && by < HARD && takes() > soon - EARLY / 2) by *= 1.25
-    ride.rises += Math.max(-Math.max(by, ride.rises ** 2 / left) * dt, Math.min(by * dt, Math.min(FAST, brakes(left, by, dt)) - ride.rises))
+    // It brakes no harder than it takes to stop there.
+    ride.rises += Math.max(-Math.max(by, ride.rises ** 2 / (2 * left)) * dt, Math.min(by * dt, Math.min(FAST, brakes(left, by, dt)) - ride.rises))
   // Too high already, for a roof that comes out lower than it looked: it stops within a hand or two.
   } else ride.rises += Math.max(-dt * (ride.rises > 0 ? Math.max(4 * SOFT, ride.rises ** 2) : SOFT), Math.min(HARD * dt, -Math.min(SINKS, brakes(-left, SOFT, dt)) - ride.rises))
   ride.lift = Math.max(0, ride.lift + ride.rises * dt)
