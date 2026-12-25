@@ -181,9 +181,10 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
   }
 
   const oceanDepthAt = (x: number, z: number): number => {
-    // Dry ground first: it answers for most of a world, and costs far less than asking every lake and river.
-    const d = sea - Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
-    return d > 0 && Number.isFinite(d) && !isInlandWaterAt(data, x, z, sea) ? d : 0
+    if (isInlandWaterAt(data, x, z, sea)) return 0
+    const bed = Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
+    const d = sea - bed
+    return d > 0 && Number.isFinite(d) ? d : 0
   }
   return { seed: data.seed, size, sea, oceanDepthAt, sites }
 }
