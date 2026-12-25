@@ -374,7 +374,8 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
   // On Fire its rim is the ground's colour already, and must not be darker than it.
   s.foot = onFire ? 0.02 : 0.12
   const wave = [random() * TAU, random() * TAU, random() * TAU], BUMPS = 36
-  const rim = (a: number) => 0.77 * (1 + 0.07 * sin(2 * a + wave[0]) + 0.05 * sin(3 * a + wave[1]) + 0.03 * sin(5 * a + wave[2]))
+  // Lobes of four sizes, so no cushion is an oval. Together they stay inside the room it is given (OBSIDIAN_SHAPE).
+  const rim = (a: number) => 0.77 * (1 + 0.045 * sin(2 * a + wave[0]) + 0.06 * sin(3 * a + wave[1]) + 0.05 * sin(5 * a + wave[2]) + 0.035 * sin(9 * a + wave[0] + wave[1]))
   const bumps = Array.from({ length: BUMPS }, (_, i) => {
     const a = i * GOLDEN + 0.5 * random(), r = 0.95 * Math.sqrt((i + 0.4 + 0.3 * random()) / BUMPS) * rim(a)
     return { x: cos(a) * r, z: sin(a) * r, wide: 0.11 + 0.06 * random(), high: 0.6 + 0.4 * random() }
@@ -391,7 +392,7 @@ function moss(s: Shape, tier: Tier, random: () => number, onFire: boolean) {
     if (!onFire) return { p, tint: gold.lerp(red, rust * rust * (3 - 2 * rust)), soft: 0.6 }
     // Dark olive into rust; then, over the last hand's width that shows, wholly the ground: its colour, and its light.
     const olive = mixInk(0x1f2012, 0x4d4e2b, Math.sqrt(bump)), dry = mixInk(0x271912, 0x573a26, Math.sqrt(bump))
-    const edge = smooth(0.64, 0.85, q + 0.04 * sin(9 * x - 7 * z + wave[0]))
+    const edge = smooth(0.64, 0.85, q + 0.06 * sin(9 * x - 7 * z + wave[0]))
     return { p, tint: olive.lerp(dry, 0.85 * smooth(0, 1, rust)).lerp(s.ground, edge), soft: 0.25 * (1 - edge), tilt: v3(0, 4 * edge, 0) }
   }, p => v3(p.x * 0.4, 0.6, p.z * 0.4), 0.15)
 }
