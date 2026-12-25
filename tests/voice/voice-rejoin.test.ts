@@ -247,7 +247,7 @@ describe('voice comes back by itself', () => {
   /** Another player whose voice this listener hears, loud while `heard.level` is 1. */
   const speaker = (vc: unknown) => {
     const heard = { level: 1 }
-    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(vc as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     return heard
   }
 
@@ -492,7 +492,7 @@ describe('voice through a pause, with the game loop stopped', () => {
   it('clears a talking mark when the speaker stops, and shows one who starts', async () => {
     const c = await turnedOn()
     const heard = { level: 1 }
-    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, position() {}, dispose() {} })
+    ;(c.vc as unknown as { speakers: Map<number, unknown> }).speakers.set(2, { level: () => heard.level, presence: () => 1, position() {}, dispose() {} })
     await c.frame(true, 200)
     expect(c.vc.isSpeaking(2)).toBe(true)
     heard.level = 0
