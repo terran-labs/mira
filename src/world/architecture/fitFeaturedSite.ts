@@ -211,9 +211,9 @@ export function fitFeaturedSite(
   const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
   if (design === 'tropic-harbour') {
     const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
-    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens)
+    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working)
     if (found) return seat(found.core, found.placed, found.yaw, true)
-    const isle = fitHarbourSite(sampler, seed, sea, open)
+    const isle = fitHarbourSite(sampler, seed, sea, open, undefined, undefined, undefined, working)
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
   // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
