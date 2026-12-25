@@ -148,8 +148,7 @@ function spin(
   profile: number[][],
   segments: number | readonly number[],
   angle = 0,
-  offset = 0,
-  reverse = false
+  offset = 0
 ) {
   const points: Point[] = [],
     faces: number[][] = [],
@@ -184,12 +183,11 @@ function spin(
       const aIsDense = a.length > b.length
       const dense = aIsDense ? a : b
       const sparse = aIsDense ? b : a
-      const flip = aIsDense ? reverse : !reverse
       for (let j = 0; j < sparse.length; j++) {
         const k = (j + 1) % sparse.length
         const first = dense[j * 2], mid = dense[j * 2 + 1], last = dense[k * 2]
         for (const face of [[first, mid, sparse[j]], [mid, sparse[k], sparse[j]], [mid, last, sparse[k]]])
-          faces.push(flip ? face.reverse() : face)
+          faces.push(aIsDense ? face : face.reverse())
       }
       continue
     }
@@ -197,7 +195,7 @@ function spin(
     for (let j = 0; j < count; j++) {
       const k = (j + 1) % count
       const q = [...new Set([a[j], a[k], b[k], b[j]])]
-      if (q.length >= 3) faces.push(reverse ? q.reverse() : q)
+      if (q.length >= 3) faces.push(q)
     }
   }
   parts.surface(role, points, faces, (0.6 * 180) / Math.PI)
@@ -226,26 +224,26 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
     24
   )
   addShoulders?.(p)
+  // Run from the inboard bead to the street so the barrel faces the axle.
+  // Both sides of the recess meet that same ring behind the spokes.
+  const throat = [rim - 0.03, face + 0.08]
   spin(
     p,
     'wheel',
     [
       [rim, w * 0.8],
-      [rim - 0.03, face + 0.05],
+      throat,
       [rim, face]
     ],
-    [24, 12, 24],
-    0,
-    0,
-    true
+    [24, 12, 24]
   )
   spin(
     p,
     'matte',
     [
-      [rim - 0.03, face + 0.05],
-      [0.095, face + 0.1],
-      [0, face + 0.055]
+      [0, face + 0.055],
+      throat,
+      [0, face + 0.1]
     ],
     12
   )

@@ -624,11 +624,25 @@ function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: numbe
       }
 }
 
+/** Close the sight line through the front wheel wells on the six-wheel shell.
+ * The drive housing stops inside the full steering sweep on both sides. */
+function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec) {
+  const x = spec.wellDepth(true)
+  const axle = spec.axles[0], r = spec.wheelRadius
+  const top = spec.archHeight(axle) + 0.04, base = spec.restHub
+  parts.rings('matte', [-x, x].map(side => [
+    [side, axle - r, top], [side, axle + r, top],
+    [side, axle + r, base + 0.15], [side, axle + r - 0.15, base - 0.08],
+    [side, axle - r + 0.12, base - 0.08], [side, axle - r, base + 0.05],
+  ]), 28)
+}
+
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
   fixedRoof(parts, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
+    if (spec.build === 3) frontDriveHousing(parts, spec)
     for (const side of [-1, 1]) cargoSail(parts, spec, side)
   } else {
     runningGear(parts, spec)
