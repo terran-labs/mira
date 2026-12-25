@@ -98,13 +98,13 @@ const RETRY_DELAY_MS = 1_500
 /** Tries in a row before giving up; a session that stayed live this long starts the count again. */
 const RETRY_LIMIT = 4
 const RETRY_RESET_MS = 20_000
-/** The chip beside the game: what it shows, and what a screen reader says. */
+/** The chip beside the game: what it shows, and what a screen reader says. The M key stands in neither: voice.css and aria-keyshortcuts add it (#1160). */
 const CHIP = {
   away: ['Voice reconnecting', 'Voice reconnecting. The microphone is off'],
-  connecting: ['Voice connecting', 'Voice connecting. Mute (M)'],
-  muted: ['Mic muted · M', 'Microphone muted. Unmute (M)'],
-  speaking: ['Speaking · M', 'Microphone on. Mute (M)'],
-  on: ['Mic on · M', 'Microphone on. Mute (M)'],
+  connecting: ['Voice connecting', 'Voice connecting. Mute'],
+  muted: ['Mic muted', 'Microphone muted. Unmute'],
+  speaking: ['Speaking', 'Microphone on. Mute'],
+  on: ['Mic on', 'Microphone on. Mute'],
 } as const
 
 // The player's own pause keeps voice (#966), but it stops the game loop that drives this control.
@@ -257,6 +257,7 @@ export class VoiceControl {
     }
     this.mic.onclick = () => this.toggleMute()
     this.chip.className = 'voice-chip'
+    this.chip.setAttribute('aria-keyshortcuts', 'M')
     this.chip.hidden = true
     this.chip.onclick = () => this.toggleMute()
     this.room.onclick = () => { if (host.isHost()) params.set(voiceOn.def.id, !voiceOn.value) }
