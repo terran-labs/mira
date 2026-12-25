@@ -416,7 +416,7 @@ describe('lobby portrait framing and subtle orbital traces', () => {
       chosen: -1, flight: false, diving: false, dive: 0, markStudyBlend: WORDMARK_STUDY_REST, detailsPanShown: 0, landscapeLens: 0, screen: [],
       drag: null, pointers: new Map(), reduced: { matches: false }, logo: { distanceField: { ok: true } }, markRig: new WordmarkRig(),
       markLift: 0, liftShown: 0, returnTo: null, returning: null, opening: false, present: { now: 0 }, markStart: null, markWipe: NaN,
-      overviewMarkRise: 0, overviewZoomScale: 1, markSamples: new Float64Array(36), selectedBiome: 'volcanic', screenDetailsPan: 0,
+      overviewMarkRise: 0, seatLiftGoal: 0, seatLiftShown: 0, overviewZoomScale: 1, markSamples: new Float64Array(36), selectedBiome: 'volcanic', screenDetailsPan: 0,
       selectionPose: { yaw: 0.25, pitch: 0.16, distance: 16.3 },
       yaw: 0.25, pitch: 0.16, reach: 16.3, target: [0, 0, 0],
     })
