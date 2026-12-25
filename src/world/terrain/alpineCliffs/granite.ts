@@ -1,12 +1,14 @@
 import * as THREE from 'three/webgpu'
 import {
-  attribute, cameraViewMatrix, float, mix, normalFlat, normalView, normalWorldGeometry, positionLocal,
-  positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
+  attribute, cameraViewMatrix, color, float, mix, normalFlat, normalView, normalWorldGeometry, positionLocal,
+  positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { contactTable } from './contact'
 import { graniteSurfaceNodes, outdoorMinimum } from './surface'
+import { meadowRockTone, WEATHERED_TINT } from './meadow'
+import type { GroundNode } from '../material'
 import { applyCurve } from '../../curve'
 import { zoneTop } from '../elevationZones'
 import { shadeAt } from '../seamShift'
@@ -29,7 +31,14 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   // would split a vein exactly where a wall straddles the seam.
   const offset = attribute('cliffTile', 'vec3')
   const delta = attribute('cliffDelta', 'vec4')
-  const dip = attribute('cliffDip', 'vec2')
+  // x, y: the shelf dip. z: this piece's lap, the height in metres over which its shading runs into
+  // the ground's. TerrainOutcroppings writes it per piece: 10 for a wall, about a metre for a meadow
+  // outcrop (#1033), so a rock lower than a wall's lap is not shaded as ground all over.
+  const dip = attribute('cliffDip', 'vec3')
+  const lap = dip.z
+  // True on a meadow outcrop. A wall takes the other side of each select below, which is the
+  // expression it had before #1033 with its constant 10, so no wall's look can move.
+  const meadow = lap.lessThan(9.5)
   const m = attribute('cliffMorph', 'vec4')
   material.positionNode = positionLocal.add(vec3(
     m.x.mul(delta.x).add(m.y.mul(delta.z)),
@@ -39,13 +48,32 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
   const p = positionWorld.sub(vec3(offset.x, 0, offset.y)).toVar()
   const { sample, bake } = contactTable(p)
   const height = p.y.sub(sample.x)
-  const wall = smoothstep(0, 10, height).toVar()
+  const wall = select(meadow, smoothstep(0, lap, height), smoothstep(0, 10, height)).toVar()
   const ground = vec3(sample.y.negate(), 1, sample.z.negate()).normalize()
   const groundView = cameraViewMatrix.mul(vec4(ground, 0)).xyz
   const face = mix(normalView, normalFlat, 0.32).normalize()
   const n = mix(groundView, face, wall).normalize().toVar()
   const up = mix(ground.y, normalWorldGeometry.y, wall)
-  const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall))
+  const tone = uniform(meadowRockTone.value).setGroup(renderGroup).onRenderUpdate(() => meadowRockTone.value)
+  // A meadow outcrop has stood in the weather: greyer and darker than a fresh wall, lichen on its
+  // back, and soil and turf lapping its foot along a broken edge. No wall takes any of it.
+  const dress = (rock: GroundNode, f: { macro: GroundNode; fault: GroundNode; grain: GroundNode }): GroundNode => {
+    // A bed top lies open to the sky and weathers more than a riser: it is never one pale sheet.
+    const top = smoothstep(0.55, 0.9, up)
+    const weathered = mix(rock, rock.mul(vec3(...WEATHERED_TINT)), tone.mul(top.mul(0.45).add(0.75)).clamp())
+    // Dark crust lichen in patches a metre or two across, and paler map lichen between them.
+    const crust = smoothstep(-0.05, 0.4, f.fault.add(f.macro.mul(0.5))).mul(top)
+    const map = smoothstep(0.1, 0.5, f.fault.negate().add(f.grain.mul(0.5))).mul(top)
+    const aged = mix(weathered.mul(float(1).sub(crust.mul(0.42))), color(0x7d8468), map.mul(0.22))
+    // Turf grows in the hollows of a bed top and laps over its low edge; soil shows at its margin.
+    const hollow = smoothstep(0.18, 0.5, f.macro.mul(0.7).sub(f.fault)).mul(smoothstep(0.75, 0.93, up))
+    const edge = height.div(lap).add(f.fault.mul(0.38)).add(f.grain.mul(0.22))
+    const soil = float(1).sub(smoothstep(0.05, 0.95, edge))
+    const turf = soil.mul(smoothstep(0.4, 0.8, up)).max(hollow.mul(0.85))
+    const dressed = mix(mix(aged, color(0x4a4032), soil.max(hollow.mul(0.6)).mul(0.85)), color(0x35501f), turf.mul(0.8))
+    return select(meadow, dressed, rock)
+  }
+  const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
   const cavityOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > 0.5))
   material.aoNode = skipInNormalsPrePass(mix(float(1), sample.w, cavityOn.mul(float(1).sub(wall))), float(1))
   material.colorNode = skipInNormalsPrePass(surface.colour, vec3(0.5))
