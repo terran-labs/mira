@@ -10,7 +10,7 @@ export const BADLANDS = 6
 export const PERCH = 2.55
 export const MOUND_HEIGHT = .16
 // All four paths, including the tips of wings and tails, stay inside this disc.
-const CLEARING = 4.5
+export const CLEARING = 4.5
 
 export interface Point { x: number; z: number }
 export interface DrylandPlan extends Point {

@@ -231,7 +231,10 @@ function create(ctx: WorldFaunaContext): MireFamily {
     for (const a of animals) a.pose(frame)
     const root = one.root
     const at = poseWhereabouts({x:root.position.x,y:root.position.y,z:root.position.z,hx:Math.cos(root.rotation.y),hz:-Math.sin(root.rotation.y)})
-    return at && animal !== 'capybara' ? {...at,keep:MEET_SMALL} : at
+    // A frog clings to one face of a leaf: it is seen from the side its back is turned to, and from no other.
+    const out = animal === 'tree-frog' ? new Vector3(0,1,0).applyQuaternion(root.quaternion) : undefined
+    const faces = out && Math.hypot(out.x,out.z) > .3 ? {faces:{x:out.x,z:out.z}} : {}
+    return at && animal !== 'capybara' ? {...at,...faces,keep:MEET_SMALL} : at
   }
   const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle

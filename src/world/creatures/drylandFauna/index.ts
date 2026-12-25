@@ -24,7 +24,7 @@ import { jerboa } from './models/jerboa'
 import { prairieDog } from './models/prairieDog'
 import type { DrylandModel } from './models/types'
 import { buildMounds, moundGround } from './mounds'
-import { matchesDrylands, planDrylands, type DrylandPlan } from './plan'
+import { CLEARING, matchesDrylands, planDrylands, type DrylandPlan } from './plan'
 import { drylandPose, newFrame, SAND, TOWN, type Frame, type Moment, type Role } from './pose'
 import { poseWhereabouts, type Whereabouts } from '../meet'
 
@@ -43,8 +43,8 @@ const speciesIds: Record<Role, string> = {
 
 export interface DrylandsHandle {
   site?: DrylandPlan
-  /** Where one of the town or the sand's animals is, as last posed: all are posed each frame (`meet.ts`). */
-  whereabouts?(animal: string): Whereabouts | undefined
+  /** Where one of the town or the sand's animals is at that time (`meet.ts`). */
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
   animals: readonly { role: Role; frame: Frame; root: T.Group; nose: T.Object3D }[]
   update(seconds: number): void
   dispose(): void
@@ -214,9 +214,14 @@ function create(ctx: WorldFaunaContext): DrylandsHandle {
   }
   update(0)
   const meetRole: Record<string, Role> = { 'prairie-dog': 'sentinel', 'burrowing-owl': 'owl', 'fennec-fox': 'fox', jerboa: 'jerboa' }
-  const whereabouts = (animal: string) => {
-    const frame = animals.find(a => a.role === meetRole[animal])?.frame
-    return frame && poseWhereabouts({ x: frame.x, y: frame.y, z: frame.z, hx: Math.cos(frame.yaw), hz: -Math.sin(frame.yaw) })
+  // Posed for the asked time, with nobody near: where the owl will be when the cover lifts is another mound than now.
+  const asked = newFrame()
+  const whereabouts = (animal: string, t: number) => {
+    const role = meetRole[animal]
+    if (!role || !animals.some(a => a.role === role)) return undefined
+    drylandPose(site,role,{ ...moment, seconds: t, hour: hourWhere(site.x,moment.size,t), visitors: [] },asked)
+    const at = poseWhereabouts({ x: asked.x, y: asked.y, z: asked.z, hx: Math.cos(asked.yaw), hz: -Math.sin(asked.yaw) })
+    return at && { ...at, home: { x: site.x, z: site.z, r: CLEARING } }
   }
   const handle = { site, animals, update, dispose, whereabouts }
   top.userData.fauna = handle

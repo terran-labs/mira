@@ -56,6 +56,10 @@ export interface Whereabouts {
    * is met from its band of distances, as a swimmer is.
    */
   tall?: number
+  /** The ground its family goes about on: no start is put on it. The owl flew under a car that stood between her mounds. */
+  home?: { x: number; z: number; r: number }
+  /** The way it can be seen from, along the ground, for one that clings to a leaf or a wall: the lens and the vehicle stand on that side. */
+  faces?: { x: number; z: number }
   /** It turns its head to a parked vehicle by more than 60 degrees (`MEET`): met with the lens on the vehicle's side of it (`meetWatch`). */
   watches?: boolean
 }
@@ -755,11 +759,13 @@ const WATCH_UP = 1.1
 const WATCH_STILL = 1.25
 /** How near a watcher of this height the vehicle may stand for the lens to have its place before it, metres. */
 const watchOff = (tall: number) => (tall < MEET_PORTRAIT_UNDER ? meetPortraitBack(tall) : tall / (2 * MEET_LENS * WATCH_SHARES[0])) * Math.cos(WATCH_SWINGS[0]) + WATCH_ROOM + .01
+/** How far to the side of the way an animal can be seen from (`Whereabouts.faces`) its lens may stand. */
+const WATCH_FACES = 50 * Math.PI / 180
 /** How far left of the vehicle's own camera's line a watcher stands, as a share of its distance: clear of the vehicle when the view is back there. */
 const WATCH_SIDE = .22
 
 export function meetWatch(ground: MeetGround, spot: { x: number; y: number; z: number; look: number; arm: number },
-  animal: Pick<Whereabouts, 'x' | 'y' | 'z' | 'tall' | 'herd' | 'after'>, aspect: number = MEET_ASPECT): { pose: MeetPose; share: number } | undefined {
+  animal: Pick<Whereabouts, 'x' | 'y' | 'z' | 'tall' | 'herd' | 'after' | 'faces'>, aspect: number = MEET_ASPECT): { pose: MeetPose; share: number } | undefined {
   const tall = animal.tall
   if (tall === undefined || !(tall > 0)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
@@ -777,6 +783,7 @@ export function meetWatch(ground: MeetGround, spot: { x: number; y: number; z: n
     for (const swing of WATCH_SWINGS) {
       const sides = [car + swing, car - swing].map(way => ({ way, to: Math.hypot(Math.sin(way) * back - ex, Math.cos(way) * back - ez) })).sort((a, b) => a.to - b.to)
       for (const { way } of sides) {
+        if (animal.faces && Math.cos(way - Math.atan2(animal.faces.x, animal.faces.z)) < Math.cos(WATCH_FACES)) continue
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz), under = ground.heightAt(x, z)
         if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, girth) === false) continue
         if (!small && meetBoughs(ground, { x, z }, animal)) continue
@@ -1180,7 +1187,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   // One that watches the vehicle: the vehicle's own camera behind it, the vehicle, the lens and then the animal, all on one side of it.
   // So its face is to the lens, and when the controls are touched the view goes back over the vehicle and never round the animal.
   const watching = (): MeetSpot | undefined => {
-    if (!at.watches || want === undefined || onWater) return undefined
+    if (!(at.watches || at.faces) || want === undefined || onWater) return undefined
     const least = Math.max(from, watchOff(at.tall!) / flat), rings: Ring[] = [], b = MEET_CAMERA_BACK, lean = 1 + WATCH_SIDE * WATCH_SIDE
     for (let more = 0; more <= 3; more++) {
       const apart = least + more, ahead = (b + Math.sqrt(Math.max(0, b * b - lean * (b * b - apart * apart)))) / lean
@@ -1196,7 +1203,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
     // Beside the animal on one side, and where a trunk or a bank is in the way there, on the other.
     const lens: Lens = (x, y, z, line, arm) => {
       // One that watches the vehicle is seen from the vehicle's side, or not by a lens of its own at all.
-      if (at.watches) return meetWatch(ground, { x, y, z, look: line, arm }, at, aspect)?.pose
+      if (at.watches || at.faces) return meetWatch(ground, { x, y, z, look: line, arm }, at, aspect)?.pose
       for (const swing of swings) {
         const pose = meetPortrait(ground, { x, y, z, look: line }, at, aspect, swing)
         if (pose) return pose
@@ -1254,7 +1261,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, floats = false
   if (spot && !spot.pose) spot.tip = meetTip(ground, spot, at, aspect)
   if (spot && !spot.pose && aspect < 1 && meetFramed(at) && spot.seen) spot.low = meetLow(ground, spot, at, aspect, spot.tip)
   // The same lens for a start the ordinary search found; and how large it shows the animal, and where, for every start that has it.
-  const watch = spot && at.watches && !at.afloat ? meetWatch(ground, spot, at, aspect) : undefined
+  const watch = spot && (at.watches || at.faces) && !at.afloat ? meetWatch(ground, spot, at, aspect) : undefined
   if (spot && watch) { spot.pose = watch.pose; spot.share = watch.share; spot.at = aspect < 1 ? .5 : WATCH_AT; spot.low = undefined }
   // Where it stands is its own affair: a start only says whether that is in the sun, for choosing between two of its kind.
   const sun = spot && !at.afloat ? ground.sunAt?.(at.x, at.z) : undefined
@@ -1348,6 +1355,11 @@ function search(animal: Whereabouts, was: { x: number; y: number; z: number } | 
         crowded = dx * dx + dz * dz < crowd * crowd
       }
       if (crowded) { refuse(tally, 'another of its herd'); continue }
+      // Nor on the ground the family goes about on, the vehicle's whole hull off it.
+      if (animal.home) {
+        const dx = size ? wrapCoord(animal.home.x - x, size) : animal.home.x - x, dz = size ? wrapCoord(animal.home.z - z, size) : animal.home.z - z
+        if (dx * dx + dz * dz < (animal.home.r + WATCH_HULL) ** 2) { refuse(tally, 'in its way'); continue }
+      }
       // Not on its way either: it is not to walk through the vehicle, or up to its tail, before it is seen.
       let apart = 0
       if (walked > .01) {
