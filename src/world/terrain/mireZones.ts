@@ -7,8 +7,11 @@
  * surface itself comes from whoever lays the ground. Edges are soft, a metre or more wide on the
  * ground, and wander by a few metres. No texture is read.
  */
-import { Fn, float, max, smoothstep, vec4 } from 'three/tsl'
+import { Color } from 'three/webgpu'
+import { Fn, float, max, mix, smoothstep, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
+import { MIRE_WETLAND } from './palettes'
+import { wetColour } from './surfaceLook'
 
 // TSL's own node types do not compose across calls.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -53,4 +56,33 @@ export function mireGroundZones(at: GroundNode, aboveWater: GroundNode, slope: G
     const turf = smoothstep(c0, c1, climbed).mul(float(1).sub(mud)).toVar()
     return vec4(float(1).sub(mud).sub(turf), mud, waterline, turf)
   })()
+}
+
+/** Heights over the water (m) where the flats give way to the hills' own soil. */
+const FLATS = [4, 6] as const
+/** How much of the ground here is the flats', painted by zone: 1 on the shore, 0 up the hills. `broad` and `mid` are the ground's own noises. */
+export const mireFlats = (aboveWater: GroundNode, broad: GroundNode, mid: GroundNode): GroundNode =>
+  float(1).sub(smoothstep(FLATS[0], FLATS[1], aboveWater.add(mid.mul(0.8)).add(broad)))
+
+/** The share of shore silt in the hills' soil where it leaves the flats. It thins out further up. */
+const RUN_SILT = 0.55
+/**
+ * The colours the ground runs through from the water up, for what takes the ground's colour and has room for one
+ * number only (barkGround.ts): wet mud, dry shore, turf, the soil just above the flats, and the hills' soil.
+ * Mean colours, from the same entries the ground is painted with.
+ */
+export function mireGroundRun(): Color[] {
+  const { mud, crust, turf, shore, groundDark, groundLight } = MIRE_WETLAND
+  const wet = new Color(mud), soil = new Color(groundDark).lerp(new Color(groundLight), 0.5)
+  wet.setRGB(wetColour(wet.r, 1), wetColour(wet.g, 1), wetColour(wet.b, 1))
+  return [wet, new Color(crust), new Color(turf), soil.clone().lerp(new Color(shore), RUN_SILT), soil]
+}
+
+/**
+ * How far along `mireGroundRun` the ground is, 0 to 4. `zones` are mireGroundZones there, `wet` how soaked it is,
+ * `flats` mireFlats, and `silt` the share of shore silt the hills' soil has at that height.
+ */
+export const mireRunAt = (zones: GroundNode, wet: GroundNode, flats: GroundNode, silt: GroundNode): GroundNode => {
+  const shore = zones.x.add(zones.y).add(zones.w.mul(2)).mul(float(1).sub(wet))
+  return mix(float(4).sub(silt.div(RUN_SILT).min(1)), shore, flats)
 }

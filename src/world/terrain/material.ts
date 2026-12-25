@@ -24,7 +24,7 @@ import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../cor
 import { shadeAt } from './seamShift'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
-import { MIRE_MUD_DROWNED, mireGroundZones, mireSoak } from './mireZones'
+import { MIRE_MUD_DROWNED, mireFlats, mireGroundZones, mireRunAt, mireSoak } from './mireZones'
 import { MIRE_LITTER, MIRE_SURFACE, mireRelief, mireSurfaceNode } from './mireSurface'
 import { LOOK_MIRE, MIRE_WETLAND, paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
@@ -666,6 +666,8 @@ export interface TerrainMaterial {
    * fine detail (cracks, glints, stones), no shade. Call inside a `Fn`.
    */
   footGround(at: GroundNode, ground: GroundReading, layers: FootLayers): GroundNode
+  /** Where the Mire's ground at `at` is in the run of its colours (`mireGroundRun`), with terrain.mireWetland on. */
+  mireRun(at: GroundNode, normalY: GroundNode): GroundNode
   /**
    * Open ground at the caller's OWN pixels, off roads and pads and above any shore: for earth that lies on the
    * ground and has to run into it without a line (#863). Colour, roughness and the small bumps that shade it are
@@ -706,6 +708,8 @@ export interface FootLayers {
   readonly glacial?: boolean
   /** The wet band along a water shore. */
   readonly shore?: boolean
+  /** The Mire's mud, crust and turf (#919): built in or left out. Not given, a plant that can stand on a shore asks a uniform. */
+  readonly mire?: boolean
 }
 
 export function groundTier(share: number): 0 | 1 | 2 {
@@ -1467,7 +1471,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               .add(vec3(mirePal.mud).mul(zones.y))
               .add(vec3(mirePal.turf).mul(zones.w))
               .mul(mid.mul(0.2).add(1))
-            const flats = float(1).sub(smoothstep(4, 6, h.add(mid.mul(0.8)).add(big)))
+            const flats = mireFlats(h, big, mid)
             const dry = smoothstep(-MIRE_MUD_DROWNED, 0, h)
             out.assign(mix(out, laid, flats.mul(dry).mul(float(1).sub(cliff))))
           })
@@ -4484,7 +4488,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     },
     footGround(at, reading, layers) {
       const n = vec3(reading.normal), rock = float(reading.rock).toVar()
-      const g = ground(at, n.y, rock, false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false })
+      const mire = layers.mire ?? (layers.shore ? undefined : false)
+      const g = ground(at, n.y, rock, false, { alpine: !!layers.alpine, snow: !!layers.alpine, lava: !!layers.fire, volcanicBands: false, mire })
       const atN = shadeAt(at).toVar()
       const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       const above = aboveWaterAt(at).toVar()
@@ -4526,7 +4531,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (coverShade && !layers.glacial) out.assign(coverShade(at, out))
       if (layers.shore) {
         // The granitic valley's natural bank darkens toward its water by itself, as buildColour has it.
-        const wet = shoreWetAt(above, atN, big, mid).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar()
+        // The Mire's mud is wet by itself (#919).
+        const soaked = mire === false ? null : Fn(() => {
+          const soak = float(0).toVar()
+          const mud = () => { soak.assign(mireSoak(vec4(mireGroundZones(atN, above, float(1).sub(n.y), mid)))) }
+          if (mire) mud()
+          else If(mireOn.greaterThan(0.5), mud)
+          return soak
+        })()
+        const wet = shoreWetAt(above, atN, big, mid, soaked).mul(select(uGranitic.greaterThan(0.5), float(0), float(1))).toVar()
         If(wet.greaterThan(0.001), () => {
           out.assign(wetGround(out, wet))
         })
@@ -4539,6 +4552,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
       }
       return out
+    },
+    mireRun(at, normalY) {
+      return Fn(() => {
+        const atN = shadeAt(at).toVar(), above = aboveWaterAt(at).toVar()
+        const big = mx_noise_float(atN.mul(ROCK_NOISE.broad)).toVar(), mid = mx_noise_float(atN.mul(ROCK_NOISE.mid)).toVar()
+        const zones = vec4(mireGroundZones(atN, above, float(1).sub(normalY), mid)).toVar()
+        // The strand, as `ground` lays it.
+        const strand = above.add(big.mul(3.5).add(mid.mul(1.6)).mul(uBlend))
+        const silt = float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)
+        return mireRunAt(zones, shoreWetAt(above, atN, big, mid, mireSoak(zones)), mireFlats(above, big, mid), silt)
+      })()
     },
     openGround(normalY, rockMask, badlands) {
       // Not `p` itself: the terrain's own pixels read slope and grain from its baked map, which no other mesh has.

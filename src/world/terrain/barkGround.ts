@@ -22,11 +22,14 @@
  * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
-import { defineParam } from '../../../shared/params'
+import { Fn, If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
+import { defineParam, params } from '../../../shared/params'
+import { mireWetland } from '../../../shared/previewParams'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
-import { paletteFor } from './palettes'
+import { mireGroundRun } from './mireZones'
+import { LOOK_MIRE, paletteFor } from './palettes'
+import { currentFootGround } from './vegBlend'
 
 /** How far bark takes the colour of its ground. */
 export const barkGroundBlend = defineParam<number>({
@@ -115,11 +118,22 @@ export class NightBarkLighting extends T.PhysicalLightingModel {
 // The ground's colour in the bark
 // ---------------------------------------------------------------------------------------
 
-/** A world's soil and its sand as mean colours: the patches the ground's shader adds with noise are not reproduced. */
-export function groundTones(look: number): { soil: T.Color; sand: T.Color } {
+/**
+ * A world's soil and its sand as mean colours: the patches the ground's shader adds with noise are not reproduced.
+ * With its wetland shore on (`mireShore`, terrain.mireWetland), the Mire's ground is a `run` of colours from the water up.
+ */
+export function groundTones(look: number, mireShore = false): { soil: T.Color; sand: T.Color; run?: T.Color[] } {
+  if (mireShore && look === LOOK_MIRE) {
+    const run = mireGroundRun()
+    return { soil: run[run.length - 1], sand: run[1], run }
+  }
   const p = paletteFor(look)
   return { soil: new T.Color(p.groundDark).lerp(new T.Color(p.groundLight), 0.5), sand: new T.Color(p.shore) }
 }
+
+/** The colour `at` along a run of them: 0 is the first, 1 the second. */
+export const runColour = (run: T.Color[], at: N): N =>
+  run.slice(1).reduce((c: N, next, i) => mix(c, vec3(tone(next)), at.sub(i).clamp(0, 1)), vec3(tone(run[0])))
 
 /** A colour as a shader constant, to four places. */
 const tone = (c: T.Color): T.Vector3 => new T.Vector3(+c.r.toFixed(4), +c.g.toFixed(4), +c.b.toFixed(4))
@@ -140,7 +154,7 @@ const state = new T.Vector2(barkGroundBlend.value, 0)
 const stateU = uniform(state).setGroup(renderGroup).onRenderUpdate(() => state.set(barkGroundBlend.value, seaLevel()))
 
 /**
- * What a vertex tells its pixels about its bark: x, how much of its ground is sand; y, how much of the ground's
+ * What a vertex tells its pixels about its bark: x, how much of its ground is sand, or on the Mire's wetland shore where in its run of colours it is; y, how much of the ground's
  * colour it takes; z, how far up the foot's climb it is, which only `rootInGround` sets. One of the sixteen inputs
  * a desktop's pixel shader has, not two: with the ground's colour in it and the foot beside it, the Desert's and
  * the Archipelago's plants had none left (#1067).
@@ -162,6 +176,8 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   private barkVertex: N = null
   /** Where `rootInGround` puts how far up the foot's climb a point is, in place of an input of its own. */
   readonly footUp: N = barkPlace.z
+  /** On the Mire: whether its wetland shore is on (#919), built in as the ground has it. Not set for any other world. An own property, so it is in the shader's key. */
+  mireShore?: boolean
   /** How much of its far side a point has lit: 0 by day, all of it on bark, and a part on petals and leaves. */
   private barkNight: N = null
 
@@ -171,15 +187,47 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
    * its ground's colour a trunk keeps above its foot, and `fade` how many metres up that is reached.
    */
   bark(wood: N, look: number, dusk: N, { upright = wood, top = BARK_TOP, fade = BARK_FADE }: { upright?: N; top?: number; fade?: N } = {}): void {
-    const { soil, sand } = groundTones(look)
+    if (look !== LOOK_MIRE) this.mireShore = false
+    else if (this.mireShore === undefined) {
+      this.mireShore = mireWetland.value > 0
+      // The ground builds its shader anew when the shore is turned on or off, and so does what stands on it.
+      const stop = params.onChange((id) => {
+        if (id !== mireWetland.def.id || this.mireShore === mireWetland.value > 0) return
+        this.mireShore = mireWetland.value > 0
+        this.bark(wood, look, dusk, { upright, top, fade })
+        this.needsUpdate = true
+      })
+      this.addEventListener('dispose', stop)
+    }
+    // Where there is no terrain there is no shore either.
+    const shore = this.mireShore ? currentFootGround() : null
+    const { soil, sand, run } = groundTones(look, !!shore)
     const up = positionGeometry.y
     // The ground is taken to pass through the plant's own foot.
     const base = modelWorldMatrix.mul(vec4(positionLocal, 1)).y.sub(up)
     // The Mire's shore is its soil, near enough.
     const plain = tone(soil).distanceTo(tone(sand)) < 0.05
     const sandy = plain ? float(0) : smoothstep(SAND_LOW, SAND_HIGH, base.sub(stateU.y)).oneMinus().mul(SAND)
-    this.barkVertex = vec2(sandy, barkGroundShare(up, top, fade).mul(stateU.x).mul(wood))
-    this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
+    const share = barkGroundShare(up, top, fade).mul(stateU.x).mul(wood)
+    if (run && shore) {
+      // The ground under each vertex itself, not the plant's foot: a tree's height goes with its scale, and
+      // the shore's colours change within a metre of it.
+      const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz
+      const along = Fn(() => {
+        const out = float(0).toVar()
+        If(share.greaterThan(0), () => {
+          const ground = shore.reader.read(at.xz)
+          const floor = mix(base, ground.height, shore.reader.on)
+          out.assign(shore.look.mireRun(vec3(at.x, floor, at.z), ground.normal.y))
+        })
+        return out
+      })()
+      this.barkVertex = vec2(along, share)
+      this.barkGround = vec4(runColour(run, barkPlace.x), barkPlace.y)
+    } else {
+      this.barkVertex = vec2(sandy, share)
+      this.barkGround = vec4(plain ? vec3(tone(soil)) : mix(vec3(tone(soil)), vec3(tone(sand)), barkPlace.x), barkPlace.y)
+    }
     this.barkNight = upright.mul(dusk)
   }
 
