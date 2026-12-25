@@ -142,10 +142,10 @@ ok 'older ones go, and nothing beside the caches' '[ ! -e "$H/.tmp/node-compile-
 dd if=/dev/zero of="$B/${WHOLE:0:9}/node_modules/big" bs=1m count=20 2>/dev/null; dd if=/dev/zero of="$H/lane-things" bs=1m count=30 2>/dev/null; tidy --all > "$H/c3.txt"
 ok 'our home folder is measured with everything in it, and without the packages of the builds' 'python3 -I -c "import json, sys; s = json.load(open(sys.argv[1])); sys.exit(not (0.028 < s[\"kinds\"][\"lane-things\"] < 0.032 and s[\"kinds\"][\"mira-builds\"] < 0.01 and s[\"home\"] > 0.03))" "$Q/space.json"'
 kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; made late
-# The worker does it by itself.
+# The worker does it by itself. It is stopped once the cleaning has said so: a cleaning takes a second on Nexus and most of a minute on a slow Mac.
 rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"; printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"
-( for _ in $(seq 60); do [ -e "$O/late" ] || break; sleep 0.5; done; python3 -I "$H/mira-runner/nexus-queue.py" drain ) > /dev/null 2>&1 &
-python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.02 --memory 40 > "$H/work.log" 2>&1; wait
+( for _ in $(seq 600); do grep -q "^removed .* folders" "$H/work.log" 2>/dev/null && break; sleep 0.5; done; python3 -I "$H/mira-runner/nexus-queue.py" drain ) > /dev/null 2>&1 &
+python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.1 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
 chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
