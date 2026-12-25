@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { color, joint, mix, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
+import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Socket } from '../../worldFauna/sculpt'
 import { fixed, restOf, strand } from '../../worldFauna/skin'
 import { Skin, type Tier } from './parts'
 import type { TumblerBuilder, TumblerPose } from './types'
@@ -18,7 +18,7 @@ const station = (i: number) => step * (i - 3.5)
 function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
   const plates = (tier: Tier) => {
     const skin = new Skin(), slots: number[] = [], weights: number[] = []
-    const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 15
+    const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 16
     // Station relative to this bone, outside radius, amount of honey at the lip.
     const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
       : tier ? [[-.55, .24, .48], [-.43, .25, .84], [-.12, .249, .06], [.33, .244, 0], [.54, .229, 0]]
@@ -28,16 +28,20 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
     for (let i = 0; i < back.length; i++) {
       skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
         const [along, r, honey] = profile[row]
-        const latitude = (v - .5) * 3.11
+        const latitude = (v - .5) * PI
         const tile = .5 + .5 * cos(6 * latitude)
         const end = i === 0 && along < 0 || i === 7 && along > 0
-        const t = end ? .5 * along / (i === 0 ? -profile[tier ? 0 : 1][0] : profile.at(-1)![0]) : along + .039 * tile
+        const rim = i === 0 ? (tier === 0 ? 1 : 0) : profile.length - 1
+        const edge = end && row === rim
+        const t = end ? .5 * along / abs(profile[rim][0]) : along + .039 * tile
         const s = i + (tier === 2 ? along : t)
         const a = max(0, min(6, Math.floor(s))), w = max(0, min(1, s - a))
         slots.push(a, a + 1, 0, 0)
         weights.push(1 - w, w, 0, 0)
         const d = (s - a - .5) * arc, b = (2 * w - 1) * h
-        const size = r - .003 * (1 - tile)
+        // The two ends meet on one meridian. All eight saddles gather
+        // to a common point on each side of the closed ball.
+        const size = .246 + ((edge ? .249 : r) - .246 - .003 * (1 - tile)) * cos(latitude)
         const rho = size * cos(latitude), z = size * sin(latitude)
         const dx = rho * sin(d) - (2 * w - 1) * (spine * h - step * .5 * k)
         const dy = rho * cos(d) - spine * k - step * .5 * h
@@ -49,6 +53,11 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
       })
     }
     const geometry = skin.finish()
+    const normal = geometry.attributes.normal
+    for (let j = 0; j < normal.count; j += columns + 1) {
+      normal.setXYZ(j, 0, 0, -1)
+      normal.setXYZ(j + columns, 0, 0, 1)
+    }
     geometry.setAttribute('skinIndex', new T.Uint16BufferAttribute(slots, 4))
     geometry.setAttribute('skinWeight', new T.Float32BufferAttribute(weights, 4))
     return geometry
@@ -59,16 +68,26 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
 }
 
 function torso(ctx: Coat, root: T.Group, back: T.Group[]) {
+  const legs = sides.flatMap(side => [limb(ctx, root, back[2], -1, side), limb(ctx, root, back[5], 1, side)])
   const hold = strand(root, back[0], back.slice(1).map((bone, i) => ({
     bone, at: new V(station(i + .5), 0, 0), way: new V(1, 0, 0), soft: .064,
   })))
   const body = new Sculpt(ctx, root, 'Tawny underside', false, hold)
   body.loft([[-.301, .015, 0, .038, .08], [-.245, -.008, 0, .081, .165],
-    [-.17, -.009, 0, .096, .197], [-.075, -.009, 0, .104, .212], [.052, -.01, 0, .104, .212],
-    [.18, -.005, 0, .094, .193], [.254, .002, 0, .081, .162], [.308, .008, 0, .046, .085]],
+    [-.17, -.011, 0, .095, .183], [-.075, -.013, 0, .099, .188], [.052, -.013, 0, .099, .188],
+    [.18, -.011, 0, .094, .182], [.254, .002, 0, .081, .162], [.308, .008, 0, .046, .085]],
   (_, top, flank) => mix(cream, velvet, smooth(top + .06 * cos(8 * flank), -.78, -.08)),
-  { rings: 10, nearRings: 16, fixedUp: [0, 1, 0] })
+  { rings: 10, nearRings: 16, fixedUp: [0, 1, 0], sockets: legs.map(l => l.socket) })
+  for (const leg of legs) {
+    const { x, z } = leg.socket.at
+    body.over(leg.skin).limb(leg.socket, [
+      [x, -.099, z, leg.sign > 0 ? .052 : .059, .046], [x, -.139, z, .049, .043],
+      [x, -.074 - upper, z, .039], [x, -.237, z, .036], [x, -.282, z, .029],
+      [x, -.304, z, .023], [x + .041, -.311, z, .015, .022],
+    ], (_, _top, _side, t) => mix(velvet, ochre, .17 + .45 * t), { rings: 8, nearRings: 9 })
+  }
   body.finish(true)
+  return legs
 }
 
 function head(ctx: Coat, root: T.Group, shoulder: T.Group) {
@@ -110,7 +129,9 @@ function head(ctx: Coat, root: T.Group, shoulder: T.Group) {
 
 function tailFan(ctx: Coat, root: T.Group, rump: T.Group) {
   const tail = joint(rump, 'Tail brace', -.061, -.018)
-  const brush = new Sculpt(ctx, tail, 'Tail rings', false, fixed(root, tail))
+  const brush = new Sculpt(ctx, tail, 'Tail rings', false, strand(root, rump, [
+    { bone: tail, at: new V(-.312, 0, 0), way: new V(-1, 0, 0), soft: .054 },
+  ]))
   brush.loft([[-.208, 0, 0, .012, .019], [-.173, 0, 0, .029, .035], [-.111, .008, 0, .042, .045],
     [-.042, .007, 0, .055, .068], [.041, 0, 0, .056, .088], [.076, 0, 0, .028, .052]],
   (_, top, _side, t) => mix(clay, sand, .17 + .32 * cos(PI * 5 * t) ** 6 + .14 * top),
@@ -126,16 +147,14 @@ function limb(ctx: Coat, root: T.Group, spineBone: T.Group, sign: number, side: 
   const knee = joint(hip, fore ? 'Elbow' : 'Knee', 0, -upper)
   const wrist = joint(knee, fore ? 'Wrist' : 'Ankle', 0, -lower)
   const down = new V(0, -1, 0)
-  const limb = new Sculpt(ctx, hip, 'Velvet folds', false, strand(root, spineBone, [
+  const socket: Socket = {
+    at: new V(.18 * sign, -.077, side * .124), way: new V(0, -1, side * .23), along: .064, across: .067,
+  }
+  const skin = strand(root, spineBone, [
     { bone: hip, at: new V(0, -.069, 0), way: down, soft: .042 },
     { bone: knee, at: new V(0, -.074 - upper, 0), way: down, soft: .039 },
     { bone: wrist, at: new V(0, -.074 - upper - lower, 0), way: down, soft: .026 },
-  ]))
-  limb.loft([[0, .043, 0, .047], [0, .006, 0, fore ? .054 : .063, .049],
-    [0, -.06, 0, .051, .044], [0, -upper, 0, .039], [0, -.163, 0, .036],
-    [0, -.208, 0, .029], [0, -.23, 0, .023], [.041, -.237, 0, .015, .022]],
-  (_, _top, _side, t) => mix(velvet, ochre, .17 + .45 * t), { rings: 8, nearRings: 9 })
-  limb.finish(true)
+  ])
   const foot = new Sculpt(ctx, wrist, fore ? 'Folded fingers' : 'Pads', false, fixed(root, wrist))
   foot.loft([[-.03, -.001, 0, .014, .018], [-.012, -.003, 0, .027, .031],
     [.025, -.008, 0, .023, .038], [.056, -.011, 0, .012, .029]],
@@ -147,7 +166,7 @@ function limb(ctx: Coat, root: T.Group, spineBone: T.Group, sign: number, side: 
       0xffce8d, { rings: 5, steps: 1, near: 'only' })
   }
   foot.finish(true)
-  return { hip, knee, wrist, sign, side }
+  return { hip, knee, wrist, sign, side, socket, skin }
 }
 
 export const rustTumbler: TumblerBuilder = (ctx, root) => {
@@ -155,10 +174,9 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
   const body = joint(wheel, 'Breast', 0, -radius)
   const back = Array.from({ length: 8 }, (_, i) => joint(body, 'Saddle ' + i, station(i)))
   shell(ctx, root, back)
-  torso(ctx, root, back)
+  const feet = torso(ctx, root, back)
   const { nose, neck, face, gaze } = head(ctx, root, back[6])
   const tail = tailFan(ctx, root, back[1])
-  const feet = sides.flatMap(side => [limb(ctx, root, back[2], -1, side), limb(ctx, root, back[5], 1, side)])
   return {
     radius, length: 1.08, nose,
     pose(p: TumblerPose) {
@@ -166,7 +184,7 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
       const turn = .164 + (arc - .164) * c
       const bend = step / (2 * sin(turn * .5))
       const floor = bend - (bend - spine) * cos(turn * 3.5) - radius * cos(turn * 3.5 + arc / 2)
-      const apex = max(floor, .324 + .056 * c + .025 * sin(PI * c))
+      const apex = max(floor, .324 + .056 * c + .055 * sin(PI * c))
       for (let i = 0; i < back.length; i++) {
         const a = (i - 3.5) * turn
         back[i].position.set(bend * sin(a), apex - bend * (1 - cos(a)), 0)
@@ -178,14 +196,14 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
       body.rotation.z = tilt
       body.position.set(hx * (1 - cos(tilt)) + hy * sin(tilt), hy * (1 - cos(tilt)) - hx * sin(tilt) - radius, 0)
       const tuck = smooth(c, .04, .9)
-      neck.position.set(-.026 - .02 * tuck, -.027 + .016 * tuck, 0)
-      neck.rotation.z = -.27 + .43 * tuck + .23 * stand
+      neck.position.set(.006 - .052 * tuck, -.053 + .042 * tuck, 0)
+      neck.rotation.z = .18 - .02 * tuck - .22 * stand
       const angle = -.2 * (1 - tuck) - 2.48 * tuck + p.pitch * (1 - tuck)
       face.rotation.set(0, -p.yaw * (1 - tuck), angle - tilt + 2.5 * turn - neck.rotation.z, 'ZYX')
       gaze.position.x = .072 - .019 * p.blink
       gaze.scale.y = 1 - .98 * p.blink
-      tail.position.set(-.061 + .124 * tuck, -.018 + .041 * tuck, 0)
-      tail.rotation.z = .12 - .98 * stand + .017 * tuck
+      tail.position.set(-.096 + .159 * tuck, -.018 + .041 * tuck, 0)
+      tail.rotation.z = .035 - 1.09 * stand + .102 * tuck
       for (const { hip, knee, wrist, sign, side } of feet) {
         const arm = sign > 0 ? stand : 0
         const phase = p.stride + (side === sign ? PI : 0)
@@ -196,8 +214,8 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
         const reach = Math.hypot(x, drop)
         const a = Math.atan2(x, drop) - sign * Math.acos(min(1, (reach * reach + upper * upper - lower * lower) / (2 * upper * reach)))
         const b = a + sign * Math.acos(max(-1, min(1, (reach * reach - upper * upper - lower * lower) / (2 * upper * lower))))
-        const shoulder = a * (1 - gather) + .81 * sign * gather + .6 * arm
-        const shin = b * (1 - gather) - 1.4 * sign * gather + .82 * arm
+        const shoulder = a * (1 - gather) + .64 * sign * gather + .6 * arm
+        const shin = b * (1 - gather) - 1.04 * sign * gather + .82 * arm
         hip.rotation.z = shoulder - tilt + sign * 1.5 * turn
         knee.rotation.z = shin - shoulder
         wrist.rotation.z = 1.65 * gather - .52 * arm - shin
