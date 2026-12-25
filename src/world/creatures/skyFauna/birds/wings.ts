@@ -69,7 +69,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const twist = -1.38 * pack
     // The elbow comes in against the flank. Leave the shoulder on
     // its original arc so it cannot pull the socket through the breast.
-    coverts.rotation.set(0, side * close, -.74 * pack)
+    // Let the web follow the forearm while it folds. Turning towards
+    // the breast too early puts its outer corner ahead of the feathers.
+    const overlap = pack * (1 - smooth(pack,.68,1))
+    coverts.rotation.set(0, side * (close - .39 * overlap), -.74 * pack - .4 * overlap)
     inner.rotation.z = twist + .16 * settle + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
