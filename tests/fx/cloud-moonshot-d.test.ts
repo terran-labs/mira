@@ -241,18 +241,21 @@ describe('Look 3: 128^3 WebGPU compute curl/SDF atlas, powder crevasses, undersi
     }
   })
 
-  it('keeps identical beta and production defaults (#680) with Look 2 and sdfSkip=0 as default', () => {
+  it('defaults EVERY new Track D setting to OFF (0) with identical beta and production defaults (#680)', () => {
     expect(params.get('post.cloudLook')?.def.default).toBe(2)
-    expect(params.get('post.cloudSdfSkip')?.def.default).toBe(0)
     for (const id of [
-      'post.cloudLook', 'post.cloudSdfSkip', 'post.cloudComputeAtlas',
+      'post.cloudSdfSkip', 'post.cloudComputeAtlas',
       'post.cloudCurl', 'post.cloudBounce', 'post.cloudCirrusVolume',
     ]) {
       const p = params.get(id)
       expect(p, id).toBeDefined()
-      expect(defaultForChannel(p!.def, 'beta')).toBe(p!.def.default)
-      expect(defaultForChannel(p!.def, 'production')).toBe(p!.def.default)
+      expect(p!.def.default, `${id} must default OFF (0)`).toBe(0)
+      expect(defaultForChannel(p!.def, 'beta')).toBe(0)
+      expect(defaultForChannel(p!.def, 'production')).toBe(0)
     }
+    const look = params.get('post.cloudLook')!
+    expect(defaultForChannel(look.def, 'beta')).toBe(2)
+    expect(defaultForChannel(look.def, 'production')).toBe(2)
   })
 
   it('enforces hard off-path on Look 2, compiles Look 2+SDF and Look 3 cleanly, and holds mobile f16 <= 50,000 chars', () => {

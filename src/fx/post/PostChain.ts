@@ -115,7 +115,7 @@ import {
 import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
 import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
-import { postCloudSdfSkip } from '../../../shared/params'
+import { postCloudComputeAtlas, postCloudSdfSkip } from '../../../shared/params'
 import * as P from './params'
 
 type N = any // TSL node
@@ -1427,6 +1427,7 @@ export class PostChain {
     const vPostCloudSteps = preset ? postValue(P.postCloudSteps, preset) : P.postCloudSteps.value
     const vPostCloudLook = preset ? postValue(P.postCloudLook, preset) : P.postCloudLook.value
     const vPostCloudSdfSkip = preset ? postValue(postCloudSdfSkip, preset) : postCloudSdfSkip.value
+    const vPostCloudComputeAtlas = preset ? postValue(postCloudComputeAtlas, preset) : postCloudComputeAtlas.value
     const vPostCloudLightTaps = preset ? postValue(P.postCloudLightTaps, preset) : P.postCloudLightTaps.value
     const vPostVolumetricFog = preset ? postValue(P.postVolumetricFog, preset) : P.postVolumetricFog.value
     const vPostVolumetricFogSteps = preset ? postValue(P.postVolumetricFogSteps, preset) : P.postVolumetricFogSteps.value
@@ -1474,6 +1475,7 @@ export class PostChain {
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
     const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 3 ? 3 : vPostCloudLook >= 2 ? 2 : 1) : 0
     const cloudSdfSkip = cloudLook >= 2 && Number(vPostCloudSdfSkip) >= 0.5
+    const cloudComputeAtlas = cloudLook >= 3 && Number(vPostCloudComputeAtlas) >= 0.5
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
     const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
@@ -1521,7 +1523,7 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}${cloudSdfSkip ? 'k' : ''}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}${cloudSdfSkip ? 'k' : ''}${cloudComputeAtlas ? 'g' : ''}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
