@@ -612,15 +612,17 @@ export class Shell implements System {
           <span class="pause-shot-keys" id="pause-shot-keys" aria-hidden="true">S saves a screenshot. W, A, D or the arrows resume.</span>
         </div>
       </div>
-      <div class="pause-utility">
-        <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
-        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
-        <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
-        <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
-        <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
-      </div>
-      <div class="pause-photo-row">
-        <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+      <div class="pause-lower">
+        <div class="pause-utility">
+          <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
+          <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+          <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
+          <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
+          <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
+        </div>
+        <div class="pause-photo-row">
+          <button type="button" class="pause-photo liquid-glass" aria-label="Open Live Photo Camera" data-tip="Compose freely while the world keeps moving (Shift+P)">${pauseIcon(PHOTO_CAM_ICON)}<span>Photo camera</span></button>
+        </div>
       </div>
     </div>
     <div class="live-photo-bar" role="group" aria-label="Live Photo Camera" hidden>

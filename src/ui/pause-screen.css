@@ -103,6 +103,8 @@ html:root .mira-shell.mira-shell.is-paused > .bottom-stack.bottom-stack { bottom
 .mira-shell .pause-actions[hidden] { display: none; }
 .mira-shell .pause-captures { display: grid; gap: 8px; justify-items: center; width: 100%; }
 .mira-shell .pause-utility { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+/* The rows under the captures are one group only where they hang below the mic button (further down). */
+.mira-shell .pause-lower { display: contents; }
 html .mira-shell .pause-actions button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box;
   min-width: 0; min-height: 46px; height: 46px; padding: 0 20px; margin: 0;
@@ -148,6 +150,10 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 
 /* In voice the mic chip stands under the pause bar (bottom-stack.css): its height and gap. */
 .mira-shell.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) { --pause-chip: 56px; }
+/* On laptop heights the bar, lifted by the chip, reaches the centred words: they rise as far as it does. */
+@media (max-height: 920px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(24px + 2 * var(--pause-chip, 0px)); }
+}
 /* Short viewports centre the pause message in the space above the controls and build notice. */
 @media (max-height: 720px), (max-width: 520px) {
   .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--pause-chip, 0px) + var(--edge-bottom, 24px))); }
@@ -161,6 +167,22 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
   }
   html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
   .mira-shell .pause-utility .pause-long { display: none; }
+}
+/* An upright phone in voice: while driving, the mic button stands above the thumb controls, and a
+   pause must not move it. So the strip keeps that place: the captures stand above the button, the
+   other rows hang below it, and the words are centred in what is left above the captures (270px is
+   the button, the captures with their status line, and the gaps). */
+@media (max-width: 800px) and (min-height: 501px) {
+  html:root .mira-shell.mira-shell.has-touch.is-paused > .bottom-stack.bottom-stack:has(> .voice-chip:not([hidden])) {
+    bottom: var(--notice-bottom);
+    & > .pause-actions { position: static; }
+    & .pause-lower {
+      position: absolute; top: calc(100% + 12px); left: 50%; translate: -50%;
+      display: grid; gap: inherit; justify-items: center;
+      width: max-content; max-width: calc(100vw - var(--edge-left) - var(--edge-right));
+    }
+  }
+  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 270px); }
 }
 /* Landscape phones (#714): lay captures in one horizontal row and keep utility/photo compact
    so PAUSED and Tap to resume stay cleanly centered above the action stack with zero overlap. */

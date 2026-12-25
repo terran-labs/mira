@@ -22,9 +22,10 @@
  * the thumb controls (--notice-bottom, glass.css); paused, the thumb controls are gone and the
  * stack returns to the edge. Paused, only the pause bar, the build notice and, in voice, the mic
  * chip show (race status and the offer measure play and step aside, as before). The column grows
- * upward; a new item never pushes the pause bar or anything below it. The mic chip is lowest in
- * play and paused alike, so a pause does not move it from the edge: a player whose microphone is
- * still open sees that it is, and can close it (#966).
+ * upward; a new item never pushes the pause bar or anything below it. A pause does not move the mic
+ * chip: a player whose microphone is still open finds the button where it was (#966). It is lowest
+ * in play and paused alike, except on an upright phone, where it stands above the thumb controls:
+ * there the strip keeps its place and part of the pause bar hangs below it (pause-screen.css).
  *
  * No slide: items appear by fading, and stay where they are.
  */
@@ -69,10 +70,6 @@ html .mira-shell.mira-shell.exploration-ui:not(.is-playing) > .bottom-stack.bott
 /* While lobby Settings is open, hide the engine-wait notice behind it so Settings stays clear on phones. */
 html .mira-shell:not(.is-playing):has(.lobby-settings-host) > .bottom-stack > .entry-wait { visibility: hidden; }
 
-/* On touch the driving notices let drags through and only their buttons take taps
-   (touch-stick.css); the build notice is a button itself, so it takes them whole. */
-html .mira-shell.exploration-ui.has-touch > .bottom-stack > #mira-build-notice { pointer-events: auto; touch-action: none; }
-
 /* The touch spawn help is centred too: it steps aside while the stack shows anything, as it
    already does on a desktop (glass.css). */
 html:root .mira-shell.has-touch.has-bottom-notice .spawn-help { visibility: hidden; }
@@ -83,6 +80,17 @@ html:root .mira-shell.has-touch.has-bottom-notice .spawn-help { visibility: hidd
     left: var(--drive-left-clearance); right: var(--drive-right-clearance);
     margin-inline: auto; transform: none;
     max-width: calc(100% - var(--drive-left-clearance) - var(--drive-right-clearance));
+  }
+  /* In play the strip is centred between the minimap and the thumb buttons, paused on the screen.
+     The mic chip takes one place for both, or a pause would move it sideways: the middle of the
+     screen, unless the thumb buttons reach that far (the jet's third column on a small phone).
+     75px is half the widest label. */
+  html .mira-shell.has-touch > .bottom-stack > .voice-chip {
+    --off-centre: calc(max(0px, var(--drive-left-clearance) + 75px - 50vw) + min(0px, 50vw - 75px - var(--drive-right-clearance)));
+    translate: var(--off-centre);
+  }
+  html .mira-shell.has-touch.is-playing:not(.is-paused):not(.is-panels) > .bottom-stack > .voice-chip {
+    translate: calc(var(--off-centre) - (var(--drive-left-clearance) - var(--drive-right-clearance)) / 2);
   }
   /* Keep the room action reachable first, then the update or performance offer.
      The race readout returns as soon as the notice clears. */

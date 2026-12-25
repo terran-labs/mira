@@ -16,6 +16,16 @@ describe('minimap projection and terrain cache', () => {
     expect(calls).toBe(64); expect(pixels.length).toBe(256)
     expect(pixels[28]).toBeGreaterThan(pixels[0]); expect(pixels[3]).toBe(255)
   })
+  it('shades a magma cave roof like the ground a driver stands on above it', () => {
+    const roof = (x: number, z: number) => 150 + x * 0.3 - z * 0.1
+    const floor = (x: number, z: number) => Math.abs(x) < 20 && Math.abs(z) < 20 ? 30 : roof(x, z)
+    const surface = { size: 128, heightAt: roof, mapColourAt: () => 0x887766 }
+    const chamber = {
+      ...surface, heightAt: floor,
+      viewHeightAt: (x: number, z: number, y: number) => y >= roof(x, z) ? roof(x, z) : floor(x, z),
+    }
+    expect(heightPixels(chamber, 8)).toEqual(heightPixels(surface, 8))
+  })
 })
 
 const size = 600, perMetre = UNITS / size, rim = RIM * size / 2, far = size * Math.SQRT1_2
