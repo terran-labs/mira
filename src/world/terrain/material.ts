@@ -645,6 +645,15 @@ export interface TerrainMaterial {
     rockMask: GroundNode,
     opts?: { readonly alpine: boolean; readonly snow: boolean; readonly lava: boolean },
   ): { col: GroundNode; roughness: GroundNode }
+  /**
+   * Open ground at the caller's OWN pixels, off roads and pads and above any shore: for earth that lies on the
+   * ground and has to run into it without a line (#863). Colour, roughness and the small bumps that shade it are
+   * worked out per pixel with the ground's own fields, so its clouds and its grain go on unbroken.
+   * `normal` leans a view normal by those bumps.
+   */
+  openGround(normalY: GroundNode, rockMask: GroundNode, badlands: boolean): {
+    col: GroundNode; roughness: GroundNode; normal(view: GroundNode): GroundNode
+  }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
   setDetail(share: number): void
   drawCoveredMinimal(draw: () => void): void
@@ -1417,7 +1426,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       col = mix(col, upperSnow, snow)
     }
 
-  return { col, cliff, mid, big, zone, snow, rockAmount, ascentIce: ascentSnowPack?.y ?? float(0) }
+  return { col, cliff, mid, big, grit, zone, snow, rockAmount, ascentIce: ascentSnowPack?.y ?? float(0) }
   }
   // Persistent non-subscribing consumers (GroundCover, SpringCaves, SeabedLife, MarsPebbles) share
   // one shader across world switches, so shared/single ground helpers keep full biome flags.
@@ -2478,6 +2487,38 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return vec4(paintedRaw.mul(invSum), alkaliRaw.mul(invSum), basaltRaw.mul(invSum), hoodooRaw.mul(invSum))
   })().toVar()
   let curBadlandsProv: GroundNode = vec4(1, 0, 0, 0)
+  /**
+   * Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
+   * hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
+   * Lays the regions `bp` (makeBadlandsProvinces) over the ground's colour `out`.
+   */
+  const badlandsRegions = (out: GroundNode, bp: GroundNode, g: Record<'big' | 'mid' | 'fine' | 'cliff' | 'rock' | 'roadMix' | 'rutDim' | 'keep', GroundNode>) => {
+    const { big, mid, fine, cliff, rock, roadMix, rutDim, keep } = g
+    const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
+    If(alkaliAmt.greaterThan(0.005), () => {
+      const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
+      const saltCol = mix(color(BADLANDS_PROVINCE_COLORS.alkaliRim), color(BADLANDS_PROVINCE_COLORS.alkaliFlat), saltMottle)
+      const saltFinal = mix(saltCol, color(BADLANDS_PROVINCE_COLORS.alkaliRoad).mul(rutDim), roadMix.mul(0.78))
+      out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82).mul(keep)))
+    })
+    const basaltAmt = bp.z.mul(max(cliff, rock).mul(0.72).add(0.22)).toVar()
+    If(basaltAmt.greaterThan(0.005), () => {
+      const capTone = smoothstep(-0.75, 0.75, big.mul(0.55).add(mid.mul(0.45)))
+      const basaltCol = mix(color(BADLANDS_PROVINCE_COLORS.basaltDark), color(BADLANDS_PROVINCE_COLORS.basaltLight), capTone)
+      const basaltFinal = mix(basaltCol, color(BADLANDS_PROVINCE_COLORS.basaltRoad).mul(rutDim), roadMix.mul(0.78))
+      out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(keep)))
+    })
+    const hoodooAmt = bp.w.toVar()
+    If(hoodooAmt.greaterThan(0.005), () => {
+      const bandPhase = p.y.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
+      const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
+      const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
+      const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
+      sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
+      const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))
+      out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
+    })
+  }
   let includeDecking = Math.round(alpineRoadLook.value) === 3
   let curGlacial: ReturnType<typeof glacialSurface> | null = null
 
@@ -2807,36 +2848,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         out.assign(applyFireHistory(out, p, cliff, paved, mid, fine))
       }
       if (withBadlands) {
-        // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
-        // hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
-        const bp = curBadlandsProv.toVar()
         const roadMix = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1)).toVar()
         const rutDim = mix(float(1), float(0.84), rut.mul(0.75).mul(nearRoadFade)).toVar()
-        const alkaliAmt = bp.y.mul(float(1).sub(cliff.mul(0.85))).toVar()
         const routeKeepB = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
-        If(alkaliAmt.greaterThan(0.005), () => {
-          const saltMottle = smoothstep(-0.7, 0.7, mid.mul(0.65).add(fine.mul(0.35)))
-          const saltCol = mix(color(BADLANDS_PROVINCE_COLORS.alkaliRim), color(BADLANDS_PROVINCE_COLORS.alkaliFlat), saltMottle)
-          const saltFinal = mix(saltCol, color(BADLANDS_PROVINCE_COLORS.alkaliRoad).mul(rutDim), roadMix.mul(0.78))
-          out.assign(mix(out, saltFinal, alkaliAmt.mul(0.82).mul(routeKeepB)))
-        })
-        const basaltAmt = bp.z.mul(max(cliff, base.rockAmount).mul(0.72).add(0.22)).toVar()
-        If(basaltAmt.greaterThan(0.005), () => {
-          const capTone = smoothstep(-0.75, 0.75, big.mul(0.55).add(mid.mul(0.45)))
-          const basaltCol = mix(color(BADLANDS_PROVINCE_COLORS.basaltDark), color(BADLANDS_PROVINCE_COLORS.basaltLight), capTone)
-          const basaltFinal = mix(basaltCol, color(BADLANDS_PROVINCE_COLORS.basaltRoad).mul(rutDim), roadMix.mul(0.78))
-          out.assign(mix(out, basaltFinal, basaltAmt.clamp(0, 0.88).mul(routeKeepB)))
-        })
-        const hoodooAmt = bp.w.toVar()
-        If(hoodooAmt.greaterThan(0.005), () => {
-          const bandPhase = p.y.mul(0.52).add(big.mul(5.2)).add(mid.mul(1.7))
-          const creamBand = smoothstep(0.15, 0.85, sin(bandPhase).mul(0.5).add(0.5))
-          const roseBand = smoothstep(0.35, 0.9, sin(bandPhase.mul(0.47).add(1.9)).mul(0.5).add(0.5))
-          const sandCol = mix(color(BADLANDS_PROVINCE_COLORS.hoodooOchre), color(BADLANDS_PROVINCE_COLORS.hoodooCream), creamBand.mul(0.65)).toVar()
-          sandCol.assign(mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRose), roseBand.mul(0.35)))
-          const hoodooFinal = mix(sandCol, color(BADLANDS_PROVINCE_COLORS.hoodooRoad).mul(rutDim), roadMix.mul(0.72))
-          out.assign(mix(out, hoodooFinal, hoodooAmt.mul(cliff.mul(0.55).add(0.35)).clamp(0, 0.82)))
-        })
+        badlandsRegions(out, curBadlandsProv.toVar(), { big, mid, fine, cliff, rock: base.rockAmount, roadMix, rutDim, keep: routeKeepB })
       }
       if (pbrAlpine) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1).toVar()
@@ -4221,6 +4236,33 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       roughness = mix(roughness, float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
       if (opts.snow) roughness = mix(roughness, float(0.42), g.snow)
       return { col: g.col, roughness }
+    },
+    openGround(normalY, rockMask, badlands) {
+      // Not `p` itself: the terrain's own pixels read slope and grain from its baked map, which no other mesh has.
+      const g = ground(p.toVar(), normalY, rockMask, false, { alpine: false, snow: false, lava: false })
+      const close = curCloseGrain
+      const col = Fn(() => {
+        const out = vec3(g.col).mul(g.grit.mul(0.08).add(0.96)).toVar()
+        out.mulAssign(float(1).add(close.y.mul(GRAIN_ALBEDO).mul(step(1.5, uGeology))))
+        if (badlands) {
+          badlandsRegions(out, makeBadlandsProvinces(), {
+            big: g.big, mid: g.mid, fine: g.grit, cliff: g.cliff, rock: g.rockAmount, roadMix: float(0), rutDim: float(1), keep: float(1),
+          })
+        }
+        return out
+      })()
+      const roughness = mix(mix(float(0.9), float(0.52), g.rockAmount), float(0.8), g.cliff.mul(float(1).sub(g.rockAmount)))
+      // As buildNormal's height for level ground, in metres.
+      const height = g.mid.mul(0.5).add(g.grit.mul(0.1).mul(resolved(0.7))).mul(invHermite(camDist, 40, 1 / 180)).add(close.x).mul(uRelief)
+      return {
+        col, roughness,
+        normal: view => Fn(() => {
+          const n = vec3(view).toVar(), h = float(height).toVar()
+          const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
+          const r1 = sy.cross(n).toVar(), r2 = n.cross(sx), det = sx.dot(r1).toVar()
+          return det.abs().mul(n).sub(det.sign().mul(r1.mul(h.dFdx()).add(r2.mul(h.dFdy())))).normalize()
+        })(),
+      }
     },
     setDetail(share) {
       const next = groundTier(share)
