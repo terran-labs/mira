@@ -187,6 +187,23 @@ export function inArchDoorway(arch: PortalPose, pos: Vec3Like, reach = 8): boole
   return archRingGap(p[0], p[1]) >= 0 && p[1] >= SILL - ARCH_SILL_SLACK && Math.abs(p[2]) <= reach
 }
 
+/**
+ * True when a viewer at `eye` looks through the arch's opening, from either side, at a body at `at`: they
+ * are on opposite sides of its plane, and some of the body, which stands out `reach` metres round `at`, is
+ * in line with the opening. A picture in the opening would then hide that body, or half of it.
+ */
+export function seenThroughArch(arch: PortalPose, eye: Vec3Like, at: Vec3Like, reach = 0): boolean {
+  if (!finite3(eye) || !finite3(at)) return false
+  const f = orthonormalPortalFrame(arch.n, arch.up)
+  const a = toFrame(f, [eye.x - arch.p[0], eye.y - arch.p[1], eye.z - arch.p[2]])
+  const b = toFrame(f, [at.x - arch.p[0], at.y - arch.p[1], at.z - arch.p[2]])
+  if (!(a[2] * b[2] < 0)) return false
+  // How far along the line of sight the plane is, and how large the body stands there.
+  const t = a[2] / (a[2] - b[2]), size = reach * t
+  const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t
+  return y >= SILL - size && archRingGap(x, y) >= -size
+}
+
 /** The vehicle's motion in the arch's frame, taken as it passes the plane. Null if any of it is not finite. */
 export function captureCarry(
   arch: PortalPose,

@@ -28,6 +28,7 @@ import { shaderWorkCount } from '../../core/diagnosticShaders'
 import type { Game, System } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
+import { showsSky } from '../../fx/post/glowMark'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { nearestImage } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
@@ -42,13 +43,13 @@ import { FAR_LAND_SECONDS } from './farHour'
 import { FAR_PAINT_PIECES } from './farLayers'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
-import { secondsToArch } from './archCrossing'
+import { secondsToArch, seenThroughArch } from './archCrossing'
 import { archDesignation } from './archGlyphs'
 import { type ArchMaterial, createArchMaterial } from './archMaterial'
 import { type BuiltArch, buildArch } from './archMesh'
 import { seatOnStone } from './archStanding'
 import { CarShadow } from './carShadow'
-import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archExitPose, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
+import { ARCH_OPENING_HEIGHT, ARCH_RING_OUTER_RADIUS, type ArchDestination, archFacePose, type ArchLook, type ArchSite, type ArchStepPlate, type PortalPose } from './contract'
 import { StoneTurn, turnOn, turnShown } from './crossingTurn'
 import { DrawnOver } from './drawnOver'
 import { HeldScene } from './heldScene'
@@ -139,8 +140,6 @@ export class WorldArch implements System {
   private following = false
   /** Whether a driver may be let go behind the far view at all. Off until what is in the picture is also what is solid (#993). */
   letDriveOn = false
-  /** The plane a vehicle has come out of with its camera still behind it: until that is out too, the opening is empty. */
-  private emerging: PortalPose | null = null
   /** The opening's frame in the camera's own space, taken at the crossing, so the view stays put on screen. */
   private readonly lock = new THREE.Matrix4()
   /** The far world's pipelines, while the vehicle is held and for a little after. */
@@ -273,6 +272,9 @@ export class WorldArch implements System {
       if (pose) {
         this.game.camera.updateMatrixWorld()
         this.lock.copy(this.game.camera.matrixWorldInverse).multiply(this.poseMatrix(pose, this.m4))
+        // Held, the view is over the screen from wherever in its range the camera stands. For a driver who backs
+        // in, the opening was empty until now, and `covers` is asked in this same step.
+        if (this.view) this.view.apertureMesh.visible = this.game.camera.getWorldPosition(this.v).distanceTo(this.ax.fromArray(pose.p)) < archFarRange.value
       }
       if (destination && this.view) this.view.prepare()
       this.hold?.stop()
@@ -294,7 +296,6 @@ export class WorldArch implements System {
     if (this.awaitingGround) this.turnBack()
     this.awaitingGround = false
     if (this.terrain.unseen) this.terrain.unseen.hiding = false
-    this.emerging = this.site && !atOnce ? archExitPose(this.site.pose, front) : null
     // The full-screen picture dissolves into the real far world; `update` ends the hand-back.
     if (this.view && atOnce) {
       this.view.fill = 0
@@ -472,24 +473,26 @@ export class WorldArch implements System {
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
-    if (this.face && !this.vehicleBeyond(camera)) {
+    // Unseen, the picture is kept up only for a driver who backs up to the plane: it is over their screen next.
+    const beyond = this.vehicleBeyond(camera), backing = beyond && !this.hold && view.crossingIn !== null
+    if (this.face && (!beyond || backing)) {
       view.update(camera, this.face, step)
       if (view.apertureMesh.visible) this.followSun(step)
-    } else view.apertureMesh.visible = false
+    }
+    if (this.face && !beyond) return
+    view.apertureMesh.visible = false
+    showsSky(view, false)
   }
 
   /**
-   * True from an arrival until the camera is out of the arch as well. It trails its vehicle, so it
-   * is still behind the opening, and a picture of another world there would hide the vehicle.
+   * True while the driver sees their own vehicle through the opening: a picture of another world there would
+   * hide it. The camera trails its vehicle, so it is so as they come out, when they drive through an arch that
+   * takes nobody, and whenever they park or back up with the ring behind them. On the way in a crossing begins
+   * in the physics step that brings the vehicle to the plane, so the opening is never seen empty before one.
    */
   private vehicleBeyond(camera: THREE.Camera): boolean {
-    const out = this.emerging
-    if (!out) return false
-    const past = (at: { x: number; y: number; z: number }): number => (at.x - out.p[0]) * out.n[0] + (at.y - out.p[1]) * out.n[1] + (at.z - out.p[2]) * out.n[2]
     const vehicle = this.options.vehicle?.()
-    if (vehicle && past(vehicle.object.position) > 0 && past(camera.getWorldPosition(this.v)) < 0) return true
-    this.emerging = null
-    return false
+    return !!vehicle && !!this.aperture && seenThroughArch(this.aperture, camera.getWorldPosition(this.v), vehicle.object.position, this.reach(vehicle))
   }
 
   /** Metres ahead of the camera to just past the far side of the driver's vehicle, or 0 when there is none. */
