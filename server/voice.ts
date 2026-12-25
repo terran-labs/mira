@@ -36,6 +36,8 @@ const VOICE_BURST = 24
 const VOICE_REFILL_S = 0.25
 const VOICE_JOIN_BURST = 3
 const VOICE_JOIN_REFILL_S = 4
+/** A join over the limit is answered at most this often. A browser asks again no sooner than after 1.5 s. */
+const VOICE_REFUSE_MS = 1_000
 /** A browser has this long to publish its mic track after receiving voice-session. */
 export const VOICE_PUBLISH_MS = 15_000
 /** A browser has this long to answer an SFU offer. */
@@ -56,6 +58,8 @@ export interface VoicePlayer {
   voiceChannel: VoiceChannel
   voiceBudget: ChatBucket | null
   voiceJoinBudget?: ChatBucket | null
+  /** When a join over the limit was last answered. */
+  voiceRefusedAt?: number
 }
 
 interface Member {
@@ -128,7 +132,14 @@ export class RoomVoice {
     // A second join means the browser started over without a leave: so does the room.
     if (this.members.has(player)) this.leave(player)
     // Over the limit the answer is an error, which the browser retries after a wait.
-    if (!this.takeBudget(player) || !this.takeJoinBudget(player)) { this.rejected++; sendTo(peer, { type: 'voice-end', reason: 'error' }); return }
+    if (!this.takeBudget(player) || !this.takeJoinBudget(player)) {
+      this.rejected++
+      const now = this.now()
+      if (now - (player.voiceRefusedAt ?? -Infinity) < VOICE_REFUSE_MS) return
+      player.voiceRefusedAt = now
+      sendTo(peer, { type: 'voice-end', reason: 'error' })
+      return
+    }
     if (!this.provider || !this.allowed()) { sendTo(peer, { type: 'voice-end', reason: this.provider ? 'off' : 'unavailable' }); return }
     if (player.info.muted && listen !== true) { sendTo(peer, { type: 'voice-end', reason: 'off' }); return }
     if (this.members.size >= VOICE_PARTICIPANTS) { sendTo(peer, { type: 'voice-end', reason: 'full' }); return }
@@ -179,10 +190,11 @@ export class RoomVoice {
   publish(player: VoicePlayer, gen: unknown, sdp: unknown, mid: unknown): void {
     const m = this.member(player, gen)
     if (!m) return
+    // The cheap refusals and the budget come before any description is read.
+    if (player.info.muted || m.listen || m.pubMid !== null || m.busy || m.sessionId === null || !this.takeBudget(player)) { this.rejected++; return }
     const cleanedMid = cleanMid(mid)
     const offer = cleanedMid ? cleanPublishSdp(sdp, cleanedMid) : null
-    if (player.info.muted || m.listen || m.pubMid !== null || m.busy || m.sessionId === null || !offer || !cleanedMid) { this.rejected++; return }
-    if (!this.takeBudget(player)) return
+    if (!offer || !cleanedMid) { this.rejected++; return }
     if (m.pubTimer) { clearTimeout(m.pubTimer); m.pubTimer = null }
     m.busy = true
     this.track((async () => {
@@ -211,7 +223,7 @@ export class RoomVoice {
   answer(player: VoicePlayer, gen: unknown, sdp: unknown): void {
     const m = this.member(player, gen)
     if (!m) return
-    const answer = cleanSdp(sdp)
+    const answer = m.awaiting ? cleanSdp(sdp) : null
     if (!m.awaiting || !answer) { this.rejected++; return }
     const waiting = m.awaiting
     m.awaiting = null

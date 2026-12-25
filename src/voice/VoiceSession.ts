@@ -26,7 +26,7 @@ export interface VoiceState {
   readonly ended?: VoiceEndReason
   readonly muted: boolean
   readonly speaking: boolean
-  /** Live here, but the room has not answered the join yet: nobody hears this player (#977). */
+  /** Live here, but the room has not taken this player's speech yet: nobody hears them (#977). */
   readonly waiting?: boolean
 }
 
@@ -345,19 +345,21 @@ export class VoiceSession {
     }
     if (this.current.status !== 'live') return Promise.resolve()
     if (msg.type === 'voice-session') {
-      if (this.gen) return Promise.resolve()
+      if (msg.gen === this.gen) return Promise.resolve()
+      // The room holds one join per player, the newest. A session already here was the late answer
+      // to a join this browser had given up, and nothing published on it would be heard: start over.
+      if (this.gen) this.dropConnection()
       this.gen = msg.gen
       this.takesRange = msg.earshot === true
-      clearTimeout(this.answerDue)
-      this.answerDue = undefined
+      this.awaitRoom()
     } else if (msg.gen !== this.gen) return Promise.resolve()
-    const generation = this.generation
-    this.update({ waiting: false }) // the room has answered the join
+    const generation = this.generation, gen = this.gen
+    const stale = () => generation !== this.generation || gen !== this.gen
     this.queue = this.queue.then(async () => {
-      if (generation !== this.generation) return
+      if (stale()) return
       await this.step(msg)
     }).catch(() => {
-      if (generation !== this.generation) return
+      if (stale()) return
       this.counts.failures++
       this.leaveWithError('Negotiation failed')
     })
@@ -369,6 +371,7 @@ export class VoiceSession {
       case 'voice-session': {
         const connection = this.connect(msg.iceServers)
         this.scheduleRefresh(msg.ttl)
+        if (this.options.listenOnly) this.answered()
         const track = this.liveAudioTrack()
         if (!track) return // Listening only: the SFU's first subscription offer starts the connection.
         const transceiver = connection.addTransceiver(track, { direction: 'sendonly', streams: [this.stream!] })
@@ -382,8 +385,12 @@ export class VoiceSession {
       }
       case 'voice-answer': {
         const connection = this.connection
-        if (!connection || connection.signalingState !== 'have-local-offer') return
-        await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+        if (!connection) return
+        if (connection.signalingState === 'have-local-offer') {
+          await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+          if (!this.isCurrent(connection)) return
+        }
+        this.answered()
         return
       }
       case 'voice-offer': {
@@ -506,12 +513,28 @@ export class VoiceSession {
     this.joined = true
     this.update({ status: 'live', failure: undefined, ended: undefined, waiting: true })
     this.options.send({ type: 'voice-join', ...(this.options.listenOnly ? { listen: true } : {}) })
-    // A join that is never answered must not leave the player talking to nobody (#977).
+    this.awaitRoom()
+    return true
+  }
+
+  /**
+   * The room owes an answer: first to the join, then to the microphone track offered after it.
+   * Until both have come nobody can hear this player, so voice is not on yet (`waiting`), and an
+   * answer that never comes ends the attempt instead of leaving them talking to nobody (#977).
+   */
+  private awaitRoom(): void {
+    clearTimeout(this.answerDue)
     this.answerDue = setTimeout(() => {
       this.options.send({ type: 'voice-leave' })
       this.reset('error', undefined, 'timeout')
     }, VOICE_JOIN_ANSWER_MS)
-    return true
+  }
+
+  /** The room takes this player's speech, or needs none from a listener: voice is on. */
+  private answered(): void {
+    clearTimeout(this.answerDue)
+    this.answerDue = undefined
+    this.update({ waiting: false })
   }
 
   private fail(failure: CaptureFailure): false {
@@ -530,9 +553,6 @@ export class VoiceSession {
     this.pending = undefined
     this.gen = 0
     this.takesRange = false
-    this.queue = Promise.resolve()
-    clearTimeout(this.refresh)
-    this.refresh = undefined
     clearTimeout(this.answerDue)
     this.answerDue = undefined
     const stream = this.stream
@@ -542,8 +562,18 @@ export class VoiceSession {
     this.releaseAudioSession = undefined
     this.stopMeter?.()
     this.stopMeter = undefined
-    this.sender = undefined
     this.inputRms = 0
+    this.dropConnection()
+    this.update({ status, failure, ended, speaking: false, waiting: false })
+  }
+
+  /** Close the connection, and forget what was sent and heard on it. The microphone stays as it is. */
+  private dropConnection(): void {
+    this.queue = Promise.resolve()
+    clearTimeout(this.refresh)
+    this.refresh = undefined
+    this.sender = undefined
+    this.answerSize = 0
     const connection = this.connection
     this.connection = undefined
     if (connection) {
@@ -555,7 +585,6 @@ export class VoiceSession {
     this.mids.clear()
     for (const id of this.playing) this.options.onRemoteAudio(id, null)
     this.playing.clear()
-    this.update({ status, failure, ended, speaking: false, waiting: false })
   }
 
   private startMeter(stream: MediaStream): void {
