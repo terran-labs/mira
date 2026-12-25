@@ -62,8 +62,9 @@ describe('a link to an animal', () => {
         const start = meetReply('small', ask, now, ground, aspect), say = `group ${group}, ${i}, ${aspect < 1 ? 'phone' : 'desktop'}`
         expect(tall).toBeLessThan(MEET_SMALL)
         expect(start?.position, `${say}: no start`).toBeDefined()
+        if (!start?.position) continue
         starts++
-        const pose = start!.pose
+        const pose = start.pose
         if (!pose) continue
         lenses++
         const at = ask(now + MEET_LATER)!, feet = meetThrough(pose, at.x, at.y, at.z, aspect, size)
@@ -74,7 +75,7 @@ describe('a link to an animal', () => {
         expect(feet.at, say).toBeLessThan(.8)
         expect(pose.y - ground.heightAt(pose.x, pose.z), `${say}: the lens is in the ground`).toBeGreaterThan(LINK_POSE_CLEAR)
         expect(pose.near, say).toBeLessThan(feet.ahead / 2)
-        const { x, y, z } = start!.position!
+        const { x, y, z } = start.position
         for (let k = 0; k < 8; k++) {
           const hull = meetThrough(pose, x + 2.5 * Math.cos(k * Math.PI / 4), y + 1, z + 2.5 * Math.sin(k * Math.PI / 4), aspect, size)
           expect(hull.ahead > .1 && hull.at > 0 && hull.at < 1, `${say}: the vehicle is in the picture`).toBe(false)
