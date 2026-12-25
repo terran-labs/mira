@@ -572,6 +572,8 @@ export type ClientMessage =
   | { type: 'voice-channel'; channel: VoiceChannel }
   /** Players this listener has muted: the room stops sending their speech. */
   | { type: 'voice-mutes'; ids: number[] }
+  /** How far from their own vehicle this listener can hear, in metres (voiceReach), so the room can stop sending Nearby speakers beyond it (#856). Sent only to a room whose voice-session carried `earshot`. */
+  | { type: 'voice-range'; m: number }
   /** Whether this player's own microphone is open: sent on joining voice and on every change (#966). */
   | { type: 'voice-mic'; open: boolean }
   /**
@@ -732,7 +734,7 @@ export type TagEvent =
 
 export type ServerMessage =
   /** Voice (shared/voice.ts): a session for this join, with its ICE servers. */
-  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number }
+  | { type: 'voice-session'; gen: number; iceServers: VoiceIceServer[]; ttl: number; /** This room applies earshot and takes `voice-range` (#856). */ earshot?: true }
   | { type: 'voice-answer'; gen: number; sdp: string }
   /** The SFU's offer adding subscriptions; each mid plays speaker `from`. */
   | { type: 'voice-offer'; gen: number; sdp: string; tracks: { mid: string; from: number }[] }

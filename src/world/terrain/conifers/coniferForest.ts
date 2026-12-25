@@ -13,6 +13,7 @@
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { CONIFER_FADE } from './coniferMaterial'
 import { redwoodTree } from '../redwoods/redwoodTree'
 import type { RawMesh } from './coniferTree'
@@ -93,15 +94,33 @@ interface Built {
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
   meshOnly: number
+  /** How far from its axis the trunk stands at the soil, root flare and all (metres at unit scale, #1067). */
+  trunk: number
+}
+/**
+ * The widest wood of a base mesh near the soil. A tree's low boughs are all in its detail mesh, so this is the
+ * trunk's own, and a fallen log's is its whole length.
+ */
+function trunkAtSoil(base: THREE.BufferGeometry, stem: number): number {
+  const at = base.getAttribute('position'), leaf = base.getAttribute('leaf')
+  let widest = stem
+  for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.75 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+  return widest + 0.1
 }
 const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
 export function coniferVariants(deep = true): Built[] {
+  return drain(coniferVariantSteps(deep))
+}
+
+/** `coniferVariants`, one variant at a time (#866). */
+export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]> {
   const cached = built.get(deep)
   if (cached) return cached
   // Grown off the main thread when the tree prep worker got there first (coniferPrep.ts).
   const prepared = takePreparedVariants(deep)
-  const made = CONIFER_VARIANTS.map((def, v) => {
+  const made: Built[] = []
+  for (const [v, def] of CONIFER_VARIANTS.entries()) {
     const pair = prepared?.[v]
     const { base, detail, far } = pair
       ? { base: geometryFromRaw(pair.base), detail: pair.detail ? geometryFromRaw(pair.detail) : null, far: pair.far ? geometryFromRaw(pair.far) : undefined }
@@ -111,8 +130,10 @@ export function coniferVariants(deep = true): Built[] {
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
-    return { picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0 }
-  })
+    made.push({ picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
+    // Wrapping the worker's is quick, and it hands them over only once: no pause a dropped world could end at.
+    if (!pair) yield
+  }
   built.set(deep, made)
   return made
 }
@@ -280,6 +301,8 @@ export class ConiferForest {
         this.farOf[i] = far
         this.far.push(far)
       }
+      // How wide its foot is, for the ground's colour (coniferMaterial.ts trunkFoot).
+      for (const mesh of [detail, this.mid[i], this.midShadow[i], this.farOf[i]]) if (mesh) mesh.userData.coniferTrunk = v.trunk
       // A mesh-only variant stays a mesh out to its own reach and has nothing beyond.
       if (v.meshOnly) for (const mesh of [detail, this.mid[i], this.midShadow[i]]) mesh.userData.coniferReach = v.meshOnly
       // An upright tree's meshes leave over the second half of the band (coniferMaterial.ts leavesLate).

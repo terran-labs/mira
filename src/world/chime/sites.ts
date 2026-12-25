@@ -10,6 +10,7 @@
  * floods the plates where they are, as it floods the bases and the arches.
  */
 import { wrapCoord, wrapDistance } from '../../../shared/wrap'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
@@ -83,9 +84,15 @@ function seeded(seed: number): () => number {
 
 function planFor(data: TerrainData | undefined): Plan | undefined {
   if (!data || data.settings.look !== LOOK_FIRE) return
-  let plan = found.get(data)
-  if (!plan) found.set(data, plan = search(data))
-  return plan
+  if (!found.has(data)) drain(chimeSearchSteps(data))
+  return found.get(data)
+}
+
+/** The search, a few tries at a time (#866), before anything asks for its result. */
+export function* chimeSearchSteps(data: TerrainData): Generator<SliceStep, void> {
+  if (data.settings.look !== LOOK_FIRE || found.has(data)) return
+  const plan = yield* search(data)
+  if (!found.has(data)) found.set(data, plan)
 }
 
 /** Where this world's words stand. Empty on any world but Fire, and on a Fire world with no level glass. */
@@ -123,12 +130,14 @@ function taken(data: TerrainData, arrival: { x: number; z: number }): (x: number
   return (x, z) => occupied.overlaps(x, z, PLATE_REACH, 2) || nearCavern(data, x, z, 8 + PLATE_REACH)
 }
 
-function search(data: TerrainData): Plan {
+function* search(data: TerrainData): Generator<SliceStep, Plan> {
   const sites: ChimeSite[] = []
   const size = data.size, half = size * 0.5 - SEAM_MARGIN
   if (!(half > 0)) return { sites }
   const sampler = new HeightSampler(data), from = materializationPointOf(sampler)
+  yield
   const blocked = taken(data, from), next = seeded(data.seed)
+  yield
   const normal = { x: 0, y: 1, z: 0 }
   const lava = (x: number, z: number): number => lavaSurfaceAt(data.lava, x, z, LAVA_LEVEL)
   const roadDistance = (x: number, z: number): number => sampleGrid(data, data.roadDist, x, z)
@@ -178,6 +187,7 @@ function search(data: TerrainData): Plan {
   // Two passes: first beside a road, where a driver will pass; then anywhere the glass is level.
   for (let pass = 0; pass < 2 && sites.length < SITES_MOST; pass++) {
     for (let tries = 0; tries < 5000 && sites.length < SITES_MOST; tries++) {
+      if (tries % 256 === 0) yield
       const x = (next() * 2 - 1) * half, z = (next() * 2 - 1) * half, spin = next() * Math.PI * 2
       const road = roadDistance(x, z)
       if (road < 12 || (pass === 0 && road > 45) || !isGlass(x, z)) continue
@@ -190,6 +200,7 @@ function search(data: TerrainData): Plan {
   // Choose the closest safe word. Keep all three rows and their signs
   // unchanged when one is already a short drive from arrival.
   const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
+  yield
   const beside = singerSearch(data, sampler)
   let home: SingerPlace | undefined
   for (const [i, site] of sites.entries()) {
@@ -208,6 +219,7 @@ function search(data: TerrainData): Plan {
   const step = (390 - 155) / 1024, goldenAngle = Math.PI * (3 - Math.sqrt(5))
   const farthest = sites.reduce((i, p, j) => distance(p) > distance(sites[i]) ? j : i, 0)
   for (let k = 0; k < 1536; k++) {
+    if (k % 128 === 0) yield
     const radius = 155 + step * k, angle = offset + k * goldenAngle
     if (radius - 10 >= original) break
     const x = wrapCoord(from.x + radius * Math.cos(angle), size)

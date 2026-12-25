@@ -1,5 +1,6 @@
 /** One Alpine adult. +X in the sculpt, +Z on the laboratory floor. */
 import * as THREE from 'three/webgpu'
+import { drain } from '../../core/sliced'
 import { buildBiped, type BipedBuild, type BipedPalette, yetiLookAtRest } from './glacialFauna/yeti'
 import { YETI } from './glacialFauna/yetiSpecies'
 import { followGaze } from './gaze'
@@ -49,7 +50,7 @@ export type BigfootStudy = 0 | 1 | 2
 export const BIGFOOT_BUILD: BigfootStudy = 2
 export function bigfootSpecies(study: BigfootStudy = BIGFOOT_BUILD) { return forms[study].species }
 
-export function bigfoot(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {
+export function bigfootSteps(ctx: Coat & { detail?: number }, root: THREE.Group, study: BigfootStudy = BIGFOOT_BUILD) {
   const { build, species, hip } = forms[study]
   return buildBiped(ctx, root, build, walnut, species.legs, hip)
 }
@@ -86,7 +87,7 @@ export function createBigfoot({ study = BIGFOOT_BUILD, mobile = false, level = 0
   const species = bigfootSpecies(study)
   const start = { x: 0, z: 0, hx: 0, hz: 1 }
   const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
-  const adult = bigfoot({ batch, mobile, palette, detail, random: randomStream(seed) }, root, study)
+  const adult = drain(bigfootSteps({ batch, mobile, palette, detail, random: randomStream(seed) }, root, study))
   const leg = bigfootWalk(species, start, { x: 0, z: 14 }, 0)
   const member: CreatureMember = { ...start, seed, spec: { species, scale: 1, lag: 0, side: 0 }, legs: [leg] }
   const pose = newCreaturePose(2), look = yetiLookAtRest()

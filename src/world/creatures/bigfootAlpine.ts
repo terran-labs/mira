@@ -2,19 +2,20 @@
 import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
+import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { runSliced } from '../../core/sliced'
+import { drain, orTakenBack, runSliced } from '../../core/sliced'
 import { markStaticCurveTree } from '../curve'
 import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
-import { bigfoot, bigfootMaterials, bigfootSpecies } from './bigfoot'
+import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
-import { planWay, planWhereabouts, type Whereabouts } from './meet'
+import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
 import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
@@ -22,25 +23,38 @@ import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
 
 export function createForestWalker(ctx: WorldFaunaContext) {
-  // Prepare the meshes under cover. Search only after the world opens,
-  // and join the room clock wherever the walk has reached by then.
-  let started = false, introduced = false
+  return drain(forestWalkerSteps(ctx))
+}
+
+function forestWalkerSteps(ctx: WorldFaunaContext) {
+  return orTakenBack(made => buildWalker(ctx, made))
+}
+
+function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
+  // A link needs a parking place before the cover lifts. Other visitors
+  // can start driving while the same search runs in the background.
+  let started = !ctx.game.worldInView && meetAnimal(flashSwitches.meet) === 'bigfoot'
+  let introduced = false, disposed = false
   let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
   const { game, data } = ctx, { scene, camera } = game
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
-  const top = joint(scene, 'Alpine tree line')
+  const top = new THREE.Group()
+  top.name = 'Alpine tree line'
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
-  const adult = bigfoot({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
-  batch.build(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
+  made.drop = releaseBody
+  const adult = yield* bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
+  yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
   root.visible = false
   batch.sync()
+  if (started) yield* search()
+  scene.add(top)
   const guards = guardWalker(game, top, root, bigfootSpecies().radius, size, mobile)
   const frustum = new THREE.Frustum(), clip = new THREE.Matrix4(), body = new THREE.Sphere()
   markStaticCurveTree(top)
-  let disposed = false, last = NaN, shown = NaN
+  let last = NaN, shown = NaN
   function* warm(): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
@@ -64,12 +78,12 @@ export function createForestWalker(ctx: WorldFaunaContext) {
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     if (animal !== 'bigfoot' || disposed || ctx.sampler.data !== data) return
-    // An explicit visit needs a parking place while the world is still
-    // covered. Finish the same search once, before placing the vehicle.
-    if (!started && !game.worldInView) {
-      started = true
-      const steps = search()
-      while (!steps.next().done) { /* Resolve the link synchronously. */ }
+    if (!introduced && !game.worldInView) {
+      // An offline study can ask for a visit without opening a link.
+      if (!started) {
+        started = true
+        drain(search())
+      }
       if (trail && walker) {
         introduced = true
         creaturePose(trail.plan, 0, 0, dayNow(), trail.world.ground, walker.pose)
@@ -77,8 +91,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
       }
     }
     if (!trail) return
-    // A fresh room can change the hour between the link's first and
-    // second questions. Open in the last daylight before the usual crossing.
+    // The link can set the room's hour between the two questions.
     trail.sync()
     const { plan, world, line, visitHour } = trail
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
@@ -142,6 +155,9 @@ export function createForestWalker(ctx: WorldFaunaContext) {
     disposed = true
     guards.dispose()
     game.remove(warmUp)
+    releaseBody()
+  }
+  function releaseBody() {
     top.removeFromParent()
     batch.dispose()
     palette.dispose()
@@ -161,5 +177,5 @@ export function createForestWalker(ctx: WorldFaunaContext) {
 export const BIGFOOT_CAST = {
   id: 'alpine-bigfoot',
   matches: hasAlpineFaunaHabitat,
-  create: createForestWalker,
+  create: forestWalkerSteps,
 } as const

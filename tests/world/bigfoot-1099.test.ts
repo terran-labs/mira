@@ -7,6 +7,7 @@ import { creatureTrip, planHold, receiveCreatureEvent, resetCreatureEvents, setC
 import { FIXED_DT } from '../../src/core/physics'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield } from '../../src/world/creatures/shield'
 import { roomSeconds } from '../../src/core/clock'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import type { Game } from '../../src/core/Game'
 import { BIGFOOT_CAST, createForestWalker } from '../../src/world/creatures/bigfootAlpine'
 import { CAST } from '../../src/world/creatures/cast'
@@ -17,6 +18,7 @@ import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { hourWhere } from '../../src/world/sky/hourWhere'
+import { forestOccupancy } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
@@ -294,6 +296,47 @@ describe('Alpine tree line', () => {
       expect(a.look.gaze).toEqual(b.look.gaze)
       expect(a.look.glance).toBe(b.look.glance)
       expect(a.look.alert).toBe(b.look.alert)
+    }
+  })
+
+  it('prepares a link in pieces and joins the same walk as a driver arriving later', () => {
+    const { ctx, trail, data } = edge()
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const game = { scene, camera, worldInView: false, isPaused: false, add() {}, remove() {} }
+    const crossing = trail.crossing - trail.group.phase
+    let now = crossing - 12, step = 0
+    const sampled = new Set<number>(), trees = forestOccupancy(data)
+    const previous = flashSwitches.meet
+    let actor: ReturnType<typeof createForestWalker> | undefined
+    setDayClock(() => now)
+    try {
+      flashSwitches.meet = 'Bigfoot'
+      const loading = BIGFOOT_CAST.create({
+        ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity,
+        clear(x, z, radius) { sampled.add(step); return !trees.overlaps(x, z, radius) },
+      })
+      for (;;) {
+        const part = loading.next()
+        if (part.done) { actor = part.value; break }
+        step++
+        now = crossing - 12 / (1 + step)
+      }
+      expect(sampled.size).toBeGreaterThan(1)
+      expect(actor.trail).toBeDefined()
+      expect(actor.whereabouts('bigfoot', now)).toBeDefined()
+      game.worldInView = true
+      const driver = bigfootWalker(trail, data.size)
+      for (let i = 1; i <= 12; i++) {
+        now = crossing + i / 2
+        driver.advance(now, [], [])
+        actor.update(i / 2)
+        expect(actor.walker!.pose.x).toBeCloseTo(driver.pose.x, 6)
+        expect(actor.walker!.pose.z).toBeCloseTo(driver.pose.z, 6)
+      }
+    } finally {
+      flashSwitches.meet = previous
+      actor?.dispose()
+      setDayClock(roomSeconds)
     }
   })
 
