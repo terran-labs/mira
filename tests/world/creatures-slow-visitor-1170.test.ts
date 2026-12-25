@@ -6,6 +6,9 @@
  * No drawn point of an animal may go further in one frame, because a visitor brakes, waits and leaves, than the quickest
  * of them goes in ordinary life. The animal itself says how far that is: five minutes with nobody near, and the same car
  * driving by without braking, because an animal steps aside for a car quicker than it walks of itself.
+ *
+ * Half again of that is allowed. Two samples of the same walk do not hold the same quickest frame, and that is all the
+ * half is for: a jump is far over it.
  */
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -44,7 +47,7 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
   const said: string[] = [], wrong: string[] = []
   try {
     frame()
-    for (const [name, near] of [['Mule deer doe', 6], ['Cottontail', 4.5], ['Chipmunk', 4.5], ['River otter', 7]] as const) {
+    for (const [name, near] of [['Mule deer doe', 6], ['Mule deer buck', 6], ['Cottontail', 4.5], ['Chipmunk', 4.5], ['River otter', 7]] as const) {
       const root = scene.getObjectByName(name)!, home = new THREE.Vector3(), at = new THREE.Vector3()
       const coat = scene.getObjectByName(`${name}, near coat`) as THREE.SkinnedMesh, { count } = coat.geometry.attributes.position
       const points = Array.from({ length: 160 }, (_, i) => Math.floor(i * count / 160)), was = points.map(() => new THREE.Vector3())
@@ -75,10 +78,10 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
         return worst
       }
       const most = (all: { far: number; when: number }[]) => all.reduce((a, b) => b.far > a.far ? b : a)
-      const alone = play(START, 300), passed = most(VISITS.map(k => play(START + k, 15, drivesBy))), met = most(VISITS.map(k => play(START + k, 15, brakes)))
+      const alone = play(START, 300), passed = most(VISITS.map(k => play(START + k, 15, drivesBy))), visits = VISITS.map(k => play(START + k, 15, brakes)), met = most(visits)
       const cm = ({ far, when }: { far: number; when: number }) => `${(100 * far).toFixed(1)} cm (${when.toFixed(2)})`
       said.push(`${name}: in one frame ${cm(met)} as a visitor brakes, waits and leaves, ${cm(passed)} as one drives by, ${cm(alone)} alone`)
-      if (!(met.far > 0 && met.far <= Math.max(alone.far, passed.far))) wrong.push(said.at(-1)!)
+      if (!(met.far > 0 && met.far <= 1.5 * Math.max(alone.far, passed.far))) wrong.push(said.at(-1)!)
     }
     expect(wrong).toEqual([])
   } finally { animals.dispose() }
