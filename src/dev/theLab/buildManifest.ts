@@ -134,7 +134,7 @@ export const buildManifest: readonly BuildFeature[] = [
   },
   {
     id: 'basalt-tortoises', title: 'Basalt tortoises and cinder moths', issues: [863, 1117], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'basalt-tortoises',
-    working: 'Three tortoises with shells of cooled lava walk a warm bank on Kalraith. Glowing moths ride on their backs by day and circle over the bank at night.',
+    working: 'Three tortoises with shells of cooled lava walk a warm bank on the Fire world. Glowing moths ride on their backs by day and circle over the bank at night.',
     lookFor: ['Let one stretch its neck to look at you as you pass.', 'Stay until dusk, when the moths lift off before the tortoises settle.'],
     actions: [scene('basalt-tortoises'), visit('volcanic', 'buggy', from(15), { meet: 'tortoise' })],
   },
@@ -160,8 +160,8 @@ export const buildManifest: readonly BuildFeature[] = [
     actions: [scene('moon-marker'), fresh('moon', 45, 'buggy', { 'sun.timeOfDay': 10.44, 'sun.dayLength': 0 })],
   },
   {
-    id: 'merged-worlds', title: 'Obsidian country, inside Kalraith', issues: [1093, 690, 746], status: 'Needs Sign-Off', category: 'Planets', print: 'volcano', vignette: 'merged-worlds',
-    working: 'Obsidian is now a region of Kalraith and the Badlands belong to Ares IV, in the game and in everything it says about them. Worlds you had already saved keep the look they had.',
+    id: 'merged-worlds', title: 'Obsidian country, inside the Fire world', issues: [1093, 690, 746], status: 'Needs Sign-Off', category: 'Planets', print: 'volcano', vignette: 'merged-worlds',
+    working: 'Obsidian is now a region of the Fire world and the Badlands belong to Mars, in the game and in everything it says about them. Worlds you had already saved keep the look they had.',
     lookFor: ['Search the lobby and the planet cards for a stray mention of either as a world of its own.', 'Drive from the red ground into the black glass and look for a seam.'],
     actions: [scene('merged-worlds'), visit('volcanic', 'buggy', DAY)],
   },
@@ -242,7 +242,7 @@ export const buildManifest: readonly BuildFeature[] = [
     lookFor: ['Drive to the mouth without jumping or climbing a sheer ramp.', 'Turn near a wall or at a junction and watch for any view through the rock.'],
     actions: [
       world('alpine', 7, 'buggy', DAY, 'Drive Alpine tunnels'),
-      world('volcanic', 3, 'buggy', DAY, 'Drive Kalraith chambers'),
+      world('volcanic', 3, 'buggy', DAY, 'Drive Fire chambers'),
     ],
   },
   {
@@ -271,7 +271,7 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'lava-banks', title: 'Lava bank treatments', issues: [401], status: 'Needs Sign-Off', category: 'Lava', print: 'volcano',
     working: 'The current default is Pahoehoe Crust. Compare it with Obsidian Scorch and Smoldering Caldera using the Lava banks control in the inspector.',
     lookFor: ['Look for a believable edge where hot flow meets crust.', 'Compare bank glow, scorch and cooled texture at dusk.'],
-    actions: [world('volcanic', 4, 'buggy', DUSK, 'Compare Kalraith’s lava banks at dusk')],
+    actions: [world('volcanic', 4, 'buggy', DUSK, 'Compare Fire’s lava banks at dusk')],
   },
   {
     id: 'audio-soundscapes', title: 'Solar Audio and biome soundscapes', issues: [505], status: 'Needs Sign-Off', category: 'Audio', print: 'orb',
