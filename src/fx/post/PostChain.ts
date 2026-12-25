@@ -114,6 +114,7 @@ import {
 import { skyMarsRealism } from '../../../shared/previewParams'
 import { RideHullOverlayPass, buildRideOverlayLayerNode, compositeRideOverlayLayer } from './rideHullOverlay'
 import { rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { postCloudSdfSkip } from '../../../shared/params'
 import * as P from './params'
 
 type N = any // TSL node
@@ -479,6 +480,8 @@ interface GraphSpec {
   cloudSteps: number
   /** post.cloudLook and its shadow samples: 0 is the one layer as shipped. */
   cloudLook: number
+  /** Lossless 3-band coarse SDF empty-space skip (#954): false emits today's exact Look 2 shader. */
+  cloudSdfSkip: boolean
   /** sky.paintedDeck as built into the sun mask's cloud field, and its clock (paintedDeckBuildId): 0 is the dome's own noise. */
   paintedDeck: number
   cloudHighRes: boolean
@@ -587,7 +590,7 @@ export class PostChain {
   private readonly liveSpec: GraphSpec = {
     glassOnly: false, key: '', tier: 'off', glowOn: false, sunProbeOn: false, shaftsOn: false, shaftRework: false, flareOn: false, flareRework: false,
     aoOn: false, aoStub: false, aoScale: 0.5, focusScale: 0.5, focusOn: false, light: null, contactStubLight: null, toneMap: THREE.ACESFilmicToneMapping,
-    debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, paintedDeck: 0,
+    debug: 0, giOn: false, giStub: false, cloudsOn: false, cloudScale: 0.5, cloudSteps: 24, cloudLook: 0, cloudSdfSkip: false, paintedDeck: 0,
     cloudHighRes: false, cloudTemporal: false, cloudChromaClamp: false, cloudAdaptive: false, cloudBeforeTaau: false, cloudLightTaps: 3, fogSteps: 0, fogScale: 0.3, froxelSlices: 0, froxelSun: false, froxelMist: 0, temporalOn: false, aaMode: 0, velocityMrt: false, taauScale: 1,
     sharpenOn: false, motionOn: false, composeOn: false,
   }
@@ -1422,6 +1425,7 @@ export class PostChain {
     const vPostCloudScale = preset ? postValue(P.postCloudScale, preset) : P.postCloudScale.value
     const vPostCloudSteps = preset ? postValue(P.postCloudSteps, preset) : P.postCloudSteps.value
     const vPostCloudLook = preset ? postValue(P.postCloudLook, preset) : P.postCloudLook.value
+    const vPostCloudSdfSkip = preset ? postValue(postCloudSdfSkip, preset) : postCloudSdfSkip.value
     const vPostCloudLightTaps = preset ? postValue(P.postCloudLightTaps, preset) : P.postCloudLightTaps.value
     const vPostVolumetricFog = preset ? postValue(P.postVolumetricFog, preset) : P.postVolumetricFog.value
     const vPostVolumetricFogSteps = preset ? postValue(P.postVolumetricFogSteps, preset) : P.postVolumetricFogSteps.value
@@ -1467,7 +1471,8 @@ export class PostChain {
     const cloudScale = cloudsOn && !cloudsKept && !preset ? effectiveCloudScale(baseCloudScale) : baseCloudScale
     const aoScale = !preset && (aoOn || giOn) ? effectiveAoScale() : 0.5
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4))) : 24
-    const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 2 ? 2 : 1) : 0
+    const cloudLook = cloudsOn && vPostCloudLook > 0 ? (vPostCloudLook >= 3 ? 3 : vPostCloudLook >= 2 ? 2 : 1) : 0
+    const cloudSdfSkip = cloudLook >= 2 && Number(vPostCloudSdfSkip) >= 0.5
     const cloudHighRes = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudHighRes, preset) : P.postCloudHighRes.value)
     const cloudTemporal = !!cloudLook && !cloudsKept && (preset ? postValue(P.postCloudTemporal, preset) : P.postCloudTemporal.value)
     const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
@@ -1515,14 +1520,14 @@ export class PostChain {
     // Motion blur and heat shimmer share one composite, built only if one is wanted.
     const motionOn = effects && vPostMotionBlur > 0
     const composeOn = effects && (motionOn || vPostHeat > 0)
-    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
+    const key = `${glassOnly ? 'glass-only|' : ''}${flatGlass ? 'gF|' : ''}${debug}|${tier}|${motionOn}|${composeOn}|${glowOn}|${sunProbeOn ? 'p' : ''}${shaftsOn}${shaftRework ? 'r' : ''}|${flareOn}${flareRework ? 'r' : ''}|${aoOn}${aoStub ? 's' : ''}${aoScale !== 0.5 ? `@${aoScale}` : ''}|${giOn}${giStub ? 's' : ''}|${cloudsOn}@${cloudScale}:${cloudSteps}:${cloudLook}${cloudSdfSkip ? 'k' : ''}:${cloudLightTaps}:${cloudHighRes}:${cloudTemporal}${cloudChromaClamp ? 'y' : ''}${cloudAdaptive ? 'a' : ''}${cloudBeforeTaau ? 'b' : ''}|${focusOn}@${focusScale}|fog${fog.steps}@${fog.scale}|fx${froxelSlices}${froxelSun ? 'sun' : ''}${froxelMist ? `m${froxelMist}` : ''}|${temporalOn}|aa${aaMode}${velocityMrt && !rawVelocityMrt ? 'v' : ''}|sh${sharpenOn ? 1 : 0}|${light?.uuid ?? ''}${contactStubLight ? `s:${contactStubLight.uuid}` : ''}|${toneMap}|${renderer.outputColorSpace}${paintedDeckKey()}`
     const paintedDeck = paintedDeckBuildId()
     if (!preset) {
       const s = this.liveSpec
       s.glassOnly = glassOnly; s.key = key; s.tier = tier; s.glowOn = glowOn; s.sunProbeOn = sunProbeOn; s.shaftsOn = shaftsOn; s.shaftRework = shaftRework
       s.flareOn = flareOn; s.flareRework = flareRework; s.aoOn = aoOn; s.aoStub = aoStub; s.aoScale = aoScale; s.focusOn = focusOn; s.focusScale = focusScale; s.light = light; s.contactStubLight = contactStubLight
       s.toneMap = toneMap; s.debug = debug; s.giOn = giOn; s.giStub = giStub; s.cloudsOn = cloudsOn; s.cloudScale = cloudScale
-      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
+      s.cloudSteps = cloudSteps; s.cloudLook = cloudLook; s.cloudSdfSkip = cloudSdfSkip; s.cloudLightTaps = cloudLightTaps; s.cloudHighRes = cloudHighRes; s.cloudTemporal = cloudTemporal; s.cloudChromaClamp = cloudChromaClamp; s.cloudAdaptive = cloudAdaptive; s.cloudBeforeTaau = cloudBeforeTaau
       s.fogSteps = fog.steps; s.fogScale = fog.scale; s.froxelSlices = froxelSlices; s.froxelSun = froxelSun; s.froxelMist = froxelMist; s.temporalOn = temporalOn; s.aaMode = aaMode; s.velocityMrt = velocityMrt
       s.taauScale = taauScale; s.sharpenOn = sharpenOn; s.motionOn = motionOn; s.composeOn = composeOn; s.paintedDeck = paintedDeck
       if (this.canReuseLatchedDrop(s, activeLevel, flatGlass, renderer.outputColorSpace)) {
@@ -1537,7 +1542,7 @@ export class PostChain {
       }
       return s
     }
-    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
+    return { glassOnly, key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudSdfSkip, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps: fog.steps, fogScale: fog.scale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn, paintedDeck }
   }
 
   /**
@@ -2121,7 +2126,7 @@ export class PostChain {
   }
 
   private buildGraph(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera, spec: GraphSpec): Built {
-    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
+    const { key, tier, glowOn, sunProbeOn, shaftsOn, shaftRework, flareOn, flareRework, aoOn, aoStub, aoScale, focusOn, focusScale, light, contactStubLight, toneMap, debug, giOn, giStub, cloudsOn, cloudScale, cloudSteps, cloudLook, cloudSdfSkip, cloudHighRes, cloudTemporal, cloudChromaClamp, cloudAdaptive, cloudBeforeTaau, cloudLightTaps, fogSteps, fogScale, froxelSlices, froxelSun, froxelMist, temporalOn, aaMode, velocityMrt, taauScale, sharpenOn, motionOn, composeOn } = spec
     if (aoOn && !giOn) this.aoStubEverOn = true
     if (light) this.contactStubEverOn = true
     if (velocityMrt) this.velocityMrtEverOn = true
@@ -2403,7 +2408,7 @@ export class PostChain {
     let mistAtSurface: ((at: N, view: N) => N) | undefined
     if (cloudsOn) {
       const source = this.sun as SunSource & { clouds: CloudInputs }
-      const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive }
+      const march = { scale: cloudScale, steps: cloudSteps, look: cloudLook, sdfSkip: cloudSdfSkip, lightTaps: cloudLightTaps, skipHighLayers: cloudHighRes, temporalJitter: cloudTemporal, reduced: tier === 'base', adaptive: cloudAdaptive }
       const marched: N = cloudVolume(depth, u, source, march)
       // The strata preview averages the march's per-pixel offsets over neighbours, at the
       // volume's own resolution, so the offsets leave no pattern (cloudStrata.ts).

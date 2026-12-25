@@ -340,8 +340,8 @@ export const skyUpperDaylightStarsTo = defineParam<number>({
  * lit by light scattered many times; 1 stays as it was, for comparing the two.
  */
 export const postCloudLook = defineParam<number>({
-  id: 'post.cloudLook', label: 'Cloud look: 0 one layer, 1 strata, 2 strata from baked noise and weather (preview)',
-  group: 'Post', scope: 'client', default: 2, min: 0, max: 2, step: 1, deferred: true,
+  id: 'post.cloudLook', label: 'Cloud look: 0 one layer, 1 strata, 2 baked noise & weather, 3 WebGPU compute 128³ curl/SDF & volumetric cirrus',
+  group: 'Post', scope: 'client', default: 2, min: 0, max: 3, step: 1, deferred: true,
 })
 
 /**

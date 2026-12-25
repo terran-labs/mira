@@ -393,3 +393,33 @@ export const zorbMaglevBank = defineParam({
   id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
   default: 0.45, min: 0, max: 1.2, step: 0.05,
 })
+
+/**
+ * Lossless coarse-SDF empty-space skipping with entry backtrack during volumetric cloud marching
+ * (#954). 0 emits today's exact Look 2 shader untouched; 1 enables conservative 3-band SDF skip
+ * to accelerate 16-32 step raymarches (including Shape 3) without altering the image.
+ */
+export const postCloudSdfSkip = defineParam<number>({
+  id: 'post.cloudSdfSkip', label: 'Cloud lossless SDF empty-space skip (0 off, 1 on)',
+  group: 'Post', scope: 'client', default: 0, min: 0, max: 1, step: 1, deferred: true,
+})
+/** Desktop WebGPU 128³ compute cloud atlas for Look 3 (1 auto on desktop WebGPU, 0 force 64³ CPU fallback). */
+export const postCloudComputeAtlas = defineParam<number>({
+  id: 'post.cloudComputeAtlas', label: 'Look 3 WebGPU 128³ compute cloud atlas (0 CPU fallback, 1 auto)',
+  group: 'Post', scope: 'client', default: 1, min: 0, max: 1, step: 1, deferred: true,
+})
+/** Look 3: 3D curl-noise sculpting amplitude on volumetric cloud billows and edges (0 off, 1 default). */
+export const postCloudCurl = defineParam<number>({
+  id: 'post.cloudCurl', label: 'Look 3 cloud 3D curl turbulence sculpting',
+  group: 'Post', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Look 3: directional lava, aurora, and ground-albedo underside bounce on volumetric clouds (0 off, 1 default). */
+export const postCloudBounce = defineParam<number>({
+  id: 'post.cloudBounce', label: 'Look 3 cloud directional underside bounce (lava, aurora, ground)',
+  group: 'Post', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})
+/** Look 3: true 3D volumetric high-altitude cirrus/altostratus slab (570-900 m) intensity (0 off, 1 default). */
+export const postCloudCirrusVolume = defineParam<number>({
+  id: 'post.cloudCirrusVolume', label: 'Look 3 volumetric high-altitude cirrus/altostratus slab',
+  group: 'Post', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
+})

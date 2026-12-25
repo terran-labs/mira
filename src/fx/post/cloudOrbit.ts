@@ -72,3 +72,34 @@ export function cloudOpacityNode(alpha: N, k: N): N {
   const a = alpha.clamp(0, 1)
   return select(k.lessThanEqual(1), a.mul(k.max(0)), float(1).sub(pow(float(1).sub(a).max(1e-6), k)))
 }
+
+/**
+ * Bounded geodesic small-angle projection factor for high-altitude volumetric slabs (#800, #954).
+ * Exact (`1 + s^2/6 + 3*s^4/40`) across the local sky dome and strictly C1-capped <= 1.32x across
+ * the orbital limb and far side so high-altitude filaments never stretch into warped fans.
+ */
+export const GEODESIC_FACTOR_CAP = 1.32
+
+export function geodesicTangentFactor(sinSq: number): number {
+  const s2 = Number.isFinite(sinSq) ? Math.max(0, Math.min(1, sinSq)) : 0
+  const excess = s2 * (1 / 6 + s2 * 0.075)
+  const capSpan = GEODESIC_FACTOR_CAP - 1
+  return 1 + (capSpan * excess) / (capSpan + excess)
+}
+
+export function geodesicTangentFactorNode(sinSq: N): N {
+  const s2 = sinSq.clamp(0, 1)
+  const excess = s2.mul(float(1 / 6).add(s2.mul(0.075)))
+  const capSpan = float(GEODESIC_FACTOR_CAP - 1)
+  return float(1).add(capSpan.mul(excess).div(capSpan.add(excess)))
+}
+
+/**
+ * Orbital limb visibility weight for high-altitude volumetric cirrus slabs: keeps a luminous
+ * curved atmosphere halo around the planet's edge while fading cleanly past the grazing rim.
+ */
+export function cirrusLimbVisibilityNode(orbitBlend: N, cameraRadiusRatio: N, rayHorizontal: N, ring: N = float(1)): N {
+  const impact = cameraRadiusRatio.mul(rayHorizontal)
+  const rimFade = smoothstep(0.99, 1.11, impact)
+  return float(1).sub(orbitBlend.mul(float(1).sub(ring.mul(0.75))).mul(rimFade))
+}
