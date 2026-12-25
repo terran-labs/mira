@@ -93,6 +93,18 @@ function cellOf(d: TerrainData, x: number, z: number): number {
   return j * m + i
 }
 
+/** The approach's height beside (x, z), when the nearest point of the whole carved line lies on it; else null. */
+function rampLevel(s: GraniteShelf, x: number, z: number): number | null {
+  let best = Infinity, level: number | null = null
+  for (let k = 0; k + 1 < s.path.length / 4; k++) {
+    const [ax, az, ay, , bx, bz, by] = s.path.subarray(4 * k, 4 * k + 8)
+    const ex = bx - ax, ez = bz - az, t = Math.min(1, Math.max(0, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1)))
+    const d = Math.hypot(x - ax - ex * t, z - az - ez * t)
+    if (d < best) { best = d; level = k + 1 >= s.approachStart && t > 0 ? ay + (by - ay) * t : null }
+  }
+  return level
+}
+
 describe('granite shelves (#820)', () => {
   // The owner (#1054): terrain that is better in every way reaches every world, saved ones too. A link
   // made before the shelves, or after, opens on shelved ground, and no link names the setting.
@@ -160,6 +172,27 @@ describe('granite shelves (#820)', () => {
     expect(out.clear.includes(1)).toBe(false)
     expect(claimed.findIndex((c, k) => k === 5 ? c !== 12 : c === c)).toBe(-1)
   }, 120_000)
+
+  // Bug caught: a shelf that had to go left its neighbour with a wall or a hole where the two crossed. The first
+  // of two crossing floors cannot be reached and goes; the ground where they crossed was a knoll, or a dip the
+  // first could fill and the second, half a metre higher, could not.
+  it.each([['a knoll', 104], ['a dip too deep to fill', 97.75]])('leaves no fault in a neighbour when a shelf goes, over %s', (_, ground) => {
+    const n = 65, cell = 4, size = 256, heights = new Float32Array(n * n).fill(100.5)
+    const at = (x: number, z: number) => (z + 128) / cell * n + (x + 128) / cell
+    heights[at(20, 0)] = ground
+    // Water either side of the first floor's middle: no way to it.
+    const water = new Uint8Array(n * n)
+    for (let x = -128; x <= 128; x += cell) for (const z of [16, 20, 108, 112]) water[at(x, z)] = 1
+    const line = (points: number[][], y: number): GraniteShelf => ({ x: 0, z: 0, y, length: 0, width: 12, approachWidth: 12,
+      path: new Float32Array(points.flatMap(([x, z]) => [x, z, y, 6])), approachStart: points.length })
+    const run = Array.from({ length: 24 }, (_, k) => k * cell)
+    const first = line(run.map(k => [20, k - 8]), 100), second = line(run.map(k => [k - 44, 0]), 100.5)
+    const { shelves } = carveGraniteShelves({ resolution: n, cell, size, heights },
+      { seed: 1, keep: [], pads: [{ x: -80, z: -60 }], prepare: () => ({ water }), lines: [first, second] })
+    expect(shelves).not.toContain(first)
+    if (ground > 100) expect(shelves).toEqual([second])
+    expect(heights[at(20, 0)]).toBe(shelves.includes(second) ? 100.5 : ground)
+  })
 
   it('is finite, seamless and repeatable', () => {
     const on = alpine(4, 1)
@@ -255,10 +288,9 @@ describe('granite shelves (#820)', () => {
           if (roadClear[c] < ROAD_ENVELOPE) continue
           // A shelf's floor is level; an approach is a ramp, which may tilt across a bend as far as a
           // vehicle can hold (the tested climb over the offset) and differs along it by its grade.
-          // The floor's last metres already lie beside the top of that ramp, so there it may fall away, never rise.
-          const rise = d.heights[c] - s.path[4 * k + 2], join = s.approachStart * 4
-          const byRamp = k < s.approachStart && s.approachWidth > 0 && rise < 0 && Math.hypot(px - s.path[join], pz - s.path[join + 1]) <= r
-          const e = Math.abs(rise) - (k >= s.approachStart || byRamp ? TESTED_CLIMB * off : 0)
+          // A cell near the floor's end that lies on the ramp itself is held to the ramp's height there.
+          const level = k < s.approachStart ? rampLevel(s, x, z) ?? s.path[4 * k + 2] : s.path[4 * k + 2]
+          const e = Math.abs(d.heights[c] - level) - (k >= s.approachStart ? TESTED_CLIMB * off : 0)
           if (e > worst) { worst = e; where = `path ${k}/${count}` }
         }
       }

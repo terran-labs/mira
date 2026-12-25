@@ -174,6 +174,8 @@ export interface ShelfOptions {
   claimed?: Float32Array
   /** Shelves an earlier run left joined to a pad: no bench of this run may cut the ground that joins them. */
   keepJoined?: readonly GraniteShelf[]
+  /** Carve these, in order and unjudged, instead of searching for sites: a test of what follows the carve. */
+  lines?: readonly GraniteShelf[]
   /** Timing and profiling key prefix. */
   label?: string
   /**
@@ -347,7 +349,8 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
   seeds.sort((p, q) => p.score - q.score || p.order - q.order)
   lap('seeds')
   // No site passes the slope and bed test: nothing to carve, and none of the setup below to pay for.
-  if (!seeds.length) {
+  if (options.lines) seeds.length = 0
+  else if (!seeds.length) {
     if (options.timings) options.timings[`${label}.seeds`] = 0
     return { shelves, clear, claimed }
   }
@@ -686,19 +689,28 @@ export function carveGraniteShelves(grid: ShelfGrid, options: ShelfOptions, tuni
     for (let k = 0; k < count; k++) taken.push(path[4 * k], path[4 * k + 1], path[4 * k + 3])
     shelves.push({ x: cx / approachStart, z: cz / approachStart, y: floor, length, width, approachWidth: approach ? T.approachWidth : 0, path, approachStart })
   }
+  for (const line of options.lines ?? []) {
+    for (const k of carvePath(line.path, line.approachStart).cells) touched[k] = 1
+    shelves.push(line)
+  }
   /**
    * After benches are dropped: the hill as it was, and every bench that stays carved again in order. Benches
    * share cells where an approach meets a floor, and a later one leaves a claimed cell uncarved, so taking one
    * out of the finished ground could leave its neighbour with a wall across it. One that no longer fits is
-   * dropped too.
+   * dropped too, and so is one whose floor was made whole by the bench that went: a dip that one filled may be
+   * too deep for this one to fill alone.
    */
   const carveAgain = () => {
+    const stood = heights.slice()
     heights.set(hill.heights); claimed.set(hill.claimed); clear.fill(0); touched.fill(0)
     for (let si = 0; si < shelves.length;) {
       const { path, approachStart } = shelves[si]
       const done = carvePath(path, approachStart)
-      const fault = faultOf(done, path, approachStart)
-      if (fault) { takeBack(done); shelves.splice(si, 1); tally('drop.leaning'); continue }
+      const worse = done.band.some((k, q) => {
+        const level = done.bandLevel[q]
+        return Math.abs(heights[k] - level) > Math.max(0.5, Math.abs(stood[k] - level)) + 0.01
+      })
+      if (worse || faultOf(done, path, approachStart)) { takeBack(done); shelves.splice(si, 1); tally('drop.leaning'); continue }
       for (const k of done.cells) touched[k] = 1
       si++
     }
