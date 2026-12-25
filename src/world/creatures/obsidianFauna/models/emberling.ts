@@ -178,15 +178,15 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
     face.loft([[.04,-.021,s*.035,.002],[.063,-.021,s*.026,.002],
       [.087,-.019,s*.014,.001]],coal,{rings:5,steps:1,near:'only'})
     face.over(fixed(root,lids))
-    face.loft([[-.009,.011,s*.061,.005,.006],[.006,.018,s*.061,.016,.01],
-      [.023,.019,s*.059,.017,.012],[.042,.016,s*.051,.013,.012],[.049,.011,s*.042,.004]],
+    face.loft([[-.009,.011,s*.057,.005,.005],[.006,.018,s*.056,.016,.009],
+      [.023,.019,s*.054,.017,.009],[.042,.016,s*.044,.013,.008],[.049,.011,s*.038,.004]],
     (_p,h)=>mix(coal,silver,.33+.24*h),{rings:7,nearRings:8,steps:2,near:true,fixedUp:[0,1,0]})
-    glass.loft([[-.026,0,s*.058,.003],[-.016,0,s*.062,.018,.009],
-      [0,0,s*.061,.023,.013],[.014,0,s*.058,.02,.012],[.025,0,s*.049,.005]],
+    glass.loft([[-.026,0,s*.054,.003],[-.016,0,s*.057,.018,.009],
+      [0,0,s*.056,.023,.013],[.014,0,s*.053,.02,.012],[.025,0,s*.044,.005]],
     (_p,h)=>mix(ink,agate,.18+.74*smooth(-h,.45,.95)),{rings:11,nearRings:14,steps:2,near:true,fixedUp:[0,1,0]})
-    glass.oval([.004,.001,s*.07],[.016,.017,.007],ink,0,10,true)
-    glass.oval([.011,.01,s*.075],[.004,.004,.002],0xfffcfa,0,5,'only')
-    glass.oval([-.005,-.009,s*.075],[.0016,.0016,.001],0xc4bfc8,0,5,'only')
+    glass.oval([.004,.001,s*.064],[.016,.017,.007],ink,0,10,true)
+    glass.oval([.011,.01,s*.069],[.004,.004,.002],0xfffcfa,0,5,'only')
+    glass.oval([-.005,-.009,s*.069],[.0016,.0016,.001],0xc4bfc8,0,5,'only')
   }
   face.over(fixed(root,jaw))
   face.loft([[.033,-.023,0,.01,.025],[.066,-.029,0,.011,.025],[.092,-.02,0,.004,.012]],
@@ -236,6 +236,8 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       for (let i = 0; i < arms.length; i++) {
         const open = Math.max(0,p.arms + .36*sides[i]*p.armFlap)*(1-curl)
         const dust = smooth(fluff,.5,1)*(1-curl)
+        // Lift the lower wrist clear as the breast rolls onto that side.
+        arms[i].position.y = .39+.075*dust*Math.max(0,sides[i]*trunk.rotation.x)
         arms[i].rotation.set(sides[i]*open*lerp(.45,-.44,dust),sides[i]*open*1.22,
           .34*open-.16*dust-.2*sides[i]*p.armFlap)
       }
@@ -259,6 +261,9 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       const blink = THREE.MathUtils.smoothstep(Math.sin(2.31*t+variant),.988,1)
       const closed = Math.max(blink,p.sleep)
       lids.position.y = .009-.016*closed
+      // The lid rides down the cheek as the eye slips behind it.
+      lids.scale.z = 1+.021*closed
+      eyes.scale.z = 1-.14*closed
       eyes.position.y = .009-.009*closed
       eyes.scale.y = Math.max(.018,1-closed)
     },

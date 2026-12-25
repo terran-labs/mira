@@ -25,6 +25,25 @@ export const tortoiseLegs: readonly LegSpec[] = [true,false].flatMap(fore => [1,
   footX:fore ? .476 : -.441, footZ:side*.351,
 })))
 
+// Leg openings leave the old interior vertices with no triangles and
+// hence no normal. Keep the welded rim and every weight on it intact.
+function packHide(surface: THREE.BufferGeometry) {
+  const index = surface.index!
+  const keep = new Int32Array(surface.attributes.position.count).fill(-1)
+  for (const i of index.array) keep[i] = 0
+  let count = 0
+  for (let i=0;i<keep.length;i++) if (keep[i]===0) keep[i] = count++
+  if (count===keep.length) return
+  for (const [name,attr] of Object.entries(surface.attributes)) {
+    const {array,itemSize:size} = attr
+    for (let i=0;i<keep.length;i++) if (keep[i]>=0 && keep[i]!==i) {
+      array.copyWithin(keep[i]*size,i*size,(i+1)*size)
+    }
+    surface.setAttribute(name,new THREE.BufferAttribute(array.subarray(0,count*size),size,attr.normalized))
+  }
+  for (let i=0;i<index.count;i++) index.setX(i,keep[index.getX(i)])
+}
+
 export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   const trunk = joint(root,'Basalt trunk',0,.44)
   const torso = joint(trunk,'Shell bed',0,-.44)
@@ -99,7 +118,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
       (p,h)=>mix(clay,sand,.73+.18*h),{rings:5,steps:1,near:'only',fixedUp:[0,1,0]})
     }
   }
-  hide.finish()
+  hide.finish(false,packHide)
 
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Beak and lids',false,skull)
