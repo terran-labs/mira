@@ -80,7 +80,7 @@ describe('Yeti skin', () => {
       try {
         const coat = meshes.find(m => m.name.endsWith('near coat'))!
         const glass = meshes.find(m => m.name.endsWith('near eyes and nose'))!
-        const eye = glass.skeleton.bones.indexOf(y.bones.gaze)
+        const eye = glass.skeleton.bones.findIndex(bone => bone.uuid === y.bones.gaze.uuid)
         const { skinIndex } = glass.geometry.attributes
         const faces = coat.geometry.index!.array
         y.rig.root.userData.level = 0
@@ -118,7 +118,7 @@ describe('Yeti skin', () => {
     try {
       for (const name of ['near eyes and nose', 'middle coat']) {
         const { skeleton, geometry } = meshes.find(m => m.name.endsWith(name))!
-        const gaze = skeleton.bones.indexOf(y.bones.gaze)
+        const gaze = skeleton.bones.findIndex(bone => bone.uuid === y.bones.gaze.uuid)
         const { skinIndex, skinWeight, position, color } = geometry.attributes
         const dark = new Set<number>(), light = new Set<number>()
         for (let i = 0; i < position.count; i++) {
