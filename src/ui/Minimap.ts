@@ -3,6 +3,7 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
+import { drain } from '../core/sliced'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
@@ -83,6 +84,10 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'viewHeightAt' | 'mapColou
  * with water and lava where the terrain says they are.
  */
 export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSurface): Uint8ClampedArray {
+  return drain(heightPixelSteps(terrain, pixels, layers))
+}
+/** The same a row at a time. */
+function* heightPixelSteps(terrain: MapTerrain, pixels: number, layers?: MapSurface): Generator<undefined, Uint8ClampedArray> {
   const total = pixels * pixels
   const heights = new Float32Array(total)
   const hasMapColour = typeof terrain.mapColourAt === 'function'
@@ -108,6 +113,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
         liquids[row + x] = lk === 'water' ? 1 : lk === 'lava' ? 2 : 0
       }
     }
+    yield
   }
   const out = new Uint8ClampedArray(total * 4)
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
@@ -170,6 +176,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
       const o = i * 4
       out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255
     }
+    yield
   }
   return out
 }
@@ -614,8 +621,11 @@ export class Minimap {
       if (id === mapRing.def.id) this.element.dataset.ring = mapRing.value ? 'on' : 'off'
       this.lastDraw = -Infinity
     })
-    // A picture of the ground: after a brush stroke it waits its turn (#542).
-    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity }, true)
+    // A picture of the ground: after a brush stroke it waits its turn, and is made again while the old one still shows (#542).
+    this.unsubscribe = terrain.onRegenerate?.(() => {
+      if (terrain.regeneratedByReshape?.() && !this.terrainDirty) return this.bakeSteps()
+      this.terrainDirty = true; this.lastDraw = -Infinity
+    }, true)
   }
   private lastRx = NaN
   private lastRz = NaN
@@ -632,15 +642,21 @@ export class Minimap {
     if (!this.terrainDirty) return
     this.bakeTerrain()
   }
-  private bakeTerrain(): void {
+  private bakeTerrain(): void { drain(this.bakeSteps()) }
+  private bakes = 0
+  private *bakeSteps(): Generator<undefined> {
+    const bake = ++this.bakes
     this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
+    const picture = yield* heightPixelSteps(this.terrain, this.pixels, surfaceSelection())
+    // Another world, another sea or other layers meanwhile: the picture made for those stands.
+    if (this.terrainDirty || bake !== this.bakes) return
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
     this.cutaways.prepare(this.terrain, this.width)
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
-    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection()))
+    data.data.set(picture)
     const n = this.pixels
     ctx.putImageData(data, 0, 0); ctx.putImageData(data, n, 0); ctx.putImageData(data, 0, n); ctx.putImageData(data, n, n)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)

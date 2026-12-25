@@ -307,7 +307,7 @@ export class ProceduralTerrain implements Terrain {
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
   /** Told after a reshape has settled, one a frame: see Terrain.onRegenerate. */
-  private readonly pictures = new Set<() => void>()
+  private readonly pictures = new Set<() => void | Iterable<undefined>>()
   private readonly unsubscribe: () => void
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
@@ -1756,7 +1756,7 @@ export class ProceduralTerrain implements Terrain {
     const grid = this.mapGrid && (yield* this.mapSteps())
     this.mapHold = -1
     if (grid) { this.mapGrid = grid; this.mapKey = this.mapColourKey(); this.mapLayers = undefined }
-    for (const l of this.pictures) { yield; l() }
+    for (const l of this.pictures) { yield; const drawn = l(); if (drawn) yield* drawn }
   }
 
   wrapPosition(p: { x: number; z: number }): boolean {
@@ -2999,8 +2999,8 @@ export class ProceduralTerrain implements Terrain {
   setBasePreview(placement: SpaceBasePlacement | null): void { this.spaceBases.setPreview(placement) }
   moveBasePreview(x: number, y: number, z: number, yaw: number): void { this.spaceBases.movePreview(x, y, z, yaw) }
 
-  onRegenerate(listener: () => void, picture = false): () => void {
-    const told = picture ? this.pictures : this.listeners
+  onRegenerate(listener: () => void | Iterable<undefined>, picture = false): () => void {
+    const told: Set<typeof listener> = picture ? this.pictures : this.listeners
     told.add(listener)
     return () => told.delete(listener)
   }
