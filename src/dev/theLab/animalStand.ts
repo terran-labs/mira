@@ -395,7 +395,7 @@ export function standAnimal(animal: Animal): Model {
   ]
   return {
     object, dry: animal.lives !== 'water', choices,
-    own: node => (node as THREE.SkinnedMesh).isSkinnedMesh && whose(node as THREE.SkinnedMesh) === live.root,
+    own: node => (node as THREE.SkinnedMesh).isSkinnedMesh === true && whose(node as THREE.SkinnedMesh) === live.root,
     through(look) {
       for (const { at, lasts } of live.moments) for (let k = 0; k <= 2 * LOOKS; k++) { arrive(at + lasts * k / (2 * LOOKS), 0); look() }
       go(showing)

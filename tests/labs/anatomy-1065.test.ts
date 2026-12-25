@@ -1,7 +1,7 @@
 /**
  * What the laboratory says about how an animal moves, and the bones it draws over it (#1065). The bugs this catches: the
  * owner is told an animal has a skin over bones when it is made of hard parts, or the other way round; a leg is drawn
- * hanging in the air beside its body; or an animal has walked off, or stands in another pose, once it has been counted.
+ * hanging in the air beside its body; its shadow, its wake or the sand it throws up is counted as a part of it; or an animal has walked off, or stands in another pose, once it has been counted.
  */
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -49,7 +49,7 @@ it('tells a skin over bones from hard parts on joints, from what a shader bends,
   expect(says(skin, hidden)).toBe('How it moves: skin over 2 bones.')
 })
 
-it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'penguin'].includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
+it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'penguin', 'basalt-tortoise', 'yeti', 'loon', 'sand-ray'].includes(id)))('$name has all its bones in one piece, inside its picture, and goes on as it was', animal => {
   const model = standAnimal(animal), anatomy = new Anatomy(model), root = model.object.getObjectByName(animal.body)!
   model.choices!().find(({ id }) => id === 'pose')!.set(model.choices!()[0].options[1].value)
   const poseOf = () => { const found: number[] = []; model.object.updateMatrixWorld(true); root.traverse(each => found.push(...each.position.toArray(), ...each.quaternion.toArray())); return found }
@@ -57,6 +57,9 @@ it.each(ANIMALS.filter(({ id }) => ['goat-nanny', 'emberling', 'day-octopus', 'p
   // A skin is one where a point follows more than one bone.
   const bends = anatomy.drawn().some(mesh => { const { skinWeight } = mesh.geometry.attributes; return Array.from({ length: skinWeight.count }, (_, i) => skinWeight.getX(i)).some(most => most < .9 && most > .1) })
   expect(anatomy.says).toMatch(bends ? /skin over \d+ bones/ : /hard parts on \d+ joints\.$/)
+  // Every animal here is drawn as skins. The shadow under a Yeti and the wake behind a loon are not.
+  expect(anatomy.drawn().filter(mesh => !(mesh as THREE.SkinnedMesh).isSkinnedMesh)).toEqual([])
+  if (animal.id === 'sand-ray') expect(anatomy.says).not.toContain('hard parts')
   poseOf().forEach((now, i) => expect(now).toBeCloseTo(was[i], 3))
 
   const ends: THREE.Vector3[] = [], piece: number[] = [], room = model.frame!.clone().expandByScalar(.05)

@@ -11,18 +11,21 @@ import type { Model } from './types'
 /** A point goes with one bone alone from this share up, and no share under the second pulls it. */
 const ALONE = .995, PULLS = .005
 /** How far something turns or shifts against what it hangs from before it is a joint, radians and metres. */
-const TURNS = 2 * Math.PI / 180, SHIFTS = .002
+const TURNS = 2 * Math.PI / 180, SHIFTS = .0005
 /** One hard part begins where another ends if it is no further off than this share of the other's length. */
 const MEETS = .35
 
+/** Drawn in one mesh with an animal and no part of it: what a ray throws up, a chipmunk eats and a fox has on its nose. */
+const NOT_ITS_OWN = new Set(['Sand grains', 'Seed', 'snow'])
+
 /** A point that goes with a bone, where it is in that bone's own frame. */
 interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
-/** What one bone carries: how many points go with it more than with any other, and their middle and the farthest of them. */
-interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3 }
+/** What one bone carries: how many points go with it more than with any other, their middle, the farthest of them and the box they fill. */
+interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3 }
 /** One bone or joint as it is drawn: where it sits, what it hangs from, and its far end if nothing hangs from it. */
 interface Piece { node: THREE.Object3D; seat?: Held; up?: Piece; tip?: Held }
 
-const point = new THREE.Vector3(), from = new THREE.Vector3(), to = new THREE.Vector3()
+const ORIGIN = new THREE.Vector3(), point = new THREE.Vector3(), from = new THREE.Vector3(), to = new THREE.Vector3()
 const shown = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
 /** Cloth: its points are written afresh as it moves, so it hangs from no bone and is no hard part. Rey's cape. */
 const laidAnew = (mesh: THREE.Mesh) => (mesh.geometry.attributes.position as THREE.BufferAttribute).version > 1
@@ -58,7 +61,7 @@ export class Anatomy {
   private meshes(): THREE.Mesh[] {
     const { model } = this, found: THREE.Mesh[] = []
     model.object.traverse(node => {
-      if ((node as THREE.Mesh).isMesh && node.name !== 'Stand' && (model.own?.(node) ?? true)) found.push(node as THREE.Mesh)
+      if ((node as THREE.Mesh).isMesh && node.name !== 'Stand' && (!model.own || model.own(node))) found.push(node as THREE.Mesh)
     })
     return found
   }
@@ -114,8 +117,8 @@ export class Anatomy {
     for (const piece of pieces.values()) for (let node = piece.node.parent; node && !piece.up; node = node.parent) piece.up = pieces.get(node)
     const points = (piece: Piece) => parts.get(piece.node)!.reduce((sum, { load }) => sum + load.points, 0)
     const loose = [...pieces.values()].filter(piece => !piece.up).sort((a, b) => points(b) - points(a)), [trunk] = loose
-    // A hard trunk sits where the trunk is. Its joint is at the animal's feet.
-    if (trunk && !shared.has(trunk.node)) trunk.seat = middle(parts.get(trunk.node)!)
+    // The joint of a hard trunk is at the animal's feet, and so is a skin's that carries nothing round its own place.
+    if (trunk && !(shared.has(trunk.node) && loads.get(trunk.node)?.box.containsPoint(ORIGIN))) trunk.seat = middle(parts.get(trunk.node)!)
     /** The far end of a piece, and how long that makes it. */
     const end = (piece: Piece) => {
       let long = 0, tip: Held | undefined
@@ -189,9 +192,11 @@ function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<T
       }
       point.applyMatrix4(rests![slot])
     }
+    if (NOT_ITS_OWN.has(bone.name)) continue
     let load = loads.get(bone)
-    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3() })
+    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3(), box: new THREE.Box3() })
     load.middle.multiplyScalar(load.points).add(point).divideScalar(++load.points)
     if (point.lengthSq() > load.tip.lengthSq()) load.tip.copy(point)
+    load.box.expandByPoint(point)
   }
 }
