@@ -314,7 +314,9 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
     ruff.loft([[.222, .112+lift, 0, .075, .045], [.24, .13+lift, s*.093, .083, .053],
       [.214, .115+lift, s*.196, .092, .062], [.153, .057, s*.283, .085, .066], [.079, -.06, s*.327, .04, .04]],
     (p, h) => mix(hood, look.under, .57*(1-smooth(p.y, .031, .13))), { rings: 9, nearRings: ctx.mobile ? 12 : 16, steps: 2, axis:[1, 0, 0] })
-    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, 12)
+    // The socket is almost entirely under the eye. Spend the phone's
+    // triangles on the curved leading edge instead of its hidden surface.
+    skin.over(smile).oval([.205, -.028, z], [.068, e*1.23, e*1.29], mix(look.faceLight, look.pale, .32), 0, ctx.mobile ? 9 : 12)
     glass.loft([[-.061, 0, z, .38*e], [-.034, 0, z, .9*e], [-.005, 0, z, e, e*1.03],
       [.019, 0, z, .92*e], [.034, 0, z, .76*e], [.041, 0, z, .64*e], [.049, 0, z, .14*e]],
     (p, h, f, t) => {
@@ -336,12 +338,14 @@ function face(ctx: Coat, b: YetiSkeleton, back: Hold, look: Palette, build: Buil
       const row = Math.round(Math.atan2(flank, h) * columns / (2*Math.PI))
       const edge = columns/2 - 2
       const arc = Math.max(-1, Math.min(1, row / edge))
-      const angle = b.lidArc * .5 * arc * (1.15 - .32*f*f)
+      const dip = (.18*f*f - .115) * (1 - Math.abs(arc))
+      const angle = b.lidArc * .5 * (arc * (1.055 - .29*f*f) + dip)
       const inset = Math.max(0, Math.abs(row) - edge)
       const radius = Math.sqrt(b.radius*b.radius - (p.z-z)**2)
         - .055*smooth(Math.abs(f), .99, 1.28) - inset*.021
       p.x = radius * Math.cos(angle)
       p.y = radius * Math.sin(angle)
+      if (row === 0) return mix(lidSkin, look.face, .46)
       return row === -edge ? mix(lidSkin, look.face, .58) : lidSkin
     }, { nearRings: ctx.mobile ? 11 : 10, steps: 1, fixedUp:[1, 0, 0], near:'only' })
     wet.oval([.337, -.101, s*.027], [.006, .008, .011], 0x100d0d, 0, 6, true)
