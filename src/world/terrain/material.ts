@@ -651,9 +651,10 @@ export interface TerrainMaterial {
    * ground and has to run into it without a line (#863). Colour, roughness and the small bumps that shade it are
    * worked out per pixel with the ground's own fields, so its clouds and its grain go on unbroken.
    * `normal` leans a view normal by those bumps. `look` is the planet's palette: the Badlands' regions and Mars's dark
-   * sand and wind ripples are part of the ground there.
+   * sand and wind ripples are part of the ground there. `cavity` is the land's baked hollow there (cavity.ts); only
+   * Mars's ground asks for it.
    */
-  openGround(normalY: GroundNode, rockMask: GroundNode, look: number): {
+  openGround(normalY: GroundNode, rockMask: GroundNode, look: number, cavity?: GroundNode): {
     col: GroundNode; roughness: GroundNode; normal(view: GroundNode): GroundNode
   }
   setCoverShade(fn: ((at: GroundNode, col: GroundNode) => GroundNode) | null): void
@@ -2433,6 +2434,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
   let curMarsSignal: GroundNode = vec4(0, 0, 0, 0)
 
+  /** Crevices hold a little shade and dust, crests are worn a little paler (baked cavity, issue 428). At 0 this is 1. */
+  const weatheredBy = (cavity: GroundNode): GroundNode =>
+    float(1).sub(cavity.max(0).mul(CREVICE_TINT)).add(cavity.min(0).negate().mul(CREST_WEAR))
+
   /** Lays Mars's wind ripples and dark sand (`ms`, makeMarsSignal) over the ground's colour `out`; gives the sand's colour. */
   const marsSand = (out: GroundNode, ms: GroundNode, fine: GroundNode): GroundNode => {
     // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
@@ -2692,8 +2697,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return c
     })()
 
-    // Crevices hold a little shade and dust, crests are worn a little paler (baked cavity, issue 428). At 0 this is times 1.
-    const weathered = float(1).sub(bakedCavity.max(0).mul(CREVICE_TINT)).add(bakedCavity.min(0).negate().mul(CREST_WEAR))
+    const weathered = weatheredBy(bakedCavity)
     // Fine mineral grit across ground, roads, and pads so close surfaces never look like flat paint.
     const dry = col.mul(fine.mul(0.08).add(0.96)).mul(weathered)
     // Cliff geology (issue 448): the close grain in the colour of all ground, and the beds on its rock.
@@ -4247,18 +4251,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (opts.snow) roughness = mix(roughness, float(0.42), g.snow)
       return { col: g.col, roughness }
     },
-    openGround(normalY, rockMask, look) {
+    openGround(normalY, rockMask, look, cavity = float(0)) {
       // Not `p` itself: the terrain's own pixels read slope and grain from its baked map, which no other mesh has.
       const g = ground(p.toVar(), normalY, rockMask, false, { alpine: false, snow: false, lava: false })
       const close = curCloseGrain
-      // The hollows' own share of the dark sand is baked into the terrain too: earth on level ground does without it.
       const ms = Math.round(look) === LOOK_MARS
-        ? makeMarsSignal(null, g.rockAmount, float(0), { normalY, big: g.big, mid: g.mid, cavity: float(0), cliff: g.cliff })
+        ? makeMarsSignal(null, g.rockAmount, float(0), { normalY, big: g.big, mid: g.mid, cavity, cliff: g.cliff })
         : null
       const col = Fn(() => {
         const out = vec3(g.col).mul(g.grit.mul(0.08).add(0.96)).toVar()
         out.mulAssign(float(1).add(close.y.mul(GRAIN_ALBEDO).mul(step(1.5, uGeology))))
-        if (ms) marsSand(out, ms, g.grit)
+        if (ms) {
+          out.mulAssign(weatheredBy(cavity))
+          marsSand(out, ms, g.grit)
+        }
         if (Math.round(look) === LOOK_BADLANDS) {
           badlandsRegions(out, makeBadlandsProvinces(), {
             big: g.big, mid: g.mid, fine: g.grit, cliff: g.cliff, rock: g.rockAmount, roadMix: float(0), rutDim: float(1), keep: float(1),

@@ -9,10 +9,12 @@
  * stay one solid draw.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, renderGroup, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { terrainCavityAO } from '../../../../shared/previewParams'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { outdoorMinimum } from '../../terrain/alpineCliffs/surface'
+import { cachedCavity, sampleCavity } from '../../terrain/cavity'
 import type { TerrainData } from '../../terrain/generate'
 import { LOOK_MARS } from '../../terrain/marsRegolith'
 import type { TerrainMaterial } from '../../terrain/material'
@@ -85,7 +87,12 @@ function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number
   useAdaptiveRoughEnvironment(material)
   // x: how freshly dug, y: volcanic share of the ground, z: how level the ground is, w: how deep in the mouth, and below 0 how far gone at the rim.
   const kind: N = attribute('aEarth','vec4'), deep: N = kind.w.max(0)
-  const ground = terrain?.openGround(kind.z,kind.y,look)
+  const mars = look === LOOK_MARS
+  // How much of the sky's light the land lets in here, and how deep in a hollow it lies. The dark sand gathers in hollows,
+  // so a bank without this shows its rim. Only where the land itself is drawn with it (terrain.cavityAO).
+  const shaded: N = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > .5))
+  const hollow: N = mars ? mix(vec2(1,0),attribute('aHollow','vec2'),shaded).toVar() : null
+  const ground = terrain?.openGround(kind.z,kind.y,look,hollow?.y)
   const clods: N = fastNoise3(positionGeometry.mul(19)).toVar()
   // Crumbs a centimetre or two across go before they are smaller than a pixel.
   const crumbs: N = fastNoise3(positionGeometry.mul(61)).mul(float(1).sub(smoothstep(3,9,positionView.z.negate()))).toVar()
@@ -94,12 +101,13 @@ function earth(terrain: TerrainMaterial | undefined, sand: T.Color, look: number
   const fresh: N = vec3(.72,.6,.53).mul(grain)
   const bare: N = vec3(ground?.col ?? sand).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
   // Mars's dust from under the sand. It is gone before the bank comes apart, so the crumbs are the sand's own.
-  const dust: N = look === LOOK_MARS ? mix(bare,vec3(color(sand)).mul(grain),dug.mul(.8)).toVar() : null
+  const dust: N = mars ? mix(bare,vec3(color(sand)).mul(grain),dug.mul(.8)).toVar() : null
   material.colorNode = (dust ?? bare.mul(tint)).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)
   // Little of the sky reaches the bottom of the burrow, by day or by night.
-  material.aoNode = float(1).sub(deep.mul(.88))
+  const open: N = float(1).sub(deep.mul(.88))
+  material.aoNode = hollow ? open.mul(hollow.x) : open
   // The least light open ground has at night: what the level ground round it gets, darkened as its earth is. Asked for
   // its own colour and slope, a bank would be filled up just because it is darker or turned away, and stand out pale.
   // Paler dust asks for its own colour: paler ground is given a little more everywhere (#1035).
@@ -125,8 +133,10 @@ export interface Banks {
 export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, ground: Ground, look?: TerrainMaterial): Banks {
   const root = joint(top,'Burrow town',site.x,site.floor,site.z)
   const up = new T.Vector3(), bent = new T.Vector3()
+  const land = data.settings.look === LOOK_MARS ? cachedCavity(data) : null
+  const shade = land && { ...land, cavity: land.ao }
   function bank(sides: number) {
-    const pos: number[] = [], kind: number[] = [], grounds: number[] = [], indices: number[] = []
+    const pos: number[] = [], kind: number[] = [], grounds: number[] = [], hollows: number[] = [], indices: number[] = []
     const p = { x: 0, z: 0 }
     for (const [u,v] of mounds) {
       locate(site,u,v,p)
@@ -146,6 +156,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
           up.set(ground(p.x-.5,p.z)-ground(p.x+.5,p.z),1,ground(p.x,p.z-.5)-ground(p.x,p.z+.5)).normalize()
           pos.push(p.x-site.x,y-site.floor,p.z-site.z)
           kind.push(dug,rock,up.y,deep)
+          if (land && shade) hollows.push(sampleCavity(shade,data.size,data.cell,p.x,p.z),sampleCavity(land,data.size,data.cell,p.x,p.z))
           grounds.push(up.x,up.y,up.z,T.MathUtils.smoothstep(radius,BROW,.54))
           if (!j) continue
           const b = row+i, c = row+(i+1)%n
@@ -158,6 +169,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     const g = new T.BufferGeometry()
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
     g.setAttribute('aEarth',new T.Float32BufferAttribute(kind,4))
+    if (land) g.setAttribute('aHollow',new T.Float32BufferAttribute(hollows,2))
     g.setIndex(indices)
     g.computeVertexNormals()
     // A bank that faces its own way at the rim is lit unlike the sand there, however well its colour fits.
