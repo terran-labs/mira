@@ -7,7 +7,8 @@
  * Options:
  *   --phone          390 x 844 CSS pixels, DPR 3, touch, a phone's browser name and so the phone
  *                    profile, 4x CPU throttling: a stand-in for a phone, not a phone (the GPU is
- *                    still this Mac's)
+ *                    still this Mac's). Phone runs from before 24 December 2026 (#1135) are
+ *                    the desktop game in a narrow window: do not compare across that date
  *   --cpu N          CPU throttling factor (default 1, or 4 with --phone)
  *   --headed         a visible window instead of headless Chrome
  *   --profile        record a CPU profile and print the stacks of the slowest frames

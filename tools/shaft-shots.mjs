@@ -27,6 +27,9 @@
  * right) and lists console and page errors. `--probe` also writes where the planet's summit,
  * monuments and arches are. The page is opened on beta.localhost, so preview defaults are the
  * beta's. Serves this checkout itself and stops it when done.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'

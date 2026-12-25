@@ -1,5 +1,9 @@
 // Run against a local release build before claiming an automatic quality step is free.
 // node tools/quality-drop-check.mjs ORIGIN webgpu|webgl 2|3|4|5 OUTPUT.json [desktop|phone] [stock|unshed|empty] [solo|peer|arrival|manual] [waterfall|volcanic]
+// HIDDEN=1 runs it without a window, for a machine that has no screen, and every result line says so. That
+// changes the timing, not what is counted: the slow evidence is the check's own, and it counts builds, not
+// milliseconds. A page that thought itself out of sight would never step down, and the check would fail.
+// Phone counts from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not compare across that date.
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -17,7 +21,9 @@ url.searchParams.set('seed', world === 'waterfall' ? '4' : '1')
 if (world === 'waterfall') url.searchParams.set('vehicle','hovercraft')
 url.searchParams.set('room','quality-check-'+randomUUID().slice(0,8))
 if (backend === 'webgl') url.searchParams.set('webgl','1')
-const browser = await chromium.launch({channel:'chrome', headless:false})
+const hidden = process.env.HIDDEN === '1'
+// Hidden Chrome offers WebGPU only when asked.
+const browser = await chromium.launch({channel:'chrome', headless:hidden, args:hidden ? ['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist'] : []})
 try {
   const phone = viewport === 'phone'
   const page = await browser.newPage(phone ? PHONE : {viewport:{width:1280,height:720}})
@@ -232,7 +238,7 @@ try {
       return steps
     },{world,entryLevel})
   }
-  await writeFile(output,JSON.stringify({...result,viewport,fleet,multiplayer,errors},null,2))
+  await writeFile(output,JSON.stringify({...result,viewport,hidden,fleet,multiplayer,errors},null,2))
   for (const row of result.effectReturn ?? []) {
     assert(row.draws > 0, row.effect+' must draw on the forced return to '+row.level)
     assert(!row.graphs.includes(row.effect) && !row.pipelines.includes(row.effect),
@@ -262,7 +268,7 @@ try {
   for(let level=entryLevel-1;level>=0;level--){
     if (peerId !== null) assert(result.peerDrawLevels.includes(level), 'No remote human draw at level '+level)
     const calls=result.calls.filter(call=>call.level===level)
-    console.log({entryLevel,backend,level,graphs:calls.filter(c=>c.kind==='graph').length,pipelines:calls.filter(c=>c.kind==='pipeline').length})
+    console.log({entryLevel,backend,viewport,window:hidden?'hidden':'shown',level,graphs:calls.filter(c=>c.kind==='graph').length,pipelines:calls.filter(c=>c.kind==='pipeline').length})
     if(calls.length)process.exitCode=1
   }
 } finally { await browser.close() }

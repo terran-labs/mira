@@ -9,6 +9,9 @@
  * and stops it when done. Writes a report beside the PNGs: per frame, shader modules and
  * pipelines built while the pose was held, per page those built by switching between the looks
  * in play (0 is right for both), and console errors.
+ *
+ * Phone frames from before 24 December 2026 (#1135) are the desktop game in a narrow window. Do not
+ * compare across that date.
  */
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
