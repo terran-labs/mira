@@ -2129,9 +2129,9 @@ export class Game {
    * its pipeline, in one piece before the flight starts (#904). The ground is drawn alone in discovery,
    * through the real post chain, so the request is the entry's own; no draw is submitted. It needs the
    * sky's light first, which asks for the sky dome too, the slowest shader every planet shares.
-   * Only for the planet the lobby has built: another planet's ground does not exist yet.
+   * `wear` runs the drawing, with the ground wearing the tapped planet's look where the lobby has another.
    */
-  writeGroundText(): void {
+  writeGroundText(wear: (write: () => void) => void = write => write()): void {
     if (!this.kept || !this.holdDraws || this.applyingQuality || this.climbJob || this.lobbyWarm?.pending || (this.renderer as unknown as GuardedRenderer)._isDeviceLost) return
     const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
     if (!batch) return
@@ -2151,7 +2151,7 @@ export class Game {
           for (let p: THREE.Object3D | null = o; p && p !== this.scene; p = p.parent) if (!p.visible) { p.visible = true; hidden.push(p) }
         }
         this.postChain?.setCovered?.(true)
-        batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16))
+        wear(() => { batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)) })
       }))
     } catch (error) {
       console.warn('The ground shader could not be asked for at the tap', error)
