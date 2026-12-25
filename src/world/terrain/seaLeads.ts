@@ -55,6 +55,8 @@ export const RAGGED_AMP = 3.7
 /** The wobble is whole within this signed distance of a lead, then tapers out over RAGGED_TAPER: only the rim pays for it. */
 export const RAGGED_FULL = 14
 const RAGGED_TAPER = 6
+/** `leadEdgeAt` is exact out to this far from an edge, over the ice, metres. Farther it may say more, up to Infinity. */
+export const EDGE_KNOWN = 5
 
 /** Cells across the tile for each octave. */
 export function raggedCells(size: number): number[] {
@@ -383,8 +385,8 @@ function bucketize(caps: Float64Array, shapes: Int32Array, kinds: Uint8Array, ce
   const lists: number[][] = Array.from({ length: nb * nb }, () => [])
   const half = size / 2
   for (let c = 0; c < count; c++) {
-    // Out a metre past the edge, and past anywhere the ragged edge can push it.
-    const ax = caps[c * 5], az = caps[c * 5 + 1], bx = caps[c * 5 + 2], bz = caps[c * 5 + 3], r = caps[c * 5 + 4] + 1 + RAGGED_AMP * ragged
+    // Out EDGE_KNOWN past the edge, and past anywhere the ragged edge can push it.
+    const ax = caps[c * 5], az = caps[c * 5 + 1], bx = caps[c * 5 + 2], bz = caps[c * 5 + 3], r = caps[c * 5 + 4] + EDGE_KNOWN + RAGGED_AMP * ragged
     const x0 = Math.floor((Math.min(ax, bx) - r + half) / bucket), x1 = Math.floor((Math.max(ax, bx) + r + half) / bucket)
     const z0 = Math.floor((Math.min(az, bz) - r + half) / bucket), z1 = Math.floor((Math.max(az, bz) + r + half) / bucket)
     for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {

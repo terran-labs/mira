@@ -146,6 +146,8 @@ export interface NetAudio {
   remoteHornUp?(from: number, ms: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
+  /** Metres from the camera, where the player listens, to their own vehicle (voice earshot, #856). */
+  readonly listenerReach?: number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
@@ -502,6 +504,7 @@ export class NetClient implements System {
         setMuted: (peer, muted) => this.chat.mute(peer, muted),
         onMuteChange: callback => this.chat.onChange(callback),
         position: peer => this.remotes.get(peer)?.vehicle.object.position,
+        listenerReach: () => audio.listenerReach ?? 0,
         mountVoice: this.ctx.mountVoice,
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
