@@ -391,7 +391,10 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const barkRepeat = sierra ? 1.34 : 1.3
   const ringSet = new Set<number>()
   if (sierra) ringSet.add(-1.2) // Close the downhill side without moving the bark seams.
-  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
+  // Above the pine flare the bark seams already trace the taper every
+  // 1.34 m. Keep the root ribs at both distances instead of doubling rings.
+  const extraTop = sierra ? 1.65 : H - 0.05
+  for (let y = foot; y < extraTop; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
   for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
   const ringYs = [...ringSet].sort((a, b) => a - b)
