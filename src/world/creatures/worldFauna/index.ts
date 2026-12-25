@@ -1376,7 +1376,7 @@ export function createAlpineFauna(game: Game, ground: Ground, water?: Ground, gl
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       actor.gaze = followGaze(actor.gaze,direction,.64,dt)
-      const submerged = animate(simTime+phase,curiosity,actor.gaze.head,simTime,depth,people) ?? depth
+      const submerged = animate(shown%3600+phase,curiosity,actor.gaze.head,simTime,depth,people) ?? depth
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
