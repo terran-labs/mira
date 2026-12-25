@@ -317,6 +317,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
+  // The Chime's ash plates (src/world/chime, issue 1095). The figure is in the plate's own shader
+  // at every level. Near the camera a second draw adds grains of ash: how many a plate, and how
+  // many plates carry them at once. Both are instance counts, so a change of level builds
+  // nothing. A starting guess, unmeasured on any device.
+  'chime.ashGrains': [0, 0, 1200, 2500, 5000, 8000],
+  'chime.grainPlates': [0, 0, 1, 2, 3, 4],
   // Shoreline granite boulders (src/world/terrain/ShoreBoulders.ts, issue 762): solid boulders
   // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
@@ -448,6 +454,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'chime.ashGrains': [0, 0, 0, 1200, 2500, 4000],
+  'chime.grainPlates': [0, 0, 0, 1, 2, 3],
   'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
   'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
