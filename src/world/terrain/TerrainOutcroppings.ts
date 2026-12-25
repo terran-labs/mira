@@ -29,7 +29,7 @@ import { type CavityField, cachedShade } from './cavity'
 import { planBands } from './alpineCliffs/bands'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { graniteSurface, graniteCollider } from './graniteBoulders/collision'
-import { outsideCliffs, plantTalus } from './graniteBoulders/talus'
+import { outsideCliffsSteps, plantTalusSteps } from './graniteBoulders/talus'
 import { drain, type SliceStep } from '../../core/sliced'
 import { CliffView } from './alpineCliffs/lod'
 import { knobScreeShare, meadowRockTone, plantKnobAprons, WALL_LAP, WEATHERED_TINT } from './alpineCliffs/meadow'
@@ -346,17 +346,19 @@ export class TerrainOutcroppings implements System {
       // another, whose new boulders could land on a vehicle parked in a saved world (#1169).
       const knobs = variants ? items.filter(it => it.variant) : []
       const walls = variants ? items.filter(it => !it.variant) : items
-      const fans = plantTalus(data, this.sampler, planned)
+      const fans = yield* plantTalusSteps(data, this.sampler, planned)
       yield
-      let debris = outsideCliffs(fans, walls, geometries[0], data.size)
+      let debris = yield* outsideCliffsSteps(fans, walls, geometries[0], data.size)
       yield
       if (variants) {
-        debris = outsideCliffs(debris, knobs, variants[0], data.size)
+        debris = yield* outsideCliffsSteps(debris, knobs, variants[0], data.size)
         // A knob's own scree (#1033), kept out of the rock of every wall and knob. It has a drawer
         // of its own because it takes the knobs' weathered tone, which the cliffs' talus does not.
         const aprons = plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)
         yield
-        const scree = outsideCliffs(outsideCliffs(aprons, walls, geometries[0], data.size), knobs, variants[0], data.size)
+        const clear = yield* outsideCliffsSteps(aprons, walls, geometries[0], data.size)
+        yield
+        const scree = yield* outsideCliffsSteps(clear, knobs, variants[0], data.size)
         yield
         this.knobStones = scree
         if (scree.length) {

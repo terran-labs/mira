@@ -15,7 +15,7 @@ import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import { reefKindFamily } from '../../terrain/reefShapes'
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
-import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
+import { whaleSharkWorldSteps, type WhaleSharkSea } from '../../water/whaleSharks/world'
 import { clearSand, seaBedOf } from './bed'
 import { planDwellers, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
 
@@ -80,7 +80,7 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
 
 /** `planTropicSea`, a group of animals at a time (#866). */
 export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, TropicSeaPlan> {
-  const sea = whaleSharkWorldOf(data, s)
+  const sea = yield* whaleSharkWorldSteps(data, s)
   yield
   const floor = seaBedOf(data, sea)
   const octopuses = planDwellers(floor.bed, OCTOPUS_DENS, clearSand(floor, 0.3))
