@@ -14,7 +14,16 @@ if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
 fi
 . "$HOME/mira-runner/nexus-lib.sh"
 unset NEXUS_KEEP  # a build is made from a fresh checkout, and takes its packages with it
-trap drop_tree EXIT; trap 'exit 143' TERM INT
+# On an unset variable the bash on macOS stops the script but gives this trap 0, so only a run that
+# reached its last line may end 0 (#1187).
+FINISHED=""
+end() {
+  local status=$?
+  drop_tree || true
+  if [ "$status" -eq 0 ] && [ -z "$FINISHED" ]; then echo "nexus-build: stopped before the end" >&2; status=1; fi
+  exit "$status"
+}
+trap end EXIT; trap 'exit 143' TERM INT
 make_tree "$SHA" >&2
 ID="nexus-${SHA:0:9}"; export MIRA_FREEZE_ID="$ID"
 limit 900 npm run build >"$HOME/mira-logs/build-${SHA:0:9}.log" 2>&1 || { tail -30 "$HOME/mira-logs/build-${SHA:0:9}.log" >&2; exit 1; }
@@ -23,4 +32,5 @@ cp -R dist wrangler.toml wrangler.staging.toml server shared src package.json ts
 mv node_modules "$NEW/node_modules"
 printf '{"id":"%s","commit":"%s","version":"%s"}\n' "$ID" "$SHA" "${SHA:0:9}" > "$NEW/dist/build.json"
 if [ -d "$DEST" ]; then rm -rf "$NEW"; else mv "$NEW" "$DEST"; fi
+FINISHED=1
 echo "$DEST"
