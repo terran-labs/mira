@@ -170,8 +170,9 @@ function hide(f: Puffer) {
   f.hover.setScalar(0)
 }
 
-export function sandCircles(stage: SeaStage) {
-  const fish = Array.from({ length: PUFFER_NESTS.count }, (_, i) => makeFish(stage, i))
+export function* sandCircles(stage: SeaStage) {
+  const fish: ReturnType<typeof makeFish>[] = []
+  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
   const asked = new THREE.Vector3()
 
   function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]) {

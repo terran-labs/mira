@@ -8,12 +8,18 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { hash2, rng } from '../noise'
 import { waterBodyAt } from '../../water/waterBody'
 import { nearestImage } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { Euler, Quaternion, Vector3, type BufferGeometry } from 'three/webgpu'
 import { shellGrid } from './rockShell'
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
  * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
 export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
+  return drain(plantTalusSteps(data, sampler, sources))
+}
+
+/** `plantTalus`, a fan at a time. */
+export function* plantTalusSteps(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): Generator<SliceStep, GraniteInstance[]> {
   const out: GraniteInstance[] = []
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
   const occupied = new SceneryOccupancy(data.size)
@@ -93,6 +99,7 @@ export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: T
       if (!source.variant) out.push(stone)
     }
     fans++
+    yield
   }
   return out
 }
@@ -112,10 +119,16 @@ export const talusCore = (s: GraniteInstance) => ({ x: s.x, y: s.y + s.sy * 0.35
  * (buildButtress(0)), the same on every device, so every player keeps the same stones.
  */
 export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonly TalusWall[], shell: BufferGeometry, size: number): GraniteInstance[] {
+  return drain(outsideCliffsSteps(stones, walls, shell, size))
+}
+
+/** `outsideCliffs`, a few stones at a time. */
+export function* outsideCliffsSteps(stones: readonly GraniteInstance[], walls: readonly TalusWall[], shell: BufferGeometry, size: number): Generator<SliceStep, GraniteInstance[]> {
   const grid = shellGrid(shell)
+  yield
   const e = new Euler(), q = new Quaternion(), p = new Vector3()
   const frames = walls.map(w => ({ w, inv: q.setFromEuler(e.set(w.pitch, w.yaw, w.roll, 'YXZ')).clone().invert(), r: grid.reach * Math.max(w.sx, w.sy, w.sz) }))
-  return stones.filter(stone => {
+  const stands = (stone: GraniteInstance): boolean => {
     const c = talusCore(stone)
     for (const { w, inv, r } of frames) {
       const wx = nearestImage(w.x, c.x, size), wz = nearestImage(w.z, c.z, size)
@@ -124,5 +137,11 @@ export function outsideCliffs(stones: readonly GraniteInstance[], walls: readonl
       if (grid.holds(p.x / w.sx, p.y / w.sy, p.z / w.sz)) return false
     }
     return true
-  })
+  }
+  const kept: GraniteInstance[] = []
+  for (let i = 0; i < stones.length; i++) {
+    if (i > 0 && i % 128 === 0) yield
+    if (stands(stones[i])) kept.push(stones[i])
+  }
+  return kept
 }

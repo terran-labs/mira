@@ -1,24 +1,26 @@
-import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3 } from 'three/webgpu'
+import { AdditiveBlending, Mesh, MeshBasicNodeMaterial, PlaneGeometry, Vector2, Vector3, type Object3D } from 'three/webgpu'
 import { positionGeometry, uniform } from 'three/tsl'
 import { VISIT_FAR, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
+import type { GrottoSite } from '../../terrain/Grottos'
 import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
 import { memberOf, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
-import { createBody } from './body'
-import { plantBed } from './plant'
+import { bodySteps, type createBody } from './body'
+import { plantBedSteps } from './plant'
 import { CROWN_HEIGHT } from './rig'
-import { COMPANION, planGarden } from './route'
+import { COMPANION, planGardenSteps, type planGarden } from './route'
 
 // A tilted disc can disappear into a ridge, cutting the light in a
 // straight line. Follow the drawn terrain on its own cell diagonals.
@@ -66,14 +68,31 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
 
 /** The two gardeners share the same geometry and a path. The botanical
  * layout and the mushrooms' physics belong to Grottos. */
-export function createGardener(ctx: WorldFaunaContext) {
+export function createGardener(ctx: WorldFaunaContext): Gardeners {
+  return drain(gardenerSteps(ctx))
+}
+
+export interface Gardeners {
+  update(seconds: number): void
+  dispose(): void
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
+  root?: Object3D
+  readonly route?: ReturnType<typeof planGarden>
+}
+
+/** `createGardener`, a piece at a time (#866). Closed early, it takes back what it had made. */
+export const gardenerSteps = (ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> => orTakenBack(made => build(made, ctx))
+
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> {
   const { data, game, sampler, garden } = ctx
   if (!garden) return { update() {}, dispose() {} }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
-  const first = createBody(data.seed, levels)
-  const second = createBody(data.seed ^ COMPANION, levels, false, first.shapes)
+  const first = yield* bodySteps(data.seed, levels)
+  made.drop = () => { garden.tend([]); first.dispose() }
+  const second = yield* bodySteps(data.seed ^ COMPANION, levels, false, first.shapes)
+  made.drop = () => { garden.tend([]); first.dispose(); second.dispose() }
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
@@ -83,12 +102,18 @@ export function createGardener(ctx: WorldFaunaContext) {
   let last = NaN, held = dayNow(), pending = true, located = false, disposed = false
   let visit: CreatureEvent | undefined
 
+  function* survey(from: WorldFaunaContext, layout: readonly GrottoSite[]) {
+    return (yield* plantBedSteps(from, layout)) ?? (yield* planGardenSteps(data.seed, data.settings.look, layout, ground, water, ctx.clear, {
+      size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
+    }))
+  }
+
   // A visit or Search can ask before the first frame of a new layout.
   const currentRoute = () => {
     if (disposed) return
     const layout = garden.layout()
     if (sites !== layout) {
-      let survey = ctx
+      let from = ctx
       if (sites && garden.plantGarden && ctx.grove && layout.length) {
         // Grottos have already removed the old caps. Don't send Search
         // there or survey every intermediate position of a dragged slider.
@@ -101,13 +126,11 @@ export function createGardener(ctx: WorldFaunaContext) {
         if (!seaSettled() || performance.now() < settling.until) return
         // A late joiner starts with these grottos, today's water and an
         // unclaimed arrival. Keep the mounted capybaras on their own plan.
-        survey = { ...ctx, grove: { ...ctx.grove, grottos: layout }, arrival: new Arrival(data, sampler, ctx.clear) }
+        from = { ...ctx, grove: { ...ctx.grove, grottos: layout }, arrival: new Arrival(data, sampler, ctx.clear) }
       }
       settling = undefined
       sites = layout
-      active = plantBed(survey, sites) ?? planGarden(data.seed, data.settings.look, sites, ground, water, ctx.clear, {
-        size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
-      })
+      active = drain(survey(from, sites))
       garden.tend(active?.plants ?? [])
       visit = undefined
       located = false
@@ -115,7 +138,11 @@ export function createGardener(ctx: WorldFaunaContext) {
     }
     return active
   }
-  currentRoute()
+  yield
+  sites = garden.layout()
+  active = yield* survey(ctx, sites)
+  garden.tend(active?.plants ?? [])
+  yield
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     // The first gardener answers to `waft`, the other to `waft:1`.
