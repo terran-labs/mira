@@ -7,11 +7,11 @@
  * under the shoulder of the world's contrast grade, where a difference in paint is raised to about
  * its square: on Alpine, surfaces reflecting 4% and 30% show about 3 to 1 at noon and 19 to 1 at sunset.
  *
- * So as the light goes, a surface's own colour is drawn toward the world's ground by a power. For a
- * channel `c` and the ground's reflectance `ref`, the light it receives is multiplied by
- * (ref / c) ^ exponent. Ground stays at the night level the owner chose (#715), pale leaves and rock
- * come down, dark needles come up, and saturated leaves lose some colour, as they do to an eye in the
- * dark. Hue and order are kept: what is paler by day is paler at night.
+ * So as the light goes, a surface's own paint is drawn toward the world's ground by a power. For a
+ * reflectance `c` and the ground's, `ref`, the light it receives is multiplied by (ref / c) ^ exponent.
+ * Ground stays at the night level the owner chose (#715), pale leaves and rock come down and dark needles
+ * come up. Hue and order are kept: what is paler by day is paler at night. The power also evens out the
+ * grain inside one surface, so the setting is no higher than the woods need.
  *
  * It is on the sky's light and the sun's or the starlight key's only (terminatorNodes.ts), so headlights,
  * lamps, lava and anything that glows still show true colours. By day the exponent is 0.
@@ -29,7 +29,7 @@ export const lightDimContrast = defineParam({
 /** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it just under the horizon. */
 export const DIM_FROM = 0.2
 export const DIM_FULL = -0.03
-/** The most and least any channel's light is multiplied by, so black paint does not turn grey nor snow go dull. */
+/** The most and least a surface's light is multiplied by, so black paint does not turn grey nor snow go dull. */
 export const DIM_GAIN_MAX = 3
 export const DIM_GAIN_MIN = 0.5
 /** The least reflectance the rule reads, so pure black stays black. */
@@ -40,16 +40,17 @@ export function dimAmount(sunY: number): number {
   return Number.isFinite(sunY) ? smoothstep(DIM_FROM, DIM_FULL, sunY) : 0
 }
 
-/** What a channel's light is multiplied by. */
-export function dimGain(channel: number, reference: number, exponent: number): number {
-  if (!(exponent > 0) || !(reference > 0) || !Number.isFinite(channel)) return 1
-  const g = Math.pow(reference / Math.max(channel, DIM_LEAST), exponent)
+/** What the light on a surface of this reflectance is multiplied by. */
+export function dimGain(reflectance: number, reference: number, exponent: number): number {
+  if (!(exponent > 0) || !(reference > 0) || !Number.isFinite(reflectance)) return 1
+  const g = Math.pow(reference / Math.max(reflectance, DIM_LEAST), exponent)
   return Math.min(DIM_GAIN_MAX, Math.max(DIM_GAIN_MIN, g))
 }
 
 /** A linear colour as the dim light shows it. */
 export function dimAlbedo(c: Readonly<RGB>, reference: number, exponent: number): RGB {
-  return [c[0] * dimGain(c[0], reference, exponent), c[1] * dimGain(c[1], reference, exponent), c[2] * dimGain(c[2], reference, exponent)]
+  const g = dimGain(luminance(c as RGB), reference, exponent)
+  return [c[0] * g, c[1] * g, c[2] * g]
 }
 
 /**

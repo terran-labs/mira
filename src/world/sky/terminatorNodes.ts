@@ -24,8 +24,7 @@ import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIG
 import { landShadeHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
-import { outdoorMinimum } from '../terrain/alpineCliffs/surface'
-import { dimGainHere, followsDimLight } from './dimLightNodes'
+import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 
 type N = any // TSL node
 
@@ -415,7 +414,7 @@ function caveAccessHere(builder: NodeBuilder, world: N): N {
 }
 
 /** A world light's colour under the dim-light rule (#1156, dimLight.ts); unchanged by day and on vehicles, water and glass. */
-const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder).colour) : light
+const inDimLight = (builder: NodeBuilder, light: N): N => followsDimLight(builder.material) ? light.mul(dimGainHere(builder)) : light
 
 /**
  * The sun or the moon as one directional light whose colour and direction are each place's
@@ -561,34 +560,17 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     })
   }
   override setup(builder: NodeBuilder) {
-    const self = this as unknown as { colorNode: N; groundColorNode: N }
-    const occlusion = (builder.context as { ambientOcclusion?: N }).ambientOcclusion
-    const material = builder.material
-    // The dim-light rule (#1156). The occlusion carries its level to the sky light and the sky's reflection
-    // alike, and the sky light's own two colours carry what is left of it, the hue.
-    const dim = occlusion && followsDimLight(material) ? dimGainHere(builder) : null
-    const plain = { sky: self.colorNode, ground: self.groundColorNode }
-    if (dim) {
-      const hue = dim.colour.div(dim.level).toVar()
-      self.colorNode = plain.sky.mul(hue)
-      self.groundColorNode = plain.ground.mul(hue)
-    }
-    try {
-      ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
-    } finally {
-      self.colorNode = plain.sky
-      self.groundColorNode = plain.ground
-    }
+    ;(HemisphereLightNode.prototype.setup as unknown as (this: unknown, builder: NodeBuilder) => void).call(this, builder)
+    const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
+    if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
     // occlusion, which three multiplies into the sky light and the sky reflection alike.
-    if (occlusion) occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
-    if (dim) {
-      occlusion!.mulAssign(dim.level)
-      // The open ground's night minimum (#715), for everything that stands on it. Rock and ground add their
-      // own, which also knows the cave they may be in; until #1156 nothing else had one, so needles in
-      // starlight went to 0 in front of a cliff that could not. Divided by the level the occlusion adds.
-      const reflected = (builder.context as { reflectedLight?: { indirectDiffuse: N } }).reflectedLight
-      if (reflected && !material.userData.ownNightMinimum) reflected.indirectDiffuse.addAssign(outdoorMinimum(normalView).floor.div(dim.level))
+    occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
+    // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
+    // Rock, ground and low cover add a minimum of their own.
+    if (followsDimLight(builder.material)) {
+      if (irradiance && !builder.material.userData.ownNightMinimum) irradiance.addAssign(dimMinimumLight())
+      occlusion.mulAssign(dimGainHere(builder))
     }
     return undefined as never
   }

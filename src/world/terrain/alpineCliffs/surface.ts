@@ -8,7 +8,7 @@ import type { GroundNode } from '../material'
 /** The outdoor part of the ground's night minimum. Do not bind the cave
  * access field on exposed walls. Only add what the sky leaves unlit.
  * A material that adds this itself sets `userData.ownNightMinimum`, or the sky light
- * (terminatorNodes.ts) adds it a second time. */
+ * (terminatorNodes.ts) adds the minimum light of everything else on top (#1156). */
 export function outdoorMinimum(viewNormal: GroundNode) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
   const open = openGroundMinimumRadiance.mul(form).toVar()

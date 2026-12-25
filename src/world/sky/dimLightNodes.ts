@@ -3,7 +3,8 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, max, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, dot, float, max, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { nightGroundLightU, openGroundMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_LEAST, dimLight } from './dimLight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -23,11 +24,11 @@ export function followsDimLight(material: Material | null | undefined): boolean 
 
 const WEIGHTS = vec3(0.2126, 0.7152, 0.0722)
 
-/** The multiplier the rule gives a linear colour's light, per channel: dimLight.ts dimGain. */
+/** The multiplier the rule gives the light on a linear colour: dimLight.ts dimGain of its luminance. */
 const dimGainOf = (rgb: N): N => Fn(() => {
-  const out = vec3(1).toVar()
+  const out = float(1).toVar()
   If(dimU.x.greaterThan(0.001), () => {
-    out.assign((pow as N)(dimU.y.div(max(rgb, vec3(DIM_LEAST))), vec3(dimU.x)).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX))
+    out.assign((pow as N)(dimU.y.div(max(dot(rgb, WEIGHTS), DIM_LEAST)), dimU.x).clamp(DIM_GAIN_MIN, DIM_GAIN_MAX))
   })
   return out
 })()
@@ -37,16 +38,22 @@ const dimGainOf = (rgb: N): N => Fn(() => {
  * (alpineCliffs/surface.ts) fills up from this. Were it to count the plain reflectance, pale rock would be
  * credited with light the rule takes away and come out darker than the turf beside it (#1035).
  */
-export const dimReflectance = (rgb: N): N => dot(rgb.mul(dimGainOf(rgb)), WEIGHTS)
+export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb))
 
-const gains = new WeakMap<NodeBuilder, { colour: N; level: N }>()
-/** The light's multiplier for the surface being shaded, per channel and as one luminance, once per shader. */
-export function dimGainHere(builder: NodeBuilder): { colour: N; level: N } {
+const gains = new WeakMap<NodeBuilder, N>()
+/** The light's multiplier for the surface being shaded, worked out once per shader. */
+export function dimGainHere(builder: NodeBuilder): N {
   const cached = gains.get(builder)
   if (cached) return cached
-  const own = max(diffuseColor.rgb, vec3(DIM_LEAST))
-  const colour = (dimGainOf(diffuseColor.rgb) as N).toVar()
-  const made = { colour, level: (dot(own.mul(colour), WEIGHTS).div(dot(own, WEIGHTS)) as N).toVar() }
+  const made = (dimGainOf(diffuseColor.rgb) as N).toVar()
   gains.set(builder, made)
   return made
 }
+
+/**
+ * The night's minimum as light, for everything that stands on the ground (irradiance): what the world's
+ * ground would need to show its own minimum (#715), less what the night already gives it. As light it falls
+ * on a tree's own paint and into its own shade, so needles stay darker than leaves and a crown keeps its form.
+ * As the flat tone rock has, it turned a wood into grey cut-outs.
+ */
+export const dimMinimumLight = (): N => openGroundMinimumRadiance.div(dimU.y).sub(nightGroundLightU).max(0).mul(Math.PI)
