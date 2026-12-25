@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, float, normalize, vec3, vec4 } from 'three/tsl'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import type { WorldPerson } from '../../people'
 import { crowding } from '../swim/behave'
 import { draw, type Dweller, type DwellerPlan, type SwimSea } from '../swim/plan'
@@ -91,7 +92,7 @@ export function createGardenEelMaterial(mobile: boolean): THREE.MeshStandardNode
   const n = attribute('normal', 'vec3')
   const worldNormal = forward.mul(n.x).add(vec3(0, 1, 0).mul(n.y)).add(right.mul(n.z)).toVarying('vGardenEelNormal')
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(worldNormal, float(0))).xyz)
-  return scenery(mat, mobile)
+  return lampsAsPainted(scenery(mat, mobile)) // fish, not ground: as dark as they are painted
 }
 
 interface EelLevel {

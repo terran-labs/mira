@@ -27,14 +27,12 @@ export const LAMP_DARK_GAIN_MAX = 8
 /**
  * Headlights light this material as dark as it is painted, because it is no ground (#1065): the lift turned an animal's
  * pupils, nose and mouth as grey as a road. Mark it before its first draw; the shader is built without the lift. The
- * mark is part of the program's key, which does not read `userData`, so a road that is otherwise the same can never be
- * handed the animal's shader, nor the animal the road's.
+ * mark is the material's own property, as `curved` is (curve.ts), because three reads those into the program's key and
+ * does not read `userData`: a road that is otherwise the same can never be handed the animal's shader, nor the animal
+ * the road's. A clone has neither the mark nor the key, and is marked again if it is an animal too.
  */
 export function lampsAsPainted<M extends Material>(material: M): M {
-  material.userData.lampsAsPainted = true
-  const key = material.customProgramCacheKey
-  material.customProgramCacheKey = function (this: Material) { return `${key.call(this)}:as painted` }
-  return material
+  return Object.assign(material, { lampsAsPainted: true })
 }
 
 /** How much the lamps' light is raised on a surface of reflectance luminance `albedo`: 1 on ordinary ground. */
