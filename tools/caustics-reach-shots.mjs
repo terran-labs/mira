@@ -106,6 +106,15 @@ try {
     await page.evaluate(l => window.mira.game.quality.setLevel(l), level)
     await page.waitForFunction(l => window.mira.game.quality.governor.level === l && !document.querySelector('.quality-change-veil'), level, { timeout: 120000 })
 
+    // The sun glides to a new hour. A pose worked out from it before it rests differs from run to run.
+    await page.waitForFunction(() => {
+      const v = window.mira.game.scene.children.find(o => 'sunDirection' in o && 'underwaterTint' in o)?.sunDirection?.value
+      if (!v) return false
+      const now = [v.x, v.y, v.z], was = window.sunWas
+      window.sunWas = now
+      return !!was && now.every((n, k) => Math.abs(n - was[k]) < 1e-5)
+    }, null, { timeout: 60000, polling: 1000 })
+
     // Each scene's shots: where the vehicle waits, and the camera's eye and target.
     const shots = await page.evaluate(async ({ scene }) => {
       const s = window.mira, t = s.terrain, data = t.data
