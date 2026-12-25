@@ -1,11 +1,12 @@
 import { materialColor, mix, positionWorld, smoothstep, uniform } from 'three/tsl'
+import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { materials, type Coat } from '../worldFauna/sculpt'
 
-/** One palette for the family and the waders. Shade the actual crossing
- * of the water plane, even when just the tips of the feet are wet. */
+/** The waders and swimmers share a coat, but the water can be at a
+ * different height under each of them. Dry ground gives a positive offset. */
 export function wetCoat({palette}: Coat, water: number) {
-  const level = uniform(water)
-  const dry = smoothstep(-.014,.024,positionWorld.y.sub(level))
+  const offset: typeof positionWorld.y = surfaceOffsetNode(positionWorld,uniform(water)).y
+  const dry = smoothstep(-.014,.024,offset)
   palette.fur.colorNode = materialColor.rgb.mul(mix(.52,1,dry))
   palette.fur.roughnessNode = mix(.31,.9,dry)
 }
