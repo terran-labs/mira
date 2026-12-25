@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, type Object3D, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -9,6 +9,8 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
+import { HoldPipelines } from '../../src/world/arch/holdPipelines'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
@@ -1363,4 +1365,50 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(events.slice(0, idxNear)).toContain('post:1:f')
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
+})
+
+it('prepares what a system names for an entry while a crossing is held too, without showing it or waiting for its shader', async () => {
+  // Left out, a lead behind the next ridge stops the driver's frame when it first comes into sight (#993).
+  const scene = new Scene(), solid = () => new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+  const ground = solid(), lead = solid(), beyond = new Group().add(lead)
+  beyond.visible = false
+  scene.add(ground, beyond)
+  const asked = new Set<object>(), drawn = new Set<object>()
+  const backend = {
+    device: {},
+    createRenderPipeline({ object }: { object: object }, promises: Promise<unknown>[] | null) {
+      asked.add(object)
+      promises?.push(object === lead ? new Promise(() => {}) : Promise.resolve())
+    },
+    draw({ object }: { object: object }) { drawn.add(object) },
+  }
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const systems: System[] = [{ prepareCoveredDraw() { throw new Error('one that fails holds up nobody') } }, { precompileMeshes: () => [lead] }]
+  const terrain = { ready: false }
+  const arch = Object.assign(Object.create(WorldArch.prototype), {
+    game: Object.assign(Object.create(Game.prototype), { systems, scene, renderer: { backend } }), terrain, asked: new Set(),
+    hold: new HoldPipelines(backend, scene, () => false), view: { apertureMesh: { visible: true } }, filling: true,
+  })
+  const frame = async () => {
+    arch.prepareWorldDraw()
+    scene.traverseVisible((object: Object3D) => {
+      if (!(object instanceof Mesh)) return
+      if (!asked.has(object)) backend.createRenderPipeline({ object, scene } as { object: object }, null)
+      backend.draw({ object })
+    })
+    await new Promise(resolve => setTimeout(resolve))
+    expect(beyond.visible).toBe(false)
+  }
+  for (let i = 0; i < 5; i++) await frame()
+  expect(arch.farDrawn).toBe(false)
+  terrain.ready = true
+  for (let i = 0; i < 20 && !arch.farDrawn; i++) await frame()
+  expect(arch.farDrawn).toBe(true)
+  expect(asked).toEqual(new Set([ground, lead]))
+  expect(drawn).toEqual(new Set([ground]))
+  expect(warned).toHaveBeenCalledOnce()
+  // In sight at last, it is drawn like anything else.
+  beyond.visible = true
+  scene.traverseVisible(object => backend.draw({ object }))
+  expect(drawn).toContain(lead)
 })

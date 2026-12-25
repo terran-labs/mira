@@ -19,31 +19,8 @@ import { installUniformBufferSkip } from './uniformBufferSkip'
 import { installEmptyDrawSkip } from './emptyDrawSkip'
 import { installWebGPUWriteCoalescer } from './writeBufferCoalesce'
 import type { Vehicle } from '../vehicles/Vehicle'
+import { HiddenMeshes } from './hiddenMeshes'
 
-type SavedDrawRange = { geometry: THREE.BufferGeometry; start: number; count: number }
-
-/**
- * Temporarily expose a 1-triangle draw range on an empty pooled geometry during covered
- * precompilation so WebGPU confirms its pipeline without issuing a 0-count draw call (#408).
- */
-function exposePrecompileDrawRange(mesh: THREE.Object3D, saved: SavedDrawRange[], seen: Set<THREE.BufferGeometry>): void {
-  const geometry = (mesh as THREE.Mesh).geometry
-  if (!geometry || seen.has(geometry)) return
-  const { start, count } = geometry.drawRange
-  if (count !== 0) return
-  const avail = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
-  if (!(avail > 0)) return
-  seen.add(geometry)
-  saved.push({ geometry, start, count })
-  geometry.setDrawRange(0, Math.min(3, avail))
-}
-
-function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
-  for (let i = saved.length - 1; i >= 0; i--) {
-    const r = saved[i]
-    r.geometry.setDrawRange(r.start, r.count)
-  }
-}
 /**
  * Game: owns the renderer, scene, physics world and the fixed step loop.
  *
@@ -257,7 +234,7 @@ export interface System {
   lobbyUpdate?(dt: number): void
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
-  /** Existing hidden meshes that should participate in the covered precompile draw. */
+  /** Existing hidden meshes that should participate in the covered precompile draw, and in a crossing's behind its picture (#993). */
   precompileMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
@@ -1612,6 +1589,54 @@ export class Game {
     }
   }
 
+  /**
+   * Make visible what the systems name as not yet in sight, until `restore`. Every draw that is there to build
+   * things before they are needed comes through here: a covered entry's, a change of graphics level's and a
+   * crossing's (#993). So whatever a system names for an entry is prepared for all of them.
+   */
+  private showHidden(named: (system: System) => Iterable<THREE.Object3D> | undefined, systems: readonly System[] = this.systems, anywhere = false): HiddenMeshes {
+    const shown = new HiddenMeshes(this.scene)
+    try {
+      for (const system of systems) shown.show(named(system) ?? [], anywhere)
+    } catch (error) { shown.restore(); throw error }
+    return shown
+  }
+
+  /**
+   * For a world that is come to without an entry's cover, behind a picture that fills the screen: the draw about to
+   * be made in this same task also asks for all that a covered entry would have prepared, and draws none of it.
+   * So nothing shows over the picture, casts a shadow or costs the graphics card a pixel; its shaders are asked for
+   * as any other's are. `asked` holds the systems that have had their turn. `atOnce` takes all the others, else one.
+   * Returns what is shown for that draw alone, or null once every system has been asked.
+   */
+  askForHidden(asked: Set<object>, atOnce: boolean): Pick<HiddenMeshes, 'has'> | null {
+    const start = longFrames.start(), turn: System[] = []
+    for (const system of this.systems) {
+      if (asked.has(system) || !(system.prepareCoveredDraw || system.precompileMeshes)) continue
+      turn.push(system)
+      if (!atOnce) break
+    }
+    if (!turn.length) return null
+    const shown = this.showHidden(system => {
+      asked.add(system)
+      try {
+        // In an entry's own order: what is prepared for a covered draw is then set right for this one.
+        if (system.prepareCoveredDraw) { system.prepareCoveredDraw(); system.prepareWorldDraw?.() }
+        return [...system.precompileMeshes?.() ?? []]
+      } catch (error) {
+        // It is built when it is first seen, as it would have been without this. The crossing goes on.
+        console.warn('World preparation behind the picture failed', error)
+        return undefined
+      }
+    }, turn, true)
+    const backend = this.renderer.backend as unknown as { draw(drawn: { object: object }, ...rest: unknown[]): void }, draw = backend.draw
+    backend.draw = function (drawn, ...rest) { if (!shown.has(drawn.object)) draw.call(this, drawn, ...rest) }
+    // The draw is made in this same task, so this runs right behind it.
+    queueMicrotask(() => { backend.draw = draw; shown.restore() })
+    longFrames.end('game.askForHidden', start)
+    return shown
+  }
+
   private async warmVisibleQuality(signal: AbortSignal, progress: (phase: string) => void, prepareGlass: boolean,
     shadingOnly: boolean): Promise<void> {
     const frame = () => new Promise<void>((resolve, reject) => {
@@ -1631,19 +1656,8 @@ export class Game {
     })
     const submit = () => {
       signal.throwIfAborted()
-      const hidden: THREE.Object3D[] = []
-      const drawRanges: SavedDrawRange[] = []
-      const seenRanges = new Set<THREE.BufferGeometry>()
+      const shown = this.showHidden(system => system.precompileQualityMeshes?.())
       try {
-        for (const system of this.systems) {
-          if (!system.precompileQualityMeshes) continue
-          for (const mesh of system.precompileQualityMeshes()) {
-            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
-            for (let o: THREE.Object3D | null = mesh; o && o !== this.scene; o = o.parent) {
-              if (!o.visible) { hidden.push(o); o.visible = true }
-            }
-          }
-        }
         for (const system of this.systems) system.prepareWorldDraw?.()
         this.postChain?.setCovered?.(true)
         runGuarded(this.renderer as unknown as GuardedRenderer, () => {
@@ -1652,8 +1666,7 @@ export class Game {
         })
       } finally {
         this.postChain?.setCovered?.(false)
-        for (let i = hidden.length - 1; i >= 0; i--) hidden[i].visible = false
-        restorePrecompileDrawRanges(drawRanges)
+        shown.restore()
       }
     }
     progress('Preparing visible surfaces')
@@ -1890,28 +1903,16 @@ export class Game {
       }
       const culled: THREE.Object3D[] = []
       if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
-      const hidden: THREE.Object3D[] = []
-      const drawRanges: SavedDrawRange[] = []
-      const seenRanges = new Set<THREE.BufferGeometry>()
+      let shown: HiddenMeshes | null = null
       const layerMasks: number[] = []
       try {
-        const expose = (meshes?: Iterable<THREE.Object3D>) => {
-          if (!meshes) return
-          for (const mesh of meshes) {
-            exposePrecompileDrawRange(mesh, drawRanges, seenRanges)
-            for (let object: THREE.Object3D | null = mesh; object && object !== this.scene; object = object.parent) {
-              if (!object.visible) { hidden.push(object); object.visible = true }
-            }
-          }
-        }
-        const systemsWithHiddenMeshes = view === 'settled' ? [] : this.systems
-        for (const system of systemsWithHiddenMeshes) {
-          // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
-          // the arrival silhouette registered when the buggy skin attaches) change with a pose.
-          expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
-          if (view === 'entry') expose(system.precompileFirstMeshes?.())
-        }
+        // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
+        // the arrival silhouette registered when the buggy skin attaches) change with a pose.
+        if (view !== 'settled') shown = this.showHidden(function* (system) {
+          yield* (vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.()) ?? []
+          if (view === 'entry') yield* system.precompileFirstMeshes?.() ?? []
+        })
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)
           unit.layers.disableAll()
@@ -1932,8 +1933,7 @@ export class Game {
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
-        for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
-        restorePrecompileDrawRanges(drawRanges)
+        shown?.restore()
         for (const o of culled) o.frustumCulled = true
         if (vehicleKind) recordCoveredVehicleDraw(vehicleKind, performance.now() - drawStart)
         longFrames.end('Covered precompile', drawStart)

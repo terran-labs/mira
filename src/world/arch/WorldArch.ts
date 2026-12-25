@@ -147,6 +147,10 @@ export class WorldArch implements System {
   private hold: HoldPipelines | null = null
   /** Seconds left of that little. */
   private late = 0
+  /** The systems that were asked, in this crossing, for what they keep hidden; whether that is all of them; and whether the finished world was drawn before. */
+  private readonly asked = new Set<object>()
+  private askedAll = false
+  private drewWhole = false
   /** What is drawn of the world behind the far view, while the vehicle is held. */
   private stage: HeldScene | null = null
   /** The vehicle's draw order, from a crossing to the end of its dissolve. */
@@ -266,6 +270,7 @@ export class WorldArch implements System {
       this.following = false
       if (this.letDriveOn) (this.terrain.unseen ??= new UnseenSolids(this.game.world)).hiding = true
       this.awaitingGround = true
+      this.askAhead(false)
       this.turnStone(destination)
       // By now the crossing has already named the far world as current: use what was built.
       this.cameFrom = this.here
@@ -355,14 +360,32 @@ export class WorldArch implements System {
   /** The vehicle has been let go behind the far view: from here the picture is what the camera sees of that world, wherever it goes. */
   driveOn(): void { this.following = this.filling }
 
-  /** False while the held vehicle's new world still has graphics pipelines to build. */
-  get farDrawn(): boolean { return this.hold?.built ?? true }
+  /** False while the held vehicle's new world still has graphics pipelines to build, or some of it has not been asked for. */
+  get farDrawn(): boolean { return (this.hold?.built ?? true) && (this.askedAll || !this.covers) }
+
+  /**
+   * What an entry prepares and the hold's own draws do not show: a lead behind the next ridge, the plates on a far
+   * plain. Built when first seen, each would stop the driver's frame. So a crossing asks for the same list as an entry,
+   * from the second draw of the finished world on: what is in sight has gone first. All of it in one draw while
+   * the vehicle is held, and a system a draw where the frames are the driver's, or where each shader is built
+   * in the frame that asks and the hold must be able to end.
+   */
+  private askAhead(finished: boolean): void {
+    if (!finished) { this.asked.clear(); this.askedAll = this.drewWhole = false; return }
+    const again = this.drewWhole
+    this.drewWhole = true
+    if (!again || this.askedAll || !this.covers) return
+    const shown = this.game.askForHidden(this.asked, !this.following && this.hold?.beside !== false)
+    if (!shown) this.askedAll = true
+    else if (this.hold) this.hold.aside = object => shown.has(object)
+  }
 
   prepareWorldDraw(): void {
     // The rebuild starts after the crossing's own frame, whose draw is the dearest. The terrain is not ready
     // from the moment it is asked for one, but only `awaitingGround` says that the ground is still the near world's.
     const finished = !this.awaitingGround && this.terrain.ready !== false
     this.hold?.beforeDraw(finished)
+    if (this.filling) this.askAhead(finished)
     // Only behind a far view that is truly on screen: without one the world must be seen.
     const stage = this.view?.apertureMesh.visible ? this.stage : null
     if (stage && !finished) {
@@ -573,7 +596,8 @@ export class WorldArch implements System {
   /** For the game's covered precompile: the stone at each detail level, the opening and the held view's two passes. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.arch) yield* this.arch.lods
-    if (this.view) {
+    // A crossing asks too (`askAhead`). Its picture is on the screen, and warming the view would paint it anew.
+    if (this.view && !this.filling) {
       // The far scene's own pipelines, drawn once into its picture while the world is covered.
       try { this.view.warm() } catch (error) { console.warn('World arch: far view warm failed', error) }
       yield* this.view.precompileMeshes()

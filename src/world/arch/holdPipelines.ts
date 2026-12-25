@@ -16,6 +16,9 @@
  * asked for nothing and waited for nothing. On a round world three culls nothing by the camera
  * (curve.ts), so those draws have asked for what stands behind the driver too.
  *
+ * What an entry prepares although nobody can see it yet is asked for in the hold as well (`Game.askForHidden`), but
+ * not waited for (`aside`): it is built beside the frames that follow, and is there when it comes into sight.
+ *
  * Some things are first drawn just after the arrival: a mushroom that was too far off, a geyser. A
  * pipeline made in the frame for one of those stopped the picture for a second (drive six, 24
  * December 2026). So for a little longer (`arrive`) whatever has never been drawn still comes in when
@@ -43,6 +46,8 @@ export interface HoldBackend {
 export class HoldPipelines {
   /** Pipelines the main scene has asked for since the hold began. */
   asked = 0
+  /** Set for one draw, after `beforeDraw`: names what that draw asks for and does not draw. Nobody waits for it. */
+  aside: ((object: object) => boolean) | null = null
   private active = true
   private arrived = false
   /** Objects whose pipelines were asked for here. */
@@ -63,20 +68,24 @@ export class HoldPipelines {
     const hold = this
     this.wrapped = function (this: HoldBackend, drawn, promises) {
       // Full-screen passes and one-shot texture painters need their pixels in the same frame.
-      const ours = hold.active && drawn.scene === hold.scene && drawn.object?.isQuadMesh !== true && !atOnce(drawn.object)
+      const aside = hold.aside?.(drawn.object) === true
+      const ours = hold.active && drawn.scene === hold.scene && drawn.object?.isQuadMesh !== true && (aside || !atOnce(drawn.object))
       if (!ours || (hold.arrived && hold.met.has(drawn.object))) return hold.create.call(this, drawn, promises)
-      hold.met.add(drawn.object)
-      hold.asked++
+      if (!aside) { hold.met.add(drawn.object); hold.asked++ }
       // On WebGL a wide line is replaced before its program links (`CoveredPipelines.run`).
       const waits = this.device ? true : !!this.parallel && drawn.material?.type !== 'Line2NodeMaterial'
       if (promises || !waits) return hold.create.call(this, drawn, promises)
       const requests: Promise<unknown>[] = []
       hold.create.call(this, drawn, requests)
+      if (aside) { for (const request of requests) request.catch(() => { /* It is built when it is first seen. */ }); return }
       const done = (): void => { hold.waiting-- }
       for (const request of requests) { hold.waiting++; request.then(done, done) }
     }
     backend.createRenderPipeline = this.wrapped
   }
+
+  /** True where the renderer can build a pipeline beside the frame. */
+  get beside(): boolean { return !!(this.backend.device || this.backend.parallel) }
 
   /** Control returned: from here only what has never been drawn waits for its pipeline. */
   arrive(): void { this.arrived = true }
@@ -94,6 +103,7 @@ export class HoldPipelines {
 
   /** Once before each draw of the world. `ground`: the far ground is finished. */
   beforeDraw(ground: boolean): void {
+    this.aside = null
     if (!this.active) return
     // What the draw before this one asked for. It counts only if the ground was finished for it.
     const quiet = this.drewGround && this.asked === this.askedAtLastDraw && this.waiting === 0
