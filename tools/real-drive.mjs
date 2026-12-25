@@ -188,16 +188,36 @@ const toward = (a, b) => { const n = from(a, b), x = n.x - a.x, z = n.z - a.z, d
 async function openWay(place, near) {
   if (!await page.evaluate(() => 'meetClear' in window.mira.terrain)) note('this build cannot tell where trees stand: a car against a trunk is not a fault of the game')
   const way = await page.evaluate(async ({ x: px, z: pz, near }) => {
-    const t = window.mira.terrain, ground = window.drive.ground, EASY = .35, ways = []
+    const { terrain: t, game, player } = window.mira, ground = window.drive.ground, EASY = .35, ways = []
+    // A start in a base's yard stands inside the one circle the game keeps for the whole base, which would shut every way
+    // out. In there the ways are held against the walls themselves: a ray from place to place at the height of the bonnet.
+    const size = t.wrapSize ?? 0, short = v => size ? v - size * Math.round(v / size) : v
+    const inside = (o, x, z) => Math.hypot(short(x - o.x), short(z - o.z)) < o.radius + 3
+    const home = (t.staticObstacles?.() ?? []).filter(o => !o.airOnly && inside(o, px, pz))
+    const wall = (ax, az, bx, bz) => {
+      const from = { x: ax, y: ground(ax, az) + .9, z: az }, to = { x: bx, y: ground(bx, bz) + .9, z: bz }, far = Math.hypot(bx - ax, to.y - from.y, bz - az)
+      if (!far) return false
+      const dir = { x: (bx - ax) / far, y: (to.y - from.y) / far, z: (bz - az) / far }, NO_SENSORS = 8, HEIGHTFIELD = 7
+      return game.world.castRay({ origin: from, dir }, far, true, NO_SENSORS, undefined, undefined, player.body, c => c.shapeType() !== HEIGHTFIELD) !== null
+    }
+    const shut = (x, z) => {
+      if (!t.meetClear || t.meetClear(x, z, 3)) return false
+      if (!home.some(o => inside(o, x, z))) return true
+      let stem = t.faunaClear?.(x, z, 3) === false
+      t.forEachSolidObstacleNear?.(x, z, 3, (ox, oz, r) => { if (Math.hypot(short(x - ox), short(z - oz)) < r + 3) stem = true })
+      return stem
+    }
     for (const far of [150, 100, 60]) {
       for (let k = 0; k < 72; k++) {
         await new Promise(requestAnimationFrame)
         const angle = k * Math.PI / 36, ux = Math.sin(angle), uz = Math.cos(angle)
         let steepest = 0, open = true
         for (let d = near; d <= far * 1.1 + 8 && open; d += 4) for (const side of [-3, 1, 5, 9, 12]) { // out along 0, back along 9 (awayAndBack)
-          const x = px + d * ux + side * uz, z = pz + d * uz - side * ux, liquid = t.liquidHeightAt?.(x, z) ?? -Infinity
+          const at = (d, side) => [px + d * ux + side * uz, pz + d * uz - side * ux], [x, z] = at(d, side), liquid = t.liquidHeightAt?.(x, z) ?? -Infinity
           const wet = liquid > t.heightAt(x, z) + .05 && ground(x, z) < liquid + .05 // sea ice carries a car over the water
-          if (wet || t.meetClear?.(x, z, 3) === false) { open = false; break }
+          if (wet || shut(x, z)) { open = false; break }
+          if (side > 1 && d < (side === 5 ? 8 : 20)) continue // the way back leaves its lane 24 m out and comes straight in
+          if (home.some(o => inside(o, x, z)) && (wall(...at(d - 4, side), x, z) || (side > -3 && wall(...at(d, side - 4), x, z)))) { open = false; break }
           steepest = Math.max(steepest, Math.abs(ground(x + 1.5 * ux, z + 1.5 * uz) - ground(x - 1.5 * ux, z - 1.5 * uz)) / 3)
         }
         if (open) ways.push({ x: ux, z: uz, angle, far, steepest: +steepest.toFixed(2) })
