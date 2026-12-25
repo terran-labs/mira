@@ -24,12 +24,17 @@ export const T_RELEASE = 38
 
 /** A visitor within this many metres of the flock's home is greeted. */
 export const REACH = 600
+/** A driver's eye rides about this far behind their vehicle and above it, metres. */
+export const EYE_BACK = 8, EYE_UP = 3
 /**
- * The drawing flies this far ahead of its subject, this far above and to one side, metres. A
- * phone held upright sees about 19 degrees either way from behind the vehicle: abeam, its driver
- * would never see the drawing at all.
+ * The drawing flies this far ahead of its subject, this far above and to one side, metres, along
+ * the way its driver looks. A phone held upright sees about 19 degrees either way from behind the
+ * vehicle: abeam, its driver would never see the drawing at all.
  */
-const AHEAD = 80, ABOVE = 24, SIDE = 5
+export const FULL = 80
+const ABOVE = 24, SIDE = 5
+/** Angle over the driver's line of sight that a drawing's lowest birds keep to, radians. */
+export const LOWEST = Math.atan2(ABOVE - 8 - EYE_UP, FULL + EYE_BACK)
 /** The drawn vehicle is turned this far toward its subject's path, so the driver sees its flank. */
 const TURNED = Math.PI / 4
 /**
@@ -37,18 +42,31 @@ const TURNED = Math.PI / 4
  * a chase camera a little behind and above. For the turns that keep to the right of the path; the
  * other side is its mirror image.
  */
-export const SIGHT: readonly [number, number, number] = [Math.sin(TURNED), (ABOVE - 3) / (AHEAD + 8), -Math.cos(TURNED)]
-/** Rise of an arrow that points dead ahead of its subject, metres for each metre along. */
-const TIPPED = 1.2
-/** Least height of the drawing's centre above the ground round it, metres. */
+export const SIGHT: readonly [number, number, number] = [Math.sin(TURNED), (ABOVE - EYE_UP) / (FULL + EYE_BACK), -Math.cos(TURNED)]
+/** Rise of an arrow that points dead ahead, across the driver's picture for each metre away from them. */
+const TIPPED = 1
+/** Least height of the flock's centre above the ground round it, metres. */
 const CLEARANCE = 16
-/** Ground this far before and behind the drawing begins to lift it, metres, so no cliff jolts it. */
-const RISE = 48, RISE_STEP = 3
+/**
+ * Ground this far before and behind the centre begins to lift it, metres, so no cliff jolts it. The
+ * loose flock climbs early. A drawing looks only just ahead: lifted early it would leave the picture.
+ */
+const RISE_LOOSE = 48, RISE_DRAWN = 18, RISE_STEP = 3
 
 /** Cycles per second of the eight slow phases: the flock's path (4), flutter (2), ripple, breath. */
 export const SLOW_HZ: readonly number[] = [1 / 19, 1 / 27, 1 / 11, 1 / 7.3, 0.37, 0.53, 0.21, 0.13]
 /** Wingbeats per second: two rates, so the flock does not beat in step. */
 export const FLAP_HZ: readonly number[] = [4.3, 5.1]
+
+/** Which way a person's driver looks, and how near the drawing must come to be seen (`view.ts`). */
+export interface MurmurView {
+  /** Turn about the vertical, radians: 0 looks toward -Z. */
+  yaw: number
+  /** Up from level, radians. */
+  pitch: number
+  /** Distance and size of the drawing together, 1 at full distance: nearer, it looks the same to its driver. */
+  scale: number
+}
 
 export interface MurmurPerson {
   /** Room id. */
@@ -58,6 +76,7 @@ export interface MurmurPerson {
   vx: number; vy: number; vz: number
   /** The vehicle's attitude as a unit quaternion (x, y, z, w): the drawing copies it. */
   qx: number; qy: number; qz: number; qw: number
+  view: Readonly<MurmurView>
 }
 
 export interface MurmurHome {
@@ -93,6 +112,8 @@ export interface MurmurFrame {
   centre: [number, number, number]
   /** Centre of the drawing. */
   anchor: [number, number, number]
+  /** Size of the drawing, 1 at full distance. */
+  scale: number
   /** The subject's velocity, so settled birds face the way it travels. */
   velocity: [number, number, number]
   /** The subject's attitude, a row-major 3x3 rotation. */
@@ -108,7 +129,7 @@ export interface MurmurFrame {
 export function newMurmurFrame(): MurmurFrame {
   return {
     turn: 0, u: 0, subject: -1, come: 0, near: 0, right: 1, arrow: 0,
-    centre: [0, 0, 0], anchor: [0, 0, 0], velocity: [0, 0, 0],
+    centre: [0, 0, 0], anchor: [0, 0, 0], scale: 1, velocity: [0, 0, 0],
     attitude: [1, 0, 0, 0, 1, 0, 0, 0, 1], arrowAttitude: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     slow: SLOW_HZ.map(() => 0), flap: FLAP_HZ.map(() => 0),
   }
@@ -141,28 +162,30 @@ const spot = { x: 0, y: 0, z: 0 }
 /** -1 or 1: which side of the subject's path the drawing keeps to in `turn`. */
 const sideOf = (home: MurmurHome, turn: number): number => hash01(home.seed, turn) < 0.5 ? -1 : 1
 
-/** Where the drawing of `p` hangs in `turn`: ahead of it, on a side the seed picks for that turn. */
-function stationOf(home: MurmurHome, p: MurmurPerson, turn: number, o: MurmurOptions): typeof spot {
-  // Heading on the ground: the attitude's turn about the vertical alone (a vehicle's nose is
-  // toward -Z). Unlike the nose's own direction it holds still through a somersault or a roll.
-  const about = p.qy * p.qy + p.qw * p.qw
-  const fx = about > 1e-6 ? -2 * p.qy * p.qw / about : 0
-  const fz = about > 1e-6 ? (p.qy * p.qy - p.qw * p.qw) / about : -1
-  const side = SIDE * sideOf(home, turn)
-  spot.x = p.x + fx * AHEAD + fz * side
-  spot.z = p.z + fz * AHEAD - fx * side
-  spot.y = p.y + ABOVE
+/**
+ * Where the flock keeps to for `p` in `turn`: in its driver's picture, on a side the seed picks for
+ * that turn. `scale` 1 is the full distance; `rise` is how far off ground begins to lift it.
+ */
+function stationOf(home: MurmurHome, p: MurmurPerson, turn: number, o: MurmurOptions, scale: number, rise: number): typeof spot {
+  const fx = -Math.sin(p.view.yaw), fz = -Math.cos(p.view.yaw)
+  const c = Math.cos(p.view.pitch), s = Math.sin(p.view.pitch)
+  // From the driver's eye: along the view, up the view, and to the side.
+  const far = (FULL + EYE_BACK) * scale, high = (ABOVE - EYE_UP) * scale, side = SIDE * scale * sideOf(home, turn)
+  const along = far * c - high * s - EYE_BACK * c
+  spot.x = p.x + fx * along + fz * side
+  spot.z = p.z + fz * along - fx * side
+  spot.y = p.y + EYE_UP + far * s + high * c - EYE_BACK * s
   if (o.ground) {
-    // Added up along the path, and whole once half of that ground is high: the drawing is already
+    // Added up along the path, and whole once half of that ground is high: the flock is already
     // climbing before a cliff's foot, and it is over the top by the edge.
     let lift = 0, peak = 0
-    for (let d = -RISE + RISE_STEP; d < RISE; d += RISE_STEP) {
-      const w = 1 - smooth(0, RISE, Math.abs(d))
-      const over = o.ground(spot.x + fx * d, spot.z + fz * d) + CLEARANCE - spot.y
+    for (let d = -rise + RISE_STEP; d < rise; d += RISE_STEP) {
+      const w = 1 - smooth(0, rise, Math.abs(d))
+      const over = o.ground(spot.x + fx * d, spot.z + fz * d) + CLEARANCE * scale - spot.y
       if (over > 0) { lift += w * over; peak = Math.max(peak, over) }
     }
-    // The weights of all that ground add up to RISE / RISE_STEP.
-    spot.y += Math.min(peak, lift / (RISE / RISE_STEP / 2))
+    // The weights of all that ground add up to rise / RISE_STEP.
+    spot.y += Math.min(peak, lift / (rise / RISE_STEP / 2))
   }
   return spot
 }
@@ -192,6 +215,7 @@ export function murmurFrame(
     out.near = 0
     out.arrow = 0
     out.anchor[0] = home.x; out.anchor[1] = home.y; out.anchor[2] = home.z
+    out.scale = 1
     out.velocity[0] = out.velocity[1] = out.velocity[2] = 0
     return out
   }
@@ -205,18 +229,20 @@ export function murmurFrame(
   out.near = smooth(0.9, 1, come)
   out.arrow = o.target ? 1 : 0
 
-  const at = stationOf(home, p, turn, o)
+  const at = stationOf(home, p, turn, o, p.view.scale, RISE_DRAWN)
   const ax = at.x, ay = at.y, az = at.z
   out.anchor[0] = ax; out.anchor[1] = ay; out.anchor[2] = az
+  out.scale = p.view.scale
   out.velocity[0] = p.vx; out.velocity[1] = p.vy; out.velocity[2] = p.vz
 
-  // Loose flight circles the drawing's own place, so a gather is a short flight. Over the rest
-  // at the start of a turn it crosses from its last place to this one.
-  let cx = ax, cy = ay, cz = az
+  // Loose flight circles the drawing's place at full distance, so a gather is a short flight. Over
+  // the rest at the start of a turn it crosses from its last place to this one.
+  stationOf(home, p, turn, o, 1, RISE_LOOSE)
+  let cx = at.x, cy = at.y, cz = at.z
   if (u < T_GATHER) {
-    const was = stationOf(home, before, turn - 1, o)
+    const was = stationOf(home, before, turn - 1, o, 1, RISE_LOOSE)
     const k = smooth(0, T_GATHER, u)
-    cx = was.x + (ax - was.x) * k; cy = was.y + (ay - was.y) * k; cz = was.z + (az - was.z) * k
+    cx = was.x + (cx - was.x) * k; cy = was.y + (cy - was.y) * k; cz = was.z + (cz - was.z) * k
   }
   out.centre[0] = home.x + (cx - home.x) * come
   out.centre[1] = home.y + (cy - home.y) * come
@@ -235,19 +261,28 @@ export function murmurFrame(
     m[i] = c * x + s * z; m[i + 6] = c * z - s * x
   }
 
-  // The arrow points along the bearing to its target, tipped as a road sign's is: up for a place
-  // ahead of the subject, down for one behind. Flat, it would show the subject only its end.
+  // The arrow is drawn on the driver's own picture, as a road sign is: right and left as they are,
+  // up for a place ahead and down for one behind, the tip leaning away toward the place itself.
+  // Laid flat along the bearing it would show the driver only its end.
   const a = out.arrowAttitude
-  let dx = (o.target?.x ?? ax + 1) - ax, dz = (o.target?.z ?? az) - az
-  const flat = Math.hypot(dx, dz)
-  if (flat > 1e-3) { dx /= flat; dz /= flat } else { dx = 1; dz = 0 }
-  const tx = ax - p.x, tz = az - p.z
-  let dy = (dx * tx + dz * tz) / (Math.hypot(tx, tz) || 1) * TIPPED
-  const dl = Math.hypot(1, dy)
+  let sx = ax - p.x, sy = ay - p.y - EYE_UP, sz = az - p.z
+  const sl = Math.hypot(sx, sy, sz) || 1
+  sx /= sl; sy /= sl; sz /= sl
+  const sf = Math.hypot(sx, sz) || 1
+  // Across the picture, and up it.
+  const rx = -sz / sf, rz = sx / sf
+  const ux = -rz * sy, uy = rz * sx - rx * sz, uz = rx * sy
+  let bx = (o.target?.x ?? ax + 1) - p.x, bz = (o.target?.z ?? az) - p.z
+  const flat = Math.hypot(bx, bz)
+  if (flat > 1e-3) { bx /= flat; bz /= flat } else { bx = 1; bz = 0 }
+  const across = bx * rx + bz * rz, on = (bx * sx + bz * sz) / sf
+  let dx = rx * across + (ux * TIPPED + sx) * on
+  let dy = (uy * TIPPED + sy) * on
+  let dz = rz * across + (uz * TIPPED + sz) * on
+  const dl = Math.hypot(dx, dy, dz) || 1
   dx /= dl; dy /= dl; dz /= dl
-  // Its face turns to the subject, less whatever of that runs along the arrow. A little of
-  // straight down is added first, so an arrow along the line of sight still has a face.
-  let nx = -tx, ny = p.y - ay - 6, nz = -tz
+  // Its face turns to the driver, less whatever of that runs along the arrow.
+  let nx = -sx, ny = -sy, nz = -sz
   const along = nx * dx + ny * dy + nz * dz
   nx -= dx * along; ny -= dy * along; nz -= dz * along
   const nl = Math.hypot(nx, ny, nz) || 1

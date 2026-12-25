@@ -21,7 +21,8 @@
  * - Loosening peels away gradually. Nothing appears or vanishes: far birds and birds within a
  *   twenty metres of the camera shrink to nothing, so a jet flying up to the flock sees it thin
  *   around the windscreen instead of paper triangles filling it.
- * - It never flees. The drawing keeps its place ahead of its subject whatever the subject does.
+ * - It never flees. The drawing keeps its place in its driver's view whatever the driver does, and
+ *   comes nearer, smaller, when a hill or a mesa would hide it.
  *
  * Cost (docs/PERFORMANCE-STANDARDS.md): one instanced draw of two triangles a bird, no texture
  * and no shadow. It is drawn with the transparent things but is solid. The count comes from `murmur.birds`, set per graphics
@@ -53,6 +54,11 @@ const RIBBON = 5
 const HEADING_STEP = 0.12
 /** Birds shrink to nothing between these distances from the camera, metres. */
 const NEAR_FROM = 5, NEAR_TO = 20
+/**
+ * With fewer birds than this each is drawn wider, up to `WIDEST` times, so a drawing is about as
+ * dark on a phone as on a desktop.
+ */
+const FULL_FLOCK = 4000, WIDEST = 1.9
 /** Loose flight rides this far above its centre, metres, so its lowest birds stay clear of the ground. */
 const LIFT = 16
 /** The flock is drawn out to this distance, metres, shrinking over the last fifth. */
@@ -97,6 +103,7 @@ export class Murmur {
   private readonly attitude = uniform(new THREE.Matrix3())
   private readonly arrowAttitude = uniform(new THREE.Matrix3())
   private readonly size = uniform(1)
+  private readonly scale = uniform(1)
   private readonly span = uniform(murmurBirdSize.value)
   private readonly vehicle: THREE.InstancedBufferAttribute
   private seed = Number.NaN
@@ -201,13 +208,13 @@ export class Murmur {
     const breath = wave(slowB.w).mul(0.03).add(1)
     const asVehicle = (this.attitude as N).mul(onVehicle.mul(breath).mul(this.size))
     const asArrow = (this.arrowAttitude as N).mul(onArrow.mul(this.size))
-    const ripple = vec3(0, wave(slowB.z.sub(onVehicle.x.mul(0.8))).mul(0.5), 0)
+    const ripple = vec3(0, wave(slowB.z.sub(onVehicle.x.mul(0.8))).mul(0.5).mul(this.scale), 0)
     // From one drawing to the next the birds swell outward first: straight lines between two
     // shapes all cross at the middle, and the flock would pinch to a lump halfway.
     const turning = clamp(toArrow, 0, 1)
     const swirl = ride.mul(this.size).mul(turning.mul(float(1).sub(turning)).mul(3.2))
     const station = (this.anchor as N).add(mix(asVehicle, asArrow, toArrow)).add(swirl).add(ripple)
-      .add(ride.mul(0.3)).add(flutter0.mul(0.35))
+      .add(ride.mul(0.3).add(flutter0.mul(0.35)).mul(this.scale))
 
     // Between loose flight and its station the bird's path bows out to one side.
     const bow = ride.mul(held.mul(float(1).sub(held)).mul(20))
@@ -222,12 +229,18 @@ export class Murmur {
     const forward: N = normalize(heading)
     const right: N = normalize(cross(forward, vec3(0, 1, 0)).add(vec3(0, 0, 1e-4)))
     const up: N = cross(right, forward)
+    // Holding its station a bird rears up on its wings. Level, a flock ahead of the driver would show
+    // them nothing but wing edges.
+    const rear = held.mul(b.z.mul(0.5).add(0.65))
+    const nose: N = forward.mul(cos(rear)).add(up.mul(sin(rear)))
+    const top: N = up.mul(cos(rear)).sub(forward.mul(sin(rear)))
 
     const beat = wave(mix((this.flap as N).x, (this.flap as N).y, step(0.5, b.z)).add(b.z.mul(7.3)))
-    const span: N = this.span, own: N = positionGeometry
+    // A drawing close by is a small one of small birds: to its driver it looks the same.
+    const span: N = (this.span as N).mul(mix(1, this.scale, held)), own: N = positionGeometry
     const wing = right.mul(own.x.mul(span).mul(0.5))
-      .add(forward.mul(own.z.mul(span).mul(0.55)))
-      .add(up.mul(abs(own.x).mul(beat).mul(span).mul(0.3)))
+      .add(nose.mul(own.z.mul(span).mul(0.55)))
+      .add(top.mul(abs(own.x).mul(beat).mul(span).mul(0.3)))
 
     const away = length(at.sub(cameraPosition))
     const shown = smoothstep(NEAR_FROM, NEAR_TO, away).mul(float(1).sub(smoothstep(FAR * 0.8, FAR, away)))
@@ -281,10 +294,11 @@ export class Murmur {
     const m = f.attitude, a = f.arrowAttitude
     this.attitude.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
     this.arrowAttitude.value.set(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8])
-    this.size.value = murmurDrawingLength.value / 2
-    this.span.value = murmurBirdSize.value
+    this.size.value = murmurDrawingLength.value / 2 * f.scale
+    this.scale.value = f.scale
 
     const count = Math.max(0, Math.min(MURMUR_CAPACITY, Math.round(murmurBirds.value)))
+    this.span.value = murmurBirdSize.value * Math.min(WIDEST, Math.max(1, (FULL_FLOCK / Math.max(1, count)) ** 0.4))
     this.mesh.geometry.instanceCount = count
     this.mesh.visible = count > 0
   }

@@ -16,6 +16,7 @@ function room(clock: number): MurmurPerson[] {
   const turn = (id: number, yaw: number, x: number, z: number): MurmurPerson => ({
     id, x, y: 2, z, vx: -Math.sin(yaw) * 12, vy: 0, vz: -Math.cos(yaw) * 12,
     qx: 0, qy: Math.sin(yaw / 2), qz: 0, qw: Math.cos(yaw / 2),
+    view: { yaw, pitch: 0.1 * Math.sin(clock * 0.2), scale: 0.7 + 0.3 * Math.cos(clock * 0.11) },
   })
   // Listed in a different order on purpose: the turn order must not depend on it.
   return [
@@ -37,7 +38,7 @@ it('gives a late, slow client the same finite frame as one there from the start'
     if (i % 3 !== 0 || clock < 107) continue
     murmurFrame(home, clock, room(clock).reverse(), options, late)
     expect(late).toEqual(early)
-    const numbers = [late.turn, late.u, late.come, late.near, late.right, late.arrow, ...late.centre, ...late.anchor,
+    const numbers = [late.turn, late.u, late.come, late.near, late.right, late.arrow, late.scale, ...late.centre, ...late.anchor,
       ...late.velocity, ...late.attitude, ...late.arrowAttitude, ...late.slow, ...late.flap]
     expect(numbers.every(Number.isFinite)).toBe(true)
     compared++

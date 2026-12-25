@@ -47,7 +47,7 @@ export const exhibits: Exhibit[] = [{
     const model = await entry.build(design, { ...ctx, status() {} })
     const pinned = query.has('murmurT') ? Number(query.get('murmurT')) : Number.NaN
     const height = Number(query.get('murmurHeight') ?? 0) || 0
-    const view = query.get('murmurView')
+    const camera = query.get('murmurView')
     const stepped = query.get('murmurStep') === '1'
     if (query.has('murmurBirds')) params.set(murmurBirds.def.id, Number(query.get('murmurBirds')))
 
@@ -75,7 +75,9 @@ export const exhibits: Exhibit[] = [{
       time: 0, night: false, headlights: false, braking: false,
       throttle: 0.5, steer: 0, pitch: 0, yaw: 0, animate: true,
     }
-    const person: MurmurPerson = { id: 1, x: 0, y: height, z: 0, vx: 0, vy: 0, vz: -SPEED, qx: 0, qy: 0, qz: 0, qw: 1 }
+    // The chase view here looks exactly along the travel, over open ground.
+    const view = { yaw: 0, pitch: 0, scale: 1 }
+    const person: MurmurPerson = { id: 1, x: 0, y: height, z: 0, vx: 0, vy: 0, vz: -SPEED, qx: 0, qy: 0, qz: 0, qw: 1, view }
     const people = [person]
     // Start in the rest before a gather, with the vehicle already at speed.
     let clock = Number.isFinite(pinned) ? pinned : T_GATHER - 3
@@ -85,6 +87,7 @@ export const exhibits: Exhibit[] = [{
       model.object.rotation.set(0, yaw, 0)
       const q = model.object.quaternion
       person.qx = q.x; person.qy = q.y; person.qz = q.z; person.qw = q.w
+      view.yaw = yaw
       person.vx = -Math.sin(yaw) * SPEED
       person.vz = -Math.cos(yaw) * SPEED
       state.time = clock
@@ -111,8 +114,8 @@ export const exhibits: Exhibit[] = [{
 
     const eye = model.cockpit?.eye.clone() ?? new THREE.Vector3(0, 1.4, 0)
     // From the seat the cabin and its tinted glass would stand between the camera and the sky.
-    if (view === 'seat') for (const part of model.cockpit?.hide ?? []) part.visible = false
-    if (view === 'eye') model.object.visible = false
+    if (camera === 'seat') for (const part of model.cockpit?.hide ?? []) part.visible = false
+    if (camera === 'eye') model.object.visible = false
     const from = new THREE.Vector3(), to = new THREE.Vector3()
     let owed = 0
     if (stepped) (globalThis as { murmurLab?: unknown }).murmurLab = { step(seconds: number) { owed += seconds }, clock: () => clock }
@@ -129,19 +132,19 @@ export const exhibits: Exhibit[] = [{
         travel.value.y += person.vz * dt
         model.update?.(dt, state)
         murmur.update()
-        if (view === 'chase' || view === 'seat' || view === 'eye' || view === 'side' || view === 'among') {
+        if (camera === 'chase' || camera === 'seat' || camera === 'eye' || camera === 'side' || camera === 'among') {
           const anchor = murmur.frame.anchor
           model.object.updateWorldMatrix(true, false)
-          if (view === 'seat' || view === 'eye') {
+          if (camera === 'seat' || camera === 'eye') {
             from.copy(eye).applyMatrix4(model.object.matrixWorld)
             to.fromArray(anchor)
-          } else if (view === 'chase') {
+          } else if (camera === 'chase') {
             const reach = Math.hypot(person.vx, person.vz) || 1
             const fx = person.vx / reach, fz = person.vz / reach
             from.set(-fx * 8, height + 3, -fz * 8)
             to.set(fx * 40, height + 7, fz * 40)
             if (ctx.camera.fov !== 70) { ctx.camera.fov = 70; ctx.camera.updateProjectionMatrix() }
-          } else if (view === 'among') {
+          } else if (camera === 'among') {
             // In the thick of it, looking the way the subject travels.
             from.fromArray(anchor)
             to.set(anchor[0] + person.vx, anchor[1], anchor[2] + person.vz)

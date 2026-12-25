@@ -21,6 +21,7 @@ import { waterTime } from '../water/seaWaves'
 import { Murmur } from './Murmur'
 import type { MurmurFrame, MurmurHome, MurmurPerson } from './score'
 import { sampleVehicleShape, type MurmurShape } from './shape'
+import { ViewFollower } from './view'
 
 /** What the flock needs of a vehicle: any vehicle has these. */
 export interface MurmurVehicle {
@@ -87,6 +88,9 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
   const vehicles = new Map<number, MurmurVehicle>()
   // A vehicle's drawing, kept as long as the vehicle is. null while it is being sampled.
   const shapes = new WeakMap<THREE.Object3D, MurmurShape | null>()
+  // Which way each person's driver looks, kept while they are here.
+  const views = new Map<number, ViewFollower>()
+  let since = 0
   const target = { x: 0, z: 0 }
 
   const onMars = (): boolean => {
@@ -112,7 +116,7 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
       }, () => {})
   }
   const add = (id: number, vehicle: MurmurVehicle): void => {
-    const p = pool[people.length] ?? (pool[people.length] = { id: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1 })
+    const p = pool[people.length] ?? (pool[people.length] = { id: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, qx: 0, qy: 0, qz: 0, qw: 1, view: new ViewFollower() })
     const at = vehicle.body.translation(), v = vehicle.body.linvel(), q = vehicle.body.rotation()
     const size = world?.size ?? 0
     p.id = id
@@ -122,6 +126,9 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
     p.y = at.y
     p.vx = v.x; p.vy = v.y; p.vz = v.z
     p.qx = q.x; p.qy = q.y; p.qz = q.z; p.qw = q.w
+    let view = views.get(id)
+    if (!view) views.set(id, view = new ViewFollower())
+    p.view = view.step(p, since, hooks.heightAt)
     people.push(p)
     vehicles.set(id, vehicle)
     void learn(vehicle)
@@ -137,6 +144,7 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
       const me = hooks.self()
       add(me.id, me.vehicle)
       for (const other of hooks.others()) if (!isBotId(other.id)) add(other.id, other.vehicle)
+      if (views.size > people.length) for (const id of views.keys()) if (!vehicles.has(id)) views.delete(id)
       return people
     },
     shape: id => {
@@ -177,10 +185,12 @@ export function mountMurmur(game: Game, hooks: MurmurGameHooks): System & { murm
       settle()
       await learn(hooks.self().vehicle, () => yieldFrame('murmur'))
     },
-    renderUpdate: () => {
+    renderUpdate: dt => {
       if (!onMars()) { murmur.mesh.visible = false; return }
       settle()
-      if (!game.isPaused) murmur.update()
+      if (game.isPaused) return
+      since = dt
+      murmur.update()
     },
     dispose: () => murmur.dispose(),
   }
