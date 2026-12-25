@@ -52,9 +52,10 @@ import {
 import {
   ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
+import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from './cloudSun'
 import {
   postCloudAir, postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
-  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from './params'
 
 type N = any
@@ -407,7 +408,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; airFloor?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; airFloor?: boolean; skySun?: boolean; groundLight?: boolean },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -442,6 +443,8 @@ export function cloudVolumeStrata(
     slabLow: 0, slabHigh: 1, spread: 0, breakup: 0, warp: 0,
     // Issue 1053: all of the planet's air, as aerialPerspective.ts takes it.
     airR: new Vector3(), airM: new Vector3(), airGrade: new Vector4(),
+    // The sky's own sun over the clouds', as the steps of its curve, the sunlit ground's light, and the sun's height (cloudSun.ts).
+    skySun: new Vector4(), ground: new Vector3(), sunY: 0,
   }
   const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
@@ -600,6 +603,13 @@ export function cloudVolumeStrata(
       }
       s.airGrade.set(a.pale, 1, 2 * a.radius, Math.exp(-Math.min(a.altitude, a.top) * a.invHr))
     }
+    s.sunY = sunDirection.y
+    if (options.skySun) {
+      const strength = postCloudSun.value
+      if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity)).multiplyScalar(strength)
+      else s.skySun.set(0, 0, 0, 0)
+    }
+    if (options.groundLight) cloudGroundLight(s.base, sky ? postCloudGround.value : 0, s.ground)
     return s
   }
   type Frame = { renderId?: number }
@@ -635,6 +645,12 @@ export function cloudVolumeStrata(
     grade: uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).airGrade) }),
     strength: live(() => postCloudAir.value),
   } : null
+  // Issue 1053 (cloudSun.ts): both are null at 0, and the march is as it was.
+  const skySun: N = options.skySun
+    ? uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).skySun) })
+    : null
+  const groundLight: N = options.groundLight && atlasLook ? frameVec(f => f.ground) : null
+  const cameraSunY: N = skySun || groundLight ? frameNumber(f => f.sunY) : null
   const albedo = frameVec(f => f.albedo)
   const starlight = frameVec(f => f.starlight)
   const silver = live(() => postCloudSilver.value)
@@ -1126,6 +1142,15 @@ export function cloudVolumeStrata(
           const deckSun = atlasLook
             ? deck.sunlight.mul(mix(float(1), float(1 / SUN_GAIN), select(terminatorOn, deck.night, night))).toVar()
             : deck.sunlight.toVar()
+          // The sun's height over the place this cloud stands, below the horizon at night.
+          const sunUp: N = cameraSunY ? select(terminatorOn, sunDeck.sub(SUN_LIFT.low), cameraSunY).toVar() : null
+          // post.cloudSun (#1053): what lights the cloud's own scattering is brought toward the sun the sky is drawn with
+          // (skySunGain on the CPU). The fill, the glacial fill and the light on the ground keep the clouds' own sun.
+          const bodySun: N = skySun
+            ? deckSun.mul(exp(dot(skySun, clamp(sunUp.sub(vec4(...SKY_SUN_FROM)).mul(vec4(...SKY_SUN_INV_SPAN)), 0, 1)))).toVar()
+            : deckSun
+          // post.cloudGround (#1053): the sunlit ground under the cloud, by the sun over it.
+          const groundTerm: N = groundLight ? groundLight.mul(deck.sunlight).mul(max(sunUp, 0)).toVar() : null
           const deckDir = deck.toward.toVar()
           const cos = dot(direction, deckDir).toVar()
           const backlit = smoothstep(0.45, 0.94, cos).toVar()
@@ -1152,20 +1177,20 @@ export function cloudVolumeStrata(
           const horizonTerm = horizonShade.mul(atlasLook ? 0.1 * FILL_GAIN : 0.1).mul(ambientBoost).toVar()
           const underTerm: N = !atlasLook ? under.mul(0.14).mul(ambientBoost).toVar() : null
           const lowSunForward: N = !atlasLook
-            ? deckSun.mul(sunriseGlow).mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
+            ? bodySun.mul(sunriseGlow).mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE)).mul(0.09).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
             : null
           const lowSunDiffuse: N = !atlasLook
-            ? deckSun.mul(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05)).toVar()
+            ? bodySun.mul(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE * 0.09).add(0.05)).toVar()
             : null
           // Look 2: the later octaves' phases, each lobe MS_ECCENTRICITY times as narrow as the
           // one before and so more even; their shares are a uniform (post.cloudMultiScatter).
           const octavePhaseNode = (spread: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * spread).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * spread).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN)
-          const lowSunOctave1: N = atlasLook ? deckSun.mul(sunriseGlow).mul(octavePhaseNode(MS_ECCENTRICITY)).mul(octave).toVar() : null
-          const lowSunOctave2: N = atlasLook ? deckSun.mul(sunriseGlow).mul(octavePhaseNode(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave).toVar() : null
-          const lowSunFloor: N = atlasLook ? deckSun.mul(0.03 * SUN_GAIN).toVar() : null
-          const lowSunSingle: N = atlasLook ? deckSun.mul(sunriseGlow).mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar() : null
+          const lowSunOctave1: N = atlasLook ? bodySun.mul(sunriseGlow).mul(octavePhaseNode(MS_ECCENTRICITY)).mul(octave).toVar() : null
+          const lowSunOctave2: N = atlasLook ? bodySun.mul(sunriseGlow).mul(octavePhaseNode(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave).toVar() : null
+          const lowSunFloor: N = atlasLook ? bodySun.mul(0.03 * SUN_GAIN).toVar() : null
+          const lowSunSingle: N = atlasLook ? bodySun.mul(sunriseGlow).mul(min(PHASE_CAP, hgNode(cos, PHASE_FORWARD).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar() : null
           const underTerm2: N = atlasLook ? under2.mul(0.2).mul(ambientBoost).toVar() : null
-          const bleed: N = atlasLook ? deckSun.mul(BASE_BLEED * SUN_GAIN).toVar() : null
+          const bleed: N = atlasLook ? bodySun.mul(BASE_BLEED * SUN_GAIN).toVar() : null
           const hasPowder = powderShare.greaterThan(0.001).toVar()
           const invEnd = float(1).div(end.max(1)).toVar()
           // Steps longer than the cloud's finest detail (about 30 m) soften its edge to match.
@@ -1291,6 +1316,8 @@ export function cloudVolumeStrata(
                   directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
                 }
               })
+              // The ground's light comes from below, so the thick body above a base does not shade it.
+              if (groundTerm) ambient.addAssign(groundTerm.mul(lower.mul(lower)))
               const illumination = ambient.add(directLight).mul(albedo).add(starAdd).toVar()
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()

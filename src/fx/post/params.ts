@@ -196,6 +196,14 @@ export const postCloudFill = defineParam({ id: 'post.cloudFill', label: 'Cloud f
  * the way; 1 all of it. Over 0 the march is built with it.
  */
 export const postCloudAir = defineParam({ id: 'post.cloudAir', label: 'Air glow in front of low cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
+/**
+ * Issue 1053: the drawn sky stands for a sun many times the one that lights the clouds (cloudSun.ts). The clouds' sunlight
+ * times that ratio to this power: 0 the clouds' own sun, the shader as it was; 1 the sky's. It eases out by sunset. Only
+ * the clouds take it: not the land, not their shadows, not the exposure. Over 0 the march is built with it.
+ */
+export const postCloudSun = defineParam({ id: 'post.cloudSun', label: 'Clouds lit by the sky\'s own sun', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
+/** Issue 1053: the sunlit ground's light on cloud bases, in the ground's own colour (cloudSun.ts cloudGroundLight). 0 the shader as it was; 1 what the ground sends up. Over 0 the march is built with it. */
+export const postCloudGround = defineParam({ id: 'post.cloudGround', label: 'Sunlit ground on cloud bases', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudSunset = defineParam({ id: 'post.cloudSunset', label: 'Cloud sunset colour', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cumulus heaping (0 flat sheet)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05 })
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
