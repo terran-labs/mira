@@ -11,6 +11,8 @@ import { uniform } from 'three/tsl'
 import { PortalView, discInPicture, type PortalViewEnd } from '../../src/gear/portal/PortalView'
 import { PORTAL_RADIUS } from '../../src/gear/portal/portalMath'
 import { blankPicture, createPortalMaterial, type PortalMaterialRig } from '../../src/gear/portal/portalMesh'
+import { objectPivot, turnLastPivots } from '../../src/world/curve'
+import { rigidCurve } from '../../shared/previewParams'
 import { WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from '../../src/gear/portal/windowCamera'
 
 const ONE = new THREE.Vector3(1, 1, 1)
@@ -100,6 +102,28 @@ describe('seeing through a portal (#1075)', () => {
     expect(hash(rig.picture)).not.toBe(hash(rig.motion))
     expect(rig.picture.value.magFilter).toBe(THREE.LinearFilter)
     expect(rig.picture.value.minFilter).toBe(THREE.LinearFilter)
+  })
+
+  // The bug this catches: a vehicle half way through an opening is drawn at both ends in one frame, and
+  // its own frame bent it round the planet about the far end. In the driver's seat the hull came apart;
+  // with the two ends far from each other it would have been thrown clear (25 December 2026).
+  it('bends a vehicle drawn at both ends of a pair about where each draw has it', () => {
+    const was = rigidCurve.value
+    rigidCurve.value = 1
+    try {
+      const hull = new THREE.Object3D(), part = new THREE.Object3D()
+      hull.userData.rigidCurveRoot = true
+      hull.add(part)
+      const stand = (x: number) => { hull.position.set(x, 2, 0); hull.updateMatrixWorld(true) }
+      const at = (frame: number, previous = false) => objectPivot(part, frame, previous).x
+      stand(10); at(1)
+      stand(210); expect(at(2)).toBe(210)
+      // What the far end's draw measures its motion from is where the vehicle was, taken there.
+      turnLastPivots(new THREE.Matrix4().makeTranslation(200, 0, 0)); expect(at(2, true)).toBe(210)
+      turnLastPivots(null)
+      stand(11); expect(at(2)).toBe(11); expect(at(2, true)).toBe(10)
+      stand(12); expect(at(3)).toBe(12); expect(at(3, true)).toBe(11)
+    } finally { rigidCurve.value = was; turnLastPivots(null) }
   })
 
   it('lets no disc read the picture while the picture is being drawn', () => {

@@ -119,6 +119,8 @@ const MOTION_MAX = 0.04
 /** A full surge (PostChain.surge) opens the shutter this many times wider and lets a streak run this many times longer. */
 const SURGE_SHUTTER = 5
 const SURGE_STREAK = 3.5
+/** And draws every point out from the middle of the screen by this share of its distance from there, whatever the speed. */
+const SURGE_WARP = 0.16
 /** Seconds a surge takes to come up, and to die away. */
 const SURGE_RISE = 0.12
 const SURGE_FALL = 0.45
@@ -739,6 +741,7 @@ export class PostChain {
     giActive: uniform(1),
     motionNear: uniform(14),
     motionMax: uniform(MOTION_MAX),
+    motionWarp: uniform(0),
   }
   private readonly prevView = new THREE.Matrix4()
   private readonly prevProj = new THREE.Matrix4()
@@ -1891,7 +1894,8 @@ export class PostChain {
    * A surge of motion blur (#1075, the time warp over a portal crossing). `amount`, 0 to 2, is
    * asked for again while it is wanted; a tenth of a second after the last asking it dies away by
    * itself. It lengthens the shutter and the longest streak of the motion blur the frame already
-   * has: no pass, target or pipeline of its own, and nothing where the level has no motion blur.
+   * has, and draws the picture out from its middle so that it shows at any speed: no pass, target
+   * or pipeline of its own, and nothing where the level has no motion blur.
    */
   surge(amount: number): void {
     if (!(amount > 0)) return
@@ -2052,6 +2056,7 @@ export class PostChain {
     this.surgeNow += Math.max(-pace / SURGE_FALL, Math.min(pace / SURGE_RISE, asked - this.surgeNow))
     u.motionAmount.value = (jumped || stillNoMrt) ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt)) * (1 + SURGE_SHUTTER * this.surgeNow)
     u.motionMax.value = MOTION_MAX * (1 + SURGE_STREAK * this.surgeNow)
+    u.motionWarp.value = blur > 0 ? SURGE_WARP * this.surgeNow : 0
     u.motionNear.value = P.postMotionNear.value
     this.prevView.copy(camera.matrixWorldInverse)
     this.prevProj.copy(camera.projectionMatrix)
@@ -2515,7 +2520,7 @@ export class PostChain {
           })
         }
       })
-      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax, ditherOffset: u.ditherOffset }) : color.sample(p).rgb).toVar()
+      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax, warp: u.motionWarp, ditherOffset: u.ditherOffset }) : color.sample(p).rgb).toVar()
       return c
     })
     interface HdrPixelCtx {

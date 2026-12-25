@@ -5,11 +5,13 @@
  *
  *  - through: the view simply follows the vehicle through the opening. Where the far side can be
  *    seen through the opening the picture is whole from one side to the other.
- *  - seat: the view eases into the driver's seat on the way in and back out on the far side
- *    (ChaseCamera.approach).
- *  - warp: a brief blur along the line of travel over the moment of the crossing: a surge of the
- *    frame's own motion blur (PostChain.surge), so there is none where the level has no motion blur.
- *  - plain: nothing laid over it.
+ *  - seat: as through, and the view swings in behind and eases into the driver's seat on the way in,
+ *    through bodywork that clears for it, and back out on the far side (ChaseCamera.approach).
+ *  - warp: as through, with a brief blur out from the middle of the picture as the vehicle and then
+ *    the lens go through: a surge of the frame's own motion blur (PostChain.surge), so there is none
+ *    where the level has no motion blur.
+ *  - plain: nothing laid over it. The view goes to the far side with the vehicle, as every view does
+ *    where the level draws no far side.
  */
 import { defineParam } from '../../../shared/params'
 import { hasCreatorAccess } from '../../vehicles/available'

@@ -122,6 +122,8 @@ const PORTAL_SPARK_SPEC: SparkSpec = {
   bounce: 0.35,
 }
 const SPARK_CAP = 128
+/** Seconds the gas takes to clear for a lens left behind the opening its vehicle came out of, and to come back. */
+const CLEAR_SECONDS = 0.15
 /** Seconds a portal takes to tear open. It carries a vehicle from its first frame, as it always has. */
 const OPEN_SECONDS = 0.38
 
@@ -560,6 +562,7 @@ export class PortalGun implements System {
     }
     this.sparks.flush()
     if (this.pairs.size > 0) this.syncWorldTransforms()
+    this.clearBehind(safeDt)
     this.view.update(safeDt)
   }
 
@@ -646,6 +649,7 @@ export class PortalGun implements System {
     const passed: PortalPose = lead > 0
       ? { p: [exitLocal.p[0] + exitLocal.n[0] * lead, exitLocal.p[1] + exitLocal.n[1] * lead, exitLocal.p[2] + exitLocal.n[2] * lead], n: exitLocal.n, up: exitLocal.up }
       : exitLocal
+    this.cameOut = to
     this.hooks.onTransit?.(_crossTurn, passed, whole)
     return true
   }
@@ -831,6 +835,8 @@ export class PortalGun implements System {
 
   private removePortalMesh(portal: PlacedPortal): void {
     this.view.forget(portal)
+    portal.rig.uClear.value = 0
+    if (this.cameOut === portal) this.cameOut = null
     if (portal.pooled) {
       portal.mesh.visible = false
       if (portal.slot === 0) this.warmAInUse = false
@@ -869,6 +875,27 @@ export class PortalGun implements System {
       0.56 + altT * 0.34 + partnerCol.b * 0.25,
     )
   }
+
+  /**
+   * A chase view trails its vehicle, so after a crossing the lens can be left behind the opening the
+   * vehicle came out of, and the gas there would hide it. That opening is clear from behind until
+   * the lens is out as well. (A frame drawn from before the crossing never looks from there.)
+   */
+  private clearBehind(dt: number): void {
+    const out = this.cameOut
+    if (out) {
+      _tmpNormal.set(0, 0, 1).applyQuaternion(out.mesh.quaternion)
+      const depth = _tmpPos.copy(this.game.camera.position).sub(out.mesh.position).dot(_tmpNormal)
+      if (!(depth < 0) && !this.hooks.viewBefore?.()) this.cameOut = null
+    }
+    for (const pair of this.pairs.values()) for (const portal of [pair.a, pair.b]) {
+      if (!portal) continue
+      const clear = portal.rig.uClear, want = portal === this.cameOut ? 1 : 0
+      clear.value += Math.max(-dt / CLEAR_SECONDS, Math.min(dt / CLEAR_SECONDS, want - clear.value))
+    }
+  }
+  /** The opening the player's vehicle last came out of, until the lens is out of it too. */
+  private cameOut: PlacedPortal | null = null
 
   private syncWorldTransforms(): void {
     const vehicle = this.hooks.localVehicle()

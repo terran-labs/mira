@@ -469,7 +469,21 @@ export function setCurveOwner(mesh: Object3D, owner: Object3D): void {
 // while the render-group bend still follows the moving camera.
 const noRigid = new Vector4(0, 0, 0, 0)
 const rootFrames = new WeakMap<Object3D, { frame: number; now: Vector4; previous: Vector4 }>()
-function objectPivot(object: Object3D | null | undefined, frame: number, previous: boolean) {
+const turnedPivot = new Vector4(), turnedPoint = new Vector3()
+/**
+ * For the objects drawn next: the move that takes one that crossed an opening from where the last
+ * frame drew it to where this draw has it, null for none (CurvedVelocity.ts, #1075). Its last pivot
+ * goes through the same move as its last matrix, or its motion is measured between two bends.
+ */
+export function turnLastPivots(turn: Matrix4 | null): void { lastPivotTurn = turn }
+let lastPivotTurn: Matrix4 | null = null
+/**
+ * Where the rigid object that `object` belongs to is bent about: its own place in the world, now
+ * or as last frame drew it. Read afresh for every draw: a vehicle half way through an opening is
+ * drawn at both ends in one frame, and one bent about the other end was thrown clear of itself, by
+ * the square of the distance between the two over twice the planet's radius (#1075). Exported for tests.
+ */
+export function objectPivot(object: Object3D | null | undefined, frame: number, previous: boolean): Vector4 {
   // When rigidCurve is off (default), rigidEnabled == 0 masks root.w to 0 in every shader;
   // skip per-draw parent-chain traversal across scene, shadow, and reflection passes.
   if (!rigidCurve.value) return noRigid
@@ -481,14 +495,23 @@ function objectPivot(object: Object3D | null | undefined, frame: number, previou
     pose = { frame: -Infinity, now: new Vector4(), previous: new Vector4() }
     rootFrames.set(root, pose)
   }
+  const m = root.matrixWorld.elements
   if (pose.frame !== frame) {
     pose.previous.copy(pose.now)
-    const m = root.matrixWorld.elements
-    pose.now.set(m[12], m[13], m[14], 1)
-    if (pose.frame !== frame - 1) pose.previous.copy(pose.now)
+    if (pose.frame !== frame - 1) pose.previous.set(m[12], m[13], m[14], 1)
     pose.frame = frame
   }
-  return previous ? pose.previous : pose.now
+  // The frame's last draw leaves the place the next frame measures from: the frame's own scene.
+  pose.now.set(m[12], m[13], m[14], 1)
+  if (!previous) return pose.now
+  if (lastPivotTurn) {
+    const was = pose.previous, now = pose.now
+    const at = turnedPoint.set(was.x, was.y, was.z).applyMatrix4(lastPivotTurn)
+    if ((now.x - at.x) ** 2 + (now.y - at.y) ** 2 + (now.z - at.z) ** 2 < (now.x - was.x) ** 2 + (now.y - was.y) ** 2 + (now.z - was.z) ** 2) {
+      return turnedPivot.set(at.x, at.y, at.z, was.w)
+    }
+  }
+  return pose.previous
 }
 const currentRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }) => objectPivot(object, frameId, false))
 const previousRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }) => objectPivot(object, frameId, true))

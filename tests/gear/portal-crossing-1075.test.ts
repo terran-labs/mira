@@ -9,6 +9,7 @@
  * ordinary frame near the crossing, so retuning the vehicle or the camera moves the limit with it.
  */
 import { describe, expect, it } from 'vitest'
+import { shownOnTheWayIn } from '../../src/core/ChaseCamera'
 import { VEHICLE_KINDS } from '../../src/vehicles'
 import { printCrossing, traceCrossing, type CrossingSetup } from './portalCrossingTrace'
 
@@ -22,6 +23,9 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   // The view that stays on the near side until the lens itself has followed the vehicle through.
   { name: 'at speed, the view following through the opening', setup: { speed: 18, through: true, seconds: 2.5 } },
   { name: 'walking pace, the view following through the opening', setup: { speed: 1.5, through: true, seconds: 8 } },
+  // The same, with the lens in the driver's seat as the vehicle goes through.
+  { name: 'at speed, through the opening from the seat', setup: { speed: 18, through: true, seat: true, seconds: 2.5 } },
+  { name: 'walking pace, through the opening from the seat', setup: { speed: 1.5, through: true, seat: true, seconds: 8 } },
   // The player has turned the view and looks down on the vehicle. A view straight behind and level
   // is also where a reset camera lands, so these are the drives that tell a carry from a reset: the
   // first build handed the camera a matrix the gun had since reused, and only a browser showed it.
@@ -41,6 +45,17 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   ...VEHICLE_KINDS.filter(({ kind }) => kind !== 'buggy').map(({ kind }) => ({ name: `the ${kind}, at speed on the ground`, setup: { speed: 12, kind } })),
   { name: 'the jet, in level flight', setup: { speed: 60, kind: 'jet' as const, height: 40 } },
 ]
+
+describe('the way into the driver\'s seat (#1075)', () => {
+  // The bug this catches: the lens ploughed through the bodywork with the body still solid.
+  it('clears the bodywork while the lens is in it, and shows the ride view its own share in the seat', () => {
+    for (const reach of [1.2, 2.5, 9]) for (const ride of [0, 40, 100]) {
+      expect(shownOnTheWayIn(reach * 3, reach, ride)).toBe(100)
+      expect(shownOnTheWayIn(0, reach, ride)).toBe(ride)
+      expect(shownOnTheWayIn(reach * 0.5, reach, ride)).toBe(0)
+    }
+  })
+})
 
 describe('a portal crossing has no jump in the vehicle or the camera (#1075)', () => {
   for (const drive of drives) {
@@ -70,6 +85,8 @@ describe('a portal crossing has no jump in the vehicle or the camera (#1075)', (
         // Frames were drawn from before the crossing for a while, and the one the lens came out on
         // is no step in where the picture is drawn from.
         expect(trace.out, 'the lens followed the vehicle through').toBeGreaterThan(trace.at)
+        // Easing out of the seat at a walk, the lens once went back in behind the opening it had come out of.
+        expect(trace.backIn, 'the lens stays out').toBeLessThanOrEqual(0.01)
         const emerge = trace.emerge!, there = trace.ordinaryOut
         expect(emerge.camera, 'camera position as the lens comes out').toBeLessThanOrEqual(there.camera * 2 + 1e-3)
         expect(emerge.view, 'camera view as the lens comes out').toBeLessThanOrEqual(there.view * 2 + 0.01)

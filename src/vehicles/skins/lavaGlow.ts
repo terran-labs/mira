@@ -1,4 +1,5 @@
 import {hotExposureNode} from './hotExposure'
+import { movedInFrame } from '../../core/movedInFrame'
 import * as T from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
 import {Fn,If,float,positionWorld,renderGroup,uniform,vec3} from 'three/tsl'
@@ -89,17 +90,19 @@ export const drawOwner=(object:T.Object3D|undefined|null):T.Object3D|null=>{
 // (almost always): no plane, and the glow is zero by heat anyway. A hot vehicle's plane is worked
 // out once per frame (its world position and rotation walk the parent chain) and reused by all
 // its meshes and passes.
-const planes=new WeakMap<T.Object3D,{frame:number;value:T.Vector4}>()
+const planes=new WeakMap<T.Object3D,{frame:number;places:number;value:T.Vector4}>()
 let lastPlaneVehicle:T.Object3D|null=null
 let lastPlaneFrameId=-1
+let lastPlanePlaces=-1
 let lastPlaneResult:T.Vector4=noPlane
 function sharedPlane(vehicle:T.Object3D|null,frame:number):T.Vector4 {
  if(!vehicle||!((vehicle.userData.vehicleHeat as LiquidState).heat>0))return noPlane
- if(vehicle===lastPlaneVehicle&&frame===lastPlaneFrameId)return lastPlaneResult
+ const places=movedInFrame.places
+ if(vehicle===lastPlaneVehicle&&frame===lastPlaneFrameId&&places===lastPlanePlaces)return lastPlaneResult
  let cached=planes.get(vehicle)
- if(!cached){cached={frame:-1,value:new T.Vector4()};planes.set(vehicle,cached)}
- if(cached.frame!==frame){planeOf(vehicle,cached.value);cached.frame=frame}
- lastPlaneVehicle=vehicle;lastPlaneFrameId=frame;lastPlaneResult=cached.value
+ if(!cached){cached={frame:-1,places:-1,value:new T.Vector4()};planes.set(vehicle,cached)}
+ if(cached.frame!==frame||cached.places!==places){planeOf(vehicle,cached.value);cached.frame=frame;cached.places=places}
+ lastPlaneVehicle=vehicle;lastPlaneFrameId=frame;lastPlanePlaces=places;lastPlaneResult=cached.value
  return cached.value
 }
 let shared:Node<'vec3'>|null=null

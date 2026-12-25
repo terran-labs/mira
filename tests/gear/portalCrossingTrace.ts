@@ -68,6 +68,8 @@ export interface CrossingTrace {
   ordinary: CrossingJolt
   /** The largest step in the second after the crossing, the camera settling again. */
   after: CrossingJolt
+  /** The furthest the lens went back in behind the opening after it had come out, metres. 0 when it never did. */
+  backIn: number
   /** Index of the first frame drawn from the far side after frames drawn from before, or -1. */
   out: number
   /** The step onto that frame, and the largest ordinary step in the half second either side of it. */
@@ -121,6 +123,8 @@ export interface CrossingSetup {
    * Replaces onTransit and onApproach.
    */
   through?: boolean
+  /** With `through`: the lens eases into the driver's seat on the way in as well, and back out (ChaseCamera.approach). */
+  seat?: boolean
   /** Wire the camera the way the game does (main.ts). Given the gun's own arguments. */
   onTransit?: (chase: ChaseCamera, turn: THREE.Matrix4, exit: PortalPose) => void
   /** The gun's prediction each step: seconds to the crossing ahead, or null. */
@@ -237,7 +241,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       else setup.onTransit?.(chase, turn, out)
     },
     // As the game wires it (main.ts): whatever the view, the camera is told a crossing is due.
-    onApproach: seconds => { chase.crossingAhead(seconds); if (setup.through) chase.trail(seconds); else setup.onApproach?.(chase, seconds) },
+    onApproach: seconds => { chase.crossingAhead(seconds); if (setup.through) { chase.trail(seconds); if (setup.seat) chase.approach(seconds) } else setup.onApproach?.(chase, seconds) },
   })
 
   const frames: TraceFrame[] = []
@@ -294,8 +298,10 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     }
     let out = -1
     for (let i = Math.max(1, at); i < frames.length && out < 0; i++) if (frames[i - 1].before && !frames[i].before) out = i
+    const lens = (r: TraceFrame) => r.cam.clone().sub(pA).dot(nA)
     return {
       frames, at,
+      backIn: out < 0 ? 0 : Math.max(0, ...frames.slice(out).map(lens)),
       jolt: at >= 2 ? step(frames, at) : null,
       ordinary: largest(frames, at - 30, at + 30, at),
       after: largest(frames, at + 2, at + 60, -1),

@@ -38,6 +38,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { SceneViewRequest, SceneViewSource } from '../../fx/post/sceneView'
+import { movedInFrame } from '../../core/movedInFrame'
 import { copyCurveState, rigidCurveMatrix } from '../../world/curve'
 import { cameraInLava, cameraInWater } from '../../world/water/daylight'
 import { portalViewSize } from './looks'
@@ -190,6 +191,7 @@ export class PortalView implements SceneViewSource {
     hull.position.applyMatrix4(by)
     hull.quaternion.premultiply(spin.setFromRotationMatrix(by))
     hull.updateMatrixWorld(true)
+    movedInFrame.places++
   }
 
   private unmove(): void {
@@ -198,6 +200,7 @@ export class PortalView implements SceneViewSource {
     this.moved = null
     hull.position.copy(this.trueAt); hull.quaternion.copy(this.trueTurn)
     hull.updateMatrixWorld(true)
+    movedInFrame.places++
   }
 
   sceneViewEnd(): void { this.unmove() }

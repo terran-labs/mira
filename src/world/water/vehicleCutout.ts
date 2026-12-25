@@ -23,6 +23,7 @@
  * vehicle) builds nothing in play. Off, the shader skips the test and draws what it always drew.
  */
 import { Matrix4, Vector4 } from 'three/webgpu'
+import { movedInFrame } from '../../core/movedInFrame'
 import { abs, Discard, float, Fn, If, length, max, renderGroup, uniform, vec3, vec4 } from 'three/tsl'
 import { waterVehicleCutout } from './params'
 
@@ -197,12 +198,13 @@ export function isInsideActiveCockpit(wx: number, wy: number, wz: number, margin
 
 /** Once a frame, whichever uniform is asked first. Exported for tests. */
 export function refreshCutout(frameId: number): { inverse: Matrix4; box: Vector4; offset: Vector4 } {
-  if (frameId === refreshed) return state
-  refreshed = frameId
+  if (frameId === refreshed && refreshedPlaces === movedInFrame.places) return state
+  refreshed = frameId; refreshedPlaces = movedInFrame.places
   syncCutout()
   return state
 }
 const state = { inverse, box, offset }
+let refreshedPlaces = -1
 
 type Frame = { frameId: number }
 /** The vehicle's inverse world matrix. */

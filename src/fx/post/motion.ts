@@ -31,6 +31,11 @@ export interface MotionUniforms {
   nearFade: N
   /** Longest smear, as a fraction of the screen. */
   maxBlur: N
+  /**
+   * A time warp (PostChain.surge): how far each point is drawn out from the middle of the screen, as
+   * a share of its distance from there. It needs no motion, and takes in the sky. 0 for none.
+   */
+  warp?: N
   /** Optional per-frame 2D IGN offset so motion jitter never locks to screen glass (#667). */
   ditherOffset?: N
 }
@@ -46,10 +51,12 @@ const MIN_MOTION_LEN2 = 0.0008 * 0.0008
 export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniforms): N {
   return Fn(() => {
     const c = colorTex.sample(uvN).level(float(0)).rgb.toVar()
-    If(u.amount.greaterThan(0.001), () => {
+    const warping = u.warp ? u.warp.greaterThan(0.001) : null
+    If(warping ? u.amount.greaterThan(0.001).or(warping) : u.amount.greaterThan(0.001), () => {
       const depth = depthTex.sample(uvN).level(float(0)).r.toVar()
       // Open sky is a smooth analytic gradient; skip 10 full-res texture fetches per sky pixel.
-      If(depth.lessThan(0.99995), () => {
+      const solid = depth.lessThan(0.99995)
+      If(warping ? solid.or(warping) : solid, () => {
         const motion = vec2(0).toVar()
         const assignDepthMotion = () => {
           const view = getViewPosition(uvN, depth, u.projInv).toVar()
@@ -69,7 +76,8 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
             motion.assign(uvN.sub(prevUv).mul(near))
           })
         }
-        if (u.velocityTex) {
+        const assignMotion = () => {
+          if (!u.velocityTex) { assignDepthMotion(); return }
           const rawVel = u.velocityTex.sample(uvN).level(float(0)).xy.toVar()
           // REJECT_HISTORY_VELOCITY (= 4) marks procedural vertices/sprites; skip depth reprojection on valid MRT pixels.
           const velValid = max(abs(rawVel.x), abs(rawVel.y)).lessThan(2.5)
@@ -78,10 +86,11 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
           }).Else(() => {
             assignDepthMotion()
           })
-        } else {
-          assignDepthMotion()
         }
+        if (warping) If(solid, assignMotion)
+        else assignMotion()
         motion.mulAssign(u.amount)
+        if (u.warp) motion.addAssign(uvN.sub(0.5).mul(u.warp))
         const len2 = dot(motion, motion).toVar()
         // Skip sqrt, clamp divide, IGN, and all 10 texture taps on stationary/slow pixels.
         If(len2.greaterThan(MIN_MOTION_LEN2), () => {

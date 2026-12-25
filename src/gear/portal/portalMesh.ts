@@ -164,6 +164,8 @@ export interface PortalMaterialRig {
   readonly uLinked: { value: number }
   /** 0 shut to 1 open: how far the tear has spread. */
   readonly uOpen: { value: number }
+  /** 1 while the player's lens is still behind this opening after its vehicle came out of it: from there the gas is clear. */
+  readonly uClear: { value: number }
   /** 0 gas only to 1 the far side shown: eased by PortalView. */
   readonly uView: { value: number }
   /** Where the disc lies in the picture: (scale x, scale y, offset x, offset y) from the disc's own -1..1. */
@@ -192,6 +194,7 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
 
   const uOpen = uniform(1.0)
   const uView = uniform(0.0)
+  const uClear = uniform(0.0)
   const uWindow = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
   // Kept apart: texture nodes that start with the same texture are built as one, and the disc then
   // read the far side's colours as its motion.
@@ -248,7 +251,7 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
         const lipLight = uColor.mul(burn.mul(burn).mul(float(1.1).add(float(1).sub(spread).mul(5))))
         const light = gas.add(beyond).add(lipLight).mul(mix(float(0.7), float(1), uLinked))
         // Mostly solid: against a bright sky a thin throat is only a tint on it.
-        const cover = mix(float(0.84), float(0.94), uLinked).add(near.mul(0.05)).mul(inside)
+        const cover = mix(float(0.84), float(0.94), uLinked).add(near.mul(0.05)).mul(inside).mul(float(1).sub(uClear.mul(step(eye.z, 0))))
         out.assign(vec4(light, cover.clamp(0, 0.97)))
         // The far side itself, from the front only. The gas keeps the lip and a faint veil.
         const see = uView.mul(portalViewGate).mul(step(0, eye.z)).mul(inside).mul(float(1).sub(smoothstep(lip.sub(0.3), lip.sub(0.04), r))).toVar()
@@ -321,5 +324,5 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   })()
   giveMotion(material, motionOver)
 
-  return { material, uTime, uColor, uDestTint, uLinked, uOpen, uView, uWindow, picture, motion, uMoving, uWindowWas, uNow, uWas }
+  return { material, uTime, uColor, uDestTint, uLinked, uOpen, uClear, uView, uWindow, picture, motion, uMoving, uWindowWas, uNow, uWas }
 }

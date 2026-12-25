@@ -123,8 +123,18 @@ export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
 export const camSeatEase = number('seatEase', 'Seat ease round a crossing (s)', 1.1, 0, 4, 0.05)
 /** A crossing predicted no further off than this, and then no longer predicted, is taken to have happened: a few physics steps. */
 const SEAT_TURN_SECONDS = 0.06
-/** Past this share of the way into the seat the vehicle is shown as the ride view shows it. */
-const SEAT_AS_RIDE = 0.9
+/**
+ * How much of the vehicle is seen with the lens `away` metres from its seat, on the way in or out
+ * (ChaseCamera.approach), percent: all of it from outside its hull (`reach`, metres), none while the
+ * lens passes through the bodywork, and `ride`, what the ride view shows, once it is in the seat.
+ */
+export function shownOnTheWayIn(away: number, reach: number, ride: number): number {
+  const ease = (from: number, to: number) => { const t = Math.max(0, Math.min(1, (away - from) / (to - from))); return t * t * (3 - 2 * t) }
+  return Math.max(100 * ease(0.6 * reach, 1.2 * reach), ride * (1 - ease(0.05, 0.4)))
+}
+/** The lens leaves the seat no further than this behind the opening's own plane, metres out of it, and is held there this long at most, seconds. */
+const SEAT_OUT = 0.15
+const SEAT_HOLD_SECONDS = 8
 export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
 const referenceTangent = Math.tan(35 * Math.PI / 180)
 export const opticalZoom = (fov: number) => referenceTangent / Math.tan(fov * Math.PI / 360)
@@ -998,6 +1008,10 @@ export class ChaseCamera implements System {
   private crossDue: number | null = null
   private seatDueWas: number | null = null
   private seatWeight = 0
+  /** The vehicle was carried with the lens in the seat, and the chase view is not yet out past the opening (seatFloor). */
+  private seatHeld = false
+  /** How much of the vehicle is seen while the lens is on its way in or out, percent (shownOnTheWayIn). */
+  private seatShown = 100
   private readonly seatAt = new THREE.Vector3()
   /** The chase view's own pose under whatever shaped the drawn one (the seat ease, the trail, a frame drawn from before a carry), given back to it before it next updates. */
   private readonly seatOwn = { position: new THREE.Vector3(), turn: new THREE.Quaternion(), fov: 0, near: 0, live: false }
@@ -1187,6 +1201,7 @@ export class ChaseCamera implements System {
     this.lastTeleportVehicle = vehicle
     this.lastTeleportSeq = vehicle?.teleportSeq ?? 0
     this.passing = Boolean(exit)
+    this.seatHeld = Boolean(exit) && this.seatWeight > 0.5
     // A frame drawn from before an earlier carry cannot also be drawn from before this one.
     if (this.passThrough) this.endPass(false)
     if (exit) {
@@ -1231,8 +1246,9 @@ export class ChaseCamera implements System {
   /** Everything laid over the chase view's own pose for the frame about to be drawn. */
   private shapeDrawn(dt: number): void {
     this.seatOwn.live = false
-    this.easeToSeat(dt)
+    // Round behind first, then in from there: the seat is entered looking the way the vehicle goes.
     this.easeToTrail(dt)
+    this.easeToSeat(dt)
     this.drawBefore()
   }
 
@@ -1366,6 +1382,7 @@ export class ChaseCamera implements System {
   private easeToSeat(dt: number): void {
     const own = this.seatOwn
     if (this.held) return
+    this.seatShown = 100
     const camera = this.game.camera, target = this.target
     const vehicle = target && this.vehicle?.object === target ? this.vehicle : null
     const lead = camSeatEase.value
@@ -1381,16 +1398,35 @@ export class ChaseCamera implements System {
       this.seatWeight = clamp(1 - Math.max(0, dt - was) / lead, 0, 1)
     } else if (wanted > this.seatWeight) this.seatWeight = Math.min(wanted, this.seatWeight + 2 * dt / lead)
     else this.seatWeight = Math.max(wanted, this.seatWeight - dt / lead)
-    if (!(this.seatWeight > 0) || !target || !vehicle) return
-    this.keepOwn()
-    const w = this.seatWeight * this.seatWeight * (3 - 2 * this.seatWeight)
+    if (!able) this.seatHeld = false
+    if (!(this.seatWeight > 0 || this.seatHeld) || !target || !vehicle) return
     const ride = vehicle.ridePosition ?? vehicle.ridePos
     if (ride) ride.getWorldPosition(this.seatAt)
     else this.seatAt.set(0, camRideHeight.value, 0).applyQuaternion(target.quaternion).add(target.position)
+    const w = Math.max(this.seatWeight * this.seatWeight * (3 - 2 * this.seatWeight), this.seatFloor())
+    if (!(w > 0)) return
+    this.keepOwn()
     camera.position.lerp(this.seatAt, w)
+    this.seatShown = shownOnTheWayIn(camera.position.distanceTo(this.seatAt), Math.max(1.2, vehicle.hullPlanRadius?.() ?? 0), rideVehicleVisibility.value)
     camera.fov = THREE.MathUtils.lerp(own.fov, camRideFov.value, w)
     camera.near = THREE.MathUtils.lerp(own.near, 0.1, w)
     camera.updateProjectionMatrix()
+  }
+
+  /**
+   * How far into the seat the lens must stay after a crossing taken from it, 0 to 1. The chase view
+   * is still behind the opening the vehicle came out of, and easing straight back to it would take
+   * the lens back in. It stands just out of the opening instead, while the vehicle drives on ahead,
+   * until the chase view itself is out. Not for ever, if the vehicle stops in the doorway.
+   */
+  private seatFloor(): number {
+    if (!this.seatHeld) return 0
+    const p = this.passPoint, n = this.passNormal, c = this.game.camera.position, s = this.seatAt
+    const chase = (c.x - p.x) * n.x + (c.y - p.y) * n.y + (c.z - p.z) * n.z
+    const seat = (s.x - p.x) * n.x + (s.y - p.y) * n.y + (s.z - p.z) * n.z
+    const left = 1 - clamp((this.elapsed - this.passingSince - SEAT_HOLD_SECONDS) / 1.5, 0, 1)
+    if (chase >= SEAT_OUT || !(left > 0)) { this.seatHeld = false; return 0 }
+    return seat <= SEAT_OUT ? left : clamp((SEAT_OUT - chase) / (seat - chase), 0, 1) * left
   }
 
   /** True while the lens has not yet come out past the plane its vehicle was carried out of. */
@@ -2560,8 +2596,8 @@ export class ChaseCamera implements System {
         }
       }
     }
-    if ((mode === CAMERA_MODE.ride || this.seatWeight > SEAT_AS_RIDE) && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
-      const visibility = rideVehicleVisibility.value
+    if ((mode === CAMERA_MODE.ride || this.seatShown < 100) && !this.scopeHeld && vehicle && !vehicle.object.userData.materializing) {
+      const visibility = mode === CAMERA_MODE.ride ? rideVehicleVisibility.value : this.seatShown
       this.setRideHidden(visibility === 0 ? vehicle : undefined)
       this.rideLook?.apply(visibility)
     } else {

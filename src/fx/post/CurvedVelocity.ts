@@ -1,6 +1,6 @@
 import { Matrix4, Vector3, VelocityNode, type NodeFrame, type NodeBuilder } from 'three/webgpu'
 import { cameraViewMatrix, dot, float, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
-import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
+import { batchCurvePivot, copyCurveState, curveWorldOffset, turnLastPivots } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
 export const REJECT_HISTORY_VELOCITY = 4
@@ -55,6 +55,7 @@ export class CurvedVelocity extends VelocityNode {
   override update(frame: NodeFrame): undefined {
     super.update(frame)
     if (this.sideView) {
+      turnLastPivots(this.sideTurn)
       if (this.sideTurn && frame.object) this.followed(frame.object.matrixWorld, this.sideTurn)
       return undefined
     }
@@ -72,6 +73,7 @@ export class CurvedVelocity extends VelocityNode {
         this.previousState.x = at.x; this.previousState.y = at.z
       }
     }
+    turnLastPivots(this.carryFrame === frame.frameId ? this.carryTurn : null)
     if (this.carryFrame === frame.frameId && frame.object) {
       // Carried with the camera, or part of the world that stayed? Whichever leaves it nearer to
       // where it is now. The world's own objects have not moved at all.
