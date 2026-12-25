@@ -295,12 +295,15 @@ const ARM_COST = .2
 /** The shape of the screen the picture is planned for when the link's world does not say: a desktop window, width over height. */
 export const MEET_ASPECT = 1.6
 /**
- * Where the animal's middle shows: this share of the picture's width from the left. A third: left of
- * the vehicle, and right of the map, which has the lowest fifth of a desktop's picture out to 13%
- * across (preview round 19, 24 December 2026: at 29% a slide of the camera put a bear at 18% and a
- * deer under the map). And the share of the picture's height an animal stands.
+ * Where the animal's middle shows: this share of the picture's width from the left. Left of the
+ * vehicle, and right of the map, which has the lowest fifth of a desktop's picture out to 13%
+ * across. Not a third: that much nearer the vehicle's line, a vehicle kept eight metres off a
+ * Yeti has no place inside the longest arm, and the Yeti is a twelfth of the height and not a
+ * tenth (24 December 2026). What put a bear at 18% in preview round 19 was the camera turning
+ * with a slide, which the link's hold on the line cures (core/linkCamera.ts), not the place.
+ * And the share of the picture's height an animal stands.
  */
-export const MEET_AT = 1 / 3, MEET_SHARE = .1
+export const MEET_AT = .29, MEET_SHARE = .1
 /**
  * How high in the picture an animal's feet stand at the least, as a share of its height from the
  * bottom: on a screen wider than tall, over the map; on a phone held upright, over the drag ring,
@@ -326,7 +329,7 @@ export const MEET_CAMERA_RISE = .15, MEET_RIDE = .6
 export const meetCameraUp = (arm: number = MEET_CAMERA_BACK): number => Math.max(MEET_CAMERA_UP, MEET_RIDE + MEET_CAMERA_RISE * arm)
 /**
  * The tangent of the angle left of the camera's line that puts an animal `MEET_AT` across a
- * screen of that shape: 24 degrees on a desktop. Never less than 17 degrees, which is clear of
+ * screen of that shape: 29 degrees on a desktop. Never less than 17 degrees, which is clear of
  * the hull (the rear wheels of the widest vehicle reach 15), and never more than six tenths of
  * the way to the edge, so a phone held upright still has the whole animal. An animal met in the
  * foreground (`fore`: one that says how tall it is, nearer the camera than the vehicle) has no

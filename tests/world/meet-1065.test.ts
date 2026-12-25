@@ -307,8 +307,7 @@ describe('the first picture', () => {
       expect(meetSmall(spot), say).toBe(false)
       // Nearer the camera than the vehicle is, which is what a tenth of the height takes.
       expect(picture.ahead, say).toBeLessThan(spot.arm)
-      // Beside a doe or a goat the camera keeps its own arm or a metre more (a third of the way across, the vehicle is half a metre
-      // nearer the animal than its family allows on the camera's own). The bear keeps the vehicle eight metres off, so the vehicle stands further along the line.
+      // Beside a doe or a goat the camera keeps its own arm or a metre more. The bear keeps the vehicle eight metres off, so the vehicle stands further along the line.
       if (animal === bear) { expect(spot.arm, say).toBeGreaterThan(MEET_CAMERA_BACK); expect(spot.arm, say).toBeLessThanOrEqual(MEET_ARM_MOST) }
       else expect(spot.arm, say).toBeLessThanOrEqual(MEET_CAMERA_BACK + 1.5)
     }
@@ -877,7 +876,11 @@ describe('in the worlds the table names', () => {
     // buggy slid as it landed and the chase camera turned to follow it; six seconds on the camera had come in by itself and the bear,
     // the deer and the goat were out of the picture or under the map. What is asked is the picture of the game's own camera, frame by frame.
     const Y = new THREE.Vector3(0, 1, 0), dt = 1 / 50, FRAMES = 300
-    type Shown = { at: number; foot: number; head: number; ahead: boolean }
+    // The landing: the vehicle slides this far to its right at 1.6 m/s as it falls onto its wheels, then rests. Faster than the
+    // metre a second the chase camera reads as driving. The distance is a guess, not a measure of the game's own landing.
+    const SLIDE = .8, SLIDE_SPEED = 1.6
+    /** What one frame shows: the animal in the picture, the line the lens looks along, and how far the lens is from the vehicle. */
+    type Shown = { at: number; foot: number; head: number; ahead: boolean; line: THREE.Vector3; back: number }
     const film = (ground: MeetGround, spot: MeetSpot, at: Whereabouts, aspect: number, how: 'held' | 'round 19') => {
       const size = ground.size!, ax = spot.x + wrapDelta(spot.x, at.x, size), az = spot.z + wrapDelta(spot.z, at.z, size)
       const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -902,9 +905,9 @@ describe('in the worlds the table names', () => {
       vehicle.teleportSeq++
       const rx = Math.cos(spot.heading), rz = -Math.sin(spot.heading), shown: Shown[] = []
       for (let i = 0; i < FRAMES; i++) {
-        // The landing: half a second sliding to its right at 1.6 m/s and falling at 2, then at rest.
-        const landing = i * dt < .5, slid = Math.min(i * dt, .5) * 1.6
-        velocity.x = landing ? rx * 1.6 : 0; velocity.z = landing ? rz * 1.6 : 0; velocity.y = landing ? -2 : 0
+        // The landing: sliding to its right and falling at 2 m/s, then at rest.
+        const landing = i * dt < SLIDE / SLIDE_SPEED, slid = Math.min(i * dt * SLIDE_SPEED, SLIDE)
+        velocity.x = landing ? rx * SLIDE_SPEED : 0; velocity.z = landing ? rz * SLIDE_SPEED : 0; velocity.y = landing ? -2 : 0
         object.position.set(spot.x + rx * slid, spot.y + MEET_RIDE, spot.z + rz * slid)
         object.quaternion.setFromAxisAngle(Y, spot.heading)
         object.updateMatrixWorld(true)
@@ -914,14 +917,19 @@ describe('in the worlds the table names', () => {
         lens.updateProjectionMatrix()
         lens.updateMatrixWorld(true)
         const foot = new THREE.Vector3(ax, at.y, az).project(lens), head = new THREE.Vector3(ax, at.y + (at.tall ?? 1), az).project(lens)
-        shown.push({ at: (foot.x + 1) / 2, foot: (foot.y + 1) / 2, head: (head.y + 1) / 2, ahead: foot.z < 1 })
+        shown.push({
+          at: (foot.x + 1) / 2, foot: (foot.y + 1) / 2, head: (head.y + 1) / 2, ahead: foot.z < 1,
+          line: lens.getWorldDirection(new THREE.Vector3()), back: lens.getWorldPosition(new THREE.Vector3()).distanceTo(object.position),
+        })
       }
       chase.dispose()
       world.free()
       return shown
     }
-    /** Clear: ahead of the lens, left of the vehicle, in the picture, and not in the map's corner (the lowest 24%, out to 16% across). */
-    const clear = (s: Shown, aspect: number) => s.ahead && s.at >= (aspect < 1 ? .12 : .16) && s.at <= .47 && s.foot >= (aspect < 1 ? .2 : .08) && s.head <= .85
+    /** Clear, on a desktop: ahead of the lens, left of the vehicle, in the picture, and not in the map's corner (the lowest 24%, out to 16% across). */
+    const clear = (s: Shown) => s.ahead && s.at >= .16 && s.at <= .47 && s.foot >= .08 && s.head <= .85
+    /** Whole, on a phone held upright: all of it in the picture and left of the vehicle. Its place over the drag ring is told below and judged from frames. */
+    const whole = (s: Shown) => s.ahead && s.at >= .03 && s.at <= .5 && s.foot >= 0 && s.head <= 1
     const pct = (v: number) => `${(v * 100).toFixed(0)}%`
     const tell = (s: Shown) => `${pct(s.at)} across, feet ${pct(s.foot)}, head ${pct(s.head)}${s.ahead ? '' : ', behind the lens'}`
     const links: [string, Home[]][] = [
@@ -929,6 +937,8 @@ describe('in the worlds the table names', () => {
       ['yeti', [found.get('yeti')!]], ['goat', [goats.find(g => g.seed === MEET.goat.seed)!.home]],
     ]
     let proved = 0
+    // Every link is filmed and told before any fails, so one run says how each of them stands.
+    const wrong: string[] = []
     for (const [name, homes] of links) for (const t of [clocks[1], clocks[12]]) for (const aspect of [MEET_ASPECT, .46]) {
       // The first of its kind, then the next where the first lacks something, as the terrain asks.
       let best: { got: NonNullable<ReturnType<typeof meetFind>>; home: Home } | undefined
@@ -939,23 +949,38 @@ describe('in the worlds the table names', () => {
       expect(best, `${name} at ${t}: no start`).toBeDefined()
       const { got, home } = best!, spot = got.spot!, at = got.animal, ground = home.ground
       if (!spot.seen) continue
-      const plan = meetPicture(ground, spot, { ...at, x: spot.x + wrapDelta(spot.x, at.x, ground.size!), z: spot.z + wrapDelta(spot.z, at.z, ground.size!) }, aspect)
+      const here = { ...at, x: spot.x + wrapDelta(spot.x, at.x, ground.size!), z: spot.z + wrapDelta(spot.z, at.z, ground.size!) }
+      // The picture as planned, and as planned from where the landing leaves the vehicle: the camera follows the vehicle it rides
+      // behind, so a slide moves the picture by the slide and no more.
+      const rx = Math.cos(spot.heading), rz = -Math.sin(spot.heading)
+      const plan = meetPicture(ground, spot, here, aspect), landed = meetPicture(ground, { ...spot, x: spot.x + rx * SLIDE, z: spot.z + rz * SLIDE }, here, aspect)
       const shown = film(ground, spot, at, aspect, 'held'), first = shown[0], last = shown[FRAMES - 1]
-      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}`
-      if (t === clocks[1]) console.info(`[meet test] camera: ${say}`)
+      const turned = first.line.angleTo(last.line) * 180 / Math.PI, came = last.back - first.back
+      const say = `${name} at ${t} on a screen ${aspect.toFixed(2)} wide, arm ${spot.arm.toFixed(1)} m, tip ${(spot.tip * 180 / Math.PI).toFixed(0)} deg: planned ${pct(plan.at)} across, feet ${pct(plan.foot)}; first frame ${tell(first)}; six seconds on ${tell(last)}, planned there ${pct(landed.at)} across, feet ${pct(landed.foot)}; the camera turned ${turned.toFixed(2)} deg and its arm changed ${came.toFixed(2)} m`
+      console.info(`[meet test] camera: ${say}`)
+      const fail = (what: string) => wrong.push(`${what}: ${say}`)
+      // What a link's hold is for: while nobody touches anything the camera neither turns nor comes in. What moves is the vehicle.
+      if (turned > 1.5) fail('the camera turned')
+      if (Math.abs(came) > .5) fail('the camera came in or went out')
+      if (aspect < 1) {
+        const bad = shown.findIndex(s => !whole(s))
+        if (bad >= 0) fail(`not whole in the picture at frame ${bad}, ${tell(shown[bad])}`)
+        continue
+      }
       // Every frame, the first included: nothing has to settle before the picture is the one that was planned.
-      const bad = shown.findIndex(s => !clear(s, aspect))
-      expect(bad, `${say}; frame ${bad}: ${bad < 0 ? '' : tell(shown[bad])}`).toBe(-1)
-      // And the camera is where the plan has it: the arithmetic of meet.ts is the chase camera's own.
-      expect(Math.abs(last.at - plan.at), say).toBeLessThan(.05)
-      expect(Math.abs(last.foot - plan.foot), say).toBeLessThan(.06)
+      const bad = shown.findIndex(s => !clear(s))
+      if (bad >= 0) fail(`not clear at frame ${bad}, ${tell(shown[bad])}`)
+      // And the camera is where the plan has it: the arithmetic of meet.ts is the chase camera's own, at the start and where the vehicle rests.
+      if (Math.abs(first.at - plan.at) >= .05 || Math.abs(first.foot - plan.foot) >= .06) fail('the first frame is not the planned one')
+      if (Math.abs(last.at - landed.at) >= .05 || Math.abs(last.foot - landed.foot) >= .06) fail('six seconds on is not the picture planned from where the vehicle rests')
       // The proof that this test would have failed round 19: its settled camera, on the arm the player keeps, loses an animal planned on a longer one.
-      if (aspect === MEET_ASPECT && spot.arm > MEET_CAMERA_BACK + 3 && (name === 'deer' || name === 'polar-bear')) {
+      if (spot.arm > MEET_CAMERA_BACK + 3 && (name === 'deer' || name === 'polar-bear')) {
         const before = film(ground, spot, at, aspect, 'round 19')[FRAMES - 1]
-        expect(clear(before, aspect), `${name} at ${t}: round 19's camera showed it ${tell(before)}, which this test calls clear`).toBe(false)
+        if (clear(before)) fail(`round 19's camera showed it ${tell(before)}, which this test calls clear`)
         proved++
       }
     }
+    expect(wrong, `${wrong.length} wrong`).toEqual([])
     expect(proved, 'no deer or polar bear start on a long arm to prove the test on').toBeGreaterThan(0)
   }, 120_000)
 

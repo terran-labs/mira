@@ -43,7 +43,7 @@ import { resolveVehicleConfig } from './vehicles/configs'
 import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
-import { linkCameraHold } from './core/linkCamera'
+import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
 import { startFlashCounter } from './ui/flashCounter'
@@ -119,7 +119,8 @@ async function main(): Promise<void> {
   if (linkStart.afloat && !query.has('vehicle')) query.set('vehicle', MEET_BOAT)
   // A link's start was chosen for what the chase camera shows: its line, tip and arm are held by the
   // camera from the placement until the player looks, zooms or drives off (core/linkCamera.ts).
-  const linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0)
+  // Made at the first link start: the camera is made further down, after the vehicle it follows.
+  let linkHold: LinkCameraHold | undefined
   const arrivalStart = () => {
     const net = hostControls()
     const start = linkStart.take({
@@ -130,11 +131,11 @@ async function main(): Promise<void> {
       // The shape of this screen: the animal is put where it shows left of the vehicle on it.
       aspect: game.camera.aspect,
     })
-    if (start) linkHold.take(start, slot.current.teleportSeq)
+    if (start) (linkHold ??= linkCameraHold(camera, () => terrain.wrapSize ?? 0)).take(start, slot.current.teleportSeq)
     return start
   }
   const turnLinkCamera = (dt: number) => {
-    if (!linkHold.held) return
+    if (!linkHold?.held) return
     const p = slot.current.body.translation()
     linkHold.step(dt, slot.current.teleportSeq, p.x, p.z)
   }
