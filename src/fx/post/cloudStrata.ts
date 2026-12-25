@@ -1366,7 +1366,7 @@ export function cloudVolumeStrata(
             // Fade erosion as the pixel grows across the fine wisps. The larger
             // of the two widths wins so grazing rays aren't softened twice.
             const across = clamp(distance.mul(pixelAngle).sub(4).mul(1 / 60), 0, 0.2).mul(footprint)
-            const sample = sampleDensityFull(point, max(stepBlur, across)).toVar()
+            const sample: N = sampleDensityFull(point, max(stepBlur, across)).toVar()
             const rho = sample.x
             const accumSample = () => {
               const h = sample.y
