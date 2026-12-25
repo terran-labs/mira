@@ -986,6 +986,8 @@ export class ChaseCamera implements System {
   private readonly carryView = new THREE.Quaternion()
   /** Seconds to the crossing ahead, or null (see `approach`); how far into the seat the view is, 0 to 1. */
   private seatDue: number | null = null
+  /** Seconds until the vehicle is carried through an opening on its present path, or null (crossingAhead). */
+  private crossDue: number | null = null
   private seatDueWas: number | null = null
   private seatWeight = 0
   private readonly seatAt = new THREE.Vector3()
@@ -1340,6 +1342,18 @@ export class ChaseCamera implements System {
    */
   approach(seconds: number | null): void {
     this.seatDue = seconds !== null && Number.isFinite(seconds) ? Math.max(0, seconds) : null
+  }
+
+  /**
+   * The vehicle is about to be carried through an opening (#1075, and #993's arch): `seconds`
+   * until it is, on its present path, given afresh each frame, or null when none is ahead.
+   * Whatever the view, the arm then stops reading the rock that lies past the opening as rock it
+   * is about to swing into (rockAhead): the vehicle will not be there, it will be on the far
+   * side. Without this an opening in a rock face drew the camera in to a couple of metres on the
+   * way in at speed and let it out again on the far side.
+   */
+  crossingAhead(seconds: number | null): void {
+    this.crossDue = seconds !== null && Number.isFinite(seconds) ? Math.max(0, seconds) : null
   }
 
   private easeToSeat(dt: number): void {
@@ -2388,7 +2402,10 @@ export class ChaseCamera implements System {
         this.yawRate = 0
         this.pitchRate = 0
       }
-      const ahead = skipHistory || through || !(camRockHold.value > 0) ? 1 : this.rockAhead(dt, distance, vehicle)
+      const rockAhead = skipHistory || through || !(camRockHold.value > 0) ? 1 : this.rockAhead(dt, distance, vehicle)
+      // Carried through an opening before the look-ahead's time is up: what lies past the opening
+      // is not where the arm is going (crossingAhead). The probe still ran, to keep its rates.
+      const ahead = this.crossDue !== null && this.crossDue <= Math.max(0, camRockAnticipation.value) ? 1 : rockAhead
       const rockNear = rockShare < 1 || ahead < 1
       // With no rock near this is exactly the camera before #713.
       const targetArm = rockNear ? Math.min(1, ratio, ratio * rockShare, ahead) : Math.min(1, ratio)

@@ -98,5 +98,11 @@ describe('a portal carries only what actually passes through it (#1075)', () => 
     // A glancing path that still passes inside the rim.
     const glance = into.clone().addScaledVector(new Vector3().crossVectors(new Vector3(...entry.up), new Vector3(...entry.n)), 4)
     expect(predictCrossing(entry, at(entry, 5), glance)).toBeCloseTo(0.5, 9)
+    // With rock close behind the opening the hull is taken a lead sooner, and it is still judged
+    // across the opening: straight in from within the rim counts, from outside it does not.
+    expect(predictCrossing(entry, at(entry, 5), into, undefined, 2)).toBeCloseTo(0.3, 9)
+    expect(predictCrossing(entry, at(entry, 5, 3), into, undefined, 2)).toBeCloseTo(0.3, 9)
+    expect(predictCrossing(entry, at(entry, 5, 4), into, undefined, 2)).toBeNull()
+    expect(predictCrossing(entry, at(entry, 1), into, undefined, 2)).toBeNull()
   })
 })

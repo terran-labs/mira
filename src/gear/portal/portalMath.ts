@@ -249,17 +249,22 @@ export function turnRotationOf(turn: PortalTurn, q: QuatLike): QuatLike {
 /**
  * Seconds until a point moving at `velocity` passes through `opening` from its front, on its
  * present path, or null when it is behind the opening, heading away, or will pass outside `radius`.
+ * `lead` moves the plane that many metres out in front of the opening, as in portalCrossedAt: a
+ * hull with rock close behind the opening is taken that much sooner.
  * The camera eases toward the ride view by this (ChaseCamera.approach).
  */
-export function predictCrossing(opening: PortalPose, position: Vec3Like, velocity: Vec3Like, radius = PORTAL_RADIUS): number | null {
+export function predictCrossing(opening: PortalPose, position: Vec3Like, velocity: Vec3Like, radius = PORTAL_RADIUS, lead = 0): number | null {
   const n = opening.n
   const dx = position.x - opening.p[0], dy = position.y - opening.p[1], dz = position.z - opening.p[2]
-  const depth = dx * n[0] + dy * n[1] + dz * n[2]
+  const depth = dx * n[0] + dy * n[1] + dz * n[2] - lead
   const closing = -(velocity.x * n[0] + velocity.y * n[1] + velocity.z * n[2])
   if (!(depth >= 0) || !(closing > 1e-3)) return null
   const t = depth / closing
   const hx = dx + velocity.x * t, hy = dy + velocity.y * t, hz = dz + velocity.z * t
-  return hx * hx + hy * hy + hz * hz <= radius * radius ? t : null
+  // Across the opening, whichever plane it is read at.
+  const along = hx * n[0] + hy * n[1] + hz * n[2]
+  const rx = hx - along * n[0], ry = hy - along * n[1], rz = hz - along * n[2]
+  return rx * rx + ry * ry + rz * rz <= radius * radius ? t : null
 }
 
 /**

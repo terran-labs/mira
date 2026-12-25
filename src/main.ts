@@ -760,6 +760,7 @@ async function main(): Promise<void> {
       portalViewLost: () => camera.cutPass(),
       onPortalApproach: seconds => {
         const look = portalCrossingLook.value
+        camera.crossingAhead(seconds)
         camera.approach(look === PORTAL_LOOK.seat ? seconds : null)
         // Round behind the vehicle, so the lens goes through the opening it went through. Only
         // where the far side is drawn: without it the crossing is a cut wherever the lens is.

@@ -513,11 +513,14 @@ export class PortalGun implements System {
   /** Seconds until `vehicle` goes through the nearest opening in time on its present path, or null. */
   private crossingIn(vehicle: PortalVehicle, at: THREE.Vector3): number | null {
     const v = vehicle.body.linvel(), size = this.hooks.wrapSize()
+    // By the plane and the width a crossing is read at (cross).
+    const rest = vehicle.bottomOffset ?? 0.9, reach = this.reachOf(vehicle, rest)
+    const radius = PORTAL_RADIUS + Math.min(PORTAL_RADIUS, Math.max(0, rest - 0.9) * 0.65)
     let soonest: number | null = null
     for (const pair of this.pairs.values()) {
       if (!pair.a || !pair.b) continue
       for (const from of [pair.a, pair.b]) {
-        const t = predictCrossing(this.imagedPose(from.pose, at.x, at.z, size), at, v)
+        const t = predictCrossing(this.imagedPose(from.pose, at.x, at.z, size), at, v, radius, Math.max(0, reach - from.free))
         if (t !== null && (soonest === null || t < soonest)) soonest = t
       }
     }

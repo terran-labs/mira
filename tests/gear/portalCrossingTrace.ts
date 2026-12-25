@@ -236,7 +236,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       if (setup.through) chase.carry(turn, { p: out.p, n: out.n, r: PORTAL_RADIUS }, true)
       else setup.onTransit?.(chase, turn, out)
     },
-    onApproach: seconds => { if (setup.through) chase.trail(seconds); else setup.onApproach?.(chase, seconds) },
+    // As the game wires it (main.ts): whatever the view, the camera is told a crossing is due.
+    onApproach: seconds => { chase.crossingAhead(seconds); if (setup.through) chase.trail(seconds); else setup.onApproach?.(chase, seconds) },
   })
 
   const frames: TraceFrame[] = []
