@@ -50,11 +50,21 @@ it('lets the cub untuck its paws for a visit and fold them back under it when it
   family.dispose()
 })
 
-it('divides even the fastest movement into smaller steps as a driver brakes, waits and the bear moves on', () => {
+// A passing driver interrupts the mother at a stop. A circling driver can make
+// a second pass before she finishes sitting back down. Use the same room times
+// and paths for both runs of a trial, with a fresh driver and no outstanding trip.
+const bearings = [
+  { name: 'Polar bear mother', group: 0, index: 0, pass: 1800012154, circle: 1800012265 },
+  { name: 'Polar bear cub', group: 0, index: 1, pass: 1800012371, circle: 1800012371 },
+  { name: 'Small polar bear cub', group: 0, index: 2, pass: 1800012081, circle: 1800012081 },
+  { name: 'Polar bear', group: 1, index: 0, pass: 1800012383, circle: 1800012383 },
+]
+
+it.each(['brake', 'pass', 'circle'] as const)('divides the fastest movement into smaller steps during a %s', mode => {
   const saved = worldSeed.value
   const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene()
-  const game = { camera, scene, isPaused: false, add() {}, remove() {} } as unknown as Game
-  const car = { id: 1, x: 0, y: 0, z: 0 }, people = [car]
+  const view = { camera, scene, isPaused: false, add() {}, remove() {} }
+  const car = { id: 1, x: 0, y: 0, z: 0, vx: 0, vz: 0 }, people = [car]
   let clock = 0, seconds = 0
   let family: ReturnType<typeof createGlacialResidents> | undefined
   try {
@@ -62,46 +72,67 @@ it('divides even the fastest movement into smaller steps as a driver brakes, wai
     setDayClock(() => clock)
     setWorldPeople(() => people)
     setWorldVehicles(() => people)
-    family = createGlacialResidents({ game, data, sampler, liquidHeightAt: () => 0 })
+    family = createGlacialResidents({ game: view as unknown as Game, data, sampler, liquidHeightAt: () => 0 })
     const { update } = family
-    for (const [group, name] of ['Polar bear mother', 'Polar bear'].entries()) {
-      const one = family.residents.bears.find(b => b.group === group && b.index === 0)!
+    for (const bear of bearings) {
+      const { name, group, index } = bear
+      if (mode === 'brake' && index) continue
+      const one = family.residents.bears.find(b => b.group === group && b.index === index)!
       const root = scene.getObjectByName(name)!
       const joints: THREE.Object3D[] = []
       root.traverse(part => { if (!(part instanceof THREE.Mesh)) joints.push(part) })
       const last = joints.map(() => new THREE.Vector3()), here = new THREE.Vector3()
-      // Include the four reported approaches. In the third the lone bear
-      // snapped over five seconds after the car was already stationary.
-      const times = [1800012078, 1800012200, 1800012600, 1800012800]
+      // Include the four original approaches, then sample the rest of the round.
+      const times = mode === 'brake' ? [1800012078, 1800012200, 1800012600, 1800012800] : [bear[mode]]
       const cycle = one.plan.groups[group].cycle
-      for (let i = 0; i < 36; i++) times.push(1800012900 + i * cycle / 36)
+      if (mode === 'brake') for (let i = 0; i < 36; i++) times.push(1800012900 + i * cycle / 36)
       const start = newCreaturePose(4)
       const approach = (time: number) => {
-        clock = time - 6
-        creaturePose(one.plan, group, 0, clock, one.ground, start)
+        clock = mode === 'brake' ? time - 6 : time
+        creaturePose(one.plan, group, index, clock, one.ground, start)
+        one.trip = one.tripEnd = one.aside = one.settled = one.visitor = undefined
+        car.id++
         car.y = start.y
         car.z = start.z
+        car.vx = car.vz = 0
+        seconds += 100
+        if (mode !== 'brake') {
+          car.x = start.x + (mode === 'pass' ? -36 : 5.5)
+          if (mode === 'pass') car.z += 4
+          camera.position.set(start.x + 9, start.y + 3, start.z + 3)
+          update(seconds)
+          return
+        }
         // Approach at 6 m/s. Settle the speed estimate before braking at
         // 4 m/s² to a stop five metres from where the bear was standing.
-        seconds += 100
         for (let i = 0; i <= 16; i++) {
           car.x = start.x + 33.5 - 1.5 * i
+          car.vx = -6
           camera.position.set(car.x + 3, car.y + 2, car.z)
           update(seconds)
           if (i < 16) { clock += .25; seconds += .25 }
         }
       }
-      const advance = (frame: number, duration = dt) => {
-        car.x -= Math.max(0, 6 - 4 * frame * dt) * duration
-        camera.position.x = car.x + 3
+      const advance = (frame: number, part = 1, divisions = 1) => {
+        const duration = dt / divisions
+        if (mode === 'circle') {
+          const angle = (frame + part / divisions) * dt * 8 / 5.5
+          car.vx = -8 * Math.sin(angle); car.vz = 8 * Math.cos(angle)
+          car.x = start.x + 5.5 * Math.cos(angle); car.z = start.z + 5.5 * Math.sin(angle)
+        } else {
+          car.vx = mode === 'pass' ? 12 : -Math.max(0, 6 - 4 * frame * dt)
+          car.x += car.vx * duration
+          if (mode === 'brake') camera.position.x = car.x + 3
+        }
         clock += duration
         update(seconds += duration)
         if (!root.visible) throw Error(name + ' disappeared on approach')
       }
       for (const [trial, time] of times.entries()) {
         approach(time)
-        let worst = 0, peak = 0, joint = 0
-        for (let frame = 0; frame < (trial < 4 ? 8 : 3) / dt; frame++) {
+        const span = mode === 'pass' ? 22 : mode === 'circle' ? 36 : trial < 4 ? 8 : 3
+        let worst = 0, peak = 0, joint = 0, paused = false
+        for (let frame = 0; frame < span / dt; frame++) {
           advance(frame)
           root.updateMatrixWorld(true)
           for (let i = 0; i < joints.length; i++) {
@@ -115,27 +146,38 @@ it('divides even the fastest movement into smaller steps as a driver brakes, wai
             }
             last[i].copy(here)
           }
+          if (!paused && one.trip && clock > one.trip.start + .2) {
+            view.isPaused = true
+            update(seconds + 1)
+            root.updateMatrixWorld(true)
+            for (let i = 0; i < joints.length; i++) {
+              here.setFromMatrixPosition(joints[i].matrixWorld)
+              expect(here.distanceTo(last[i]), name + ' ' + joints[i].name + ' moved on pause').toBeLessThan(1e-8)
+            }
+            view.isPaused = false
+            paused = true
+          }
         }
-        // Replay up to the same instant. Split only this frame, keeping the
-        // driver's speed fixed throughout it. A switch would still move the
-        // joint the whole distance in one of the sixteen smaller steps.
+        if (mode !== 'brake') expect(paused, name + ' stepped aside').toBe(true)
+        // Replay up to the same instant. A switch would still move the joint
+        // the whole distance in one of the sixteen smaller steps.
         const point = joints[joint]
-        const when = name + ' ' + point.name + ' at ' + (time - 2 + (peak + 1) * dt).toFixed(3)
+        const when = name + ' ' + point.name + ' at ' + (clock - span + (peak + 1) * dt).toFixed(3)
         if (!worst) continue
         approach(time)
         for (let frame = 0; frame < peak; frame++) advance(frame)
         const from = point.getWorldPosition(new THREE.Vector3())
         last[joint].copy(from)
         let longest = 0
-        for (let part = 0; part < 16; part++) {
-          advance(peak, dt / 16)
+        for (let part = 1; part <= 16; part++) {
+          advance(peak, part, 16)
           point.getWorldPosition(here)
           longest = Math.max(longest, here.distanceTo(last[joint]))
           last[joint].copy(here)
         }
-        expect(longest, when).toBeLessThan(worst / 2)
+        expect.soft(longest, when).toBeLessThan(worst / 2)
         // A replay that missed the motion altogether proves nothing.
-        expect(here.distanceTo(from), when).toBeGreaterThan(worst / 2)
+        expect.soft(here.distanceTo(from), when).toBeGreaterThan(worst / 2)
       }
     }
   } finally {
