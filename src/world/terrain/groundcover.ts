@@ -38,7 +38,7 @@ import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
-  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, select, sin, storage, texture, time, uint,
+  Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, select, sin, sqrt, storage, texture, time, uint,
   uniform, uniformArray, varying, vec2, vec3, vec4, vertexIndex, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -468,11 +468,21 @@ export function grassDetailEnd(near: number): number {
 const detailEnd = uniform(grassDetailEnd(LOD_NEAR)).setGroup(renderGroup)
 /**
  * A layer whose near shapes carry their far one (swapShape) is sorted into near and far again after this many metres
- * of travel. A plant drawn far can come this much closer before it is drawn near again, plus what the camera covers in
- * the frame or two a sort may wait, so every plant is wholly its far shape `SWAP_LEAD` metres inside its own limit.
+ * of travel. The dense grass keeps to its own 6.4 m block, since a sort of it costs the most.
  */
 const SWAP_STEP = 3.2
+/** Every plant is wholly its far shape this many metres inside its own limit. */
 const SWAP_LEAD = SWAP_STEP + 0.8
+/**
+ * A sort may have to wait its turn (compactBudget). So each one draws a plant far only beyond where it is wholly its far
+ * shape plus the travel until the next sort: the layer's step, this much, and two frames at the camera's pace. A
+ * full shape is right at any distance, so a longer reach costs vertices and never shows.
+ */
+const SWAP_SLACK = 0.8
+/** Travel in one frame, in metres, above which a sort no longer has to come in time: the whole view changes each frame. */
+const SWAP_PACE = 1.6
+/** At a fast pace the plant layers are sorted no more often than one a frame between them. */
+const SWAP_TURNS = 4
 /** The share of the way to that distance at which a plant begins to change. */
 const SWAP_FROM = 0.6
 const swapNear = uniform(LOD_NEAR).setGroup(renderGroup)
@@ -1195,8 +1205,12 @@ class Layer {
   private readonly slotLodMul: Float32Array
   /** Alpine treadmill slots remember near (1) or far (2) until replanted. */
   private readonly slotLod: Uint8Array | null
-  /** Whether a near shape carries its far one (swapShape), so the layer is sorted again every SWAP_STEP metres. */
+  /** Whether a near shape carries its far one (swapShape). */
   private readonly swaps: boolean
+  /** The camera's travel after which the layer is sorted again, in metres. */
+  private readonly step: number
+  /** With `swaps`: the travel from the last sort within which no plant drawn far can show part of its full shape. */
+  private reach: number
   private activeCount = 0
   /** Some slot was replanted since the instances were last written. */
   private dirty = false
@@ -1299,6 +1313,10 @@ class Layer {
     this.slotShape = new Uint8Array(count)
     this.slotLodMul = new Float32Array(count)
     this.swaps = this.batches.some((b) => b.far && b.near.shape.getAttribute('aShape').getZ(0) < -2)
+    // Keep wide-block layers (wildflowers, 12.8 m margin) stepping every 6.4 m for LOD swaps, and dense grass
+    // with its 6.4 m treadmill block, so driving does not trigger an extra full buffer re-sort and upload.
+    this.step = !this.hasFar || this.kind === 'grass' ? this.margin : Math.min(this.margin, this.swaps ? SWAP_STEP : Math.max(this.margin * 0.5, 6.4))
+    this.reach = this.step + SWAP_SLACK
     // A plant that is already its far shape where it swaps may swap back and forth unseen.
     this.slotLod = glacial && this.hasFar && !this.swaps ? new Uint8Array(count) : null
     this.cellX = new Int32Array(count)
@@ -1387,6 +1405,8 @@ class Layer {
     sea: number,
     getRivers: () => ReturnType<typeof waterRiverLines> | undefined,
     compactBudget?: { used: boolean; replantUsed: boolean },
+    /** The camera's travel in this frame, in metres. */
+    pace = 0,
   ): boolean {
     const { n } = this.spec
     const count = n * n
@@ -1494,22 +1514,33 @@ class Layer {
     // left out as too far away may have come into reach, and a camera faster than the
     // budget (a low jet) never finishes a lap but still sees what has been replanted.
     const movedDx = camX - this.drawnX, movedDz = camZ - this.drawnZ
-    // A layer that carries its far shapes inside its near ones is sorted every SWAP_STEP metres, so a plant
-    // keeps its full shape almost as far as the level allows (#1035). Alpine's lake grass, whose far shape is its
-    // near one's first blades, keeps to its 6.4 m treadmill block and spares the extra sort and upload.
-    const step = this.swaps ? Math.min(this.margin, SWAP_STEP) : this.hasFar ? Math.min(this.margin, Math.max(this.margin * 0.5, 6.4)) : this.margin
-    if (!(done && this.dirty) && movedDx * movedDx + movedDz * movedDz < step * step) return false
-    // Once a layer has completed its initial fill, stagger extra layers' compact() passes
-    // across frames when the shared frame deadline has already elapsed (#408). Always let
-    // the first pending layer compact so a fast camera never starves updates.
-    if (wasFilled && compactBudget?.used && performance.now() >= deadline) return false
+    const moved2 = movedDx * movedDx + movedDz * movedDz
+    const paced = Math.min(pace, SWAP_PACE)
+    const step = this.swaps ? Math.min(this.margin, Math.max(this.step, paced * SWAP_TURNS)) : this.step
+    // One more frame and a plant drawn far could show part of its full shape: sorted now, whatever the time (#1035).
+    const due = this.reach - pace * 1.25
+    const urgent = this.swaps && pace <= SWAP_PACE && (due <= 0 || moved2 > due * due)
+    if (!urgent) {
+      if (!(done && this.dirty) && moved2 < step * step) return false
+      // Once a layer has completed its initial fill, stagger extra layers' compact() passes
+      // across frames when the shared frame deadline has already elapsed (#408). Always let
+      // the first pending layer compact so a fast camera never starves updates.
+      if (wasFilled && compactBudget?.used && performance.now() >= deadline) return false
+    }
+    if (this.swaps) this.reach = step + SWAP_SLACK + 2 * paced
     const changed = this.dirty
     this.dirty = false
     const compactStart = longFrames.start()
     this.compact(camX, camZ)
-    if (compactBudget) compactBudget.used = true
+    // A sort that could not wait does not take the turn of the layer that has waited longest.
+    if (compactBudget && !urgent) compactBudget.used = true
     longFrames.end('terrain.groundCover', compactStart)
     return changed
+  }
+
+  /** The camera's travel since this layer's sort fell due, in metres: below 0 while it is not. */
+  overdue(camX: number, camZ: number): number {
+    return this.filled ? Math.hypot(camX - this.drawnX, camZ - this.drawnZ) - this.step : 0
   }
 
   /** Write the instances again at the next update: what is drawn changed, not what is planted. */
@@ -1601,8 +1632,10 @@ class Layer {
     // of plants twice when the camera turns back across the same strip.
     const lod = this.slotLod
     const margin = lod ? LOD_MARGIN : 0
-    const nearMin = Math.max(0, lodNear * LOD_MIN_FACTOR - margin)
-    const nearMax = lodNear * 1.2 + margin
+    // What a plant may travel before the next sort beyond the lead its shape has (SWAP_LEAD).
+    const extra = this.swaps && lodNear > 0 ? this.reach - SWAP_LEAD : 0
+    const nearMin = Math.max(0, lodNear * LOD_MIN_FACTOR - margin + extra)
+    const nearMax = lodNear * 1.2 + margin + extra
     const nearMin2 = nearMin * nearMin
     // At short detail ranges only the shared blades are visible, even under the camera.
     const nearMax2 = this.glacialGrass && detailEnd.value === 0 ? -1 : nearMax * nearMax
@@ -1622,7 +1655,7 @@ class Layer {
           const s4 = s * 4
           let isFar = d2 > nearMax2
           if (!isFar && d2 > nearMin2) {
-            const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
+            const limit = lodNear * sLod[s] + extra + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
             isFar = limit <= 0 || d2 > limit * limit
           }
           if (lod) lod[s] = isFar ? 2 : 1
@@ -1679,7 +1712,7 @@ class Layer {
       if (distant) {
         let isFar = d2 > nearMax2
         if (!isFar && d2 > nearMin2) {
-          const limit = lodNear * sLod[s] + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
+          const limit = lodNear * sLod[s] + extra + (lod?.[s] === 1 ? margin : lod?.[s] === 2 ? -margin : 0)
           isFar = limit <= 0 || d2 > limit * limit
         }
         if (lod) lod[s] = isFar ? 2 : 1
@@ -2494,11 +2527,12 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         // Shrink them together at the plant origin using the current eye distance.
         If(mark.lessThan(0), () => {
           If(mark.lessThan(-2), () => {
-            // 0 where the plant begins to change, 1 where it is wholly its far shape. The far copy grows
-            // first, then the full shape goes, both toward the plant's foot.
+            // 0 where the plant begins to change, 1 where it is wholly its far shape. Cover goes with the
+            // square of the size: with both shapes at full size half way, a belt of plants read up to 1.7
+            // times as dark as either; with even cover throughout they dipped by a third of their height.
             const end = swapNear.mul(fract(param.x.mul(2.17)).mul(0.4).add(LOD_MIN_FACTOR)).sub(SWAP_LEAD).max(0.01)
             const t = d.div(end).sub(SWAP_FROM).div(1 - SWAP_FROM).toVar()
-            sz.mulAssign(select(mark.lessThan(SWAP_IN_BELOW), hermite(t, 0, 2), invHermite(t, 0.5, 2)))
+            sz.mulAssign(select(mark.lessThan(SWAP_IN_BELOW), sqrt(hermite(t, 0, 1.25)), sqrt(invHermite(t, 0.2, 1.25).max(0))))
           }).Else(() => {
             sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
           })
@@ -4214,6 +4248,9 @@ export class GroundCover implements System {
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false }
+  /** Where the camera was at the last update, for its pace. */
+  private pacedX = 0
+  private pacedZ = 0
 
   update(dt = 1 / 60): void {
     if (this.disposed) return
@@ -4291,15 +4328,25 @@ export class GroundCover implements System {
     }
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
+    // A cut or a teleport is not a pace: everything is sorted for the new place at once.
+    const travel = Math.hypot(p.x - this.pacedX, p.z - this.pacedZ), pace = travel < 20 ? travel : 0
+    this.pacedX = p.x; this.pacedZ = p.z
+    // The most overdue layer goes first. In list order, with one sort a frame, the last layers were never reached
+    // once the first came due again, and showed bare ground ahead until the player slowed (#1035).
+    let first = 0, most = 0
     for (let li = 0; li < this.layers.length; li++) {
-      const l = this.layers[li]
+      const o = this.layers[li].overdue(p.x, p.z)
+      if (o > most) { most = o; first = li }
+    }
+    for (let k = 0; k < this.layers.length; k++) {
+      const l = this.layers[k === 0 ? first : k <= first ? k - 1 : k]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
         : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
-      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
+      const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget, pace)
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true

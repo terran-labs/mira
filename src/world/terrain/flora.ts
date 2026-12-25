@@ -246,20 +246,23 @@ function startsWith(near: THREE.BufferGeometry, far: THREE.BufferGeometry): bool
   return true
 }
 
-const swapped = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>()
+/** By full shape and far shape, so a second far shape for the same plant gets its own copy. */
+const swapped = new WeakMap<THREE.BufferGeometry, WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>>()
 /**
  * The full shape with its far shape inside it, so a plant changes gradually as the camera leaves it and is already the
  * far shape, vertex for vertex, where the far batch takes over (#1035, the owner on 24 December 2026: "your darker
  * grass is still popping in and out"). Plants are sorted into near and far only every few metres of travel, so before
  * this a whole strip of ferns, flowers and grass changed shape in one frame, several times a second at driving speed.
  *
- * Near the camera the copy has no size. On the way out it grows inside the plant while the full shape still stands,
- * then the full shape shrinks away behind it, so the plant never thins in between (sizeDist in groundcover.ts).
+ * Near the camera the copy has no size. On the way out it grows inside the plant as the full shape shrinks away behind
+ * it, at sizes that keep what the plant covers between the two shapes' own (sizeDist in groundcover.ts).
  * Returns `near` itself where there is no far shape, or where the far shape is the near one's first blades.
  */
 export function swapShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry | undefined): THREE.BufferGeometry {
   if (!far || far === near || startsWith(near, far)) return near
-  let g = swapped.get(near)
+  let byFar = swapped.get(near)
+  if (!byFar) swapped.set(near, byFar = new WeakMap())
+  let g = byFar.get(far)
   if (g) return g
   g = new THREE.InstancedBufferGeometry()
   g.name = near.name
@@ -276,7 +279,7 @@ export function swapShape(near: THREE.BufferGeometry, far: THREE.BufferGeometry 
     }
     g.setAttribute(key, new THREE.Float32BufferAttribute(out, size))
   }
-  swapped.set(near, g)
+  byFar.set(far, g)
   return g
 }
 

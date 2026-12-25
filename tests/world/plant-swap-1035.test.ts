@@ -45,27 +45,40 @@ describe('a plant is already its far shape where it swaps (#1035)', () => {
     }
   })
 
-  interface DrawLayer { kind: string; swaps: boolean; batches: { near: { drawn: number }; far: { drawn: number; originArr: Float32Array; paramArr: Float32Array } | null }[] }
+  interface DrawLayer {
+    kind: string; swaps: boolean; step: number; drawnX: number; drawnZ: number
+    batches: { near: { drawn: number }; far: { drawn: number; originArr: Float32Array; paramArr: Float32Array } | null }[]
+  }
+  // Time to sort every layer in the frame it falls due, and none to spare, so each sort but the first of a frame waits.
+  const drives = [
+    { slice: Infinity, fps: 60, speed: 30 }, { slice: 0, fps: 60, speed: 30 },
+    { slice: 0, fps: 30, speed: 20 }, { slice: 0, fps: 30, speed: 40 },
+  ]
   it.each([['alpine', 894493, { alpineRevision: 2, alpineGeomorph: 1, alpineRelief: 4 }], ['archipelago', 853714, {}]] as const)(
-    '%s: no plant is drawn far before it is wholly its far shape', (planet, seed, settings) => {
+    '%s: no plant is drawn far before it is wholly its far shape, however long a sort waits', (planet, seed, settings) => {
       applyPlanet(planet, seed, { fresh: true, nameSeed: 1 })
       const data = generateTerrain(seed, { ...currentTerrainSettings(), ...settings })
       const camera = new THREE.PerspectiveCamera()
       const cover = new GroundCover(new THREE.Scene(), new HeightSampler(data), camera)
-      cover.sliceMs = Infinity
-      const start = data.layout.spawns[0]
+      const start = data.layout.spawns[0], layers = () => (cover as unknown as { layers: DrawLayer[] }).layers
+      const drive = (d: number) => camera.position.set(start.x + d * Math.sin(Math.PI / 12), 0, start.z + d * Math.cos(Math.PI / 12))
       try {
         // A phone's distance on High and a computer's.
-        for (const detailNear of [14, 24]) {
+        for (const detailNear of [14, 24]) for (const { slice, fps, speed } of drives) {
+          const name = `${detailNear} m, ${speed} m/s, ${fps} frames a second, ${slice ? 'time to spare' : 'no time'}`
           cover.setBudget({ ...COVER_LEVELS[3], detailNear })
-          let seen = 0, full = 0, soonest = Infinity
-          // Out across the meadow and back over the same ground, at 30 m/s and 60 frames a second.
-          for (let k = 0; k <= 240; k++) {
-            const d = 24 + 0.5 * (k <= 120 ? k : 240 - k)
-            camera.position.set(start.x + d * Math.sin(Math.PI / 12), 0, start.z + d * Math.cos(Math.PI / 12))
-            cover.update(1 / 60)
+          cover.sliceMs = Infinity
+          drive(24); cover.update(1 / 60); cover.update(1 / 60)
+          cover.sliceMs = slice
+          let seen = 0, full = 0, soonest = Infinity, behind = 0
+          // Out across the meadow and back over the same ground.
+          const stride = speed / fps, half = Math.ceil(60 / stride)
+          for (let k = 1; k <= half * 2; k++) {
+            drive(24 + stride * (k <= half ? k : half * 2 - k))
+            cover.update(1 / fps)
             // The draw lists as they stand: calling stats() would sort them afresh every frame.
-            for (const layer of (cover as unknown as { layers: DrawLayer[] }).layers) {
+            for (const layer of layers()) {
+              behind = Math.max(behind, Math.hypot(camera.position.x - layer.drawnX, camera.position.z - layer.drawnZ) - layer.step)
               if (!layer.swaps) continue
               for (const { near, far } of layer.batches) {
                 full += near.drawn
@@ -78,9 +91,11 @@ describe('a plant is already its far shape where it swaps (#1035)', () => {
               }
             }
           }
-          expect(seen).toBeGreaterThan(0)
-          expect(full).toBeGreaterThan(0)
-          expect(soonest, `at ${detailNear} m`).toBeGreaterThanOrEqual(0)
+          expect(seen, name).toBeGreaterThan(0)
+          expect(full, name).toBeGreaterThan(0)
+          expect(soonest, name).toBeGreaterThanOrEqual(0)
+          // Every layer gets its turn: at worst each waits for all the others once, a frame each.
+          expect(behind, name).toBeLessThanOrEqual(layers().length * stride)
         }
       } finally {
         cover.dispose()
