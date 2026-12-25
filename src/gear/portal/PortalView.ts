@@ -21,10 +21,12 @@
  * picture is then laid by the very turn the crossing used, and the frame's own draw shows the
  * vehicle where it would have been on the near side, its tail still going in.
  *
+ * The picture is drawn from where a crossing would set the player's own vehicle, not from where
+ * the pair's turn alone would: a crossing adds a lead where rock is close behind an opening, and
+ * a lift to clear the ground (PortalGun.cross, hooks.beyond). So what is seen through an opening
+ * is where the vehicle comes out, by a wall too.
+ *
  * What the picture is not:
- *  - It is where the pair's turn alone takes the eye. A crossing also adds a lead where rock is
- *    close behind an opening, and a lift to clear the ground (PortalGun.cross), so by a wall the
- *    vehicle lands a hull's length further out than the picture promised.
  *  - The world is streamed and bent round the player, so the far side has the detail the player's
  *    own distance from it gives it, and none of its own.
  *  - Liquid is weighed for the player's eye alone. No picture is drawn while that eye is in water
@@ -49,6 +51,12 @@ export interface PortalViewEnd {
 export interface PortalViewHooks {
   /** Each linked opening with its other end, both ways round. */
   ends(): Iterable<readonly [near: PortalViewEnd, far: PortalViewEnd]>
+  /**
+   * How far beyond the pair's own turn a crossing from `near` to `far` would set the player's
+   * vehicle now, metres in the world, written to `out`: the far side is drawn from there, so
+   * what is seen through the opening is where the vehicle comes out. Null for the pair's own turn.
+   */
+  beyond?(near: PortalViewEnd, far: PortalViewEnd, out: THREE.Vector3): THREE.Vector3 | null
   /** The player's own vehicle as it is drawn, and how far its hull reaches from its middle, metres. */
   hull?(): { object: THREE.Object3D; reach: number } | null
   /** While the frame is drawn from before the last crossing: the move from the world as it is to the world drawn (ChaseCamera.drawnBefore). */
@@ -84,10 +92,12 @@ const reachBox: PlaneBox = [0, 0, 0, 0]
 const windowBox: PlaneBox = [0, 0, 0, 0]
 const carried = new THREE.Matrix4()
 const spin = new THREE.Quaternion()
+const offBy = new THREE.Vector3()
+const setAt = new THREE.Vector3()
 
 /** An end's own frame (x right, y up, z out of its front, metres) to the world as it is drawn over the curve. */
-function drawnFrame(end: PortalViewEnd, out: THREE.Matrix4): THREE.Matrix4 {
-  out.compose(end.mesh.position, end.mesh.quaternion, ONE)
+function drawnFrame(end: PortalViewEnd, out: THREE.Matrix4, by: THREE.Vector3 | null = null): THREE.Matrix4 {
+  out.compose(by ? setAt.copy(end.mesh.position).add(by) : end.mesh.position, end.mesh.quaternion, ONE)
   return out.premultiply(rigidCurveMatrix(bend, end.mesh.position, rigid))
 }
 
@@ -254,7 +264,8 @@ export class PortalView implements SceneViewSource {
       this.ghost = passage.hull
       this.ghostBy.copy(before)
     } else {
-      carriedFrame(drawnFrame(bestFar, farFrame), carried)
+      // By the move a crossing would make now, its lead out of the exit and its lift included.
+      carriedFrame(drawnFrame(bestFar, farFrame, this.hooks.beyond?.(best, bestFar, offBy) ?? null), carried)
       // A vehicle whose nose is already through this opening is drawn coming out of the far end too.
       const hull = this.hooks.hull?.()
       if (hull) {

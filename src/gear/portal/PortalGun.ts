@@ -137,6 +137,7 @@ const _tmpPos = new THREE.Vector3()
 const _tmpMat = new THREE.Matrix4()
 /** A crossing's own move. Not scratch: it is handed on after the discs are laid again, which uses the scratch one. */
 const _crossTurn = new THREE.Matrix4()
+const _taken = new THREE.Vector3()
 const _tmpRight = new THREE.Vector3()
 const _tmpUp = new THREE.Vector3()
 const _tmpNormal = new THREE.Vector3()
@@ -176,6 +177,7 @@ export class PortalGun implements System {
       const vehicle = this.hooks.localVehicle()
       return vehicle ? { object: vehicle.object, reach: this.reachOf(vehicle, vehicle.bottomOffset ?? 0.9) } : null
     },
+    beyond: (near, far, out) => this.offsetFor(near as PlacedPortal, far as PlacedPortal, out),
     viewBefore: () => this.hooks.viewBefore?.() ?? null,
     viewLost: () => this.hooks.viewLost?.(),
   })
@@ -609,18 +611,10 @@ export class PortalGun implements System {
     let turn = portalTurn(entry, to.pose)
     const lead = leadIn + leadOut
     if (lead > 0) turn = shiftTurn(turn, to.pose.n[0] * lead, to.pose.n[1] * lead, to.pose.n[2] * lead)
-    const terrain = this.hooks.terrain()
-    const wrap = (v: number) => size > 0 ? wrapCoord(v, size) : v
-    let land = turnPoint(turn, curr)
-    const groundIn = this.supportHeight(terrain, wrap(curr.x), curr.y + 1.5, wrap(curr.z))
-    const groundOut = this.supportHeight(terrain, wrap(land.x), land.y + 1.5, wrap(land.z))
-    if (Number.isFinite(groundOut)) {
-      const clear = Number.isFinite(groundIn) ? Math.min(rest, Math.max(0, curr.y - groundIn)) : rest
-      const lift = groundOut + clear - land.y
-      if (lift > 0) turn = shiftTurn(turn, 0, lift, 0)
-    }
+    const lift = this.liftOf(turn, curr, rest, size)
+    if (lift > 0) turn = shiftTurn(turn, 0, lift, 0)
     // Land on the canonical copy of a wrapping world, inside its live colliders.
-    land = turnPoint(turn, curr)
+    const land = turnPoint(turn, curr)
     const wrapX = size > 0 ? wrapCoord(land.x, size) - land.x : 0, wrapZ = size > 0 ? wrapCoord(land.z, size) - land.z : 0
     if (size > 0) turn = shiftTurn(turn, wrapX, 0, wrapZ)
     // A frame can be drawn from before this crossing only where both ends are drawn as one place
@@ -651,6 +645,64 @@ export class PortalGun implements System {
       : exitLocal
     this.hooks.onTransit?.(_crossTurn, passed, whole)
     return true
+  }
+
+  /**
+   * The lift a crossing adds to `turn` for a hull taken with its centre at `at`: the least that
+   * keeps it as clear of the exit's ground as it was of the entry's. 0 where it lands clear.
+   */
+  private liftOf(turn: number[], at: { x: number; y: number; z: number }, rest: number, size: number): number {
+    const terrain = this.hooks.terrain()
+    const wrap = (v: number) => size > 0 ? wrapCoord(v, size) : v
+    const land = turnPoint(turn, at)
+    const groundIn = this.supportHeight(terrain, wrap(at.x), at.y + 1.5, wrap(at.z))
+    const groundOut = this.supportHeight(terrain, wrap(land.x), land.y + 1.5, wrap(land.z))
+    if (!Number.isFinite(groundOut)) return 0
+    const clear = Number.isFinite(groundIn) ? Math.min(rest, Math.max(0, at.y - groundIn)) : rest
+    return Math.max(0, groundOut + clear - land.y)
+  }
+
+  /**
+   * How far beyond the pair's own turn a crossing from `from` to `to` would set the player's
+   * vehicle, metres in the world: the lead out of the exit, and the lift (cross). Null with no
+   * vehicle to cross.
+   *
+   * The far side's picture is laid with it (PortalView), so what is seen through an opening is
+   * where the vehicle comes out, also for a pair that stands against rock, where the lead is a
+   * hull's length. The lift is the one for where the vehicle would be taken if it went straight
+   * at the opening from where it is now: its place set onto the plane a crossing is read at, no
+   * further to the side than the opening reaches. That moves smoothly as the vehicle does and is
+   * the crossing's own by the time it crosses.
+   */
+  private offsetFor(from: PlacedPortal, to: PlacedPortal, out: THREE.Vector3): THREE.Vector3 | null {
+    const vehicle = this.hooks.localVehicle()
+    if (!vehicle || (typeof vehicle.body.isValid === 'function' && !vehicle.body.isValid())) return null
+    const size = this.hooks.wrapSize()
+    const at = vehicle.body.translation()
+    const entry = this.imagedPose(from.pose, at.x, at.z, size)
+    const rest = vehicle.bottomOffset ?? 0.9
+    const reach = this.reachOf(vehicle, rest)
+    const leadIn = Math.max(0, reach - from.free), lead = leadIn + Math.max(0, reach - to.free)
+    let turn = portalTurn(entry, to.pose)
+    if (lead > 0) turn = shiftTurn(turn, to.pose.n[0] * lead, to.pose.n[1] * lead, to.pose.n[2] * lead)
+    const frame = orthonormalPortalFrame(entry.n, entry.up), n = frame.n, r = frame.right
+    const dx = at.x - entry.p[0], dy = at.y - entry.p[1], dz = at.z - entry.p[2]
+    const depth = dx * n[0] + dy * n[1] + dz * n[2] - leadIn
+    const side = dx * r[0] + dy * r[1] + dz * r[2]
+    const over = side - Math.max(-PORTAL_RADIUS, Math.min(PORTAL_RADIUS, side))
+    _taken.set(at.x - n[0] * depth - r[0] * over, at.y - n[1] * depth - r[1] * over, at.z - n[2] * depth - r[2] * over)
+    const lift = this.liftOf(turn, _taken, rest, size)
+    return out.set(to.pose.n[0] * lead, to.pose.n[1] * lead + lift, to.pose.n[2] * lead)
+  }
+
+  /**
+   * `offsetFor` for a crossing out of the local pair's `slot`. For the crossing trace, which holds
+   * the far side as it was last drawn to where the crossing then set the vehicle.
+   */
+  crossingOffsetOf(slot: 0 | 1, out = new THREE.Vector3()): THREE.Vector3 | null {
+    const pair = this.pairs.get(this.hooks.self())
+    const from = slot === 0 ? pair?.a : pair?.b, to = slot === 0 ? pair?.b : pair?.a
+    return from && to ? this.offsetFor(from, to, out) : null
   }
 
   /** How far the hull reaches from its centre, metres: the furthest corner of its solid colliders. */

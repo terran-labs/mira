@@ -28,6 +28,12 @@ const drives: { name: string; setup: CrossingSetup }[] = [
   { name: 'at speed, the view turned 35 degrees round and looking down', setup: { speed: 18, orbit: { yaw: 35, pitch: -8 } } },
   { name: 'walking pace, the view turned 35 degrees round and looking down', setup: { speed: 1.5, orbit: { yaw: 35, pitch: -8 } } },
   { name: 'at speed, the turned view following through the opening', setup: { speed: 18, through: true, seconds: 2.5, orbit: { yaw: 35, pitch: -8 } } },
+  // A pair shot onto rock faces. The hull is taken before its centre reaches the entry and set
+  // down that far out of the exit, and the far side seen through the entry beforehand must be that
+  // place: otherwise everything seen through the opening jumps a hull's length on the crossing.
+  { name: 'at speed, rock behind both openings', setup: { speed: 18, wall: true } },
+  { name: 'walking pace, rock behind both openings', setup: { speed: 1.5, wall: true } },
+  { name: 'at speed, rock behind both openings and the view following through', setup: { speed: 18, wall: true, through: true, seconds: 2.5 } },
   { name: 'a crawl, straight in', setup: { speed: 0.4 } },
   { name: 'at speed, glancing: 65 degrees off', setup: { speed: 18, angle: 65 } },
   { name: 'through water a metre and a half deep', setup: { speed: 5, water: 1.5 } },
@@ -45,6 +51,10 @@ describe('a portal crossing has no jump in the vehicle or the camera (#1075)', (
       const jolt = trace.jolt!, ordinary = trace.ordinary
       // The camera is carried by the very move the vehicle made, to within a step of its own motion.
       expect(trace.handed, 'the move handed to the camera').toBeLessThanOrEqual(ordinary.position * 2 + 0.02)
+      // What was seen through the opening on the frame before is where the vehicle came out.
+      expect(trace.picture, 'the far side as drawn before, against where it came out').toBeLessThanOrEqual(ordinary.position * 2 + 0.02)
+      // And the drive with rock behind the openings is one with a lead to get wrong.
+      if (drive.setup.wall) expect(trace.beyond, 'the lead out of the exit').toBeGreaterThan(0.5)
       for (const frame of trace.frames) expect(Number.isFinite(frame.p.lengthSq() + frame.cam.lengthSq() + frame.v.lengthSq())).toBe(true)
       // One step of the crossing is no rougher than an ordinary step of the same drive. The small
       // constants are a millimetre, a millimetre a frame and a hundredth of a degree: rounding, not feel.

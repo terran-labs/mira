@@ -79,6 +79,14 @@ export interface CrossingTrace {
    * -1 when it never crossed.
    */
   handed: number
+  /** Metres beyond the pair's own turn that the crossing set the vehicle: its lead and lift. -1 when it never crossed. */
+  beyond: number
+  /**
+   * Metres between where the far side was drawn from on the last frame before the crossing and
+   * where the crossing then set the vehicle: how far what was seen through the opening jumps.
+   * -1 when it never crossed.
+   */
+  picture: number
 }
 
 export interface CrossingSetup {
@@ -96,6 +104,11 @@ export interface CrossingSetup {
   height?: number
   /** Metres of water over the ground, with the pair standing in it. */
   water?: number
+  /**
+   * Rock a foot behind each opening, as for a pair shot onto cliff faces. The hull is taken
+   * before its centre reaches the entry and set down that far out of the exit (the gun's lead).
+   */
+  wall?: boolean
   /**
    * The player has turned the view and left it there, with auto-follow off: degrees round from
    * straight behind, and degrees of pitch (negative looks down). A view straight behind and level
@@ -176,7 +189,8 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   const exit: PortalPose = { p: [140, level, -90], n: [0.6, 0, 0.8], up: [0, 1, 0] }
   // The pair's own turn, undone. On this flat ground the gun adds no lead and no lift to it, so
   // any it did add would show as a step in the unfolded frames.
-  const back = new THREE.Matrix4().fromArray(portalTurn(entry, exit)).invert()
+  const pure = new THREE.Matrix4().fromArray(portalTurn(entry, exit))
+  const back = pure.clone().invert()
   const backTurn = new THREE.Quaternion().setFromRotationMatrix(back)
   const pA = new THREE.Vector3(...entry.p), nA = new THREE.Vector3(...entry.n)
 
@@ -188,7 +202,17 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   const chase = new ChaseCamera(game, terrain)
   chase.setVehicle(buggy)
   let crossings = 0
-  let handed = -1
+  let handed = -1, beyond = -1, picture = -1
+  // How far beyond the pair's own turn the far side was drawn from on the frame just shown.
+  const promised = new THREE.Vector3()
+  if (setup.wall) for (const end of [entry, exit]) {
+    // Two metres of rock, its face a foot behind the opening.
+    const yaw = Math.atan2(end.n[0], end.n[2])
+    const rock = world.createRigidBody(RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(end.p[0] - end.n[0] * 1.3, 8, end.p[2] - end.n[2] * 1.3)
+      .setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(8, 8, 1).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), rock)
+  }
   // Where the vehicle's own motion has it going by the end of the next step, before any carry.
   const going = new THREE.Vector3()
   const autoFollowWas = camAutoFollow.value
@@ -201,8 +225,14 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
     inHand: () => false,
     onTransit: (turn, out) => {
       crossings++
-      const now = buggy.body.translation()
-      handed = Math.max(handed, new THREE.Vector3(now.x, now.y, now.z).applyMatrix4(turn.clone().invert()).distanceTo(going))
+      const now = buggy.body.translation(), here = new THREE.Vector3(now.x, now.y, now.z)
+      const from = here.clone().applyMatrix4(turn.clone().invert())
+      handed = Math.max(handed, from.distanceTo(going))
+      const made = here.clone().sub(from.clone().applyMatrix4(pure))
+      beyond = made.length()
+      picture = made.distanceTo(promised)
+      // With a lead the vehicle is carried by more than the pair's own turn: unfold by the move it made.
+      if (setup.wall) { back.copy(turn).invert(); backTurn.setFromRotationMatrix(back) }
       if (setup.through) chase.carry(turn, { p: out.p, n: out.n, r: PORTAL_RADIUS }, true)
       else setup.onTransit?.(chase, turn, out)
     },
@@ -243,6 +273,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       // settling in the second after, and that is not the camera catching up.
       frame('cruise')
       const through = crossings > 0
+      if (!through && !gun.crossingOffsetOf(0, promised)) promised.set(0, 0, 0)
       if (through && at < 0) { at = frames.length; ahead.applyQuaternion(backTurn.clone().invert()) }
       const bp = buggy.body.translation(), bv = buggy.body.linvel(), br = buggy.body.rotation()
       going.set(bp.x + ahead.x * setup.speed * TRACE_DT, bp.y + (flying ? 0 : bv.y * TRACE_DT), bp.z + ahead.z * setup.speed * TRACE_DT)
@@ -270,7 +301,7 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
       out,
       emerge: out >= 2 ? step(frames, out) : null,
       ordinaryOut: largest(frames, out - 30, out + 30, out),
-      handed,
+      handed, beyond, picture,
     }
   } finally {
     params.set(camAutoFollow.def.id, autoFollowWas)
@@ -292,6 +323,7 @@ export function printCrossing(name: string, trace: CrossingTrace, before = 4, af
     : `  ${label.padEnd(18)} none: the vehicle never crossed`
   lines.push(row('crossing step', trace.jolt), row('ordinary step', trace.ordinary), row('second after', trace.after))
   lines.push(`  the move handed to the camera is ${f(trace.handed)} m from the vehicle's own`)
+  lines.push(`  set down ${f(trace.beyond)} m beyond the pair's own turn; the far side was drawn ${f(trace.picture)} m from there the frame before`)
   if (trace.out >= 0) lines.push(`  the lens came out ${trace.out - trace.at} frames after the vehicle`, row('as it came out', trace.emerge), row('ordinary there', trace.ordinaryOut))
   return lines.join('\n')
 }
