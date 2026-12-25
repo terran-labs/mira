@@ -25,7 +25,7 @@
  * waterline instead of switching for the whole frame.
  */
 import * as THREE from 'three/webgpu'
-import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec4 } from 'three/tsl'
+import { abs, cameraNear, cameraProjectionMatrix, cameraWorldMatrix, float, floor, Fn, fract, getViewPosition, If, mat3, max, mix, positionView, renderGroup, select, smoothstep, step, uniform, uniformArray, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam, worldGravity } from '../../../shared/params'
 import { waterSurfBreaks, waterSurfHeight } from '../../../shared/water/surfParams'
 import { SURF_SHOAL_MIN, evalSurfVertexHeight, getActiveSurfBreaks, surfBreaksActive, surfMaxAmplitude } from '../../../shared/water/surfBreaks'
@@ -565,6 +565,13 @@ function sampleGrid(gx: N, gz: N): N {
   return (gridPacked.element(slot) as N).element(lane)
 }
 
+/** Where relative integer coords `(gx, gz)` sit in the packed patch: `(slot, lane)`, as floats. */
+function gridSlot(gx: N, gz: N): { slot: N; lane: N } {
+  const idx = gz.clamp(0, PATCH_N - 1).mul(PATCH_N).add(gx.clamp(0, PATCH_N - 1)).toVar()
+  const slot = floor(idx.add(0.5).mul(0.25)).toVar()
+  return { slot, lane: idx.sub(slot.mul(4)) }
+}
+
 /**
  * Use the CPU-baked 9x9 near-plane patch height for finest-ring water-sea vertices covering the
  * camera near plane, so the drawn sea mesh and the per-pixel lens waterline agree bit-for-bit
@@ -640,11 +647,29 @@ export function cellTriangleWeights(ix: number, iz: number, u: number, v: number
  * from the CPU-baked 9x9 vertex patch (zero trig/noise per fragment).
  */
 export function drawnSeaHeight(xz: N): N {
-  const g = xz.mul(invBaseCell).toVar()
+  const c: N = drawnSeaCorners(xz, invBaseCell, gridOrigin).toVar()
+  const slots: N = c.element(0), lanes: N = c.element(1), weights: N = c.element(2)
+  const corner = (slot: N, lane: N): N => (gridPacked.element(slot.toInt()) as N).element(lane.toInt())
+  return corner(slots.x, lanes.x).mul(weights.x)
+    .add(corner(slots.y, lanes.y).mul(weights.y))
+    .add(corner(slots.z, lanes.z).mul(weights.z))
+}
+
+/**
+ * Which three patch vertices enclose world `xz`, and how much each counts: the columns are their
+ * slots in the packed patch, their lanes in those slots, and their weights. A typed function of
+ * its arguments alone (#1106): its 19 intermediate values are local to it, where written into a
+ * material's main body they were 19 more module variables in every shader of a world with water.
+ * The lookup was half of what such a world added to a lit shader (4,100 of 8,200 characters,
+ * built in node on 24 December 2026). A typed function is built once and shared by every shader,
+ * so this one must read nothing but its arguments: the patch itself is read by the caller.
+ */
+const drawnSeaCorners = Fn(([xz, invCell, origin]: [N, N, N]) => {
+  const g = xz.mul(invCell).toVar()
   const i: N = floor(g).toVar()
   const f: N = g.sub(i).toVar()
   const u = f.x, v = f.y
-  const rel = i.sub(gridOrigin).toVar()
+  const rel = i.sub(origin).toVar()
   // Odd cells: diagonal (1, 0) to (0, 1). Even cells: diagonal (0, 0) to (1, 1).
   // Branchless 0/1 flags replace 10 nested select() blocks (~90 fewer WGSL lines and ~22 fewer
   // private vars in every scene-fogged fragment shader) with exact parity to cellTriangleWeights.
@@ -655,14 +680,14 @@ export function drawnSeaHeight(xz: N): N {
   const off0x = mix(float(1).sub(evenUpperF), oddFlip, oddF).toVar()
   const off0y = mix(evenUpperF, oddFlip, oddF).toVar()
   const off2x = float(1).sub(oddF).toVar()
-  const h0 = sampleGrid(rel.x.add(off0x), rel.y.add(off0y))
-  const h1 = sampleGrid(rel.x.add(oddF), rel.y)
-  const h2 = sampleGrid(rel.x.add(off2x), rel.y.add(1))
+  const c0 = gridSlot(rel.x.add(off0x), rel.y.add(off0y))
+  const c1 = gridSlot(rel.x.add(oddF), rel.y)
+  const c2 = gridSlot(rel.x.add(off2x), rel.y.add(1))
   const w0 = mix(abs(u.sub(v)), abs(float(1).sub(u).sub(v)), oddF).toVar()
   const w1 = mix(mix(float(1).sub(u), float(1).sub(v), evenUpperF), mix(float(1).sub(v), u, oddLowerF), oddF).toVar()
   const w2 = float(1).sub(w0).sub(w1)
-  return h0.mul(w0).add(h1.mul(w1)).add(h2.mul(w2))
-}
+  return mat3(vec3(c0.slot, c1.slot, c2.slot), vec3(c0.lane, c1.lane, c2.lane), vec3(w0, w1, w2))
+}, { xz: 'vec2', invCell: 'float', origin: 'vec2', return: 'mat3' })
 
 /**
  * Where this pixel's sight line crosses the near plane, in world space. From the fragment's own

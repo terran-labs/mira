@@ -593,6 +593,9 @@ export class Underwater {
       const receivesBedLight = !waterSurfaceMaterials.has(mat)
         && !mat.isSpriteNodeMaterial && !mat.isMeshBasicNodeMaterial && !mat.isPointsNodeMaterial
         && mat.blending !== T.AdditiveBlending
+      // The dry cockpit test, once for the bed light and the water column both (#1106): asked for
+      // in each place it was written into every lit shader twice, matrix multiply and all.
+      const outside: N = includeWater ? outsideCockpit(p, float(0)).toVar() : float(1)
       if (includeWater && receivesBedLight) {
         // Uniform guard skips all caustic derivative and trig work on lava worlds and at night.
         If(causticGain.greaterThan(0.002), () => {
@@ -601,7 +604,7 @@ export class Underwater {
           const dpy = p.dFdy()
           // Skip sqrt, cross, normalize, and exp on every dry-land pixel above sea level, inside a dry cockpit (#424), and past 160 m.
           // Below CAUSTIC_FADE_TO there is no caustic light at all: deep floors skip the pattern.
-          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+          If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outside.greaterThan(0.5)), () => {
             if (useShaderF16(builder)) {
               enableF16(builder)
               lit.mulAssign(applyCausticF16({
@@ -672,7 +675,7 @@ export class Underwater {
       // Guard column absorption so dry-land pixels above sea level skip inverseSqrt() and vec3 exp().
       // Reuse positionView distSq (identical to world-space camera-to-pixel distance squared).
       const seen = vec3(lit).toVar()
-      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outsideCockpit(p, float(0)).greaterThan(0.5)), () => {
+      if (includeWater) If(waterSceneCopy.lessThan(0.5).and(below.greaterThan(0.001)).and(here.lessThan(0.999)).and(outside.greaterThan(0.5)), () => {
         const absSightY = p.y.sub(cameraPosition.y).abs().mul(inverseSqrt(max(distSq, 1e-10)))
         const column = below.mul(float(1.9).sub(absSightY.mul(0.6)))
         const absorb = exp(column.mul(columnAbsorbRate))
