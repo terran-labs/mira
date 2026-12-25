@@ -43,10 +43,10 @@ function world() {
 // Bug: a file is deleted that exists nowhere else: one with only the size or the name of another, one whose commit was
 // never pushed, an archive with one file of its own, one whose copy is somewhere that gets cleared or has changed.
 test('lists every file with its proof, and lets go only of the proven ones of the groups that were named', async (t) => {
-  const w = world(), film = randomBytes(150_000), note = randomBytes(700), pair = randomBytes(800), source = 'export const source = 1\n', job = { there: ['mira-queue/results/job.tgz'] }
-  w.file('results/renamed.mp4', film); w.nexus('bundles/other name.mp4', film)
-  const tidied = randomBytes(150_000); w.file('tidied.bin', tidied); for (const at of ['mira-out/job/tidied.bin', 'mira-out/tidied.bin', 'bundles/queue-turn/tidied.bin']) w.nexus(at, tidied)
-  w.nexus('mira-queue/results/job.tgz', readFileSync(w.tar('job.tgz', { 'out/note.txt': note, 'out/film.mp4': randomBytes(150_000) }))) // the whole archive is here as well
+  const w = world(), film = randomBytes(150_000), note = randomBytes(700), pair = randomBytes(800), source = 'export const source = 1\n', result = 'mira-queue/results/1224-000003-run-c.tgz', job = { there: [result] }
+  w.file('results/renamed.mp4', film); w.nexus('bundles/another-name.mp4', film)
+  const tidied = randomBytes(150_000); w.file('tidied.bin', tidied); for (const at of ['mira-out/job/tidied.bin', 'mira-out/tidied.bin', 'bundles/queue-turn/tidied.bin', 'bundles/a name.bin', 'mira-queue/results/tidied.bin', 'mira-builds/tidied.bin']) w.nexus(at, tidied)
+  w.nexus(result, readFileSync(w.tar('job.tgz', { 'out/note.txt': note, 'out/film.mp4': randomBytes(150_000) }))) // the whole archive is here as well
   w.file('same-size.bin', randomBytes(150_000)); w.file('note.txt', note); w.file('source.ts', source); w.file('alone.png')
   w.put(join(w.repo, 'draft.ts'), 'export const draft = 1\n'); w.git('add', '.'); w.git('commit', '-qm', 'not pushed'); w.file('draft.ts', 'export const draft = 1\n')
   w.tar('tree.tgz', { 'a/source.ts': source, 'b.txt': note }); w.tar('mixed.tgz', { 'source.ts': source, 'own.txt': 'only here' })
@@ -72,40 +72,43 @@ test('lists every file with its proof, and lets go only of the proven ones of th
   await new Promise((done) => holder.stdout.once('data', done))
   const rest = w.left(), wrong = [['--sha256', 'f'.repeat(64), '--groups', 'nexus'], ['--sha256', sum], ['--sha256', sum, '--groups', 'nexus,everything'], ['--groups', 'nexus']]
   for (const a of wrong) assert.equal(w.tool('--delete', path, ...a).status, 1)
-  writeFileSync(join(w.root, 'asleep'), ''); assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stderr, /Nexus could not be asked to keep a result: no route/); rmSync(join(w.root, 'asleep'))
+  writeFileSync(join(w.root, 'asleep'), ''); assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stderr, /Nexus could not be asked to keep the other copies: no route/); rmSync(join(w.root, 'asleep'))
   assert.match(w.tool('--order', join(w.root, 'order-1.json'), '--plan', path).stderr, /there already/)
   assert.deepEqual([w.left(), existsSync(w.log)], [rest, false])
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus,github')
   assert.deepEqual([d.status, d.stderr], [0, ''])
   assert.deepEqual(w.left(), ['alone.png', 'changed.txt', 'draft.ts', 'empty', 'empty/mark', 'held.txt', odd, 'link.mp4', 'lost.tgz', 'mixed.tgz', 'new.txt', 'pair.tar', 'same-size.bin', 'tidied.bin'].sort())
-  for (const why of [/changed\.txt: it is not the file that was listed/, /held\.txt: a program has it open/, /lost\.tgz: its other copy is not there now/]) assert.match(d.stdout, why)
+  for (const why of [/changed\.txt: it is not the file that was listed/, /held\.txt: a program has it open/, /lost\.tgz: the queue on Nexus does not promise/]) assert.match(d.stdout, why)
 
   // Bug: a file has gone and nobody can say where its content still is, so it is gone for good.
   const line = (name) => w.gone().find((g) => g.path === join(w.lane, name)), sha = (data) => createHash('sha256').update(data).digest('hex')
   assert.equal(w.git('cat-file', 'blob', line('source.ts').blob), source.trim())
-  assert.deepEqual(line('results/renamed.mp4').nexus, [{ path: 'bundles/other name.mp4', sha256: sha(film) }])
-  assert.deepEqual(line('tree.tgz').members.map((m) => [m.name, m.proof, m.at ?? m.blob]), [['a/source.ts', 'github', line('source.ts').blob], ['b.txt', 'nexus', 'mira-queue/results/job.tgz']])
+  assert.deepEqual(line('results/renamed.mp4').nexus, [{ path: 'bundles/another-name.mp4', sha256: sha(film) }])
+  assert.deepEqual(line('tree.tgz').members.map((m) => [m.name, m.proof, m.at ?? m.blob]), [['a/source.ts', 'github', line('source.ts').blob], ['b.txt', 'nexus', result]])
   assert.deepEqual(readdirSync(join(w.rt, 'beside')), ['x.png'])
 })
 
-// Bug: a file goes because an archive of the queue has it, and two days later that archive loses its pictures.
-test('a result of the queue proves a file only while the queue promises to keep it', () => {
-  const w = world(), [film, both] = [randomBytes(150_000), randomBytes(150_000)], at = 'mira-queue/results/1224-000001-capture-a~2.tgz', kept = join(w.home, 'mira-queue/keep.jsonl')
+// Bug: a file goes because a result, a bundle or a packed build on Nexus has it, and later a cleaning there takes that one.
+test('a file on Nexus proves another only while the queue promises to keep it', () => {
+  const w = world(), [film, both] = [randomBytes(150_000), randomBytes(150_000)], at = 'mira-queue/results/1224-000001-capture-a~2.tgz', build = 'mira-builds/pixel-a-dist.tgz', kept = join(w.home, 'mira-queue/keep.jsonl')
   w.file('film.mp4', film); w.file('both.mp4', both); w.nexus('bundles/both.mp4', both); w.nexus('mira-queue/results/1224-000002-capture-b.txt', both)
-  const whole = readFileSync(w.tar('../out.tgz', { 'out/film.mp4': film })); w.nexus(at, whole)
-  const { path, plan, sum } = w.list({ go: [{ path: w.lane, there: [at] }] }), go = (...a) => w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus', ...a), row = (name) => plan.go.find((f) => f.path.endsWith(name))
-  assert.deepEqual([row('film.mp4').at[0].path, row('both.mp4').at[0].path], [at, 'bundles/both.mp4'])
+  w.file('page.js', 'let page'); w.nexus(build, readFileSync(w.tar('../build.tgz', { 'dist/page.js': 'let page' })))
+  const whole = readFileSync(w.tar('../out.tgz', { 'out/film.mp4': film })), other = readFileSync(w.tar('../other.tgz', { 'film.mp4': film, 'more.txt': 'more' })); w.nexus(at, whole)
+  const { path, plan, sum } = w.list({ go: [{ path: w.lane, there: [at, build] }] }), go = (...a) => w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus', ...a), row = (name) => plan.go.find((f) => f.path.endsWith(name))
+  const all = ['both.mp4', 'film.mp4', 'page.js'], promised = () => readFileSync(kept, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+  assert.deepEqual(all.map((f) => row(f).at[0].path), ['bundles/both.mp4', at, build])
 
   for (const by of [[], ['--by', 'a b; rm']]) { const r = spawnSync(process.execPath, [TOOL, '--delete', path, '--sha256', sum, '--groups', 'nexus', ...by], { cwd: w.repo, env: w.env, encoding: 'utf8' }); assert.equal(r.status, 1); assert.match(r.stderr, /--by <thread id> must say/) }
-  assert.deepEqual([w.left(), existsSync(w.log), existsSync(kept)], [['both.mp4', 'film.mp4'], false, false])
+  assert.deepEqual([w.left(), existsSync(w.log), existsSync(kept)], [all, false, false])
 
-  // An older queue ends 1. Then only what has another copy goes.
-  w.nexus('no-keep', ''); assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/); assert.deepEqual([w.left(), existsSync(kept)], [['film.mp4'], false]); rmSync(join(w.home, 'no-keep'))
+  // An older queue ends 1, and nothing goes.
+  w.nexus('no-keep', ''); assert.equal(go().stdout.split('the queue on Nexus does not promise').length, 4); assert.deepEqual([w.left(), existsSync(kept)], [all, false]); rmSync(join(w.home, 'no-keep'))
+  // The archive is another one now, with the film in it. Only what it promised for goes.
+  w.nexus(at, other); assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/); assert.deepEqual([w.left(), promised().map((k) => k.file).sort()], [['film.mp4'], ['bundles/both.mp4', build]])
   // It promised, and by the time it is read the archive is another one, with the film in it but not kept.
-  w.nexus('swap', readFileSync(w.tar('../other.tgz', { 'film.mp4': film, 'more.txt': 'more' }))); assert.match(go().stdout, /film\.mp4: its other copy is not there now/); assert.deepEqual(w.left(), ['film.mp4'])
-  assert.match(go().stdout, /film\.mp4: the queue on Nexus does not promise/)
+  w.nexus(at, whole); w.nexus('swap', other); assert.match(go().stdout, /film\.mp4: its other copy is not there now/); assert.deepEqual(w.left(), ['film.mp4'])
   w.nexus(at, whole); assert.match(go().stdout, /1 files of/); assert.equal(existsSync(w.lane), false) // with its last file
-  assert.deepEqual(JSON.parse(readFileSync(kept, 'utf8').trim().split('\n').at(-1)), { file: at.split('/').at(-1), sha256: createHash('sha256').update(whole).digest('hex'), by: 'thread-of-mine' })
+  assert.deepEqual(promised().at(-1), { file: at.split('/').at(-1), sha256: createHash('sha256').update(whole).digest('hex'), by: 'thread-of-mine' })
 })
 
 // Bug: a lane says "I can build that again", and with it goes a draft, a commit, or what it has built since.
@@ -124,9 +127,9 @@ test("a lane's word covers the names it is for, and nothing else in the same pla
   // Built again since the list, with the same size and date. And what was listed for its copy never goes on the word.
   writeFileSync(join(w.lane, 'fix/dist/again.js'), randomBytes(900)); utimesSync(join(w.lane, 'fix/dist/again.js'), day, day); rmSync(join(w.home, 'bundles/copied.bin'))
   w.put(w.log, '{"at":"2026-12-24T') // a run that was cut off in the middle of its line
-  assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stdout, /copied\.bin: its other copy is not there now/)
+  assert.match(w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus').stdout, /copied\.bin: the queue on Nexus does not promise/)
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'nexus,word').stdout
-  assert.match(d, /copied\.bin: its other copy is not there now/); assert.match(d, /again\.js: it is not the file that was listed/)
+  assert.match(d, /copied\.bin: the queue on Nexus does not promise/); assert.match(d, /again\.js: it is not the file that was listed/)
   assert.deepEqual(w.left(), ['fix', 'fix/.git', 'fix/.git/objects', 'fix/.git/objects/pack', 'fix/.git/objects/pack/p.pack', 'fix/copied.bin', 'fix/dist', 'fix/dist/again.js', 'fix/dist/old.tgz', 'more.tgz'])
   assert.deepEqual(w.gone().find((g) => g.path.endsWith('build.tgz')).members.map((m) => [m.name, m.proof]), [['dist/a.js', 'word'], ['source.ts', 'github']])
   assert.deepEqual(w.names(w.gone()), ['build.tgz', 'fix/dist/a.js', 'fix/draft.ts'])
@@ -222,7 +225,9 @@ test('a file listed for its twin on Nexus wants the very same file there', async
   const w = world(), files = { 'a.txt': 'one', 'b.txt': 'two' }, [path] = [w.tar('mine.tgz', files)], path0 = process.env.PATH
   w.nexus('bundles/other.tgz', readFileSync(w.tar('other.tgz', { 'b.txt': 'two', 'a.txt': 'one' })))
   process.env.PATH = w.env.PATH; t.after(() => { process.env.PATH = path0 })
-  const row = { ...walk(path).files[0], sha256: (await contents({ whole: [path] })).get(path).sha256, at: [{ path: 'bundles/other.tgz' }] }, go = (more) => letGo([{ ...row, ...more }], { guards: () => guardsOf(w.repo), groups: ['nexus'] })
+  const row = { ...walk(path).files[0], sha256: (await contents({ whole: [path] })).get(path).sha256, at: [{ path: 'bundles/other.tgz', sha256: (await contents({ whole: [join(w.home, 'bundles/other.tgz')] })).get(join(w.home, 'bundles/other.tgz')).sha256 }] }, go = (more) => letGo([{ ...row, ...more }], { guards: () => guardsOf(w.repo), groups: ['nexus'], by: 'thread-of-mine' })
+  // Bug: a name from a plan is run as a command on Nexus.
+  assert.match((await go({ at: [{ ...row.at[0], path: 'bundles/a$(touch owned).tgz' }] })).stays[0].why, /does not promise/); assert.equal(existsSync(join(w.home, 'owned')), false)
   assert.deepEqual((await go({ twin: true })).stays.map((x) => x.why), ['its other copy is not there now'])
   assert.deepEqual([existsSync(path), (await go({})).gone.length, existsSync(path)], [true, 1, false])
 })

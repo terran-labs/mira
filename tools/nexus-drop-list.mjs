@@ -14,8 +14,8 @@
 //   3. Nothing else: other files are counted, unpacked folders are named with their size and never let go.
 // "The same file" is one with the same SHA-256, whatever its name. Size alone only finds what to compare.
 // Files under 100 KB are only counted. Right before a file goes, it and the one on Nexus are read once more.
-// After that Nexus holds the only one: .runtime/disk-clean/gone.jsonl says where, for each file. When that one is a
-// result of the queue, the queue must first promise the thread to keep it whole, or it would lose its pictures there.
+// After that Nexus holds the only one: .runtime/disk-clean/gone.jsonl says where, for each file. So the queue there must
+// first promise the thread to keep that one, or a cleaning of Nexus could take it.
 import { closeSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'
 import { getPriority, setPriority } from 'node:os'
 import { join, relative } from 'node:path'
@@ -100,7 +100,7 @@ async function main() {
   console.log(`${folder}, as of ${new Date(now).toISOString()}: ${gb(size(files) + size(unpacked))}`)
   say('twice', `the rule ${remove ? 'lets' : 'would let'} go: old enough, and Nexus has the same file`)
   say('young', 'too new: a bundle under 24 hours, an archive under 48')
-  say('only here', 'nowhere on Nexus, so they stay')
+  say('only here', 'nowhere on Nexus that lasts, so they stay')
   say('not on GitHub', 'bundles with a commit that GitHub lacks, so they stay')
   say('other', 'neither a bundle nor an archive, so they stay')
   say('small', 'under 100 KB, only counted')

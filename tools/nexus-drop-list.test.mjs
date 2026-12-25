@@ -29,7 +29,7 @@ test('only an old archive or bundle that Nexus really has is held twice, and onl
     if (there) writeFileSync(join(nexus, there), noise(seedThere))
   }
   here('results/renamed.tgz', 3, 99, 'mira-queue/results/1224-000001-capture-a.tgz')
-  here('results/by-hand.tgz', 23, 99, 'mira-queue/results/a b$(touch owned).tgz') // no result of the queue's, so it cannot be kept, and its name never reaches a shell
+  here('results/by-hand.tgz', 23, 99, 'mira-queue/results/a b$(touch owned).tgz') // the queue cannot keep one with such a name
   here('results/same-size.tgz', 7, 99, 'mira-queue/results/same-size.tgz', 9)
   here('only.tar', 11, 99, null)
   here('in-a-folder.tar', 19, 99, 'bundles/out/in-a-folder.tar') // somebody clears those
@@ -50,9 +50,9 @@ test('only an old archive or bundle that Nexus really has is held twice, and onl
   assert.deepEqual([later(25), later(47)].map(twice), [['out.bundle'], ['out.bundle']])
   const r = later(49)
   assert.deepEqual([r.status, r.stderr], [0, ''])
-  assert.deepEqual(twice(r), ['out.bundle', 'results/by-hand.tgz', 'results/renamed.tgz'])
+  assert.deepEqual(twice(r), ['out.bundle', 'results/renamed.tgz'])
   assert.match(r.stdout, /renamed\.tgz {2}= {2}mira-queue\/results\/1224-000001-capture-a\.tgz/)
-  for (const line of [/ 3 files .*would let go/, / 0 files .*too new/, / 3 files .*nowhere on Nexus/, / 2 files .*GitHub lacks/, / 1 files .*neither a bundle/, / 1 files .*only counted/, / 1 folders .*unpacked/, /unpacked {2}.* results\/unpacked/]) assert.match(r.stdout, line)
+  for (const line of [/ 2 files .*would let go/, / 0 files .*too new/, / 4 files .*nowhere on Nexus/, / 2 files .*GitHub lacks/, / 1 files .*neither a bundle/, / 1 files .*only counted/, / 1 folders .*unpacked/, /unpacked {2}.* results\/unpacked/]) assert.match(r.stdout, line)
 
   // Without Nexus nothing is known to be held twice.
   writeFileSync(join(root, 'asleep'), '')
@@ -70,7 +70,7 @@ test('only an old archive or bundle that Nexus really has is held twice, and onl
   const nobody = run(); assert.equal(nobody.status, 1); assert.match(nobody.stderr, /--by <thread id> must say/); assert.deepEqual(all().filter((f) => !/ledger/.test(f)), before)
   const d = run('--by', 'thread-of-mine')
   assert.deepEqual([d.status, d.stderr], [0, ''])
-  assert.match(d.stdout, /by-hand\.tgz: the queue on Nexus does not promise/); assert.match(readFileSync(kept, 'utf8'), /^\{"file": "1224-000001-capture-a\.tgz", .*"by": "thread-of-mine"\}\n$/)
+  assert.deepEqual(readFileSync(kept, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((k) => [k.file, k.by]).sort(), [['1224-000001-capture-a.tgz', 'thread-of-mine'], ['bundles/out.bundle', 'thread-of-mine']])
   const went = ['out.bundle', 'results/renamed.tgz'].map((f) => join('repo/.runtime/nexus', f))
   assert.deepEqual(all().filter((f) => !/ledger|disk-clean|keep\.jsonl/.test(f)), before.filter((f) => !went.includes(f)))
   assert.match(readFileSync(join(repo, '.runtime/disk-clean/gone.jsonl'), 'utf8'), /renamed\.tgz.*1224-000001-capture-a\.tgz/)

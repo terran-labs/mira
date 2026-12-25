@@ -6,8 +6,8 @@
 //   node tools/disk-clean.mjs --order <order.json> --plan <plan.json>
 //       reads the approved paths, deletes nothing, and writes down what would go, with its proof, and what stays
 //   node tools/disk-clean.mjs --delete <plan.json> --sha256 <its checksum> --groups github,nexus,word,empty --by <thread id>
-//       lets go of the files of those groups, each after a new reading of the file and of its other copy. When that is a
-//       result of the queue, the queue must first promise that thread to keep it whole
+//       lets go of the files of those groups, each after a new reading of the file and of its other copy. When that is on
+//       Nexus, the queue there must first promise that thread to keep it
 //
 // The order is { keep: [paths], go: [{ path, who, there, beside, word, worktree }] }, every path whole:
 //   keep      stays whatever else the order says. A path to go that touches one stops everything.
