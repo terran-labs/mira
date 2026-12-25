@@ -94,37 +94,52 @@ export function waftShape(rig: WaftRig, detail: Detail) {
   // From the floor the driver sees the light through a shallow membrane.
   // Share its rim with the lining so a bow cannot open a hole to the sky.
   shell.join([bodyPoint(shell, new V(0, .11, 0), wax, -1)], lines[0])
-  // Both sleeves sit behind the lip. Draw them first on the same
-  // transparent surface so the lining cannot show through the face.
+  const sleeveStart = shell.indices.length
   for (const [k, side] of SIDES.entries()) {
     const c = centres[k], lo = c - span, hi = c + span
     const opening = [...lines[1].slice(lo, hi + 1), lines[2][hi], ...lines[3].slice(lo, hi + 1).reverse(), lines[2][lo]]
+    // Round the shared edge into an oval. Keep the inner point of the
+    // sleeve on the inner edge of the socket, even on the coarse rings.
+    const phase = -PI / 2 - span * tau / opening.length
+    opening.forEach((v, i) => {
+      const a = phase + tau * i / opening.length
+      shell.positions[3 * v] = side * (.316 + .139 * sin(a))
+      shell.positions[3 * v + 1] = .077 - .018 * sin(a)
+      shell.positions[3 * v + 2] = -side * .114 * cos(a)
+    })
     const { run, fingers } = rig.arms[k]
     const path = new CatmullRomCurve3(sleeve(side), false, 'catmullrom', .48)
     let last = opening
     for (let i = 1; i <= d.along; i++) {
       const t = i / d.along, along = t * 6.76, centre = path.getPoint(along / 8)
       const tangent = path.getTangent(along / 8)
-      const root = 1 - smooth(t, .02, .31)
+      const root = 1 - smooth(t, .105, .32)
+      const collar = 1 - smooth(t, 0, .23)
       const wrist = smooth(t, .76, 1)
       const width = new V(-side * tangent.y, side * tangent.x * (1 - root) * (1 - wrist), 0).normalize()
-      centre.y -= .128 * root
+      centre.y = MathUtils.lerp(.077 - .78 * t, centre.y, smooth(t, .06, .34))
       const shoulder = exp(-(((t - .27) / .155) ** 2))
       const radius = .149 - .082 * smooth(t, .09, .97) + .012 * sin(PI * t) + .022 * shoulder
       // Spread the hand's retraction along the last joint. Otherwise
       // its palm doubles back over the end of the wrist when it rests.
-      const joint = along - .5 * (1 - smooth(along, 4, 6))
+      const joint = along - .5 * (1 - smooth(along, 4, 6)) - .5 * collar
       const index = Math.floor(joint)
       const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
       const row = ring(d.arm, angle => {
-        const a = angle - PI * .75
+        const a = angle + MathUtils.lerp(-PI * .75, phase, collar)
         const rib = exp(-38 * sin(a) ** 2)
         const flute = .5 + .5 * cos(6 * a + .75 * t)
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
         const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root + .012 * shoulder
         p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
+        // Hold the root against the lining. Roll inwards before
+        // letting the shoulder carry the rest of the sleeve away.
+        const neck = smooth(t, 0, .1)
+        p.x = MathUtils.lerp(p.x, side * (.316 + (.139 - .035 * neck) * sin(a)), collar)
+        p.y -= .018 * sin(a) * collar
+        p.z = MathUtils.lerp(p.z, -side * (.114 - .04 * neck) * cos(a), collar)
         const paint = reed.clone().lerp(lichen, .48 + .26 * flute).lerp(lining, root).lerp(wax, wrist * .69)
-        const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute, .95, root + wrist)
+        const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute, .94, root + wrist)
         return shell.point(p, paint, 0, film, aBone, bBone, smooth(joint, index, index + 1))
       })
       shell.join(last, row)
@@ -193,6 +208,10 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     }
   }
 
+  // This translucent mesh writes no depth. Paint the lining behind the
+  // sleeves, then the outside over them, all in the same draw. Otherwise
+  // the inner ring cuts a straight window across each moving shoulder.
+  const sleeves = shell.indices.splice(sleeveStart)
   let last = lines[3]
 
   // One sheet from hem to crown. The heart is the light transmitted by
@@ -256,6 +275,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       return v
     })
     shell.join(last, row)
+    if (j === Math.round(.18 * d.rows)) shell.indices.push(...sleeves)
     last = row
   }
   const throat = ring(d.shell, a => bodyPoint(shell, new V(.117 * sin(a) - .053,
