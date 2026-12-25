@@ -29,6 +29,7 @@ elkLegs[1].footX -= .058
 
 const cream = color(0xe6d2a7), ivory = color(0xf6e5c3), velvet = color(0x704d37)
 const black = color(0x251b19), chocolate = color(0x4e3224), muzzle = color(0xb69a7d)
+const earFold = color(0x82462f), earLining = color(0xe2b887)
 const { lerp } = THREE.MathUtils
 const flat = () => 0
 
@@ -172,25 +173,42 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin
   chin.finish()
   const tips = ears.map((ear,i) => {
     const side = sides[i]
-    // The first ring sits inside the cheek, even on the coarse skull. The
-    // bull's cup opens sideways below the burr, behind the rising beam.
-    if (bull) ear.position.set(-.082,-.021,side*.098)
-    const rootRing = bull ? [.106,-.016,-side*.064,.014,.018] : [.013,-.076,-side*.03,.018,.025]
-    const endRing = bull ? [-.091,.082,side*.28,.005,.008] : [-.077,.19,side*.246,.005,.008]
+    // The bull's stem passes behind the burr before opening above the eye.
+    if (bull) ear.position.set(-.126,.045,side*.108)
+    const rootRing = bull ? [.086,-.079,-side*.088,.011,.014] : [.013,-.076,-side*.03,.014,.018]
+    const endRing = bull ? [-.1,.133,side*.285,.004,.006] : [-.077,.19,side*.246,.004,.006]
     // The ear turns the cup. Only its child takes a skin slot, so the outer
     // half can flex about the widest ring without another shader bone.
-    const tip = bull ? joint(ear,'Ear tip',-.055,.047,side*.16) : joint(ear,'Ear tip',-.047,.116,side*.123)
+    const tip = bull ? joint(ear,'Ear tip',-.064,.081,side*.18) : joint(ear,'Ear tip',-.047,.116,side*.123)
     const start = at(ear,root), way = at(tip,root).sub(start)
-    // The bull's lower attachment must follow the skull just like the
-    // antler. Letting the nape lift it on a deep bite folds it into the burr.
+    // Hold the bull's stem against the skull until the cup clears the burr.
+    // At a distance the skin runs straight from the root to the widest ring.
     const blade = new Sculpt(ctx,ear,'Pale ear lining',false,strand(root,bull ? head : skin,[
-      {bone:tip,at:start.addScaledVector(way,.7),way,soft:.7*way.length()},
+      {bone:tip,at:start.addScaledVector(way,bull ? 1.1 : .7),way,soft:(bull ? .55 : .7)*way.length()},
     ]))
-    blade.loft([rootRing,[...tip.position.toArray(),.037,bull ? .069 : .073],endRing],
+    blade.loft([rootRing,[...tip.position.toArray(),.034,bull ? .062 : .067],endRing],
       (p,h,f,t) => {
-        const inside = smooth(h,.14,.91) * (1-smooth(t,.56,.93))
-        p.x -= .022*inside*smooth(t,0,.32)
-        return mix(mix(fur,black,smooth(t,.49,.97)),cream,.93*inside)
+        // Roll the base into a short tube before the broad part of the ear.
+        const stem = smooth(t,0,.33)*(1-smooth(t,.22,.49))
+        p.y -= side*f*(bull ? .029 : .021)*stem
+        p.z += f*(bull ? .016 : .024)*stem
+        p.x -= .011*h*stem
+        if (bull) p.x -= .034*smooth(t,0,.15)*(1-smooth(t,.17,.45))
+        // Stagger the front and back edges along the curve so neighbouring
+        // points on each ring round the outline between rings.
+        const round = smooth(t,.53,.71)*(1-smooth(t,.73,1))
+        const along = 2*h*smooth(Math.abs(f),.64,.86)*smooth(t,.28,.5)*(1-smooth(t,.71,.97))
+        const width = .008*round+.008*Math.abs(along)+.009*along*(1-2*smooth(t,.42,.74))
+        p.x -= .005*along
+        p.y += .006*along+side*f*width
+        p.z += side*.014*along-f*.5*width
+        // Fold the middle in and turn the pale leading edge towards the light.
+        const cup = smooth(t,.25,.5)*(1-smooth(t,.58,.98))
+        const rim = smooth(h,-.14,.43)*(1-smooth(h,.51,.96))
+        p.x += cup*(.008*rim-.044*smooth(h,.45,1))
+        const outside = mix(mix(chocolate,fur,smooth(t,.22,.49)),black,smooth(t,.61,.96))
+        const lining = mix(earFold,earLining,smooth(t,.33,.82))
+        return mix(mix(outside,lining,cup*smooth(h,-.09,.53)),cream,rim*cup)
       },{rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
     blade.finish()
     return tip
