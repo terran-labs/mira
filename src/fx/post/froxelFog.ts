@@ -482,7 +482,7 @@ export class FroxelFogNode extends Node {
             const cellGlow = this.glowNode.load(ivec2(px, py)).level(0).xy.toVar()
             If(cellGlow.y.greaterThan(0), () => {
               const around = ring.map(off => this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).y).reduce((a: N, b: N) => a.add(b))
-              cellGlow.y.assign(min(cellGlow.y, around.mul(2 / ring.length)))
+              cellGlow.y.assign(min(cellGlow.y, around.mul(4 / ring.length).sub(cellGlow.y).max(0)))
             })
             this.sun!.gather(glow, cellGlow.mul(seen).toVar())
             through.mulAssign(transmit)

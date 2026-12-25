@@ -52,11 +52,13 @@ export function keptGlow(slabs: readonly { lit: number; shade: number }[], open:
 
 /**
  * How much of a cell's shade counts as a beam's edge, from its own and the mean of the eight cells round
- * it in its slab. A shaft or a rock's shadow is wider than one cell, and even its edge has company. One
- * cell alone is a stray answer from the shadow maps: it lifted a single sight line to full glow and hung a
- * pale disc on the rock behind it (#890).
+ * it in its slab. A shaft or a rock's shadow is at least two cells wide, so the cell on its edge has half
+ * its neighbours in shade with it and counts whole. A quarter of them or fewer, and it counts for nothing:
+ * that is a stray answer from the shadow maps, which lifted a single sight line to full glow and hung a
+ * pale disc on the rock behind it. Its neighbours are often faintly shaded too, from the blend with the
+ * last frames, so asking only that they are not all sunlit let it through (#890).
  */
-export const sharedShade = (own: number, around: number): number => Math.min(own, 2 * around)
+export const sharedShade = (own: number, around: number): number => Math.min(own, Math.max(0, 4 * around - own))
 
 /**
  * How much of a cell's shade may count as a beam's edge. `land` is the light the land lets through to it,

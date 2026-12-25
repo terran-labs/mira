@@ -865,9 +865,35 @@ export function createEnvironment(
   let reflectionElapsed = 0
   let snapReflections = false
   let snapLandShadow = false
+  /** Switches the cascades' depth passes and their lookups. A uniform and update flags: no shader changes (#408, #808). */
+  const drawShadowMaps = (on: boolean) => {
+    if (!csm || on === shadowsActive) return
+    shadowsActive = on
+    csm.enabled.value = on
+    light.shadow.autoUpdate = on
+    light.shadow.needsUpdate = on
+    if (on) {
+      csm.resetCadence()
+      return
+    }
+    for (const l of csm.lights) {
+      if (!l.shadow) continue
+      l.shadow.autoUpdate = false
+      l.shadow.needsUpdate = false
+    }
+  }
+  // A draw that only builds shaders casts shadows whatever the sun does, so none is left to build in play when
+  // the light returns (#1046). Their strength is still zero in the dark, and the next update in play stops the maps.
+  const preparingShadows = () => shadowsPrefEnabled && !!game.preparingDraws
+  const castForPreparation = () => { if (preparingShadows()) drawShadowMaps(true) }
   const discoverReflections = () => {
+    castForPreparation()
     sky.discoverViewLut(game.renderer)
     reflections.discover()
+  }
+  const prepareWorldDraw = () => {
+    castForPreparation()
+    prepareReflections()
   }
   const prepareReflections = () => {
     sky.updateViewLut(game.renderer)
@@ -2004,25 +2030,10 @@ export function createEnvironment(
     if (csm) {
       // Skip all CSM depth-pass renders and fragment PCF lookups at night when shadows are off
       // (zero shader recompiles, #408, #808). Restores cleanly on sunrise via resetCadence().
-      if (wantShadows !== shadowsActive) {
-        shadowsActive = wantShadows
-        csm.enabled.value = wantShadows
-        light.shadow.autoUpdate = wantShadows
-        light.shadow.needsUpdate = wantShadows
-        if (wantShadows) {
-          csm.resetCadence()
-        } else {
-          for (let i = 0; i < csm.lights.length; i++) {
-            const sh = csm.lights[i].shadow
-            if (sh) {
-              sh.autoUpdate = false
-              sh.needsUpdate = false
-            }
-          }
-        }
-      }
+      // A draw that only builds shaders still makes them (castForPreparation).
+      drawShadowMaps(wantShadows || preparingShadows())
       const lights = csm.lights
-      const needAdjust = shadowsActive && (stabilize || restoreBias) && csmAspect !== 0
+      const needAdjust = wantShadows && (stabilize || restoreBias) && csmAspect !== 0
       const baseFar = light.shadow.camera.far
       const adjustNow = needAdjust && (!lastCsmAdjusted || grazing !== lastCsmGrazing || baseFar !== lastCsmBaseFar || csmAspect !== lastCsmAspect)
       if (adjustNow) {
@@ -2099,7 +2110,7 @@ export function createEnvironment(
     },
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
-    prepareWorldDraw: prepareReflections,
+    prepareWorldDraw,
     prepareWorldCapture: prepareReflections,
     dispose() {
       envDisposed = true

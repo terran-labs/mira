@@ -112,6 +112,8 @@ it('keeps a beam whole and thins an open view, also one that ends on a peak in i
 it('takes no shade that a single cell has to itself for a beam, and leaves a shaft its edges (#890)', () => {
   const ring = (cells: number) => cells / 8
   expect(sharedShade(1, ring(0))).toBe(0) // a pale disc on the rock behind it, before
+  expect(sharedShade(1, ring(2))).toBe(0) // the same disc where its neighbours are faintly shaded too
+  expect(sharedShade(1, ring(4))).toBe(1) // a shaft two cells wide
   expect(sharedShade(1, ring(5))).toBe(1) // along a straight edge, the cell on it is whole
   expect(sharedShade(1, ring(8))).toBe(1)
   expect(sharedShade(0.2, ring(8))).toBe(0.2) // and shade never spreads to a neighbour

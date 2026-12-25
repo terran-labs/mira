@@ -8,6 +8,7 @@ import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
+import { headingOf, reseatPosition } from './worldEntry'
 
 export const RESUME_KEY = 'mira.resume.v1'
 export const RESUME_MAX_AGE = 10 * 60 * 1000
@@ -107,19 +108,31 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
     && saved.seed === worldSeed.value && normalizeKind(saved.kind) === normalizeKind(kind)
 }
 
+type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'>
+/** The ground at a saved position. Under a roof (#705 trial) it is the floor beneath, not the hill above. */
+const savedGround = ({ p: [x, y, z] }: ResumeSnapshot, terrain: ResumeGround): number =>
+  terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
+
 /**
- * Whether a saved position can be restored as it is. Only a broken pose is refused: not a
- * number, outside the world, under the ground or absurdly high. A vehicle saved in lava or
- * deep water resumes there (the owner's rule of 18 November 2026: the game never moves a
- * player for where they drove; see AGENTS.md).
+ * Whether a saved position names a place in this world. Only a broken pose is refused: not a
+ * number, outside the world or absurdly high. A vehicle saved in lava or deep water resumes
+ * there (the owner's rule of 18 November 2026: the game never moves a player for where they
+ * drove; see AGENTS.md). One the ground has risen over resumes on top of it (`groundRoseOver`).
  */
-export function safeResumePosition(saved: ResumeSnapshot, terrain: Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'>): boolean {
+export function safeResumePosition(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
   const [x, y, z] = saved.p
   if (![x, y, z].every(Number.isFinite)) return false
   if (Math.abs(x) > terrain.size / 2 + 2 || Math.abs(z) > terrain.size / 2 + 2) return false
-  // Under a roof (#705 trial) the ground is the floor beneath, not the hill above.
-  const ground = terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
-  return Number.isFinite(ground) && y >= ground + 0.2 && y <= ground + 10000
+  const ground = savedGround(saved, terrain)
+  return Number.isFinite(ground) && y <= ground + 10000
+}
+
+/**
+ * Whether the ground now stands over a saved position. Better terrain reaches worlds already
+ * saved (the owner, 24 December 2026, #1054), so a hill may have grown where a player parked.
+ */
+export function groundRoseOver(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
+  return saved.p[1] < savedGround(saved, terrain) + 0.2
 }
 interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
 interface ResumeOptions {
@@ -181,11 +194,16 @@ export class ResumeSession implements System {
     this.snapshotInitialWorld()
     const s = o.saved
     if (s && restore) {
-      o.player.teleport(new Vector3(...s.p))
       const q = new Quaternion(...s.q).normalize()
-      o.player.body.setRotation(q, true)
-      o.player.body.setLinvel(new Vector3(...s.v), true)
-      o.player.body.setAngvel(new Vector3(...s.w), true)
+      if (groundRoseOver(s, o.terrain)) {
+        // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
+        o.player.teleport(reseatPosition({ x: s.p[0], y: s.p[1], z: s.p[2] }, o.terrain, o.player.restHeight()), headingOf(q))
+      } else {
+        o.player.teleport(new Vector3(...s.p))
+        o.player.body.setRotation(q, true)
+        o.player.body.setLinvel(new Vector3(...s.v), true)
+        o.player.body.setAngvel(new Vector3(...s.w), true)
+      }
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
       o.game.input.state.special = s.special
