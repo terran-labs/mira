@@ -63,8 +63,8 @@ async function control(host: { panelsOpen?(): boolean; paused?(): boolean } = {}
   const vc = new VoiceControl({
     switches: { elementVoice: false, listenOnly: false, echoCancellation: true, relayOnly: false },
     name: id => `P${id}`, otherHumans: () => 1,
-    audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined, get listenerReach() { return cameraAway } },
-    send: (message: { type: string }) => { sent.push(message) }, position: () => undefined,
+    audio: { voiceContext: {} as AudioContext, unlock: async () => {}, attachSpeech: () => undefined },
+    send: (message: { type: string }) => { sent.push(message) }, position: () => undefined, listenerReach: () => cameraAway,
     muted: id => muted.has(id), mutedIds: () => [...muted], setMuted: () => {}, onMuteChange: () => () => {},
     isHost: () => false, ...host,
   })

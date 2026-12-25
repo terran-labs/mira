@@ -13,8 +13,9 @@
 import './voice.css'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
 import { params } from '../../shared/params'
-import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_REPEAT_MS, VOICE_ROSTER_GRACE_MS, voiceReach } from '../../shared/voice'
+import { DEFAULT_VOICE_CHANNEL, voiceOn, type VoiceChannel, type VoiceEndReason, VOICE_RENEW_COVER_MS, VOICE_RENEW_HARD_BYTES, VOICE_RENEW_MIN_AGE_MS, VOICE_RENEW_SOFT_BYTES, VOICE_ROSTER_GRACE_MS } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
+import { VOICE_REPEAT_MS, voiceReach } from '../../shared/voice'
 import type { GameAudio, Position } from '../audio'
 import { VoiceSession, type VoiceServerMessage } from './VoiceSession'
 import { describeFailure, failureName } from './captureFailure'
@@ -34,9 +35,11 @@ export interface VoiceHost {
   switches: VoiceSwitches
   name(id: number): string
   otherHumans(): number
-  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange' | 'listenerReach'>>
+  audio: Pick<GameAudio, 'attachSpeech' | 'voiceContext' | 'unlock'> & Partial<Pick<GameAudio, 'onLoadingAudioChange'>>
   send(message: ClientMessage): void
   position(id: number): Position | undefined
+  /** Metres from the camera, where the player listens, to their own vehicle (#856). */
+  listenerReach?(): number
   /** The shared per-player mute (chat's, src/net/chat.ts). */
   muted(id: number): boolean
   mutedIds(): number[]
@@ -485,7 +488,7 @@ export class VoiceControl {
   private sendRange(now: number): void {
     const session = this.session
     if (!session || session.state.status !== 'live' || !session.earshot) { this.sentRange = NaN; return }
-    const metres = voiceReach(voiceRange.value, this.host.audio.listenerReach ?? 0)
+    const metres = voiceReach(voiceRange.value, this.host.listenerReach?.() ?? 0)
     if (metres === this.sentRange || !Number.isFinite(metres) || now < this.rangeAt) return
     this.sentRange = metres
     this.rangeAt = now + 1_000

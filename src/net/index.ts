@@ -146,12 +146,12 @@ export interface NetAudio {
   remoteHornUp?(from: number, ms: number): void
   /** The local player's place among the people in the room, which picks their horn's part in a musical convoy (#869). */
   hornVoice?: () => number
+  /** Metres from the camera, where the player listens, to their own vehicle (voice earshot, #856). */
+  readonly listenerReach?: number
   voiceContext?: AudioContext
   unlock?: GameAudio['unlock']
   attachSpeech?: GameAudio['attachSpeech']
   onLoadingAudioChange?: GameAudio['onLoadingAudioChange']
-  /** Metres from the camera, where the player listens, to their own vehicle (voice earshot, #856). */
-  readonly listenerReach?: number
   play(sound: 'laserShot' | 'laserHit' | 'materialize', position?: { x: number; y: number; z: number }, options?: { level?: number }): void
   impact(strength: number, position?: { x: number; y: number; z: number }): void
   /**
@@ -460,7 +460,6 @@ export class NetClient implements System {
           get voiceContext() { return audio.voiceContext },
           unlock: audio.unlock.bind(audio), attachSpeech: audio.attachSpeech.bind(audio),
           onLoadingAudioChange: audio.onLoadingAudioChange?.bind(audio),
-          get listenerReach() { return audio.listenerReach },
         },
         send: msg => this.send(msg), isHost: () => this.isHost,
         muted: peer => this.chat.muted.has(peer),
@@ -468,6 +467,7 @@ export class NetClient implements System {
         setMuted: (peer, muted) => this.chat.mute(peer, muted),
         onMuteChange: callback => this.chat.onChange(callback),
         position: peer => this.remotes.get(peer)?.vehicle.object.position,
+        listenerReach: () => audio.listenerReach ?? 0,
         mountVoice: this.ctx.mountVoice,
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
