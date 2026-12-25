@@ -21,7 +21,8 @@ import { DataUtils } from 'three/webgpu'
 import { aerialMie, aerialRayleigh, aerialScattering, fogDayDensity, fogNightDensity, fogNightLight } from '../../../shared/previewParams'
 import type { PlanetRecipe } from '../planetRecipes'
 import { aerialLive, aerialPerspective, createAerialResult, updateAerialLive, type AerialAir } from '../sky/aerialPerspective'
-import { RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, RAYLEIGH_SCALE_SHARE } from '../sky/planetaryAtmo'
+import { IBL_GROUND_BOUNCE_GAIN } from '../sky/SkyEnvironmentMap'
 import { lowSunGrade, luminance, nightAmount, type RGB, type Vec3 } from '../sky/skyMath'
 import { alpineValleyMistFactorCpu, hazeDepth } from '../weather/fog'
 import { SKY_HAZE_TOP, skyHazeDepthCpu } from '../weather/haze'
@@ -225,7 +226,34 @@ export function* hazeFarSky(a: FarAir, dome: Float32Array, clear: Float32Array):
 }
 
 /** A far world under one sun: its sky, its light and its haze. They are shown together, or land and sky would part along the horizon. */
-export interface FarDay { sky: FarWorld['sky']; air: FarAirTable; sea: number }
+export interface FarDay { sky: FarWorld['sky']; air: FarAirTable; sea: number; round: FarRound }
+
+/**
+ * What the game's sky map (`sky/SkyEnvironmentMap.ts`) holds for a matt face: the mean light of the
+ * half of the world it looks on, sky above and lit ground below. A few smooth waves over the
+ * directions say it for every face: `at` nine RGB weights, in the order `FarView.around` reads them.
+ * `below`: the ground's light in that map. `dip`: how far under level the land's edge lies, as a sine.
+ * The sky goes on that far down as it is at level, and past it there is only the ground.
+ */
+export interface FarRound { at: Float32Array; below: RGB }
+export function farRound(dome: Float32Array, fillGround: RGB, dip: number): FarRound {
+  const gain = IBL_GROUND_BOUNCE_GAIN * Math.max(0, own('light.twilightReadability', 1)), at = new Float32Array(27), RISES = 36
+  const below: RGB = [fillGround[0] * gain, fillGround[1] * gain, fillGround[2] * gain]
+  for (let j = 0; j < RISES; j++) {
+    const el = ((j + 0.5) / RISES - 0.5) * Math.PI, y = Math.sin(el), flat = Math.cos(el), size = flat * (Math.PI / RISES) * (Math.PI * 2 / FAR_SKY_AZ)
+    const row = Math.sqrt(Math.max(0, el) / (Math.PI / 2)) * (FAR_SKY_EL - 1), low = Math.min(FAR_SKY_EL - 2, Math.floor(row)), up = row - low, ground = 1 - smooth(-0.22, 0.16, y)
+    for (let i = 0; i < FAR_SKY_AZ; i++) {
+      const az = i / FAR_SKY_AZ * Math.PI * 2, x = Math.cos(az) * flat, z = Math.sin(az) * flat, o = (low * FAR_SKY_AZ + i) * 3
+      // Each wave's own size, by how much of it is left when a matt face has taken its mean.
+      const wave = [1 / (4 * Math.PI), x / (2 * Math.PI), y / (2 * Math.PI), z / (2 * Math.PI), 5 / (64 * Math.PI) * (3 * y * y - 1), 15 / (64 * Math.PI) * (x * x - z * z), 15 / (16 * Math.PI) * x * y, 15 / (16 * Math.PI) * y * z, 15 / (16 * Math.PI) * x * z]
+      for (let c = 0; c < 3; c++) {
+        const sky = y < -dip ? 0 : dome[o + c] * (1 - up) + dome[o + FAR_SKY_AZ * 3 + c] * up, light = (sky + (Math.max(sky, below[c]) - sky) * ground) * size
+        for (let k = 0; k < 9; k++) at[k * 3 + c] += light * wave[k]
+      }
+    }
+  }
+  return { at, below }
+}
 /** Where a day's tables are written while they are worked out: never what is on show. */
 export interface FarDayTables { dome: Float32Array; air: FarAirTable }
 export function emptyFarDay(): FarDayTables { return { dome: new Float32Array(FAR_SKY_AZ * FAR_SKY_EL * 3), air: emptyFarAir() } }
@@ -244,5 +272,6 @@ export function* farDaySteps(recipe: PlanetRecipe, at: FarSkyAt & { eye: number;
   yield* fillFarAir(air, into.air)
   yield
   yield* hazeFarSky(air, sky.dome, sky.stars.clear)
-  return { sky, air: into.air, sea }
+  const dip = Number.isFinite(air.radius) && air.radius > 0 ? Math.sqrt(2 * ATMO_EYE_HEIGHT / air.radius) : 0
+  return { sky, air: into.air, sea, round: farRound(sky.dome, sky.light.fillGround, dip) }
 }

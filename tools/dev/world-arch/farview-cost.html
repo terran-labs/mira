@@ -4,9 +4,10 @@ World arch (#993): what the far view costs in the real game, on whatever device 
 
 Served by the dev server at /tools/dev/world-arch/farview-cost.html. It runs the game inside itself, enters
 a world in a room of its own, turns the arch on, and measures the frame with the ring in view at 60, 25 and
-8 m: far view off, painted, low rate and live, each twice in the order off, painted, low rate, live and back,
-so a device that slows down as it warms weighs on all alike. Then it times one full repaint of the painted
-picture.
+8 m: far view off, painted, low rate, low rate with twice the pixels each way (512 across), live, and live with
+its ground in one flat colour, each twice, in that order and back, so a device that slows down as it warms weighs
+on all alike. A GROUND line gives what the ground's own shader takes of a redraw: the live picture's time less the
+flat one's, with the same shapes drawn. Then it times one full repaint of the painted picture.
 
 Then the drive on past the ring, while the new world is being built (DRIVE lines): the far world over the whole
 screen, with nothing of the old one drawn, as at a crossing. Six ways: the painted picture, the live picture as it
@@ -15,8 +16,8 @@ no picture between, and the low rate and live pictures following a camera that t
 are while the car drives on. The one with no picture is drawn in its packed colours, which look wrong and cost the
 same. The car is left out.
 
-Nothing has to be touched. About three minutes after the world is up the lines are on the page, with a button
-to copy them; a script reads window.farCost ({ done, failed, lines, cases, drive }).
+Nothing has to be touched. About five minutes after the world is up the lines are on the page, with a button
+to copy them; a script reads window.farCost ({ done, failed, lines, cases, ground, drive }).
 
 Address options: near=alpine far=desert level=3 at=60,25,8 samples=24 (timed frames a block), part=ring or
 part=drive for one half alone.
@@ -39,9 +40,12 @@ is not a phone: the WHERE line says which profile, which GPU and what size was m
 <script type="module">
 const q = new URLSearchParams(location.search)
 const opt = { near: q.get('near') ?? 'alpine', far: q.get('far') ?? 'desert', level: Number(q.get('level') ?? 3), at: (q.get('at') ?? '60,25,8').split(',').map(Number), samples: Number(q.get('samples') ?? 24), part: q.get('part') ?? 'both' }
-const report = window.farCost = { done: false, failed: null, lines: [], cases: [], drive: [], opt }
+const report = window.farCost = { done: false, failed: null, lines: [], cases: [], ground: [], drive: [], opt }
 const say = line => { report.lines.push(line); console.log(line) }
-const TIERS = ['painted', 'low rate', 'live'], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 6
+const CASES = [
+  { name: 'off', tier: -1 }, { name: 'painted', tier: 0 }, { name: 'low rate', tier: 1 }, { name: 'low rate at 512', tier: 1, wide: 512 },
+  { name: 'live', tier: 2 }, { name: 'live, its ground in one flat colour', tier: 2, flat: true },
+], EVERY = 5, EYE_OVER_SILL = 2, PAINTS = 6
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const middle = (list, share = 0.5) => { const s = [...list].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.floor(s.length * share))] : NaN }
 const ms = v => (Number.isFinite(v) ? v.toFixed(2) : 'n/a'), mb = bytes => `${(bytes / 1e6).toFixed(1)} MB`
@@ -197,10 +201,26 @@ async function run() {
     await quiet()
     return { got, passed, lasted, redraws: view.stats.renders - renders, paints: view.stats.paints - paints, draws, triangles, own: got.some(f => f.far !== null) ? { ...far } : { draws: 0, triangles: 0 }, picture: pictureOf() }
   }
-  const block = tier => time(
-    () => { off(tier < 0); if (tier >= 0) params.set('arch.farView', tier) },
-    () => tier < 0 || (view.tier === tier && view.phase === 'idle' && view.apertureMesh.visible),
-    tier < 0 ? 'the far view to go' : `the ${TIERS[tier]} picture`,
+  // The redrawn pictures' own sizes, by tier: a tier's plain case comes before its wider one.
+  const sizes = {}, skins = [view.ground, view.fine].map(mesh => [mesh, mesh.material])
+  let plain = null
+  const flatten = on => {
+    if (on && !plain) { plain = view.bare(); view.bend(plain) }
+    for (const [mesh, own] of skins) mesh.material = on ? plain : own
+  }
+  /** The picture made as wide as this case wants it. True once it is. */
+  const fits = wide => {
+    const { plane, tier } = view
+    if (!plane) return true
+    const [w, h] = sizes[tier] ??= [plane.width, plane.height], want = wide ?? w
+    if (plane.width === want) return true
+    plane.setSize(want, want === w ? h : Math.round(want * h / w))
+    return false
+  }
+  const block = one => time(
+    () => { off(one.tier < 0); flatten(one.flat === true); if (one.tier >= 0) params.set('arch.farView', one.tier) },
+    () => one.tier < 0 || (view.tier === one.tier && view.phase === 'idle' && view.apertureMesh.visible && fits(one.wide)),
+    one.tier < 0 ? 'the far view to go' : `the ${one.name} picture`,
   )
   /** The middle frame. At low rate only some frames redraw the picture, so the two kinds are weighed by how often each comes. */
   const cost = list => {
@@ -218,14 +238,17 @@ async function run() {
     // For a runner that takes a still of what is about to be measured. Nothing on a phone.
     if (window.takeStill) { off(false); await window.takeStill(`${distance}m`) }
     const blocks = new Map()
-    for (const tier of [-1, 0, 1, 2, 2, 1, 0, -1]) blocks.set(tier, [...(blocks.get(tier) ?? []), await block(tier)])
-    const base = cost(blocks.get(-1)), bare = blocks.get(-1)[0]
-    for (const tier of [-1, 0, 1, 2]) {
-      const list = blocks.get(tier), c = cost(list), b = list.at(-1), name = tier < 0 ? 'off' : TIERS[tier]
+    for (const one of [...CASES, ...CASES.toReversed()]) blocks.set(one, [...(blocks.get(one) ?? []), await block(one)])
+    const base = cost(blocks.get(CASES[0])), bare = blocks.get(CASES[0])[0], redraw = {}
+    for (const one of CASES) {
+      const { name, tier } = one, list = blocks.get(one), c = cost(list), b = list.at(-1)
+      if (tier === 2) redraw[one.flat ? 'flat' : 'whole'] = c.far
       const row = { distance, name, ...c, more: c.gpu - base.gpu, draws: b.draws, triangles: b.triangles, own: b.own, picture: tier < 0 ? null : b.picture, fps: fpsOf(list), paints: list.reduce((n, x) => n + x.paints, 0) }
       report.cases.push(row)
       say(`COST ${distance} m, ${name}: GPU ${ms(c.gpu)} ms a frame${tier < 0 ? '' : ` (${row.more >= 0 ? '+' : ''}${ms(row.more)} on off)`}, script ${ms(c.cpu)} ms, ${tier > 0 ? `picture ${b.picture.size} at ${ms(c.far)} ms a redraw, ${c.share.toFixed(2)} redraws a frame, ` : tier === 0 ? `picture ${b.picture.size}, ` : ''}${b.draws} draws${tier < 0 ? '' : ` (${b.draws - bare.draws >= 0 ? '+' : ''}${b.draws - bare.draws}, ${b.own.draws} of them the far scene's)`}, ${b.triangles} triangles${tier < 0 ? '' : ` (${b.own.triangles} in the far scene)`}${tier < 0 ? '' : `, ${mb(b.picture.bytes)} of picture`}; ${tail(c, list)}${row.paints ? `; ${row.paints} REPAINTS fell in it` : ''}`)
     }
+    report.ground.push({ distance, ...redraw })
+    say(`GROUND ${distance} m: its shader takes ${ms(redraw.whole - redraw.flat)} of the ${ms(redraw.whole)} ms a redraw of the live picture takes`)
   }
 
   if (opt.part !== 'ring') {

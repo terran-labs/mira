@@ -54,7 +54,7 @@ import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
-import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle } from '../terrain/cliffGeology'
+import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle, geologyTier } from '../terrain/cliffGeology'
 import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
@@ -424,8 +424,11 @@ export class FarView {
   private readonly uAccent: N = uniform(new THREE.Color())
   /** How much of its sky a polished face returns, over all (`light.skyReflection`). */
   private readonly uSkyShare: N = uniform(0.15)
-  /** The player's own strengths for the relief in the ground's light: rock, all of it, and the rock beds' ledges. */
-  private readonly uRelief: N = uniform(new THREE.Vector3(0.35, 0.2, 1))
+  /** The sky and the lit ground round a matt face (`farRound`), and that ground's light by itself. */
+  private readonly uRound: readonly N[] = Array.from({ length: 9 }, () => uniform(new THREE.Vector3()))
+  private readonly uBelow: N = uniform(new THREE.Vector3())
+  /** The player's own strengths for the relief in the ground's light: rock, all of it, and the rock beds' ledges. w: how much of those beds the graphics level draws, 0 none, 1 their tones, 2 all. */
+  private readonly uRelief: N = uniform(new THREE.Vector4(0.35, 0.2, 1, 2))
   private readonly uSettle: N = uniform(new THREE.Color())
   private readonly uSoil: N = uniform(new THREE.Color())
   /** settleUp, settleFoot, creep, settleRough (archMaterial.ts `ARCH_WEATHER`). */
@@ -465,7 +468,7 @@ export class FarView {
   /** The slice being laid in: its middle as a share of the picture's width, its first row, its rows, and its half width as a tangent; its rows' span and that of the picture it comes from; and how much of that picture's height it took. */
   private readonly uCopy: N = uniform(new THREE.Vector4(0.5, 0, 1, 1))
   private readonly uCopyRows: N = uniform(new THREE.Vector4(0, 1, 0, 1))
-  private readonly uCopyFrom: N = uniform(new THREE.Vector3(1, 0, 0))
+  private readonly uCopyFrom: N = uniform(new THREE.Vector2(1, 0))
 
   private readonly frustum = new THREE.Frustum()
   private readonly sphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(WW, HH) / 2)
@@ -583,18 +586,10 @@ export class FarView {
       // Each slice is a flat picture; the layers step by equal angle across and equal rise down.
       const at: N = screenCoordinate.xy, turn: N = at.x.div(FAR_LAYERS_WIDTH).sub(this.uCopy.x).mul(FAR_LAYERS_ARC), rows = this.uCopyRows
       const rise: N = mix(rows.y, rows.x, at.y.sub(this.uCopy.y).div(this.uCopy.z)), ahead = cos(turn)
-      const from: N = vec2(sin(turn).div(ahead).div(this.uCopy.w).mul(0.5).add(0.5), min(rows.w.sub(rise.div(ahead)).div(rows.w.sub(rows.z)).mul(this.uCopyFrom.x), this.uCopyFrom.x.sub(this.uCopyFrom.z.mul(0.5))))
+      const from: N = vec2(sin(turn).div(ahead).div(this.uCopy.w).mul(0.5).add(0.5), min(rows.w.sub(rise.div(ahead)).div(rows.w.sub(rows.z)).mul(this.uCopyFrom.x), this.uCopyFrom.x.sub(this.uCopyFrom.y.mul(0.5))))
       copy.colorNode = this.copyLight.sample(from)
-      // How far off, by the share of the pixel that is land. Carried two pixels out past the land's edge,
-      // so a sight line that grazes a hill reads that hill's distance and not half of nothing.
-      const place = Fn(() => {
-        const far: N = this.copyPlace.sample(from).r.toVar(), land: N = this.copyLight.sample(from).a.toVar()
-        for (let k = 0; k < 8; k++) {
-          const a = k * Math.PI / 4, by = from.add(this.uCopyFrom.yz.mul(vec2(Math.cos(a) * 1.7, Math.sin(a) * 1.7)))
-          far.addAssign(this.copyPlace.sample(by).r.mul(1e-3)); land.addAssign(this.copyLight.sample(by).a.mul(1e-3))
-        }
-        return vec4(far.div(max(land, 1e-6)), 0, 0, 1)
-      })()
+      // One over how far off, by the share of the pixel that is land, as the light beside it is.
+      const place = vec4(this.copyPlace.sample(from).r, 0, 0, 1)
       this.copy = new THREE.QuadMesh(copy)
       this.copyMrt = mrt({ output, farPlace: place })
       const off: N = this.flatWorld().xz.sub(cameraPosition.xz)
@@ -861,7 +856,7 @@ export class FarView {
       }
     }
     this.uHaze.value = this.haze
-    this.uDetail.value = archFarDetail.value
+    this.takeSettings()
     // The picture holds the far world's light at the far world's own exposure. Divided by this
     // world's exposure here, the main scene's tone mapping multiplies it back: what reaches the
     // screen is the far world exposed and tone mapped exactly as the game shows it from inside.
@@ -1226,6 +1221,17 @@ export class FarView {
     this.gradeTex.needsUpdate = true
   }
 
+  /** The game's own ground and light settings, some of them the graphics level's: the picture is made anew when one has changed. */
+  private takeSettings(): void {
+    const detail = archFarDetail.value, share = own('light.skyReflection', 0.15), rock = own('terrain.cliffRelief', 0.35), all = own('terrain.relief', 0.2), ledges = own('terrain.cliffGeologyRelief', 1)
+    const beds = geologyTier(own('terrain.cliffGeology', 1), own('terrain.cliffGeologyDetail', 2)), r = this.uRelief.value
+    if (detail === this.uDetail.value && share === this.uSkyShare.value && rock === r.x && all === r.y && ledges === r.z && beds === r.w) return
+    this.uDetail.value = detail
+    this.uSkyShare.value = share
+    r.set(rock, all, ledges, beds)
+    this.paintDirty = true
+  }
+
   /** Show the day that waits, if one does, all of it at once: sky, light and haze, and the picture made anew by them. */
   private showDay(): void {
     const day = this.day, shown = this.dayFor
@@ -1258,8 +1264,8 @@ export class FarView {
     if (flat > 1e-5) this.uSunFlat.value.set(sky.sun[0] / flat, 0, sky.sun[2] / flat)
     this.uFillSky.value.fromArray(light.fillSky)
     this.uFillGround.value.fromArray(light.fillGround)
-    this.uSkyShare.value = own('light.skyReflection', 0.15)
-    this.uRelief.value.set(own('terrain.cliffRelief', 0.35), own('terrain.relief', 0.2), own('terrain.cliffGeologyRelief', 1))
+    this.uRound.forEach((wave, k) => { wave.value.fromArray(day.round.at, k * 3) })
+    this.uBelow.value.fromArray(day.round.below)
     this.farExposure = sky.exposure
     this.uExpose.value = sky.exposure
     this.uClouds.value = sky.clouds
@@ -1421,7 +1427,7 @@ export class FarView {
               renderer.render(this.scene, cam)
               this.uCopy.value.set(middle, layer.top, layer.rows, side)
               this.uCopyRows.value.set(low, high, under, over)
-              this.uCopyFrom.value.set(used / height, 1 / width, 1 / height)
+              this.uCopyFrom.value.set(used / height, 1 / height)
               layers.viewport.set(i * across, layer.top, across, layer.rows)
               each(this.copyMrt)
               renderer.autoClear = false
@@ -1479,9 +1485,9 @@ export class FarView {
     // Karis' fit to how much of a sky a rough face returns, by the angle it is seen at.
     const r: N = float(1).sub(rough), dip: N = min(r.mul(r), exp2(nv.mul(-9.28))).mul(r).add(rough.mul(-0.0275).add(0.0425))
     const share: N = dip.mul(0.9984).add(rough.mul(-0.00088).add(0.0016))
-    const to: N = reflect(sight, n).toVar(), above: N = smoothstep(a.negate().sub(0.22), a.add(0.16), to.y)
+    const to: N = reflect(sight, n).toVar(), above: N = smoothstep(a.negate().sub(0.12), a, to.y)
     const sky: N = this.skyAt(normalize(vec3(to.x, max(to.y, 0).add(a.mul(0.6)), to.z))).toVar()
-    const round: N = mix(max(sky, this.uFillGround), sky, above).mul(share).mul(this.uSkyShare)
+    const round: N = mix(this.uBelow, sky, above).mul(share).mul(this.uSkyShare)
     const half: N = normalize(toEye.add(this.uKey)), nh: N = clamp(dot(n, half), 0, 1), peak: N = nh.mul(nh).mul(a2.sub(1)).add(1)
     const spread: N = nl.mul(sqrt(a2.add(nv.mul(nv).mul(float(1).sub(a2))))).add(nv.mul(sqrt(a2.add(nl.mul(nl).mul(float(1).sub(a2))))))
     const fresnel: N = pow(float(1).sub(clamp(dot(toEye, half), 0, 1)), 5).mul(0.96).add(0.04)
@@ -1489,7 +1495,17 @@ export class FarView {
     return round.add(this.uSunlight.mul(gleam))
   }
 
-  /** The same, and in `a` how much of a star's light the air lets through there. */
+  /**
+   * What a matt face takes from all it looks on, sky and lit ground, over the light `uFillSky` and
+   * `uFillGround` already give it: the game's materials take both. Times its colour.
+   */
+  private around(n: N): N {
+    const [all, x, y, z, high, wide, xy, yz, xz] = this.uRound, { x: a, y: b, z: c } = n as { x: N; y: N; z: N }
+    const sum: N = all.add(x.mul(a)).add(y.mul(b)).add(z.mul(c)).add(high.mul(b.mul(b).mul(3).sub(1))).add(wide.mul(a.mul(a).sub(c.mul(c)))).add(xy.mul(a.mul(b))).add(yz.mul(b.mul(c))).add(xz.mul(a.mul(c)))
+    return max(sum, 0).mul(this.uSkyShare)
+  }
+
+  /** `skyAt`, and in `a` how much of a star's light the air lets through there. */
   private skyRead(dir: N): N {
     const az = atan(dir.z, dir.x).div(Math.PI * 2).add(0.5 / FAR_SKY_AZ)
     const el = asin(clamp(dir.y, 0, 1))
@@ -1605,7 +1621,7 @@ export class FarView {
       const weathered: N = mix(mix(stone, this.uInlay, inlay), this.uSettle.mul(fine.mul(0.25).add(grit.mul(0.2)).add(1)), settled)
       const albedo: N = mix(weathered, this.uSoil.mul(grit.mul(0.3).add(mid.mul(0.15)).add(1)), soil).mul(float(1).sub(soaked.mul(0.36)))
       const rough: N = clamp(mix(mix(mid.mul(0.04).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).add(0.39), this.uWeather.w, settled), float(0.96), soil).sub(soaked.mul(0.62)), 0.06, 1)
-      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)), shade: N = this.archShade(at).toVar()
+      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI)), shade: N = this.archShade(at).toVar()
       // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
       const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
       lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
@@ -1633,7 +1649,7 @@ export class FarView {
       // Walls are single sheets: the side in view is the one that is lit. A crown is lit as the round thing it is.
       const n: N = own.mul(select(dot(own, sight).greaterThan(0).and(leaf.lessThan(0.5) as N), float(-1), float(1)))
       const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
-      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
+      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI))
       // Leaves pass light round and through: a crown is never black on its far side, and glows with the sun behind it.
       const facing = dot(n, this.uKey), through = pow(max(dot(sight, this.uKey), 0), 4).mul(0.35)
       const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
@@ -1664,11 +1680,12 @@ export class FarView {
     // The sun's disc, the game's own size (AlienSkyMesh.ts). Its glow is the sky model's own.
     const disc = clamp(dot(dir, this.uSun).sub(SUN_DISC_COS).mul(SUN_DISC_EDGE), 0, 1).mul(40)
     const sky: N = read.rgb.add(this.uSunlight.mul(disc).mul(this.uSunUp))
-    // High thin cloud from the recipe's cover: still, and lit by that world's sun.
+    // High thin cloud from the recipe's cover: still, and lit as `farLight` says.
     const puff = texture(this.puffs.texture, vec2(atan(dir.z, dir.x).div(Math.PI * 2), sqrt(asin(clamp(dir.y, 0, 1)).div(Math.PI / 2))), float(0)).r
     const cover = smoothstep(float(1.02).sub(this.uClouds.mul(0.75)), float(1.32).sub(this.uClouds.mul(0.75)), puff.add(0.25))
       .mul(smoothstep(0.015, 0.2, dir.y)).mul(smoothstep(0, 0.05, this.uClouds))
-    const veil = cover.mul(0.8)
+    // Seen through the air before it, as a star is.
+    const veil = cover.mul(0.8).mul(read.a)
     return vec4(mix(sky, sky.mul(this.uCloudSky).add(this.uCloudLight), veil), read.a.mul(float(1).sub(veil)))
   }
 
@@ -1697,15 +1714,15 @@ export class FarView {
       // Where soil gives way to cliff, its edge wandering as the game's does. The coarse shape's
       // slopes are gentler than the real ground's, so rock begins at a gentler slope here.
       const cliff = smoothstep(0.1, 0.34, slope.add(mid.mul(0.09).add(big.mul(0.04)).mul(smoothstep(0.02, 0.12, slope)))).toVar()
-      const { colour: rock, rise } = this.cliffRock(at, big, mid, slope, cliff, rocks, dist)
+      const { colour: rock, rise } = this.cliffRock(at, big, mid, g2, slope, cliff, rocks, dist)
       // Snow, a road, a shore and trees lie over the rock.
       const shown = cliff.mul(float(1).sub(rocks.b)).toVar()
       const albedo = mix(pow(tint.rgb, vec3(2.2)), rock, shown).mul(varied).toVar()
       const n: N = normalize(this.relieved(base, world, at, big, mid, shown, dist).sub(vec3(0, rise.mul(shown).mul(this.uRelief.z), 0))).toVar()
-      // Lit as the game lights its ground: the sun's light by the angle it strikes at, and the
-      // sky's hemisphere fill, both over pi for a matt surface. No strength of its own to tune.
+      // Lit as the game lights its ground: the sun's light by the angle it strikes at, the sky's
+      // hemisphere fill and its map, all over pi for a matt surface. No strength of its own to tune.
       const sun = max(dot(n, this.uKey), 0)
-      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5))
+      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI))
       const open: N = coarse ? float(1) : this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))).toVar()
       const shaded = sun.mul(open)
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()
@@ -1757,9 +1774,9 @@ export class FarView {
    * A cliff's own colour as the game paints it (`terrain/material.ts`), and how its ledges tilt the
    * light: the palette's two rocks in strata that follow height, basalt where the world has it, the
    * mineral in its seams, Fire's banded volcanic glass, and the beds of `cliffGeology.ts` where a
-   * pixel can hold them. `at`: the place on that world. Call inside an `Fn`.
+   * pixel can hold them and the graphics level draws them. `at`: the place on that world. Call inside an `Fn`.
    */
-  private cliffRock(at: N, big: N, mid: N, slope: N, cliff: N, rocks: N, dist: N): { colour: N; rise: N } {
+  private cliffRock(at: N, big: N, mid: N, grain: N, slope: N, cliff: N, rocks: N, dist: N): { colour: N; rise: N } {
     const strata = sin(at.y.mul(0.3).add(big.mul(7)).add(mid.mul(2.5))).mul(0.5).add(0.5)
     const colour: N = mix(this.uRockDark, this.uRockLight, clamp(strata.mul(0.22).add(mid.mul(0.45)).add(0.35), 0, 1)).toVar()
     const basalt = rocks.r, wander = big.mul(0.4).add(mid.mul(0.3)).mul(0.6).mul(basalt.mul(float(1).sub(basalt)).mul(4))
@@ -1775,16 +1792,18 @@ export class FarView {
     const seam = float(1).sub(smoothstep(0.035, mix(float(0.105), float(0.2), exposed), edge)).mul(smoothstep(0.25, 0.9, sin(floor(bed.add(0.5)).mul(3.7).add(1.1)))).mul(exposed).mul(float(1).sub(smoothstep(110, 320, dist))).mul(resolved)
     const run = smoothstep(0.2, 0.65, mx_noise_float(vec3(at.x.mul(0.11), at.y.mul(0.015), at.z.mul(0.11)).add(9))).mul(smoothstep(0, 0.45, mx_noise_float(at.mul(0.006).add(3))))
     colour.assign(mix(colour, this.uMineral.xyz, select(this.uMineral.w.greaterThan(1.5), run, seam).mul(clamp(this.uMineral.w, 0, 1)).mul(0.6)))
-    // Each bed its own tone and cast, running into its neighbour's at their boundary, a dark parting
-    // between them, shade at the foot, and pale dust on the ledge.
+    // Each bed its own tone and cast, and shade at the foot. At the full detail, running into its
+    // neighbour's at their boundary, a dark parting between them, broken off where the stone has
+    // healed, and pale dust on the ledge.
+    const full: N = step(1.5, this.uRelief.w), healed = smoothstep(-0.45, 0.1, mid.mul(0.5).add(grain.mul(float(1).sub(smoothstep(150, 220, dist)))))
     const hardOf = (k: N): N => sin(k.mul(BED_HARD.k).add(BED_HARD.p)).mul(0.5).add(0.5), castOf = (k: N): N => sin(k.mul(BED_CAST.k).add(BED_CAST.p))
-    const beside = number.add(sign(through.sub(0.5))), into = float(0.5).sub(smoothstep(0, max(float(0.035), span.mul(1.5)), edge).mul(0.5))
+    const beside = number.add(sign(through.sub(0.5))), into = float(0.5).sub(smoothstep(0, max(float(0.035), span.mul(1.5)), edge).mul(0.5)).mul(full)
     const hard = hardOf(number).toVar(), tone = mix(hard, hardOf(beside), into), cast: N = mix(castOf(number), castOf(beside), into).mul(this.uBeds.w)
-    const parting = float(1).sub(smoothstep(0.012, max(float(0.06), span.mul(2.5)), edge)).mul(sin(floor(bed.add(0.5)).mul(3.7).add(1.1)).mul(0.4).add(0.6)).toVar()
-    const dust = smoothstep(0.74, 0.94, through).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(this.uSilt).mul(0.5)
+    const parting = float(1).sub(smoothstep(0.012, max(float(0.06), span.mul(2.5)), edge)).mul(sin(floor(bed.add(0.5)).mul(3.7).add(1.1)).mul(0.4).add(0.6)).mul(healed).mul(full).toVar()
+    const dust = smoothstep(0.74, 0.94, through).mul(float(1).sub(hard.mul(0.5))).mul(float(1).sub(parting)).mul(this.uSilt).mul(0.5).mul(full)
     const lit = colour.mul(tone.sub(0.5).mul(this.uBeds.y).add(1)).mul(float(1).sub(parting.mul(this.uBeds.z))).mul(smoothstep(0, 0.3, edge).mul(0.24).add(0.76)).mul(vec3(cast.add(1), 1, float(1).sub(cast.mul(1.2))))
     const pale = mix(colour, vec3(dot(colour, vec3(0.3, 0.55, 0.15))), 0.6).mul(vec3(1.5, 1.46, 1.3))
-    const share = resolved.mul(float(1).sub(smoothstep(GEOLOGY_FADE, GEOLOGY_REACH, dist))).toVar()
+    const share = resolved.mul(float(1).sub(smoothstep(GEOLOGY_FADE, GEOLOGY_REACH, dist))).mul(step(0.5, this.uRelief.w)).toVar()
     colour.assign(mix(colour, mix(lit, pale, dust), share))
     // Fire's glass, over everything: near black, with paler bands where it has sheared (#690).
     const glassy = smoothstep(0.08, 0.86, rocks.g.add(mid.mul(0.15).mul(rocks.g.mul(float(1).sub(rocks.g)).mul(4)))).mul(0.95)
@@ -1811,7 +1830,7 @@ export class FarView {
       const g1 = fastNoise3(vec3(world.x.mul(0.09), this.uTime.mul(0.12), world.z.mul(0.09)))
       const g2 = fastNoise3(vec3(world.x.mul(0.021), 3.7, world.z.mul(0.021)))
       const g3 = fastNoise3(vec3(world.x.mul(0.09).add(40), this.uTime.mul(0.12), world.z.mul(0.09)))
-      const light = this.uSunlight.mul(max(this.uKey.y, 0)).add(this.uFillSky).div(Math.PI)
+      const light = this.uSunlight.mul(max(this.uKey.y, 0)).add(this.uFillSky).div(Math.PI), matt = light.add(this.around(vec3(0, 1, 0)))
       // Water: pale over the shallows, its sky in it at a low angle, and the sun's road.
       const up = normalize(vec3(g1.mul(0.05), 1, g3.mul(0.05)))
       const bounce = reflect(sight, up)
@@ -1827,9 +1846,9 @@ export class FarView {
       const crack = smoothstep(0.09, 0.0, abs(g2)).add(smoothstep(0.05, 0.0, abs(g1)).mul(0.5))
       const lava = this.uDeep.mul(0.35).mul(light).add(this.uShallow.mul(crack.mul(10).add(pow(float(1).sub(deepness), 6).mul(11))))
       // Ice: floes in two whites with blue cracks, matt.
-      const ice = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).mul(light)
+      const ice = mix(this.uDeep, this.uShallow, smoothstep(-0.2, 0.25, g2)).mul(float(1).sub(smoothstep(0.035, 0.0, abs(g1)).mul(0.5))).mul(matt)
       // No sea: the plain beyond the far ground's edge.
-      const plain = this.uFloor.mul(light)
+      const plain = this.uFloor.mul(matt)
       const k = this.uKind
       const rgb = water.mul(k.x).add(lava.mul(k.y)).add(ice.mul(k.z)).add(plain.mul(k.w))
       return this.stored(this.aired(rgb, world, float(0), vec3(0, 1, 0)))
@@ -1871,14 +1890,18 @@ export class FarView {
       If(got.a.lessThan(0.996), () => {
         const rows = this.uRows[k], near: N = along(float(layer.from)).toVar(), far: N = along(float(layer.to)).toVar()
         const held = (s: N): N => clamp(s, near.mul(0.98), far.mul(1.02))
-        const step = (s: N): N => {
-          const one: N = texture(places, uvOf(seen(s), layer, rows), float(0)).r.toVar()
-          return select(one.greaterThan(1 / (layer.to * 1.5)), held(along(float(1).div(max(one, 1e-5)))), s)
-        }
+        // The land painted there, how much of the pixel it is and how far along the line it stands. Both
+        // pictures fade to nothing over a ridge by the same shares, so one over the other is the ridge's
+        // own distance right up to its last pixel. The faded number alone is a place where there is nothing.
+        const look = (s: N): N => { const uv: N = uvOf(seen(s), layer, rows).toVar(); return vec2(texture(light, uv, float(0)).a, texture(places, uv, float(0)).r).toVar() }
+        const stands = (at: N, s: N): N => select(at.x.greaterThan(0.02), held(along(at.x.div(max(at.y, 1e-6)))), s)
         const first: N = select(fall.greaterThan(horizon), clamp(level, near, far), select(eye.y.lessThan(0), far, near)).toVar()
-        const second: N = step(first).toVar(), third: N = step(second).toVar(), was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
+        // Sky where the first guess looks is no proof that the line meets none of this layer: look again from its other end.
+        const there: N = look(first), met = there.x.greaterThan(0.02)
+        const second: N = select(met, stands(there, first), select(first.lessThan(far), far, near)).toVar(), third: N = stands(look(second), second).toVar()
+        const was: N = second.sub(first).toVar(), now: N = third.sub(second).toVar()
         const still = abs(was).lessThan(1e-3), ratio = clamp(now.div(select(still, float(1), was)), -3, 0.85)
-        const place = held(select(still, third, second.add(now.div(float(1).sub(ratio)))))
+        const place = held(select(met.and(still.not()), second.add(now.div(float(1).sub(ratio))), third))
         got.addAssign(texture(light, uvOf(seen(place), layer, rows), float(0)).mul(float(1).sub(got.a)))
       })
     })
