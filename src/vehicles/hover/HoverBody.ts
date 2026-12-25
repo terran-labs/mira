@@ -14,7 +14,7 @@ import type { HoverBuild } from './kit'
 import { DuctFan } from './DuctFan'
 import { noDecoration } from '../skins/decoration'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
-import { fittingTriangles, stage, Torpedo, TORPEDO_AQUA } from './Torpedo'
+import { fittingTriangles, stage, Torpedo, TORPEDO_AQUA, WATER_JET_START } from './Torpedo'
 import { MovingBatch } from '../jetgen/MovingBatch'
 
 /** Triangle budgets per detail level (PATTERN.md rule 4). */
@@ -230,6 +230,11 @@ export class HoverBody {
       if (game) {
         const parts = [...this.torpedo.fittings]
         for (const group of this.moving.values()) group.traverse(o => { if (o instanceof T.Mesh) parts.push(o) })
+        // Leave a draw for the fading pad fields during a dive. The fixed hull
+        // goes last so its vertices upload once, outside the moving range.
+        if (level === 1) for (const mesh of this.object.children) {
+          if (mesh instanceof T.Mesh && mergedSurfaces.has(mesh.material)) parts.push(mesh)
+        }
         this.foldBatch = foldBatch(this.object, parts)
         this.sources.push(this.foldBatch.mesh.material as T.Material)
       }
@@ -366,7 +371,7 @@ export class HoverBody {
     for (let i = 0; i < wingsPitch.length; i++) wingsPitch[i].group.rotation.x = incidence
     if (foldChanged) {
       const sweep = stage(fold, .3, .75) * (26 * Math.PI / 180)
-      const retract = stage(fold, .05, .35) * .14
+      const retract = stage(fold, .05, WATER_JET_START) * .14
       const wings = this.wingGroups
       for (let i = 0; i < wings.length; i++) wings[i].group.rotation.y = wings[i].sign * sweep
       const lifts = this.liftGroups

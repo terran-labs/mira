@@ -10,7 +10,7 @@ import { defineParam } from '../../../shared/params'
 import { fxLuminousEnergy, hoverSubMode, hoverSubMorphTime } from '../../../shared/previewParams'
 import { pickEnergyTint } from '../effects/energyTint'
 import { criticalEase as ease } from '../damp'
-import { stage } from './Torpedo'
+import { stage, WATER_JET_START } from './Torpedo'
 
 /**
  * The hovercraft's exhaust, on the one thruster shader every vehicle shares (jetgen/JetPlume.ts):
@@ -21,6 +21,7 @@ import { stage } from './Torpedo'
 /** Used while thruster.accentColor is off; on, the glow takes the craft's accent colour. */
 export const hoverGlowHue = defineParam<number>({ id: 'hover.glowHue', label: 'Lift and thrust glow colour (hue)', group: 'Hovercraft', scope: 'world', default: 190, min: 0, max: 360, step: 1 })
 export const hoverGlowStrength = defineParam<number>({ id: 'hover.glowStrength', label: 'Rear thrust glow strength', group: 'Hovercraft', scope: 'world', default: 1.3, min: 0, max: 3, step: .05 })
+export const hoverPlumeFeather = defineParam<number>({ id: 'hover.plumeFeather', label: 'Study exhaust softness', group: 'Hovercraft', scope: 'client', default: 1, min: 0, max: 1, step: .05 })
 /**
  * The rear thrust seen from behind (issue 342, the owner on 5 December 2026: "The hovercraft's
  * flame looks absolutely perfect from the side, but it should be more visible from behind. I
@@ -76,6 +77,12 @@ export const hoverRingBobSeed = defineParam<number>({ id: 'hover.ringBobSeed', l
 /** Lift-pad oval semi-axes tucked cleanly inside Lowwing's four dark pad recesses, metres. */
 const PORT_RX = .135, PORT_RZ = .175
 const HOVER_SHAPE = { main: 4, port: 2.6, ports: 'frustum' as const, portWidth: [.78, 1.04] as const }
+// The pad rings are shaded across the field. The mesh only carries the
+// envelope and the axial motion of each band. No field at silhouette range.
+const FIELD_SEGMENTS = [
+  { rearSides: 12, core: 7, sheath: 5, portSides: 16, port: 2 },
+  { rearSides: 6, core: 3, sheath: 1, portSides: 6, port: 1 },
+] as const
 const INV_PORT_DESIGNED = 1 / (HOVER_SHAPE.port * PORT_RX)
 const INV_3 = 1 / 3
 const HOVER_PORT_LOOK = { portRings: 2, portSolid: 0, portSharp: 16, portFade: 2.6 }
@@ -98,8 +105,10 @@ export class GameHover {
   private level: 0 | 1 | 2 = 0
   private detachDetail = () => {}
   private attached = false
-  /** The exhaust: one draw on the shared thruster program, shown at every level. */
+  /** The exhaust and lift fields share a draw while the air drive is active. */
   readonly plume: JetPlume
+  private readonly fields: readonly [THREE.BufferGeometry, THREE.BufferGeometry]
+  private running = true
   private readonly rear: { x: number; y: number; z: number; r: number; ry: number }
   /** The four hover pads in the craft's frame, where the pad fields hang. */
   readonly liftPorts: { x: number; y: number; z: number; r: number; rz: number }[]
@@ -123,12 +132,13 @@ export class GameHover {
   private airDrive = 1
 
   /** Shared exhaust geometry for this hovercraft design: rear plume plus four pad fields. */
-  private geometry(): THREE.BufferGeometry {
-    let geometry = plumeGeometry.get(this.design.id)
+  private geometry(level: 0 | 1): THREE.BufferGeometry {
+    const key = this.design.id + ':' + level
+    let geometry = plumeGeometry.get(key)
     if (!geometry) {
-      geometry = createPlumeGeometry({ nozzles: [this.rear], ports: this.liftPorts }, HOVER_SHAPE)
+      geometry = createPlumeGeometry({ nozzles: [this.rear], ports: this.liftPorts }, { ...HOVER_SHAPE, segments: FIELD_SEGMENTS[level] })
       shareable.add(geometry)
-      plumeGeometry.set(this.design.id, geometry)
+      plumeGeometry.set(key, geometry)
     }
     return geometry
   }
@@ -147,7 +157,8 @@ export class GameHover {
     const close = this.levels[0], t = close.thruster.position
     this.rear = { x: 0, y: t.y, z: t.z + .1, r: .37, ry: .12 }
     this.liftPorts = close.ports.map(([x, y, z]) => ({ x, y, z, r: PORT_RX, rz: PORT_RZ }))
-    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.geometry(), HOVER_SHAPE, 5)
+    this.fields = [this.geometry(0), this.geometry(1)]
+    this.plume = new JetPlume({ nozzles: [this.rear], ports: this.liftPorts }, this.fields[0], HOVER_SHAPE, 5)
     this.plume.mesh.name = 'hover-thrust'
     this.object.add(this.plume.mesh)
     this.exhaust(0, 0, 2.5)
@@ -172,6 +183,9 @@ export class GameHover {
   }
 
   setLevel(level: 0 | 1 | 2): void {
+    if (this.level !== level && level !== 2) {
+      this.plume.mesh.geometry = this.plume.beyond.geometry = this.fields[level]
+    }
     this.level = level
     this.showLevel()
   }
@@ -183,6 +197,7 @@ export class GameHover {
   }
 
   private showLevel(): void {
+    this.showFields()
     const sub = this.showsSub(this.subFold)
     const showMain = (!sub || this.warmingSub) && !this.warmingSubOnly
     const showSub = sub || this.warmingSub
@@ -190,6 +205,10 @@ export class GameHover {
     if (this.subLevels) {
       for (let i = 0; i < 3; i++) this.subLevels[i].object.visible = showSub && i === this.level
     }
+  }
+
+  private showFields(): void {
+    this.plume.mesh.visible = this.running && this.airDrive > 0 && this.level !== 2
   }
 
   /** The simulation supplies the target mode and normalized dive trim. */
@@ -203,7 +222,8 @@ export class GameHover {
     const pitch = Number.isFinite(planes) ? Math.max(-1, Math.min(1, planes)) : 0
     const switched = this.showsSub(this.subFold) !== this.showsSub(fold)
     this.subFold = fold
-    this.airDrive = 1 - stage(fold, .06, .42)
+    this.airDrive = 1 - stage(fold, .06, WATER_JET_START)
+    this.showFields()
     // Skip redundant Torpedo fitting poses and emissive writes while retracted or unchanged.
     if (fold !== this.lastSubFold || (fold > 0 && pitch !== this.lastSubPitch)) {
       this.lastSubFold = fold
@@ -252,6 +272,7 @@ export class GameHover {
    * running shows nothing.
    */
   private exhaust(throttle: number, running: number, ground: number, jumpFlare = 0): void {
+    if (this.design.variant) this.plume.setFeather(hoverPlumeFeather.value)
     const rearLength = .4 + .55 * throttle
     const rearStrength = (.4 + .95 * throttle) * hoverGlowStrength.value * running
     const hue = hoverGlowHue.value, portSpeed = hoverRingSpeed.value
@@ -287,6 +308,7 @@ export class GameHover {
    * steering and the pads to their push. Only the visible level is touched.
    */
   update(steer: number, throttle: number, braking: boolean, running = true, dt = 0, ground = 2.5, push?: readonly number[], jumpFlare = 0, night = 1, fade?: number): void {
+    if (this.running !== running) { this.running = running; this.showFields() }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, .1) : 0
     const safeThrottle = Number.isFinite(throttle) ? throttle : 0
     const safeSteer = Number.isFinite(steer) ? steer : 0

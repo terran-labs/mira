@@ -5,6 +5,9 @@ import { markSharedGeometry } from '../skins/mergeStatic'
 
 const V = THREE.Vector3
 
+/** The lift pads finish retracting just as the water jet housings start to slide out. */
+export const WATER_JET_START = .35
+
 const clamp01 = (v: number) => Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 /** How far through one stage a morph is: 0 before `a`, 1 after `b`, eased at both ends like a driven mechanism. */
@@ -229,7 +232,7 @@ export class Torpedo {
     this.lower.position.y = .5 - .38 * (1 - first)
     this.upper.position.y = .86 - .38 * (1 - first) - .355 * (1 - second)
 
-    const slide = stage(fold, .35, .8)
+    const slide = stage(fold, WATER_JET_START, .8)
     this.wet = stage(fold, .72, 1)
     for (let i = 0; i < this.rings.length; i++) {
       const ring = this.rings[i]

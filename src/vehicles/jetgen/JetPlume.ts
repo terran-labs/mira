@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type Node from 'three/src/nodes/core/Node.js'
-import { Fn, If, abs, atan, attribute, clamp, cos, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, atan, attribute, clamp, cos, cross, dot, float, floor, fract, mix, modelViewMatrix, normalView, positionGeometry, positionLocal, positionViewDirection, positionWorld, sin, smoothstep, tan, time, uniform, varying, vec2, vec3, vec4 } from 'three/tsl'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { defineParam, jetRepulsors, jetPortReach, jetPortGlow, jetPortTravel, jetPortIntensity } from '../../../shared/params'
 import { retire } from '../../core/retire'
@@ -98,6 +98,8 @@ export interface PlumeShape {
   ports: 'cone' | 'frustum'
   /** A frustum's width at the port and at its far end, in port radii. */
   portWidth?: readonly [number, number]
+  /** A short slot needs fewer axial sections than a jet with variable deflectors. */
+  segments?: { rearSides: number; core: number; sheath: number; portSides: number; port: number }
 }
 
 /**
@@ -264,7 +266,7 @@ function plumeMaterial(): THREE.Material {
   // Per object, for the belly ports' bands bobbing each on its own: rate, spread, amount, seed.
   const bob: N = uniform(new THREE.Vector4()).onObjectUpdate(({ object }) => object?.userData.thrusterBob as THREE.Vector4 | undefined)
   // Per object: the rear-view glow (ThrusterLook.rearGlow), then one over the first rear
-  // nozzle's radius across and up, which measure the halo in nozzle radii.
+  // nozzle's radius across and up, then the strength of the soft edge.
   const rearView: N = uniform(new THREE.Vector4()).setName(REAR_VIEW_UNIFORM).onObjectUpdate(({ object }) => object?.userData.thrusterRear as THREE.Vector4 | undefined)
   // Per object: width and height of the rear cones and of the ports (with throttle); the boom
   // nacelles' size and their vectoring range, as shares of the main cone's.
@@ -429,8 +431,22 @@ function plumeMaterial(): THREE.Material {
   // pass skips flicker sines, core/sheath pows, rear halo length, and underwater propulsor math.
   // Also skip air-flame math when fully submerged (sub >= 0.999) and underwater math in air (sub <= 0.001).
   // Pass hw and rearView as explicit Fn parameters so node-graph inspections still discover rearView.
-  // Pack offAxis (xy) and astern (z) into one vec3 varying (saves 1 varying slot).
-  const vPlumeRear: N = varying(vec3(radial.xy.mul(across).mul(rearView.yz), astern), 'vPlumeRear')
+  // Project the radius onto the screen direction across the jet. A signed
+  // coordinate interpolates through zero at the bright centre. The clamp
+  // keeps the core lit when the eye is looking straight up the nozzle.
+  const acrossView: N = Fn(() => {
+    const offset = float(0).toVar()
+    If(rearView.w.greaterThan(0).and(coneActive), () => {
+      const axis = modelViewMatrix.mul(vec4(0, port.negate(), rear, 0)).xyz.normalize()
+      const fromEye = modelViewMatrix.mul(vec4(positionGeometry.sub(radial).sub(stretch), 1)).xyz.toVar()
+      const transverse = cross(axis, fromEye).toVar()
+      const radius = modelViewMatrix.mul(vec4(radial, 0)).xyz
+      const width = transverse.length().max(fromEye.length().mul(.2)).mul(radius.length())
+      offset.assign(dot(transverse, radius).div(width.max(1e-5)))
+    })
+    return offset
+  })()
+  const vPlumeRear: N = varying(vec4(radial.xy.mul(across).mul(rearView.yz), astern, acrossView), 'vPlumeRear')
   const offAxis: N = vPlumeRear.xy
   const lit: N = vPlumeRear.z
   const w: N = waterHalfWeight(positionWorld, 'auto')
@@ -501,6 +517,14 @@ function plumeMaterial(): THREE.Material {
         const alpha: N = alphaBase.min(.95).mul(under.w).toVar()
         const added: N = flameRgb.add(mix(vec3(core), vec3(glow), sheath).mul(halo)).mul(ADDED).mul(hotExpV).mul(addedScale)
         airOut.assign(vec4(deepTint.mul(alpha).add(added), alpha))
+        // The light and its premultiplied cover fall away together. Preserve
+        // the shock bands down the centre and the separate underwater wake.
+        If(rv.w.greaterThan(0), () => {
+          const x = vPlumeRear.w
+          const chordSq = float(1).sub(x.mul(x).mul(flicker.mul(.4).add(.78))).max(0).toVar()
+          const density = chordSq.mul(chordSq).mul(oneMinusAlong).mul(.78)
+          airOut.mulAssign(mix(float(1), density, rv.w))
+        })
       })
       const waterOut = vec4(0, 0, 0, 0).toVar()
       If(s.greaterThan(0.001), () => {
@@ -553,7 +577,8 @@ function plumeMaterial(): THREE.Material {
       out.assign(mix(airOut, waterOut, s).mul(hw))
     })
     return out
-  })(w, rearView).toVar()
+  // Hollow lift rings have their own edge. Only feather solid exhaust.
+  })(w, vec4(rearView.xyz, rearView.w.mul(solid))).toVar()
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
@@ -586,13 +611,18 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     // Rear cores carry enough stations for the diamonds to pinch, maglev ports for their rings;
     // jet ports and sheaths are smooth. A sheath has the core's own outline: the shader spreads
     // it once it is clear of the deflector.
-    const stations: [number, number][] = port ? (shape.ports === 'frustum'
-      ? Array.from({ length: 14 }, (_, i) => { const s = i / 13, [w0, w1] = shape.portWidth ?? [.7, 1.6]; return [s, w0 + (w1 - w0) * s] as [number, number] })
-      : [[0, .62], [.1, .7], [.4, .48], [.75, .2], [1, .01]])
-      : sheath ? Array.from({ length: 8 }, (_, i) => { const s = i / 7; return [s, Math.max(.02, profile(s))] as [number, number] })
-        : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, profile(s))] as [number, number] })
+    const segments = shape.segments
+    const spans = port ? segments?.port ?? 13 : sheath ? segments?.sheath ?? 7 : segments?.core ?? 27
+    const stations: [number, number][] = port && shape.ports !== 'frustum'
+      ? [[0, .62], [.1, .7], [.4, .48], [.75, .2], [1, .01]]
+      : Array.from({ length: spans + 1 }, (_, i): [number, number] => {
+        const s = i / spans
+        if (!port) return [s, Math.max(sheath ? .02 : .01, profile(s))]
+        const [w0, w1] = shape.portWidth ?? [.7, 1.6]
+        return [s, w0 + (w1 - w0) * s]
+      })
     // Maglev frustums are wide and seen from below: enough sides that a big ring stays round.
-    const around = port && shape.ports === 'frustum' ? 24 : 10
+    const around = port && shape.ports === 'frustum' ? segments?.portSides ?? 24 : segments?.rearSides ?? 10
     const cosA = new Float64Array(around), sinA = new Float64Array(around)
     const stepA = (Math.PI * 2) / around
     for (let i = 0; i < around; i++) { const a = i * stepA; cosA[i] = Math.cos(a) * r; sinA[i] = Math.sin(a) * ry }
@@ -672,8 +702,12 @@ export class JetPlume implements ThrusterOutletSource {
   private readonly bob = new THREE.Vector4()
   /** The port bands' travel, 0..1 of a band, and how much a port is a jet of exhaust (ThrusterLook.portJet). */
   private readonly portJet = new THREE.Vector2()
-  /** The rear-view glow (ThrusterLook.rearGlow), then one over the first rear nozzle's radius across and up. */
-  private readonly rearView = new THREE.Vector4()
+  /** Rear glow, inverse nozzle radii and edge softness. Both water passes share this vector. */
+  private readonly rearView = new THREE.Vector4(0, 0, 0, 0)
+
+  setFeather(amount: number): void {
+    this.rearView.w = THREE.MathUtils.clamp(amount, 0, 1)
+  }
   /** Rear and port cone width (with throttle), nacelle size, nacelle vectoring range. */
   private readonly widths = new THREE.Vector4(1, 1, 1, 1)
   /** How far under water each rear nozzle (left, main, right) and each of the first four ports is. */
