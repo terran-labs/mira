@@ -1,0 +1,206 @@
+import * as T from 'three/webgpu'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { defaultForChannel, params } from '../../shared/params'
+import type { System } from '../../src/core/Game'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { ReyDriver } from '../../src/vehicles/drivers/ReyDriver'
+import { Materialize } from '../../src/vehicles/effects/Materialize'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { OMEGA_WHEEL } from '../../src/vehicles/omega/omegaBody'
+import { STEERING_AXIS } from '../../src/vehicles/omega/omegaGlb'
+import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
+import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { reyBootSize } from '../../src/vehicles/rey/params'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
+import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
+import { harness } from './harness'
+
+beforeAll(initPhysics)
+
+function mesh(rig: ReyRig, name: string): T.Mesh {
+  const part = rig.object.getObjectByName(name)
+  if (!(part instanceof T.Mesh)) throw Error(name)
+  return part
+}
+
+async function fixture(config = 0) {
+  const { game, world, terrain } = harness()
+  const systems = new Set<System>()
+  Object.assign(game, {
+    add(s: System) { systems.add(s); return s },
+    remove(s: System) { systems.delete(s) },
+  })
+  const rey = new Rey(game, terrain, new T.Vector3(4, .92, 8), .37)
+  rey.isLocal = true
+  const slot = new PlayerSlot(rey)
+  const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
+  const omega = swapper.swap('omega', config) as Omega
+  const [base, delta] = await loadOmegaShape(config)
+  omega.mountSculpted(base, undefined, delta)
+  swapper.swap('rey')
+  const materialize = new Materialize(game, terrain)
+  const presentation = { wasHeld: false, materialize, isHeld: v => materialize.isHeld(v), permitted: () => true } satisfies
+    NonNullable<Parameters<typeof swapper.swap>[3]>
+  const frame = () => {
+    for (const s of systems) if (s !== slot.current) s.update?.(FIXED_DT, 1)
+  }
+  const enter = () => {
+    rey.wheelsGrounded = 2
+    swapper.swap('omega', config, capturePlayerSwap(rey, world, true), presentation)
+  }
+  const land = () => {
+    for (let i = 0; i < 500 && materialize.isHeld(omega); i++) materialize.fixedUpdate(FIXED_DT)
+    expect(materialize.isHeld(omega)).toBe(false)
+    const q = omega.object.quaternion.clone()
+    omega.snapPose(omega.object.position.clone().setY(1), q)
+    omega.update(FIXED_DT, 1)
+    omega.wheelsGrounded = 4
+  }
+  const exit = () => swapper.swap('rey', 0, capturePlayerSwap(omega, world, true), presentation)
+  const dispose = () => { swapper.dispose(); materialize.dispose(); slot.current.dispose(); world.free() }
+  return { rey, omega, game, frame, materialize, enter, exit, land, dispose, swapper }
+}
+
+describe('Rey in the cabin and on foot', () => {
+  it.each([0, 1, 2, 3])('uses the playable head, suit and limb lengths in Omega build %i', async config => {
+    const { rey, omega, dispose } = await fixture(config)
+    try {
+      const driver = omega.craft.driver
+      if (!(driver instanceof ReyDriver)) throw Error('Missing playable driver')
+      expect(driver.rig).toBeInstanceOf(ReyRig)
+      for (const name of ['rey-sculpt-body', 'rey-sculpt-head']) {
+        const a = mesh(rey.rig, name), b = mesh(driver.rig, name)
+        expect(b.geometry.attributes.position.array).toEqual(a.geometry.attributes.position.array)
+        expect(b.geometry.attributes.surfaceId.array).toEqual(a.geometry.attributes.surfaceId.array)
+        expect(mergedSurfaces.get(b.material as T.Material)?.map(m => m.color.getHex()))
+          .toEqual(mergedSurfaces.get(a.material as T.Material)?.map(m => m.color.getHex()))
+      }
+      for (const key of ['head', 'pelvis', 'torso'] as const) expect(driver.rig[key].position).toEqual(rey.rig[key].position)
+      expect(driver.rig.leftLeg.ankle.position).toEqual(rey.rig.leftLeg.ankle.position)
+      expect(driver.rig.leftArm.elbow.position).toEqual(rey.rig.leftArm.elbow.position)
+      for (const turn of [1, -1, NaN]) {
+        for (let i = 0; i < 10; i++) driver.update(turn, 0, .05)
+        const centre = new T.Vector3(...OMEGA_WHEEL)
+        for (const side of [-1, 1]) {
+          const arm = side < 0 ? driver.rig.leftArm : driver.rig.rightArm
+          const palm = omega.object.worldToLocal(arm.elbow.localToWorld(new T.Vector3(0, -.263, 0)))
+          const grip = new T.Vector3(side * .17, 0, 0).applyAxisAngle(STEERING_AXIS, driver.pose.wheel).add(centre)
+          expect(palm.distanceTo(grip)).toBeLessThan(.02)
+          const leg = side < 0 ? driver.rig.leftLeg : driver.rig.rightLeg
+          const foot = omega.object.worldToLocal(leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
+          expect(foot.y).toBeCloseTo(-.49, 2)
+        }
+        const head = mesh(driver.rig, 'rey-sculpt-head')
+        head.updateWorldMatrix(true, false)
+        const bounds = head.geometry.boundingBox!.clone().applyMatrix4(
+          omega.object.matrixWorld.clone().invert().multiply(head.matrixWorld))
+        expect(bounds.max.y).toBeLessThan(.90)
+        expect(bounds.min.x).toBeGreaterThan(-.86)
+      }
+    } finally { dispose() }
+  })
+
+  it('recesses the pupil behind the brow and covers it with skin through a blink', () => {
+    const rig = new ReyRig()
+    try {
+      const head = mesh(rig, 'rey-sculpt-head')
+      const { position, normal, surfaceId } = head.geometry.attributes
+      const palette = mergedSurfaces.get(head.material as T.Material)!
+      const skin = palette.findIndex(m => m.color.getHex() === 0xf2982c)
+      const pupil = palette.findIndex(m => m.color.getHex() === 0x110906)
+      for (const side of [-1, 1]) {
+        const forward = new T.Vector3(0, 0, -1).applyEuler(new T.Euler(.34, -side * .46, 0, 'YXZ'))
+        const centre = new T.Vector3(side * .084, .262, -.098)
+        let brow = -Infinity, iris = -Infinity
+        for (let i = 0; i < position.count; i++) {
+          const v = new T.Vector3().fromBufferAttribute(position, i).sub(centre)
+          if (v.length() > .065) continue
+          if (surfaceId.getX(i) === skin && v.y > .03) brow = Math.max(brow, v.dot(forward))
+          if (surfaceId.getX(i) === pupil) iris = Math.max(iris, v.dot(forward))
+        }
+        expect(Number.isFinite(iris) && brow > iris).toBe(true)
+      }
+      rig.object.updateMatrixWorld(true)
+      const ray = new T.Raycaster(rig.head.localToWorld(new T.Vector3(.084, .262, -.4)), new T.Vector3(0, 0, 1))
+      const hit = () => surfaceId.getX(ray.intersectObject(head, false)[0].face!.a)
+      const open = hit()
+      expect(open).not.toBe(skin)
+      let covered = false
+      for (let i = 0; i < 250; i++) {
+        rig.syncPose(FIXED_DT)
+        if (hit() === skin) covered = true
+      }
+      expect(covered).toBe(true)
+      expect(hit()).toBe(open)
+      expect(position.array.every(Number.isFinite) && normal.array.every(Number.isFinite)).toBe(true)
+      for (const { def } of params.all().filter(p => p.def.id.startsWith('rey.'))) {
+        expect(defaultForChannel(def, 'production')).toBe(defaultForChannel(def, 'beta'))
+      }
+    } finally { rig.dispose() }
+  })
+
+  it('waits for the scan, takes the wheel, then keeps a solid truck until both boots land', async () => {
+    const { rey, omega, game, frame, enter, land, exit, materialize, dispose } = await fixture()
+    const original = reyBootSize.value
+    try {
+      params.set(reyBootSize.def.id, reyBootSize.def.max!)
+      enter()
+      const mark = rey.rig.object.position.clone()
+      for (let i = 0; i < 20; i++) frame()
+      expect(materialize.isHeld(omega)).toBe(true)
+      expect(rey.rig.object.position).toEqual(mark)
+      expect(omega.craft.driver.object.visible).toBe(false)
+      land()
+      game.input.state.y = 1
+      omega.fixedUpdate(FIXED_DT)
+      expect(omega.input.y).toBe(0)
+      expect(game.input.state.y).toBe(1)
+      game.input.state.y = 0
+      let climbed = false
+      for (let i = 0; i < 180 && omega.boarding; i++) {
+        frame()
+        if (rey.rig.object.position.distanceTo(mark) > .1 && omega.boarding) climbed = true
+      }
+      expect(climbed && !omega.boarding && omega.craft.driver.object.visible).toBe(true)
+      exit()
+      expect(omega.body.isEnabled() && omega.body.isFixed()).toBe(true)
+      expect(materialize.isMaterializing(rey)).toBe(false)
+      expect(materialize.isMaterializing(omega)).toBe(false)
+      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) frame()
+      expect(materialize.isMaterializing(omega)).toBe(true)
+      for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
+        const sole = leg.ankle.localToWorld(new T.Vector3(0, -.109, -.039))
+        expect(Math.abs(sole.y)).toBeLessThan(.025)
+        expect(omega.object.worldToLocal(sole).x).toBeLessThan(-1.1)
+      }
+      for (let i = 0; i < 200; i++) materialize.fixedUpdate(FIXED_DT)
+      await Promise.resolve()
+      expect(omega.body.isEnabled()).toBe(false)
+      expect(omega.object.parent).toBeNull()
+    } finally { params.set(reyBootSize.def.id, original); dispose() }
+  })
+
+  it('unwinds the rider and solid hull on a second switch, even during a pending departure', async () => {
+    const { rey, omega, game, frame, enter, land, exit, materialize, dispose, swapper } = await fixture()
+    try {
+      enter()
+      land()
+      for (let i = 0; i < 32; i++) frame()
+      swapper.swap('rey')
+      expect(omega.boarding).toBe(false)
+      expect(rey.rig.object.parent).toBe(rey.object)
+      swapper.swap('omega')
+      exit()
+      for (let i = 0; i < 150 && !materialize.isMaterializing(omega); i++) frame()
+      expect(materialize.isMaterializing(omega)).toBe(true)
+      swapper.swap('omega')
+      await Promise.resolve()
+      expect(materialize.isMaterializing(omega)).toBe(false)
+      expect(omega.object.parent).toBe(game.scene)
+      expect(omega.body.isDynamic() && omega.body.isEnabled()).toBe(true)
+      expect(omega.craft.driver.object.visible).toBe(true)
+    } finally { dispose() }
+  })
+})
