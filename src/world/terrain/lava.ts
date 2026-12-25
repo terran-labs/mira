@@ -171,6 +171,14 @@ const FORD_RAMP_RIM = 4
 /** Where across a road a ramp is checked: the centre, the flat's edges and half way up each shoulder. */
 const FORD_MEET_OFFSETS = [0, -ROAD_FLAT_HALF, ROAD_FLAT_HALF, -ROAD_FLAT_HALF - ROAD_SHOULDER / 2, ROAD_FLAT_HALF + ROAD_SHOULDER / 2]
 
+/**
+ * The least distance between two springs whose caves cannot meet, whichever way each faces, metres.
+ * From its spring a hillside cave reaches at most 51 m (pool 25 m back, chamber 19.5, wall 6.2;
+ * springCaveLayout.ts), and one carved into a cliff 57 (mouth 18 m back, 24 long, chamber 8.5, bank 6;
+ * alpineOutletPilot.ts). Two carved ones keep clear of each other by their own rule.
+ */
+const SPRING_CAVES_APART = 108
+
 /** Lake surface above the flat caldera floor. */
 export const LAKE_DEPTH = 1.5
 
@@ -997,48 +1005,97 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
   const startClearOfRivers = (x: number, z: number) =>
     accepted.every(r => distanceToPolylineCapped(r.pts, false, x, z, 55.001) > 55)
 
-  // Pass 1: prefer solid-hillside spring sites that support enlarged vaulted caverns;
-  // Pass 2: allow fallback flank sites if fewer than `want` rivers were found.
-  for (let strict = 1; strict >= 0 && accepted.length < want; strict--) {
-    for (const [dx0, dz0] of dirs) {
-      if (accepted.length >= want) break
-      if (accepted.some(r => r.dirX * dx0 + r.dirZ * dz0 > 0.68)) continue
-      let routedThisDir = false
-      for (let r0 = startR; r0 < footR * 0.88 && !routedThisDir; r0 += RIVER_STEP * 2) {
-        const sx = v.x + dx0 * r0
-        const sz = v.z + dz0 * r0
-        if (half - Math.max(Math.abs(sx), Math.abs(sz)) < 75) continue
-        if (!roadClear(sx, sz) || !startClearOfRivers(sx, sz)) continue
-        const groundY = s.heightAt(sx, sz)
-        if (groundY < 8) continue
-        const surfaceY = groundY - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
-        const reqR = data.settings.kind === KIND_VOLCANIC ? 16.5 : 13.5
-        const reqBack = data.settings.kind === KIND_VOLCANIC ? 21.0 : 16.5
-        if (strict === 1 && !hasSpringHeadwaterSupport(s, sx, sz, dx0, dz0, surfaceY, reqR, 12.0, reqBack, 6.8)) continue
-        const routed = routeWatershed(ctx, sx, sz, surfaceY, {
-          allowTributary: accepted.length > 0,
-          initDirX: dx0,
-          initDirZ: dz0,
-          existingPools: bookedPools,
-        })
-        if (!routed) continue
-        if (strict === 1 && routed.pts.length >= 3) {
-          const [rdx, rdz] = normalize2(routed.pts[2].x - routed.pts[0].x, routed.pts[2].z - routed.pts[0].z)
-          if (!hasSpringHeadwaterSupport(s, routed.pts[0].x, routed.pts[0].z, rdx, rdz, surfaceY, reqR, 12.0, reqBack, 6.8)) {
-            continue
-          }
+  /**
+   * The first place, walking out along one direction, that a spring can rise from: with `solid`, only
+   * one with a hillside behind it that a spring cave can stand in. `apart` keeps it that far from
+   * every other spring.
+   */
+  const springAlong = (dx0: number, dz0: number, solid: boolean, apart = 0): Planned | null => {
+    const clearOfSprings = (x: number, z: number) =>
+      accepted.every(r => r.overflow || sq(r.pts[0].x - x) + sq(r.pts[0].z - z) >= sq(apart))
+    for (let r0 = startR; r0 < footR * 0.88; r0 += RIVER_STEP * 2) {
+      const sx = v.x + dx0 * r0
+      const sz = v.z + dz0 * r0
+      if (half - Math.max(Math.abs(sx), Math.abs(sz)) < 75) continue
+      if (apart && !clearOfSprings(sx, sz)) continue
+      if (!roadClear(sx, sz) || !startClearOfRivers(sx, sz)) continue
+      const groundY = s.heightAt(sx, sz)
+      if (groundY < 8) continue
+      const surfaceY = groundY - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
+      const reqR = data.settings.kind === KIND_VOLCANIC ? 16.5 : 13.5
+      const reqBack = data.settings.kind === KIND_VOLCANIC ? 21.0 : 16.5
+      if (solid && !hasSpringHeadwaterSupport(s, sx, sz, dx0, dz0, surfaceY, reqR, 12.0, reqBack, 6.8)) continue
+      const routed = routeWatershed(ctx, sx, sz, surfaceY, {
+        allowTributary: accepted.length > 0,
+        initDirX: dx0,
+        initDirZ: dz0,
+        existingPools: bookedPools,
+      })
+      if (!routed) continue
+      if (apart && !clearOfSprings(routed.pts[0].x, routed.pts[0].z)) continue
+      if (solid && routed.pts.length >= 3) {
+        const [rdx, rdz] = normalize2(routed.pts[2].x - routed.pts[0].x, routed.pts[2].z - routed.pts[0].z)
+        if (!hasSpringHeadwaterSupport(s, routed.pts[0].x, routed.pts[0].z, rdx, rdz, surfaceY, reqR, 12.0, reqBack, 6.8)) {
+          continue
         }
-        registerPlan({
-          pts: routed.pts,
-          dirX: dx0,
-          dirZ: dz0,
-          seaMouth: routed.outcome === 'sea',
-          tributary: routed.outcome === 'tributary',
-          endSurface: routed.endSurface,
-          lakeRadius: routed.lakeRadius,
-        })
-        routedThisDir = true
       }
+      return {
+        pts: routed.pts,
+        dirX: dx0,
+        dirZ: dz0,
+        seaMouth: routed.outcome === 'sea',
+        tributary: routed.outcome === 'tributary',
+        endSurface: routed.endSurface,
+        lakeRadius: routed.lakeRadius,
+      }
+    }
+    return null
+  }
+  const nearAnother = (dx0: number, dz0: number) => accepted.some(r => r.dirX * dx0 + r.dirZ * dz0 > 0.68)
+
+  // Pass 1: solid-hillside spring sites that support enlarged vaulted caverns, 47 degrees apart.
+  for (const [dx0, dz0] of dirs) {
+    if (accepted.length >= want) break
+    if (nearAnother(dx0, dz0)) continue
+    const plan = springAlong(dx0, dz0, true)
+    if (plan) registerPlan(plan)
+  }
+  /**
+   * Whether an outlet may be carved into a cliff behind a spring: planCarvedSpringOutlet's readings in
+   * its five directions, each a little looser. That planner reads the ground after the river's channel
+   * is cut, so near the source the face is allowed to stand higher here, and the ground in front too.
+   * It asks for 8.6 m of hill over the bore, 12.8 over the chamber, and 37.5 m to any road.
+   */
+  const hasCliff = (plan: Planned): boolean => {
+    if (data.settings.kind === KIND_VOLCANIC || !data.settings.caves) return false
+    const a = plan.pts[0], b = plan.pts[Math.min(2, plan.pts.length - 1)]
+    const [dx, dz] = normalize2(b.x - a.x, b.z - a.z)
+    const floor = s.heightAt(a.x, a.z) - CHANNEL_DEPTH
+    for (const turn of [0, 0.22, -0.22, 0.42, -0.42]) {
+      const ox = dx * Math.cos(turn) - dz * Math.sin(turn), oz = dx * Math.sin(turn) + dz * Math.cos(turn)
+      for (let back = 2; back <= 18; back++) {
+        // The hill over the outlet's floor, this far into the cliff from its mouth and to one side.
+        const over = (into: number, side = 0) => s.heightAt(a.x - dx * back - ox * into - oz * side, a.z - dz * back - oz * into + ox * side) - floor
+        const face = over(0)
+        const covered = (into: number, by: number) => [-4.5, 0, 4.5].every(side => over(into, side) >= by)
+          && !data.roads.some(r => withinPolyline(r.points, r.closed, a.x - dx * back - ox * into, a.z - dz * back - oz * into, 36))
+        if (over(-7) <= CHANNEL_DEPTH - 1 && face >= -3.5 && (back <= 8 || face <= 3.5 + CHANNEL_DEPTH)
+          && covered(8, 8.4) && covered(13, 9.4) && covered(18, 12.5) && covered(23, 12.5)) return true
+      }
+    }
+    return false
+  }
+  // Pass 2: any place, if fewer than `want` rivers were found. Before a spring rises from open
+  // ground with no cliff behind it, a solid hillside in any direction takes its turn, as near to
+  // another spring as two spring caves can stand: roads that go somewhere (#1009) had left two
+  // springs of alpine 271828 without the caves they had.
+  for (const [dx0, dz0] of dirs) {
+    while (accepted.length < want && !nearAnother(dx0, dz0)) {
+      const open = springAlong(dx0, dz0, false)
+      if (!open) break
+      let solid: Planned | null = null
+      if (!hasCliff(open)) for (const [dx1, dz1] of dirs) if ((solid = springAlong(dx1, dz1, true, SPRING_CAVES_APART))) break
+      registerPlan(solid ?? open)
     }
   }
 
