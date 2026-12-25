@@ -398,11 +398,15 @@
       // The page loads itself again, once. If a start file is missing again, the veil says so and
       // offers Reload. The address is never touched.
       (function() {
-        var KEY = "mira.startRetry", TRIES = 5, WAIT_MS = 2000, busy = false;
-        var version = function() { var entry = document.querySelector('script[type="module"][src]'); return entry ? entry.src : ""; };
+        var KEY = "mira.startRetry", TRIES = 5, WAIT_MS = 2000, ANSWER_MS = 5000, busy = false;
+        // Only the game's own files count. Cloudflare adds its analytics script to the live pages, and
+        // an ad blocker that refuses it says nothing about the game.
+        var ours = function(address) { return String(address).indexOf(location.origin + "/") === 0; };
         var startFiles = function() {
-          return [].map.call(document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"], link[rel="stylesheet"]'), function(e) { return e.src || e.href; });
+          return [].map.call(document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"], link[rel="stylesheet"]'), function(e) { return e.src || e.href; }).filter(ours);
         };
+        // The page names its main script first, and that name changes with every version.
+        var version = function() { return startFiles()[0] || ""; };
         // One try for each version of the game in this tab, and never two within five minutes, so it
         // cannot loop, not even between two versions. A tab that cannot remember gets no try.
         var mayReload = function() {
@@ -414,10 +418,13 @@
           location.reload();
           return true;
         };
-        // 0: the server has them all. 1: it says one is not there. 2: no answer.
+        // 0: the server has them all. 1: it says one is not there. 2: no answer, or none in time.
         var ask = function(files) {
           return Promise.all(files.map(function(file) {
-            return fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) { return answer.ok ? 0 : 1; }, function() { return 2; });
+            return new Promise(function(done) {
+              setTimeout(function() { done(2); }, ANSWER_MS);
+              fetch(file, { method: "HEAD", cache: "no-store" }).then(function(answer) { done(answer.ok ? 0 : 1); }, function() { done(2); });
+            });
           })).then(function(answers) { return Math.max.apply(null, answers); });
         };
         var say = function(text, gaveUp) {
@@ -446,7 +453,7 @@
         // The files the page itself names. Once the game's code runs (.mira-loading, LoadingScreen.ts) they are all in.
         window.addEventListener("error", function(event) {
           var file = event.target;
-          if (busy || !file || !(file.tagName === "SCRIPT" || (file.tagName === "LINK" && /^(modulepreload|stylesheet)$/.test(file.rel)))) return;
+          if (busy || !file || !(file.tagName === "SCRIPT" || (file.tagName === "LINK" && /^(modulepreload|stylesheet)$/.test(file.rel))) || !ours(file.src || file.href)) return;
           if (document.querySelector(".mira-loading")) return;
           busy = true;
           if (mayReload()) again(1); else giveUp();

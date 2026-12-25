@@ -3,7 +3,9 @@
  * release was going out asked for a file only the other version had, and was left on a black page
  * with no word and no second try. The page's own script answers it, because the game's code may be
  * what is missing. Also caught: a page that loads itself again and again, one that gives up its
- * place for the browser's offline page, and one that reloads under somebody who is playing.
+ * place for the browser's offline page, and one that reloads under somebody who is playing. And
+ * one led astray by a script that is not the game's: Cloudflare adds its own to the live pages, and
+ * ad blockers refuse it.
  */
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,13 +14,15 @@ const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8')
 const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(s => s.includes('mira.startRetry')) ?? ''
 
 const LATER = 'https://mira.test/assets/grove-LATER.js'
-type Answer = number | 'none'
-interface Page { reloads: number; line(): string | null; button(): { textContent: string; click(): void } | undefined; startFileFails(): Promise<void>; laterFileFails(): Promise<void> }
+const ANALYTICS = 'https://static.cloudflareinsights.com/beacon.min.js/v1'
+type Answer = number | 'none' | 'silence'
+interface Page { reloads: number; line(): string | null; button(): { textContent: string; click(): void } | undefined; startFileFails(): Promise<void>; analyticsFails(): Promise<void>; laterFileFails(): Promise<void> }
 
-/** One load of index.html. `answer` is the server: a status for an address, or no answer at all. */
-function open(o: { store: Map<string, string> | null; answer: (url: string) => Answer; version?: string; playing?: boolean }): Page {
+/** One load of index.html as the live site sends it. `answer` is the server: a status for an address, no answer, or a request that never ends. `blocker`: the player's browser refuses the analytics script. */
+function open(o: { store: Map<string, string> | null; answer: (url: string) => Answer; version?: string; playing?: boolean; blocker?: boolean }): Page {
   const entry = { tagName: 'SCRIPT', src: `https://mira.test/assets/index-${o.version ?? 'A'}.js`, rel: '' }
   const chunk = { tagName: 'LINK', rel: 'modulepreload', href: `https://mira.test/assets/three-${o.version ?? 'A'}.js` }
+  const analytics = { tagName: 'SCRIPT', src: ANALYTICS, rel: '' }
   const listeners = new Map<string, ((event: unknown) => void)[]>()
   const on = (type: string, listener: (event: unknown) => void) => { listeners.set(type, [...listeners.get(type) ?? [], listener]) }
   const status = { textContent: 'Counting wheels.', setAttribute() {}, removeAttribute() {} }
@@ -31,8 +35,8 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
   let running = false
   const document = {
     documentElement: { dataset: { boot: o.playing ? 'done' : 'loading' } as Record<string, string> }, readyState: 'complete', addEventListener() {}, createElement: element,
-    querySelectorAll: () => [entry, chunk],
-    querySelector: (what: string) => what.startsWith('script') ? entry : what === '.boot-status' ? status : what === '.mira-shell' ? shell
+    querySelectorAll: () => [entry, chunk, analytics],
+    querySelector: (what: string) => what === '.boot-status' ? status : what === '.mira-shell' ? shell
       : what === '.boot-veil' ? { appendChild: (b: ReturnType<typeof element>) => { buttons.push(b) } } : what === '.mira-loading' && running ? {} : null,
   }
   const refused = () => { throw new Error('storage refused') }
@@ -41,15 +45,16 @@ function open(o: { store: Map<string, string> | null; answer: (url: string) => A
     reloads: 0,
     line: () => status.textContent === 'Counting wheels.' ? null : status.textContent,
     button: () => buttons.at(-1),
-    async startFileFails() { for (const target of [chunk, entry]) for (const f of listeners.get('error') ?? []) f({ target }); await vi.advanceTimersByTimeAsync(60_000) },
+    async startFileFails() { for (const target of [chunk, entry]) for (const f of listeners.get('error') ?? []) f({ target }); await vi.advanceTimersByTimeAsync(50_000) },
+    async analyticsFails() { for (const f of listeners.get('error') ?? []) f({ target: analytics }); await vi.advanceTimersByTimeAsync(50_000) },
     async laterFileFails() {
       running = true
       for (const f of listeners.get('vite:preloadError') ?? []) f({ payload: new Error(`Failed to fetch dynamically imported module: ${LATER}`) })
       await vi.advanceTimersByTimeAsync(60_000)
     },
   }
-  const fetch = async (url: string) => { const status = o.answer(url); if (status === 'none') throw new TypeError('Failed to fetch'); return { ok: status === 200 } }
-  new Function('document', 'window', 'sessionStorage', 'location', 'fetch', script)(document, { addEventListener: on }, sessionStorage, { reload: () => { page.reloads++ } }, fetch)
+  const fetch = async (url: string) => { const status = url === ANALYTICS ? o.blocker ? 'none' : 200 : o.answer(url); if (status === 'silence') return new Promise(() => {}); if (status === 'none') throw new TypeError('Failed to fetch'); return { ok: status === 200 } }
+  new Function('document', 'window', 'sessionStorage', 'location', 'fetch', script)(document, { addEventListener: on }, sessionStorage, { origin: 'https://mira.test', reload: () => { page.reloads++ } }, fetch)
   return page
 }
 const gone = (part: string) => (url: string): Answer => url.includes(part) ? 404 : 200
@@ -75,6 +80,21 @@ describe('a start file that does not arrive', () => {
     const page = open({ store: new Map(), answer: () => 'none' })
     await page.startFileFails()
     expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
+  })
+  it('says so before the veil lifts by itself, after a minute, when the server never ends its answer', async () => {
+    const page = open({ store: new Map(), answer: () => 'silence' })
+    await page.startFileFails()
+    expect(page.reloads).toBe(0); expect(page.button()?.textContent).toBe('Reload')
+  })
+  it('still helps where an ad blocker refuses the analytics script', async () => {
+    const page = open({ store: new Map(), answer: gone('three-A'), blocker: true })
+    await page.startFileFails()
+    expect(page.reloads).toBe(1)
+  })
+  it('leaves the game alone when the analytics script is all that is missing', async () => {
+    const page = open({ store: new Map(), answer: () => 200, blocker: true })
+    await page.analyticsFails()
+    expect(page.reloads).toBe(0); expect(page.line()).toBeNull(); expect(page.button()).toBeUndefined()
   })
   it('never reloads by itself where the tab cannot remember that it did', async () => {
     const page = open({ store: null, answer: gone('three-A') })
