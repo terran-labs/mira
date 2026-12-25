@@ -45,7 +45,7 @@ function welcomed(page: ReturnType<typeof open>, room: Room): void {
   const nothing = ['saveAssignedSeat', 'syncBotPlayerCount', 'enterVoiceRoom', 'leaveVoiceRoom', 'updateBotRole', 'applyHostBotOverrides', 'resendUnsent', 'sendHeartbeat', 'sendState', 'event']
   const net = Object.assign(Object.create(NetClient.prototype), {
     ctx: { room: 'our-own', player: {}, terrain: {}, onWelcome: () => page.link.welcome() },
-    conn: { state: 'open' }, welcomed: false, hostTerm: 0, botRams: {}, heartbeat: { paused: false }, pauseReason: null, bounds: {},
+    conn: { state: 'open' }, welcomed: false, hostTerm: 0, botRams: {}, heartbeat: { paused: false }, pauseReason: null, seat: { bounds: {} },
     ...Object.fromEntries(lists.map(name => [name, new Map()])), ...Object.fromEntries(readers.map(name => [name, { reset: () => {}, seed: () => {}, receive: () => {}, update: () => {} }])),
     ...Object.fromEntries(nothing.map(name => [name, () => {}])),
   })
