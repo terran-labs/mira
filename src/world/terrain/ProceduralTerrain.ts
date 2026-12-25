@@ -1984,10 +1984,12 @@ export class ProceduralTerrain implements Terrain {
   /** See Terrain.mapColourKey: the inputs of mapColourAt's bake, read without baking. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop
-    if (
+    // Another ground is on its way (#993): the map of this one stands until it comes, rather than be baked again with the next world's sea.
+    const awaited = !this.ready && this.version === this.mapColourKeyVer
+    if (!awaited && (
       this.version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce
-    ) {
+    )) {
       this.mapColourKeyVer = this.version; this.mapColourKeySea = sea
       this.mapColourKeyKind = kind; this.mapColourKeyIce = ice
       this.mapColourKeyStr = `${this.version}:${sea}:${kind}:${ice}`

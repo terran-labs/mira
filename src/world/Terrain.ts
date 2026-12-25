@@ -217,6 +217,8 @@ export interface Terrain {
    * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
    */
   mapColourKey?(): string
+  /** The worker that generates grounds and paints planet maps; null where none can run. */
+  terrainWorker?(): Worker | null
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**

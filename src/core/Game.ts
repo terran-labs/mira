@@ -226,6 +226,11 @@ export interface System {
   prefetchEntryFleet?(): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
   warmCpuDuringBatch?(yieldFrame: (label: string) => Promise<void>): Promise<void>
+  /**
+   * Last of all behind a cover, before its final draw: wait for what another thread is still making for this system, or make it
+   * here, so that nothing arrives in view (#993). `turn` lets the page and that thread's answers through.
+   */
+  finishCovered?(turn: () => Promise<void>): Promise<void>
   warmEntryFleet?(warm: CoveredWarm): Promise<void>
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
@@ -1711,6 +1716,7 @@ export class Game {
       if (batch) { await batch.ready(); signal.throwIfAborted() }
     }
     signal.throwIfAborted()
+    await this.finishCovered(() => signal.throwIfAborted())
     progress('Drawing the new level')
     await frame()
     signal.throwIfAborted()
@@ -2353,6 +2359,8 @@ export class Game {
       phaseAt = markPhase('alternates', phaseAt)
     }
     if (!cpuWarmDone) await runCpuWarm(false)
+    await this.finishCovered(() => { check(); progress?.() })
+    recordEntryStep('covered work wait')
     if (batch) {
       // The confirmation draws can leave partially filled world and shadow targets.
       // Refresh them from the settled scene before lifting cover.
@@ -2371,6 +2379,22 @@ export class Game {
     recordEntryStep('queue drain')
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
+  }
+
+  /** The cover's last wait, a system at a time (`System.finishCovered`). `check` throws when the cover is no longer to wait. */
+  private async finishCovered(check: () => void): Promise<void> {
+    const turn = async () => {
+      await new Promise<void>(resolve => setTimeout(resolve, 15))
+      check()
+    }
+    for (const system of this.systems) {
+      try {
+        await system.finishCovered?.(turn)
+      } catch (error) {
+        check()
+        console.warn('Covered work was not finished', systemName(system), error)
+      }
+    }
   }
 
   private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {

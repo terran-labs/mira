@@ -535,6 +535,7 @@ export function createEnvironment(
     game.camera.updateProjectionMatrix()
   }
   const sky = new AlienSkyMesh()
+  sky.skyPlanetAtlas.worker = () => _terrain.terrainWorker?.() ?? null
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
   const qInit = game.quality?.getQualityState?.()
@@ -1172,6 +1173,7 @@ export function createEnvironment(
           atmoLive.planetshineDir[0] = bd[0]; atmoLive.planetshineDir[1] = bd[1]; atmoLive.planetshineDir[2] = bd[2]
         }
       }
+      sky.skyPlanetAtlas.paintAhead()
     } else {
       celestialBodies.length = 0
       sunDirectionAt(hour, surfaceObserver.latitude * RAD_TO_DEG, P.sunAzimuth.value, sun, currentDeclination(now))
@@ -2194,6 +2196,7 @@ export function createEnvironment(
         banks.update(hour, game.camera.position, sun[1], cloudShadowFrame.base)
       }
     },
+    finishCovered: (turn: () => Promise<void>) => sky.skyPlanetAtlas.whole(turn),
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
     prepareWorldDraw,

@@ -14,7 +14,8 @@ import { longFrames } from '../../core/longFrames'
 import { qualityLevel } from '../../core/quality'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { paintPlanetMap } from '../planetMap'
-import { planetById } from '../planets'
+import { type PlanetRecipe, lobbyOrbitPlanets, planetById } from '../planets'
+import { WORKER_TIMEOUT_MS, type TerrainWorkerLike } from '../terrain/terrainWorkerClient'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 
 export const SKY_ATLAS_COLS = 4
@@ -24,6 +25,8 @@ export const SKY_TILE_H = 64
 export const SKY_ATLAS_W = SKY_ATLAS_COLS * SKY_TILE_W
 export const SKY_ATLAS_H = SKY_ATLAS_ROWS * SKY_TILE_H
 const SKY_TILE_TERRAIN_RES = 65
+/** How long a cover waits for maps the worker still owes (`SkyPlanetAtlas.whole`). */
+const COVER_WAIT_MS = 2000
 
 /** High+ rotating textured sky planets toggle (default: 1, client-scoped). */
 export const skyTexturedPlanets = defineParam({
@@ -72,15 +75,18 @@ export function skyBodyStyleForId(id: string | undefined): SkyBodyStyle {
   return { style: 0, nightGlow: 0 }
 }
 
+/** The visible Glacial is the canonical world, so show the same glacier fields as its lobby globe. */
+const seedOf = (recipe: PlanetRecipe) => recipe.id === 'ice' ? canonicalSeed(recipe.id) : seedForRecipe(recipe.id)
+
 /** Paint a 128x64 equirectangular RGBA tile whose alpha holds night-side lava seam glow (0..255). */
 export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
   const recipe = planetById(baseId)
-  if (!recipe) return null
-  // The visible Glacial is the canonical world, so show the same glacier fields as its lobby globe.
-  const seed = recipe.id === 'ice' ? canonicalSeed(recipe.id) : seedForRecipe(recipe.id)
-  const map = paintPlanetMap(recipe.id, seed, SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES)
+  return recipe ? tileOf(recipe, paintPlanetMap(recipe.id, seedOf(recipe), SKY_TILE_W, SKY_TILE_H, {}, SKY_TILE_TERRAIN_RES).data) : null
+}
+
+/** The tile of a painted map, whoever painted it. */
+function tileOf(recipe: PlanetRecipe, src: ArrayLike<number>): Uint8Array {
   const out = new Uint8Array(SKY_TILE_W * SKY_TILE_H * 4)
-  const src = map.data
   const isLava = recipe.values['world.seaKind'] === 0
   for (let i = 0; i < src.length; i += 4) {
     const r = src[i], g = src[i + 1], b = src[i + 2]
@@ -100,11 +106,79 @@ export function buildSkyPlanetTile(baseId: string): Uint8Array | null {
 
 const MAX_SKY_TILE_CACHE = 32
 const tileCache = new Map<string, Uint8Array | null>()
+function keepTile(base: string, tile: Uint8Array | null): void {
+  if (tileCache.size >= MAX_SKY_TILE_CACHE) {
+    const oldest = tileCache.keys().next().value
+    if (oldest !== undefined) tileCache.delete(oldest)
+  }
+  tileCache.set(base, tile)
+}
+
+/**
+ * Has the maps painted in the terrain worker. Each is a small world generated and drawn: 50 to 200 ms on a desktop, which was one
+ * long frame for every planet a new sky brought (#993). One is asked for at a time, so a ground asked for meanwhile waits behind
+ * one at most. A worker that fails or falls silent is not asked again: the maps are then painted in the frame, as without one.
+ */
+class TileWorker {
+  private making = false
+  private lost: TerrainWorkerLike | null = null
+  private forget = () => {}
+  constructor(private readonly worker: () => TerrainWorkerLike | null) {}
+
+  /** True if the map is being painted, or will be when the one before it is there. False: it has to be painted here. */
+  ask(base: string): boolean {
+    const worker = this.worker(), recipe = planetById(base)
+    if (!worker || worker === this.lost || !recipe) return false
+    if (!this.making) this.paint(worker, base, recipe)
+    return true
+  }
+
+  private paint(worker: TerrainWorkerLike, base: string, recipe: PlanetRecipe): void {
+    const key = `sky:${base}`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    this.making = true
+    this.forget = () => {
+      clearTimeout(timer)
+      worker.removeEventListener('message', onMessage); worker.removeEventListener('error', fail); worker.removeEventListener('messageerror', fail)
+      this.making = false
+    }
+    const fail = () => { this.forget(); this.lost = worker }
+    // Any word from it starts the wait again: it may be at work on a ground first.
+    const wait = () => { clearTimeout(timer); timer = setTimeout(fail, WORKER_TIMEOUT_MS) }
+    const onMessage = (event: Event) => {
+      const reply = (event as MessageEvent<{ key?: string; data?: Uint8ClampedArray } | null>).data
+      if (reply?.key !== key) { wait(); return }
+      if (!reply.data) { fail(); return }
+      this.forget()
+      keepTile(base, tileOf(recipe, reply.data))
+    }
+    worker.addEventListener('message', onMessage); worker.addEventListener('error', fail); worker.addEventListener('messageerror', fail)
+    wait()
+    try {
+      worker.postMessage({ kind: 'planetMap', key, id: recipe.id, seed: seedOf(recipe), width: SKY_TILE_W, height: SKY_TILE_H, resolution: SKY_TILE_TERRAIN_RES })
+    } catch { fail() }
+  }
+
+  dispose(): void { this.forget() }
+}
+
+/** Every planet a sky of the lobby's system can hold: Mars is in it whether the lobby offers it or not (Galaxy.surfaceBodies). */
+const systemPlanets = (): string[] => [...new Set([...lobbyOrbitPlanets().map(planet => planet.id), 'ares'])]
 
 export class SkyPlanetAtlas {
   readonly data = new Uint8Array(SKY_ATLAS_W * SKY_ATLAS_H * 4)
   readonly texture: THREE.DataTexture
   private readonly slotIds: (string | null)[] = new Array(MAX_CELESTIAL_BODIES).fill(null)
+  /** Gives the worker that paints the maps (Terrain.terrainWorker), or null where there is none. */
+  worker: () => TerrainWorkerLike | null = () => null
+  private readonly painter = new TileWorker(() => this.worker())
+  /** Since the last `paintAhead`: a planet was drawn, and those met without their map. */
+  private shown = false
+  private met: string[] = []
+  /** The planets the last frame drew without their map. */
+  private plain: string[] = []
+  /** The system's planets whose maps are still to be painted ahead; made on first use. */
+  private toCome?: string[]
 
   constructor() {
     this.texture = new THREE.DataTexture(this.data, SKY_ATLAS_W, SKY_ATLAS_H, THREE.RGBAFormat)
@@ -118,8 +192,8 @@ export class SkyPlanetAtlas {
   }
 
   /**
-   * Ensure visible celestial body ids are packed into their matching atlas slots.
-   * Paints at most `maxNewPerCall` uncached planet tiles per frame so entering a world never hitches.
+   * Ensure visible celestial body ids are packed into their matching atlas slots. A map that is not there yet is painted in the
+   * terrain worker, or without one here, at most `budget.remaining` a frame.
    * Returns the atlas slot index (`0..7`) or `-1` if analytic fallback should be used.
    */
   syncSlot(slotIndex: number, id: string | undefined, active: boolean, budget: { remaining: number }): number {
@@ -127,20 +201,18 @@ export class SkyPlanetAtlas {
       return -1
     }
     const base = id.split('~')[0]
+    this.shown = true
     if (this.slotIds[slotIndex] === base) return slotIndex
 
     let tile = tileCache.get(base)
     if (tile === undefined) {
-      if (budget.remaining <= 0) return -1
+      this.met.push(base)
+      if (this.painter.ask(base) || budget.remaining <= 0) return -1
       budget.remaining--
       const start = longFrames.start()
       tile = buildSkyPlanetTile(base)
       if (longFrames.tracing) longFrames.end('sky.planetTile', start)
-      if (tileCache.size >= MAX_SKY_TILE_CACHE) {
-        const oldest = tileCache.keys().next().value
-        if (oldest !== undefined) tileCache.delete(oldest)
-      }
-      tileCache.set(base, tile)
+      keepTile(base, tile)
     }
     if (!tile) return -1
 
@@ -148,6 +220,32 @@ export class SkyPlanetAtlas {
     this.slotIds[slotIndex] = base
     this.texture.needsUpdate = true
     return slotIndex
+  }
+
+  /**
+   * Once a frame, after the slots. With every map of this sky there, the worker paints the other planets of the system, so whichever
+   * world comes next has its sky's maps before it is asked for. Without a worker nothing is painted ahead.
+   */
+  paintAhead(): void {
+    const shown = this.shown
+    this.shown = false
+    if (this.met.length || this.plain.length) { this.plain = this.met; this.met = [] }
+    if (!shown || this.plain.length) return
+    this.toCome ??= systemPlanets()
+    while (this.toCome.length && tileCache.has(this.toCome[0])) this.toCome.shift()
+    if (this.toCome.length) this.painter.ask(this.toCome[0])
+  }
+
+  /**
+   * For a cover about to lift: comes back when every planet of this sky has its map. What the worker still owes after
+   * COVER_WAIT_MS is painted here, out of sight, one a turn.
+   */
+  async whole(turn: () => Promise<void>): Promise<void> {
+    const until = performance.now() + COVER_WAIT_MS, owed = () => this.plain.find(base => !tileCache.has(base))
+    for (let base = owed(); base; base = owed()) {
+      if (performance.now() >= until || !this.painter.ask(base)) keepTile(base, buildSkyPlanetTile(base))
+      await turn()
+    }
   }
 
   private blitTile(slotIndex: number, tile: Uint8Array): void {
@@ -165,6 +263,7 @@ export class SkyPlanetAtlas {
   }
 
   dispose(): void {
+    this.painter.dispose()
     deferTextureDispose(this.texture)
   }
 }
