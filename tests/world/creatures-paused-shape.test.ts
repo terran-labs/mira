@@ -100,9 +100,9 @@ describe('a paused game', () => {
           const first = joints(), jump = furthest(found, first)
           let last = first
           const paces = [0, 1, 2].map(() => { frame(.001); const now = joints(), went = furthest(last, now); last = now; return went }), pace = paces[0]
-          // What flickers does so in every frame. A leg at full stretch locks its knee within one of them, and once.
-          const often = [...paces].sort((a, b) => a.by - b.by)[1]
-          if (often.by > .1) wrong.push(`${name} flickers: in a thousandth of a second ${say(often)}`)
+          // Nobody goes ten centimetres in a thousandth of a second, not in one of them.
+          const most = paces.reduce((a, b) => b.by > a.by ? b : a)
+          if (most.by > .1) wrong.push(`${name} flickers: in a thousandth of a second ${say(most)}`)
           else if (jump.by > .01 + 2 * pace.by) wrong.push(`${name} jumped when play went on: ${say(jump)}, then ${say(pace)}`)
         }
         expect(wrong).toEqual([])
