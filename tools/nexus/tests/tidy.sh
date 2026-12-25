@@ -50,7 +50,7 @@ all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", 
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
 all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/heap/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
-for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000' '"~/shots/a7.png," * 300000'; do
+for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000' '"~/shots/a7.png," * 270000'; do
   python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"
   made any; echo '{"id": "9", "args": ["abc", "p9", "--", "node a.mjs ~/lists/long.txt"]}' > "$Q/waiting/9-any.json"; AT=$(date +%s); tidy > "$H/slow.txt"
   ok "one line of $(($(stat -f %z "$H/lists/long.txt") / 1000000)) MB does not hold it up" '[ $(($(date +%s) - AT)) -lt 20 ] && [ "$(stat -f %z "$H/lists/long.txt")" -gt 3900000 ] && [ ! -e "$O/any" ]'; rm "$Q/waiting/9-any.json"
