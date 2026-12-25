@@ -79,7 +79,7 @@ import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
-import { offsetTo, steepTo, toGo, whereWord } from '../world/guide/worldIndex'
+import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
 import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
@@ -1757,7 +1757,7 @@ export class Shell implements System {
       const to = offsetTo(self, find, size), rise = find.y - (self.y ?? 0), kind = find.kind === find.name ? '' : `${find.kind} · `
       return {
         kind: 'place', id: find.id, label: find.name,
-        detail: `${kind}${distanceText(toGo(find, to.distance, rise))} ${whereWord(steepTo(find, to.distance, rise), to.x, to.z)}`,
+        detail: `${kind}${distanceText(toGo(find, to.distance, rise))} ${whereWord(isBelow(find, to.distance, rise), to.x, to.z)}`,
         // Chosen by name here, so it is always marked, never let go.
         activate: () => { if (!guide.waypoint.isPinned(find)) guide.pick(find) },
       }

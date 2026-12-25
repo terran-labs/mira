@@ -27,13 +27,13 @@ export class GuideChip {
 
   /** Every frame; writes only what changed (liveText.ts says why). */
   update(waypoint: Waypoint, heading: number, visible: boolean): void {
-    const { target, offset, steep } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
+    const { target, offset, below } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
     if (this.element.hidden === on) this.element.hidden = !on
     if (!on) return
     this.element.classList.toggle('is-there', waypoint.arrived)
     setLiveText(this.name, waypoint.arrived ? `Reached ${target!.name}` : target!.name)
-    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereWord(steep, offset.x, offset.z)}`)
-    const turn = guideTurn(steep, offset.x, offset.z, heading)
+    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereWord(below, offset.x, offset.z)}`)
+    const turn = guideTurn(below, offset.x, offset.z, heading)
     if (turn !== this.turn) { this.turn = turn; this.dart.style.rotate = `${turn}deg` }
     // Whole for most of the fade, so the word "Reached" can be read.
     const opacity = Math.round(Math.min(1, waypoint.shown * 2.5) * 20) / 20

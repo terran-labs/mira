@@ -365,6 +365,9 @@ async function lights(size) {
     // What stands in front must hide them: a hull, and rising ground.
     { name: 'hull', from: { x: x - 9, y: sea + 9, z: z + 6 }, to: { x, y: sea - 3, z }, fov: wide, craft: { x: x - 1.5, z: z + 1 } },
     ...ridge ? [{ name: 'ridge', from: ridge.from, to: { x, y: ridge.top, z }, fov: 64, craft: { x: x + 60, z } }] : [],
+    // The same place a moment before and after going under: the thread must not seem to go out.
+    { name: 'dip-over', from: { x: x - 7, y: sea + 1.8, z: z + 5 }, to: { x, y: sea - 14, z }, fov: 72, craft: { x: x + 60, z } },
+    { name: 'dip-under', from: { x: x - 7, y: sea - 1.8, z: z + 5 }, to: { x, y: sea - 14, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'under-surface', from: { x: x - 7, y: sea - 5, z: z + 5 }, to: { x, y: sea - 22, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'halfway', from: { x: x - 9, y: y + 30, z: z + 7 }, to: { x, y: y + 18, z }, fov: 72, craft: { x: x + 60, z } },
     { name: 'arrive', from: { x: x - 11, y: y + 7, z: z + 8 }, to: { x, y: y + 2, z }, fov: 68, craft: { x: x + 60, z } },

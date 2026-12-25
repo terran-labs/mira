@@ -3,7 +3,7 @@
  * the field and the settings it filters. With the field empty and focused it offers categories,
  * laid over the cards so nothing under it moves. Picking a row guides the player there.
  */
-import { FIND_CHIPS, asksCreature, asksWayOut, offsetTo, steepTo, toGo, whereWord, type FindGroup, type Steep, type WorldFind } from '../../world/guide/worldIndex'
+import { FIND_CHIPS, asksCreature, asksWayOut, isBelow, offsetTo, toGo, whereWord, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
 import { botMark } from '../playerMarks'
 import { distanceText } from '../units'
@@ -44,13 +44,13 @@ export function dartTurn(dx: number, dz: number, heading: number): number {
   return Math.round(Math.atan2(Math.sin(turn), Math.cos(turn)) * 180 / Math.PI)
 }
 
-/** The same, or straight down or up the screen for a place below or above. */
-export const guideTurn = (steep: Steep, dx: number, dz: number, heading: number): number => steep ? steep < 0 ? 180 : 0 : dartTurn(dx, dz, heading)
+/** The same, or straight down the screen for a place below. */
+export const guideTurn = (below: boolean, dx: number, dz: number, heading: number): number => below ? 180 : dartTurn(dx, dz, heading)
 
 /** Seconds between the rows' distance updates. */
 const REFRESH = 0.25
 
-interface Row { find: WorldFind; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number; steep: Steep }
+interface Row { find: WorldFind; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number; below: boolean }
 
 export class WorldFinder {
   readonly element = document.createElement('section')
@@ -169,7 +169,7 @@ export class WorldFinder {
       name.textContent = find.name
       if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
       button.addEventListener('click', () => this.pick(find))
-      return { find, button, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN, steep: 0 }
+      return { find, button, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN, below: false }
     })
     this.list.replaceChildren(...this.rows.map(row => row.button))
     this.list.hidden = !this.rows.length
@@ -185,9 +185,9 @@ export class WorldFinder {
       const { find } = row
       this.source.follow(find)
       const to = offsetTo(from, find, size), rise = find.y - from.y
-      row.steep = steepTo(find, to.distance, rise, row.steep)
-      setLiveText(row.where, `${distanceText(toGo(find, to.distance, rise))} ${whereWord(row.steep, to.x, to.z)}`)
-      const turn = guideTurn(row.steep, to.x, to.z, heading)
+      row.below = isBelow(find, to.distance, rise, row.below)
+      setLiveText(row.where, `${distanceText(toGo(find, to.distance, rise))} ${whereWord(row.below, to.x, to.z)}`)
+      const turn = guideTurn(row.below, to.x, to.z, heading)
       if (turn !== row.turn) { row.turn = turn; row.dart.style.rotate = `${turn}deg` }
       const pressed = String(this.source.isPinned(find))
       if (row.button.getAttribute('aria-pressed') !== pressed) row.button.setAttribute('aria-pressed', pressed)
