@@ -2,13 +2,13 @@
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { hiddenFailures, readHidden } from './lib/hidden-failures.mjs'
-import { issuesIn, judge, labelsFor, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
+import { issuesIn, judge, labelsFor, localLine, nudgesFor, parkedLines, triage } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
 import { threadsFrom, worktreesFrom } from './lost-work-ledger.mjs'
 
@@ -137,6 +137,22 @@ test('red: work on one disk only, until it is an hour old at most or copied', ()
   assert.match(next({ push: 'ready' }), /can push it, when the coordinator says so/)
   assert.equal(next({ push: 'held', heldBecause: 'it adds a file named like a secret' }), 'Not to be pushed as it is: it adds a file named like a secret.')
   for (const push of ['ready', undefined]) assert.doesNotMatch(next({ push, pushCommand: 'node x/tools/local-rescue.mjs --push --only fix/11-thing' }), /--push|git push/)
+})
+
+// Bug: a branch kept on this Mac on purpose stopped all new work, and only a push or a deletion could clear it (#1073).
+test('parked: work on this Mac only, by a line that says why and names the bundle that holds its tip', () => {
+  const head = 'c'.repeat(40), bundle = 'mira-rescue/2026-12-24/repo-11/155444-ccccccccc.bundle', line = (reason, at = NOW - H) => localLine({ tip: 'ccccccccc', branch: 'fix/11-thing', why: reason, by: 'someone', at, issue: 11 })
+  const good = 'local on purpose: a probe that breaks the build; bundle `155444-ccccccccc.bundle`'
+  const row = (over) => only({ worktrees: [{ path: '(no worktree) fix/11-thing', branch: 'fix/11-thing', head, unpushed: 2, newestCommit: NOW - 30 * H, files: 0, untracked: 0, newestEdit: null, issue: 11, backedUp: null, bundled: 'commits bundled Dec 24, 3:00 PM', bundle, parked: line(good), heads: [head], ...over }] })
+  assert.deepEqual([row().level, row().reasons[0].text, row().next], ['parked', 'On this Mac only, on purpose. a probe that breaks the build', ''])
+  const stays = { files: { files: 1, newestEdit: NOW - 30 * H }, 'new files': { untracked: 1, newestEdit: NOW - 30 * H }, old: { parked: line(good, NOW - 15 * 24 * H) }, 'another bundle': { parked: line(good.replace('155444', '101010')) }, 'another tip in it': { heads: ['d'.repeat(40)] }, 'nobody could ask': { heads: null } }
+  for (const [name, over] of Object.entries(stays)) { assert.equal(row(over).level, 'red', name); assert.match(row(over).notes.join(), /does not park it: /, name) }
+  // The row hands out the line, and that line parks nothing until somebody has written a reason into it.
+  const [, handed] = /parks it: Parked: `c{9}` on `fix\/11-thing` \((.*)\)$/.exec(row({ parked: null }).notes.at(-1))
+  assert.deepEqual([line(handed), line(handed.replace('<why>', 'a probe for the frame count')).why], [null, 'a probe for the frame count'])
+  // Any other Parked line is about a branch on GitHub, and a closed place is never spoken of.
+  assert.equal(line('kept for reference'), null)
+  assert.deepEqual([row({ closed: true }).level, row({ closed: true }).next], ['watch', 'Nothing: it is held on purpose.'])
 })
 
 test('the local rescue file counts once it has worked, and an edit after the copy is not backed up', () => {
@@ -438,6 +454,26 @@ describe('whole runs on a small fake record', { concurrency: true }, () => {
     await ledger('--nudge')
     assert.equal(writes().filter((l) => l.startsWith('paseo')).length, 2, 'once per tip')
     assert.equal(refs(), before)
+  }))
+
+  // Bug this guards: a bundle nobody has looked at, or one that is gone, taken for a second copy.
+  test('a branch on this Mac only is parked while the bundle on Nexus is known to hold its tip', inFolder(async ({ git, ledger, data, rescued, out, old, bin }) => {
+    const head = git('rev-parse', 'fix/14-this-disk'), bundle = 'mira-rescue/2026-12-24/repo/120000-this.bundle', row = () => data().rows.find((r) => r.branch === 'fix/14-this-disk')
+    rescued([{ path: null, branch: 'fix/14-this-disk', head, unpushed: 1, lastCommitAt: old, files: 0, untracked: 0, newestEdit: null, bundledTo: bundle, bundledAt: old }])
+    const line = { body: `Parked: \`${head.slice(0, 9)}\` on \`fix/14-this-disk\` (local on purpose: a probe that breaks the build; bundle \`120000-this.bundle\`)`, createdAt: old, authorAssociation: 'OWNER', author: { login: 'someone' } }
+    renameSync(join(bin, 'gh'), join(bin, 'gh-others'))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\ncase "$*" in *i14:issue*) echo '${JSON.stringify({ data: { repository: { i14: { body: '', comments: { nodes: [line] } } } } })}' ;; *) exec gh-others "$@" ;; esac\n`, { mode: 0o755 })
+    const nexus = (answer) => writeFileSync(join(bin, 'ssh'), `#!/bin/sh\n${answer}\n`, { mode: 0o755 })
+    nexus(`while read -r f; do echo "= $f"; [ "$f" = ${bundle} ] && echo "${head} refs/heads/rescued"; done; echo end`)
+    const first = await ledger()
+    assert.deepEqual([row().level, row().issue, row().reasons[0].text], ['parked', 14, 'On this Mac only, on purpose. a probe that breaks the build'], first.stdout + first.stderr)
+    // Nexus is away: what it said today still holds, what it said yesterday does not.
+    nexus('exit 255')
+    await ledger(); assert.equal(row().level, 'parked')
+    writeFileSync(join(out, 'bundle-heads.json'), JSON.stringify({ [bundle]: { heads: [head], at: new Date(Date.now() - 25 * H).toISOString() } }))
+    await ledger(); assert.deepEqual([row().level, /has not confirmed the bundle/.test(row().notes.join())], ['red', true])
+    nexus('while read -r f; do echo "= $f"; done; echo end')
+    await ledger(); assert.deepEqual([row().level, /is gone or does not hold this tip/.test(row().notes.join())], ['red', true])
   }))
 
   // Bugs these guard: a second install that gives everything another 48 hours, and a row that leaves the page by growing old.

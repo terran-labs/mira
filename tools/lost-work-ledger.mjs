@@ -28,6 +28,8 @@
  * issue labels and text, Vorteo's threads with their reminders and
  * deadlines, account allowance, and the files nexus-collector.json and local-rescue.json that two
  * sibling tools leave in the same folder. tools/lib/ledger-judge.mjs decides what is red.
+ * Only when a line on an issue parks a branch that is on this Mac on purpose, it asks Nexus whether the
+ * bundle named there holds that tip, and writes nothing there.
  *
  * It reads no worktree itself: what is on this disk only comes from the local rescue, and the page says how old
  * that is. Work in the places that local-rescue-skip.txt names, a private list in the same folder, is held on
@@ -52,9 +54,9 @@ import { promisify } from 'node:util'
 import { carries, parseLeftBehind, readAccepted } from './accepted.mjs'
 import { asksFrom, judgeAsks, parseAnswer, quotedOn, standingOf } from './lib/ledger-asks.mjs'
 import { answerOf, readHidden, rememberHidden } from './lib/hidden-failures.mjs'
-import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
+import { age, backlogText, DEFAULTS, diskKey, firstLine, issuesIn, judge, labelsFor, nudgesFor, olderText, localLine, parkedLines, shutText, triage, when } from './lib/ledger-judge.mjs'
 import { page } from './lib/ledger-page.mjs'
-import { placeOf, placesToSkip } from './lib/lost-work.mjs'
+import { placeOf, placesToSkip, run as reach, SSH } from './lib/lost-work.mjs'
 import { issueOf, parseLatestBetaRow, resolveLiveBeta } from './unshipped-report.mjs'
 
 const exec = promisify(execFile)
@@ -136,7 +138,7 @@ export function worktreesFrom(rescue) {
       push: r.push, heldBecause: r.heldBecause, skipped: Object.entries(r.skipped ?? {}).filter(([kind, list]) => kind !== 'ignored' && Array.isArray(list)).flatMap(([, list]) => list),
       // A whole path here is a closed place. It counts, and its name stays off the page.
       ignored: { some: (r.skipped?.ignored ?? []).filter((p) => !p.startsWith('/')).slice(0, 5), all: r.skipped?.ignored?.length ?? 0 },
-      pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, backedUp: backedUp({ ...r, copied }) }
+      pushedTo: r.pushedTo, copied, bundleHeld: r.bundleHeld, bundled: r.unpushed && r.bundledAt ? `commits bundled ${when(time(r.bundledAt))}` : null, bundle: r.unpushed && r.bundledAt ? r.bundledTo : null, backedUp: backedUp({ ...r, copied }) }
   })
 }
 
@@ -193,6 +195,22 @@ async function issueText(root, numbers) {
     for (const n of batch) { const i = data.repository[`i${n}`]; if (i) text.set(n, { text: [i.body, ...i.comments.nodes.map((c) => c.body)].join('\n'), comments: i.comments.nodes.map((c) => ({ body: c.body, by: c.author?.login ?? null, at: time(c.createdAt), association: c.authorAssociation })) }) }
   }, 3)
   return text
+}
+
+/**
+ * What each of these bundles in the rescue folder on Nexus says it holds: path => [commit]. It only reads there. A bundle is
+ * never written twice, so when Nexus does not answer, what it said within the last day still counts; after that nothing does.
+ */
+async function bundleHeads(out, paths) {
+  const file = join(out, 'bundle-heads.json')
+  let before = {}
+  try { before = JSON.parse(readFileSync(file, 'utf8')) } catch { /* the first time */ }
+  const kept = Object.entries(before).filter(([path, k]) => paths.includes(path) && Date.now() - time(k.at) < 24 * 3_600_000)
+  const r = await reach('ssh', [...SSH, 'git --version >/dev/null || exit 3; while IFS= read -r f; do echo "= $f"; git bundle list-heads "$f" 2>/dev/null; done; echo end'], { input: paths.map((p) => `${p}\n`).join(''), limitMs: 30_000 })
+  if (r.code || !r.out.endsWith('end\n')) return new Map(kept.map(([path, k]) => [path, k.heads]))
+  const said = new Map(r.out.split('= ').slice(1).map((t) => t.split('\n')).map(([path, ...lines]) => [path, lines.map((l) => /^([0-9a-f]{40}) /.exec(l)?.[1]).filter(Boolean)]))
+  writeWhole(file, JSON.stringify(Object.fromEntries([...said].map(([path, heads]) => [path, { heads, at: new Date().toISOString() }])), null, 1))
+  return said
 }
 
 const repoOf = async (root) => /[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/.exec((await run('git', ['remote', 'get-url', 'origin'], { cwd: root })).trim()).slice(1)
@@ -345,6 +363,15 @@ async function readRecord({ root, out, state, memory, start }) {
     const left = { ...w, unpushed: patches ? patches.filter((p) => !onGitHub.has(p)).length : w.unpushed }
     return { ...left, backedUp: backedUp(left), issue, title: titles.get(issue) ?? '' }
   })
+  // A branch kept on this Mac on purpose, by a line on its issue. No branch on GitHub may have led to that issue. Asked one by one, as above.
+  const own = all.filter((w) => w.branch && w.bundle && w.unpushed && !w.old && !w.closed), here = []
+  await pool([...new Set(own.map((w) => w.issue))].filter((n) => n && text && !text.has(n)), async (n) => {
+    try { for (const [number, found] of await issueText(root, [n])) here.push([number, found]) } catch (error) { if (!/Could not resolve/.test(error.message)) problems.push({ source: 'the issue text', text: `Nobody could read whether a line on #${n} parks a branch: ${why(error)}.` }) }
+  }, 3)
+  const local = [...text ?? [], ...here].flatMap(([issue, found]) => parkedLines(found.comments).map((l) => ({ ...l, issue }))).map(localLine).filter(Boolean).sort((x, y) => y.at - x.at)
+  for (const w of own) w.parked = local.find((l) => l.branch === w.branch && w.head.startsWith(l.tip)) ?? null
+  const asking = [...new Set(own.filter((w) => w.parked).map((w) => w.bundle))], heads = asking.length ? await bundleHeads(out, asking) : new Map()
+  for (const w of own) if (w.parked) w.heads = heads.get(w.bundle) ?? null
   // New files alone hold no row, but in a worktree nobody has touched for a week nobody else will count them.
   const scrap = (w) => w.old && !w.closed && !w.unpushed && !w.files && w.untracked > 0, scraps = all.filter((w) => scrap(w) && !w.copied)
   record.scraps = scraps.length ? { trees: scraps.length, files: scraps.reduce((n, w) => n + w.untracked, 0) } : null
