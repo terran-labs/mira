@@ -80,6 +80,16 @@ function meshes(scene: THREE.Scene) {
   return out
 }
 
+/** Those that were sculpted: the animals' own bodies. */
+const bodiesOf = (scene: THREE.Scene) => meshes(scene).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh)
+
+/** What was sculpted under each name, in order. */
+function shapesByName(all: THREE.Mesh[]) {
+  const out = new Map<string, ArrayLike<number>[]>()
+  for (const { name, geometry } of all) out.set(name, [...out.get(name) ?? [], geometry.attributes.position.array])
+  return out
+}
+
 /** How everything in a scene stands, with somebody `at` a place beside a home, after a while there. */
 function seen(cast: CastHandle, { game }: WorldFaunaContext, at: Spot, y: number) {
   const { scene, camera } = game, out: { name: string; visible: boolean; at: number[] }[] = []
@@ -92,7 +102,9 @@ function seen(cast: CastHandle, { game }: WorldFaunaContext, at: Spot, y: number
     cast.update(clock - NOON)
   }
   scene.updateMatrixWorld(true)
-  scene.traverse(node => out.push({ name: node.name, visible: node.visible, at: node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) }))
+  // A family that was made again stands last in the scene, and that is no difference anybody sees.
+  const families = [...scene.children].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+  for (const family of families) family.traverse(node => out.push({ name: node.name, visible: node.visible, at: node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) }))
   setDayClock(() => NOON)
   return out
 }
@@ -116,15 +128,16 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   const now = context(scene), next = reshapeCast(cast, now, asked => !moved.meets(asked), keep)!
   expect(next).not.toBe(cast)
   // A new material has a new shader, whatever it says, and a changed one builds its own again. In play that is a frozen picture.
-  const skinned = meshes(scene).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh)
+  const skinned = bodiesOf(scene)
   expect(skinned.length).toBeGreaterThan(5)
   for (const { name, material } of meshes(scene)) for (const m of [material].flat()) expect(paint.get(m), `what ${name} is painted with, as it was`).toBe(m.version)
   for (const { name, geometry } of skinned) expect(shapes.has(geometry), `${name} was sculpted again`).toBe(true)
   // And they are what somebody who joins now meets: nothing of the old place is left on them.
   const theirs = context(), joined = createCast(theirs)!, at = homeIn(theirs, joined) ?? lived, y = ground.heightAt(at.x, at.z)
   expect(seen(next, now, at, y)).toEqual(seen(joined, theirs, at, y))
-  const sculpted = new Map(meshes(theirs.game.scene).map(m => [m.name, m.geometry.attributes.position.array]))
-  for (const { name, geometry } of skinned) expect(geometry.attributes.position.array, name).toEqual(sculpted.get(name))
+  // Several share a name, the near and the far body of one animal for instance: those are compared in their order.
+  const sculpted = shapesByName(bodiesOf(theirs.game.scene)), again = shapesByName(skinned)
+  for (const [name, bodies] of again) expect(bodies, name).toEqual(sculpted.get(name))
   joined.dispose()
   next.dispose()
   keep.dispose()

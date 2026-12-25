@@ -417,7 +417,7 @@ export class ProceduralTerrain implements Terrain {
     this.faunaPlan = { data, trees, rocks, plants, habitat, profile }
     this.faunaData = data
     this.faunaLeads = this.leads.plan
-    if (changed && this.fauna && plan?.profile === profile) {
+    if (changed && this.fauna && plan && plan.profile === profile) {
       /** Everything a plan could hang on that is not as it was. Null: it could be anywhere. */
       let moved: GroundTiles | null | undefined
       this.fauna = reshapeCast(this.fauna, context, asked => {
