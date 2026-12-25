@@ -53,7 +53,7 @@ import {
   type FroxelGrid,
 } from './froxelGrid'
 import { froxelLampsNow } from './froxelLamps'
-import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
+import { BEAM_PATCH, FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 export type { FroxelSunInputs } from './froxelSun'
 import { postFroxelLampGain, postFroxelLampForward } from './params'
 
@@ -432,7 +432,7 @@ export class FroxelFogNode extends Node {
           }
           near.mulAssign(stepRatio)
         })
-        if (this.sun) gatheredLight.addAssign(sunColor.mul(this.sun.kept(glow)))
+        if (this.sun) gatheredLight.addAssign(sunColor.mul(this.sun.kept(glow.x, glow)))
         out.assign(vec4(gatheredLight, extraDepth ? exp(extraDepth.negate()).oneMinus() : through))
       })
       return out
@@ -445,9 +445,11 @@ export class FroxelFogNode extends Node {
    */
   private gatherComputeGraph(): N {
     const g = this.grid
-    // Between them these four linear reads weigh the eight cells round one alike (`sharedShade`).
-    // Only here: the fragment pass serves WebGL 2, whose shadow maps prove no shade (cascadeLight.ts).
-    const ring = [[1, 0.5], [-0.5, 1], [-1, -0.5], [0.5, -1]].map(([dx, dy]) => vec2(dx / g.width, dy / g.height))
+    // Sixteen linear reads over the patch round a cell (`keptGlow`), as wide in the picture at either size
+    // of volume. Only here: the fragment pass serves WebGL 2 and walks every slab again for each slice, so
+    // it judges a line by itself. There an object's shade never counts (cascadeLight.ts), only the land's.
+    const side = [-1.5, -0.5, 0.5, 1.5].map(at => at * BEAM_PATCH / 4 / 96)
+    const patch = side.flatMap(dy => side.map(dx => vec2(dx, dy * g.width / g.height)))
     const stepRatio = Math.exp(LOG_SPAN / g.slices)
     const halfRatio = Math.exp(LOG_SPAN / (2 * g.slices))
     const depthScale = stepRatio - 1
@@ -459,7 +461,7 @@ export class FroxelFogNode extends Node {
         const extraAlpha = this.sun ? float(0).toVar() : undefined
         const view = vec2(float(x).add(0.5).mul(1 / g.width), float(y).add(0.5).mul(1 / g.height))
         const ray = this.sun ? this.u.camWorld.mul(vec4(getViewPosition(view, float(1), this.u.projInv).normalize(), 0)).xyz.toVar() : undefined
-        const vertical = ray?.y, glow = this.sun ? vec3(0).toVar() : undefined
+        const vertical = ray?.y, litGlow = this.sun ? float(0).toVar() : undefined, around = this.sun ? vec3(0).toVar() : undefined
         const sunColor = this.sun?.toward(ray).toVar()
         const horizSq = vertical ? vertical.mul(vertical).oneMinus().max(0).toVar() : undefined
         const near = float(FROXEL_NEAR).toVar()
@@ -479,18 +481,15 @@ export class FroxelFogNode extends Node {
             const length = extinction.mul(depth).lessThan(0.001).select(depth, transmit.oneMinus().div(extinction.max(1e-8)))
             const seen = through.mul(length).toVar()
             gatheredLight.addAssign(cell.rgb.mul(seen))
-            const cellGlow = this.glowNode.load(ivec2(px, py)).level(0).xy.toVar()
-            If(cellGlow.y.greaterThan(0), () => {
-              const around = ring.map(off => this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).y).reduce((a: N, b: N) => a.add(b))
-              cellGlow.y.assign(min(cellGlow.y, around.mul(4 / ring.length).sub(cellGlow.y).max(0)))
-            })
-            this.sun!.gather(glow, cellGlow.mul(seen).toVar())
+            litGlow!.addAssign(this.glowNode.load(ivec2(px, py)).level(0).x.mul(seen))
+            const mean = patch.map(off => this.glowNode.sample(this.atlasAt(view.add(off), float(i))).level(float(0)).xy).reduce((a: N, b: N) => a.add(b))
+            this.sun!.gather(around, mean.mul(seen.div(patch.length)).toVar())
             through.mulAssign(transmit)
           } else {
             gatheredLight.addAssign(cell.rgb.mul(through).mul(depth))
             through.mulAssign(exp(cell.a.mul(depth).negate()))
           }
-          const total = this.sun ? gatheredLight.add(sunColor.mul(this.sun.kept(glow))) : gatheredLight
+          const total = this.sun ? gatheredLight.add(sunColor.mul(this.sun.kept(litGlow, around))) : gatheredLight
           textureStore(this.gatheredStorage, uvec2(px, py), vec4(total, extraAlpha ?? through)).toWriteOnly()
           near.mulAssign(stepRatio)
         })

@@ -3,7 +3,7 @@ import { Color, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMesh, Scene, Ve
 import { float } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, keptGlow, sharedShade, edgeShade, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, keptGlow, edgeShade, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import { SHAFT_LOOKS } from '../../src/world/weather/shaftLooks'
@@ -109,15 +109,14 @@ it('keeps a beam whole and thins an open view, also one that ends on a peak in i
   }
 })
 
-it('takes no shade that a single cell has to itself for a beam, and leaves a shaft its edges (#890)', () => {
-  const ring = (cells: number) => cells / 8
-  expect(sharedShade(1, ring(0))).toBe(0) // a pale disc on the rock behind it, before
-  expect(sharedShade(1, ring(2))).toBe(0) // the same disc where its neighbours are faintly shaded too
-  expect(sharedShade(1, ring(4))).toBe(1) // a shaft two cells wide
-  expect(sharedShade(1, ring(5))).toBe(1) // along a straight edge, the cell on it is whole
-  expect(sharedShade(1, ring(8))).toBe(1)
-  expect(sharedShade(0.2, ring(8))).toBe(0.2) // and shade never spreads to a neighbour
-  expect(sharedShade(0, ring(8))).toBe(0)
+it('never draws a small shadow brighter than the open air round it, and keeps a wide one\'s beams (#890)', () => {
+  const air = { lit: 1, shade: 0 }, dark = { lit: 0, shade: 1 }, open = 0.1
+  // The mean over a patch of which `part` crosses a shadow in the third of four slabs.
+  const patch = (part: number) => [air, air, { lit: 1 - part, shade: part }, air]
+  const sky = keptGlow([air, air, air, air], open, patch(5 / 100)), small = keptGlow([air, air, dark, air], open, patch(5 / 100))
+  expect(small).toBeLessThan(sky) // a pale disc on a crag and a smear in the sky, before
+  expect(sky).toBeLessThan(4 * open * 1.2) // and the haze it brings back round it stays slight
+  expect(keptGlow([air, air, air, air], open, patch(1))).toBeGreaterThan(3) // the lit side of a ridge's wide shadow
 })
 
 it('counts a tree\'s shade as a beam\'s edge down to the ground, and the ground\'s own only clear of it (#890)', () => {

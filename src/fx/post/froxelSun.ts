@@ -38,27 +38,25 @@ export function froxelTurnCut(world: Matrix4, previousView: Matrix4): boolean {
  * keeps only the look's `open` share, so neither the sky nor a peak under the sun is veiled (#890). The
  * shade a surface itself lies in, with no lit air past it, is no beam's edge: without that, the wedge of
  * shade on the near face of a summit would bring back the whole veil in front of it.
+ *
+ * `around` is the mean of the same slabs over a patch of the picture `BEAM_PATCH` cells wide, and the share
+ * is judged on that. The glow is the line's own, so shadow is always drawn darker than the lit air beside
+ * it. Judged on the line alone, a shadow a few cells wide raised its own lines from a tenth of their glow
+ * to nearly all of it, and hung a pale disc on a crag and a smear in the open sky beside it (#890).
  */
-export function keptGlow(slabs: readonly { lit: number; shade: number }[], open: number): number {
+export function keptGlow(slabs: readonly { lit: number; shade: number }[], open: number, around = slabs): number {
   let lit = 0, shade = 0, waiting = 0
-  for (const slab of slabs) {
+  for (const slab of around) {
     const share = slab.lit / Math.max(slab.lit + slab.shade, 1e-9)
     shade += waiting * share
     waiting = waiting * (1 - share) + slab.shade
     lit += slab.lit
   }
-  return lit * beamShare(shade / Math.max(lit + shade, 1e-6), open)
+  return slabs.reduce((sum, slab) => sum + slab.lit, 0) * beamShare(shade / Math.max(lit + shade, 1e-6), open)
 }
 
-/**
- * How much of a cell's shade counts as a beam's edge, from its own and the mean of the eight cells round
- * it in its slab. A shaft or a rock's shadow is at least two cells wide, so the cell on its edge has half
- * its neighbours in shade with it and counts whole. A quarter of them or fewer, and it counts for nothing:
- * that is a stray answer from the shadow maps, which lifted a single sight line to full glow and hung a
- * pale disc on the rock behind it. Its neighbours are often faintly shaded too, from the blend with the
- * last frames, so asking only that they are not all sunlit let it through (#890).
- */
-export const sharedShade = (own: number, around: number): number => Math.min(own, Math.max(0, 4 * around - own))
+/** Side of the patch `keptGlow` judges a sight line by, in cells of a volume 96 wide: about a sixth of the picture. */
+export const BEAM_PATCH = 18
 
 /**
  * How much of a cell's shade may count as a beam's edge. `land` is the light the land lets through to it,
@@ -225,8 +223,8 @@ export class FroxelSun {
     line.assign(vec3(line.x.add(slab.x), line.y.add(line.z.mul(lit)), line.z.mul(lit.oneMinus()).add(slab.y)))
   }
 
-  /** The glow drawn, of what was gathered along a sight line (`keptGlow`). */
-  kept(line: N): N { return line.x.mul(beamShareNode(line.x, line.x.add(line.y), this.open)) }
+  /** The glow drawn, of what is lit along a sight line, judged by what was gathered `around` it (`keptGlow`). */
+  kept(lit: N, around: N): N { return lit.mul(beamShareNode(around.x, around.x.add(around.y), this.open)) }
 
   dispose(): void { for (const slot of this.slots) deferTextureDispose(slot.fallback) }
 }
