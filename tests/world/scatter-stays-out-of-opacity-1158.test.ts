@@ -7,8 +7,8 @@ import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMateria
 
 /*
  * #1158: trees turned to a see-through net as they changed to their distant picture. The scatter
- * pattern that shares pixels between the two was written into the opacity of materials with
- * alphaToCoverage, where three also thins the pixels the pattern keeps. It belongs in maskNode.
+ * pattern that shares pixels between the two chose the opacity, so the leaf texture was read inside
+ * a branch that differs between neighbouring pixels, where its mip is undefined. It goes in maskNode.
  */
 const pattern = (ditherThreshold() as unknown as { shaderNode: unknown }).shaderNode
 const scatters = (root: THREE.Node | null | undefined): boolean => {
@@ -32,17 +32,15 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
   }
   for (const [name, make] of Object.entries(materials)) it(`${name}: the scatter is in the mask, not the opacity`, () => {
     const material = make()
-    expect(material.alphaToCoverage).toBe(true)
     expect(scatters(material.opacityNode)).toBe(false)
     expect(scatters(material.maskNode)).toBe(true)
   })
 
-  it('no other tree material with alphaToCoverage writes a scatter into its opacity', () => {
+  it('no other tree material writes a scatter into its opacity', () => {
     const src = join(__dirname, '../../src/world/terrain/conifers'), wrong: string[] = []
     for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
       if (!file.endsWith('.ts')) continue
       const text = readFileSync(join(src, file), 'utf8')
-      if (!/alphaToCoverage(\s*=|:)\s*true/.test(text)) continue
       for (const [line] of text.matchAll(/\.opacityNode\s*=.*/g)) if (/dither|noise|screenCoordinate/i.test(line)) wrong.push(`${file}: ${line.trim()}`)
     }
     expect(wrong).toEqual([])
