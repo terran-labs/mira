@@ -66,6 +66,9 @@ export const YETI_SPEECH = {
   second: { stress: .71, stressRange: .16, lift: .98, liftRange: .13, replyFinish: .83, callFinish: 1.09 },
   onset: {
     attack: .18, kSeconds: .016, maxSeconds: .05, startPitch: .92,
+    // The rounded lips of a w last long enough to hear, or "wanu" passes for "malu" (a listener,
+    // 24 December 2026). Its share stays small enough to reach the vowel before VOWEL_PEAK.
+    wAttack: .24, wSeconds: .09,
     peak: .45, peakPitch: .98, endForce: .8, endPitch: 1.03,
     closureSeconds: .012, closure: .04,
   },
