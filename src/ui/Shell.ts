@@ -186,6 +186,7 @@ import { keycap } from './keycap'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
+import { FirstLook } from './firstLook'
 import { startHudReveal } from './hudReveal'
 /** Set a property only when it differs: see the lobby block in Shell.update. */
 function assign<T extends object, K extends keyof T>(target: T, key: K, value: T[K]): void { if (target[key] !== value) target[key] = value }
@@ -680,7 +681,7 @@ export class Shell implements System {
     this.game.input.onHorn = down => { if (down) this.audio.hornDown(); else this.audio.hornUp() }
     this.toastStack = new ToastStack(this.element.querySelector<HTMLElement>('.shell-toast')!, text => { shellMsgEl.textContent = text })
     // The world's composition, named once as its music comes in (#848). Keyed, so a change of world replaces it.
-    this.audio.onNowPlaying = title => this.toast(`Now playing: ${title}`, { key: 'music', durationMs: 5000 })
+    this.audio.onNowPlaying = title => this.firstLook.tell([`Now playing: ${title}`, { key: 'music', durationMs: 5000 }])
     // Unified gameplay action toasts for camera mode (C) and headlights toggles (#540).
     this.toastParamUnsub = params.onChange((id, _value, source) => {
       if (!this.started || this.transitioning || source === 'preset') return
@@ -700,7 +701,7 @@ export class Shell implements System {
     })
     // The lobby's Multiplayer panel, which drew this board, is gone (the in-play board is the
     // Players card's). The board stays, detached, for its join and leave messages.
-    this.board = new Scoreboard(document.createElement('div'), text => {this.toast(text);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
+    this.board = new Scoreboard(document.createElement('div'), text => {this.firstLook.tell([text]);if(/joined/i.test(text))audio.cue('join');else if(/left/i.test(text))audio.cue('leave');else if(/tagged| is it/i.test(text))audio.cue('tag')})
     this.hudBoard = new Scoreboard(this.element.querySelector('.hud-scoreboard')!, () => {}, {
       pick: (id, button, keyboard) => this.playerPanel.pick(id, button, keyboard),
       hoverRow: (id, button) => this.playerPanel.hoverRow(id, button),
@@ -3591,6 +3592,8 @@ export class Shell implements System {
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
   }
+  /** The notices nobody asked for. They wait while a link's first picture stands (#1229). */
+  readonly firstLook = new FirstLook<[text: string, options?: ToastOptions]>(notice => this.toast(...notice))
   private toast(text: string, options?: ToastOptions): void {
     if (!this.toastStack) return
     // A bot named in the toast carries its mark, as everywhere else (playerMarks.ts).
@@ -6063,6 +6066,7 @@ export class Shell implements System {
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
+    if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
     if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
