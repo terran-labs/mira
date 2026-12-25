@@ -18,6 +18,7 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from '../terrain/caves/cavernLayout'
 import type { TerrainData } from '../terrain/generate'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { builtOn, keepPlants } from '../terrain/madeGround'
 import { kalraithObsidianZone } from '../terrain/regionalGeology'
 import { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf } from '../terrain/spawn'
@@ -96,6 +97,8 @@ function planFor(data: TerrainData | undefined): Plan | undefined {
   if (!plan) {
     const laid = data.made && planFor(data.made)
     found.set(data, plan = laid ? onShaped(laid, data, data.made!) : search(data))
+    // A player's piece that reaches any of it has the world made again, for the row to be put away (#542).
+    if (!laid) keepPlants(data, 'chime', [...plan.sites.flatMap(roomOf), ...lanesOf(plan.home)], at => at.radius)
   }
   return plan
 }
@@ -111,7 +114,13 @@ export function singerPlace(data: TerrainData): SingerPlace | undefined {
 
 /** One disc encloses each path, from home to the last planted foot. */
 export function singerClearings(data: TerrainData) {
-  const place = singerPlace(data)
+  return lanesOf(singerPlace(data))
+}
+
+/** What each plate of a row needs free of a player's pieces: itself, and where a driver reads it from. */
+const roomOf = (site: ChimeSite) => site.plates.map(p => ({ x: p.x, z: p.z, radius: PLATE_REACH }))
+
+function lanesOf(place: SingerPlace | undefined): { x: number; z: number; radius: number }[] {
   if (!place) return []
   const { x, z, yaw } = place
   const half = CHIME_STEP * CHIME_STRIDES
@@ -185,10 +194,12 @@ function shapedNear(data: TerrainData, made: TerrainData, x: number, z: number, 
   return false
 }
 
-/** The same words and singer on ground somebody has shaped. A row rides up or down with it, and is put away where it no longer stands. */
+/** The same words and singer on ground somebody has shaped or built on. A row rides up or down with it, and is put away where it no longer stands. */
 function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
   const sampler = new HeightSampler(data), ground = reading(data, sampler)
+  const builtIn = (at: { x: number; z: number; radius: number }): boolean => builtOn(data, at.x, at.z, at.radius)
   const sites = plan.sites.map((site): ChimeSite => {
+    if (roomOf(site).some(builtIn)) return { ...site, plates: [] }
     if (!shapedNear(data, made, site.x, site.z, ROW_REACH)) return site
     const plates = site.plates.flatMap(({ x, z }) => {
       const y = ground.seat(x, z, Math.sin(site.yaw), Math.cos(site.yaw))
@@ -199,7 +210,7 @@ function onShaped(plan: Plan, data: TerrainData, made: TerrainData): Plan {
     return { ...site, y: high, plates }
   })
   const { home } = plan
-  if (!home || !sites[home.site].plates.length) return { sites }
+  if (!home || !sites[home.site].plates.length || lanesOf(home).some(builtIn)) return { sites }
   return { sites, home: shapedNear(data, made, home.x, home.z, SINGER_REACH) ? singerOn(data, sampler, home) : home }
 }
 

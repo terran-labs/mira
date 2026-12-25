@@ -15,7 +15,9 @@ import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
+import { makesRoom } from '../../src/world/terrain/madeGround'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import type { KeepOut } from '../../src/world/terrain/scatter'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -31,13 +33,15 @@ function kalraith(seed: number) {
   const make = (how?: GenerateOptions) => { const data = generateTerrain(seed, currentTerrainSettings(), how); sealSeam(data); return data }
   const made = make(), told = new Set<() => void>()
   const terrain = { data: made, onRegenerate: (l: () => void) => { told.add(l); return () => told.delete(l) } }
-  const shape = (...sculpt: SculptStamp[]): TerrainData => {
-    terrain.data = make(sculpt.length ? { sculpt } as GenerateOptions : undefined)
+  const remake = (how?: GenerateOptions): TerrainData => {
+    terrain.data = make(how)
     terrain.data.made = made
     for (const l of told) l()
     return terrain.data
   }
-  return { made, terrain, shape }
+  const shape = (...sculpt: SculptStamp[]): TerrainData => remake(sculpt.length ? { sculpt } as GenerateOptions : undefined)
+  const build = (...scatterKeepOut: KeepOut[]): TerrainData => remake({ scatterKeepOut })
+  return { made, terrain, shape, build }
 }
 
 it('keeps the words, the singer and every plate through strokes, and puts a row back when its ground is', () => {
@@ -78,6 +82,25 @@ it('keeps the words, the singer and every plate through strokes, and puts a row 
   expect(chimeSites(terrain.data)).toEqual(rows)
   plates.dispose()
   world.free()
+}, 60_000)
+
+it('puts a word away under a piece somebody builds on it, with its singer, and no other', () => {
+  const { made, build } = kalraith(SEED), rows = chimeSites(made), home = singerPlace(made)!, r = 6
+  const on = (p: { x: number; z: number }): KeepOut => ({ x: p.x, z: p.z, x2: p.x, z2: p.z, r })
+  for (const [i, row] of rows.entries()) {
+    // Over one end of the row only: half a word says nothing.
+    const piece = on(row.plates[0])
+    expect(makesRoom(made, piece), 'build mode sees it in the way').toBe(true)
+    const built = build(piece)
+    expect(chimeSites(built).map(s => s.plates.length > 0)).toEqual(rows.map((_, j) => j !== i))
+    expect(singerPlace(built)).toEqual(i === home.site ? undefined : home)
+  }
+  const built = build(on({ x: home.x, z: home.z }))
+  expect(singerPlace(built), 'nobody sings through a floor').toBeUndefined()
+  // Beside the word, clear of it and of her walk, all of it stays.
+  const row = rows[home.site], far = { x: row.x + Math.sin(row.yaw) * 40, z: row.z + Math.cos(row.yaw) * 40 }
+  expect(chimeSites(build(on(far)))).toEqual(rows)
+  expect(chimeSites(build())).toEqual(rows)
 }, 60_000)
 
 it('puts the singer away when her home is dug out, and back when it is filled', () => {
