@@ -53,7 +53,7 @@ done
 echo 9999 > "$H/load"
 rm -f "$H/mira-queue/held"; J u-cost cost 8 900 x; J u-line capture 7 600 'node c.mjs'; ( sleep 3; ls "$W" > "$H/u-held.txt"; Q drop u-cost; gone u-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/dropped.log"; wait; rm -f "$D"/u-*.json
-J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
+rm -f "$H/mira-queue/held"; J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/stale.log"; wait; cp "$D/y-stale.json" "$H/y-stale.txt"; rm -f "$D"/y-*.json
 # A release cuts one off that was added with --alone, and its line says so. One that gets --alone while it is being started
 # beside another waits for the box.
