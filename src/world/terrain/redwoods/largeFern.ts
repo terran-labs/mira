@@ -1,13 +1,34 @@
-import { Color } from 'three/webgpu'
+import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
+import { float, fwidth, mix, smoothstep, uv } from 'three/tsl'
 import { rng } from '../noise'
 import { DEFAULT_REDWOOD_LOOK, REDWOOD_LOOKS, type RedwoodLook } from './redwoodLook'
-import { Builder } from '../flora'
 
 export type FernLevel = 'near' | 'mid' | 'far'
 
-/** Steps a frond's curve is walked in, and where the far form's three pieces meet along it. */
+/**
+ * Cut opposing ranks of pinnae out of a folded frond. Across each half
+ * the leaflets sweep forward, then narrow and round off at the edge.
+ * Take the derivative before wrapping. As the pitch approaches two
+ * pixels the gaps close into a narrower continuous blade.
+ */
+export function fernCoverage() {
+  const t = uv().x, side = uv().y, s = side.abs()
+  const phase = t.mul(31).sub(s.mul(s.mul(0.78).add(0.4))).add(side.mul(0.16))
+  const pixel = fwidth(phase).clamp(0.002, 1)
+  const gap = phase.fract().sub(0.5).abs()
+  const s2 = s.mul(s)
+  const halfWidth = float(0.34).sub(s2.mul(0.09)).sub(s2.mul(s2).mul(s2).mul(0.28))
+  const leaflet = halfWidth.sub(gap).min(t.sub(0.1).mul(12))
+  const stem = float(0.055).sub(s)
+  const blade = float(0.58).sub(s)
+  const close = smoothstep(0.16, 0.46, pixel)
+  const edge = mix(leaflet.max(stem), blade, close)
+  const softness = mix(pixel, fwidth(side).clamp(0.02, 0.5), close)
+  return edge.div(softness).add(0.5).clamp()
+}
+
+/** Steps along the common frond curve. */
 const WALK = 40
-const FAR_KNOTS = [0, 0.4, 0.75, 1]
 
 /**
  * A sword fern: a fountain of arching fronds, one old straw-brown one lying low, and in its middle
@@ -17,18 +38,21 @@ const FAR_KNOTS = [0, 0.4, 0.75, 1]
  * stump). Walk the same curved rachis at every distance. A frond's pitch falls all the way along
  * it, slowly at first and faster toward the tip, so it rises, arches over and its tip hangs.
  *
- * Three forms of one plant, chosen by distance (groveFerns.ts): every pinna near, a few broad ones
- * in the middle distance, and far off each frond as one broad arched blade of three pieces, which
- * is what a grove floor full of them can afford.
+ * Near and middle follow one folded ribbon at different resolutions. At
+ * distance three straight sections hold the same arch and green area.
  */
 export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DEFAULT_REDWOOD_LOOK) {
   const { fern, foliage } = REDWOOD_LOOKS[look]
   const random = rng(seed)
-  const b = new Builder(0.05)
+  const positions: number[] = [], colors: number[] = [], coords: number[] = [], normals: number[] = []
+  const vertex = (p: number[], c: Color, t = 0, side = 0, n?: Vector3) => {
+    positions.push(...p)
+    colors.push(c.r, c.g, c.b)
+    coords.push(t, side)
+    if (n) normals.push(n.x, n.y, n.z)
+  }
   const phase = random() * 2 * Math.PI
-  const segments = level === 'near' ? 20 : level === 'mid' ? 8 : 3
-  // Where the far form's three pieces meet: at the top of the arch and where the tip turns down.
-  const knot = (k: number) => level === 'far' ? FAR_KNOTS[k] : k / segments
+  const segments = level === 'near' ? 16 : 8
   const out = new Float32Array(WALK + 1), up = new Float32Array(WALK + 1)
   for (let i = 0; i < 22; i++) {
     // One frond a plant at most is last year's: straw brown and lying low.
@@ -57,31 +81,41 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
     const span = (t: number) => 0.18 * fern * Math.sin(Math.PI * t ** 0.74) ** 0.8
     const dark = new Color(old ? 0x43361f : 0x14381e)
     const light = new Color(old ? 0x7d6f4a : 0x528b3e).multiplyScalar(old ? 1 : foliage)
-    const middle = point(0.5)
-    b.blade(middle[0], middle[2])
-    const edge = (t: number, sign: number) => point(t, sign * (0.012 * (1 - t) + (level === 'far' ? 0.55 : level === 'mid' ? 0.13 : 0) * span(t)))
-    for (let k = 0; k < segments; k++) {
-      const t = knot(k)
-      const u = knot(k + 1)
-      const c = dark.clone().lerp(light, 0.65 * u)
-      b.tri(edge(t, -1), edge(t, 1), edge(u, -1), [dark, c, c], [t, t, u], 1)
-      if (k + 1 < segments) b.tri(edge(t, 1), edge(u, 1), edge(u, -1), [c, light, c], [t, u, u], 1)
+    // Keep normals continuous through the arch. The outer edges curl
+    // down slightly on both sides of the central rib.
+    const station = (t: number, side: number) => {
+      const far = level === 'far'
+      const width = 0.009 * (1 - t) + (far ? 0.72 : 0.91) * span(t)
+      const p = point(t, side * width, Math.abs(side) * width * 0.23)
+      const tangent = new Vector3().fromArray(point(t + 0.01)).sub(new Vector3().fromArray(point(t - 0.01)))
+      const n = new Vector3(-dz, twist * t - side * 0.34, dx).cross(tangent).normalize()
+      const color = dark.clone().lerp(light, 0.14 + t * 0.55 + (far ? 0.13 : side ? 0.23 : 0.03))
+      return () => vertex(p, color, t, far ? 0 : side, n)
     }
-    const pairs = level === 'near' ? 24 : level === 'mid' ? 9 : 0
-    for (let k = 0; k < pairs; k++) for (const sign of [-1, 1]) {
-      const step = 0.83 / pairs
-      const t = 0.12 + step * (k + (sign > 0 ? 0.39 : 0))
-      const w = span(t), u = Math.min(1, t + 0.052 + w * 0.12)
-      const tip = point(u, sign * w, w * 0.26)
-      const c = dark.clone().lerp(light, 0.25 + t * 0.46)
-      const next = Math.min(1, t + step * 0.69)
-      if (level === 'near') {
-        const shoulder = point(t + (u - t) * 0.29, sign * w * 0.49, 0.002)
-        b.tri(point(t), point(next), shoulder, [dark, c, c], [t, next, t], 1)
-        b.tri(shoulder, point(next), tip, [c, c, light], [t, next, u], 1)
-      } else {
-        b.tri(point(t), point(next), tip, [dark, c, light], [t, next, u], 1)
+    if (level === 'far') {
+      // Three triangles follow the rise, crest and droop. Stagger the
+      // two edges along the arch to keep the area of a filled frond.
+      const a = station(0, 0), b = station(0.34, -1), c = station(0.52, 1)
+      const d = station(0.75, -1), e = station(1, 0)
+      a(); c(); b()
+      b(); c(); d()
+      d(); c(); e()
+      continue
+    }
+    const sides = [-1, 0, 1]
+    let from = sides.map(s => station(0, s))
+    for (let k = 1; k <= segments; k++) {
+      const to = sides.map(s => station(k / segments, s))
+      for (let j = 1; j < sides.length; j++) {
+        from[j - 1](); from[j]()
+        if (k === segments) {
+          to[1]() // The two halves end at one point.
+        } else {
+          to[j - 1]()
+          from[j](); to[j](); to[j - 1]()
+        }
       }
+      from = to
     }
   }
   // New fronds in the middle of the crown: a few short furled crosiers, green-brown, well below the
@@ -90,7 +124,6 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
   if (level !== 'far') {
     const steps = level === 'near' ? 12 : 5
     const dark = new Color(0x3b3217), light = new Color(0x6c6a30).multiplyScalar(foliage)
-    b.blade(0, 0)
     for (let i = 0; i < 3; i++) {
       const heading = phase + 1.1 + i * 2.2 + random() * 0.5
       const dx = Math.cos(heading), dz = Math.sin(heading)
@@ -117,12 +150,22 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
         const c0 = dark.clone().lerp(light, t), c1 = dark.clone().lerp(light, u)
         // Two ribbons crossed, so the coil shows from the side and the stalk from the front.
         for (const way of ['across', 'within'] as const) {
-          b.tri(offset(from.at, from[way], -1), offset(from.at, from[way], 1), offset(to.at, to[way], -1), [c0, c0, c1], [0.15 * t, 0.15 * t, 0.15 * u], 1)
-          b.tri(offset(from.at, from[way], 1), offset(to.at, to[way], 1), offset(to.at, to[way], -1), [c0, c1, c1], [0.15 * t, 0.15 * u, 0.15 * u], 1)
+          const a = offset(from.at, from[way], -1), b = offset(from.at, from[way], 1)
+          const c = offset(to.at, to[way], -1), d = offset(to.at, to[way], 1)
+          vertex(a, c0); vertex(b, c0); vertex(c, c1)
+          vertex(b, c0); vertex(d, c1); vertex(c, c1)
         }
         from = to
       }
     }
   }
-  return b.build()
+  const geometry = new BufferGeometry()
+  geometry.name = `grove-fern-${level}`
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3))
+  geometry.setAttribute('uv', new Float32BufferAttribute(coords, 2))
+  // The crossed stalks keep their geometric normals.
+  geometry.computeVertexNormals()
+  geometry.getAttribute('normal').array.set(normals)
+  return geometry
 }

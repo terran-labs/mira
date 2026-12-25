@@ -19,7 +19,7 @@ import { riparianTree } from './riparianTree'
 import { redwoodTree } from '../redwoods/redwoodTree'
 import { redwoodStump } from '../redwoods/redwoodStump'
 import { redwoodLog } from '../redwoods/redwoodLog'
-import { largeFern } from '../redwoods/largeFern'
+import { fernCoverage, largeFern } from '../redwoods/largeFern'
 import { DEFAULT_REDWOOD_LOOK } from '../redwoods/redwoodLook'
 import './rawGeometry'
 
@@ -220,16 +220,11 @@ async function main() {
     scene.add(box)
   }
   if (fern) {
-    const source = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
-    // Cover packs the track foot in alpha. The neutral lab uses just the RGB channels.
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', source.getAttribute('position'))
-    const colors = source.getAttribute('color')
-    const rgb = new THREE.BufferAttribute(new Float32Array(colors.count * 3), 3)
-    for (let i = 0; i < colors.count; i++) rgb.setXYZ(i, colors.getX(i), colors.getY(i), colors.getZ(i))
-    geometry.setAttribute('color', rgb)
-    geometry.computeVertexNormals()
+    const geometry = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
     const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
+    fernMaterial.opacityNode = fernCoverage()
+    fernMaterial.alphaTest = 0.5
+    fernMaterial.alphaToCoverage = true
     useSubsurfaceLighting(fernMaterial, float(1), LEAF_TINT, false)
     const specimen = new THREE.Mesh(geometry, fernMaterial)
     specimen.castShadow = specimen.receiveShadow = true
@@ -240,7 +235,7 @@ async function main() {
       if (bed) plant.position.set((k % 5 - 2) * 1.98 + Math.sin(k) * 0.34, 0, (Math.floor(k / 5) - 1.5) * 1.69)
       scene.add(plant)
     }
-    camera.position.set(0.1, bed ? 1.66 : 0.88, bed ? 8 : 2)
+    camera.position.set(0.1, bed ? 1.66 : 0.88, Number(q.get('distance') ?? (bed ? 8 : 2)))
     camera.lookAt(0, bed ? 0.46 : 0.52, 0)
     shadowSpan = bed ? 10 : 3
     sun.shadow.normalBias = 0.003
@@ -380,7 +375,7 @@ async function main() {
     hemi.intensity = 0.57
   }
   camera.updateProjectionMatrix()
-  const focus = view === 'far' && !stump ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
+  const focus = view === 'far' && !stump && !fern ? new THREE.Vector3(0, 0, -400) : view === 'grove' ? new THREE.Vector3(0, 0, -40) : new THREE.Vector3()
   sun.position.copy(focus).addScaledVector(sunDir, 200)
   sun.target.position.copy(focus)
   const cam = sun.shadow.camera as THREE.OrthographicCamera
