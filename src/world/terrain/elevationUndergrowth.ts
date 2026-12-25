@@ -43,13 +43,25 @@ export function sierraFern(far = false): THREE.BufferGeometry {
     const middle = on(0.5)
     b.blade(middle[0], middle[2])
     if (far) {
-      // One tapered leaf per frond: two triangles, no wider than the leaflets it stands for and as light as
-      // their mean. At three times their area and a third darker, a far fern was a black clump on the meadow (#1007).
-      const a = on(0), m = on(0.5), t = on(1)
-      const w = 0.095, heart = rachis.clone().lerp(leaf, 0.6), lit = leaf.clone().lerp(sun, 0.3)
-      const l = [m[0] - sx * w, m[1] - 0.02, m[2] - sz * w], r = [m[0] + sx * w, m[1] - 0.02, m[2] + sz * w]
-      b.tri(a, r, l, [heart, lit, lit], [0, 0.5, 0.5], 1)
-      b.tri(l, r, t, [lit, lit, tipCol], [0.5, 0.5, 1], 1)
+      // A strip with the outer edge above the inner one so the arch
+      // stays visible from the side. Keep the blade narrow on the bank.
+      const foot = 0.065 + 0.06 * r01(f + 3, 37)
+      const edge = (t: number, width: number, lift: number) => {
+        const offset = foot * (1 - t)
+        const p = on(t)
+        p[0] += dx * offset + sx * width
+        p[1] += lift
+        p[2] += dz * offset + sz * width
+        return p
+      }
+      const a = edge(0, 0, 0), rise = edge(0.32, -0.054, 0.018)
+      const inside = edge(0.49, 0.044, -0.069), crest = edge(0.73, -0.026, 0.005)
+      const tip = edge(0.985, 0, -0.04 * r01(f + 2, 29))
+      const heart = rachis.clone().lerp(leaf, 0.6)
+      const outer = leaf.clone().lerp(sun, 0.45)
+      b.tri(a, inside, rise, [heart, leaf, outer], [0, 0.49, 0.32], 1)
+      b.tri(rise, inside, crest, [outer, leaf, outer], [0.32, 0.49, 0.73], 1)
+      b.tri(inside, tip, crest, [leaf, tipCol, outer], [0.49, 1, 0.73], 1)
       continue
     }
     const pairs = FERN_SHAPE.pairs
