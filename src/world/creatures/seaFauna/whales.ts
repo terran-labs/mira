@@ -4,6 +4,7 @@ import { tropicWhaleLength } from '../../../../shared/faunaParams'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
+import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
 import { subSeed } from '../../terrain/noise'
 import { liquidWaveOffset } from '../../water/liquidWaves'
@@ -11,6 +12,7 @@ import { SEA_BODY } from '../../water/localSurface'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { bodyFoam, bodySplash } from '../../water/splash'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
+import type { Whereabouts } from '../meet'
 import type { SwimSea } from '../swim/plan'
 import { FaunaBatch, HORIZON_ROOM } from '../worldFauna/batch'
 import { randomStream, smooth } from '../worldFauna/sculpt'
@@ -54,14 +56,15 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
 export class GreatWhales {
   private readonly family: ReturnType<typeof animal>[]
   readonly triangles: readonly number[]
-  private readonly sky = new WhaleSky()
+  private sky = new WhaleSky()
   private readonly mist: WhaleBreath
   private readonly head = new THREE.Vector3()
   private readonly at = new THREE.Vector3()
   private readonly velocity = new THREE.Vector3()
   private water?: SwimSea
   private length = 0
-  private planned = false
+  // Search can ask before the first frame. Once hidden, report nothing.
+  private planned: boolean | undefined
   site: WhaleSite | null = null
 
   constructor(private readonly data: TerrainData, top: THREE.Group, mobile: boolean, water: SwimSea, private readonly game?: object) {
@@ -73,6 +76,17 @@ export class GreatWhales {
 
   private settle(water: SwimSea) {
     if (water === this.water && this.length === tropicWhaleLength.value) return
+    // A new sea can put the family on the opposite side of the world,
+    // even at the same paused instant. Leave the old gaze, drift and
+    // splash history there. The model and its batches stay in service.
+    if (this.water) {
+      this.sky = new WhaleSky()
+      for (const a of this.family) {
+        a.watch = new WhaleWatch(a.watch.index)
+        a.previousHeight = NaN
+        a.lastWash = a.voice.seconds = -Infinity
+      }
+    }
     this.water = water
     this.length = tropicWhaleLength.value
     this.site = findWhaleSite(this.data, water, this.length)
@@ -169,12 +183,35 @@ export class GreatWhales {
     this.mist.draw()
   }
 
+  // Never wind the live animal's clock forward for a map or a meeting.
+  private forecast(index: number, site: WhaleSite, sea: number, t: number) {
+    const watch = new WhaleWatch(index)
+    const sky = new WhaleSky().at(site, this.data.size, t)
+    watch.update(site, this.data.size, sea, t, 0, sky, undefined, [])
+    return watch
+  }
+
+  whereabouts(animal: string, t: number, water: SwimSea): Whereabouts | undefined {
+    const index = animal === 'great-whales' ? 0 : animal === 'great-whale-calf' ? 2 : -1
+    if (index < 0 || !Number.isFinite(t)) return
+    const site = water === this.water && this.length === tropicWhaleLength.value
+      ? this.site : findWhaleSite(this.data, water, tropicWhaleLength.value)
+    if (!site) return
+    const { position, turn } = this.forecast(index, site, water.sea, t)
+    const h = new THREE.Vector3(1, 0, 0).applyQuaternion(turn).setY(0).normalize()
+    const size = this.data.size
+    return { x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z }
+  }
+
   wildlife(visit: WildlifeVisitor) {
-    if (!this.planned || !this.site) return
+    if (this.planned === false || !this.site || !this.water || !seaSettled()) return
     // The watch follows the plan even beyond draw range. Search wants
     // the chest on the planet, independent of the camera's world tile.
     const size = this.data.size
-    for (const { watch } of this.family) if (watch.clear) {
+    const t = this.planned ? 0 : dayNow()
+    for (const a of this.family) {
+      const watch = this.planned ? a.watch : this.forecast(a.watch.index, this.site, this.water.sea, t)
+      if (!watch.clear) continue
       const { x, y, z } = watch.position
       const calf = watch.index === 2
       const radius = WHALE_REACH * this.site.scale * (calf ? .25 : 1)
@@ -207,6 +244,7 @@ export const greatWhales: TropicSeaPart = (stage, plan) => {
       family.update(current.sea, t, dt, eye.set(view.x, view.y, view.z), view.reach, vehicles)
     },
     visit: visit => family.wildlife(visit),
+    whereabouts: (animal, t, current) => family.whereabouts(animal, t, current.sea),
     meshes: () => family.warmMeshes(stage.game.camera),
     hide: () => family.hide(),
     dispose() {

@@ -89,6 +89,7 @@ it('lets Search find the family beyond draw range and keeps a parked visitor bes
     return seen
   }
   try {
+    expect(places().map(p => p[3])).toEqual([WHALE_NOTICE, WHALE_NOTICE, 0])
     family.update(sea, 20, 0, camera, 1, [])
     const far = places()
     expect(far.map(p => p[3])).toEqual([WHALE_NOTICE, WHALE_NOTICE, 0])
@@ -97,6 +98,41 @@ it('lets Search find the family beyond draw range and keeps a parked visitor bes
     expect(places()).toEqual(far)
     family.hide()
     expect(places()).toEqual([])
+  } finally {
+    family.dispose()
+  }
+})
+
+it('leaves the live whale alone during a forecast and forgets a site lost at the same room time', () => {
+  const top = new THREE.Group(), family = new GreatWhales(data, top, true, sea)
+  const home = family.site!, camera = new THREE.Vector3(home.x, 1, home.z)
+  const adult = top.getObjectByName('Tropic whale 0')!
+  const places = () => {
+    const seen: number[][] = []
+    family.wildlife((x, y, z) => seen.push([x, y, z]))
+    return seen
+  }
+  try {
+    family.update(sea, 36, 0, camera, 1, [])
+    const now = places()
+    expect(adult.visible).toBe(true)
+    const at = family.whereabouts('great-whales', 36 + 7200, sea)!
+    expect(Math.hypot(at.hx, at.hz)).toBeCloseTo(1)
+    expect([at.x, at.y, at.z]).not.toEqual(now[0])
+    expect(places()).toEqual(now)
+    const shallows = { ...sea, sea: -40, oceanDepthAt: () => 22 }
+    expect(family.whereabouts('great-whales', 36, shallows)).toBeUndefined()
+    expect(places()).toEqual(now)
+    family.update(shallows, 36, 0, camera, 1, [])
+    expect(places()).toEqual([])
+    expect(adult.visible).toBe(false)
+    const sound = vi.fn()
+    family.voices(sound)
+    expect(sound).not.toHaveBeenCalled()
+    const raised = { ...sea, sea: 12, oceanDepthAt: () => 74 }
+    family.update(raised, 36, 0, camera, 1, [])
+    expect(adult.visible).toBe(true)
+    expect(places()[0][1]).toBeCloseTo(now[0][1] + raised.sea)
   } finally {
     family.dispose()
   }
