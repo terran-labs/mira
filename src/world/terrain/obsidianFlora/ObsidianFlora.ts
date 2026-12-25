@@ -1,6 +1,6 @@
 import type { Camera, Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
-import { runSliced, type SliceStep } from '../../../core/sliced'
+import { nextFrame, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
 import { hasGlassCountry } from './country'
@@ -28,6 +28,8 @@ export class ObsidianFlora implements System {
   private laid?: TerrainData
   /** The plants being planned and built now, a piece at a time. */
   private job?: Generator<SliceStep, void>
+  /** What the build takes of a frame. More as soon as somebody waits for it behind the loading screen, whoever began it. */
+  private turnMs = IN_PLAY_MS
   private retryAt = 0
   private revision = 0
 
@@ -52,6 +54,7 @@ export class ObsidianFlora implements System {
     this.built = undefined
     this.job?.return()
     this.job = undefined
+    this.turnMs = IN_PLAY_MS
     this.grove?.dispose()
     this.grove = undefined
   }
@@ -63,7 +66,7 @@ export class ObsidianFlora implements System {
     return this.looked.glass
   }
 
-  private startLoad(turnMs: number): Promise<void> | undefined {
+  private startLoad(): Promise<void> | undefined {
     const data = this.sampler.data
     if (this.built && this.built !== data) this.clear()
     if (this.built === data || this.laid !== data) return this.loading
@@ -74,7 +77,7 @@ export class ObsidianFlora implements System {
     const task = import('./grove').then(({ obsidianGroveSteps }) => {
       if (revision !== this.revision) return
       this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.()), data)
-      return runSliced(this.job, turnMs)
+      return this.inTurns(this.job)
     }).catch(err => {
       if (revision === this.revision) {
         this.built = undefined
@@ -83,7 +86,7 @@ export class ObsidianFlora implements System {
       console.warn('Obsidian flora failed to load; will retry later', err)
     })
     this.loading = task
-    void task.finally(() => { if (this.loading === task) this.loading = undefined })
+    void task.finally(() => { if (this.loading === task) { this.loading = undefined; this.turnMs = IN_PLAY_MS } })
     return task
   }
 
@@ -99,11 +102,24 @@ export class ObsidianFlora implements System {
     } finally { build.return(null) }
   }
 
-  prepareCoveredDraw() { this.startLoad(COVERED_MS) }
+  /** `runSliced`, with a share of the frame that can change while the build is under way. */
+  private async inTurns(job: Generator<SliceStep, void>): Promise<void> {
+    for (;;) {
+      await nextFrame()
+      const began = performance.now()
+      do if (job.next().done) return
+      while (performance.now() - began < this.turnMs)
+    }
+  }
+
+  prepareCoveredDraw() {
+    if (this.startLoad()) this.turnMs = COVERED_MS
+  }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    const task = this.startLoad(COVERED_MS)
+    const task = this.startLoad()
     if (!task) return
+    this.turnMs = COVERED_MS
     await task
     await yieldFrame('Obsidian flora')
   }
@@ -115,7 +131,7 @@ export class ObsidianFlora implements System {
   precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
 
   update(dt: number) {
-    this.startLoad(IN_PLAY_MS)
+    this.startLoad()
     this.grove?.update(dt, this.camera as PerspectiveCamera)
   }
 
