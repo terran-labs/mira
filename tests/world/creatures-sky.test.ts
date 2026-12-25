@@ -38,6 +38,32 @@ describe('creatures-sky', () => {
     }
   })
 
+  it('turns smoothly at every takeoff, hover and landing through a day', () => {
+    // One circuit covers every launch and landing at any hour. Even the
+    // quickest turn stays below the existing 1.2 radians per quarter second.
+    const { flight, home } = skyWorld(777, 0)
+    const { paths } = planAlpineSky(flight, home)
+    const pose = newFlightPose()
+    for (const [index, path] of paths.entries()) {
+      for (let i = 0; i < path.knots.length - 1; i++) {
+        const a = path.knots[i], b = path.knots[i + 1]
+        if (!a.still && !b.still) continue
+        const frames = Math.ceil((b.t - a.t) * 30)
+        const step = (b.t - a.t) / frames
+        let yaw = flightPose(path, a.t - path.phase, pose).yaw
+        for (let j = 1; j <= frames; j++) {
+          const t = a.t + step * j
+          flightPose(path, t - path.phase, pose)
+          const d = pose.yaw - yaw
+          if (!(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) <= 4.5 * step + 1e-8)) {
+            throw Error(`${ALPINE_SKY_CAST[index].name} yaw at ${t}`)
+          }
+          yaw = pose.yaw
+        }
+      }
+    }
+  })
+
   it.each(FLIGHT_WORLDS)('flies every bird clear of ground and canopy over Sierra seed %i, revision %i', (seed, revision) => {
     const { flight, home, ground } = skyWorld(seed, revision)
     const plan = planAlpineSky(flight, home)

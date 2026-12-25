@@ -197,20 +197,47 @@ export const BANK_RATE = 1.2
 const MAX_BANK = 1.15
 const BANK_REACH = MAX_BANK * 1.5 / BANK_RATE
 
-function heading(a: Knot, b: Knot, e: number, p: FlightSample, w: number) {
-  const ya = Math.atan2(-a.fz, a.fx)
-  const planned = ya + shortest(Math.atan2(-b.fz, b.fx) - ya) * e
-  // At a perch or hover, speed can build in a frame. Keep the resting
-  // heading there, then turn towards the tangent over the launch or landing.
-  const moving = a.still ? (b.still ? 0 : e) : b.still ? 1 - e : 1
-  return w > 0 ? planned + shortest(Math.atan2(-p.vz, p.vx) - planned) * w * moving : planned
+const WALK = 1.4, YAW_RATE = 4.5
+const turnSample = {} as FlightSample
+
+/** Below walking speed a bearing taken from velocity is unreliable. */
+function bearing(p: FlightSample, planned: number) {
+  const speed = Math.hypot(p.vx, p.vz)
+  if (speed <= WALK) return planned
+  const weight = Math.min(1, (speed - WALK) / (3 - WALK))
+  return planned + shortest(Math.atan2(-p.vz, p.vx) - planned) * weight
+}
+
+function heading(path: FlightPath, i: number, p: FlightSample, e: number, t: number) {
+  const a = path.knots[i], b = path.knots[i + 1]
+  let from = Math.atan2(-a.fz, a.fx), to = Math.atan2(-b.fz, b.fx)
+  if (!a.still && !b.still) return bearing(p, from + shortest(to - from) * e)
+
+  // Turn once between fixed bearings on launch and landing. Following the
+  // changing tangent from a stop could switch sides halfway round a U-turn.
+  if (!a.still || !b.still) {
+    const edge = a.still ? b.t : a.t
+    const end = path.follow ? companionSample(path, edge, turnSample) : sampleSegment(path.knots, i, edge, turnSample)
+    if (a.still) to = bearing(end, to)
+    else from = bearing(end, from)
+  }
+  const turn = shortest(to - from)
+  const seconds = b.t - a.t
+  // Smoothstep peaks at 1.5 times the mean rate. On the shortest hops
+  // spend less time easing at either end to keep the peak below the limit.
+  if (Math.abs(turn) * 1.5 <= seconds * YAW_RATE) return from + turn * e
+  const ease = Math.max(0, 2 * (YAW_RATE * seconds / Math.abs(turn) - 1))
+  return from + turn * (ease * e + (1 - ease) * (t - a.t) / seconds)
 }
 
 function bankAt(knots: readonly Knot[], i: number, t: number, reach: number) {
   const p = sampleSegment(knots, i, t, leadSample)
   const speed = Math.hypot(p.vx, p.vz)
-  const w = Math.min(1, Math.max(0, (speed - .4) / 2.6))
-  const yaw = heading(knots[i], knots[i + 1], eased(knots, i, t), p, w)
+  if (speed <= WALK) return 0
+  const w = Math.min(1, (speed - WALK) / (3 - WALK))
+  const from = Math.atan2(-knots[i].fz, knots[i].fx)
+  const to = Math.atan2(-knots[i + 1].fz, knots[i + 1].fx)
+  const yaw = bearing(p, from + shortest(to - from) * eased(knots, i, t))
   const pull = p.ax * Math.sin(yaw) + p.az * Math.cos(yaw)
   const tilt = Math.atan2(pull, G) * w
   const limit = Math.min(MAX_BANK, BANK_RATE * reach / 1.5)
@@ -250,7 +277,7 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   const hv = Math.hypot(p.vx, p.vz)
   out.speed = Math.hypot(hv, p.vy)
   const w = Math.min(1, Math.max(0, (hv - .4) / 2.6))
-  const yaw = heading(a, b, e, p, w)
+  const yaw = heading(path, i, p, e, t)
   const dx = Math.cos(yaw), dz = -Math.sin(yaw)
   out.yaw = Math.atan2(-dz, dx)
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
