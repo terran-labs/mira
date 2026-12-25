@@ -9,10 +9,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { faunaRange } from '../../shared/faunaParams'
+import { whaleSharkMinDepth } from '../../shared/whaleSharkParams'
 import { WAVE_MAX_AMPLITUDE } from '../../shared/water/waves'
 import { wrapCoord } from '../../shared/wrap'
 import { BENTHIC_STRIDE, worldReefLayout } from '../../src/world/terrain/benthic'
 import { buildSeabedLifeLayout, worldSeabedSites } from '../../src/world/terrain/SeabedLife'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { reefCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { params } from '../../shared/params'
@@ -131,6 +133,7 @@ describe('homes in the Tropic sea', () => {
     for (const seed of [8526, 41, 373048, 4242, 90210, 1, 2, 7, 13, 77, 1009, 349433, 894493, ...Array.from({ length: 28 }, (_, i) => 5000 + i * 7919)]) {
       const { data, sea } = worldFor('archipelago', seed), plan = planTropicSea(data, sea)
       const ground = new HeightSampler(data), reef = worldReefLayout(data, sea.sea).instances
+      const structures = structuralOccupancy(data)
       const { patches, kelp } = worldSeabedSites(data, sea.sea)
       const previous: { x: number; z: number; range: number }[] = []
       for (const [kind, radius] of [['puffers', 1.1], ['octopuses', 0.6], ['eels', 3.6]] as const) {
@@ -138,6 +141,7 @@ describe('homes in the Tropic sea', () => {
         expect(homes.length, `${kind} on ${seed}`).toBeGreaterThan(0)
         for (const { x, y, z } of homes) {
           expect(y).toBeCloseTo(ground.heightAt(x, z), 5)
+          expect(structures.overlaps(x, z, radius), `${kind} under a structure on ${seed}`).toBe(false)
           if (!patches) throw Error('Missing seabed on ' + seed)
           for (let i = 0; i < patches.length; i += 3) {
             const dx = wrapCoord(patches[i] - x, data.size), dz = wrapCoord(patches[i + 1] - z, data.size)
@@ -179,7 +183,17 @@ describe('homes in the Tropic sea', () => {
     // The order in which a client plants its seabed and finds the animals cannot move a home.
     const { data, sea } = worldFor('archipelago', seed), planted = { ...data }
     buildSeabedLifeLayout(planted, sea.sea, sea.seaKind, sea.frozen, true)
-    const plan = planTropicSea({ ...data }, sea), again = planTropicSea(planted, sea)
+    const plan = planTropicSea({ ...data }, sea)
+    // The host can move the whale routes without remaking the reef. A
+    // friend arriving after the change must still see the same animals.
+    const depth = whaleSharkMinDepth.value
+    let again: ReturnType<typeof planTropicSea>
+    try {
+      params.set('water.whaleSharkMinDepth', 8)
+      again = planTropicSea(planted, sea)
+    } finally {
+      params.set('water.whaleSharkMinDepth', depth)
+    }
     for (const kind of ['octopuses', 'eels', 'puffers'] as const) {
       const { dwellers, options } = plan[kind]
       expect(dwellers.length, kind).toBeGreaterThan(0)

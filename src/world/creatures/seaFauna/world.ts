@@ -3,7 +3,7 @@
  *
  * The seas already hold whale sharks, jellies, mantas, generic mid-water shoals, vent life
  * and reef growth. This plan finds room on the bed for the animals that keep a home there: a
- * den beside a reef or a wreck, and clear level sand.
+ * den on the approach to the lagoon, an offshore den and clear level sand.
  *
  * Every plan is a pure function of the generated world and its settled sea, so every client
  * agrees. The sea view is the one the whale sharks plan over (`whaleSharkWorldOf`): liquid
@@ -16,7 +16,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldOf, type WhaleSharkSea } from '../../water/whaleSharks/world'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
-import { whaleSharkMinDepth } from '../../../../shared/whaleSharkParams'
+import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { reefCatalog } from '../../terrain/sceneryCatalog'
 import { HeightSampler } from '../../terrain/sampler'
 import { materializationPointOf } from '../../terrain/spawn'
@@ -27,13 +27,17 @@ import { planDwellers, type DwellerOptions, type DwellerPlan, type SwimSea } fro
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
 export const TROPIC_LOOK = RECIPE_IDS.indexOf('archipelago')
 
+// This is the edge of the shallow reef. Changing the whale sharks' depth
+// during a visit must not give a new arrival different homes.
+const REEF_DEPTH = 14
+
 /**
  * Day octopuses: a den beside a reef or a wreck, and a slow round of the bed from it. A real
  * day octopus forages by day and keeps a den it returns to; the round is five minutes with
  * most of it at home, so a den is usually occupied when a player finds it.
  */
 export const OCTOPUS_DENS: DwellerOptions = {
-  stream: 20, count: 2, minDepth: 4, maxDepth: 14, range: 9, speed: 0.3, cycle: 300, apart: 60, prefer: ['reef', 'sunken', 'cave'],
+  stream: 20, count: 2, minDepth: 4, maxDepth: REEF_DEPTH, range: 9, speed: 0.3, cycle: 300, apart: 60, prefer: ['reef', 'sunken', 'cave'],
 }
 /** Garden eel colonies: open sand, where a current brings them their food. Only the place is used. */
 export const EEL_FIELDS: DwellerOptions = {
@@ -41,7 +45,7 @@ export const EEL_FIELDS: DwellerOptions = {
 }
 /** On open sand, a little deeper than the eel colonies. Only the site is used. */
 export const PUFFER_NESTS: DwellerOptions = {
-  siteOnly: true, stream: 22, count: 2, minDepth: 5, maxDepth: 16, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
+  siteOnly: true, stream: 22, count: 2, minDepth: 5, maxDepth: REEF_DEPTH, range: 4, speed: 0.3, cycle: 600, apart: 70, prefer: [],
 }
 
 // Only keep corals within reach of a den's outing. The swim planner's
@@ -122,7 +126,7 @@ function sandFromArrival(sampler: HeightSampler, sea: SwimSea) {
         const dx = x - start.x, dz = z - start.z, d2 = dx * dx + dz * dz
         if (Math.abs(dx) > half || Math.abs(dz) > half || d2 < inner * inner || d2 >= outer * outer) continue
         const depth = sea.sea - sampler.heightAndNormalAt(x, z, normal)
-        if (depth < OCTOPUS_DENS.minDepth || depth >= whaleSharkMinDepth.value) continue
+        if (depth < OCTOPUS_DENS.minDepth || depth >= REEF_DEPTH) continue
         const grade = Math.sqrt(normal.x * normal.x + normal.z * normal.z) / normal.y
         if (grade > .3) continue
         const ahead = dx * hx + dz * hz, across = Math.abs(dx * hz - dz * hx)
@@ -135,7 +139,9 @@ function sandFromArrival(sampler: HeightSampler, sea: SwimSea) {
     return sites.sort((a, b) => a.order - b.order)
   }
   return function* places(options: DwellerOptions, slope: number) {
-    for (let i = 0; i * reach < size * Math.SQRT1_2; i++) {
+    // Beyond three bands use the whole-world shelf probes. In a very
+    // low sea avoid sorting every exposed bed triangle on a tide change.
+    for (let i = 0; i < 3 && i * reach < size * Math.SQRT1_2; i++) {
       const sites = bands[i] ??= band(i * reach)
       // Keep a flat site when there is one. A tilted circle must still
       // follow the sand right out to the tips of the ridges.
@@ -162,6 +168,7 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
   const planted = live ? worldSeabedSites(data, s.sea) : undefined
   const patches = planted?.patches
   const reef = patches && worldReefLayout(data, s.sea).instances
+  const structures = patches && structuralOccupancy(data)
   const search = patches && sandFromArrival(sampler, floor.bed)
   const reserved: { x: number; z: number; range: number }[] = []
   const overlaps = (x: number, z: number, cx: number, cz: number, r: number) => {
@@ -171,10 +178,11 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
   const homes = (options: DwellerOptions, radius: number, slope: number) => {
     const circle = options === PUFFER_NESTS
     const clear = (x: number, z: number, den: boolean) => {
+      if (structures?.overlaps(x, z, radius)) return false
       if (!den) return floor.open(x, z)
       if (!planted || !patches || !reef) return false
       const h = sampler.heightAt(x, z)
-      if (s.sea - h >= whaleSharkMinDepth.value) return false
+      if (s.sea - h >= REEF_DEPTH) return false
       // Use the same two metre span as the plane under the moving fish.
       const sx = (sampler.heightAt(x + 1, z) - sampler.heightAt(x - 1, z)) / 2
       const sz = (sampler.heightAt(x, z + 1) - sampler.heightAt(x, z - 1)) / 2
@@ -184,7 +192,7 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
       for (const [ux, uz] of RIM) {
         const dx = radius * ux, dz = radius * uz, px = x + dx, pz = z + dz
         const y = sampler.heightAt(px, pz), depth = s.sea - y
-        if (depth <= WAVE_MAX_AMPLITUDE || depth >= whaleSharkMinDepth.value || !floor.open(px, pz)) return false
+        if (depth <= WAVE_MAX_AMPLITUDE || depth >= REEF_DEPTH || !floor.open(px, pz)) return false
         if (circle && Math.abs(h + sx * dx + sz * dz - y) > .006) return false
       }
       // Check only the few finalists against the actual footprints, leaving
