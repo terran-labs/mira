@@ -22,6 +22,7 @@ import { surfaceSky, surfaceWorlds } from '../../sky/ephemeris'
 import { solarCoordinates, wrapHour, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../sky/skyParams'
 import { risen, skyToFloor } from './layout'
+import { STONE_BREADTH } from './shape'
 
 export type StoneKind = 'home' | 'sun' | 'world' | 'unseen' | 'moon'
 
@@ -74,6 +75,19 @@ const tintOf = (colour: number, toward: number, out: [number, number, number]) =
   return out
 }
 
+/**
+ * How near the centre stone's middle a stone of `radius` may come. A world that passes close to
+ * straight up has its stone go round the centre stone, never through it; its bearing stays true.
+ */
+export const clearOfHome = (radius: number): number => (STONE_RADIUS.home + radius) * STONE_BREADTH + 0.2
+const keepClear = (p: { x: number; z: number }, radius: number): void => {
+  const reach = Math.hypot(p.x, p.z), least = clearOfHome(radius)
+  if (reach >= least) return
+  if (reach < 1e-6) { p.x = least; p.z = 0; return }
+  p.x *= least / reach
+  p.z *= least / reach
+}
+
 /** Where the floor is, for the sky: its centre in the world, and the tile's size. */
 export interface FloorPlace { x: number; z: number; size: number }
 
@@ -112,6 +126,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
   home.glow = HOME_GLOW
   const sunStone = put('sun', 'sun', STONE_RADIUS.sun)
   skyToFloor(sun, radius, at)
+  keepClear(at, sunStone.radius)
   sunStone.x = at.x; sunStone.z = at.z
   sunStone.glow = SUN_GLOW
   sunStone.tint[0] = SUN_TINT[0]; sunStone.tint[1] = SUN_TINT[1]; sunStone.tint[2] = SUN_TINT[2]
@@ -141,6 +156,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
       }
       const s = put(world.id, seen ? 'world' : 'unseen', seen ? STONE_RADIUS.world(size) : STONE_RADIUS.unseen(size))
       skyToFloor(body.direction, radius, at)
+      keepClear(at, s.radius)
       s.x = at.x; s.z = at.z
       tintOf(world.swatch[0], seen ? 0.22 : 0.1, s.tint)
       s.glow = seen ? REST_GLOW + (RISEN_GLOW - REST_GLOW) * risen(body.direction) : UNSEEN_GLOW

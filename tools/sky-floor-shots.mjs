@@ -8,6 +8,8 @@
  *                   high at night, and midday at the same moment's sky: the floor from above, from a
  *                   diver's eye, from its edge, and the sea and the sky from the surface over it. The phone page has a phone's user agent and touch, and the
  *                   run fails if the game does not take its phone profile.
+ *   site, site-phone  no picture: where the floor lies, how long the search took, and over one whole
+ *                   day how fast each stone runs and how near stones come to each other.
  *   dive            a hovercraft at rest on the sea over the floor becomes the submarine by its own
  *                   key and dives by its own key: the time to the bed, and the driver's view.
  * A fourth argument keeps only the shots named there (label-view-size), and skips what none needs.
@@ -231,6 +233,39 @@ async function compare(size) {
   await page.close()
 }
 
+/** Numbers only: the site, its latitude, the search, and one day of the stones' motion at the default day length. */
+async function site(size) {
+  const { page, first } = await open(size, 'buggy')
+  const numbers = await page.evaluate(async () => {
+    const s = window.mira, { stonesAt } = await import('/src/world/seabed/skyFloor/stones.ts')
+    const { solarCoordinates } = await import('/src/world/sky/skyMath.ts')
+    const { dayNow } = await import('/src/world/sky/dayCycle.ts')
+    const { planetDayLength } = await import('/src/world/sky/dayCycle.ts')
+    const site = s.skyFloor.site(), at = { longitude: 0, latitude: 0 }
+    s.params.set('sun.dayLength', -1) // The planet's own.
+    solarCoordinates(site.x, site.z, s.terrain.size, s.params.get('sun.spatialScale')?.value ?? 1, s.params.get('sun.tilt').value, at)
+    const place = { x: site.x, z: site.z, size: s.terrain.size }, R = s.params.get('water.skyFloorRadius').value, from = dayNow()
+    const seconds = Math.round(planetDayLength('archipelago')), fastest = {}, over = {}, slow = {}
+    let last = null
+    for (let t = 0; t <= seconds; t++) {
+      const now = stonesAt('archipelago', place, R, [], from + t)
+      for (const p of now) {
+        const was = last?.find(q => q.id === p.id)
+        if (was && p.kind !== 'home') fastest[p.id] = Math.max(fastest[p.id] ?? 0, Math.hypot(p.x - was.x, p.z - was.z))
+        if (was && Math.hypot(p.x - was.x, p.z - was.z) > 1) slow[p.id] = (slow[p.id] ?? 0) + 1
+        for (const q of now) if (q.id < p.id && p.kind !== 'moon' && q.kind !== 'moon' && Math.hypot(p.x - q.x, p.z - q.z) < (p.radius + q.radius) * 0.8) over[`${q.id}+${p.id}`] = (over[`${q.id}+${p.id}`] ?? 0) + 1
+      }
+      last = now
+    }
+    const round = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +v.toFixed(2)]))
+    return { latitude: +(at.latitude * 180 / Math.PI).toFixed(1), searchMs: Math.round(s.skyFloor.searchMs), seconds, fastestMetresPerSecond: round(fastest), secondsOverOneMetrePerSecond: slow, secondsOverlapping: over }
+  })
+  report.sites ??= []
+  report.sites.push({ size, site: first.site, ...numbers })
+  console.log(`site ${size} ${world} ${JSON.stringify(first.site)} ${JSON.stringify(numbers)}`)
+  await page.close()
+}
+
 async function dive() {
   const { page, first } = await open('desktop', 'hovercraft')
   const { x, z, y } = first.site, sea = first.sea
@@ -263,6 +298,14 @@ async function dive() {
     await page.keyboard.up('KeyF')
     await ticks(page, 120)
     await shoot(page, 'desktop', label, 'dive-arrived')
+    if (wants(label, 'dive-arrived-unlit', 'desktop')) {
+      // The same view with the craft's lamps off: what the stones' own light does.
+      const lamps = await page.evaluate(() => window.mira.params.get('light.headlightBrightness').value)
+      await setParam(page, 'light.headlightBrightness', 0)
+      await ticks(page, 120)
+      await shoot(page, 'desktop', label, 'dive-arrived-unlit')
+      await setParam(page, 'light.headlightBrightness', lamps)
+    }
     const end = await craft()
     report.dives.push({ label, start, end, seconds: path.at(-1)?.t, path })
     console.log(`dive ${label}: start ${JSON.stringify(start)} end ${JSON.stringify(end)} seconds of game time ${path.at(-1)?.t}`)
@@ -273,7 +316,7 @@ async function dive() {
 }
 
 try {
-  for (const part of parts) await (part === 'dive' ? dive() : stills(part))
+  for (const part of parts) await (part === 'dive' ? dive() : part === 'site' ? site('desktop') : part === 'site-phone' ? site('phone') : stills(part))
 } catch (e) {
   failed = true
   console.log(`sky-floor-shots failed: ${e?.stack ?? e}`)

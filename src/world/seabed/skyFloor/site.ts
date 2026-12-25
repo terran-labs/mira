@@ -3,7 +3,7 @@
  *
  * One floor per world, found by computation from the bed, never placed by hand: the most level
  * clear disc of open sea bed with enough water over it for a grown whale to hang above it, as
- * near the home island and as little deeper than that as such ground comes.
+ * near the home island and as little deeper than that as such ground comes, clear of the solar equator.
  * Nothing here reshapes the bed, so a saved world needs nothing.
  *
  * Where that is, measured on archipelago seeds 3, 7 and 17 (24 December 2026): the Tropic's bed
@@ -13,6 +13,7 @@
  *
  * Every input is the generated world and its settled sea, so every client finds the same place.
  */
+import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
@@ -53,6 +54,17 @@ const RELIEF_WEIGHT = 120
 const CROWD_WEIGHT = 400
 
 const RING_POINTS = 12
+/**
+ * How far from the solar equator the floor should lie, as a share of the way to the world's
+ * highest latitude (skyMath.ts, solarCoordinates): 0.5 is 15 degrees at the default tilt. On the
+ * equator every world passes straight overhead and straight underfoot, so its stone would run
+ * through the middle of the floor at noon and race half way round the ring at midnight. A cost of
+ * this many metres for falling wholly short, not a bar.
+ */
+const LATITUDE_SHARE = 0.5, LATITUDE_WEIGHT = 4000
+/** 0 where the floor may lie, 1 on the solar equator. */
+const equatorial = (z: number, size: number): number =>
+  Math.max(0, 1 - Math.abs(Math.sin(2 * Math.PI * Math.round(sunSpatialScale.value) * z / size)) / LATITUDE_SHARE)
 
 /** True where the whales live: the Tropic's liquid water sea. */
 export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, frozen: boolean): boolean {
@@ -99,7 +111,7 @@ export function findSkyFloorSite(data: TerrainData, sea: number, reach: number, 
       // The centre stone's own place is bare.
       if (open && open.oceanDepthAt(x, z) < depth - 0.75) continue
       const relief = high - low
-      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + Math.hypot(x, z)
+      const score = relief * RELIEF_WEIGHT + crowded * CROWD_WEIGHT + (depth - DEPTH_LEAST) * DEPTH_WEIGHT + equatorial(z, data.size) * LATITUDE_WEIGHT + Math.hypot(x, z)
       if (score < bestScore) { bestScore = score; best = { x, z, y, depth, relief, crowded } }
     }
   }

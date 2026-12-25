@@ -11,7 +11,7 @@ import { isMergedWorld } from '../../shared/recipes'
 import { skyFloorRadius } from '../../shared/skyFloorParams'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import type { Vec3 } from '../../src/world/sky/skyMath'
-import { floorObserver, stonesAt, type Stone } from '../../src/world/seabed/skyFloor/stones'
+import { clearOfHome, floorObserver, stonesAt, type Stone } from '../../src/world/seabed/skyFloor/stones'
 import { findSkyFloorSite, hasSkyFloor } from '../../src/world/seabed/skyFloor/site'
 import { SkyFloor } from '../../src/world/seabed/skyFloor/SkyFloor'
 import { applyPlanet } from '../../src/world/planets'
@@ -43,7 +43,8 @@ it('every light in the Tropic sky has a stone under it, and the unseen worlds ha
       if (dy <= 0.02) continue // below the horizon it waits on the shelf outside the ring
       above++
       const zenith = Math.acos(Math.min(1, dy))
-      expect(Math.hypot(stone!.x, stone!.z)).toBeCloseTo(radius * zenith / (Math.PI / 2), 3)
+      // At its angle from overhead, but round the centre stone and never through it.
+      expect(Math.hypot(stone!.x, stone!.z)).toBeCloseTo(Math.max(clearOfHome(stone!.radius), radius * zenith / (Math.PI / 2)), 3)
       // Same compass bearing: east is +X, north is -Z, for the sky and the floor alike.
       const flat = Math.hypot(dx, dz)
       if (flat > 1e-3) {

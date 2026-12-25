@@ -11,6 +11,9 @@
  * refraction, tint and depth absorption like the bed they lie on. The contact is transparent and
  * registers with registerAcrossWater (src/world/water/acrossSurface.ts) to do the same.
  *
+ * Nothing here casts a shadow, like the rest of the seabed's life: the contact grounds a stone by
+ * day and night, and a shadow draw would be one more pipeline and pass.
+ *
  * A look only: no collider. A stone that moves must never push or pin a vehicle (AGENTS.md,
  * "nothing but physics moves a player").
  */
@@ -34,8 +37,12 @@ import { CROWN_FROM, MAX_STONES, stonesAt, type Stone } from './stones'
 
 type N = any // TSL node
 
-/** Coral heads drawn in their near shape within this many metres of the floor's centre, and at all within the far one. */
-export const CHART_NEAR = 90, FLOOR_FAR = 360
+/**
+ * Metres from the camera to the floor's centre, depth counted: coral heads take their near shape
+ * within CHART_NEAR (the nearest head is then over 20 m off and about 20 pixels wide), and nothing
+ * is drawn past FLOOR_FAR, where the water has long since taken it.
+ */
+export const CHART_NEAR = 60, FLOOR_FAR = 140
 const KNOB_CAPACITY = 320
 /** How deep a coral head sits in the sand, as a share of its height. */
 const SUNK = 0.14
@@ -65,6 +72,8 @@ export interface SkyFloorWorld {
   seed: number
   size: number
   recipe: string
+  /** The settled sea's level. From above it nothing of the floor can be seen, so nothing is drawn. */
+  sea: number
   heightAt(x: number, z: number): number
 }
 
@@ -270,8 +279,8 @@ export class SkyFloor {
     const on = site !== null && world !== null && skyFloorDrawn.value > 0
     // The world tile wraps: draw the copy of the floor nearest the camera.
     const dx = on ? wrapCoord(site.x - camera.x, world.size) : 0, dz = on ? wrapCoord(site.z - camera.z, world.size) : 0
-    const distance = Math.hypot(dx, dz)
-    const visible = on && distance < FLOOR_FAR
+    const distance = on ? Math.hypot(dx, dz, camera.y - site.y) : Infinity
+    const visible = on && camera.y <= world.sea && distance < FLOOR_FAR
     if (this.group.visible !== visible) this.group.visible = visible
     if (!visible) return
     const gx = camera.x + dx, gz = camera.z + dz
@@ -288,7 +297,7 @@ export class SkyFloor {
     const stones = stonesAt(world.recipe, { x: site.x, z: site.z, size: world.size }, this.radius, this.placed)
     const scale = skyFloorStoneScale.value
     const n = Math.min(stones.length, MAX_STONES)
-    for (const batch of this.stones) { batch.count = 0; batch.castShadow = near }
+    for (const batch of this.stones) batch.count = 0
     for (let i = 0; i < n; i++) {
       const st = stones[i]
       const r = st.radius * scale

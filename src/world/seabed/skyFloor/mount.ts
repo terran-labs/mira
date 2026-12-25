@@ -12,9 +12,10 @@
  */
 import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { skyFloorRadius } from '../../../../shared/skyFloorParams'
+import { skyFloorDrawn, skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
 import { currentPlanet } from '../../planets'
+import { sunSpatialScale } from '../../sky/skyParams'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { seaFrozen } from '../../terrain/seaIce'
@@ -28,52 +29,72 @@ export interface SkyFloorGameHooks {
   data(): TerrainData | null
 }
 
-export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { floor: SkyFloor; site(): SkyFloorSite | null } {
-  const floor = new SkyFloor(game.scene)
+/**
+ * The world as it was first made. Somebody building or digging (#542) hands over new data at every
+ * stroke, and the floor must not move to other ground for it: the site is chosen on the made world,
+ * and only the stones' heights follow the ground as it is now. `made` arrives with #542; without it
+ * the data is the made world.
+ */
+const madeWorld = (data: TerrainData): TerrainData => (data as TerrainData & { made?: TerrainData }).made ?? data
+
+export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { readonly floor: SkyFloor | null; site(): SkyFloorSite | null; readonly searchMs: number } {
+  /** Built when a world first wants one: every other world makes no shape and no material. */
+  let floor: SkyFloor | null = null
   let key = ''
   let lastData: TerrainData | null = null
+  let lastMade: TerrainData | null = null
   let site: SkyFloorSite | null = null
+  let searchMs = 0
+  /** Whether this world lays a floor and this screen draws it, cheaply: asked before the site is found. */
+  const wanted = (data: TerrainData | null): data is TerrainData =>
+    data !== null && skyFloorDrawn.value > 0 && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
   const settle = (): void => {
     const data = hooks.data()
     if (!data) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
-    const k = `${sea}|${seaKind}|${frozen}|${radius}`
+    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}|${skyFloorDrawn.value > 0}`
     if (data === lastData && k === key) return
-    lastData = data
-    key = k
-    site = null
-    if (hasSkyFloor(data, sea, seaKind, frozen)) {
-      site = findSkyFloorSite(data, sea, SkyFloor.reach(radius), whaleSharkWorldOf(data, { sea, seaKind, frozen }))
+    const made = madeWorld(data)
+    if (made !== lastMade || k !== key) {
+      site = null
+      if (wanted(data)) {
+        const start = performance.now()
+        site = findSkyFloorSite(made, sea, SkyFloor.reach(radius), whaleSharkWorldOf(made, { sea, seaKind, frozen }))
+        searchMs = performance.now() - start
+      }
     }
-    if (!site) { floor.place(null, null, radius); return }
+    lastData = data
+    lastMade = made
+    key = k
+    if (!site) { floor?.place(null, null, radius); return }
     const sampler = new HeightSampler(data)
-    floor.place(site, { seed: data.seed, size: data.size, recipe: currentPlanet().id, heightAt: (x, z) => sampler.heightAt(x, z) }, radius)
+    floor ??= new SkyFloor(game.scene)
+    floor.place(site, { seed: data.seed, size: data.size, recipe: currentPlanet().id, sea, heightAt: (x, z) => sampler.heightAt(x, z) }, radius)
   }
-  // Whether this world lays a floor at all, cheaply: asked before the site is found.
-  const wanted = (): boolean => {
-    const data = hooks.data()
-    return data !== null && hasSkyFloor(data, worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
-  }
-  // The floor is hidden until the camera is near, so its shaders are built under the covered entry
-  // (and behind the veil of a quality change), never on the way down.
-  const warm = (): Iterable<Mesh> => wanted() ? floor.warmMeshes() : []
+  // The floor is hidden until the camera is near, so its shaders are built under the covered entry,
+  // never on the way down.
+  const warm = (): Iterable<Mesh> => wanted(hooks.data()) ? (floor ??= new SkyFloor(game.scene)).warmMeshes() : []
   return {
-    floor,
+    get floor() { return floor },
     site: () => site,
+    /** How long the last site search took, for diagnostics. */
+    get searchMs() { return searchMs },
     precompileMeshes: warm,
-    precompileQualityMeshes: warm,
+    // A quality change can switch the floor on: its site is found behind the same veil.
+    precompileQualityMeshes: () => { settle(); return warm() },
     // Find the site under the covered entry, not in the first frame of play: it reads the bed and
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
+      if (!wanted(hooks.data())) return
       await yieldFrame('sky floor')
       settle()
     },
     renderUpdate: () => {
       settle()
-      floor.update(game.camera.position)
+      floor?.update(game.camera.position)
     },
-    dispose: () => floor.dispose(),
+    dispose: () => floor?.dispose(),
   }
 }

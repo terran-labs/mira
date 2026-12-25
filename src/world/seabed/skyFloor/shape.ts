@@ -107,6 +107,8 @@ const OUTLINES = [
   { seed: 53, faces: 7, near: 0.76, far: 0.88, size: [0.96, 1.12, 1.0] }, // many small faces, taller
 ] as const
 export const STONE_OUTLINES = OUTLINES.length
+/** The widest any outline reaches from its middle, for a stone of radius 1. */
+export const STONE_BREADTH = 1.15
 
 /** A marker stone, radius about 1, in outline `which`. About 3,000 triangles: a diver swims right up to one, and its outline must stay smooth. */
 export function stoneGeometry(which: number): THREE.BufferGeometry {
