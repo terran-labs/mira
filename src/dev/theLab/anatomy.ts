@@ -26,7 +26,7 @@ const NOT_ITS_OWN = new Set(['Sand grains', 'Seed', 'snow'])
 /** A point that goes with a bone, where it is in that bone's own frame. */
 interface Held { bone: THREE.Object3D; at: THREE.Vector3 }
 /** What one bone carries: how many points go with it more than with any other, their middle, their far end and the box they fill. */
-interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3; all: number[] }
+interface Load { points: number; middle: THREE.Vector3; tip: THREE.Vector3; box: THREE.Box3; all: number[]; sheer: boolean }
 /** One bone or joint as it is drawn: where it sits, what it hangs from, and its far end if nothing hangs from it. */
 interface Piece { node: THREE.Object3D; seat?: Held; up?: Piece; tip?: Held }
 type Line = (from: THREE.Vector3, to: THREE.Vector3) => void
@@ -35,6 +35,8 @@ const ORIGIN = new THREE.Vector3(), point = new THREE.Vector3(), from = new THRE
 const shown = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }
 /** Cloth: its points are written afresh as it moves, so it hangs from no bone and is no hard part. Rey's cape. */
 const laidAnew = (mesh: THREE.Mesh) => (mesh.geometry.attributes.position as THREE.BufferAttribute).version > 1
+/** A see-through sheet: a fin that stands on a tail is no part of where the tail ends. */
+const sheer = (mesh: THREE.Mesh) => [mesh.material].flat().some(material => material.transparent)
 const bent = (mesh: THREE.Mesh) => [mesh.material].flat().some(material => (material as THREE.NodeMaterial).positionNode)
 
 export class Anatomy {
@@ -109,7 +111,7 @@ export class Anatomy {
     const loads = new Map<THREE.Object3D, Load>(), shared = new Map<THREE.Object3D, Map<THREE.Object3D, number>>()
     this.swimmers.clear()
     let instanced = 0
-    for (const mesh of drawn) {
+    for (const mesh of [...drawn].sort((a, b) => Number(sheer(a)) - Number(sheer(b)))) {
       const skin = instanceSkinOf(mesh)
       if (skin) {
         if (this.swimmers.has(skin)) continue
@@ -273,7 +275,7 @@ function comeIn(load: Load): void {
 
 /** Add what a mesh's points hang from: `loads` by the bone each goes with most, `shared` for every two bones that pull one point. */
 function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<THREE.Object3D, Map<THREE.Object3D, number>>): void {
-  const { position, skinIndex, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>, thin = sheer(mesh)
   const skinned = (mesh as THREE.SkinnedMesh).isSkinnedMesh ? mesh as THREE.SkinnedMesh : undefined
   const rests = skinned?.skeleton.boneInverses.map(inverse => new THREE.Matrix4().multiplyMatrices(inverse, skinned.bindMatrix))
   for (let i = 0; i < position.count; i++) {
@@ -295,10 +297,11 @@ function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<T
     }
     if (NOT_ITS_OWN.has(bone.name)) continue
     let load = loads.get(bone)
-    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3(), box: new THREE.Box3(), all: [] })
+    if (!load) loads.set(bone, load = { points: 0, middle: new THREE.Vector3(), tip: new THREE.Vector3(), box: new THREE.Box3(), all: [], sheer: thin })
     load.middle.multiplyScalar(load.points).add(point).divideScalar(++load.points)
-    if (point.lengthSq() > load.tip.lengthSq()) load.tip.copy(point)
     load.box.expandByPoint(point)
+    if (thin && !load.sheer) continue
+    if (point.lengthSq() > load.tip.lengthSq()) load.tip.copy(point)
     load.all.push(point.x, point.y, point.z)
   }
 }
