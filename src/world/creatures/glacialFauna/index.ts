@@ -37,7 +37,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
-import { MEET_BIG, planWhereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -65,6 +65,8 @@ const DRAWN = 230, DRAWN_MOBILE = 150
 /** A parked vehicle this near earns a wave, after this many seconds. */
 const WAVE_NEAR = 34, WAVE_AFTER = 4
 const YETI_BUFFER = 6.5, BEAR_BUFFER = 7
+/** The hour a link to the Yetis opens at: the whole family sits at its fire from 17:00 by the sun at its home (yetiRound.ts), and it is still day. */
+const YETI_HOUR = 17.1
 
 interface Body {
   one?: Resident
@@ -717,12 +719,24 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   // and the family was drawn 31 m off on a desktop and 46 m on a phone (preview round 20, 24 December 2026). The camp's
   // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
-  const meet = (animal: string, t: number) => {
+  const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()
     const one = animal === 'yeti' ? residents.yeti[0] : animal === 'polar-bear' ? residents.bears[0] : undefined
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
-    // Big animals: met from a little further off, so the whole of one is in the picture.
-    return at && { ...at, keep: MEET_BIG }
+    if (!one || !at) return undefined
+    const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
+    // Asked only when a start is looked for: the way the family walks, and whether it sits at its fire as the visitor first sees it.
+    const about = (): MeetAbout => {
+      const everybody = plan.groups[g].members.every((_, i) => {
+        creaturePose(plan, g, i, t + MEET_LATER, ground, scratch)
+        return !scratch.moving && atFire(fire, i, scratch.x, scratch.z)
+      })
+      return {
+        home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
+        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated: everybody } } : {}),
+      }
+    }
+    return { ...at, keep: MEET_BIG, about }
   }
   return {
     update, dispose, residents, plans, group,
