@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { vec4 } from 'three/tsl'
+import { float, vec3, vec4 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { BEAM_DENSITY_SCALE, BEAM_DUST, BEAM_GAIN, BeamSum, beamAlong, type BeamLamp } from '../../src/fx/post/beamSum'
@@ -121,12 +121,12 @@ describe('the frame\'s beams (#860)', () => {
 
   it('builds a shader on both renderers', () => {
     const beams = new BeamSum(), material = new THREE.NodeMaterial(), mesh = new THREE.Mesh(new THREE.PlaneGeometry(), material)
-    material.fragmentNode = vec4(beams.light(vec4(0, 0, 1, 0).xyz, 100), 1)
+    material.fragmentNode = vec4(beams.light(vec3(0, 0, 1), float(100)), 1)
     try {
-      for (const Builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) {
-        const { fragment } = buildStages(mesh, Builder)
+      for (const [lang, Builder] of [['wgsl', THREE.WGSLNodeBuilder], ['glsl', THREE.GLSLNodeBuilder]] as const) {
+        const { vertex, fragment } = buildStages(mesh, Builder)
         expect(fragment).toMatch(/acos/)
-        expect(shaderScopeErrors(fragment)).toEqual([])
+        expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
       }
     } finally { mesh.geometry.dispose(); material.dispose() }
   })
