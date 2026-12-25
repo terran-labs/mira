@@ -50,18 +50,19 @@ it.each([373048, 1, 4242, 90210])('enters facing the lake at revision 1 and due 
  * designed bearing faces a small pond with the headwall behind it. And an arrival turned down a
  * corridor between two rock faces while a wider open view lies elsewhere (the #1009 range, Alpine
  * seed 7): among the bearings that pass, the widest open run wins. No distance, angle or weight
- * is pinned: the test asks the ring what it calls closed and how wide it calls a run.
+ * is pinned: the test asks the ring what it calls closed and how wide it calls a run. These are worlds without a
+ * base; an arrival beside one is held by space-base-entry-542.test.ts.
  */
 it.each([['alpine', 373048], ['alpine', 894493], ['volcanic', 1], ['desert', 7]] as const)(
   'a fresh arrival on %s %i never faces a closed bearing, and is the same twice', (planet, seed) => {
     applyPlanet(planet, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
-    const data = generateTerrain(seed, currentTerrainSettings())
+    const data = generateTerrain(seed, { ...currentTerrainSettings(), spaceBases: 0 })
     const sampler = new HeightSampler(data)
     const designed = designedArrival(sampler)
     const pad = materializationPointOf(sampler)
     const view = readArrivalView(sampler, designed.x, designed.z, designed.heading)
-    // A pad on a built lane keeps the lane's bearing; a pad closed on every side is a pad fault, listed on the issue.
-    const lane = designed.rule === 'route' || designed.rule === 'base'
+    // An ascent keeps its route's bearing; a pad closed on every side is a pad fault, listed on the issue.
+    const lane = designed.rule === 'route'
     if (!lane && !view.hemmed) expect(bearingAt(view, pad.heading).closed, `${planet} ${seed}`).toBe(false)
     // Turned off its designed bearing, it stands in the widest open run any passing bearing has.
     if (!lane && !view.kept && view.tier === 1) {

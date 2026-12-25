@@ -1,8 +1,9 @@
 /** Vehicle arrival and safe placement around the materialization pad. */
 import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { alpineAscentActive, sampleAlpineAscentRoute } from './alpineValley'
+import { inTheWay, standingParts, VIEW_SPREAD, type Standing } from '../architecture/siteFootprint'
 import { arrivalSlots } from './arrivalSlots'
-import { welcomeHeading } from './arrivalView'
+import { arrivalView, arrivalWelcome, welcomeHeading } from './arrivalView'
 import { seededBasin, sierraBasinFrame } from './glacialBasinFrame'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 import type { HeightSampler } from './sampler'
@@ -281,8 +282,55 @@ const baseApproach = ({ data }: HeightSampler) => {
   return approach?.joined ? approach : undefined
 }
 
-/** The clear places round the arrival, nearest first, in a world entered at its base. A pad has open ground all round. */
-export const arrivalPlacesOf = (sampler: HeightSampler) => baseApproach(sampler)?.spots
+const standing = new WeakMap<HeightSampler['data'], readonly Standing[]>()
+
+/** Everything solid of the base a world is entered beside, in the world. */
+function baseParts({ data }: HeightSampler): readonly Standing[] {
+  let parts = standing.get(data)
+  if (!parts) {
+    const { x, y, z, yaw, plan } = data.spaceBases![0], c = Math.cos(yaw), s = Math.sin(yaw)
+    standing.set(data, parts = plan ? standingParts(plan, (u, v) => [x + u * c + v * s, z - u * s + v * c], y) : [])
+  }
+  return parts
+}
+
+/**
+ * Which way an arrival beside a base faces. The owner, 24 December 2026, asked whether it may face the base (#1119):
+ * "Face open country". So the base stands to one side or behind, and the view is chosen as on any other pad (#1104).
+ * Where no such view exists, or the welcome step is off, it faces the ramp, whose lane the landing keeps clear.
+ */
+function baseHeading(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): number {
+  if (!arrivalWelcome.value) return heading
+  const view = arrivalView(sampler, x, z, designedHeading(sampler.data, x, z).heading, baseParts(sampler))
+  return view.hemmed ? heading : view.heading
+}
+
+type Places = readonly { readonly x: number; readonly z: number }[]
+const ordered = new WeakMap<HeightSampler['data'], { heading: number; places: Places }>()
+
+/**
+ * The clear places round the arrival in a world entered beside its base, the arrival itself first. The first who join
+ * get those with as open a view as the arrival, out of the arrival's own: on public Ice the second faced a column
+ * (#1119). A pad has open ground all round.
+ */
+export function arrivalPlacesOf(sampler: HeightSampler): Places | undefined {
+  const approach = baseApproach(sampler)
+  if (!approach) return undefined
+  const heading = baseHeading(sampler, approach), known = ordered.get(sampler.data)
+  if (known?.heading === heading) return known.places
+  const dx = Math.sin(heading), dz = Math.cos(heading), y = sampler.heightAt(approach.x, approach.z), parts = baseParts(sampler)
+  const [first, ...rest] = approach.spots
+  const inView = (from: { x: number; z: number }, { x, z }: { x: number; z: number }, spare = 0) => {
+    const u = x - from.x, v = z - from.z, ahead = -(u * dx + v * dz)
+    return ahead > 0 && Math.abs(u * dz - v * dx) < ahead * VIEW_SPREAD + spare
+  }
+  // A metre to spare close by: a deck is built up to 0.4 m outside the points that stand for its rim here.
+  const cost = rest.map(({ x, z }) => (inTheWay(parts, { x, y, z }, dx, dz, 1) ? 4 : 0)
+    + (parts.some(p => inView({ x, z }, p)) ? 2 : 0) + (inView(first, { x, z }, 2) ? 1 : 0))
+  const places = [first, ...rest.map((_, i) => i).sort((i, j) => cost[i] - cost[j] || i - j).map(i => rest[i])]
+  ordered.set(sampler.data, { heading, places })
+  return places
+}
 
 /** Which of the world's own rules gave a pad its designed bearing. A 'route' pad sits on a built lane. */
 export type ArrivalRule = 'route' | 'base' | 'basin' | 'lake' | 'mountain'
@@ -318,7 +366,8 @@ export function designedArrival(sampler: HeightSampler): { x: number; z: number;
  */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const { x, z, heading: designed, rule } = designedArrival(sampler)
-  const heading = rule === 'route' || rule === 'base' ? designed : welcomeHeading(sampler, x, z, designed)
+  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, { x, z, heading: designed })
+    : welcomeHeading(sampler, x, z, designed)
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }
 

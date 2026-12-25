@@ -26,6 +26,12 @@
  *    rule 1 and still hems the player in when a meadow twice as wide lies behind them (the
  *    coordinator's ruling of 24 December 2026, from the #1009 range on Alpine seed 7).
  *
+ * An arrival beside a space base faces open country (the owner, 24 December 2026, #1119): any
+ * bearing with a part of that base within the wall reach is closed however low the part is, so
+ * the base stands to one side or behind, and whatever of it stands ahead keeps as well clear of
+ * the line of sight as the landing allows, away from the edge of the frame. It must also be a way
+ * to drive off, since the ground a landing levels is far smaller than a pad's.
+ *
  * It is a pure function of the generated world, the pad and world-scoped settings the room
  * already shares: no clock, device, graphics level or drawn object. Two players on one pad get
  * the same answer. It only answers "which way does a fresh arrival face"; nothing here turns or
@@ -37,6 +43,7 @@
  */
 import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
+import { laneDrives, type Standing } from '../architecture/siteFootprint'
 import { archPierPositions } from './archLayout'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
@@ -52,6 +59,7 @@ export const arrivalWallAngle = defineParam({ id: 'arrival.wallAngle', label: 'W
 export const arrivalWaterNear = defineParam({ id: 'arrival.waterNear', label: 'Water this near is no view (m)', group, scope: 'world', default: 45, min: 0, max: 150, step: 5 })
 export const arrivalViewCone = defineParam({ id: 'arrival.viewCone', label: 'View that must be open, each side (deg)', group, scope: 'world', default: 22, min: 0, max: 60, step: 1 })
 export const arrivalFarReach = defineParam({ id: 'arrival.farReach', label: 'Long view: how far counts (m)', group, scope: 'world', default: 600, min: 100, max: 1500, step: 25 })
+export const arrivalBaseRoom = defineParam({ id: 'arrival.baseRoom', label: 'Clear of the base beside the line of sight (m)', group, scope: 'world', default: 25, min: 0, max: 80, step: 5 })
 export const arrivalWeightDesigned = defineParam({ id: 'arrival.weightDesigned', label: 'Weight: the designed bearing', group, scope: 'world', default: 1, min: 0, max: 4, step: 0.05 })
 export const arrivalWeightFar = defineParam({ id: 'arrival.weightFar', label: 'Weight: a long view', group, scope: 'world', default: 1, min: 0, max: 4, step: 0.05 })
 export const arrivalWeightWater = defineParam({ id: 'arrival.weightWater', label: 'Weight: water seen across', group, scope: 'world', default: 0.6, min: 0, max: 4, step: 0.05 })
@@ -59,7 +67,7 @@ export const arrivalWeightLandmark = defineParam({ id: 'arrival.weightLandmark',
 export const arrivalWeightRoad = defineParam({ id: 'arrival.weightRoad', label: 'Weight: a road leading away', group, scope: 'world', default: 0.4, min: 0, max: 4, step: 0.05 })
 
 const TUNABLES = [
-  arrivalWelcome, arrivalEyeHeight, arrivalWallReach, arrivalWallAngle, arrivalWaterNear, arrivalViewCone, arrivalFarReach,
+  arrivalWelcome, arrivalEyeHeight, arrivalWallReach, arrivalWallAngle, arrivalWaterNear, arrivalViewCone, arrivalFarReach, arrivalBaseRoom,
   arrivalWeightDesigned, arrivalWeightFar, arrivalWeightWater, arrivalWeightLandmark, arrivalWeightRoad, worldLavaAltitude,
 ] as const
 
@@ -78,6 +86,10 @@ export interface ArrivalBearing {
   closed: boolean
   /** Liquid within the near-water distance. */
   waterNear: boolean
+  /** Wheels can drive off along it. Only asked of an arrival beside a base. */
+  drives: boolean
+  /** How near the base an arrival stands beside comes to this line of sight ahead, up to the room it is asked for (m). */
+  clearance: number
   /** This bearing and its neighbours across the view cone are all open. */
   coneOpen: boolean
   /** How wide the unbroken run of open bearings this one stands in is, degrees. 0 when closed, 360 when nothing is closed. */
@@ -98,7 +110,7 @@ export interface ArrivalView {
   closed: boolean
   /** Every bearing in the ring is closed: a fault in where the pad is, not in which way it faces. */
   hemmed: boolean
-  /** 1 open cone and dry, 2 open cone, 3 open bearing, 4 nothing open. */
+  /** 1 open cone, dry and a way to drive off, 2 open cone, 3 open bearing, 4 nothing open. */
   tier: 1 | 2 | 3 | 4
   ring: ArrivalBearing[]
 }
@@ -106,7 +118,7 @@ export interface ArrivalView {
 interface Disc { x: number; z: number; radius: number; topY: number }
 
 /** Structures the world data lists, as discs with a top: the heights the bots' obstacle list uses. */
-function structureDiscs(data: TerrainData): Disc[] {
+function structureDiscs(data: TerrainData, besideBase: boolean): Disc[] {
   const out: Disc[] = []
   const m = data.monument
   if (m) out.push({ x: m.x, z: m.z, radius: m.radius * 0.72, topY: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
@@ -115,18 +127,18 @@ function structureDiscs(data: TerrainData): Disc[] {
     for (const p of archPierPositions(a)) out.push({ x: p.x, z: p.z, radius: a.pierRadius, topY })
   }
   for (const a of data.architectures ?? []) out.push({ x: a.x, z: a.z, radius: a.radius * 0.72, topY: a.y + 22 })
-  for (const b of data.spaceBases ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: b.y + 42 })
+  for (const b of data.spaceBases?.slice(besideBase ? 1 : 0) ?? []) out.push({ x: b.x, z: b.z, radius: b.footprintRadius, topY: b.y + 42 })
   for (const c of data.caves ?? []) out.push({ x: c.x, z: c.z, radius: c.halfWidth + c.wallThick, topY: c.y + Math.max(c.archHeight, c.chamberHeight) + c.roofThick })
   return out
 }
 
 /** Things worth facing, with how much each counts. */
-function landmarks(data: TerrainData): { x: number; z: number; weight: number; water?: number }[] {
+function landmarks(data: TerrainData, besideBase: boolean): { x: number; z: number; weight: number; water?: number }[] {
   const out: { x: number; z: number; weight: number; water?: number }[] = []
   const v = data.layout.volcano
   out.push({ x: v.x, z: v.z, weight: 1 })
   if (data.monument) out.push({ x: data.monument.x, z: data.monument.z, weight: 0.7 })
-  for (const b of data.spaceBases ?? []) out.push({ x: b.x, z: b.z, weight: 0.7 })
+  for (const b of data.spaceBases?.slice(besideBase ? 1 : 0) ?? []) out.push({ x: b.x, z: b.z, weight: 0.7 })
   for (const l of data.inlandLakes ?? []) if (l.primary) out.push({ x: l.x, z: l.z, weight: 0.5, water: l.radius })
   return out
 }
@@ -136,20 +148,21 @@ const turn = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - 
 
 /**
  * Read the ring round (x, z) and choose. `designed` is the world's own bearing for the pad.
+ * `base` is every solid part of the base an arrival stands beside, if it does.
  * Not cached: `arrivalView` is the cached entry.
  */
-export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number): ArrivalView {
+export function readArrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[]): ArrivalView {
   const data = sampler.data, size = data.size
   const eyeUp = arrivalEyeHeight.value, wallReach = arrivalWallReach.value, wallAngle = arrivalWallAngle.value
   const waterNear = arrivalWaterNear.value, farReach = Math.max(arrivalFarReach.value, wallReach)
-  const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING))
+  const cone = Math.round(arrivalViewCone.value * DEG / (TAU / ARRIVAL_RING)), baseRoom = arrivalBaseRoom.value
   const sea = worldLavaAltitude.value
   const curve = Number(params.get('world.curve')?.value ?? 0)
   // 1 / (2 R) for the radius the world is drawn at (world/curve.ts planetRadius): ground d metres off is drawn d * d * bend lower.
   const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
   const eye = sampler.heightAt(x, z) + eyeUp
-  const discs = structureDiscs(data)
-  const sights = landmarks(data)
+  const discs = structureDiscs(data, !!base)
+  const sights = landmarks(data, !!base)
   const ring: ArrivalBearing[] = []
   const far = new Float64Array(ARRIVAL_RING), across = new Float64Array(ARRIVAL_RING)
 
@@ -174,7 +187,8 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
     }
     far[i] = clear / farReach
     across[i] = seen > 0 ? seenWater / Math.max(seen, 8) : 0
-    ring.push({ heading, wall, closed: false, waterNear: wet, coneOpen: false, openRun: 0, score: 0 })
+    const drives = !base || laneDrives((u, v) => sampler.heightAt(u, v), { x, z }, -dx, -dz, waterNear)
+    ring.push({ heading, wall, closed: false, waterNear: wet, drives, clearance: Infinity, coneOpen: false, openRun: 0, score: 0 })
   }
 
   // Structures: a disc raises the skyline of every bearing it stands across.
@@ -190,6 +204,16 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   }
 
   for (const b of ring) b.closed = b.wall > wallAngle
+  // The base an arrival stands beside: whatever its height, it is not open country.
+  for (const p of base ?? []) {
+    const ox = wrapDelta(x, p.x, size), oz = wrapDelta(z, p.z, size)
+    if (Math.hypot(ox, oz) > wallReach) continue
+    ring[((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING].closed = true
+    for (let i = 0; i < ARRIVAL_RING; i++) {
+      const dx = -Math.sin(i * step), dz = -Math.cos(i * step)
+      if (ox * dx + oz * dz > 0) ring[i].clearance = Math.min(ring[i].clearance, Math.abs(ox * dz - oz * dx))
+    }
+  }
   for (let i = 0; i < ARRIVAL_RING; i++) {
     let open = true
     for (let k = -cone; k <= cone && open; k++) open = !ring[(i + k + ARRIVAL_RING) % ARRIVAL_RING].closed
@@ -247,8 +271,12 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   }
   let tier: ArrivalView['tier'] = 1
   // The designed bearing stands wherever it is a welcome one: the world chose it for its lake or its mountain.
-  const kept = ring[nearest].coneOpen && !ring[nearest].waterNear
-  let chosen = kept ? nearest : pick(b => b.coneOpen && !b.waterNear)
+  const welcoming = (b: ArrivalBearing) => b.coneOpen && !b.waterNear && b.drives
+  // The room asked for beside the line of sight, or a metre less than the clearest welcoming bearing has.
+  const room = Math.min(baseRoom, Math.max(...ring.filter(welcoming).map(b => b.clearance)) - 1)
+  const clear = (b: ArrivalBearing) => welcoming(b) && b.clearance >= room
+  const kept = clear(ring[nearest])
+  let chosen = kept ? nearest : pick(clear)
   if (chosen < 0) { tier = 2; chosen = pick(b => b.coneOpen) }
   if (chosen < 0) { tier = 3; chosen = pick(b => !b.closed) }
   const hemmed = chosen < 0
@@ -256,6 +284,34 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   // Where the designed bearing wins, keep it exactly: the pad sits as it always has.
   const heading = hemmed || chosen === nearest ? designed : ring[chosen].heading
   return { heading, designed, designedClosed, kept, closed: hemmed && designedClosed, hemmed, tier, ring }
+}
+
+/**
+ * Whether a landing beside a base has a side worth facing: a view cone with no part of the base, no wall and no water
+ * near, and a way to drive off. Asked while the ground is still being shaped, which every player's machine must shape
+ * alike, so it reads the shipped settings and never a slider.
+ */
+export function opensOnCountry(
+  height: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,
+  at: { x: number; z: number }, base: readonly Standing[], size: number,
+): boolean {
+  const step = TAU / ARRIVAL_RING, cone = Math.round(arrivalViewCone.def.default * DEG / step), reach = arrivalWallReach.def.default
+  const bend = Number(params.get('world.curve')?.def.default ?? 0) * Math.sqrt(Math.PI) / size
+  const eye = height(at.x, at.z) + arrivalEyeHeight.def.default, steep = Math.tan(arrivalWallAngle.def.default * DEG)
+  const shut = new Uint8Array(ARRIVAL_RING), index = (i: number) => (i % ARRIVAL_RING + ARRIVAL_RING) % ARRIVAL_RING
+  for (const p of base) if (Math.hypot(p.x - at.x, p.z - at.z) <= reach) shut[index(Math.round(Math.atan2(at.x - p.x, at.z - p.z) / step))] = 1
+  for (let i = 0; i < ARRIVAL_RING; i++) {
+    const dx = -Math.sin(i * step), dz = -Math.cos(i * step)
+    for (let d = MARCH_FROM; d <= reach && !shut[i]; d += Math.max(3, d * 0.06)) {
+      if (height(at.x + dx * d, at.z + dz * d) - d * d * bend - eye > d * steep) shut[i] = 1
+    }
+  }
+  return shut.some((_, i) => {
+    for (let k = -cone; k <= cone; k++) if (shut[index(i + k)]) return false
+    const dx = -Math.sin(i * step), dz = -Math.cos(i * step)
+    for (let d = MARCH_FROM; d <= arrivalWaterNear.def.default; d += 3) if (wet(at.x + dx * d, at.z + dz * d)) return false
+    return laneDrives(height, at, -dx, -dz, arrivalWaterNear.def.default)
+  })
 }
 
 /** The ring's bearing nearest a heading. */
@@ -285,8 +341,8 @@ export function skylineAlong(sampler: HeightSampler, x: number, eyeY: number, z:
 
 const cache = new WeakMap<TerrainData, Map<string, ArrivalView>>()
 
-/** The arrival view for a pad at (x, z) whose designed bearing is `designed`, cached per world. */
-export function arrivalView(sampler: HeightSampler, x: number, z: number, designed: number): ArrivalView {
+/** The arrival view for a pad at (x, z) whose designed bearing is `designed`, cached per world. `base` belongs to the world too. */
+export function arrivalView(sampler: HeightSampler, x: number, z: number, designed: number, base?: readonly Standing[]): ArrivalView {
   let key = `${x},${z},${designed},${params.get('world.curve')?.value}`
   for (const p of TUNABLES) key += `,${p.value}`
   let views = cache.get(sampler.data)
@@ -295,7 +351,7 @@ export function arrivalView(sampler: HeightSampler, x: number, z: number, design
   if (!view) {
     // A slider being dragged makes a new key each step: keep only the latest few.
     if (views.size > 8) views.clear()
-    views.set(key, view = readArrivalView(sampler, x, z, designed))
+    views.set(key, view = readArrivalView(sampler, x, z, designed, base))
   }
   return view
 }

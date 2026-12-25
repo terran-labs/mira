@@ -2,6 +2,14 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Thursday 24 December (about 9:50 PM PST): you arrive facing open country, with the base beside or behind you (`#1119`)
+
+**Decided** by the owner on a question card, "When a world has a space base, may you arrive facing it?": "Face open country". The other choice was to face the base's ramp, which is what v26.12.2414 does.
+
+**Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
+
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side. In a sample of 88 worlds that changes the ground in 9.
+
 ## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
 
 **Decided** by the owner after reading the art guide for modeling agents, in three parts:
