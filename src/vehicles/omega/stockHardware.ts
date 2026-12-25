@@ -64,8 +64,10 @@ function grilleHousing(p: StockParts) {
   frontQuad(p, 'gloss', previous, 0.568, 0.108, 0.142, 2.418)
 }
 
+export const HEADLAMP_STRIP = { start: 2.195, height: 0.143, halfHeight: 0.026 } as const
+
 function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
-  const bar = 0.143
+  const { height: bar, halfHeight } = HEADLAMP_STRIP
   // The front track at full bump and rock passes below the fog lens.
   const lowerBezelLift = tracks ? 0.017 : 0
   const flush = (side: number, y: number) => [side * (xPlan(y) - (xPlan(y) > 0.571 ? dIn(bar) : 0)), y]
@@ -95,7 +97,7 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
   if (hybrid) grilleHousing(p)
   grilleWordmark(p, hybrid)
   for (const side of sides) {
-    const path = [2.195, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
+    const path = [HEADLAMP_STRIP.start, 2.25, 2.3, 2.35, 2.385, 2.41].map((y) => flush(side, y))
     planSweep(
       p,
       hybrid ? 'gloss' : 'silver',
@@ -113,10 +115,10 @@ function lights(p: StockParts, hybrid: boolean, tracks: boolean) {
       'head',
       path,
       [
-        [0.014, bar - 0.026],
-        [0.014, bar + 0.026],
-        [0.021, bar + 0.026],
-        [0.021, bar - 0.026],
+        [0.014, bar - halfHeight],
+        [0.014, bar + halfHeight],
+        [0.021, bar + halfHeight],
+        [0.021, bar - halfHeight],
       ],
       20,
     )
