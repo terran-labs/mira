@@ -375,7 +375,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     look.sit = sit; look.play = play; look.huddle = huddle * at
-    look.pat = age === 'young' && !seated
+    // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
+    // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
+    if (look.pat === undefined || sit <= .45) look.pat = age === 'young' && !seated
     if (y.carries) {
       down = carryPose(look, pose, Boolean(one.trip))
       one.free = down === 0
