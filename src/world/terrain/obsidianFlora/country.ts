@@ -8,7 +8,8 @@
  */
 import * as T from 'three/webgpu'
 import type { TerrainData } from '../generate'
-import { KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
+import { paletteFor } from '../palettes'
+import { KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, kalraithObsidianZone } from '../regionalGeology'
 
 /** The look the old Obsidian world was saved with. */
 export const LOOK_OLD_GLASS = 5
@@ -27,11 +28,15 @@ export const WELL_INSIDE = 0.8
 
 /**
  * The mean colour of the glass underfoot, mixed from the ground shader's own colours in its own shares
- * (`obsGround` in ../material.ts, well inside a vein). What a plant's foot fades into.
+ * (`obsGround` in ../material.ts, well inside a vein). What a plant's foot fades into. On Fire the red
+ * soil shows through the glass a little, which is what turns it from slate to wine.
  */
-export function glassTone(): T.Color {
+export function glassTone(onFire = true): T.Color {
   const { groundDark, groundLight, rockDark } = KALRAITH_OBSIDIAN_COLORS
-  return new T.Color(groundDark).lerp(new T.Color(groundLight), 0.5).lerp(new T.Color(rockDark), 0.42)
+  const glass = new T.Color(groundDark).lerp(new T.Color(groundLight), 0.5).lerp(new T.Color(rockDark), 0.42)
+  if (!onFire) return glass
+  const soil = paletteFor(LOOK_KALRAITH)
+  return glass.lerp(new T.Color(soil.groundDark).lerp(new T.Color(soil.groundLight), 0.5), 1 - KALRAITH_GLASS_COVER)
 }
 
 /** Metres from the edge of the glass at which its growth has reached full strength. */

@@ -51,7 +51,7 @@ import {
 } from './marsRegolith'
 import {
   BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
-  KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
@@ -2798,7 +2798,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
           // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
           const routeKeep = withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1)
-          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(0.95).mul(routeKeep)))
+          out.assign(mix(soilScorched, obsCol, obsCrisp.mul(KALRAITH_GLASS_COVER).mul(routeKeep)))
         })
         // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
         // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
