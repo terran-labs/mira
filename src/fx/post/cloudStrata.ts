@@ -1043,9 +1043,6 @@ export function cloudVolumeStrata(
           evalShape(place, null)
         }
       }
-          })
-        }
-      }
       if (useF16) {
         const col = (cloudAtlasColumnF16({
           weather, hIn: h, usualKind, weatherAmount, spread,
