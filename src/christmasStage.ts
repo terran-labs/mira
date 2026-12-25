@@ -382,27 +382,31 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
       const r = [3.98,4.22,4.02,4.98,3.43,4.48,4.4,4.51,3.61,4.98,4.07,4.21,3.89][i]
       const foot = [1,1,-1,1,-1,-1,1,-1,1,1,-1,-1,1][i]
       const neighbour = [1,-1,-1,-1,1,-1,1,-1,1,1,1,1,-1][i]
+      const turn = id === 4 ? -.82 : id === 8 ? .81 : -.61*neighbour
       const p = pose(id, r*sin(a), r*cos(a), -PI/2-a + (i === 1 || i === 11 ? .48 : .21)*neighbour, {
-        turn: -.61*neighbour, nod: small ? -.31 : .11*sin(t+i), tilt: .53*cos(t),
+        turn, nod: small ? -.31 : .11*sin(t+i), tilt: .53*cos(t),
         foot, kick, hop: small ? .34*Math.max(0,sin(t-.34))**2 : 0, smile: .83+.14*cos(t),
       })
       for (const arm of p.bones.arms) {
         const s = arm.s, high = s === -foot || small || i === 6
-        const lift = high ? (p.root.scale.x < .86 ? 2.2+.42*kick : 1.95+.31*kick) : 1.04+.42*cos(t+.37)
-        arm.clavicle.rotation.x = -s*.23*kick
+        // The grown dancers lift their palms from the elbow. Children fling the whole arm up.
+        const tall = p.root.scale.x > .75
+        const lift = high ? (tall ? 1.28+.19*kick : 2.2+.42*kick) : .91+.37*cos(t+.37)
+        arm.clavicle.rotation.x = -s*(tall ? .09 : .23)*kick
         arm.upper.rotation.set(-s*lift, 0, .19+.18*sin(t+s))
-        arm.lower.rotation.set(-s*(high ? .28 : .55), .19*s, .53+.21*cos(t))
+        arm.lower.rotation.set(-s*(high ? (tall ? 1.16 : .28) : .55), .19*s, .53+.21*cos(t))
         arm.foot.rotation.set(.12*s,-s*.66,.16*sin(t))
         arm.fingers.rotation.z = .11+.09*cos(t)
       }
-      coats[id](.56+.35*sin(t-.62))
+      coats[id](.25+.16*sin(t-.62))
       return p
     })
     for (const i of [2,6,9]) {
       const a = ring[i], b = ring[i+1], l = hand(a,1), r = hand(b,-1)
       const start = shoulder(a,l), end = shoulder(b,r)
       const target = start.clone().lerp(end,.5)
-      target.y += .38+.12*sin(seconds*3+i)
+      // Dip the side pairs' clasps under the line of sight to their partners.
+      target.y += (i === 6 ? .23 : -.52)+.08*sin(seconds*3+i)
       clasp(a,l,b,r,target,end.sub(start).normalize(),up)
     }
   }
@@ -571,8 +575,9 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
   function swing() {
     size = 2.35
     const turn = sin(seconds*2.2), lift = cos(seconds*3)
-    const big = pose(1,-.93,4.38,.22,{nod:.32,turn:-.69,tilt:.43,lean:.04,smile:1})
-    const small = pose(3,.98,4.4,PI-.26,{nod:-.86,turn:.76,tilt:-.55,smile:1})
+    // Keep a clear column of open snow under the child even from a low camera.
+    const big = pose(1,1.59,4.21,.105,{nod:.32,turn:-.8,tilt:.43,lean:.04,smile:1})
+    const small = pose(3,3.45,4.23,PI-.12,{nod:-.86,turn:.82,tilt:-.55,smile:1})
     // Swing the feet out, pivoting about the chest. Both knees tuck behind.
     const b = small.bones, root = small.root
     root.rotateZ(-.39-.085*lift)
@@ -587,20 +592,23 @@ export function christmasStage({ scene, live, ground: snow, camp, fire, seed, le
     }
     for (const s of [-1,1]) {
       const child = hand(small,-s), adult = hand(big,s)
+      // Roll both shoulders forward into the grip without stretching either arm.
+      adult.clavicle.rotation.y = s*(s > 0 ? .5 : .16)
+      child.clavicle.rotation.y = -s*(s > 0 ? .36 : .19)
       const start = shoulder(small,child), end = shoulder(big,adult)
       const across = end.clone().sub(start).setY(0).normalize()
-      const target = start.clone().addScaledVector(across,.35).addScaledVector(up,.134-.092*s)
+      const target = start.clone().addScaledVector(across,.371).addScaledVector(up,.106-.06*s)
       reach(small,child,target,up.clone().negate(),across,new V(-.25,-.82,-s*.72))
       reach(big,adult,pad(small,child),up,across.negate(),new V(-.34,-.93,.48*s))
       child.fingers.rotation.z = .8
       adult.fingers.rotation.z = .7
     }
-    coats[small.index](.9)
-    coats[big.index](.47)
-    // Leave the fire visible between them, with the smaller dancers beyond it.
+    coats[small.index](.47)
+    coats[big.index](.15)
+    // Leave the fire visible beyond the adult and the space behind the child clear.
     pose(2,-2.92,-2.48,.96,{foot:1,kick:.89,turn:-.49,wave:1,smile:.78})
-    pose(5,3.21,-2.67,1.98,{foot:-1,kick:.68,wave:1,smile:.75})
-    pose(6,3.96,-.1,2.49,{foot:1,kick:.72,tilt:.39,smile:.69})
+    pose(5,-3.42,1.42,-.11,{foot:-1,kick:.68,wave:1,smile:.75})
+    pose(6,-1.68,-3.99,1.44,{foot:1,kick:.72,tilt:.39,smile:.69})
     pose(9,-4.2,-.13,.32,{foot:-1,kick:.55,turn:.34,smile:.48})
   }
 
