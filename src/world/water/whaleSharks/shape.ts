@@ -117,8 +117,12 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
     // The stock narrows to one point inside the caudal blade. The
     // tip and the blade there both follow the fork joint completely.
     if (a === 1) {
-      b.pos.push(0, 0, -.482)
-      b.surf.push(.982, .5, 0, 0)
+      // One point in space, one UV per sector. A shared belly UV would
+      // pull cream across the back of the entire last span at distance.
+      for (let j = 0; j < segments; j++) {
+        b.pos.push(0, 0, -.482)
+        b.surf.push(.982, (j + .5) / segments, 0, 0)
+      }
       break
     }
     const stock = smooth01((a - .932) / .068)
@@ -156,7 +160,7 @@ function addBody(b: Builder, lod: SharkLod, build: number): void {
     for (let j = 0; j < segments; j++) {
       const p = base + i * (segments + 1) + j
       const q = p + segments + 1
-      if (i === rings.length - 2) b.idx.push(p, q - j, p + 1)
+      if (i === rings.length - 2) b.idx.push(p, q, p + 1)
       else b.idx.push(p, q, p + 1, p + 1, q, q + 1)
     }
   }
@@ -272,7 +276,9 @@ function addTail(b: Builder, lod: SharkLod, build: number): void {
         const sec = 2 * finSection(v) * (1 - 0.5 * Math.abs(u)) * Math.sqrt(Math.max(0, 1 - Math.abs(u)))
         const x = face * 0.013 * sec
         b.pos.push(x, y, z)
-        b.surf.push(Math.min(1, .5 - z), .125 * v, 2, Math.abs(u))
+        // Planar coordinates in the bind pose carry the same spots
+        // across every tessellation, including past the fork (along > 1).
+        b.surf.push(.5 - z, .17 + 1.22 * y, 2, Math.abs(u))
       }
     }
     const offs = base + (face === 1 ? 0 : (nA + 1) * (nC + 1))

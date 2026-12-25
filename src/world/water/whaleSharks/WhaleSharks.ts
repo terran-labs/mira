@@ -223,12 +223,21 @@ export class WhaleSharks {
     const d = length(fract(vec2(u, v)).sub(centre))
     const present = smoothstep(0.18, 0.3, h3) // a few cells hold no spot
     const spot: N = float(1).sub(smoothstep(radius.mul(0.7), radius, d)).mul(present)
-    const barU = abs(fract(along.mul(13).mul(density)).sub(0.5))
+    // A bar keeps its own phase around the back. Both ripples meet at
+    // the dorsal seam. Start the gaps on the belly, where the bars fade.
+    const stripe = along.mul(13).mul(density)
+    const offset = fract(floor(stripe).mul(.618034).add(seeds.x))
+    const phase = offset.mul(2 * Math.PI)
+    const broad = sin(around.mul(4 * Math.PI).add(phase))
+    const fine = sin(around.mul(10 * Math.PI).sub(phase.mul(2)))
+    const barU = abs(fract(stripe).sub(.5).add(broad.mul(.057)).add(fine.mul(.021)))
+    const gap = abs(fract(fract(around.add(.5)).mul(2.85).add(offset)).sub(.5))
+    const band = float(1).sub(smoothstep(.03, .07, barU)).mul(smoothstep(.025, .075, gap))
     // Bars are the body's; fins (part 1 and 2) carry spots only.
-    const bar: N = float(1).sub(smoothstep(0.03, 0.07, barU)).mul(smoothstep(0.25, 0.32, along)).mul(float(1).sub(smoothstep(0.82, 0.9, along))).mul(float(1).sub(smoothstep(0.5, 1.0, sv.z)))
+    const bar: N = band.mul(smoothstep(.25, .32, along)).mul(float(1).sub(smoothstep(.82, .9, along))).mul(float(1).sub(finTop))
     const skin: N = smoothstep(-0.5, -0.1, top).mul(float(1).sub(finTop.mul(0.4)))
     // Fins carry fainter spots and no bars.
-    const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop.max(smoothstep(0.5, 1.0, sv.z)))), bar.mul(0.55)).mul(skin)
+    const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop)), bar.mul(0.55)).mul(skin)
     const crease = max(0, sv.w.negate())
     const coat = mix(mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85)), vec3(.014, .019, .03), crease)
     // The same eye is drawn on the cheek at each distance. Only the
@@ -242,10 +251,10 @@ export class WhaleSharks {
         const detail = float(1).sub(smoothstep(.14, .8, footprint))
         const pupil = eyeUV.sub(focus.xy)
         const iris = mix(vec3(.006, .009, .016), vec3(.082, .072, .048), smoothstep(.47, .64, length(pupil)))
-        const rim = float(1).sub(smoothstep(.048, .16, abs(eyeRadius.sub(.89))))
+        const rim = float(1).sub(smoothstep(.022, .084, abs(eyeRadius.sub(.89))))
         const dark = mix(iris, vec3(.028, .043, .055), smoothstep(.93, 1.15, eyeRadius))
         const gleam = float(1).sub(smoothstep(.048, .115, length(pupil.sub(vec2(.18, .24)))))
-        const colour = mix(dark, vec3(.68, .73, .68), rim.mul(detail)).add(gleam.mul(detail).mul(.86))
+        const colour = mix(dark, vec3(.27, .325, .33), rim.mul(detail)).add(gleam.mul(detail).mul(.86))
         pigment.assign(vec4(colour, float(1).sub(smoothstep(1.03, 1.45, eyeRadius))))
       })
       return pigment
