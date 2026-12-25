@@ -46,8 +46,8 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
   const hand = (x: number, y: number, z: number) => {
     const inset = (.62 * girth - Math.abs(z)) / fit.arm
     const below = (wrist - y) / fit.arm
-    const thumb = below > .029 && below < .251 && x > .012 * fit.arm && inset < .18
-    return thumb || (below < .41 && inset < .135)
+    const thumb = below > .029 && below < .236 && Math.abs(x / fit.arm - .55 * below) < .062 && inset < .178
+    return thumb || (below < .41 && inset < .13 && (x < .13 * fit.arm || inset < .105))
   }
   const mantle = (p: THREE.Vector3) => brow ? 0 : smooth(Math.abs(p.z) / girth, .16, .4)
     * smooth(p.y, shoulder - .34, shoulder - .045) * (1 - smooth(p.y, shoulder + .14, head.y + .14))
@@ -85,7 +85,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       const face = cheek * smooth(y, shoulder, head.y) * (1 - fringe)
       const handBack = (1 - smooth(x, -.061, .015)) * sleeve
       const wristFade = smooth(y + .25 * edge, wrist + .035 - .15 * handBack, wrist + .245 - .18 * handBack)
-      const heel = smooth(y + edge - .16 * x, .135, .405)
+      const heel = smooth(y + .55 * edge - .12 * x, .115, .32)
       return heel * (hand(x,y,z) ? wristFade : 1) * (1 - face) *
         (.94 + .24 * back + .29 * collar + .28 * drape + front * (.47 + .62 * apron))
     }
@@ -104,7 +104,7 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
     length, root: 1, tip: 1.31,
     thick(p) {
       const density = coat(p.x, p.y, p.z)
-      if (fit.forest) return density > .08 ? density * (1 + 1.75 * mantle(p)) : 0
+      if (fit.forest) return density > .08 ? density * (1 + 1.75 * mantle(p) + 1.29 * leg(p)) : 0
       return density > .08 ? density * (1 + .86 * leg(p) + 1.18 * arm(p)) : 0
     },
     under(p, uv, n, shade, level) {
@@ -152,14 +152,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         along.z += .22 * cape * Math.sign(p.z)
         if (beard) along.x = -.11
         along.normalize()
-        hair.lift = beard ? .43 : .86 + .12 * cape
+        const shin = leg(p)
+        hair.lift = beard ? .43 : .86 + .12 * cape + .48 * shin
         hair.flare = -.08 * crown * (1 - cape)
-        hair.spread *= needle ? .22 : 1.045 + .48 * cape
+        hair.spread *= needle ? .22 : 1.045 + .48 * cape + .46 * shin
         hair.shade.multiplyScalar(.69 + .49 * mat)
         if (moss) hair.shade.lerp(fir, needle ? .96 : .62)
-        hair.tip = 1.37 + .63 * shoulderSun + .22 * mat
-        const shin = !brow && Math.abs(p.z) < .45 * girth ? smooth(p.x, -.085, .2) * (1 - smooth(p.y, .42, .96)) : 0
-        return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat) * (1 - .22 * cape - .32 * shin)))
+        hair.tip = 1.37 + .63 * shoulderSun + .22 * mat + .55 * shin
+        return Math.max(.005, Math.min(limit, len * (.71 + .41 * mat) * (1 - .22 * cape - .12 * shin)))
       }
       const guard = leg(p) + .7 * arm(p)
       const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
