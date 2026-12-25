@@ -2,6 +2,7 @@
  * World arch (#993): the pictures and lines the arch's follow-up still owes, on the built game.
  *
  *   node tools/dev/world-arch/own-after.mjs <out-dir> sky <alpine|volcanic> <desktop|phone>
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> pair <desktop|phone> [night] [dusk] [day]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
@@ -17,6 +18,15 @@
  *   A phone's sky has maps from Cinematic up (AlienSkyMesh.syncCelestialMeta), so its first entry is judged there.
  *   Fire is also taken on a phone at High, where they are plain on purpose: a picture, not a check.
  *   Alpine's sky holds one body, its moon. Fire's holds four planets, and is the harder case.
+ * pair: does anything in the sky jump, or change its face, as the picture of the next world gives way to that world? From Alpine to the
+ *   Moon, held as in the game, at night, at dusk and by day there and here, the eye held still by whichever ring stands, 3.5 to 9 m before it.
+ *   pair-<size>-<when>-: `before`, the last frame that is all picture; `mid`, half way over, where a planet that jumps is seen twice; and
+ *   `after`, the first with nothing left of the picture. `-both` has the first and the last side by side, `-discs` every planet of the three enlarged.
+ *   The hour there and where the eye stands and looks are the ones with the most planets in the frame, clear of the ring's stone, and the sun at dusk.
+ *   SKY lines: where each planet, the sun's disc and three bright stars stand in both frames, in pixels. Twice: by the numbers each sky is
+ *   drawn from, and as drawn, by laying a piece of the one frame on the other. A sky turns by itself while the picture gives way, by night
+ *   up to four pixels, so that turn is said and taken off; it fails if more than JUMP is left. Then how much lighter each is than the sky beside it, and SEEN if that is enough to see.
+ *   pair-desktop-sun, taken before the desktop's dusk: a low sun in the ring from near it, and `-off` from 12 m, where its disc stands further from the middle of its glow. A GLOW line says how far.
  * wet: a ring that stands in water, the islands of seed 2 without bases and the sea raised to 25 m. The water is a mountain
  *   tarn 58 m over that sea, there whatever the sea does, and the land its back causeway comes to is the tarn's far rim.
  *   By day and after dark, wet-<size>-<day|dark>-: `front`, `back`, `causeway-to-ring` (an eye 1.6 m over the back causeway),
@@ -54,6 +64,14 @@ import { installShots, readPicture } from './drive-on.mjs'
 
 const RECORD = process.env.OWN_AFTER_RECORD
 const MARKS = [0, 0.25, 0.5, 1, 2]
+/** The most a thing in the sky may be out of its place as the picture gives way, pixels; and the least it must differ from the sky beside it to be called seen, of 255. */
+const JUMP = 3, SEEN = 6
+/** The eye of `pair`: the places it may stand, metres before the ring and to the right of its middle, and how high over its deck; and how tall a view, degrees. */
+const EYE = { places: [[9, 0], [6, 0], [6, 7], [6, -7], [3.5, 0], [3.5, 7], [3.5, -7]], over: 4.5, fov: { desktop: 58, phone: 78 } }
+/** Half the opening's height (contract.ts ARCH_OPENING_HEIGHT): the deck lies that far under the pose's own point. The ring's stone from its middle, and half how deep it is, as contract.ts has them. */
+const HALF = 12.5, RING = { inner: 14, outer: 18.2, centre: 11, deep: 2 }
+/** Hours to try for a sun as high as asked for, degrees. */
+const DAY = { hours: [15, 9.5, 14, 10.5, 13, 16, 8, 17, 7], from: 25, to: 60 }, DUSK = { hours: [18, 18.25, 17.75, 18.5, 17.5, 6, 5.75, 6.25, 19, 5], from: -6, to: 4 }, DARK = { hours: [0, 23, 1, 22, 2, 21, 3], from: -90, to: -20 }
 const ENTER_LIMIT_MS = 240000, VEIL_LIMIT_MS = 180000, PICTURE_LIMIT_MS = 90000, DRIVE_LIMIT_MS = 560000
 const SIZES = {
   desktop: { viewport: { width: 1440, height: 900 } },
@@ -146,29 +164,36 @@ function installStage(install, readSky, marks, first) {
       if (mark !== null) shots.take(`${run.name}-${mark}s`, { after: now - run.at, mark, ...about() })
       run.done = run.left.length === 0
     })
+    /** One tick of the game's own stick: along the middle of a ring at `pose`, out of it by the front (`sign` 1) or the back (-1). Where the car is, how fast, and how it is turned. */
+    stage.steer = ({ p, n }, sign, speed) => {
+      const car = mira.player, input = game.input.external, size = terrain.wrapSize ?? 0, near = d => (size > 0 ? d - Math.round(d / size) * size : d)
+      const at = car.object.position, v = car.body.linvel(), q = car.body.rotation(), dx = near(at.x - p[0]), dz = near(at.z - p[2])
+      const out = (dx * n[0] + dz * n[2]) * sign, side = dx * n[2] - dz * n[0], fast = Math.hypot(v.x, v.y, v.z)
+      // A point 14 m on along the middle, against where the nose points (0 faces -z), as first-drive.mjs steers.
+      const tx = n[0] * sign * 14 - n[2] * side, tz = n[2] * sign * 14 + n[0] * side
+      const nose = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)), turn = Math.atan2(-tx, -tz) - nose
+      input.x = Math.max(-1, Math.min(1, -1.6 * Math.atan2(Math.sin(turn), Math.cos(turn))))
+      input.y = Math.max(0, Math.min(1, 0.25 + (speed - fast) * 0.5))
+      input.brakes = false
+      return { at, q, out, side, fast }
+    }
     /**
      * The car from where it stands off one end of the ring (`sign` 1 the front, -1 the back) by the game's own stick, down the
      * middle, until it is `stop` metres out, and then until it stands. How low its wheels came, and where it stood.
      */
     stage.driveOff = ({ sign, stop, half, speed, limit, name }) => new Promise(resolve => {
-      const car = mira.player, input = game.input.external, { p, n } = mira.worldArch.standing.pose, size = terrain.wrapSize ?? 0, begun = performance.now()
-      const near = d => (size > 0 ? d - Math.round(d / size) * size : d), level = mira.params.get('world.lavaAltitude').value, way = out => [p[0] + n[0] * out * sign, p[2] + n[2] * out * sign]
+      const car = mira.player, input = game.input.external, { p, n } = mira.worldArch.standing.pose, begun = performance.now()
+      const level = mira.params.get('world.lavaAltitude').value, way = out => [p[0] + n[0] * out * sign, p[2] + n[2] * out * sign]
       const told = { low: { wheels: Infinity }, wet: 0, deck: p[1] - half, sea: level }
       let still = null, halfway = false
       const tick = () => {
-        const at = car.object.position, v = car.body.linvel(), q = car.body.rotation(), now = performance.now(), dx = near(at.x - p[0]), dz = near(at.z - p[2])
-        const out = (dx * n[0] + dz * n[2]) * sign, side = dx * n[2] - dz * n[0], wheels = at.y - car.restHeight(), fast = Math.hypot(v.x, v.y, v.z)
+        const { at, q, out, side, fast } = stage.steer({ p, n }, sign, speed), now = performance.now(), wheels = at.y - car.restHeight()
         const water = terrain.liquidKindAt(at.x, at.z) ? terrain.liquidHeightAt(at.x, at.z) : null
         if (water !== null) told.wet = Math.max(told.wet, water - wheels)
         if (wheels < told.low.wheels) told.low = { wheels, out, water }
         if (!halfway && out >= stop * 0.55) { halfway = true; shots.take(`${name}-way`, about()) }
-        // A point 14 m on along the middle, against where the nose points (0 faces -z), as first-drive.mjs steers.
-        const tx = n[0] * sign * 14 - n[2] * side, tz = n[2] * sign * 14 + n[0] * side
-        const nose = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)), turn = Math.atan2(-tx, -tz) - nose
         const there = out >= stop, late = now - begun > limit
-        input.x = there ? 0 : Math.max(-1, Math.min(1, -1.6 * Math.atan2(Math.sin(turn), Math.cos(turn))))
-        input.y = there ? 0 : Math.max(0, Math.min(1, 0.25 + (speed - fast) * 0.5))
-        input.brakes = there
+        if (there) { input.x = 0; input.y = 0; input.brakes = true }
         still = there && fast < 0.1 ? still ?? now : null
         if (!late && !(still !== null && now - still > 1500)) return
         shots.after.splice(shots.after.indexOf(tick), 1)
@@ -202,6 +227,308 @@ function installStage(install, readSky, marks, first) {
     if (first) { stage.lookUp(first.body); stage.watch(first.name, () => shell.playing && !shell.transitioning) }
   }
   requestAnimationFrame(start)
+}
+
+/**
+ * True where the ring's stone is not before what stands that way: seen from `out` m before the ring, `across` m to the right of its middle and `over` its
+ * deck, by the way in, to the right and up. With `r`, radians, all of a disc that wide.
+ */
+function pastStone(ring, [out, across, over], [into, right, up], r = 0) {
+  const face = (far, x, y) => { const d = Math.hypot(across + x * far, over + y * far - ring.centre); return d < ring.inner - 0.4 ? 1 : d > ring.outer + 0.4 ? 2 : 0 }
+  for (let k = 0; k < (r > 0 ? 9 : 1); k++) {
+    const a = k / 8 * 2 * Math.PI, flat = Math.hypot(into, right), e = k ? r * Math.cos(a) : 0, f = k ? r * Math.sin(a) : 0
+    // To the side and up from the middle of the disc, square to the way there.
+    const i = into - right / flat * e - into / flat * up * f, x = right + into / flat * e - right / flat * up * f, y = up + flat * f
+    if (i < 1e-3) { if (into < 1e-3) continue; return false }
+    const near = face((out - ring.deep) / i, x, y)
+    if (!near || near !== face((out + ring.deep) / i, x, y)) return false
+  }
+  return true
+}
+
+/** What can be read off a picture, `{ w, h, light }` with a light for each pixel, 0 to 255. No page is needed for it. */
+function pictureTools() {
+  const lightOf = bitmap => {
+    const { width: w, height: h } = bitmap, ink = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })
+    ink.drawImage(bitmap, 0, 0)
+    const { data } = ink.getImageData(0, 0, w, h), light = new Float32Array(w * h)
+    for (let i = 0; i < light.length; i++) light[i] = data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722
+    return { w, h, light }
+  }
+  const mean = list => list.reduce((n, v) => n + v, 0) / list.length
+  /** The light of a disc `r` wide about x, y and that of its lit part, and of the sky round it. Null at the frame's edge. */
+  const beside = ({ w, h, light }, x, y, r) => {
+    const disc = [], sky = [], inner = r * 1.15 + 3, reach = Math.ceil(inner + Math.min(12, r * 0.5 + 2)), step = Math.max(1, Math.floor(reach / 40))
+    if (x < reach || y < reach || x > w - 1 - reach || y > h - 1 - reach) return null
+    for (let j = -reach; j <= reach; j += step) for (let i = -reach; i <= reach; i += step) {
+      const d = Math.hypot(i, j), v = light[Math.round(y + j) * w + Math.round(x + i)]
+      if (d <= Math.max(r * 0.9, 1.5)) disc.push(v)
+      else if (d >= inner && d <= reach) sky.push(v)
+    }
+    disc.sort((a, b) => b - a); sky.sort((a, b) => a - b)
+    // The middle of the sky's lights, so that a star or a hill in the ring says nothing.
+    return { disc: mean(disc), lit: mean(disc.slice(0, Math.max(1, Math.ceil(disc.length / 10)))), sky: sky[sky.length >> 1] }
+  }
+  /** How far what stands about x, y in `a` stands from there in `b`, pixels, and how alike the two are, to 1. Null where there is nothing to go by or nothing like it within `far`. */
+  const moved = (a, b, x, y, half, far = 14) => {
+    const step = Math.max(1, Math.round(half / 20)), cx = Math.round(x), cy = Math.round(y), edge = half + far + 1, places = []
+    if (cx < edge || cy < edge || cx > a.w - 1 - edge || cy > a.h - 1 - edge || a.w !== b.w || a.h !== b.h) return null
+    for (let j = -half; j <= half; j += step) for (let i = -half; i <= half; i += step) places.push((cy + j) * a.w + cx + i)
+    const own = places.map(k => a.light[k]), middle = mean(own), spread = Math.sqrt(own.reduce((n, v) => n + (v - middle) ** 2, 0))
+    if (spread / Math.sqrt(own.length) < 1) return null
+    const alike = (dx, dy) => {
+      let sum = 0, square = 0, cross = 0
+      for (let k = 0; k < places.length; k++) { const v = b.light[places[k] + dy * a.w + dx]; sum += v; square += v * v; cross += v * (own[k] - middle) }
+      const other = Math.sqrt(Math.max(0, square - sum * sum / places.length))
+      return other > 1e-3 ? cross / (spread * other) : 0
+    }
+    let best = { like: -1, dx: 0, dy: 0 }
+    for (let dy = -far; dy <= far; dy++) for (let dx = -far; dx <= far; dx++) { const like = alike(dx, dy); if (like > best.like) best = { like, dx, dy } }
+    if (best.like < 0.7 || Math.abs(best.dx) === far || Math.abs(best.dy) === far) return null
+    // Between pixels: the top of a parabola through the best place and its neighbours.
+    const top = (l, m, r) => (l + r - 2 * m < -1e-9 ? (l - r) / (2 * (l + r - 2 * m)) : 0), { dx, dy, like } = best
+    return { dx: dx + top(alike(dx - 1, dy), like, alike(dx + 1, dy)), dy: dy + top(alike(dx, dy - 1), like, alike(dx, dy + 1)), like }
+  }
+  /** The brightest single points, each a pixel or two in open sky, the brightest first. `open` says whether a place counts. */
+  const points = ({ w, h, light }, open, count, rim = 24) => {
+    const found = []
+    for (let y = rim; y < h - rim; y++) for (let x = rim; x < w - rim; x++) {
+      const v = light[y * w + x]
+      if (v < 20 || v < light[y * w + x - 1] || v <= light[y * w + x + 1] || v < light[(y - 1) * w + x] || v <= light[(y + 1) * w + x]) continue
+      const ring = []
+      for (let k = 0; k < 24; k++) ring.push(light[Math.round(y + 5 * Math.sin(k / 24 * 2 * Math.PI)) * w + Math.round(x + 5 * Math.cos(k / 24 * 2 * Math.PI))])
+      const over = v - mean(ring)
+      if (over > 12 && Math.max(...ring) - Math.min(...ring) < over * 0.6) found.push({ x, y, over })
+    }
+    found.sort((a, b) => b.over - a.over)
+    const kept = []
+    for (const p of found.slice(0, 4000)) { if (kept.length >= count) break; if (kept.every(q => Math.hypot(p.x - q.x, p.y - q.y) > 40) && open(p.x, p.y)) kept.push(p) }
+    return kept
+  }
+  /** No other light near what stands at x, y that could be taken for it: a fifth as bright, within 20 pixels. */
+  const alone = ({ w, h, light }, x, y) => {
+    const cx = Math.round(x), cy = Math.round(y), own = [], near = []
+    if (cx < 21 || cy < 21 || cx > w - 22 || cy > h - 22) return false
+    for (let j = -20; j <= 20; j++) for (let i = -20; i <= 20; i++) { const d = Math.hypot(i, j); if (d <= 20) (d < 4 ? own : near).push(light[(cy + j) * w + cx + i]) }
+    near.sort((a, b) => a - b)
+    const sky = near[near.length >> 1]
+    return near.at(-1) - sky < (Math.max(...own) - sky) / 5
+  }
+  /** The same of a star with none beside it (`alone`), which is a pixel or two and has no shape to go by: the middle of the brightest light within `far`, and how alike the two are in all of it. */
+  const starMoved = (a, b, x, y, far = 14) => {
+    const middle = ({ w, h, light }, x, y, far) => {
+      let top = -1, cx = 0, cy = 0, sum = 0, sx = 0, sy = 0
+      for (let j = Math.max(3, y - far); j <= Math.min(h - 4, y + far); j++) for (let i = Math.max(3, x - far); i <= Math.min(w - 4, x + far); i++) if (light[j * w + i] > top) { top = light[j * w + i]; cx = i; cy = j }
+      const round = []
+      for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) round.push(light[(cy + j) * w + cx + i])
+      const sky = [...round].sort((p, q) => p - q)[round.length >> 1]
+      round.forEach((v, k) => { const own = Math.max(0, v - sky); sum += own; sx += own * (k % 7 - 3); sy += own * (Math.floor(k / 7) - 3) })
+      return top - sky >= 6 ? { x: cx + sx / sum, y: cy + sy / sum, sum } : null
+    }
+    const p = middle(a, Math.round(x), Math.round(y), 2), q = middle(b, Math.round(x), Math.round(y), far)
+    return p && q ? { dx: q.x - p.x, dy: q.y - p.y, like: Math.min(p.sum, q.sum) / Math.max(p.sum, q.sum) } : null
+  }
+  return { lightOf, beside, moved, starMoved, points, alone }
+}
+
+/**
+ * In a page of the stage's, once it is in play: the sky of the picture and this world's own as the camera sees them, an eye held by
+ * whichever ring stands, the next world's hour, and a drive through with a picture on either side of the change.
+ */
+function installPair(readSky, makeTools, pastStone, { HALF, SEEN, RING }) {
+  const { mira, __stage: stage, __archShots: shots } = window, { game } = mira, lens = game.camera, V = lens.position.constructor, Q = lens.quaternion.constructor, deg = 180 / Math.PI
+  const { env, dome } = readSky(mira), tools = makeTools(), arch = mira.worldArch, own = arch.options.hour, M = arch.view.turn.constructor, SUN = 'the sun', SUN_WIDE = Math.acos(dome.sunDisc.value.x)
+  const canvas = () => game.renderer.domElement, list = m => Array.from(m.elements ?? m)
+
+  /**
+   * Every planet and moon and the sun, by the camera's own axes (x right, y up, -z ahead), and the turn from those axes to the stars': of the
+   * picture (`far`), as the opening's shader sets them, or of this world's sky.
+   */
+  const skyOf = far => {
+    const { view } = arch, turn = lens.getWorldQuaternion(new Q()), in_ = turn.clone().invert(), back = far ? view.turn.clone().transpose() : null
+    const seen = d => { const a = new V(d[0], d[1], d[2]); if (back) a.applyMatrix3(back); return a.applyQuaternion(in_).toArray() }
+    const sun = (far ? view.uOpenSun : dome.sunDirection).value.toArray()
+    const bodies = (far ? view.planets.bodies : env.celestialBodies).map(b => ({ id: b.id, up: Math.asin(b.direction[1]) * deg, radius: b.radius, at: seen(b.direction) }))
+    bodies.push({ id: SUN, up: Math.asin(Math.max(-1, Math.min(1, sun[1]))) * deg, radius: SUN_WIDE, at: seen(sun) })
+    const x = new V(1, 0, 0).applyQuaternion(turn), y = new V(0, 1, 0).applyQuaternion(turn), z = new V(0, 0, 1).applyQuaternion(turn)
+    const stars = far ? view.uStarTurn.value.clone() : new M().set(...window.__miraTerminator.starFrame)
+    return { bodies, stars: list(stars.multiply(new M().set(x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z))) }
+  }
+  /** What the frame just drawn is made of. The eye by the ring's own axes: out, to the right, up, and which way it looks. */
+  const look = far => {
+    const { p, n } = arch.standing.pose, size = mira.terrain.wrapSize ?? 0, near = d => (size > 0 ? d - Math.round(d / size) * size : d), at = lens.getWorldPosition(new V()), to = lens.getWorldDirection(new V())
+    const dx = near(at.x - p[0]), dz = near(at.z - p[2]), P = lens.projectionMatrix.elements
+    return {
+      time: performance.now(), recipe: mira.planets.currentPlanet().id, far: far ? skyOf(true) : null, real: skyOf(false), P: [P[0], P[5]], at: at.toArray(), turn: lens.getWorldQuaternion(new Q()).toArray(),
+      eye: [dx * n[0] + dz * n[2], dx * n[2] - dz * n[0], at.y - p[1] + HALF], way: [to.x * n[0] + to.z * n[2], to.x * n[2] - to.z * n[0], to.y],
+    }
+  }
+  /** Whether the stone of the ring that stands is clear of that way, seen from where a picture was taken. */
+  const pastRing = ({ eye }, d, r) => { const { n } = arch.standing.pose, side = Math.sign(eye[0]); return pastStone(RING, [Math.abs(eye[0]), eye[1], eye[2]], [-(d.x * n[0] + d.z * n[2]) * side, d.x * n[2] - d.z * n[0], d.y], r) }
+  /** Where on the screen, pixels, something stands that way from the camera; null behind it. */
+  const spot = ([x, y, z], { P }, w, h) => (z < -1e-3 ? [w / 2 * (1 - x / z * P[0]), h / 2 * (1 + y / z * P[1])] : null)
+  /** What stage.sheet and the FRAME lines read of a picture. */
+  const about = ({ far, real, P, recipe }) => {
+    const { width: w, height: h } = canvas(), { bodies } = far ?? real
+    return { level: game.quality.governor.level, recipe, sun: bodies.find(b => b.id === SUN).up, planets: bodies.filter(b => b.id !== SUN && !b.id.includes(':')).map(b => { const at = spot(b.at, { P }, w, h), x = at ? at[0] / w * 2 - 1 : 9, y = at ? 1 - at[1] / h * 2 : 9; return { id: b.id, up: b.up, x, y, wide: Math.tan(b.radius) * P[1] * h, seen: b.up > 0 && Math.abs(x) < 0.95 && Math.abs(y) < 0.95 } }) }
+  }
+
+  /** The eye held by whichever ring stands: metres before it on one side (1 the front) and to the right of its middle, over its deck, `round` degrees to the right of straight in and `up`. */
+  stage.byRing = ({ side, out, across, over, fov, round = 0, up = 0 }) => {
+    stage.pose = () => {
+      const pose = arch.standing?.pose
+      if (!pose) return null
+      const { p, n } = pose, ix = -n[0] * side, iz = -n[2] * side, c = Math.cos(up / deg), a = Math.cos(round / deg) * c, b = Math.sin(round / deg) * c
+      const eye = new V(p[0] - ix * out - iz * across, p[1] - HALF + over, p[2] - iz * out + ix * across)
+      // Looked at from no further than two metres: what is far off is drawn lower the higher the ground, and the eye is to be the same on both worlds.
+      return { eye, target: eye.clone().add(new V(ix * a - iz * b, Math.sin(up / deg), iz * a + ix * b).multiplyScalar(2)), fov }
+    }
+  }
+  /** The next world's hour: from now on it goes on from `hour` as the game has it go, or with `still` it stands. */
+  stage.farHour = async (hour, still = false) => {
+    const by = hour - own(arch.destination())
+    arch.options.hour = still ? () => hour : d => (((own(d) + by) % 24) + 24) % 24
+    arch.farSun = null; arch.sunLook = 0
+    // That sky goes on between two looks as fast as it last went, and hours apart is no pace: once it has the new hour, it is as if it had none before.
+    await stage.frames(2)
+    arch.view.planets.told.hour = NaN
+  }
+  /** Nothing of the next world's land, as coarse as its hills' shade has it, before the sky that way. */
+  const openFar = d => {
+    const { shadeLand: land, farEye: eye, farRadius: round } = arch.view
+    if (!land) return true
+    const n = Math.round(Math.sqrt(land.heights.length)), cell = v => (((Math.floor((v / land.size + 0.5) * n) % n) + n) % n)
+    for (let far = 20; far < 900; far *= 1.06) if (land.heights[cell(eye.z + d[2] * far) * n + cell(eye.x + d[0] * far)] - far * far / 2 / round > eye.y + d[1] * far) return false
+    return true
+  }
+  /** That sky at each of these hours, by the ring's own axes: degrees to the right of straight in, and up. */
+  stage.skies = async (hours, side) => {
+    const told = [], { n } = arch.standing.pose, ix = -n[0] * side, iz = -n[2] * side
+    for (const hour of hours) {
+      await stage.farHour(hour, true)
+      await stage.frames(2)
+      const { view } = arch, back = view.turn.clone().transpose()
+      const by = d => { const a = new V(d[0], d[1], d[2]).applyMatrix3(back); return { round: Math.atan2(a.z * ix - a.x * iz, a.x * ix + a.z * iz) * deg, up: Math.asin(Math.max(-1, Math.min(1, a.y))) * deg, open: openFar(d) } }
+      told.push({ hour, sun: by(view.uOpenSun.value.toArray()), planets: view.planets.bodies.filter(b => !b.id.includes(':')).map(b => ({ id: b.id, wide: b.radius * 2 * deg, lit: b.phase, ...by(b.direction) })) })
+    }
+    return told
+  }
+
+  /**
+   * Through the ring by the game's own stick, from `side` of it. The last frame that is all picture is kept, then one half way over and
+   * the first with nothing left of the picture, and what each was made of.
+   */
+  stage.cross = ({ name, side, speed, limit }) => new Promise(resolve => {
+    const begun = performance.now(), told = { before: null, after: null, held: null, late: false }, input = game.input.external, transit = mira.archTransit
+    let phase = 'in', looked = 0, half = false
+    const tick = () => {
+      const now = performance.now()
+      if (arch.standing) stage.steer(arch.standing.pose, -side, speed)
+      if (phase === 'in' && transit.arriving) phase = 'held'
+      if (phase === 'held' && transit.arriving) {
+        // Every frame once the ground there stands, for any of them may be the last; before that the camera is still on this world.
+        const ground = transit.crossing?.groundAt > 0
+        if (arch.standing && (ground || now - looked > 250)) { looked = now; told.before = { ...look(true), ground }; shots.keep(`${name}-before`, about(told.before)) }
+      } else if (phase === 'held') { phase = 'giving'; told.held = transit.lastHold }
+      const { view } = arch
+      if (phase === 'giving' && view?.isReleasing && !half && view.uDissolve.value >= 0.5) { half = true; shots.take(`${name}-mid`, about(look(true))) }
+      const done = phase === 'giving' && !view?.isReleasing && !!arch.standing
+      told.late = !done && now - begun > limit
+      if (!done && !told.late) return
+      if (done) { told.after = look(false); shots.take(`${name}-after`, about(told.after)) }
+      shots.after.splice(shots.after.indexOf(tick), 1)
+      input.x = 0; input.y = 0; input.brakes = true
+      resolve(told)
+    }
+    shots.after.push(tick)
+  })
+
+  /** Both pictures of a crossing against each other, thing by thing. */
+  stage.compare = async (name, { before, after }, round) => {
+    const [a, b] = await Promise.all(['before', 'after'].map(async n => { const p = shots.pictures.find(q => q.name === `${name}-${n}`); await p.ready; if (!p.bitmap) throw new Error(`no picture ${name}-${n}: ${p.error}`); return tools.lightOf(p.bitmap) }))
+    const { w, h } = a, scale = before.P[1] * h / 2, inFrame = at => !!at && at[0] > 0 && at[1] > 0 && at[0] < w && at[1] < h
+    /** Pixels from one way to another: on the screen where both are on it, and by the angle where they are not. */
+    const apart = (p, q) => { const s = spot(p, before, w, h), t = spot(q, before, w, h); return inFrame(s) && inFrame(t) ? Math.hypot(s[0] - t[0], s[1] - t[1]) : new V(...p).angleTo(new V(...q)) * scale }
+    const turn = new Q(...after.turn), eye = after.at, { terrain } = mira
+    /** Open sky that way in the world now on show: higher than four degrees, clear of the ring's stone and over all its land, which is drawn round the planet. */
+    const open = (at, r = 0) => {
+      const d = new V(...at).normalize().applyQuaternion(turn)
+      if (d.y < 0.07 || !pastRing(after, d, r)) return false
+      for (let far = 15; far < 900; far *= 1.06) if (terrain.heightAt(eye[0] + d.x * far, eye[2] + d.z * far) - far * far / 2 / round > eye[1] + d.y * far) return false
+      return true
+    }
+    const same = before.real && before.ground && before.recipe === after.recipe
+    const row = (id, up, radius, was, there, is, half) => {
+      const at = spot(was, before, w, h), to = is && spot(is, after, w, h), r = Math.tan(radius) * scale, shown = inFrame(at) && open(was, radius), drawn = !shown ? null : half ? tools.moved(a, b, at[0], at[1], half) : tools.starMoved(a, b, at[0], at[1])
+      // The sky's own turn from the one frame to the other, where that world's sky was already worked out in the first.
+      const own = there && is ? apart(there, is) : 0, from = there && spot(there, before, w, h), left = drawn && from && to ? Math.hypot(drawn.dx - (to[0] - from[0]), drawn.dy - (to[1] - from[1])) : drawn ? Math.hypot(drawn.dx, drawn.dy) : null
+      return { id, up, r, at, to, shown, moved: is ? apart(was, is) : null, own, jump: there ? apart(was, there) : is ? apart(was, is) : null, drawn: drawn && { by: Math.hypot(drawn.dx, drawn.dy), left, like: drawn.like }, light: shown ? [tools.beside(a, ...at, r), to && tools.beside(b, ...to, r)] : null }
+    }
+    const find = (sky, id) => sky?.bodies.find(q => q.id === id)?.at ?? null
+    const rows = before.far.bodies.filter(q => q.up + q.radius * deg > 0).map(q => row(q.id, q.up, q.radius, q.at, same ? find(before.real, q.id) : null, find(after.real, q.id), Math.round(Math.min(160, Math.max(8, Math.tan(q.radius) * scale * 1.15 + 4)))))
+    const gone = after.real.bodies.filter(q => q.up > 0 && !find(before.far, q.id)).map(q => q.id)
+    // Three bright stars with none beside them, found in the first picture: by the stars' own axes there, and from them back to where the world's sky has the same three.
+    const m = v => new M().fromArray(v), ray = (x, y) => new V((x / w * 2 - 1) / before.P[0], (1 - y / h * 2) / before.P[1], -1).normalize()
+    const clearOf = (x, y) => rows.every(q => !q.at || Math.hypot(x - q.at[0], y - q.at[1]) > q.r * 1.5 + 30)
+    const later = was => { const star = was.clone().applyMatrix3(m(before.far.stars)); return sky => star.clone().applyMatrix3(m(sky.stars).transpose()).toArray() }
+    const lone = (x, y) => { const to = spot(later(ray(x, y))(after.real), after, w, h); return tools.alone(a, x, y) && !!to && tools.alone(b, ...to) }
+    const stars = tools.points(a, (x, y) => clearOf(x, y) && open(ray(x, y).toArray()) && lone(x, y), 3).map((s, i) => {
+      const was = ray(s.x, s.y), at = later(was)
+      return { ...row(`star ${i + 1}`, Math.asin(was.clone().applyQuaternion(turn).y) * deg, 0.0005, was.toArray(), same ? at(before.real) : null, at(after.real), 0), over: s.over }
+    })
+    return { w, h, rows: [...rows, ...stars], gone, same, seen: rows.filter(q => q.id !== SUN && q.light?.every(l => l && Math.max(Math.abs(l.disc - l.sky), Math.abs(l.lit - l.sky)) >= SEEN)).map(q => q.id) }
+  }
+  /** Pictures side by side in one, as a PNG. */
+  stage.both = async names => {
+    const pictures = names.map(n => shots.pictures.find(p => p.name === n)).filter(Boolean)
+    await Promise.all(pictures.map(p => p.ready))
+    const { width: w, height: h } = pictures[0].bitmap, sheet = new OffscreenCanvas(w * pictures.length + 8 * (pictures.length - 1), h), ink = sheet.getContext('2d')
+    pictures.forEach((p, i) => ink.drawImage(p.bitmap, i * (w + 8), 0))
+    const bytes = new Uint8Array(await (await sheet.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    let text = ''
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+    return btoa(text)
+  }
+  /** The low sun in the opening: where its disc is, how far that is from the sun its glow was made for, and whether it is clear of the stone and of land. */
+  stage.lowSun = async name => {
+    const { view } = arch, to = look(true), { width: w, height: h } = canvas(), sun = to.far.bodies.find(b => b.id === SUN), at = spot(sun.at, to, w, h), disc = view.uOpenSun.value, glow = new V(...view.dayNow.at.sun)
+    const p = shots.pictures.find(q => q.name === name); await p.ready
+    return { at, w, h, up: sun.up, off: disc.angleTo(glow) * deg, px: disc.angleTo(glow) * to.P[1] * h / 2, clear: pastRing(to, disc.clone().applyMatrix3(view.turn.clone().transpose()), SUN_WIDE) && openFar(disc.toArray()), light: at && p.bitmap ? tools.beside(tools.lightOf(p.bitmap), ...at, Math.tan(SUN_WIDE) * to.P[1] * h / 2) : null }
+  }
+}
+
+/**
+ * Of a sky hour by hour (`stage.skies`), the hour, where before the ring to stand and the way to look, degrees to the right of straight in and up, with
+ * the most in the frame: planets over the land and clear of the stone, large and lit before small, and with `sunny` the sun as well. Whatever it counts is there
+ * for the next `ahead` of those hours too, for that world's clock runs on while the car drives in. Null when no hour with the sun between `from` and `to` has one.
+ */
+function pickFrame(skies, { from, to, sunny = false, planets = true, places = EYE.places }, fov, aspect, ahead = 0) {
+  const rad = Math.PI / 180, tall = Math.tan(fov / 2 * rad) * 0.86, wide = tall * aspect
+  const way = b => { const c = Math.cos(b.up * rad); return [c * Math.cos(b.round * rad), c * Math.sin(b.round * rad), Math.sin(b.up * rad)] }
+  let best = null
+  for (const [i, { hour, sun, planets: all }] of skies.entries()) {
+    /** Where the same thing stands in this hour and those after it. */
+    const through = b => Array.from({ length: ahead + 1 }, (_, k) => { const s = skies[(i + k) % skies.length]; return b === sun ? s.sun : s.planets.find(q => q.id === b.id) })
+    if (sun.up < from || sun.up > to || (sunny && !planets && !sun.open)) continue
+    for (const [out, across] of places) {
+      const clear = b => !!b && b.open && pastStone(RING, [out, across, EYE.over], way(b), (b.wide ?? 1) / 2 * rad), there = planets ? all.filter(b => through(b).every(q => clear(q) && q.up > 4.5)) : [], light = sunny && through(sun).every(clear)
+      if (planets ? !there.length : !light) continue
+      // The opening stays in the picture's side at least: out of view the arch no longer follows the next world's sun, and a driver has it before them.
+      const most = Math.min(90, Math.floor((Math.atan(Math.tan(fov / 2 * rad) * aspect) + Math.atan(RING.inner / (out + RING.deep))) / rad / 5 - 3) * 5)
+      for (let round = -most; round <= most; round += 5) for (let up = 0; up <= 24; up += 4) {
+        /** How far out it stands, 0 in the middle and 1 where its rim comes to the frame's margin. */
+        const at = b => {
+          const a = (b.round - round) * rad, y = Math.sin(b.up * rad), c = Math.cos(b.up * rad), z = c * Math.cos(a), ahead = z * Math.cos(up * rad) + y * Math.sin(up * rad), rim = Math.tan((b.wide ?? 1) / 2 * rad)
+          return ahead > 0.1 ? Math.max((Math.abs(c * Math.sin(a) / ahead) + rim) / wide, (Math.abs((y * Math.cos(up * rad) - z * Math.sin(up * rad)) / ahead) + rim) / tall) : 9
+        }
+        const held = there.filter(b => through(b).every(q => at(q) < 1)), sunIn = light && through(sun).every(q => at(q) < 1)
+        if (planets ? !held.length : !sunIn) continue
+        const score = held.reduce((n, b) => n + 3 + Math.min(4, b.wide) * (0.3 + b.lit) - at(b), 0) + (sunIn ? 4 - at(sun) : 0) - Math.abs(round) / 25 - up / 40 + out / 10 - Math.abs(across) / 20
+        if (!best || score > best.score) best = { score, hour, out, across, round, up, sun, sunIn, planets: held.map(b => b.id) }
+      }
+    }
+  }
+  return best
 }
 
 /**
@@ -303,12 +630,12 @@ else process.exit(await main())
 
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
-  if (!dir || !['sky', 'wet', 'drive', 'film', 'entry'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, wet, drive, film or entry; and set NEXUS_URL for all but entry'); return 2 }
+  if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film or entry; and set NEXUS_URL for all but entry'); return 2 }
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.once(signal, () => { console.log(`FAIL ended by ${signal}, past its limit`); for (const child of started) if (child.exitCode === null) child.kill(); process.exit(124) })
   const out = path.resolve(dir), checks = [], errors = new Set()
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
-  if (!['sky', 'wet'].includes(kind)) {
+  if (!['sky', 'pair', 'wet'].includes(kind)) {
     if (kind === 'entry') await entry(out, rest, check).catch(error => check(false, `entry: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check)
     return checks.every(Boolean) && checks.length ? 0 : 1
@@ -335,6 +662,39 @@ async function main() {
     check(at.phone === (size === 'phone') && at.level === level && at.recipe === recipe && at.seed === Number(seed), `${name}: a ${size} page at level ${level} in the world asked for`)
     return { page, at }
   }
+  const ringUp = page => page.waitForFunction(() => {
+    const { mira } = window, now = performance.now()
+    if (window.ownGround !== mira.terrain.data || mira.terrain.ready === false || !mira.worldArch.standing) { window.ownGround = mira.terrain.data; window.ownSince = now }
+    return now - window.ownSince > 3000 && !!mira.worldArch.view
+  }, null, { timeout: PICTURE_LIMIT_MS, polling: 200 })
+  const openingWhole = page => page.waitForFunction(() => { const { view } = window.mira.worldArch; return view.ready && view.settled && view.apertureMesh.visible && window.mira.terrain.ready !== false && !window.mira.game.quality.isLoading }, null, { timeout: PICTURE_LIMIT_MS, polling: 250 }).then(() => true, () => false)
+  /** The sun held between two heights, the same wherever on the world the eye is. */
+  const light = (page, sky) => page.evaluate(async ({ hours, from, to }) => {
+    const { mira, __stage: stage } = window
+    mira.params.set('sun.spatialScale', 0); mira.params.set('sun.dayLength', 0)
+    for (const hour of hours) { mira.params.set('sun.timeOfDay', hour); await stage.frames(6); if (stage.sunUp() >= from && stage.sunUp() <= to) return { hour, up: stage.sunUp() } }
+    return { hour: hours.at(-1), up: stage.sunUp() }
+  }, sky)
+  /** The car at rest `out` metres off and `side` to the right, facing the opening, or away from it. How high it then stands over the deck on its wheels, and over what water. */
+  const park = async (page, out, side, away = false) => {
+    await page.evaluate(({ out, side, half, away }) => {
+      const { mira } = window, { p, n } = mira.worldArch.standing.pose, x = p[0] + n[0] * out + n[2] * side, z = p[2] + n[2] * out - n[0] * side, face = (out < 0 ? -1 : 1) * (away ? -1 : 1)
+      mira.player.teleport({ x, y: Math.max(p[1] - half, mira.terrain.heightAt(x, z)) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0] * face, n[2] * face))
+    }, { out, side, half: HALF, away })
+    for (let still = 0, end = Date.now() + 15000; still < 8 && Date.now() < end;) {
+      await sleep(250)
+      still = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) }) < 0.05 ? still + 1 : 0
+    }
+    return page.evaluate(({ out, half }) => {
+      const { mira } = window, { p, n } = mira.worldArch.standing.pose, car = mira.player, at = car.object.position, v = car.body.linvel(), ground = mira.terrain.heightAt(at.x, at.z), water = mira.terrain.liquidKindAt(at.x, at.z) ? mira.terrain.liquidHeightAt(at.x, at.z) : null
+      const size = mira.terrain.wrapSize ?? 0, near = d => (size > 0 ? d - Math.round(d / size) * size : d)
+      return { over: at.y - car.restHeight() - (p[1] - half), speed: Math.hypot(v.x, v.y, v.z), off: Math.abs(near(at.x - p[0]) * n[0] + near(at.z - p[2]) * n[2] - out), water: water === null ? null : water - (p[1] - half), deep: water === null ? 0 : water - ground }
+    }, { out, half: HALF })
+  }
+  const sheet = async (page, name, names) => {
+    const made = await page.evaluate(n => window.__stage.sheet(n), names)
+    if (made) { await writeFile(path.join(out, `${name}-discs.png`), Buffer.from(made.png, 'base64')); console.log(`SHEET ${name}-discs: columns ${names.join(', ')}; rows ${made.ids.join(', ')}`) }
+  }
   /** Writes down every picture of a page, with a line for each, then closes it. What was seen in each. */
   const save = async (page, told) => {
     const frames = [], failed = await page.evaluate(() => window.__archShots.error)
@@ -351,6 +711,7 @@ async function main() {
 
   try {
     if (kind === 'sky') await sky(...rest)
+    else if (kind === 'pair') await pair(...rest)
     else await wet(rest[0])
   } catch (error) { check(false, String(error?.message ?? error)) } finally {
     for (const line of [...errors].slice(0, 12)) console.log(`PAGE ERROR ${line}`)
@@ -375,10 +736,6 @@ async function main() {
       check(run.length > 0 && run.every(f => f.about.level === level && f.about.planets.some(b => b.id === body && b.seen)), `${name}: ${body} is in view at level ${level} in every one`)
       if (mapped) check(run.length > 0 && !plain.length, `${name}: no planet over the horizon is a plain disc${plain.length ? `: ${plain.join(', ')}` : ''}`)
       else console.log(`NOTE ${name}: plain on purpose at this level on a phone: ${plain.length ? plain.join(', ') : 'none was'}`)
-    }
-    const sheet = async (page, name, names) => {
-      const made = await page.evaluate(n => window.__stage.sheet(n), names)
-      if (made) { await writeFile(path.join(out, `${name}-discs.png`), Buffer.from(made.png, 'base64')); console.log(`SHEET ${name}-discs: columns ${names.join(', ')}; rows ${made.ids.join(', ')}`) }
     }
     const names = name => MARKS.map(m => `${name}-${m}s`), finished = page => page.waitForFunction(() => window.__stage.run?.done || window.__archShots.error, null, { timeout: VEIL_LIMIT_MS, polling: 100 })
 
@@ -433,11 +790,115 @@ async function main() {
     }
   }
 
+  async function pair(size, ...asked) {
+    // What the sun does here, and there; and at dusk the sun is wanted in the frame.
+    const WHEN = { night: { near: DARK, from: -90, to: -12 }, dusk: { near: DUSK, from: 1, to: 9, sunny: true }, day: { near: DAY, from: 20, to: 90 } }, parts = asked.length ? asked : Object.keys(WHEN)
+    if (!SIZES[size] || parts.some(p => !WHEN[p])) throw new Error(`no such pair: ${size} ${parts.join(' ')}`)
+    const { width, height } = SIZES[size].viewport, aspect = width / height, fov = EYE.fov[size], HOURS = Array.from({ length: 96 }, (_, i) => i / 4)
+    const deg = v => `${v.toFixed(0)} deg`, px = v => `${v.toFixed(1)} px`, place = at => (at ? `${at[0].toFixed(1)}, ${at[1].toFixed(1)}` : 'behind the eye')
+    const byRing = (page, { side, out = 9, across = 0, round, up }) => page.evaluate(how => window.__stage.byRing(how), { side, out, across, over: EYE.over, fov, round, up })
+    const stepTo = async (page, recipe) => {
+      const shows = await page.evaluate(async recipe => {
+        const arch = window.mira.worldArch
+        for (let i = 0; i < 12 && arch.destination()?.recipe !== recipe; i++) { arch.step(1); await window.__stage.frames(2) }
+        return arch.destination()?.recipe ?? null
+      }, recipe)
+      if (shows !== recipe) throw new Error(`the arch never showed ${recipe}: last ${shows}`)
+    }
+    /** The picture whole at that hour, seen straight on; then the eye where it was chosen to be. */
+    const turnTo = async (page, { hour, side, ...best }, still) => {
+      await page.evaluate(([hour, still]) => window.__stage.farHour(hour, still), [hour, still])
+      await byRing(page, { side })
+      await sleep(500)
+      const whole = await openingWhole(page)
+      await byRing(page, { side, ...best })
+      await sleep(1500)
+      return whole
+    }
+    /** From either side of the ring, that sky at each hour, until one has what is wanted in the frame. The car waits out of the picture, behind the eye. */
+    const choose = async (page, wanted, hours) => {
+      for (const side of [1, -1]) {
+        await park(page, side * 40, 0)
+        await byRing(page, { side })
+        if (!await openingWhole(page)) continue
+        const skies = hours => page.evaluate(([hours, side]) => window.__stage.skies(hours, side), [hours, side])
+        let there = await skies(hours)
+        // A low sun is between two of them, and where it is so shifts with the place on that world.
+        if (wanted.low) there = await skies(there.flatMap((a, i) => { const b = there[(i + 1) % there.length].sun.up, up = a.sun.up; return [3, 4.5, 6].filter(v => (v - up) * (v - b) < 0).map(v => (a.hour + (v - up) / (b - up) * (24 / there.length)) % 24) }))
+        const best = pickFrame(there, wanted, fov, aspect, wanted.low ? 0 : 2)
+        if (best) return { side, ...best }
+      }
+      return null
+    }
+    /** A sun low in the ring, in the first world with air whose sun comes to stand there. Its clock stands for it. */
+    const lowSun = async (page, name) => {
+      for (const world of ['desert', 'archipelago', 'ice', 'volcanic']) {
+        await stepTo(page, world)
+        const best = await choose(page, { from: 2, to: 8, low: true, sunny: true, planets: false, places: EYE.places.slice(4) }, HOURS.filter(h => h % 1 === 0))
+        if (!best) { console.log(`NOTE ${name}: in ${world} no low sun comes to stand in the ring over open land`); continue }
+        const whole = await turnTo(page, best, true)
+        await page.evaluate(async name => { window.__stage.wanted.push(name); await window.__stage.frames(4) }, name)
+        const r = await page.evaluate(name => window.__stage.lowSun(name), name)
+        // From further off the disc has moved further from the arch's own sun, which the glow is made for: a second picture where the stone lets it be seen.
+        await byRing(page, { ...best, out: 12, across: 0 })
+        await sleep(1500)
+        await page.evaluate(async name => { window.__stage.wanted.push(name); await window.__stage.frames(4) }, `${name}-off`)
+        const off = await page.evaluate(name => window.__stage.lowSun(name), `${name}-off`)
+        console.log(`GLOW ${name}-off: the same from 12 m, ${off.off.toFixed(2)} deg or ${px(off.px)} from the middle of its glow${off.clear ? '' : '; the stone or land is before it'}`)
+        console.log(`GLOW ${name}: ${world} at ${best.hour.toFixed(1)} h from ${best.out} m before the ring's ${best.side > 0 ? 'front' : 'back'} and ${best.across} m to the right, its sun ${r.up.toFixed(1)} deg up, the disc at ${place(r.at)} of ${r.w} x ${r.h}, ${r.off.toFixed(2)} deg or ${px(r.px)} from the middle of its glow; ${r.light ? `the disc ${r.light.disc.toFixed(0)} of 255 by a sky of ${r.light.sky.toFixed(0)}` : 'at the edge of the frame'}`)
+        check(whole && r.clear && !!r.light, `${name}: a low sun stands in the ring, the picture round it whole`)
+        return
+      }
+      check(false, `${name}: no world has a low sun in the ring`)
+    }
+    const said = a => `level ${a.level}${a.recipe ? `, ${a.recipe}'s ground under the eye` : ''}, sun ${typeof a.sun === 'number' ? deg(a.sun) : 'unknown'} up; ${a.planets.filter(b => b.seen).map(b => `${b.id} ${b.wide.toFixed(0)} px wide at ${((b.x + 1) * 50).toFixed(0)}%, ${((1 - b.y) * 50).toFixed(0)}%`).join('; ') || 'no planet in the frame'}`
+
+    for (const part of parts) {
+      const name = `pair-${size}-${part}`, when = WHEN[part]
+      try {
+        const { page } = await enter(name, 'alpine.373048~v=1,terrain.alpineRevision=2,world.arch=1', size, 3)
+        // The governor's `mobile` is resolvedQualityProfile() === 'mobile' and nothing else (quality.ts).
+        const profile = await page.evaluate(() => (window.mira.game.quality.governor.mobile ? 'mobile' : 'desktop'))
+        check(profile === (size === 'phone' ? 'mobile' : 'desktop'), `${name}: resolvedQualityProfile() is '${profile}'`)
+        await ringUp(page)
+        await page.evaluate(`(${installPair})(${skyPlanets}, ${pictureTools}, ${pastStone}, ${JSON.stringify({ HALF, SEEN, RING })})`)
+        const here = await light(page, when.near)
+        if (part === 'dusk' && size === 'desktop') await lowSun(page, `pair-${size}-sun`).catch(error => check(false, `pair-${size}-sun: ${error?.message ?? error}`))
+        await stepTo(page, 'moon')
+        const best = await choose(page, when, HOURS)
+        if (!best) throw new Error(`no hour with the Moon's sun between ${when.from} and ${when.to} deg up has a planet before the ring over open land`)
+        const whole = await turnTo(page, best, false)
+        console.log(`HOUR ${name}: Alpine's sun ${deg(here.up)} up; the Moon at ${best.hour} h, its sun ${deg(best.sun.up)} up${best.sunIn ? ' and in the frame' : ''}, with ${best.planets.join(', ')}; in by the ${best.side > 0 ? 'front' : 'back'}, the eye ${best.out} m before the ring, ${best.across} m to the right of its middle and turned ${best.round} deg and ${best.up} up`)
+        console.log(`LOAD ${name}: ${load().toFixed(1)}`)
+        const round = await page.evaluate(() => window.mira.worldArch.view.farRadius), { before, after, held, late } = await page.evaluate(how => window.__stage.cross(how), { name, side: best.side, speed: 12, limit: 60000 })
+        if (late || !before || !after) throw new Error(`the car did not get through in 60 s: ${JSON.stringify({ late, before: !!before, held })}`)
+        check(whole && held?.how === 'arch' && after.recipe === 'moon', `${name}: the picture was whole and the car came out on the Moon (${after.recipe}, ${held?.how ?? 'no record'}), held for ${ms(held?.released)}`)
+        const shift = Math.hypot(...before.eye.map((v, i) => v - after.eye[i])), turned = Math.acos(Math.min(1, before.way.reduce((n, v, i) => n + v * after.way[i], 0) / Math.hypot(...before.way) / Math.hypot(...after.way))) * 180 / Math.PI
+        check(before.ground && shift < 0.1 && turned < 0.05, `${name}: the eye stands the same in both, ${(shift * 100).toFixed(1)} cm and ${turned.toFixed(3)} deg apart`)
+
+        const r = await page.evaluate(([name, told, round]) => window.__stage.compare(name, told, round), [name, { before, after }, round])
+        console.log(`SKY ${name}: ${((after.time - before.time) / 1000).toFixed(2)} s from the last frame of the picture to the first without it, ${r.w} x ${r.h}${r.same ? '' : "; the Moon's own sky was NOT YET THERE in the first, so its turn is not taken off"}`)
+        for (const q of r.rows) {
+          const light = l => (l ? `${l.disc.toFixed(0)} of 255${l.lit - l.disc > 3 ? ` (its lit side ${l.lit.toFixed(0)})` : ''} by a sky of ${l.sky.toFixed(0)}` : 'at the edge'), enough = q.light?.every(l => l && Math.max(Math.abs(l.disc - l.sky), Math.abs(l.lit - l.sky)) >= SEEN)
+          console.log(`SKY ${name}: ${q.id}, ${deg(q.up)} up${q.r > 1 ? `, ${(q.r * 2).toFixed(0)} px wide` : ''}: ${place(q.at)} before, ${q.moved === null ? 'GONE after' : `${place(q.to)} after, ${px(q.moved)} on, the sky's own turn ${px(q.own)}, out of its place by ${px(q.jump)}`}; ${q.drawn ? `as drawn ${px(q.drawn.by)} on, ${px(q.drawn.left)} of it no turn, alike ${q.drawn.like.toFixed(2)}` : q.shown ? 'not to be followed as drawn' : 'out of the frame or behind land'}${q.light ? `; ${light(q.light[0])} before, ${light(q.light[1])} after: ${enough ? 'SEEN' : 'NOT SEEN'}` : ''}`)
+        }
+        const wrong = r.rows.filter(q => q.moved === null || q.jump > JUMP || (q.drawn?.left ?? 0) > JUMP), stars = r.rows.filter(q => q.id.startsWith('star ')).length
+        check(!wrong.length && !r.gone.length, `${name}: nothing in the sky is more than ${JUMP} px out of its place as the picture gives way${wrong.length ? `: ${wrong.map(q => `${q.id} ${q.moved === null ? 'is gone' : px(Math.max(q.jump, q.drawn?.left ?? 0))}`).join(', ')}` : ''}${r.gone.length ? `; only after it: ${r.gone.join(', ')}` : ''}`)
+        check(r.seen.length > 0, `${name}: a planet is seen against the sky in both (${r.seen.join(', ') || 'none'})`)
+        if (part === 'night') check(stars === 3, `${name}: three bright stars were followed (${stars})`)
+        else if (stars < 3) console.log(`NOTE ${name}: ${stars} stars bright enough to follow by this light`)
+        if (part === 'dusk' && !r.rows.some(q => q.id === 'the sun' && q.shown)) console.log(`NOTE ${name}: the sun's disc is not in this frame, or land is before it; its line is by the numbers alone`)
+        await writeFile(path.join(out, `${name}-both.png`), Buffer.from(await page.evaluate(names => window.__stage.both(names), [`${name}-before`, `${name}-after`]), 'base64'))
+        await sheet(page, name, ['before', 'mid', 'after'].map(n => `${name}-${n}`))
+        await save(page, said)
+      } catch (error) { check(false, `${name}: ${error?.message ?? error}`) }
+      for (const context of browser.contexts()) await context.close().catch(() => {})
+    }
+  }
+
   async function wet(size) {
     if (!SIZES[size]) throw new Error(`no such size: ${size}`)
-    const phone = size === 'phone', DAY = { hours: [15, 9.5, 14, 10.5, 13, 16, 8, 17, 7], from: 25, to: 60 }, DARK = { hours: [0, 23, 1, 22, 2, 21, 3], from: -90, to: -20 }, SEA = 25
-    // Half the opening's height (contract.ts ARCH_OPENING_HEIGHT): the deck lies that far under the pose's own point.
-    const HALF = 12.5
+    const phone = size === 'phone', SEA = 25
     /** Hold the eye at a place: metres out from the opening (behind it negative), to the right, and over the deck or, if that is higher, the ground. */
     const stand = (page, { eye, look, fov, over = 2 }) => page.evaluate(({ eye, look, fov, over, half }) => {
       const { mira, __stage: stage } = window, { p, n } = mira.worldArch.standing.pose, V = mira.game.camera.position.constructor, deck = p[1] - half
@@ -446,38 +907,10 @@ async function main() {
       stage.pose = () => pose
       return { over: pose.eye.y - deck }
     }, { eye, look, fov, over, half: HALF })
-    /** The car at rest `out` metres off and `side` to the right, facing the opening, or away from it. How high it then stands over the deck on its wheels, and over what water. */
-    const park = async (page, out, side, away = false) => {
-      await page.evaluate(({ out, side, half, away }) => {
-        const { mira } = window, { p, n } = mira.worldArch.standing.pose, x = p[0] + n[0] * out + n[2] * side, z = p[2] + n[2] * out - n[0] * side, face = (out < 0 ? -1 : 1) * (away ? -1 : 1)
-        mira.player.teleport({ x, y: Math.max(p[1] - half, mira.terrain.heightAt(x, z)) + 1.5, z, clone() { return { ...this } } }, Math.atan2(n[0] * face, n[2] * face))
-      }, { out, side, half: HALF, away })
-      for (let still = 0, end = Date.now() + 15000; still < 8 && Date.now() < end;) {
-        await sleep(250)
-        still = await page.evaluate(() => { const v = window.mira.player.body.linvel(); return Math.hypot(v.x, v.y, v.z) }) < 0.05 ? still + 1 : 0
-      }
-      return page.evaluate(({ out, half }) => {
-        const { mira } = window, { p, n } = mira.worldArch.standing.pose, car = mira.player, at = car.object.position, v = car.body.linvel(), ground = mira.terrain.heightAt(at.x, at.z), water = mira.terrain.liquidKindAt(at.x, at.z) ? mira.terrain.liquidHeightAt(at.x, at.z) : null
-        const size = mira.terrain.wrapSize ?? 0, near = d => (size > 0 ? d - Math.round(d / size) * size : d)
-        return { over: at.y - car.restHeight() - (p[1] - half), speed: Math.hypot(v.x, v.y, v.z), off: Math.abs(near(at.x - p[0]) * n[0] + near(at.z - p[2]) * n[2] - out), water: water === null ? null : water - (p[1] - half), deep: water === null ? 0 : water - ground }
-      }, { out, half: HALF })
-    }
-    /** The sun held between two heights, the same wherever on the world the eye is. */
-    const light = (page, sky) => page.evaluate(async ({ hours, from, to }) => {
-      const { mira, __stage: stage } = window
-      mira.params.set('sun.spatialScale', 0); mira.params.set('sun.dayLength', 0)
-      for (const hour of hours) { mira.params.set('sun.timeOfDay', hour); await stage.frames(6); if (stage.sunUp() >= from && stage.sunUp() <= to) return { hour, up: stage.sunUp() } }
-      return { hour: hours.at(-1), up: stage.sunUp() }
-    }, sky)
-    const ringUp = page => page.waitForFunction(() => {
-      const { mira } = window, now = performance.now()
-      if (window.ownGround !== mira.terrain.data || mira.terrain.ready === false || !mira.worldArch.standing) { window.ownGround = mira.terrain.data; window.ownSince = now }
-      return now - window.ownSince > 3000 && !!mira.worldArch.view
-    }, null, { timeout: PICTURE_LIMIT_MS, polling: 200 })
     /** One picture, once what shows in the opening is whole and the eye has stood for a while. */
     const take = async (page, name, where, opening = true) => {
       const { over } = await stand(page, where)
-      const whole = !opening || await page.waitForFunction(() => { const { view } = window.mira.worldArch; return view.ready && view.settled && view.apertureMesh.visible && window.mira.terrain.ready !== false && !window.mira.game.quality.isLoading }, null, { timeout: PICTURE_LIMIT_MS, polling: 250 }).then(() => true, () => false)
+      const whole = !opening || await openingWhole(page)
       await sleep(3000)
       await page.evaluate(async name => { window.__stage.wanted.push(name); await window.__stage.frames(4) }, name)
       if (opening) check(whole, `${name}: the picture in the opening is whole, from ${over.toFixed(1)} m over the deck`)

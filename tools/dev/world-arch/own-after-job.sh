@@ -3,10 +3,12 @@
 # runtime. own-after.mjs says what each run is.
 #
 #   nexus-queue.py add capture <commit> 993-own-after-look --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh sky drives wet'
+#   nexus-queue.py add capture <commit> 993-own-follow-pair --server none --limit 2100 -- 'sh tools/dev/world-arch/own-after-job.sh pair'
 #   nexus-queue.py add capture <commit> 993-own-after-cost --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh film entry'
 #
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
+#   pair    the Moon's sky as the picture gives way to it, night, dusk and day, desktop and phone, and a low sun in the ring: 1200 s at most
 #   wet     the ring that stands in water, by day and after dark, and a drive off each end, desktop and phone
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
@@ -23,8 +25,8 @@ after=${OWN_AFTER:-56e609ef7a7ffc41c51b8fc6fe2fe9cbacd048b6}
 started=$(date +%s)
 # Under the queue's own 5400, with room to stop the server and save.
 total=${OWN_SECONDS:-5200}
-groups=${*:-sky drives wet film entry}
-for group in $groups; do case $group in sky | drives | wet | film | entry) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+groups=${*:-sky drives pair wet film entry}
+for group in $groups; do case $group in sky | drives | pair | wet | film | entry) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'exit 130' INT TERM
@@ -63,6 +65,8 @@ for group in $groups; do
       run 600 sky volcanic phone
       ;;
     drives) for to in volcanic archipelago; do for how in held on; do run 600 drive $to $how; done; done ;;
+    # The desktop's has the low sun as well, and is the one to finish.
+    pair) run 660 pair desktop; run 540 pair phone ;;
     wet) for size in desktop phone; do run 1200 wet $size; done ;;
     film)
       run 600 film volcanic held desktop
