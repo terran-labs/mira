@@ -46,7 +46,7 @@ import { materializationPointOf } from '../terrain/spawn'
 import { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT, archFootprintRadiusFor } from './archClearing'
 import {
   ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
-  type ArchSite,
+  archCausewayFoot, type ArchSite,
 } from './contract'
 
 export { ARCH_APPROACH, ARCH_FOOTPRINT_RADIUS, ARCH_RUNOUT }
@@ -763,6 +763,11 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     best.sill = best.wet ? l + ARCH_WET_FREEBOARD : base
     best.groundY = base
   }
+  /** The ground so far straight out in front of the place chosen, over its deck. */
+  const inFront = (out: number): number => {
+    const h = ground.heightAt(best.x + best.nx * out, best.z + best.nz * out)
+    return Number.isFinite(h) ? h - best.sill : -Infinity
+  }
   const site: ArchSite = {
     pose: {
       p: [wrapCoord(best.x, size), best.sill + ARCH_OPENING_HEIGHT * 0.5, wrapCoord(best.z, size)],
@@ -771,6 +776,8 @@ export function archSiteSearch(ground: ArchGround, recipe: string, seed: number,
     },
     groundY: best.groundY,
     wet: best.wet,
+    // Measured once the place is chosen, so it has no say in which that is.
+    ...(best.wet ? { causeway: archCausewayFoot(inFront) } : {}),
   }
   return { site, pass: found?.pass ?? 3, shows: best.shows, footprintRadius: archFootprintRadiusFor(best.sill - best.groundY, best.wet), standingOnLine: best.onLine, crest: best.crest, outlook: best.outlook, outlookBack: outlookFrom(ground, best.x, best.z, best.nx, best.nz, best.sill), distance: best.dist, dirX: -best.lx, dirZ: -best.lz }
 }

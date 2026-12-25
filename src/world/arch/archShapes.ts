@@ -11,9 +11,9 @@ import {
   BAR_CHAMFERS, ShapeBuilder, add, anchorY, bar, clamp, cross, level, mixc, monumentColours, mul, oculusFrame, rgb, sub,
 } from '../terrain/monumentShapes'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_MAX_LENGTH, ARCH_RAMP_SLOPE,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH,
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, ARCH_RING_RADIUS, ARCH_RING_CENTRE,
-  ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archTerraceLifts, type ArchLook, type ArchStepPlate,
+  ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook, type ArchStepPlate,
 } from './contract'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
@@ -117,7 +117,6 @@ const PLATE_X = 5.2
 const PLATE_Z = 10
 const PLATE_RADIUS = 2
 export const PLATE_STROKE_WIDTH = 0.16
-const RAMP_SLOPE = ARCH_RAMP_SLOPE
 
 /** The upper arc is shared with the far view and crossing. */
 export function archOpeningTop(x: number): number {
@@ -298,12 +297,7 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
-  let length = 5, yEnd = 0
-  for (let i = 0; i < 4; i++) {
-    yEnd = g(0, z0 + dir * length) - 0.35
-    length = clamp(Math.abs(yEnd) / RAMP_SLOPE, 5, ARCH_RAMP_MAX_LENGTH)
-  }
-  yEnd = g(0, z0 + dir * length) - 0.35
+  const { length, end: yEnd } = archRampRun(out => g(0, z0 + dir * out))
   const z1 = z0 + dir * length
   const deep = Math.min(anchorY(g, 0, z0, halfWidth), anchorY(g, 0, z1, halfWidth))
   // The frames ride a metre under the ramp's top so the section holds its own origin.
@@ -374,13 +368,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
   ramp(k, -back, -1, Math.min(halfWidth, 7))
   if (world.wet) {
     // Run level until the ground comes up to within a metre of the deck: that is the shore.
-    let shore = FORECOURT + (world.causewayLength ?? 40)
-    if (world.ground) {
-      shore = FORECOURT + 140
-      for (let z = FORECOURT + 2; z <= FORECOURT + 140; z += 2) {
-        if (g(0, z) > -1) { shore = z; break }
-      }
-    }
+    const shore = world.ground ? archShore(z => g(0, z)) : FORECOURT + (world.causewayLength ?? 40)
     const half = 4.5, thick = 1.1
     prism(k, [along(-thick / 2, FORECOURT), along(-thick / 2, shore)], half, thick / 2, {
       c: 0.08, paint: deck, capEnd: true,
