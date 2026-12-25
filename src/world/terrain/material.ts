@@ -2966,10 +2966,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const nL = float(mid).toVar()
             const grit = smoothstep(-0.55, 0.65, nL.mul(0.6).add(n1.mul(0.3)).add(n2.mul(0.15)).add(float(1).sub(depth).mul(0.35)))
             const ground = mix(soil, scree, grit.mul(0.85)).toVar()
-            const tuftField = mx_noise_float(pN.mul(0.9).add(3.7)).add(depth.mul(0.7)).sub(0.25).add(nL.mul(0.15)).toVar()
-            // Grass roots in soil: damp, darker ground under and around each tuft before the blades.
-            ground.assign(mix(ground, soil.mul(0.78), smoothstep(-0.25, 0.1, tuftField)))
-            ground.assign(mix(ground, out, smoothstep(0.02, 0.32, tuftField).mul(0.92)))
+            // Four sizes of noise shape the grass: one alone left round bare spots, all about a metre across.
+            const tuftField = mx_noise_float(pN.mul(0.9).add(3.7)).mul(0.5).add(n1.mul(0.4)).add(n2.mul(0.4))
+              .add(nL.mul(0.6)).add(depth.mul(0.65)).sub(0.25).toVar()
+            // Grass roots in soil: damp, darker ground that fades out slowly from each tuft. A short fade
+            // draws a dark ring round every bare spot, which read as cow hide from across a valley (25 December).
+            ground.assign(mix(ground, soil.mul(0.92), smoothstep(-0.75, 0.1, tuftField).mul(0.65)))
+            ground.assign(mix(ground, out, smoothstep(-0.02, 0.36, tuftField).mul(0.92)))
             const slabField = mx_noise_float(pN.mul(0.18).add(11.1)).add(n1.mul(0.12))
             const slabBreak = smoothstep(-0.35, 0.15, float(fine).add(n2.mul(0.3)))
             const slab = smoothstep(0.26, 0.42, slabField).mul(slabBreak)
