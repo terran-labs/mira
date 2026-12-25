@@ -345,12 +345,13 @@ const ROUNDS = {
     ['owl-flying', 'Burrowing owl', 7.4, 13, [.5, .2, 1], 0, 'the short flight between mounds', { minPixels: 80 }],
   ] },
   desert: { planet: 'desert', group: 'Drylands wildlife', takes: () => [
-    ['fennec-asleep', 'Fennec fox', 15, 12, [.35, .45, .75], .1, 'curled up through the heat of the day', { minPixels: 200 }],
+    ['fennec-asleep', 'Fennec fox', 15, 12, [.35, .45, .75], .1, 'curled up through the heat of the day', { minPixels: 200, phone: true }],
     ['fennec-sitting', 'Fennec fox', 15.5, 18.1, [.95, .3, .6], .17, 'awake at dusk: ears, face, one tail', { minPixels: 200, phone: true }],
     ['fennec-pouncing', 'Fennec fox', 7.4, 18.1, [.5, .25, 1.2], .05, 'the pounce, all four feet off the sand', { minPixels: 100 }],
     ['fennec-trotting', 'Fennec fox', 24, 18.1, [.8, .3, 1.4], .12, 'the trot home', { minPixels: 100 }],
     ['jerboa-hopping', 'Jerboa', 3.1, 20, [.25, .12, .6], .08, 'a long bound, tail out behind', { minPixels: 60 }],
     ['jerboa-grooming', 'Jerboa', 9.5, 18.6, [.35, .12, .3], .07, 'sat up washing its face', { minPixels: 120 }],
+    ['jerboa-daylight', 'Jerboa', 9.5, 12, [.35, .12, .3], .07, 'coat and tail flag at rest in daylight', { minPixels: 120, phone: true }],
   ] },
   mire: { planet: 'swamp', group: 'Mire wildlife', takes: (C = ['Capybara', 'Capybara with a passenger', 'Capybara calf']) => [
     ['capybaras-in-the-wallow', C[0], 7, 11, [1.8, 1, 3.6], .2, 'afloat to the shoulder in the shallows', { also: [C[1]], fov: 48 }],
@@ -423,7 +424,8 @@ async function filmRound(name, browser, base, folder, size, tag) {
     // The bears keep one round and the elk another. The elk's is set by the hour unless the sun stands still, as here.
     const own = round.bears || round.elk ? (subject.startsWith('Elk') ? round.elk : round.bears) : null
     if (own) clock = Math.ceil(259200 / own.cycle) * own.cycle - own.phase + moment
-    return { file: `${file}.jpg`, need: clock === null ? null : { subject, clock }, hour, offset, aim, shows, fov: phone ? fov * 1.3 : fov, also: phone ? also.slice(0, 1) : also, ...more, ...(phone && more.minPixels ? { minPixels: more.minPixels * .5 } : {}) }
+    const near = name === 'desert' ? .03 : undefined
+    return { file: `${file}.jpg`, need: clock === null ? null : { subject, clock }, hour, offset, aim, shows, near, fov: phone ? fov * 1.3 : fov, also: phone ? also.slice(0, 1) : also, ...more, ...(phone && more.minPixels ? { minPixels: more.minPixels * .5 } : {}) }
   }))
   return film
 }
