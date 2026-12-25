@@ -14,6 +14,8 @@ import { bigfoot, bigfootSpecies } from './bigfoot'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
+import { planWay, planWhereabouts, type Whereabouts } from './meet'
+import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
 import { FaunaBatch } from './worldFauna/batch'
@@ -58,6 +60,30 @@ export function createForestWalker(ctx: WorldFaunaContext) {
       }
       yield
     }
+  }
+
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (animal !== 'bigfoot' || disposed || ctx.sampler.data !== data) return
+    // An explicit visit needs a parking place while the world is still
+    // covered. Finish the same search once, before placing the vehicle.
+    if (!started && !game.worldInView) {
+      started = true
+      const steps = search()
+      while (!steps.next().done) { /* Resolve the link synchronously. */ }
+      if (trail && walker) {
+        introduced = true
+        creaturePose(trail.plan, 0, 0, dayNow(), trail.world.ground, walker.pose)
+        guards.update(walker.pose, 0, 0, [])
+      }
+    }
+    if (!trail) return
+    // A fresh room can change the hour between the link's first and
+    // second questions. The walk starts at the meadow's own dusk.
+    trail.sync()
+    const { plan, world, line, dusk } = trail
+    const at = planWhereabouts(plan, 0, 0, t, world.ground)
+    if (!at) return
+    return { ...at, keep: 25, about: () => ({ home: line.x, hour: dusk, way: planWay(plan, 0, t, world.ground) }) }
   }
 
   function update(seconds: number) {
@@ -121,7 +147,7 @@ export function createForestWalker(ctx: WorldFaunaContext) {
   const handle = {
     get trail() { return trail },
     get walker() { return walker },
-    root, update, dispose, triangles: batch.triangles,
+    root, update, whereabouts, dispose, triangles: batch.triangles,
   }
   top.userData.fauna = handle
   return handle

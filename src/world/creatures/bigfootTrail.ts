@@ -137,7 +137,7 @@ function* forestEdge(ctx: Habitat, water: number): Generator<void, Meadow | unde
   function visible(eye: Point, p: Point) {
     // The standard parked buggy rests at .69 m, its ride lens another .94 m up.
     const y = ground(eye.x, eye.z) + 1.63, ankle = ground(p.x, p.z) + .16
-    const n = Math.ceil(distance(eye, p))
+    const n = Math.ceil(distance(eye, p) - 1e-6) // Keep whole metres on the same sample count across browsers.
     for (let j = 1; j <= n; j++) {
       const f = j/n, x = eye.x + f*(p.x - eye.x), z = eye.z + f*(p.z - eye.z)
       const r = width*f + .55

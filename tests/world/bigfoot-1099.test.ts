@@ -16,7 +16,11 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
+import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
+import { creatureFinds } from '../../src/world/guide/worldIndex'
+import { meetAnimal } from '../../src/world/creatures/meet'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlifeNear, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
 function edge(seed = 373048) {
@@ -215,6 +219,38 @@ describe('Alpine tree line', () => {
     second!.prior = undefined
     expect(ask(1, start + 80, second)).toBeUndefined()
     expect(events).toHaveLength(2)
+  })
+
+  it('opens a direct visit without giving away the hiding place in Search or on the map', () => {
+    const { ctx, data, trail } = edge()
+    const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene()
+    const game = { camera, scene, isPaused: false, worldInView: false, add() {}, remove() {} }
+    const t = trail.crossing - trail.group.phase + trail.half / trail.member.legs[0].speed
+    setDayClock(() => t)
+    const actor = createForestWalker({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
+    try {
+      expect(actor.whereabouts('yeti', t)).toBeUndefined()
+      expect(actor.trail).toBeUndefined()
+      const at = actor.whereabouts(meetAnimal('bigfoot')!, t)!
+      expect(at.about?.().hour).toBeCloseTo(trail.dusk)
+      camera.position.set(trail.parking.x, trail.world.ground(trail.parking.x, trail.parking.z) + 1.63, trail.parking.z)
+      camera.lookAt(at.x, at.y + 1.5, at.z)
+      camera.updateMatrixWorld()
+      game.worldInView = true
+      actor.update(1)
+      expect(actor.root.visible).toBe(true)
+      const nearby: string[] = []
+      forEachWildlifeNear(at.x, at.z, 2, (_x, _y, _z, _radius, _buffer, id) => { if (id) nearby.push(id) }, data.size)
+      expect(nearby).toContain('bigfoot')
+      expect(creatureFinds(CREATURE_SOURCES, at, data.size).some(f => f.live === 'bigfoot')).toBe(false)
+      const marker = vi.fn()
+      trackCreature('bigfoot', marker)
+      forEachWildlifeMark(marker)
+      expect(marker).not.toHaveBeenCalled()
+    } finally {
+      actor.dispose()
+      setDayClock(roomSeconds)
+    }
   })
 
   it('prepares the body, eyes and shield at entry and on a quality change, then releases them', async () => {
