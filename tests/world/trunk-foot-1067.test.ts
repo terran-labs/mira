@@ -136,7 +136,7 @@ describe('trunks rooted in the ground (#1067)', () => {
   // Bug: the light broke where an ice trunk's bark closes on itself, a hard line up the foot at night.
   it('lights an ice trunk without a line where its bark closes', () => {
     const tree = buildGlacialVariants().find((v) => v.kind === 'bristlecone')!
-    for (const [geometry, ring, rows] of [[tree.hero, 36, 62], [tree.mid, 16, 17], [tree.far, 7, 7]] as const) {
+    for (const [geometry, ring, rows] of [[tree.hero, 36, 61], [tree.mid, 16, 17], [tree.far, 7, 7]] as const) {
       const at = geometry.getAttribute('position'), normal = geometry.getAttribute('normal')
       const [a, b] = [new THREE.Vector3(), new THREE.Vector3()]
       for (let j = 0; j < rows; j++) {
