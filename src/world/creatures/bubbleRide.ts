@@ -45,6 +45,8 @@ export const newBubbleRide = (): BubbleRide => ({
 /** What there is to know of a goat besides its pose. */
 export interface Rider {
   radius: number; scale: number
+  /** Where each hoof rests when it stands square, body frame at unit scale. */
+  legs: readonly { footX: number; footZ: number }[]
   /** How many seconds before a vehicle would reach it a goat begins to step aside, and how briskly, 1 being its own walk. */
   ahead: number; pace: number
   /** A vehicle slower than this has stopped, metres a second. */
@@ -436,7 +438,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   // Its hooves lead: a body that turned ahead of them would be pulled down to reach them.
   // One on its way turns to face ahead all the same, by as much as its next steps can make up: walking, its hooves are never all in place.
   const ahead = at.speed > STROLL && Math.abs(ride.aim) < Math.abs(ride.turn)
-  if (!ride.carried && (ahead || hooves.every((hoof, i) => { const [x, z] = hoofGoal(ride, at, i); return Math.hypot(hoof.x - x, hoof.z - z) < TRAIL * goat.scale }))) {
+  if (!ride.carried && (ahead || hooves.every((hoof, i) => { const [x, z] = hoofGoal(ride, at, goat, i); return Math.hypot(hoof.x - x, hoof.z - z) < TRAIL * goat.scale }))) {
     const more = Math.atan2(Math.sin(ride.aim - ride.turn), Math.cos(ride.aim - ride.turn)), most = (ahead ? TURN / 2 : TURN) * dt
     ride.turn = Math.abs(more) <= most ? ride.aim : ride.turn + Math.sign(more) * most
   }
@@ -445,21 +447,25 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
   const soon = Math.min(1, dt * SOON)
   ride.vx += ((ride.x - wasX) / dt - ride.vx) * soon; ride.vz += ((ride.z - wasZ) / dt - ride.vz) * soon
   if (Math.abs(ride.vx) + Math.abs(ride.vz) < .001) ride.vx = ride.vz = 0
-  walkHooves(ride, at, ride.vx, ride.vz, goat.scale, dt)
+  walkHooves(ride, at, goat, dt)
   return off()
 }
 
-/** Where the turned body wants a hoof, from where its pose has it. */
-function hoofGoal(ride: BubbleRide, at: CreaturePose, i: number): [number, number] {
-  const c = Math.cos(ride.turn) - 1, s = Math.sin(ride.turn), fx = at.feet[i].x - at.x, fz = at.feet[i].z - at.z
+/**
+ * Where the turned body wants a hoof, from where its pose has it: as far off as the turn takes the place where its leg rests.
+ * From where its own stride has the foot just then that would swing to and fro, and a hoof planted by it be out of reach a moment later.
+ */
+function hoofGoal(ride: BubbleRide, at: CreaturePose, { legs, scale }: Rider, i: number): [number, number] {
+  const c = Math.cos(ride.turn) - 1, s = Math.sin(ride.turn), { footX, footZ } = legs[i]
+  const fx = (footX * at.hx - footZ * at.hz) * scale, fz = (footX * at.hz + footZ * at.hx) * scale
   return [ride.x + fx * c - fz * s, ride.z + fx * s + fz * c]
 }
 
 /** Keep the hooves under the body: a planted one stays exactly where it is until its turn to step. */
-function walkHooves(ride: BubbleRide, at: CreaturePose, vx: number, vz: number, scale: number, dt: number): void {
+function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number): void {
   // Brisker than its own pace it takes quicker steps, not longer ones, so its hooves stay under it.
-  const { hooves } = ride, own = PACE * Math.sqrt(scale), time = STEP * Math.sqrt(scale) * Math.min(1, own / Math.max(own, Math.hypot(vx, vz)))
-  const goal = (i: number, ahead: number) => { const [x, z] = hoofGoal(ride, at, i); return [x + vx * ahead, z + vz * ahead] }
+  const { hooves, vx, vz } = ride, { scale } = goat, own = PACE * Math.sqrt(scale), time = STEP * Math.sqrt(scale) * Math.min(1, own / Math.max(own, Math.hypot(vx, vz)))
+  const goal = (i: number, ahead: number) => { const [x, z] = hoofGoal(ride, at, goat, i); return [x + vx * ahead, z + vz * ahead] }
   if (ride.carried || ride.lift > .02) {
     // Off the ground they hang under it, trailing a little, and do nothing: it is not running anywhere.
     for (const [i, hoof] of hooves.entries()) {
