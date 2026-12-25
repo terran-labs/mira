@@ -84,6 +84,7 @@ test('parseArgs validates flags, controlled --dir builds, dir: arms, and --expec
     ['--arm', 'a@unknown=http://localhost:5186/'],
     ['--expect-build', 'missing=abc'],
     ['--toggle', 'not-a-toggle'],
+    ['--toggle', 'cloudFade,post'],
     ['--toggle', 'post', '--arm', 'a=http://localhost:1/', '--arm', 'b=http://localhost:2/'],
     ['--scene'],
   ]) {
