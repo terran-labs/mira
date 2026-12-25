@@ -1,5 +1,5 @@
-import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
-import { float, fwidth, mix, smoothstep, uv } from 'three/tsl'
+import { BufferGeometry, Color, Float32BufferAttribute, Vector3, type Node } from 'three/webgpu'
+import { float, fwidth, mix, smoothstep, uv, vec3 } from 'three/tsl'
 import { rng } from '../noise'
 import { DEFAULT_REDWOOD_LOOK, REDWOOD_LOOKS, type RedwoodLook } from './redwoodLook'
 
@@ -8,23 +8,25 @@ export type FernLevel = 'near' | 'mid' | 'far'
 /**
  * Cut opposing ranks of pinnae out of a folded frond. Across each half
  * the leaflets sweep forward, then narrow and round off at the edge.
- * Take the derivative before wrapping. As the pitch approaches two
- * pixels the gaps close into a narrower continuous blade.
+ * Take the derivative before wrapping. Foreshortening alone must never
+ * fill the gaps close to the camera, even on a low resolution phone.
  */
-export function fernCoverage() {
+export function fernSurface(distance: Node<'float'>) {
   const t = uv().x, side = uv().y, s = side.abs()
   const phase = t.mul(31).sub(s.mul(s.mul(0.78).add(0.4))).add(side.mul(0.16))
-  const pixel = fwidth(phase).clamp(0.002, 1)
+  const pixel = fwidth(phase)
   const gap = phase.fract().sub(0.5).abs()
   const s2 = s.mul(s)
-  const halfWidth = float(0.34).sub(s2.mul(0.09)).sub(s2.mul(s2).mul(s2).mul(0.28))
+  const halfWidth = float(0.29).sub(s2.mul(0.055)).sub(s2.mul(s2).mul(s2).mul(0.265))
   const leaflet = halfWidth.sub(gap).min(t.sub(0.1).mul(12))
-  const stem = float(0.055).sub(s)
-  const blade = float(0.58).sub(s)
-  const close = smoothstep(0.16, 0.46, pixel)
-  const edge = mix(leaflet.max(stem), blade, close)
-  const softness = mix(pixel, fwidth(side).clamp(0.02, 0.5), close)
-  return edge.div(softness).add(0.5).clamp()
+  const separate = leaflet.max(float(0.045).sub(s).mul(3)).div(pixel.clamp(0.002, 0.23)).add(0.5).clamp()
+  const blade = float(0.48).sub(s).div(fwidth(side).clamp(0.02, 0.5)).add(0.5).clamp()
+  const distant = smoothstep(5, 13, distance)
+  const close = distant.mul(smoothstep(0.12, 0.45, pixel))
+  // The filled blade includes the shade between leaflets. Keep its
+  // base darkest and carry the same value through both mesh changes.
+  const shade = mix(float(1), t.mul(0.43).add(0.43), distant)
+  return { coverage: mix(separate, blade, close), color: vec3(shade) }
 }
 
 /** Steps along the common frond curve. */
@@ -90,7 +92,7 @@ export function largeFern(seed: number, level: FernLevel, look: RedwoodLook = DE
       const tangent = new Vector3().fromArray(point(t + 0.01)).sub(new Vector3().fromArray(point(t - 0.01)))
       const n = new Vector3(-dz, twist * t - side * 0.34, dx).cross(tangent).normalize()
       const color = dark.clone().lerp(light, 0.14 + t * 0.55 + (far ? 0.13 : side ? 0.23 : 0.03))
-      return () => vertex(p, color, t, far ? 0 : side, n)
+      return () => vertex(p, color, t, far ? side * 0.86 : side, n)
     }
     if (level === 'far') {
       // Three triangles follow the rise, crest and droop. Stagger the

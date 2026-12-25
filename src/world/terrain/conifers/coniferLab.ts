@@ -19,7 +19,7 @@ import { riparianTree } from './riparianTree'
 import { redwoodTree } from '../redwoods/redwoodTree'
 import { redwoodStump } from '../redwoods/redwoodStump'
 import { redwoodLog } from '../redwoods/redwoodLog'
-import { fernCoverage, largeFern } from '../redwoods/largeFern'
+import { fernSurface, largeFern } from '../redwoods/largeFern'
 import { DEFAULT_REDWOOD_LOOK } from '../redwoods/redwoodLook'
 import './rawGeometry'
 
@@ -222,7 +222,9 @@ async function main() {
   if (fern) {
     const geometry = view === 'far' ? largeFern(seed, 'far', look) : view === 'mid' ? mid : hero
     const fernMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 1 })
-    const coverage = fernCoverage()
+    const distance = Number(q.get('distance') ?? (bed ? 8 : 2))
+    const { coverage, color } = fernSurface(float(distance))
+    fernMaterial.colorNode = color
     fernMaterial.opacityNode = coverage
     fernMaterial.maskShadowNode = coverage.greaterThan(0.5)
     fernMaterial.alphaTest = 0.5
@@ -237,7 +239,7 @@ async function main() {
       if (bed) plant.position.set((k % 5 - 2) * 1.98 + Math.sin(k) * 0.34, 0, (Math.floor(k / 5) - 1.5) * 1.69)
       scene.add(plant)
     }
-    camera.position.set(0.1, bed ? 1.66 : 0.88, Number(q.get('distance') ?? (bed ? 8 : 2)))
+    camera.position.set(0.1, bed ? 1.66 : 0.88, distance)
     camera.lookAt(0, bed ? 0.46 : 0.52, 0)
     shadowSpan = bed ? 10 : 3
     sun.shadow.normalBias = 0.003
