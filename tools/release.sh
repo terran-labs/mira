@@ -111,6 +111,7 @@ if [ -z "$MODE" ] || [ "$MODE" = "--immediate" ]; then
   [ -n "${MIRA_DIRECT_RELEASE:-}" ] || { echo "release.sh: production releases go through --beta, then --promote with the owner's approval (ops/RELEASE.md). Set MIRA_DIRECT_RELEASE=<reason> only on the Foreman's explicit word." >&2; exit 2; }
   # A direct release freezes a new build in this run, so no receipt from the M5 can exist for it.
   # The owner's rule holds here too: the checks run on this machine only for a named reason.
+  [ -z "${MIRA_SKIP_TIER:-}" ] || { echo "release.sh: MIRA_SKIP_TIER=1 is refused on a release to production: it would ship with no production check at all." >&2; exit 2; }
   [ -n "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ] || { echo "release.sh: a direct release would run the production checks on this machine, and they always run on the M5 (ops/RELEASE.md). Ship a beta and promote it, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> on the coordinator's word." >&2; exit 2; }
 fi
 STUB="${MIRA_RELEASE_STUB:-}"; [ -z "$DRY" ] || STUB=""
@@ -323,6 +324,9 @@ if [ -n "$RESUME" ]; then
 elif [ -n "$PROMOTE" ]; then
   # No build: the beta's frozen copy, its versions list and its .assetsignore as they were shipped.
   ID="$PROMOTE_ID"
+  # MIRA_SKIP_TIER is for a beta, whose suite ran elsewhere on the exact commit. On a promotion it
+  # would ship with no receipt at all, so it is refused (the coordinator, 24 December 2026).
+  [ -z "${MIRA_SKIP_TIER:-}" ] || fail "MIRA_SKIP_TIER=1 is refused on a promotion: production checks always run on the M5 and the promotion reads their receipt. The only way past the receipt is MIRA_PRODUCTION_TIER_ON_MAC=<reason>, on the coordinator's word."
   # Everything that can refuse this promotion is asked first, so a refusal leaves nothing changed
   # (#1103): ../Syn3h-stable/current still names what production serves.
   FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"

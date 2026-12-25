@@ -839,6 +839,56 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   }
 })
 
+test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {
+  // The faults (#1103): MIRA_SKIP_TIER=1 let a promotion through with no receipt, and a promotion
+  // stopped for a missing receipt left ../Syn3h-stable/current on a build production does not serve.
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const start = release.indexOf('elif [ -n "$PROMOTE" ]; then\n  # No build:')
+  const end = release.indexOf('\nelse\necho "Freezing', start)
+  assert.ok(start > 0 && end > start)
+  const body = `fail() { echo "$*" >&2; exit 1; }\nrun_tier() { echo "run_tier $*"; [ -f "../Syn3h-stable/tiers/$ID.json" ] || fail "production test tier failed"; }\n_tier_m5=""\nif false; then :\n${release.slice(start, end)}\nfi\n` // rename-keep
+  const dir = mkdtempSync(join(tmpdir(), 'mira-promote-'))
+  try {
+    const repo = join(dir, 'repo'), stable = join(dir, 'Syn3h-stable') // rename-keep
+    mkdirSync(join(repo, 'release-notes'), { recursive: true })
+    mkdirSync(join(repo, 'bin'))
+    mkdirSync(join(stable, 'tiers'), { recursive: true })
+    mkdirSync(join(stable, 'old'))
+    mkdirSync(join(stable, 'new'))
+    symlinkSync('old', join(stable, 'current'))
+    writeFileSync(join(repo, 'release-notes/betas.tsv'), 'v1\tm-1\tc\tt\tnew\tfp-new\n')
+    writeFileSync(join(repo, 'bin/node'), '#!/bin/sh\necho fp-new\n', { mode: 0o755 })
+    const promote = (extra) => spawnSync('/bin/sh', ['-eu', '-c', body], {
+      cwd: repo, encoding: 'utf8',
+      env: { PATH: `${join(repo, 'bin')}:${process.env.PATH}`, PROMOTE: '1', PROMOTE_ID: 'new', DEST: join(stable, 'new'), CALVER: 'v1', MILESTONE: 'm-1', COMMIT: 'c', APPROVAL: 'ship it', ...extra },
+    })
+    const current = () => spawnSync('readlink', [join(stable, 'current')], { encoding: 'utf8' }).stdout.trim()
+
+    const skipped = promote({ MIRA_SKIP_TIER: '1' })
+    assert.notEqual(skipped.status, 0)
+    assert.match(skipped.stderr, /MIRA_SKIP_TIER=1 is refused on a promotion/)
+    assert.equal(current(), 'old')
+    // Named as the way to run the checks here, the override does not bring the skip back.
+    assert.notEqual(promote({ MIRA_SKIP_TIER: '1', MIRA_PRODUCTION_TIER_ON_MAC: 'the M5 is away' }).status, 0)
+    assert.equal(current(), 'old')
+
+    const noReceipt = promote({})
+    assert.notEqual(noReceipt.status, 0)
+    assert.match(noReceipt.stdout, /run_tier production .* --require-receipt/)
+    assert.equal(current(), 'old', 'a promotion without a receipt leaves current where it was')
+    const forced = promote({ MIRA_TIER_FORCE: '1' })
+    assert.match(forced.stderr, /MIRA_TIER_FORCE=1 discards a receipt/)
+    assert.equal(current(), 'old')
+
+    writeFileSync(join(stable, 'tiers/new.json'), '{}')
+    const read = promote({})
+    assert.equal(read.status, 0, read.stderr)
+    assert.equal(current(), 'new')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('serveStable serves a snapshot even when snapshot node_modules is a dangling symlink', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'mira-dangling-stable-'))
   let app

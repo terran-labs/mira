@@ -40,6 +40,9 @@ shared heavy slots, not the unit suite, were what made releases slow.
   `../Syn3h-stable/tiers/sweeps-<commit>.json`. The promotion prints their state as one report
   line, `NOTE` when they passed and `LOOK` when they failed or were never run, and is never
   refused over it. A commit from before the script existed says the sweeps are not present.
+  Queued sweeps wait for the night unless an operator adds them sooner (the owner's night rule),
+  so a promotion on the day of its beta shows `LOOK` for them; that is the rule working, not a
+  fault.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
   the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
   report of the same probe at Ultra, about two minutes), the frame cost tool's error verdict,
@@ -95,7 +98,10 @@ direct release (`MIRA_DIRECT_RELEASE`) is always an override: it freezes a new b
 run, so no receipt from the M5 can exist for it, and it is refused at the start without the same
 named reason, which needs the coordinator's word each time.
 `MIRA_TIER_FORCE=1` on a promotion that reads a receipt is refused in words: a new receipt is
-made on the M5.
+made on the M5. `MIRA_SKIP_TIER=1` is refused on a promotion and on a direct release (the
+coordinator, 24 December 2026): it would ship with no receipt. It stays for a beta, whose suite
+ran on Nexus on the exact commit, on the coordinator's word. The only way past the receipt is
+`MIRA_PRODUCTION_TIER_ON_MAC=<reason>`.
 
 **A receipt describes bytes, not a claim.** The fingerprint is given to the tier on the command
 line. The M5 cannot recompute it: the fingerprint bundles the Worker with the release
