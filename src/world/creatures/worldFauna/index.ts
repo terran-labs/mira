@@ -237,6 +237,11 @@ export interface WorldFaunaContext {
   clear?: (x: number, z: number, radius: number) => boolean
   /** Optional beaver lodge, dam, and sunken-log anchors placed by lake-floor scenery. */
   lakeHabitat?: FreshwaterHabitatAnchors
+  /** Small ground effects can follow the visible triangles instead of the collider. */
+  drawnGround?: {
+    heightAt: Ground
+    patchAt(x: number, z: number, radius: number, out: { spacing: number; relief: number; morph: number }): void
+  }
 }
 
 export interface WorldFaunaRecipe {
