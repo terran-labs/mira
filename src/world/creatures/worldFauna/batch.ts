@@ -131,7 +131,7 @@ function skeletonOf(parts: Part[]) {
   return { bones, inverses, slots }
 }
 
-const point = new THREE.Vector3(), square = new THREE.Matrix3()
+const square = new THREE.Matrix3()
 
 function merge(parts: Part[], slots: number[][], glossy: boolean, level: number): THREE.BufferGeometry | undefined {
   let totalVerts = 0, totalIndices = 0
@@ -166,9 +166,18 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
     if (part.bend) {
       const { skinIndex, skinWeight } = geometry.attributes, { frame } = part.bend
       square.getNormalMatrix(frame)
-      for (let i = 0; i < count; i++) {
-        point.fromArray(positions, v3 + i * 3).applyMatrix4(frame).toArray(positions, v3 + i * 3)
-        point.fromArray(normals, v3 + i * 3).applyNormalMatrix(square).toArray(normals, v3 + i * 3)
+      // Vector3's applyMatrix4 and applyNormalMatrix, written out: this runs for every point of every coat (#1113).
+      const e = frame.elements, s = square.elements
+      for (let i = v3, end = v3 + count * 3; i < end; i += 3) {
+        const x = positions[i], y = positions[i + 1], z = positions[i + 2]
+        const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+        positions[i] = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w
+        positions[i + 1] = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w
+        positions[i + 2] = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w
+        const a = normals[i], b = normals[i + 1], c = normals[i + 2]
+        const nx = s[0] * a + s[3] * b + s[6] * c, ny = s[1] * a + s[4] * b + s[7] * c, nz = s[2] * a + s[5] * b + s[8] * c
+        const long = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1)
+        normals[i] = nx * long; normals[i + 1] = ny * long; normals[i + 2] = nz * long
       }
       for (let i = 0; i < count * 4; i++) bones[v4 + i] = slots[bone][skinIndex.array[i]]
       weights.set(skinWeight.array as Float32Array, v4)
