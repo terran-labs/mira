@@ -92,10 +92,15 @@ it('rises in the night until its eye is out of the water, and the boat looks int
   choice('view').set('boat')
   const { view } = model
   expect(model.dry).toBe(true)
-  // The camera stands over the water, and what it looks at is the eye, wherever that goes.
-  expect(eye().y + view!.away! * Math.sin(view!.pitch)).toBeGreaterThan(water.position.y + 1)
-  model.update!(3)
-  expect(view!.at!.distanceTo(eye())).toBeLessThan(.01)
+  // The camera stands over the water, six metres from the eye wherever that goes, with the eye and the nose in the picture.
+  for (let i = 0; i < 8; i++) {
+    const { yaw, pitch, away, at, lens } = view!, ahead = new THREE.Vector3().setFromSphericalCoords(1, Math.PI / 2 - pitch, yaw).negate()
+    const stands = at!.clone().addScaledVector(ahead, -away!), nose = new THREE.Vector3(whale().max.x, whale().max.y, eye().z)
+    expect(stands.y).toBeGreaterThan(water.position.y + 1)
+    expect(stands.distanceTo(eye())).toBeCloseTo(6, 2)
+    for (const seen of [eye(), nose.setX(eye().x)]) expect(THREE.MathUtils.radToDeg(seen.sub(stands).normalize().angleTo(ahead))).toBeLessThan(lens / 2)
+    model.update!(3)
+  }
 
   choice('pose').set('')
   expect([choice('view').value, choice('light').value, water.visible]).toEqual(['', 'day', false])

@@ -55,7 +55,8 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   object.name = 'Great whale'
   object.add(pod, sea)
   let whale!: Swimmer, batch!: FaunaBatch, skin!: ReturnType<typeof seaSkin>, eye: THREE.Object3D | undefined
-  let level = 0, phone = false, night = false, does = '', view = '', t = 0, rise = 0
+  // It starts where its far hand is on the way up: at the bottom of the stroke that one hangs under the chin like a stub.
+  let level = 0, phone = false, night = false, does = '', view = '', t = 9.5, rise = 0
 
   const pose = () => {
     whale.root.rotation.z = TIP * THREE.MathUtils.smoothstep(rise, 0, 1)
@@ -93,7 +94,7 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   }
   /** The top of the sea, shown where the whale puts its head out of it. */
   const top = new THREE.Mesh(new THREE.CircleGeometry(1, 96).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x2f6470, roughness: .25, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false }))
+    new THREE.MeshStandardMaterial({ color: 0x2f6470, roughness: .62, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false }))
   top.name = 'Water'
   object.add(top)
 
@@ -145,7 +146,9 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
   // Looks at the head itself, which go where it goes: all of it, its eye from a boat, and its eye from an arm's length or two.
   const face = new THREE.Vector3(), pupil = new THREE.Vector3()
   const head: View = { yaw: -Math.PI / 2 + .7, pitch: 0, lens: 34, at: face, across: HEAD }
-  const boat: View = { yaw: -.5, pitch: Math.asin((STANDING - CLEAR) / BOAT), lens: 50, at: pupil, away: BOAT }
+  // Whoever stands in the boat is BOAT metres from its eye, and looks up far enough to have its nose in the picture too.
+  const aim = new THREE.Vector3(), shift = new THREE.Vector3()
+  const boat: View = { yaw: 0, pitch: 0, lens: 50, at: aim, away: BOAT }
   const near = { yaw: -.22, lens: 40, at: pupil, away: NEAR }, close = new Map<string, { label: string; view: View }>([
     ['eye', { label: 'Its eye, as a diver meets it', view: { ...near, pitch: 0 } }], ['eye-above', { label: 'Its eye, from a little above', view: { ...near, pitch: .4 } }]])
   const follow = () => {
@@ -155,6 +158,20 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
     eye.parent!.localToWorld(face.copy(eye.position).setX(eye.position.x + AHEAD).setZ(0))
     // At the height of the eye.
     face.y = pupil.y
+    aim.copy(pupil).add(shift)
+  }
+  /** Aim the boat's view half way between its nose and the water under its eye, as wide as those two and a little more. */
+  const board = () => {
+    if (!eye) return
+    const stands = new THREE.Vector3().setFromSphericalCoords(BOAT, Math.PI / 2 - Math.asin((STANDING - CLEAR) / BOAT), -.5).add(pupil)
+    const low = pupil.clone().setY(pupil.y - 2 * CLEAR).sub(stands).normalize()
+    const nose = eye.parent!.localToWorld(eye.position.clone().setX(eye.position.x + AHEAD + HEAD / 2).setZ(0)).sub(stands).normalize()
+    boat.lens = Math.min(75, THREE.MathUtils.radToDeg(low.angleTo(nose)) + 12)
+    const ahead = low.add(nose).normalize()
+    // The camera sits BOAT behind what it is aimed at, so it keeps its distance from the eye as the whale sways.
+    shift.copy(stands).addScaledVector(ahead, BOAT).sub(pupil)
+    boat.yaw = Math.atan2(-ahead.x, -ahead.z); boat.pitch = Math.asin(-ahead.y)
+    aim.copy(pupil).add(shift)
   }
   follow()
   const views = new Map<string, { label: string; view: View }>([['side', { label: 'Side', view: SIDE }], ['top', { label: 'Top', view: TOP }], ['front', { label: 'Front', view: FRONT }]])
@@ -185,7 +202,7 @@ export function standWhale(build: (ctx: Coat) => Swimmer, camera: THREE.Object3D
           if (value !== 'boat') return
           // From a boat there is only the whale that has come up to look.
           does = 'night-rise'; night = true; rise = 1
-          settle(); follow()
+          settle(); follow(); board()
         } },
       { id: 'pose', label: 'Pose', value: does, options: [{ value: '', label: 'Swimming' }, { value: 'looking-at-you', label: 'Looking at you' }, { value: 'night-rise', label: 'Night rise' }],
         set(value) {
