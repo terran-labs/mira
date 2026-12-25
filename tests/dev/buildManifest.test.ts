@@ -18,7 +18,9 @@ import { exhibits as vehicleExhibits } from '../../src/dev/vehicleLab/registry'
 import { SUB_SCHEMES } from '../../src/dev/vehicleLab/hoverSub/rig'
 import { isParallelRoom } from '../../src/net/parallel'
 import { VEHICLE_KINDS } from '../../src/vehicles'
-import { currentPlanet, planetById } from '../../src/world/planets'
+import { applyPlanet, currentPlanet, planetById } from '../../src/world/planets'
+import { linkHour } from '../../src/world/linkStart'
+import { hourWhere } from '../../src/world/sky/hourWhere'
 import { SOUNDSCAPE_TARGETS } from '../../src/audio/score/soundscapes'
 
 const original = params.snapshot('world')
@@ -206,6 +208,7 @@ describe('In This Build', () => {
       expect(FIELD_SWITCHES.some(s => s.name === key), key).toBe(true)
       expect(query.get(key)).toBe(value)
     }
+    if (target.switches?.meet) expect(linkHour(query.get('time'))).toBe(target.settings['sun.timeOfDay'])
     const room = roomFromQuery(query)
     expect(isParallelRoom(room)).toBe(true)
     expect(playtestURL(target, originalEntry).searchParams.get('room')).not.toBe(room)
@@ -217,5 +220,22 @@ describe('In This Build', () => {
       expect(params.get(id)?.def.scope).toBe('world')
       expect(params.get(id)?.value).toBe(value)
     }
+  })
+
+  // A link that leaves a setting out can open the land that seed had long ago, without what the card is about.
+  const landed = buildManifest.filter(f => f.vignette).map(f => [f.title, f.actions[1] as PlaytestAction] as const)
+  it.each(landed)('opens %s on the land a new visitor finds', (_title, target) => {
+    applyPlanet(target.planet, target.seed, { fresh: true, resetWorld: true, source: 'preset' })
+    const today = params.snapshot('world')
+    params.applySnapshot(original, 'preset')
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    expect(params.snapshot('world')).toEqual({ ...today, ...target.settings })
+  })
+
+  // The sun stands elsewhere over each landing pad unless a visit asks for one hour all round (sun.spatialScale).
+  it.each(playtests.filter(([, a]) => 'sun.timeOfDay' in a.settings))('opens %s in the light its hour names, wherever the pad is', (_title, target) => {
+    applyStartWorld(playtestURL(target, new URL('https://example.test/lab.html')).searchParams, null)
+    const size = 3000, pads = [-1400, -500, 0, 700, 1300].map(x => hourWhere(x, size, 0) - hourWhere(0, size, 0))
+    expect(pads.every(hours => hours === 0)).toBe(true)
   })
 })

@@ -19,9 +19,10 @@
  */
 import type { RecipeId } from '../../../shared/recipes'
 import type { ParamValue } from '../../../shared/params'
-import { canonicalSeed } from '../../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { parallelRoomName } from '../../net/parallel'
 import type { VehicleKind } from '../../vehicles'
+import { freshAlpineWorldCode } from '../../world/planets'
 import type { Section } from './routes'
 import type { VignetteId } from './vignettes'
 import { copyLabVisitSwitches } from './visitURL'
@@ -38,6 +39,8 @@ export interface PlaytestAction {
   settings: Record<string, ParamValue>
   /** Field switches for the visit (src/core/fieldSwitches.ts), such as `diag=1`. */
   switches?: Record<string, string>
+  /** Open the land a new visitor gets. Without it the link keeps the land its seed had before Alpine was rebuilt. */
+  today?: true
 }
 export interface GalaxyAction { kind: 'galaxy'; label: string }
 export type BuildAction = InspectAction | PlaytestAction | GalaxyAction
@@ -60,19 +63,22 @@ export interface BuildFeature {
   actions: readonly [BuildAction, ...BuildAction[]]
 }
 
-const DAY = { 'sun.timeOfDay': 13, 'sun.dayLength': 0 }
-const DUSK = { 'sun.timeOfDay': 17.6, 'sun.dayLength': 0 }
-const NIGHT = { 'sun.timeOfDay': 23, 'sun.dayLength': 0 }
+/**
+ * An hour with the clock running on from it, for what changes with the light. It is the hour all round the planet:
+ * left to itself the sun is elsewhere over each landing pad, and a visit "by day" can open at midnight.
+ */
+const from = (hour: number) => ({ 'sun.timeOfDay': hour, 'sun.spatialScale': 0 })
+/** The same with the clock standing still. */
+const at = (hour: number) => ({ ...from(hour), 'sun.dayLength': 0 })
+const DAY = at(13), DUSK = at(17.6), NIGHT = at(23)
 const world = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: Record<string, ParamValue>, label?: string, switches?: Record<string, string>): PlaytestAction =>
   ({ kind: 'playtest', planet, seed, vehicle, settings, label, switches })
 const study = (section: InspectAction['section'], query: Record<string, string>, label?: string): InspectAction => ({ kind: 'inspect', section, query, label })
 
 const scene = (item: VignetteId): InspectAction => study('Scenes', { item }, 'Inspect')
 /** What has just landed is met on the planet's own public world, where every visitor meets it, in a room apart. */
-const visit = (planet: RecipeId, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>) =>
-  world(planet, canonicalSeed(planet), vehicle, settings, 'Playtest', switches)
-/** An hour with the clock running on from it, for what changes with the light. */
-const from = (hour: number) => ({ 'sun.timeOfDay': hour })
+const visit = (planet: RecipeId, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>): PlaytestAction =>
+  ({ ...world(planet, canonicalSeed(planet), vehicle, { 'world.nameSeed': canonicalNameSeed(planet), ...settings }, 'Playtest', switches), today: true })
 
 export const buildManifest: readonly BuildFeature[] = [
   // Just landed, each with a picture of itself. Move a card below, or drop it, once it is signed off.
@@ -110,13 +116,13 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'capybaras', title: 'Capybaras and their heron', issues: [863, 1065], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'capybaras',
     working: 'A capybara family grazes, naps on the bank and swims in the Mire. A great blue heron rides along on one of them, and holds out its wings to keep its balance.',
     lookFor: ['Stay for two minutes to see the whole round, from grass to nap to swim.', 'Watch the heron land and shift its feet as its ride wades in.'],
-    actions: [scene('capybaras'), visit('swamp', 'buggy', DAY, { meet: 'capybara' })],
+    actions: [scene('capybaras'), visit('swamp', 'buggy', at(10), { meet: 'capybara' })],
   },
   {
     id: 'polar-bears', title: 'Polar bears on Glacial', issues: [1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'polar-bears',
     working: 'A mother leads two cubs along the frozen shore, and a third bear keeps to itself further on. They walk, fish, roll in the snow and slide where the ice lets them.',
     lookFor: ['Park close by and see the mother look from the straggler to you.', 'Follow them out onto the ice and wait for the slide.'],
-    actions: [scene('polar-bears'), visit('ice', 'buggy', DAY, { meet: 'polar-bear' })],
+    actions: [scene('polar-bears'), visit('ice', 'buggy', at(10), { meet: 'polar-bear' })],
   },
   {
     id: 'basalt-tortoises', title: 'Basalt tortoises and cinder moths', issues: [863, 1117], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'basalt-tortoises',
@@ -128,7 +134,7 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'desert-fox', title: 'Fennec fox and jerboa', issues: [863], status: 'Needs Sign-Off', category: 'Creatures', print: 'grove', vignette: 'desert-fox',
     working: 'After dark a fennec fox trots, digs and listens on the Desert’s open sand, while a jerboa bounds back and forth nearby. By day the fox sleeps in a curl.',
     lookFor: ['Stop the engine nearby and watch each ear turn on its own.', 'Stay past sunrise, when it curls up, and see whether a quiet visitor wakes it for a stretch.'],
-    actions: [scene('desert-fox'), visit('desert', 'buggy', from(3))],
+    actions: [scene('desert-fox'), visit('desert', 'buggy', from(22))],
   },
   {
     id: 'redwoods', title: 'Alpine redwoods and weathered granite', issues: [1044, 1033], status: 'Needs Sign-Off', category: 'Vegetation', print: 'grove', vignette: 'redwoods',
@@ -300,11 +306,14 @@ export const buildManifest: readonly BuildFeature[] = [
 export function playtestURL(target: PlaytestAction, entry: URL): URL {
   const url = copyLabVisitSwitches(entry, new URL('/', entry))
   const overrides = Object.entries(target.settings).map(([id, value]) => `${id}=${value}`)
-  url.searchParams.set('world', `${target.planet}.${target.seed}~${overrides.join(',')}`)
+  const code = `${target.planet}.${target.seed}~${overrides.join(',')}`
+  url.searchParams.set('world', target.today ? freshAlpineWorldCode(code) : code)
   url.searchParams.set('room', parallelRoomName())
   url.searchParams.set('vehicle', target.vehicle)
   url.searchParams.set('autoplay', '1')
   for (const [key, value] of Object.entries(target.switches ?? {})) url.searchParams.set(key, value)
+  // A visit that starts beside an animal takes its hour from here, and picks one of its own without it.
+  if (target.switches?.meet) url.searchParams.set('time', String(target.settings['sun.timeOfDay']))
   return url
 }
 
