@@ -267,6 +267,25 @@ let s=cAmt*f32(${CURL_SHAPE_AMP})*(0.25+0.75*t*t*(3.0-2.0*t));
 return pl+vec3<f32>(cv.x,cv.y*f32(${CURL_VERTICAL_SCALE}),cv.z)*s;
 }`)
 
+const cloudSdfStepWgsl = wgslFn(`
+fn cloudSdfStepWgsl(cur:f32,str:f32,gth:f32,st:f32,mL:f32,jit:f32)->vec2<f32>{
+let hi=min(1.0,cur+str);
+let a=cur*(1.0-gth)+gth*cur*cur;
+let b=hi*(1.0-gth)+gth*hi*hi;
+return vec2<f32>(st+mL*mix(a,b,jit),mL*(b-a));
+}`)
+
+const cloudSdfMissWgsl = wgslFn(`
+fn cloudSdfMissWgsl(cur:f32,str:f32,sdfW:f32,sH:f32)->vec3<f32>{
+var nc=cur+str;
+if(sdfW>sH*1.15){
+let sk=min(sdfW-sH,sH*f32(${SDF_MAX_STEP_MULT - 1}));
+let ex=str*(sk/max(sH,1e-3));
+return vec3<f32>(nc+ex,1.0,ex);
+}
+return vec3<f32>(nc,0.0,0.0);
+}`)
+
 const cloudAtlasDirectLook3F16 = wgslFn(`
 fn cloudAtlasDirectLook3F16(
 tauIn:f32,rhoIn:f32,crevasseIn:f32,lowerIn:f32,powderIn:f32,backlitIn:f32,
@@ -673,7 +692,7 @@ export function cloudVolumeStrata(
     s.starlight.set(rgb[0], rgb[1], rgb[2])
     if (look3) {
       cloudUndersideBounce(clouds.look ?? 2, sky, sunDirection.y, [s.sun.x, s.sun.y, s.sun.z], s.night, s.cover, postCloudBounce.value * atmoCap, rgb)
-      s.bounce.set(rgb[0], rgb[1], rgb[2])
+      s.bounce.set(rgb[0] * (s.albedo.x * 0.35 + 0.65), rgb[1] * (s.albedo.y * 0.35 + 0.65), rgb[2] * (s.albedo.z * 0.35 + 0.65))
       cirrus?.refresh(s, source, camY)
     }
     return s
@@ -1164,7 +1183,9 @@ export function cloudVolumeStrata(
   // behind it. Each stands for the stretch up to half way to its neighbours (issue 433).
   const taps: readonly (readonly [number, number])[] = options.lightTaps >= 3 ? [[0.25, 0.575], [0.9, 0.975], [2.2, 1.45]] : [[0.6, 1.2], [2.1, 1.8]]
 
-  const buildVolume = () => {
+  const buildVolume = (_: unknown[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16 && useSdfSkip) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
     If(planetCover.greaterThan(0.001).and(density.greaterThan(0.001)), () => {
       const view = surfaceView ?? getViewPosition(uv(),
@@ -1322,7 +1343,7 @@ export function cloudVolumeStrata(
           const nearGather = hermite(start, 0, 1 / 150).oneMinus().mul(0.55)
           const gather = (options.adaptive ? max(nearGather, 0.25) : nearGather).toVar()
           const bounceTerm: N = look3
-            ? bounce.mul(float(0.65).add(clamp(direction.y.mul(-0.5).add(0.5), 0, 1).mul(0.35))).mul(albedo.mul(0.35).add(0.65)).toVar()
+            ? bounce.mul(float(0.65).add(clamp(direction.y.mul(-0.5).add(0.5), 0, 1).mul(0.35))).toVar()
             : null
           const stepIndex = float(0).toVar()
           const cursor: N = useSdfSkip ? float(0).toVar() : null
@@ -1334,11 +1355,17 @@ export function cloudVolumeStrata(
             If(useSdfSkip ? transmission.lessThan(0.02).or(cursor.greaterThanEqual(1)) : transmission.lessThan(0.02), () => { Break() })
             let stepHere: N
             if (useSdfSkip) {
-              const hi = min(1, cursor.add(stride)).toVar()
-              const a = cloudMarchFraction(cursor, gather).toVar()
-              const b = cloudMarchFraction(hi, gather).toVar()
-              along.assign(start.add(marchLen.mul(mix(a, b, jitter))))
-              stepHere = marchLen.mul(b.sub(a)).toVar()
+              if (useF16) {
+                const st = (cloudSdfStepWgsl({ cur: cursor, str: stride, gth: gather, st: start, mL: marchLen, jit: jitter }) as N).toVar()
+                along.assign(st.x)
+                stepHere = st.y
+              } else {
+                const hi = min(1, cursor.add(stride)).toVar()
+                const a = cloudMarchFraction(cursor, gather).toVar()
+                const b = cloudMarchFraction(hi, gather).toVar()
+                along.assign(start.add(marchLen.mul(mix(a, b, jitter))))
+                stepHere = marchLen.mul(b.sub(a)).toVar()
+              }
             } else if (options.adaptive) {
               const lo = stepIndex.mul(stride).toVar()
               If(lo.greaterThanEqual(1), () => { Break() })
@@ -1462,17 +1489,22 @@ export function cloudVolumeStrata(
                   accumSample()
                 })
               }).Else(() => {
-                cursor.addAssign(stride)
-                const sdfWorld = sample.w
-                If(sdfWorld.greaterThan(stepHere.mul(1.15)), () => {
-                  const skipM = min(sdfWorld.sub(stepHere), stepHere.mul(SDF_MAX_STEP_MULT - 1))
-                  const extraDu = stride.mul(skipM.div(stepHere.max(1e-3))).toVar()
-                  cursor.addAssign(extraDu)
-                  justSkipped.assign(1)
-                  lastSkipDu.assign(extraDu)
-                }).Else(() => {
-                  justSkipped.assign(0)
-                })
+                if (useF16) {
+                  const nx = (cloudSdfMissWgsl({ cur: cursor, str: stride, sdfW: sample.w, sH: stepHere }) as N).toVar()
+                  cursor.assign(nx.x); justSkipped.assign(nx.y); lastSkipDu.assign(nx.z)
+                } else {
+                  cursor.addAssign(stride)
+                  const sdfWorld = sample.w
+                  If(sdfWorld.greaterThan(stepHere.mul(1.15)), () => {
+                    const skipM = min(sdfWorld.sub(stepHere), stepHere.mul(SDF_MAX_STEP_MULT - 1))
+                    const extraDu = stride.mul(skipM.div(stepHere.max(1e-3))).toVar()
+                    cursor.addAssign(extraDu)
+                    justSkipped.assign(1)
+                    lastSkipDu.assign(extraDu)
+                  }).Else(() => {
+                    justSkipped.assign(0)
+                  })
+                }
               })
             } else {
               If(rho.greaterThan(0.001), () => { accumSample() })
@@ -1514,7 +1546,7 @@ export function cloudVolumeStrata(
       })
       if (cirrus) {
         const cirrusJitter = select(temporalJitterU.greaterThan(0.5), cloudMarchJitter(), marchOffset())
-        cirrus.composite(out, origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, cirrusJitter)
+        cirrus.composite(out, origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, cirrusJitter, useF16)
       }
     })
     return out

@@ -10,7 +10,7 @@
  * Only instantiated when `post.cloudLook === 3`; Looks 0..2 emit zero cirrus nodes.
  * Zero new bitmaps: reuses Look 3's shared `shape` and `curl` 3D textures and live `weatherMap`.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, clamp, dot, exp, float, inverseSqrt, length, max, min, mix,
   renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn,
@@ -51,7 +51,8 @@ export const CIRRUS_OPACITY_CAP = 0.62
 
 /** Compact WGSL spherical/flat slab intersection for WebGPU cirrus (keeps mobile f16 well under 50k chars). */
 const cirrusSlabIntervalWgsl = wgslFn(`
-fn cirrusSlabIntervalWgsl(oY:f32,dY:f32,b:f32,r2:f32,R:f32,iR:f32,lo:f32,hi:f32,vL:f32)->vec4<f32>{
+fn cirrusSlabIntervalWgsl(oY:f32,dY:f32,b:f32,r2:f32,R:f32,iR:f32,lo:f32,hi:f32,vL:f32,act:f32)->vec4<f32>{
+if(act<=1e-6){return vec4<f32>(0.0);}
 var st=select(min(vL,22000.0),vL,iR>0.0);
 if(iR>0.0&&dY<0.0){let dp=b*b-(r2-R*R);if(dp>=0.0){let h=-b-sqrt(max(dp,0.0));if(h>0.0){st=min(st,h);}}}
 var s=0.0;var e=0.0;var gs=1e9;var g=0.0;
@@ -64,6 +65,13 @@ if(oY<lo){s=max(s0,iY);}else if(iX>s0&&iX<e0){if(e0>iY){gs=iX;g=iY-iX;}else{e=iX
 }else if(abs(dY)>1e-5){let iy=1.0/dY;let h0=(lo-oY)*iy;let h1=(hi-oY)*iy;s=max(0.0,min(h0,h1));e=min(st,max(h0,h1));}
 else if(oY>=lo&&oY<=hi){e=st;}
 return vec4<f32>(s,min(max(0.0,e-s-g),5400.0),gs,g);
+}`)
+
+const cirrusBlendWgsl = wgslFn(`
+fn cirrusBlendWgsl(o:vec4<f32>,c:vec4<f32>,oY:f32,lo:f32)->vec4<f32>{
+if(c.a<=0.0005){return o;}
+if(oY<lo){let t=max(0.0,1.0-o.a);return vec4<f32>(o.rgb+c.rgb*t,o.a+c.a*t);}
+let t=max(0.0,1.0-c.a);return vec4<f32>(c.rgb+o.rgb*t,c.a+o.a*t);
 }`)
 
 /** Compact WGSL prep for mobile f16: ice phase, weather outflow mid/cirrus amps, and limb vis. */
@@ -209,6 +217,7 @@ export interface VolumetricCirrus {
     seenFrom: N,
     limbRing: N,
     jitter: N,
+    useF16?: boolean,
   ): void
 }
 
@@ -231,22 +240,17 @@ export function createVolumetricCirrus(deps: {
   const steps = deps.reduced ? 3 : 4
   const invSteps = 1 / steps
 
-  const uLow = uniform(CIRRUS_SLAB_LOW_DEFAULT).setGroup(renderGroup)
-  const uHigh = uniform(CIRRUS_SLAB_HIGH_DEFAULT).setGroup(renderGroup)
-  const uInvDepth = uniform(1 / (CIRRUS_SLAB_HIGH_DEFAULT - CIRRUS_SLAB_LOW_DEFAULT)).setGroup(renderGroup)
-  const uMidWeight = uniform(0).setGroup(renderGroup)
-  const uCirrusWeight = uniform(0).setGroup(renderGroup)
-  const uOutflow = uniform(1).setGroup(renderGroup)
-  const uWeather = uniform(1).setGroup(renderGroup)
-  const uCurlAmp = uniform(1).setGroup(renderGroup)
+  const uSlab = uniform(new Vector4(CIRRUS_SLAB_LOW_DEFAULT, CIRRUS_SLAB_HIGH_DEFAULT, 1 / (CIRRUS_SLAB_HIGH_DEFAULT - CIRRUS_SLAB_LOW_DEFAULT), 0.085)).setGroup(renderGroup)
+  const uAmp = uniform(new Vector4(0, 0, 1, 1)).setGroup(renderGroup)
   const uSun = uniform(new Vector3()).setGroup(renderGroup)
+  const uSunAlb = uniform(new Vector3()).setGroup(renderGroup)
   const uDir = uniform(new Vector3(0, 1, 0)).setGroup(renderGroup)
   const uAmbient = uniform(new Vector3()).setGroup(renderGroup)
   const uAurora = uniform(new Vector3()).setGroup(renderGroup)
   const uStarlight = uniform(new Vector3()).setGroup(renderGroup)
+  const uFillAlb = uniform(new Vector3()).setGroup(renderGroup)
   const uNight = uniform(0).setGroup(renderGroup)
   const uFullNightMoon = uniform(0.38).setGroup(renderGroup)
-  const uSunriseGlow = uniform(1).setGroup(renderGroup)
 
   const bounds: CirrusSlabBounds = { low: CIRRUS_SLAB_LOW_DEFAULT, high: CIRRUS_SLAB_HIGH_DEFAULT, depth: 330 }
   const shares = { sun: 0, moon: 0 }
@@ -259,20 +263,20 @@ export function createVolumetricCirrus(deps: {
     const atmo = Math.min(1, source.clouds.atmosphere)
     const active = volAmt > 0.001 && atmo > 0.001 && s.planetCover > 0.001 && s.density > 0.001
     cirrusSlabBounds(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, bounds)
-    uLow.value = bounds.low
-    uHigh.value = bounds.high
-    uInvDepth.value = 1 / Math.max(1, bounds.depth)
+    const curlScale = Math.max(0, Math.min(2, postCloudCurl.value)) * 0.085
+    ;(uSlab.value as Vector4).set(bounds.low, bounds.high, 1 / Math.max(1, bounds.depth), curlScale)
 
     const baseStrength = active ? volAmt * Math.min(1.2, 0.35 + s.planetCover * 0.85) * Math.min(1, s.density * 1.4 + 0.15) * atmo : 0
-    uMidWeight.value = baseStrength * s.strata.mid * Math.max(0, Math.min(2, postCloudMid.value))
-    uCirrusWeight.value = baseStrength * s.strata.cirrus * Math.max(0, Math.min(2, postCloudCirrus.value))
-    uOutflow.value = Math.max(0, Math.min(1, postCloudOutflow.value))
-    uWeather.value = Math.max(0, Math.min(1, postCloudWeather.value))
-    uCurlAmp.value = Math.max(0, Math.min(2, postCloudCurl.value))
+    const midW = baseStrength * s.strata.mid * Math.max(0, Math.min(2, postCloudMid.value))
+    const cirW = baseStrength * s.strata.cirrus * Math.max(0, Math.min(2, postCloudCirrus.value))
+    const outW = Math.max(0, Math.min(1, postCloudOutflow.value)) * Math.max(0, Math.min(1, postCloudWeather.value))
     uNight.value = s.night
     uFullNightMoon.value = fullNightMoonShare(nightClouds.value)
 
-    if (!(uMidWeight.value > 0.001 || uCirrusWeight.value > 0.001)) return
+    if (!(midW > 0.001 || cirW > 0.001)) {
+      ;(uAmp.value as Vector4).set(0, 0, outW, 1)
+      return
+    }
 
     const sky = source.clouds.sky
     const sunDir = source.sunDirection
@@ -280,15 +284,17 @@ export function createVolumetricCirrus(deps: {
     sunVec[0] = sunDir.x; sunVec[1] = sunDir.y; sunVec[2] = sunDir.z
     layerLightShares(sunDir.y, SUN_LIFT.cirrus, shares)
     cirrusSunsetLift(sunDir.y, postCloudSunset.value, liftTint)
-    uSunriseGlow.value = 1 + (Math.max(1, postCloudSunriseGlow.value) - 1) * (sky ? shares.sun : 0)
+    const glow = 1 + (Math.max(1, postCloudSunriseGlow.value) - 1) * (sky ? shares.sun : 0)
+    ;(uAmp.value as Vector4).set(midW, cirW, outW, glow)
 
+    const sunV = uSun.value as Vector3
     if (sky && shares.sun > 0) {
       layerSunlight(sunVec, SUN_LIFT.cirrus, sky.params, postCloudSunset.value, sky.twilight, rgb)
       const k = sky.intensity * shares.sun
       const warm = sky.sunPathTint
       const wk = warm ? 0.55 * shares.sun : 0
       ;(uDir.value as Vector3).copy(sunDir)
-      ;(uSun.value as Vector3).set(
+      sunV.set(
         rgb[0] * k * liftTint[0] * (warm ? 1 + (warm[0] - 1) * wk : 1),
         rgb[1] * k * liftTint[1] * (warm ? 1 + (warm[1] - 1) * wk : 1),
         rgb[2] * k * liftTint[2] * (warm ? 1 + (warm[2] - 1) * wk : 1),
@@ -297,30 +303,76 @@ export function createVolumetricCirrus(deps: {
       const lamp = source.sunColor
       const k = sky ? shares.moon * fullNightMoonShare(nightClouds.value) : fullNightMoonShare(nightClouds.value)
       ;(uDir.value as Vector3).copy(moonDir)
-      ;(uSun.value as Vector3).set((lamp?.r ?? 0) * k, (lamp?.g ?? 0) * k, (lamp?.b ?? 0) * k)
+      sunV.set((lamp?.r ?? 0) * k, (lamp?.g ?? 0) * k, (lamp?.b ?? 0) * k)
     }
+    ;(uSunAlb.value as Vector3).set(sunV.x * s.albedo.x, sunV.y * s.albedo.y, sunV.z * s.albedo.z)
 
     const ambShare = (1 - s.night) + s.night * nightAmbientShare(nightClouds.value)
     const fill = Math.max(0, postCloudFill.value) * ambShare
-    ;(uAmbient.value as Vector3).set(
+    const ambV = uAmbient.value as Vector3
+    ambV.set(
       (s.zenith.x * 0.24 + s.horizon.x * 0.14) * fill,
       (s.zenith.y * 0.24 + s.horizon.y * 0.14) * fill,
       (s.zenith.z * 0.24 + s.horizon.z * 0.14) * fill,
     )
     const bounce = Math.max(0, Math.min(2, postCloudBounce.value))
+    const aurV = uAurora.value as Vector3
     if (sky && bounce > 0) {
-      ;(uAurora.value as Vector3).set(
-        sky.aurora[0] * 0.58 * bounce,
-        sky.aurora[1] * 0.58 * bounce,
-        sky.aurora[2] * 0.58 * bounce,
-      )
+      aurV.set(sky.aurora[0] * 0.58 * bounce, sky.aurora[1] * 0.58 * bounce, sky.aurora[2] * 0.58 * bounce)
     } else {
-      ;(uAurora.value as Vector3).set(0, 0, 0)
+      aurV.set(0, 0, 0)
     }
     const starView = cloudStarlightViewShare(s.night, camY)
     cloudStarlightFill(1, nightClouds.value * postCloudStarlight.value * atmo, starView, rgb)
-    ;(uStarlight.value as Vector3).set(rgb[0] * 1.15, rgb[1] * 1.15, rgb[2] * 1.15)
+    const stV = uStarlight.value as Vector3
+    stV.set(rgb[0] * 1.15, rgb[1] * 1.15, rgb[2] * 1.15)
+    ;(uFillAlb.value as Vector3).set(
+      (ambV.x + aurV.x + stV.x * s.night) * s.albedo.x,
+      (ambV.y + aurV.y + stV.y * s.night) * s.albedo.y,
+      (ambV.z + aurV.z + stV.z * s.night) * s.albedo.z,
+    )
   }
+
+  const marchCirrusReduced = Fn(([origin, direction, viewLen, relSq, b, seenFrom, jitter]: N[], builder: N) => {
+    const useF16 = useShaderF16(builder)
+    if (useF16) enableF16(builder)
+    const out = vec4(0, 0, 0, 0).toVar()
+    const hit = (cirrusSlabIntervalWgsl({
+      oY: origin.y, dY: direction.y, b, r2: relSq, R: deps.radius, iR: deps.invR,
+      lo: uSlab.x, hi: uSlab.y, vL: viewLen, act: uAmp.x.add(uAmp.y).mul(seenFrom),
+    }) as N).toVar()
+    If(hit.y.greaterThan(1), () => {
+      const stepDist = hit.y.mul(invSteps).toVar()
+      const midPos = origin.add(direction.mul(hit.x.add(hit.y.mul(0.5)))).toVar()
+      const gMid = (cirrusGeoPointWgsl({ pt: midPos, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR }) as N).toVar()
+      const w0 = deps.weatherNode.sample(gMid.xy.mul(deps.invTileSize).add(0.5).sub(vec2(CIRRUS_NEAR, 0))).level(float(0))
+      const prep = (cirrusPrepF16({
+        cosA: dot(direction, uDir), w: w0, mW: uAmp.x, cW: uAmp.y, outW: uAmp.z, farF: gMid.w, gGlow: uAmp.w,
+      }) as N).toVar()
+      const directCol = uSunAlb.mul(prep.x).toVar()
+      const trans = float(1).toVar()
+      const radAcc = vec3(0).toVar()
+      const driftC = deps.driftTile.mul(1.35).toVar()
+      const ev = deps.evolve.mul(0.005)
+      Loop({ start: 0, end: steps, type: 'int', condition: '<', name: 'cirrusStep' } as never, ({ cirrusStep }: N) => {
+        const along = hit.x.add(float(cirrusStep).add(jitter).mul(stepDist)).toVar()
+        const d = along.add(select(along.greaterThan(hit.z), hit.w, float(0))).toVar()
+        const gPt = (cirrusGeoPointWgsl({ pt: origin.add(direction.mul(d)), oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR }) as N).toVar()
+        const u = gPt.z.sub(uSlab.x).mul(uSlab.z).toVar()
+        If(d.greaterThan(CIRRUS_NEAR_FADE_START).and(u.greaterThan(0)).and(u.lessThan(1)), () => {
+          const cRgb = deps.curlNode.sample(vec3(gPt.x.mul(deps.tileScale).mul(0.55).add(driftC.x), u.mul(0.35).add(ev), gPt.y.mul(deps.tileScale).mul(0.55).add(driftC.y))).level(float(0)).rgb
+          const sh = deps.shapeNode.sample(cirrusStepUvwWgsl({ pXZ: gPt.xy, u, ev, tS: deps.tileScale, dC: driftC, cRgb, cS: uSlab.w })).level(float(0))
+          const aStep = (cirrusStepEvalF16({ sh, uIn: u, mA: prep.y, cA: prep.z, sD: stepDist, d }) as N).toVar()
+          radAcc.addAssign(uFillAlb.add(directCol.mul(u.mul(0.55).add(0.45))).mul(aStep).mul(trans))
+          trans.mulAssign(float(1).sub(aStep))
+        })
+      })
+      const rawA = float(1).sub(trans).toVar()
+      const outA = min(rawA.mul(seenFrom), float(CIRRUS_OPACITY_CAP))
+      out.assign(vec4(radAcc.mul(outA.div(rawA.max(1e-4))), outA))
+    })
+    return out
+  })
 
   const marchCirrus = Fn(([
     origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, jitter,
@@ -328,7 +380,7 @@ export function createVolumetricCirrus(deps: {
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
-    const totalWeight = uMidWeight.add(uCirrusWeight).toVar()
+    const totalWeight = uAmp.x.add(uAmp.y).toVar()
     If(totalWeight.greaterThan(0.001).and(seenFrom.greaterThan(0.001)), () => {
       const vis = float(seenFrom).toVar()
       const cStart = float(0).toVar(), effLen = float(0).toVar()
@@ -336,7 +388,7 @@ export function createVolumetricCirrus(deps: {
       if (useF16) {
         If(vis.greaterThan(0.001), () => {
           const hit = (cirrusSlabIntervalWgsl({
-            oY: origin.y, dY: direction.y, b, r2: relSq, R: deps.radius, iR: deps.invR, lo: uLow, hi: uHigh, vL: viewLen,
+            oY: origin.y, dY: direction.y, b, r2: relSq, R: deps.radius, iR: deps.invR, lo: uSlab.x, hi: uSlab.y, vL: viewLen, act: float(1),
           }) as N).toVar()
           cStart.assign(hit.x); effLen.assign(hit.y); cGapStart.assign(hit.z); cGap.assign(hit.w)
         })
@@ -356,14 +408,14 @@ export function createVolumetricCirrus(deps: {
         const cEnd = float(0).toVar()
         If(vis.greaterThan(0.001), () => {
           If(deps.invR.greaterThan(0), () => {
-            const outer = deps.sphereHitsFrom(b, relSq, deps.radius.add(uHigh)).toVar()
+            const outer = deps.sphereHitsFrom(b, relSq, deps.radius.add(uSlab.y)).toVar()
             const s0 = max(0, outer.x).toVar(), e0 = min(stop, outer.y).toVar()
             cStart.assign(s0); cEnd.assign(e0)
-            If(origin.y.lessThan(uLow), () => {
-              cStart.assign(max(s0, deps.sphereHitsFrom(b, relSq, deps.radius.add(uLow)).y))
+            If(origin.y.lessThan(uSlab.x), () => {
+              cStart.assign(max(s0, deps.sphereHitsFrom(b, relSq, deps.radius.add(uSlab.x)).y))
             })
-            If(origin.y.greaterThanEqual(uLow), () => {
-              const inner = deps.sphereHitsFrom(b, relSq, deps.radius.add(uLow)).toVar()
+            If(origin.y.greaterThanEqual(uSlab.x), () => {
+              const inner = deps.sphereHitsFrom(b, relSq, deps.radius.add(uSlab.x)).toVar()
               If(inner.y.greaterThanEqual(inner.x).and(inner.x.greaterThan(s0)).and(inner.x.lessThan(e0)), () => {
                 If(e0.greaterThan(inner.y), () => { cGapStart.assign(inner.x); cGap.assign(inner.y.sub(inner.x)) })
                   .Else(() => { cEnd.assign(inner.x) })
@@ -372,11 +424,11 @@ export function createVolumetricCirrus(deps: {
           }).Else(() => {
             If(abs(direction.y).greaterThan(1e-5), () => {
               const invY = float(1).div(direction.y).toVar()
-              const h0 = uLow.sub(origin.y).mul(invY).toVar()
-              const h1 = uHigh.sub(origin.y).mul(invY).toVar()
+              const h0 = uSlab.x.sub(origin.y).mul(invY).toVar()
+              const h1 = uSlab.y.sub(origin.y).mul(invY).toVar()
               cStart.assign(max(0, min(h0, h1))); cEnd.assign(min(stop, max(h0, h1)))
             }).Else(() => {
-              If(origin.y.greaterThanEqual(uLow).and(origin.y.lessThanEqual(uHigh)), () => { cEnd.assign(stop) })
+              If(origin.y.greaterThanEqual(uSlab.x).and(origin.y.lessThanEqual(uSlab.y)), () => { cEnd.assign(stop) })
             })
           })
         })
@@ -388,99 +440,59 @@ export function createVolumetricCirrus(deps: {
         const midDist = cStart.add(effLen.mul(0.5)).toVar()
         const midPos = origin.add(direction.mul(midDist)).toVar()
 
-        let directCol: N
-        let baseAmb: N
-        let midAmp: N
-        let cirAmp: N
-        if (useF16 && deps.reduced) {
+        const sunAtSlab = float(0).toVar()
+        If(terminatorOn, () => {
+          sunAtSlab.assign(drawnSunHeight(midPos.sub(deps.centre).normalize()).add(SUN_LIFT.cirrus))
+        })
+        const lit = placeLight(sunAtSlab, uSun, uDir, uFullNightMoon)
+        const slabSun = lit.sunlight.toVar()
+        const slabDir = lit.toward
+        const slabNight = select(terminatorOn, lit.night, uNight).toVar()
+        const cos = dot(direction, slabDir).toVar()
+        const gDen = max(1e-4, float(1 + 0.72 * 0.72).sub(cos.mul(2 * 0.72)))
+        const invG = inverseSqrt(gDen).toVar()
+        const icePhase = min(PHASE_CAP, float(1 - 0.72 * 0.72).mul(invG).mul(invG).mul(invG)).mul(0.11).add(0.16)
+        const directCol = slabSun.mul(uAmp.w).mul(icePhase).toVar()
+        const baseAmb = uAmbient.mul(lit.ambient).add(uAurora).add(uStarlight.mul(slabNight)).toVar()
+
+        const midHoriz = midPos.xz.toVar()
+        const farFade = float(1).toVar()
+        if (useF16) {
           const gMid = (cirrusGeoPointWgsl({
             pt: midPos, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR,
           }) as N).toVar()
-          const w0 = deps.weatherNode.sample(gMid.xy.mul(deps.invTileSize).add(0.5).sub(vec2(CIRRUS_NEAR, 0))).level(float(0))
-          const prep = (cirrusPrepF16({
-            cosA: dot(direction, uDir), w: w0, mW: uMidWeight, cW: uCirrusWeight,
-            outW: uOutflow.mul(uWeather), farF: gMid.w, gGlow: uSunriseGlow,
-          }) as N).toVar()
-          directCol = uSun.mul(prep.x).toVar()
-          baseAmb = uAmbient.add(uAurora).add(uStarlight.mul(uNight)).toVar()
-          midAmp = prep.y
-          cirAmp = prep.z
+          midHoriz.assign(gMid.xy)
+          farFade.assign(gMid.w)
         } else {
-          let slabSun: N
-          let slabDir: N
-          let slabNight: N
-          let slabAmbMul: N
-          if (deps.reduced) {
-            slabSun = uSun
-            slabDir = uDir
-            slabNight = uNight
-            slabAmbMul = float(1)
-          } else {
-            const sunAtSlab = float(0).toVar()
-            If(terminatorOn, () => {
-              sunAtSlab.assign(drawnSunHeight(midPos.sub(deps.centre).normalize()).add(SUN_LIFT.cirrus))
-            })
-            const lit = placeLight(sunAtSlab, uSun, uDir, uFullNightMoon)
-            slabSun = lit.sunlight.toVar()
-            slabDir = lit.toward
-            slabNight = select(terminatorOn, lit.night, uNight).toVar()
-            slabAmbMul = lit.ambient
-          }
-          const cos = dot(direction, slabDir).toVar()
-          const gDen = max(1e-4, float(1 + 0.72 * 0.72).sub(cos.mul(2 * 0.72)))
-          const invG = inverseSqrt(gDen).toVar()
-          const icePhase = min(PHASE_CAP, float(1 - 0.72 * 0.72).mul(invG).mul(invG).mul(invG)).mul(0.11).add(0.16)
-          directCol = slabSun.mul(uSunriseGlow).mul(icePhase).toVar()
-          baseAmb = uAmbient.mul(slabAmbMul).add(uAurora).add(uStarlight.mul(slabNight)).toVar()
-
-          const midHoriz = midPos.xz.toVar()
-          const farFade = float(1).toVar()
-          if (useF16) {
-            const gMid = (cirrusGeoPointWgsl({
-              pt: midPos, oXZ: origin.xz, ce: deps.centre, R: deps.radius, iR: deps.invR,
-            }) as N).toVar()
-            midHoriz.assign(gMid.xy)
-            farFade.assign(gMid.w)
-          } else {
-            If(deps.invR.greaterThan(0), () => {
-              const rad = midPos.sub(deps.centre).toVar()
-              const rSq = dot(rad, rad).max(1e-8).toVar()
-              const invLen = inverseSqrt(rSq).toVar()
-              const nVec = rad.mul(invLen).toVar()
-              const s2 = dot(nVec.xz, nVec.xz)
-              midHoriz.assign(origin.xz.add(nVec.xz.mul(geodesicTangentFactorNode(s2).mul(deps.radius))))
-              farFade.assign(smoothstep(CIRRUS_FAR_COS_TO, CIRRUS_FAR_COS_FROM, nVec.y))
-            })
-          }
-          const place01 = midHoriz.mul(deps.invTileSize).add(0.5).toVar()
-          const outW = uOutflow.mul(uWeather).toVar()
-          const midCoup = float(1).toVar()
-          const cirCoup = float(1).toVar()
-          if (deps.reduced) {
-            const w0 = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
-            const storm = clamp(w0.g.mul(2).sub(1), 0, 1)
-            midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(w0.a, w0.r.mul(storm)).mul(1.7)), 0, 1), outW))
-            cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(w0.r.mul(max(storm, w0.b.mul(0.6))).mul(2.2)), 0, 1), outW))
-          } else {
-            const wNear = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
-            const wFar = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_FAR, 0))).level(float(0)).toVar()
-            const wMid = deps.weatherNode.sample(place01.sub(vec2(MID_LEE, 0))).level(float(0)).toVar()
-            const midStorm = wMid.r.mul(clamp(wMid.g.mul(2).sub(1), 0, 1))
-            midCoup.assign(mix(float(1), clamp(float(MID_FLOOR).add(max(wMid.a, midStorm).mul(1.7)), 0, 1), outW))
-            const cirSrcNear = wNear.r.mul(max(clamp(wNear.g.mul(2).sub(1), 0, 1), wNear.b.mul(0.6)))
-            const cirSrcFar = wFar.r.mul(max(clamp(wFar.g.mul(2).sub(1), 0, 1), wFar.b.mul(0.6)))
-            cirCoup.assign(mix(float(1), clamp(float(CIRRUS_FLOOR).add(max(cirSrcNear, cirSrcFar.mul(0.8)).mul(2.2)), 0, 1), outW))
-          }
-          midAmp = uMidWeight.mul(midCoup).mul(farFade).toVar()
-          cirAmp = uCirrusWeight.mul(cirCoup).mul(farFade).toVar()
+          If(deps.invR.greaterThan(0), () => {
+            const rad = midPos.sub(deps.centre).toVar()
+            const rSq = dot(rad, rad).max(1e-8).toVar()
+            const invLen = inverseSqrt(rSq).toVar()
+            const nVec = rad.mul(invLen).toVar()
+            const s2 = dot(nVec.xz, nVec.xz)
+            midHoriz.assign(origin.xz.add(nVec.xz.mul(geodesicTangentFactorNode(s2).mul(deps.radius))))
+            farFade.assign(smoothstep(CIRRUS_FAR_COS_TO, CIRRUS_FAR_COS_FROM, nVec.y))
+          })
         }
+        const place01 = midHoriz.mul(deps.invTileSize).add(0.5).toVar()
+        const outW = uAmp.z
+        const wNear = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_NEAR, 0))).level(float(0)).toVar()
+        const wFar = deps.weatherNode.sample(place01.sub(vec2(CIRRUS_FAR, 0))).level(float(0)).toVar()
+        const wMid = deps.weatherNode.sample(place01.sub(vec2(MID_LEE, 0))).level(float(0)).toVar()
+        const midStorm = wMid.r.mul(clamp(wMid.g.mul(2).sub(1), 0, 1))
+        const midCoup = mix(float(1), clamp(float(MID_FLOOR).add(max(wMid.a, midStorm).mul(1.7)), 0, 1), outW)
+        const cirSrcNear = wNear.r.mul(max(clamp(wNear.g.mul(2).sub(1), 0, 1), wNear.b.mul(0.6)))
+        const cirSrcFar = wFar.r.mul(max(clamp(wFar.g.mul(2).sub(1), 0, 1), wFar.b.mul(0.6)))
+        const cirCoup = mix(float(1), clamp(float(CIRRUS_FLOOR).add(max(cirSrcNear, cirSrcFar.mul(0.8)).mul(2.2)), 0, 1), outW)
+        const midAmp = uAmp.x.mul(midCoup).mul(farFade).toVar()
+        const cirAmp = uAmp.y.mul(cirCoup).mul(farFade).toVar()
 
         const trans = float(1).toVar()
         const radAcc = vec3(0).toVar()
         const driftC = deps.driftTile.mul(1.35).toVar()
         const driftM = deps.driftTile.mul(1.12).toVar()
         const ev = deps.evolve.mul(0.005)
-        const curlScale = uCurlAmp.mul(0.085).toVar()
+        const curlScale = uSlab.w
 
         Loop({ start: 0, end: steps, type: 'int', condition: '<', name: 'cirrusStep' } as never, ({ cirrusStep }: N) => {
           If(trans.lessThan(1 - CIRRUS_OPACITY_CAP), () => { Break() })
@@ -509,7 +521,7 @@ export function createVolumetricCirrus(deps: {
                 pXZ.assign(origin.xz.add(nVec.xz.mul(geodesicTangentFactorNode(s2).mul(deps.radius))))
               })
             }
-            const u = alt.sub(uLow).mul(uInvDepth).toVar()
+            const u = alt.sub(uSlab.x).mul(uSlab.z).toVar()
             If(u.greaterThan(0).and(u.lessThan(1)), () => {
               const aStep = float(0).toVar()
               if (useF16) {
@@ -581,10 +593,16 @@ export function createVolumetricCirrus(deps: {
     seenFrom: N,
     limbRing: N,
     jitter: N,
+    useF16 = false,
   ) => {
+    if (deps.reduced && useF16) {
+      const cir = marchCirrusReduced(origin, direction, viewLen, relSq, b, seenFrom, jitter)
+      out.assign(cirrusBlendWgsl({ o: out, c: cir, oY: origin.y, lo: uSlab.x }))
+      return
+    }
     const cir = marchCirrus(origin, direction, viewLen, relSq, b, orbitBlend, seenFrom, limbRing, jitter).toVar()
     If(cir.a.greaterThan(0.0005), () => {
-      If(origin.y.lessThan(uLow), () => {
+      If(origin.y.lessThan(uSlab.x), () => {
         const deckTrans = float(1).sub(out.a).max(0)
         out.assign(vec4(out.rgb.add(cir.rgb.mul(deckTrans)), out.a.add(cir.a.mul(deckTrans))))
       }).Else(() => {
