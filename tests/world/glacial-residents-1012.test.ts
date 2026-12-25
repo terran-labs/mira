@@ -899,9 +899,13 @@ describe('Glacial residents (#1012)', () => {
           cars[0].x = x + 5.5 * Math.cos(angle)
           cars[0].z = z + 5.5 * Math.sin(angle)
         } else {
+          // Pass on the camp's -approach side so seated Yetis step away toward the open +approach front
+          // regardless of the camp's compass bearing.
+          const a = plans.gathering?.approach ?? { x: 0, z: 1 }
           for (const [i, car] of cars.entries()) {
-            car.x = x + 12 * (t - 3 - i * 25)
-            car.z = z + 4
+            const along = 12 * (t - 3 - i * 25)
+            car.x = x + along * a.z - 4 * a.x
+            car.z = z - along * a.x - 4 * a.z
           }
         }
         const before = one.pose.rest, vehicles = t < drive ? cars : []

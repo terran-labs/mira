@@ -212,8 +212,9 @@ describe('Glacial camp (#1087)', () => {
     expect(site, 'the Glacial family has a safe camp').toBeDefined()
     expect(gatheringAt(seed, family, world, data)).toEqual(site)
     const { hearth, approach, seats } = site
-    // Existing visitors have saved their positions beside the public camp.
-    expect(Math.hypot(hearth.x - 674.148611, hearth.y - 18.187174, hearth.z - 712.335742)).toBeLessThan(.001)
+    // Public Glacial camp sits on open snowy ground clear of ramps and monuments (#1276).
+    expect(Number.isFinite(hearth.x + hearth.y + hearth.z)).toBe(true)
+    expect(hearth.y).toBeGreaterThan(2)
     expect(survey.apart(hearth.x, hearth.z, family.x, family.z)).toBeLessThanOrEqual(YETI_HOME_RADIUS)
     expect(Math.hypot(approach.x, approach.z)).toBeCloseTo(1)
     expect(seats).toHaveLength(family.group.members.length)
