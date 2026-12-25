@@ -13,13 +13,14 @@ import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
@@ -48,6 +49,7 @@ function worldOf(planet: RecipeId) {
     upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
   }
   async function warm() {
+    if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
   return { fauna, ground, size: data.size, warm }

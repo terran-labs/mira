@@ -11,6 +11,7 @@ import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
+import { plantedTropicFlora } from '../../terrain/tropicFlora/tropicLayout'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { isTropicSea } from '../seaFauna/world'
@@ -38,10 +39,12 @@ function create(ctx: WorldFaunaContext) {
   }
 
   // Flora warms first under the cover. In play its settle listener replaces
-  // the layout before our next frame. A world without plants needs no map.
+  // the layout before our next frame. If entry timed out, retry until the
+  // map exists so every client rules out the same trees.
   function prepare() {
     const target = settled
     if (!current(target) || sea === target) return pending
+    if (!plantedTropicFlora(data, target)) return
     const job = ++revision
     sea = target
     shore = undefined

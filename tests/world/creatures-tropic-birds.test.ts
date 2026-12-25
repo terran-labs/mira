@@ -164,9 +164,17 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
       expect(probes).toBe(original)
     }
     snapSeaLevel()
+    // A late plant map must hold the search without starting a layout scan.
+    birds.update(4.41)
+    await birds.prepare()
+    expect(plantedTropicFlora(ctx.data, startSea + 5)).toBeUndefined()
+    expect(probes).toBe(original)
+    expect(list()).toEqual([])
+    tropicFloraAt(ctx.data, startSea + 5)
     // A second drag before the next animation frame cancels this search.
     birds.update(4.45)
     const stale = birds.prepare()
+    expect(stale).toBeDefined()
     params.set(worldLavaAltitude.def.id, startSea + 3)
     await stale
     expect(probes).toBe(original)
@@ -177,7 +185,6 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     expect(probes).toBe(original)
     expect(list()).toEqual([])
     await birds.prepare()
-    expect(plantedTropicFlora(ctx.data, startSea + 5)).toBeUndefined()
     expect(probes).toBeGreaterThan(original)
     const flooded = probes
     expect(list()).toEqual([])
@@ -192,6 +199,12 @@ it('finds each bird before drawing, even across the seam, and holds the flying b
     camera.updateMatrixWorld(true)
     birds.update(5)
     await birds.prepare()
+    expect(birds.plan()).toBeUndefined()
+    expect(probes).toBe(flooded)
+    tropicFloraAt(ctx.data, startSea)
+    birds.update(5.5)
+    await birds.prepare()
+    expect(birds.plan()?.park).toEqual(park)
     birds.update(6)
     expect(first.visible).toBe(false)
     expect(list()).toEqual([])
