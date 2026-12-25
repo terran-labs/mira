@@ -416,29 +416,45 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         (chip ? 0.012 + 0.024 * rand(4) ** 2 : 0.038 + 0.05 * rand(4) ** 2) * (1.2 - run * 0.68)
       if (Math.hypot(u, v) + radius * 1.6 > 1.97) continue
       const px = u * height / site.sx, pz = localZ(v)
-      const thickness = summit * Math.min(1 - beds[5], radius * (0.62 + 0.55 * rand(5)))
+      const thickness = summit * Math.min(slab ? 1 - beds[5] : 0.8 / height, radius * (0.62 + 0.55 * rand(5)))
       const base = Math.max(ground(px, pz), seat(u, v)) - thickness * (0.24 + 0.25 * rand(6))
       const yaw = (rand(7) - 0.5) * 1.83
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const lean = (rand(8) - 0.5) * 0.54
       const drag = direction * (0.18 + rand(9) * 0.57)
       const first = vertices.length / 3
-      const corners = lod === 2 || chip ? 3 : slab ? 6 : 4
-      // Two freshly broken corners interrupt the longer sides of a
-      // bed. The short upper bevel leaves a flat, tilted crown.
+      // Trade the six-sided slab's cap centres and clipped corners for
+      // two partings in the wall's colour. Five rows of four vertices
+      // still make 36 triangles. Only the far corner wears back.
+      const banded = !lod && thickness * site.sy > 0.8
+      const corners = lod === 2 || chip ? 3 : slab && !banded ? 6 : 4
       const cut = 0.18 + 0.54 * rand(10)
       const plan = corners === 6 ? [[-1, -1 + cut], [-1 + cut, -1], [1, -0.84], [1, 0.32], [0.54, 1], [-0.91, 1]] :
         corners === 4 ? [[-1, -0.85], [1, -1], [0.67, 1], [-0.85, 0.64]] : [[-1, -0.74], [1, -0.51], [-0.28, 1]]
       const depth = 0.48 + 0.33 * rand(11)
-      const levels = lod === 2 ? [0.42] : slab && !lod ? [0, 0.87, 1] : [0, 1]
+      const levels = banded ? [0, 0.51, 0.62, 0.84, 1] : lod === 2 ? [0.42] : slab && !lod ? [0, 0.87, 1] : [0, 1]
       for (const h of levels) for (let k = 0; k < corners; k++) {
-        const scale = radius * (1 - (h === 1 ? 0.08 + rand(12 + k) * 0.17 : 0))
+        const bevel = h === 1 && (!banded || k === 2)
+        const scale = radius * (1 - (bevel ? 0.08 + rand(12 + k) * 0.17 : 0))
         const a = (plan[k][0] + 0.21 * (rand(20 + k) - 0.5)) * scale
         const b = (plan[k][1] + 0.23 * (rand(30 + k) - 0.5)) * depth * scale
         const dx = c * a - s * b, dz = s * a + c * b
         const y = base + thickness * (h + (rand(40 + k) - 0.5) * (slab ? 0.11 : 0.42))
-        point(px + dx * height / site.sx, y + (a * lean - dz * drag) * summit,
-          pz + localZ(dz), 0.58 + 0.42 * h, 1, 0, 0.55 * h)
+        const light = banded ? (h === 0.51 ? 0.4 : h === 0.84 ? 0.52 : 0.98) : 0.58 + 0.42 * h
+        const bx = px + dx * height / site.sx, bz = pz + localZ(dz)
+        let by = y + (a * lean - dz * drag) * summit
+        if (banded && !h) by = Math.min(by, Math.max(ground(bx, bz), seat(u + dx, v + dz)) - 0.06 * thickness)
+        point(bx, by, bz, light, 1, 0, 0.55 * h)
+      }
+      if (banded) {
+        const top = first + 16
+        indices.push(first, first + 1, first + 2, first, first + 2, first + 3,
+          top, top + 2, top + 1, top, top + 3, top + 2)
+        for (let a = first; a < top; a++) {
+          const b = (a - first) % 4 === 3 ? a - 3 : a + 1
+          indices.push(a, a + 4, b, b, a + 4, b + 4)
+        }
+        continue
       }
       point(px, base - thickness * 0.12, pz, 0.5, 1)
       point(px, base + thickness * 1.02, pz, 1, 0.65, 0, 0.48)
