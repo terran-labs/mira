@@ -153,6 +153,41 @@ test('at most 10 messages leave in a minute and 12 jobs in a message, and the re
   turn(); assert.equal(messages().length, 14); assert.deepEqual(record().waiting, [])
 }))
 
+// Bug: Vorteo took 20 messages in the minutes before two restarts on one evening and lost them, and the log said "Handed to Vorteo".
+test('what was handed over in the four minutes before a restart of Vorteo is sent once more, and only once', () => world(({ out, state, queue, vorteo, SEND, thread, tool, turn, messages, record, start }) => {
+  for (let n = 1; n <= 12; n++) thread(n)
+  const REPEAT = `Possible repeat after Vorteo restart. ${FIRST}`, began = (at) => writeFileSync(join(state, 'paseo.pid'), JSON.stringify({ pid: 1, startedAt: new Date(at).toISOString() }))
+  const change = (over) => writeFileSync(join(out, 'state.json'), JSON.stringify({ ...record(), sentAt: [], ...over })), aged = (...ages) => change({ handed: record().handed.map((h, i) => ({ ...h, at: Date.now() - ages[i] })) })
+  const since = (n) => messages().slice(n).map((m) => [m.to, m.text[0] === REPEAT, m.text.filter((l) => l.startsWith('Job')).map((l) => l.split('-')[1]).join()])
+  began(Date.now() - 3_600_000); start()
+  queue([job(1, id(1)), job(2, id(2)), job(3, id(3)), job(4, id(3))], 14); turn(); assert.equal(messages().length, 3)
+  queue([], 14); assert.equal(turn(), '', 'no restart, no repeat')
+  // The first was handed over long before the restart, the last after it. Only the middle one can be lost.
+  aged(400_000, 200_000, 10_000); began(Date.now() - 60_000)
+  queue([job(5, id(2))], 15); const said = turn()
+  assert.match(said, /^Vorteo restarted at .* and may have lost these, so they are sent once more: 1224-2-run-aaaaaaaaa\.\n/); assert.match(said, new RegExp(`Handed to Vorteo for ${id(2)} once more: 1224-2-run-aaaaaaaaa,`))
+  assert.deepEqual(since(3).sort(), [[id(2), false, '5'], [id(2), true, '2']])
+  queue([], 15); assert.equal(turn(), ''); assert.equal(messages().length, 5)
+  // A second restart: a repeat is not repeated, the job handed over since the first is. The turn is killed right after that left.
+  assert.deepEqual(record().handed.map((h) => h.jobs[0].id.split('-')[1]), ['3', '5'])
+  aged(300_000, 30_000); began(Date.now() - 1000); vorteo(`${SEND}; kill -9 $PPID`); assert.equal(tool('run', '--sender', ME).signal, 'SIGKILL')
+  vorteo(); assert.match(turn(), /^MAYBE LOST: a turn stopped while it told/); assert.deepEqual(since(5), [[id(2), true, '5']])
+  // Ten a minute, repeats too.
+  change({}); queue(Array.from({ length: 8 }, (_, i) => job(20 + i, id(i + 5))), 30); turn(); assert.equal(messages().length, 14)
+  queue([job(40, id(1)), job(41, id(2)), job(42, id(3))], 40); began(Date.now()); turn(); assert.equal(messages().length, 16)
+  change({}); queue([], 40); turn(); assert.equal(messages().length, 14 + 3 + 8); assert.deepEqual(record().waiting, [])
+}))
+
+// Bug this guards: the first turn of a new version, or a start time that cannot be read, taken for a restart.
+test('without an earlier start time to compare with nothing is repeated', () => world(({ out, state, queue, thread, turn, messages, record, start }) => {
+  thread(1); start(); queue([job(1, id(1))], 11); turn(); queue([], 11)
+  const pid = join(state, 'paseo.pid'), began = (at) => writeFileSync(pid, JSON.stringify({ startedAt: new Date(at).toISOString() }))
+  began(Date.now()); assert.equal(turn(), '')
+  const { vorteo, handed, ...old } = record(); writeFileSync(join(out, 'state.json'), JSON.stringify(old)); assert.equal(turn(), '') // written by the version before
+  queue([job(2, id(1))], 12); turn(); queue([], 12)
+  writeFileSync(pid, '{"pid":'); assert.equal(turn(), ''); rmSync(pid); assert.equal(turn(), ''); assert.equal(messages().length, 2)
+}))
+
 test('while a release holds this Mac it does nothing, and what ended meanwhile is told afterwards', () => world(({ dir, queue, thread, turn, called, messages, start }) => {
   thread(1); start(); queue([job(1, id(1))], 11)
   const hold = join(dir, 'hold'), gate = (pid) => writeFileSync(hold, `${pid}\ngate\n`)

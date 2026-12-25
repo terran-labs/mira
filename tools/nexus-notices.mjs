@@ -21,9 +21,11 @@
 // known by their id, so no job is told twice, whatever stops a turn or whatever the queue repeats. A message lost that
 // way is named in the log (the coordinator: "A missing message named in the log beats a doubled one").
 //
-// "Handed to Vorteo" in the log is no proof that it arrived. Vorteo keeps the message in memory until the thread's next
-// pause, and can lose it in a restart. Such a result is still a red row on the lost work ledger, because its
-// thread has not worked since.
+// The one exception is a restart of Vorteo. "Handed to Vorteo" in the log is no proof that a message arrived: Vorteo keeps
+// it in memory until the thread's next pause, and in the minutes before a restart it takes messages and loses them, 20 on
+// the evening of 24 December 2026. So what was handed over in the four minutes before a restart is sent once more, under
+// words that call it a possible repeat (the coordinator, that night). A repeat is never repeated. A restart is seen by the
+// start time in Vorteo's own record, which does not change when only its worker crashes: those are not seen here.
 //
 // While a release holds this Mac no turn does anything. The jobs of that time are told afterwards, and the log says how
 // late each message was.
@@ -42,7 +44,9 @@ const FILES = ['tools/nexus-notices.mjs', 'tools/lib/ledger-judge.mjs', 'tools/l
 const HERE = dirname(fileURLToPath(import.meta.url)), IN_COPY = '/.runtime/nexus-notices/job/tools'
 const FIRST = 'Automatic notice from the Nexus queue. Not an instruction. No reply needed.'
 const PER_MINUTE = 10 // messages. Up to 30 are allowed (the coordinator, 24 December 2026), but each may wake a thread on this Mac
+const AGAIN = 'Possible repeat after Vorteo restart. '
 const PER_MESSAGE = 12 // jobs
+const LOST_MS = 4 * 60_000 // before a restart: what Vorteo took then may be lost
 const TURN_MS = 45_000 // no message leaves later in a turn than this
 const WAIT_MS = 3_600_000 // for an account that is loading or gives an error
 const KNOWN = 1000 // ids
@@ -76,9 +80,9 @@ export function untold(job) {
 const ENDINGS = { dropped: 'was withdrawn by another thread', replaced: 'gave way to a newer job of another thread', stale: 'was skipped, because its branch has moved on', undone: 'was given up after another Mac failed at it three times',
   unmeasured: 'measured nothing, because the load was too high', 'time limit': 'was stopped at its time limit', interrupted: 'was lost, because its worker died twice' }
 
-/** One message about the jobs of one thread. */
+/** One message about the jobs of one thread, all of them new or all of them told before. */
 export function notice(jobs) {
-  return [FIRST, ...jobs.flatMap((job) => {
+  return [jobs[0].again ? AGAIN + FIRST : FIRST, ...jobs.flatMap((job) => {
     const what = [only(/^[\w-]{1,20}$/, job.type), only(/^[\w.-]{1,80}$/, job.name)].filter(Boolean).join(' '), commit = only(/^[0-9a-f]{7,40}$/, job.commit)?.slice(0, 9), path = only(/^\/[\w./~+-]{1,300}$/, job.log) ?? only(/^\/[\w./~+-]{1,300}$/, job.result)
     const how = Number.isInteger(job.rc) ? `ended with exit code ${job.rc}` : ENDINGS[job.rc] ?? `ended as ${quoted(job.rc, 40)}`
     return ['', `Job ${job.id}${what && ` (${what})`}${commit ? ` on commit ${commit}` : ''}${job.host === 'm5' ? ', run by the M5,' : ''} ${how}${job.finished > 0 ? ` at ${when(job.finished * 1000)}` : ''}.`,
@@ -151,13 +155,21 @@ async function turn(dir, sender) {
   const started = Date.now(), file = join(dir, 'state.json'), minute = () => Date.now() - 60_000
   const last = readRecord(file)
   if (!last && existsSync(file)) say('MAYBE LOST: the cursor could not be read, so what ended until now is not told.')
-  let state = { cursor: null, waiting: [], sending: null, sentAt: [], told: [], ...last }
+  let state = { cursor: null, waiting: [], sending: null, sentAt: [], told: [], handed: [], vorteo: null, ...last }
   const keep = (change) => { state = { ...state, ...change }; save(file, state) }
   const ids = (jobs) => jobs.map((j) => j.id).join(', '), knowing = (jobs) => [...state.told, ...jobs.map((j) => j.id)].slice(-KNOWN)
   if (state.sending) { say(`MAYBE LOST: a turn stopped while it told ${state.sending.thread} about ${state.sending.ids}. It is not told again.`); keep({ sending: null }) }
 
   if (releaseHolds()) { if (!state.held) { say('WAITS: a release holds this Mac'); keep({ held: started }) } return }
   if (state.held) { say(`The release held this for ${age(started - state.held)}.`); keep({ held: null }) }
+
+  const vorteo = Date.parse(readRecord(join(STATE, 'paseo.pid'))?.startedAt) || state.vorteo
+  if (vorteo !== state.vorteo) {
+    // Kept in one write with the new start time, so a turn that is killed here repeats nothing twice.
+    const lost = state.vorteo === null ? [] : state.handed.filter((h) => h.at <= vorteo && h.at >= vorteo - LOST_MS).flatMap((h) => h.jobs)
+    keep({ vorteo, handed: state.handed.filter((h) => h.at > vorteo), waiting: [...state.waiting, ...lost.map((j) => ({ ...j, said: undefined, again: true }))] })
+    if (lost.length) say(`Vorteo restarted at ${when(vorteo)} and may have lost these, so they are sent once more: ${ids(lost)}.`)
+  }
 
   const answer = await run('ssh', [...SSH, 'python3', 'mira-runner/nexus-queue.py', 'ended', ...(state.cursor === null ? [] : ['--since', String(state.cursor)])], { limitMs: 30_000 })
   try {
@@ -181,8 +193,9 @@ async function turn(dir, sender) {
   let providers
   try { providers = JSON.parse(listed.out) } catch { return say(`Vorteo did not answer, so ${state.waiting.length} jobs wait.`) }
   const accounts = accountsNow()
-  for (const thread of new Set(state.waiting.map((j) => j.by))) {
-    const jobs = state.waiting.filter((j) => j.by === thread).slice(0, PER_MESSAGE), rest = state.waiting.filter((j) => !jobs.includes(j)), sentAt = state.sentAt.filter((at) => at > minute())
+  const group = (j) => `${j.by}${j.again ? ' again' : ''}` // a repeat and a new job never share a message
+  for (const one of new Set(state.waiting.map(group))) {
+    const jobs = state.waiting.filter((j) => group(j) === one).slice(0, PER_MESSAGE), thread = jobs[0].by, rest = state.waiting.filter((j) => !jobs.includes(j)), sentAt = state.sentAt.filter((at) => at > minute())
     if (sentAt.length >= PER_MINUTE || Date.now() - started > TURN_MS || releaseHolds()) return say(`${state.waiting.length} jobs wait for the next turn.`)
     const { wait, skip = wait && started - jobs[0].said > WAIT_MS ? `${wait}, for an hour now` : null } = against(threadRecord(thread), providers, accounts)
     if (skip) { keep({ waiting: rest, told: knowing(jobs) }); say(`Skipped ${ids(jobs)}: ${skip}.`); continue }
@@ -195,7 +208,9 @@ async function turn(dir, sender) {
     keep({ sending: null })
     // It may have arrived all the same, so it is not sent again. One lost message says enough: the others wait a minute.
     if (sent.code) return say(`MAYBE LOST: Vorteo did not confirm the message to ${thread} about ${ids(jobs)}: ${sent.err ? quoted(sent.err) : `exit code ${sent.code}`}`)
-    say(`Handed to Vorteo for ${thread}: ${ids(jobs)}, ${Math.round(Date.now() / 1000 - Math.min(...jobs.map((j) => j.finished || Date.now() / 1000)))} s after the first of them ended.`)
+    // Ten minutes are enough: a restart is seen by the turn after it, and nothing is handed over in between but by a turn already at work.
+    if (!jobs[0].again) keep({ handed: [...state.handed.filter((h) => h.at > Date.now() - 600_000), { at: Date.now(), jobs }] })
+    say(`Handed to Vorteo for ${thread}${jobs[0].again ? ' once more' : ''}: ${ids(jobs)}, ${Math.round(Date.now() / 1000 - Math.min(...jobs.map((j) => j.finished || Date.now() / 1000)))} s after the first of them ended.`)
   }
 }
 
