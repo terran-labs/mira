@@ -1,5 +1,6 @@
 import type { Vector3 } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
+import { paintedEyes } from '../../worldFauna/paintedEyes'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { coatDetail } from './coat'
@@ -16,7 +17,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   const base = joint(chest,'neck',4.1,.63)
   const middle = joint(base,'nape',2.58,1.04)
   const head = joint(middle,'face',3,1.23)
-  const nose = joint(head,'nose',7.31,-.24)
+  const nose = joint(head,'nose',7.98,.03)
   const look = neckMotion(frame,chest,base,middle,head)
   const legs = [false,true].flatMap(front => sides.map(s =>
     leg(frame,front ? chest : pelvis,front,s,V(front ? 4.12 : .6,.3,s*(front ? 4.4 : 4.91)),
@@ -51,9 +52,9 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
     [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
     [5.44,9.01,0,6.12,5.94],[8.25,9.52,0,4.43,4.37],[9.94,10.57,0,3.7,3.94],
     [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[16.68,11.16,0,5.03,5.65],
-    [17.79,10.91,0,4.18,5.32],[18.73,10.74,0,3.13,4.63],[19.54,10.76,0,2.23,3.46],
-    [20.08,10.86,0,1.53,2.03]],
-  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:ctx.mobile ? 29 : 18, steps, grain })
+    [17.79,10.91,0,4.18,5.32],[18.73,10.74,0,3.13,4.63],[19.54,10.72,0,2.19,3.47],
+    [20.18,10.76,0,1.38,2.12],[20.47,10.87,0,.56,.71]],
+  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:13, nearRings:ctx.mobile ? 29 : 18, steps, grain })
   for (const [i,l] of legs.entries()) {
     const reach = l.fore ? 3.59 : 4.85
     // The elbow and knee sit inside the low barrel. Start on its surface
@@ -83,13 +84,20 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
     fur.oval([11.94,12.62,s*4.7],[1.17,.72,.56],mix(tawny,oat,.32),.14,ctx.mobile ? 11 : 9)
     fur.oval([11.97,12.53,s*5.19],[.64,.135,.11],mix(tawny,bark,.52),.16,7,'only')
     fur.loft([[17.79,9.46,s*4.95,.036],[18.73,8.98,s*3.81,.085],
-      [19.54,9.29,s*2.575,.082],[20.08,9.82,s*1.47,.034]],
+      [19.54,9.32,s*2.62,.082],[20.18,9.87,s*1.59,.073],[20.38,10.02,0,.062]],
     mix(bark,tawny,.41),{ rings:5,steps,near:'only',grain })
+    for (const i of [-1,1]) {
+      fur.loft([[19.23,10.48+.31*i,s*3.84,.032],[19.42,10.53+.58*i,s*5.42,.026],
+        [19.09+.36*i,10.18+1.17*i,s*(7.86+.34*i),.008]],
+      mix(oat,bark,.57),{ rings:5,steps:1,near:'only',grain })
+    }
   }
+  fur.loft([[20.38,10.02,0,.066],[20.49,10.41,0,.079],[20.51,10.84,0,.083]],
+    mix(bark,tawny,.31),{ rings:5,steps:1,near:'only',grain })
   fur.finish(false,coatDetail(ctx,362,p => p.x>16.85 || p.y<3.74 ? 0 : p.x<7.21 ? .83 : .57))
   const leather = new Sculpt(ctx,head,'soft nose',true,fixed(frame,head))
-  leather.loft([[5.73,-.34,0,.87,1.35],[6.54,-.27,0,1.02,1.72],
-    [7.08,-.25,0,.78,1.51],[7.31,-.24,0,.38,.84]],bark,{ rings:9, steps:2 })
+  leather.loft([[6.87,.06,0,.66,1.28],[7.37,.07,0,.89,1.61],
+    [7.8,.05,0,.62,1.15],[7.98,.03,0,.16,.4]],bark,{ rings:9, steps:2 })
   leather.finish()
   // Spend the cornea's sections around the visible rim. The catchlight
   // is a small round cap on the same axis, tucked into the upper third.
@@ -106,7 +114,7 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
     glass.loft([lens(.45,.137,.36,.2),lens(.57,.163,.36,.2),lens(.63,.07,.36,.2)],
       0xfff7e5,{ rings:12,nearRings:ctx.mobile ? 17 : 12,steps:1,fixedUp:[0,1,0],near:'only' })
   }
-  glass.finish()
+  glass.finish(false,paintedEyes(5.02,1.21,.42,.51,mix(dark,iris,.47),tawny))
   const stump = joint(pelvis,'tail root',-3.4,.64)
   const brush = joint(stump,'black tip',-4.18)
   const end = joint(brush,'tail tip',-4.93)

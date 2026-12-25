@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { paintedEyes } from '../../worldFauna/paintedEyes'
 import { color, joint, mix, randomStream, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
 
@@ -147,25 +148,31 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   const body = new Sculpt(coat,root,'Cinder down',false,strand(root,down,[
     { bone:abdomen, at:abdomen.position, way:new V(-1,0,0), soft:.016 },
   ]))
-  // Without the desktop down the top of the collar shows through as a
-  // solid ridge. Set that part of the coat lower between head and wings.
-  const ruff = ctx.mobile ? .0035 : 0
+  // One continuous ruff. The down rolls over the shoulder in low waves,
+  // so the edge stays soft even when the whole collar is a few pixels.
+  const cream = color(0xefdac1)
   body.loft([[-.062,-.004,0,.001],[-.054,-.003,0,.007],[-.043,-.002,0,.011],
     [-.031,-.001,0,.013],[-.018,0,0,.012],[-.01,0,0,.014],
-    [.001,.001,0,.018,.017],[.012,.002-ruff/2,0,.019-ruff/2,.018],[.021,.003-ruff/2,0,.015-ruff/2,.015],
+    [.001,.001,0,.017,.017],[.012,.002,0,.021,.02],[.021,.003,0,.018,.0185],
     [.029,.003,0,.013,.015],[.036,.0018,0,.01,.011],[.039,.0012,0,.00625,.0072],[.0405,.001,0,.0018,.0024]],
-  (p,h) => {
+  (p,h,f) => {
     const band = smooth(Math.cos((p.x+.031)*553),-.1,.77)
     if (p.x<-.014) return mix(wine,fawn,.23+.65*band)
-    const bib = smooth(p.x,.009,.019)*(1-smooth(p.x,.023,.029))*(ctx.mobile ? 1-.52*smooth(h,.35,1) : 1)
-    const collar = mix(mix(copper,wine,.28+.25*h),silk,Math.max(.16-.37*h,bib))
+    const bib = smooth(p.x,.003,.013)*(1-smooth(p.x,.022,.028))
+    const a = Math.atan2(f,h)
+    const wave = .67*Math.cos(7*a+132*p.x)+.33*Math.sin(4*a-194*p.x)
+    const roll = bib*(.0008+.0016*wave)
+    p.x -= roll
+    p.y += h*roll
+    p.z += f*roll
+    const collar = mix(mix(copper,wine,.28+.25*h),cream,Math.max(.16-.37*h,bib*(.91+.09*wave)))
     // Carry the collar down over the face, darker where it meets each eye.
     // On phones this shading replaces the few isolated hairs under the chin.
     const socket = Math.hypot(p.x-.03,p.y-.004,Math.abs(p.z)-.012)
     const nap = mix(fawn,silk,.66+.09*h+.07*Math.cos(1420*p.z+310*p.x))
     const cheek = mix(ash,nap,smooth(socket,.0068,.013))
     return mix(collar,cheek,smooth(p.x,.019,.029))
-  },{ rings:10,nearRings:ctx.mobile ? 16 : 13,steps:2,coat:ctx.mobile ? 0 : .00155,grain:7 })
+  },{ rings:13,nearRings:ctx.mobile ? 22 : 24,steps:2,grain:7 })
 
   // Three pairs settle on the same plane, 32 mm below the thorax.
   const feet = [-1,0,1].map(i => {
@@ -196,7 +203,7 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     face.loft([lens(6.14,1.24,3.22),lens(7.65,1.28,3.22)],0xfff4de,
       { rings:11,nearRings:ctx.mobile ? 16 : 11,steps:1,fixedUp:[0,1,0],near:'only' })
   }
-  face.finish()
+  face.finish(false,paintedEyes(.012,.008,Math.SQRT1_2,.0048,color(0x180f20),ash))
 
   // Draw the combs in millimetres. Even the far silhouette needs
   // both shafts. Only the teeth fall away with distance.
