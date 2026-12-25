@@ -9,8 +9,8 @@
  * the world's seed and settings and two players in one room see the same ferns. Where they stand
  * follows the grove's
  * shade (forest.ts, groveShade), the one measure the litter and the fading grass follow too. Never on
- * a road or within GROVE_FERN.tyreGap of its painted edge, on a pad, against a trunk or across a
- * fallen log. The rules use hashes, heights, periodic noise and plain arithmetic, as the rest of the
+ * a road, on a pad, against a trunk or across a fallen log. Beside a road they stand in clumps that
+ * come and go, set back by a distance that wanders, with the floor bare to the paint between them. The rules use hashes, heights, periodic noise and plain arithmetic, as the rest of the
  * planting does. Plain arrays, no three.js.
  */
 import { wrapDelta } from '../../../shared/wrap'
@@ -35,12 +35,22 @@ export const GROVE_FERN = {
   lane: 0.07, drift: 0.56, most: 0.8,
   /** From one drift to the next, metres. */
   driftSpan: 16,
+  /** The share a stump or log raises to, and within how many metres of its edge. */
+  relic: 0.8, relicReach: 6,
   /**
-   * The share a stump or log, and a road's verge, raise to, and within how many metres of its edge.
-   * Every frond stops the same distance short of a road, so a full verge drew a clipped hedge along
-   * it (frames of the joined build, 24 December 2026): the verge holds under half.
+   * A road's verge. With every frond stopping the same metre short of the paint, a full verge drew a
+   * clipped hedge down both sides of the avenue (frames of the joined build, 24 December 2026), and
+   * the Alpine lead ruled the same day: "The band must have no edge a driver can see: let clumps come
+   * and go along the road, let some ferns lean over the verge, let bare floor and duff reach the road
+   * in places, and mix the sizes within a clump."
+   *
+   * `verge` is the share inside a clump, within `vergeReach` metres of the paint; between clumps
+   * (`vergeClumpSpan` metres from one to the next) the share falls to nothing there. The tips of a
+   * clump stop `tyreGap` to `tyreGap + vergeSetback` metres short of the paint, a distance that
+   * wanders along the road every `vergeWanderSpan` metres, and one fern in `leanOneIn` in a clump
+   * leans out to `leanGap` of the paint. Sizes beside a road run the whole range.
    */
-  relic: 0.8, relicReach: 6, verge: 0.45, vergeReach: 7,
+  verge: 0.62, vergeReach: 7, vergeClumpSpan: 9, vergeSetback: 3.5, vergeWanderSpan: 14, leanOneIn: 4, leanGap: 0.4,
   /** How much a stream or a lake's bank adds, and within how many metres of its edge. */
   wet: 0.5, wetReach: 26,
   /**
@@ -53,7 +63,7 @@ export const GROVE_FERN = {
   scaleMin: 0.72, scaleMax: 1.2, scaleGreat: 1.45, greatOneIn: 12,
   /** How far a frond's tip lies from the root at unit size, metres. */
   reach: 1.45,
-  /** Metres kept clear between a frond's tip and a road's painted edge. */
+  /** Metres most ferns keep clear between a frond's tip and a road's painted edge (see `verge`). */
   tyreGap: 1,
 } as const
 
@@ -90,6 +100,8 @@ export function groveFernSites(data: TerrainData, ground: FernGround): Float32Ar
   for (const road of data.roads) roadHalf = Math.max(roadHalf, road.width * 0.5)
   const seed = subSeed(data.seed, 1048)
   const drifts = Math.max(1, Math.round(size / GROVE_FERN.driftSpan)), driftScale = drifts / size
+  const clumps = Math.max(1, Math.round(size / GROVE_FERN.vergeClumpSpan)), clumpScale = clumps / size
+  const wanders = Math.max(1, Math.round(size / GROVE_FERN.vergeWanderSpan)), wanderScale = wanders / size
   const normal = { x: 0, y: 1, z: 0 }
   const out: number[] = []
   const gaps = { trunk: 0, relic: 0 }
@@ -135,21 +147,31 @@ export function groveFernSites(data: TerrainData, ground: FernGround): Float32Ar
       const deep = smoothstep(0.06, 0.7, shade.at(x, z))
       const roll = unit(h >>> 20)
       if (roll >= GROVE_FERN.most * deep) continue
+      // Metres from the root to the nearest road's paint. Beside a road the sizes run the whole range,
+      // as they do in the deep shade, so a clump there is small and large together.
+      const fromPaint = sampleGrid(data, data.roadDist, x, z) - roadHalf
+      const full = Math.max(deep, 1 - smoothstep(4, 12, fromPaint))
       // One in a few in the deep shade is a great fern.
-      const great = deep > 0.85 && (h2 >>> 14) % GROVE_FERN.greatOneIn === 0
+      const great = full > 0.85 && deep > 0.3 && (h2 >>> 14) % GROVE_FERN.greatOneIn === 0
       const scale = great ? GROVE_FERN.scaleMax + (GROVE_FERN.scaleGreat - GROVE_FERN.scaleMax) * unit(h2)
-        : GROVE_FERN.scaleMin + (GROVE_FERN.scaleMax - GROVE_FERN.scaleMin) * unit(h2) * (0.6 + 0.4 * deep)
+        : GROVE_FERN.scaleMin + (GROVE_FERN.scaleMax - GROVE_FERN.scaleMin) * unit(h2) * (0.6 + 0.4 * full)
       const reach = GROVE_FERN.reach * scale
-      const road = sampleGrid(data, data.roadDist, x, z) - (roadHalf + GROVE_FERN.tyreGap + reach)
+      // The verge has no line: clumps come and go along the road, their front wanders in and out, and
+      // some of a clump's ferns lean out over the verge toward the paint.
+      const clump = smoothstep(-0.05, 0.22, pperlin((x + half) * clumpScale, (z + half) * clumpScale, seed + 5, clumps, clumps))
+      const wander = smoothstep(-0.4, 0.4, pperlin((x + half) * wanderScale, (z + half) * wanderScale, seed + 6, wanders, wanders))
+      const leans = clump > 0.6 && (h2 >>> 20) % GROVE_FERN.leanOneIn === 0
+      const road = fromPaint - reach - (leans ? GROVE_FERN.leanGap : GROVE_FERN.tyreGap + GROVE_FERN.vergeSetback * wander)
       if (road < 0) continue
       solidGaps(x, z)
       // Fronds may lean on a log; they stay out of a standing trunk's bark.
       if (gaps.trunk < 0.3 + 0.5 * reach || gaps.relic < 0.35) continue
-      // Drifts with lanes between, filled in round a stump or log and along a road's verges.
+      // Drifts with lanes between. Toward a road the drifts give way to the verge's clumps, and between
+      // two clumps the duff runs bare to the paint. A stump or a log fills in round itself wherever it lies.
       const drift = smoothstep(-0.26, 0.04, pperlin((x + half) * driftScale, (z + half) * driftScale, seed + 2, drifts, drifts))
       let share = GROVE_FERN.lane + (GROVE_FERN.drift - GROVE_FERN.lane) * drift
+      share += (GROVE_FERN.verge * clump - share) * (1 - smoothstep(2, GROVE_FERN.vergeReach, fromPaint - reach - GROVE_FERN.tyreGap))
       share = Math.max(share, GROVE_FERN.relic * (1 - smoothstep(1.5, GROVE_FERN.relicReach, gaps.relic)))
-      share = Math.max(share, GROVE_FERN.verge * (1 - smoothstep(2, GROVE_FERN.vergeReach, road)))
       const y = ground.heightAt(x, z)
       // Water near: a stream's edge or a lake's bank within reach, on ground a little above it.
       let wet = 1 - smoothstep(4, GROVE_FERN.wetReach, riverEdgeDistance(data, x, z, GROVE_FERN.wetReach))
