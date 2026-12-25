@@ -1,9 +1,9 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
 import { generateWorldSpaceBase } from './archetypes'
-import { fitSpaceBaseDistrict } from './districtLayout'
+import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
-import { districtFootprintClear, planDistrictSite } from './siteFootprint'
+import { districtFootprintClear, givesLanding, planDistrictSite } from './siteFootprint'
 import { applySiteGrade, planSiteGrade, type SiteGrade } from './siteGrading'
 import { isRoadFord } from '../../bots/nav/fords'
 import type { TerrainData } from '../terrain/generate'
@@ -138,8 +138,9 @@ export function fitFeaturedSite(
     }
     for (const p of candidates) yield { ...p, grade: true }
   }
+  const levelDistrict = regularCore && layDistrict(regularCore, design)
   const expand = (base: SpaceBasePlan, groundY: (x: number, z: number) => number) =>
-    fitSpaceBaseDistrict(base, design, groundY)
+    fitSpaceBaseDistrict(base, design, groundY, base === regularCore && levelDistrict || undefined)
   // Asked of the ground as the base would leave it: its own banks can close the only way to its landing.
   const joins = ({ grade }: { grade: SiteGrade }): boolean => {
     const graded = { ...data, heights: data.heights.slice() }
@@ -156,6 +157,7 @@ export function fitFeaturedSite(
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined }
   }
   let compact: Parameters<typeof seat> | undefined
+  const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
   for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (compact && shelves >= 16) break
@@ -170,15 +172,17 @@ export function fitFeaturedSite(
       const core = grade ? gradedCourt(original) : original
       const plinth = arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56))
       if (available && !planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
-      if (available && !districtFootprintClear(core, 0, (u, v) =>
-        clear(x + u * cos + v * sin, z - u * sin + v * cos))) continue
+      // Asked last, of the few poses that pass all else: it samples every structure.
+      let free: boolean | undefined
+      const coreFree = () => free ??= !available || districtFootprintClear(core, 0, (u, v) =>
+        clear(x + u * cos + v * sin, z - u * sin + v * cos))
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable)
-      if (placed && (!available || placed.grade.lanes.length) && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
+      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) return seat(core, placed, yaw, joined)
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
-      if (available && !compact) {
+      if (available && standsAlone && !compact) {
         const site = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reachable)
-        if (site?.grade.lanes.length && (!joined || joins(site))) compact = [core, site, yaw, joined]
+        if (site?.grade.lanes.length && coreFree() && (!joined || joins(site))) compact = [core, site, yaw, joined]
       }
     }
   }

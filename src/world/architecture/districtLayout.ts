@@ -40,6 +40,10 @@ function openStationRails(district: ArchPrimitive[], stations: readonly DeckSpec
   }))
   for (const [index, p] of district.entries()) {
     if ((p.kind !== 'ramp' && p.kind !== 'overpass') || !p.guardRails) continue
+    // An edge is half a road from its middle, so most roads can be told at once to pass no station.
+    const near = decks.filter(({ deck, inside }) => p.points.some(q =>
+      Math.abs(q[1] - deck.y) <= 0.24 && Math.hypot(q[0] - deck.x, q[2] - deck.z) <= inside + p.halfWidth))
+    if (!near.length) continue
     const closed = p.kind === 'overpass' && !!p.closed
     const { rightVecs } = ribbonEdges(p.points, p.halfWidth, closed)
     const internal: RailGap[] = []
@@ -55,7 +59,7 @@ function openStationRails(district: ArchPrimitive[], stations: readonly DeckSpec
             p.points[k][2] + rightVecs[k][1] * side * width,
           ]
           const a = edge(i), b = edge(j)
-          const covered = decks.some(({ deck, inside }) => [a, b].every(q =>
+          const covered = near.some(({ deck, inside }) => [a, b].every(q =>
             Math.abs(q[1] - deck.y) <= 0.24 && Math.hypot(q[0] - deck.x, q[2] - deck.z) <= inside))
           const gap = { x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, radius: 0.015 }
           const list = covered ? internal : external
@@ -65,7 +69,7 @@ function openStationRails(district: ArchPrimitive[], stations: readonly DeckSpec
     }
     // Rail gaps are planar. A coincident exposed edge on a different level keeps its guard.
     const gaps = internal.filter(g =>
-      external.every(q => Math.hypot(q.x - g.x, q.z - g.z) > g.radius))
+      external.every(q => Math.abs(q.x - g.x) > g.radius || Math.hypot(q.x - g.x, q.z - g.z) > g.radius))
     if (gaps.length) district[index] = { ...p, railGaps: [...(p.railGaps ?? []), ...gaps] }
   }
 }
@@ -195,6 +199,18 @@ export function withSpaceBaseDistrict(
   style: DistrictStyle = plan.archetype,
   terrainY?: (x: number, z: number) => number,
 ): SpaceBasePlan {
+  return joinDistrict(plan, layDistrict(plan, style, terrainY))
+}
+
+/** A district before its railings are opened at the stations, which only the place that is chosen needs. */
+interface LaidDistrict { readonly district: ArchPrimitive[]; readonly stations: readonly DeckSpec[]; readonly footprintRadius: number }
+
+function joinDistrict(plan: SpaceBasePlan, { district, stations, footprintRadius }: LaidDistrict): SpaceBasePlan {
+  openStationRails(district, stations)
+  return { ...plan, footprintRadius, primitives: [...plan.primitives, ...district] }
+}
+
+export function layDistrict(plan: SpaceBasePlan, style: DistrictStyle, terrainY?: (x: number, z: number) => number): LaidDistrict {
   const shape = SHAPES[style]
   const next = archRng(plan.seed ^ 0x32bdf65)
   const reach = coreReach(plan)
@@ -393,11 +409,9 @@ export function withSpaceBaseDistrict(
     addStation(end, 15, 6, TAU - startAngle)
     addDistrictLandmark(district, style, end, yaw, next, plan, true)
   }
-  openStationRails(district, Array.from(stations.values(), ({ index }) => district[index] as DeckSpec))
   return {
-    ...plan,
+    district, stations: Array.from(stations.values(), ({ index }) => district[index] as DeckSpec),
     footprintRadius: Math.ceil(boundary),
-    primitives: [...plan.primitives, ...district],
   }
 }
 
@@ -406,17 +420,18 @@ export function fitSpaceBaseDistrict(
   core: SpaceBasePlan,
   style: DistrictStyle,
   terrainY: (x: number, z: number) => number,
+  /** The same district on level ground: one for every place a core is tried. */
+  nominal = layDistrict(core, style),
 ): SpaceBasePlan | null {
-  const nominal = withSpaceBaseDistrict(core, style)
-  const fitted = withSpaceBaseDistrict(core, style, terrainY)
-  const approach = fitted.primitives.slice(core.primitives.length).find(p => p.kind === 'ramp')
-  if (!approach || approach.groundEntry && !fitted.primitives.some(p => p.kind === 'avenue')) return null
+  const fitted = layDistrict(core, style, terrainY)
+  const approach = fitted.district.find(p => p.kind === 'ramp')
+  if (!approach || approach.groundEntry && ![...core.primitives, ...fitted.district].some(p => p.kind === 'avenue')) return null
   if (fitted.footprintRadius > nominal.footprintRadius + 55) return null
-  const groundRuns = (plan: SpaceBasePlan) => plan.primitives.slice(core.primitives.length).flatMap(p => {
+  const groundRuns = ({ district }: LaidDistrict) => district.flatMap(p => {
     if (p.kind !== 'ramp' || !('groundEntry' in p) || !p.groundEntry) return []
     const from = p.points[0], to = p.points[p.points.length - 1]
     return Math.hypot(to[0] - from[0], to[2] - from[2])
   })
   const nominalRuns = groundRuns(nominal)
-  return groundRuns(fitted).every((run, i) => run <= nominalRuns[i] * 1.6) ? fitted : null
+  return groundRuns(fitted).every((run, i) => run <= nominalRuns[i] * 1.6) ? joinDistrict(core, fitted) : null
 }
