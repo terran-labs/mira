@@ -250,10 +250,7 @@ export class LavaBankRocks {
     material.name = 'Lava bank stones'
     if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
     useAdaptiveRoughEnvironment(material, 0.84)
-    if (this.masked) {
-      material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-      material.alphaTest = 0.5
-    }
+    if (this.masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     const p = positionWorld as N
     // Hoist per-stone camera distance to a vertex varying so bankGround, fine-noise fade, and rockFade
     // share one vertex sqrt() instead of a per-fragment length().

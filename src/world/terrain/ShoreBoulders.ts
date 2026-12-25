@@ -128,10 +128,7 @@ export class ShoreBoulders {
   /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
   constructor(parent: THREE.Object3D, private readonly chips = false) {
     this.group.name = 'shore-boulders'
-    if (this.masked) {
-      this.material.opacityNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
-      this.material.alphaTest = 0.5
-    }
+    if (this.masked) this.material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     freezeMatrix(this.group)
     parent.add(this.group)
   }
