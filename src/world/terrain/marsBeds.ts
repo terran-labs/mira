@@ -72,11 +72,12 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     surface.push(Math.round(255 * light), Math.round(255 * wall), Math.round(255 * apron), Math.round(255 * cap))
   }
   // One welded surface per stone. The two fans close the last courses.
-  function close(first: number, n: number) {
-    const bottom = vertices.length / 3 - 2, last = bottom - n
+  function close(first: number, n: number, splitTop = false) {
+    const bottom = vertices.length / 3 - (splitTop ? 1 : 2), last = bottom - n
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n
-      indices.push(bottom, first + i, first + j, bottom + 1, last + j, last + i)
+      indices.push(bottom, first + i, first + j)
+      if (!splitTop) indices.push(bottom + 1, last + j, last + i)
       for (let k = first; k < last; k += n) {
         const a = k + i, b = k + j
         indices.push(a, a + n, b, b, a + n, b + n)
@@ -422,44 +423,99 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const px = u * height / site.sx, pz = localZ(v)
       const thickness = summit * Math.min(slab ? 1 - bedHeights[5] : 0.94 / height, radius * (0.83 + 0.42 * rand(5)))
       const base = Math.max(ground(px, pz), seat(u, v)) - thickness * (0.18 + 0.14 * rand(6))
-      const yaw = (rand(7) - 0.5) * 1.83
+      const yaw = (rand(7) - 0.5) * 1.83 + (slab && rank % 2 ? Math.PI : 0)
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const lean = (rand(8) - 0.5) * 0.36
       const drag = direction * (0.12 + rand(9) * 0.35)
       const first = vertices.length / 3
-      // A weathered rectangle in the plane of the fallen bed. An inset
-      // shoulder rounds the broken ends and a recessed seam splits some
-      // slabs in two. The lip, seam and crown all tip together.
-      const split = !lod && slab && rank === 1
-      const corners = lod === 2 || chip ? 4 : split ? 8 : slab ? 6 : 5
       const depth = 0.51 + 0.30 * rand(11)
-      const levels = lod || chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
-        split ? [0, 0.46, 0.55, 0.62, 0.87, 0.98] : [0, 0.53, 0.69, 0.86, 0.98]
-      const seam = 0.52 + 0.12 * rand(55)
+      const broken = !lod && slab
+      const seam = 0.38 + 0.2 * rand(55)
       const start = tau * rand(56)
       const worn = (v: number) => Math.sign(v) * Math.abs(v) ** 0.63
+      // A joint leaves a straight face. Across from it one corner is
+      // missing and a bite interrupts the short edge. Paired points at
+      // either end of the fracture let a layer end halfway across the top.
+      const q = rand(57) * 0.48 - 0.28, r = rand(58) * 0.44 - 0.25
+      const gap = 0.035 + 0.045 * rand(59)
+      const outline = broken ? [
+        [-0.95, -0.86], [q, -0.86], [q + gap, -0.86], [0.74 + 0.18 * rand(60), -0.86],
+        ...(rank < 2 ? [[0.98, -0.35 - 0.18 * rand(61)]] : []),
+        [0.48 + 0.2 * rand(62), -0.12 + 0.23 * rand(63)], [0.89, 0.43 + 0.35 * rand(64)],
+        ...(rank === 1 ? [[0.48, 0.93]] : []),
+        [r + gap, 0.8], [r, 0.84], ...(rank < 3 ? [[-0.52, 0.95]] : []),
+        [-0.92, 0.15 + 0.45 * rand(65)],
+      ] : []
+      const corners = broken ? outline.length : lod === 2 || chip ? 4 : slab ? 6 : 5
+      const right = corners - (rank < 3 ? 4 : 3)
+      const drop = 0.09 + rand(66) * 0.12
+      const lost = rand(67) < 0.5
       const rim = Array.from({ length: corners }, (_, k) => {
         const angle = start + (k + 0.22 * (rand(12 + k) - 0.5)) * tau / corners
-        const a = worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
-        const b = worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
-        return { a, b, nick: rand(40 + k) - 0.5 }
+        const a = broken ? outline[k][0] : worn(Math.cos(angle)) * (0.83 + 0.16 * rand(20 + k))
+        const b = broken ? outline[k][1] * depth : worn(Math.sin(angle)) * depth * (0.86 + 0.13 * rand(30 + k))
+        const split = broken && (k >= 2 && k <= right) === lost
+        const crack = split && (k === 1 || k === 2 || k === right || k === right + 1)
+        return { a, b, split, crack, nick: rand(40 + k) - 0.5 }
       })
-      for (const h of levels) for (const { a, b, nick } of rim) {
-        const part = h === 0.55
-        const setback = h > 0.9 ? 0.16 + nick * 0.14 : part ? 0.12 + nick * 0.09 : h === 0 ? -0.09 : 0
+      // Sample a different section of the parent's strata on each
+      // fragment. The offset cancels the tilt in world Y so the courses
+      // turn with the fallen stone. The apron byte is unused on rock.
+      const phase = 2 + rand(68) * 3.8
+      const bedShift = (h: number, y: number) => THREE.MathUtils.clamp((phase + h * 3.7 - (y - base) * site.sy) / 10, 0, 1)
+      const levels = lod || chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
+        rank < 2 ? [0, seam, 0.88, 1] : [0, 0.88, 1]
+      for (const h of levels) for (const { a, b, split, crack, nick } of rim) {
+        const setback = h > 0.9 ? (broken ? 0.067 + nick * 0.07 : 0.16 + nick * 0.14) :
+          h === 0 ? -0.09 : h === seam ? 0.055 : 0
         const scale = radius * (1 - setback)
         const dx = (c * a - s * b) * scale, dz = (s * a + c * b) * scale
         const bx = px + dx * height / site.sx, bz = pz + localZ(dz)
         const sand = Math.max(ground(bx, bz), seat(u + dx, v + dz))
-        // The lowest course follows the sand. Its buried cap must not
-        // drag the visible sides' normals down toward the underside.
-        const level = h + (h > 0.4 && h < 0.8 ? seam - 0.55 : 0)
+        const level = h - (split && h >= 0.88 ? drop : 0)
         const tilt = (a * scale * lean - dz * drag) * summit
-        const y = base + thickness * (level + nick * 0.095) + tilt
-        const by = h ? Math.max(sand + thickness * (0.24 * h), y) : sand - thickness * (0.09 + 0.08 * nick)
-        const stripe = h === 0.53 || h === 0.86 || (h === 0.69 && !slab)
+        const y = base + thickness * (level + nick * 0.072) + tilt
+        const by = h ? Math.max(sand + thickness * (0.24 * level), y) : sand - thickness * (0.09 + 0.08 * nick)
+        // Sand gathers against the sheltered end and in a spalled
+        // hollow. Leave enough stone in the mix to suppress ripples.
+        const dusty = h === seam && dz * direction < -radius * 0.3
+        const shade = dusty ? 0.89 : h === 1 && crack ? 0.29 : h === seam ? 0.37 : h === 0.88 || h === 0.69 ? 0.63 : 0.97
         if (!h) rimVertices.push(vertices.length / 3)
-        point(bx, by, bz, part ? 0.36 : stripe ? 0.55 : 0.97, h ? 1 : 0.18, 0, h ? 1 : 0)
+        point(bx, by, bz, shade, h ? 1 : 0.18, slab && h ? bedShift(level, by) : 0, dusty ? 0.5 : h ? 1 : 0)
+      }
+      if (broken) {
+        const top = vertices.length / 3 - corners
+        point(px, base - thickness * 0.45, pz, 0.76, 1)
+        close(first, corners, true)
+        // A shallow dogleg in the break. Fan each half out from its
+        // own edge, keeping the short exposed riser between them.
+        const leftEdge = top + corners + 1, rightEdge = leftEdge + 1
+        const bend = (rand(69) - 0.5) * 0.16
+        for (const k of [1, 2]) {
+          const a = ((q + r) * 0.5 + bend + (k - 1) * gap) * radius
+          const h = rim[k].split ? 1 - drop : 1
+          const y = base + thickness * h + (lean - s * drag) * a * summit
+          point(px + c * a * height / site.sx, y, pz + localZ(s * a), rim[k].split ? 0.22 : 0.86, 1, bedShift(h, y), 1)
+        }
+        for (let k = 0; k < corners; k++) {
+          if (k === 1 || k === right) continue
+          const hub = k > 1 && k < right ? rightEdge : leftEdge
+          const a = top + k, b = top + (k + 1) % corners
+          if (k !== corners - 1 && k !== right - 1) {
+            indices.push(hub, b, a)
+            continue
+          }
+          // Small spalls in the exposed bedding plane. Connect one
+          // dark hollow to the broken edge rather than dimming the top.
+          const pit = vertices.length / 3
+          const mid = (j: number) => (vertices[3 * hub + j] + vertices[3 * a + j] + vertices[3 * b + j]) / 3
+          const y = mid(1) - thickness * (0.025 + 0.04 * rand(70 + k))
+          point(mid(0), y, mid(2), rim[k].split ? 0.85 : 0.37, 1, bedShift(1, y), rim[k].split ? 0.5 : 1)
+          indices.push(hub, b, pit, b, a, pit, a, hub, pit)
+        }
+        indices.push(top + 1, leftEdge, top + 2, top + 2, leftEdge, rightEdge,
+          leftEdge, top + right + 1, rightEdge, rightEdge, top + right + 1, top + right)
+        continue
       }
       if (corners === 4) {
         // The small pieces close across the diagonal, leaving the saved

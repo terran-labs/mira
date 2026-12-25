@@ -258,9 +258,10 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
         // the angle of repose it cuts a contour across the sand. Keep
         // the dust response on the fan and the exact ground at its toe.
         const sand = bed.getY(i) === 0 && bed.getW(i) === 0 ? bed.getZ(i) : 0
-        // Inset normals are normalized for lighting. Double length marks
-        // exposed sandstone for the Mars material, including level tops.
-        const stone = bed.getW(i) === 1 ? 2 : 1
+        // Lighting normalizes this vector. Length two marks bare rock,
+        // with any excess carrying its local bedding offset in metres.
+        const cover = bed.getW(i)
+        const stone = cover === 1 ? 2 + 10 * bed.getZ(i) : cover >= 0.5 ? 1 + cover : 1
         const slope = stone * (1 - 0.65 * sand)
         frame.setXYZW(i, normal.getX(i) * slope, normal.getY(i) * stone, normal.getZ(i) * slope, 2 * ao + atlas)
       }

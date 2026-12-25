@@ -2378,8 +2378,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // A fallen bed is rock even where its broken top lies level. The inset
   // normal's length marks those vertices. ClipmapField normalizes it for
   // lighting. Move the slope subtraction to the vertex on Mars only.
-  const slab = clipmap ? attribute('insetFrame', 'vec4').xyz.length().sub(1).clamp(0, 1) : float(0)
-  const marsSurface = vec2(max(terrainSlope, slab), slab).toVarying()
+  const frameLength = clipmap ? attribute('insetFrame', 'vec4').xyz.length() : float(0)
+  const slab = frameLength.sub(1).clamp(0, 1)
+  const marsSurface = vec3(max(terrainSlope, slab), slab, frameLength.sub(2).max(0)).toVarying()
+  const bedPoint = p.add(vec3(0, marsSurface.z, 0))
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(uMarsRealism.greaterThan(0.5), () => {
@@ -2774,7 +2776,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
           // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured basaltic bedrock on crater walls & scarps.
           const wall = max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
-          marsWallColour(out, wall, camDist, { p, pN, big, mid, fine, ms, worldFoot, resolved })
+          marsWallColour(out, wall, camDist, { p: bedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
         })
       }
       if (withKalraith) {
@@ -3410,7 +3412,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
         height.addAssign(ms.x.mul(2.35))
         // Stepped sedimentary terrace ledges & clean anti-aliased conjugate basalt joints on steep crater walls.
-        marsWallRelief(height, cliff, dist, { p, pN, big, mid, fine, ms, worldFoot, resolved })
+        marsWallRelief(height, cliff, dist, { p: bedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
       })
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
