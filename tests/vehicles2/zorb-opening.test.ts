@@ -146,6 +146,14 @@ const wall = (h: ReturnType<typeof harness>, x: number, facing: number) => h.wor
   new Float32Array([x, -60, -60, x, 60, -60, x, 60, 60, x, -60, 60]), new Uint32Array(facing > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]),
   RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
 
+/** One large thin rock face through `at`, whose front looks along `n`. */
+function facing(h: ReturnType<typeof harness>, at: Vector3, n: Vector3): RAPIER.Collider {
+  const a = zAxis.clone().cross(n).normalize().multiplyScalar(80), b = n.clone().cross(a).normalize().multiplyScalar(80)
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([i, j]) => at.clone().addScaledVector(a, i).addScaledVector(b, j).toArray())
+  return h.world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(corners), new Uint32Array([0, 1, 2, 0, 2, 3]),
+    RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+}
+
 for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ', springy (zorb.lively)' : ''}`, () => {
   beforeEach(() => { params.set('zorb.lively', lively) })
   it.each(['air', 'flat', 'wall', 'gully', 'inverted slope', 'water', 'lava'] as const)(
@@ -194,6 +202,29 @@ for (const lively of [false, true]) describe(`constant Zorb opening${lively ? ',
       for (let i = 0; i < 200; i++) { h.step(v); expect(Math.abs(v.zorb.centre(new Vector3()).x)).toBeLessThan(room) }
       expect(room, 'the full ball does not fit').toBeLessThan(v.zorb.target)
       expect(v.zorb.radius).toBeCloseTo(v.zorb.target, 4)
+    } finally { v.dispose(); h.world.free() }
+  })
+  it.each([10, 30, 45, 60])('a ball turned along a rock %i degrees off keeps none of the speed its opening lent it (#1176)', degrees => {
+    params.set('zorb.morph', 1)
+    const a = degrees * Math.PI / 180, n = new Vector3(-Math.cos(a), Math.sin(a), 0)
+    const h = harness(0), v = createVehicle(h.game, h.terrain, 'buggy', new Vector3(0, 60, 0))
+    const ball = v.zorb as unknown as { openingPush: Vector3; openingBaseSpeed: number }
+    try {
+      for (const own of [new Vector3(), new Vector3(0, 0, 3)]) {
+        v.isLocal = false; v.input.zorb = false; h.step(v, 100); v.input.zorb = true; h.step(v, 5)
+        const face = facing(h, v.zorb.centre(new Vector3()).addScaledVector(n, -0.1), n), hits = v.zorb.faceGuardHits
+        h.world.step()
+        // One growing step, as the opening makes it: the ball's own speed, and 19 m/s lent into the rock.
+        ball.openingPush.set(19, 0, 0); ball.openingBaseSpeed = 0
+        const p = v.body.translation(), lent = own.clone().add(ball.openingPush)
+        v.body.setLinvel(lent, true); v.body.setTranslation(lent.clone().multiplyScalar(FIXED_DT).add(p as Vector3), true)
+        v.postPhysics(FIXED_DT)
+        expect(v.zorb.faceGuardHits, 'the guard turned it').toBe(hits + 1)
+        v.input.zorb = false; v.zorb.releaseOpeningCarry()
+        const kept = v.body.linvel()
+        expect(Math.hypot(kept.x - own.x, kept.y - own.y, kept.z - own.z)).toBeLessThan(1e-3)
+        h.world.removeCollider(face, true)
+      }
     } finally { v.dispose(); h.world.free() }
   })
   it.each([['put back when it met the front', 1], ['let through when it met the back', -1]] as const)('a centre thrown through a rock face is %s (#1176)', (_, facing) => {

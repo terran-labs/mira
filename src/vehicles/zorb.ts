@@ -452,6 +452,7 @@ export class ZorbBall {
   private readonly guardLeft = new THREE.Vector3()
   private readonly guardNext = new THREE.Vector3()
   private readonly guardStep = new THREE.Vector3()
+  private readonly guardLoan = new THREE.Vector3()
   private readonly guardRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
   /**
    * The springy Zorb (`zorb.lively`) holds for the morph in hand, latched when it begins so a
@@ -596,13 +597,17 @@ export class ZorbBall {
     this.lastVelocity.add(push)
   }
 
+  /** How much of the lent opening speed `push` a body moving at `velocity` still has, m/s. */
+  private loanLeft(push: THREE.Vector3, speed: number, velocity: RAPIER.Vector): number {
+    return Math.min(speed, Math.max(0, push.dot(velocity) / speed - this.openingBaseSpeed))
+  }
+
   private releaseOpeningPush(): void {
     const push = this.openingPush, speed = push.length()
     if (!speed) return
     if (!this.followsRemotePose && !this.body.isKinematic()) {
       const velocity = this.body.linvel()
-      const retained = Math.min(speed, Math.max(0, push.dot(velocity) / speed - this.openingBaseSpeed))
-      push.multiplyScalar(retained / speed)
+      push.multiplyScalar(this.loanLeft(push, speed, velocity) / speed)
       this.body.setLinvel(tmpV.copy(velocity).sub(push), true)
       this.lastVelocity.sub(push)
     }
@@ -624,6 +629,9 @@ export class ZorbBall {
     let met = false
     if (left.lengthSq() < FACE_MAX_STEP * FACE_MAX_STEP) {
       const velocity = tmpV.copy(this.body.linvel())
+      // Speed lent to a growing ball turns along the rock with the rest, and must still be known when it is taken back.
+      const loan = this.guardLoan.copy(this.openingPush), lent = loan.length()
+      if (lent > 0) loan.multiplyScalar(this.loanLeft(loan, lent, velocity) / lent)
       for (let round = 0; round < FACE_ROUNDS; round++) {
         const hit = this.faceAhead(at, left)
         if (!hit) { at.add(left); break }
@@ -631,7 +639,7 @@ export class ZorbBall {
         const n = hit.normal, share = hit.timeOfImpact / left.length()
         const next = this.guardNext.copy(at).addScaledVector(left, share).addScaledVector(n, FACE_MARGIN)
         const into = velocity.dot(n)
-        if (into < 0) velocity.addScaledVector(n, -into)
+        if (into < 0) { velocity.addScaledVector(n, -into); loan.addScaledVector(n, -loan.dot(n)) }
         // Another face stands closer than the margin: stay, but no longer push at this one.
         if (this.faceAhead(at, this.guardStep.subVectors(next, at))) break
         at.copy(next)
@@ -644,6 +652,11 @@ export class ZorbBall {
         this.lastVelocity.x += velocity.x - v.x; this.lastVelocity.y += velocity.y - v.y; this.lastVelocity.z += velocity.z - v.z
         this.body.setTranslation({ x: p.x + at.x - to.x, y: p.y + at.y - to.y, z: p.z + at.z - to.z }, true)
         this.body.setLinvel(velocity, true)
+        if (lent > 0) {
+          const left = loan.length()
+          this.openingPush.copy(loan)
+          this.openingBaseSpeed = left > 0 ? loan.dot(velocity) / left - left : 0
+        }
         this.faceGuardHits++
       }
     }
