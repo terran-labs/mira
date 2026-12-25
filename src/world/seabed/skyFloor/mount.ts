@@ -12,7 +12,7 @@
  */
 import type { Mesh } from 'three/webgpu'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { skyFloorDrawn, skyFloorRadius } from '../../../../shared/skyFloorParams'
+import { skyFloorRadius } from '../../../../shared/skyFloorParams'
 import type { Game, System } from '../../../core/Game'
 import { currentPlanet } from '../../planets'
 import { sunSpatialScale } from '../../sky/skyParams'
@@ -37,6 +37,10 @@ export interface SkyFloorGameHooks {
  */
 const madeWorld = (data: TerrainData): TerrainData => (data as TerrainData & { made?: TerrainData }).made ?? data
 
+/** The same made world, whether or not it is the same object: taking back every stroke makes it afresh (#542). */
+const sameWorld = (a: TerrainData | null, b: TerrainData): boolean => a === b || (a !== null
+  && a.seed === b.seed && a.size === b.size && a.resolution === b.resolution && JSON.stringify(a.settings) === JSON.stringify(b.settings))
+
 export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { readonly floor: SkyFloor | null; site(): SkyFloorSite | null; readonly searchMs: number } {
   /** Built when a world first wants one: every other world makes no shape and no material. */
   let floor: SkyFloor | null = null
@@ -45,19 +49,23 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
   let lastMade: TerrainData | null = null
   let site: SkyFloorSite | null = null
   let searchMs = 0
-  /** Whether this world lays a floor and this screen draws it, cheaply: asked before the site is found. */
+  /**
+   * Whether this world lays a floor, cheaply: asked before the site is found. The quality level is
+   * left out on purpose. Auto can climb in play from a level that draws no floor to one that does,
+   * so the site and shaders are ready from the covered entry, and `update` hides the floor.
+   */
   const wanted = (data: TerrainData | null): data is TerrainData =>
-    data !== null && skyFloorDrawn.value > 0 && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
+    data !== null && hasSkyFloor(madeWorld(data), worldLavaAltitude.value, worldSeaKind.value, seaFrozen())
   const settle = (): void => {
     const data = hooks.data()
     if (!data) return
     // The settled sea (the target of its glide), so a rising sea lays the floor once, not every frame.
     const sea = worldLavaAltitude.value, seaKind = worldSeaKind.value, frozen = seaFrozen()
     const radius = skyFloorRadius.value
-    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}|${skyFloorDrawn.value > 0}`
+    const k = `${sea}|${seaKind}|${frozen}|${radius}|${sunSpatialScale.value}`
     if (data === lastData && k === key) return
     const made = madeWorld(data)
-    if (made !== lastMade || k !== key) {
+    if (k !== key || !sameWorld(lastMade, made)) {
       site = null
       if (wanted(data)) {
         const start = performance.now()
@@ -82,8 +90,7 @@ export function mountSkyFloor(game: Game, hooks: SkyFloorGameHooks): System & { 
     /** How long the last site search took, for diagnostics. */
     get searchMs() { return searchMs },
     precompileMeshes: warm,
-    // A quality change can switch the floor on: its site is found behind the same veil.
-    precompileQualityMeshes: () => { settle(); return warm() },
+    precompileQualityMeshes: warm,
     // Find the site under the covered entry, not in the first frame of play: it reads the bed and
     // the reef, wreck and cave layouts the whale shark planner reads.
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
