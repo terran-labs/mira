@@ -56,14 +56,18 @@ const teal: RGB = [.048, .27, .31]
 
 // The fragment shader uses the same centre and radius for the iris on all three skins.
 export const shrimpEye = { x: .077, y: .082, z: .319, r: .036 }
-export const minnowEye = { x: .082, y: .05, z: .287, r: .047 }
+export const minnowEye = { x: .078, y: .05, z: .287, r: .047 }
 
-function eyes(m: Surface, lod: VentDetail, { x, y, z, r }: typeof shrimpEye): void {
+function eyes(m: Surface, lod: VentDetail, { x, y, z, r }: typeof shrimpEye, shallow = false): void {
   if (lod === 2) return
   for (const side of [-1, 1]) {
     m.sweep(lod ? 8 : 11, lod ? 2 : 4, (t, c, s) => {
       const radius = r * Math.sin(t * Math.PI)
-      return [side * (x - .62 * r * Math.cos(t * Math.PI)), y + c * radius, z + s * radius, ink, 0, -1]
+      // Tuck the leading edge into the taper of the minnow's cheek so
+      // the raised lens and the painted iris read as one from the front.
+      const cheek = shallow ? x - (.39 * s + .23 * c) * radius : x
+      const depth = shallow ? .34 : .62
+      return [side * (cheek - depth * r * Math.cos(t * Math.PI)), y + c * radius, z + s * radius, ink, 0, -1]
     }, side < 0)
   }
 }
@@ -149,7 +153,7 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
       : Math.abs(s) < .01 ? lateral : s > 0 ? dorsal : belly
     return [w * c, .016 + h * s - .034 * Math.max(0, (z - .25) / .18), z, tint, -s]
   })
-  eyes(m, lod, minnowEye)
+  eyes(m, lod, minnowEye, true)
   for (const side of [-1, 1]) {
     m.sweep([7, 4, 4][lod], [5, 3, 3][lod], (t, c, s) => {
       const w = Math.sin(Math.PI * t)
@@ -181,7 +185,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   // The last tube includes the shadow of the broken tubes and the red
   // reflected under the brush. The broad mineral foot is seen from above.
   const wall: RGB = !lod ? [1, .81, .57] : lod === 1 ? [.91, .78, .55] : [1.19, .7, .49]
-  m.sweep([9, 7, 6][lod], rings.length - 1, (_, c, s, i) => {
+  m.sweep([9, 7, 5][lod], rings.length - 1, (_, c, s, i) => {
     // Fold the apron into the first ring at distance. Removing its mineral
     // footprint left only a patch of scarlet when looking down on the colony.
     if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, [.114, .106, .063], 0, -1]
@@ -195,7 +199,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   if (bed && lod < 2) {
     // Broken sulphide crusts overlap at the foot of neighbouring tubes. Their skirt
     // runs below the sand. A negative part marks a fixed, mineralised surface.
-    m.sweep(lod ? 6 : 8, 2, (t, c, s) => {
+    m.sweep(lod ? 4 : 8, 2, (t, c, s) => {
       const r = (.22 - .165 * t) * (1 + .16 * Math.sin(7 * s + c))
       const h = -.045 + .143 * t + .016 * Math.cos(c * 9 + s)
       return [r * c, h, r * s, [.114, .082, .055], 0, -1]
@@ -210,30 +214,30 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
     }
   }
 
-  // Two narrow folds share the throat. Leave water between the tips of the
-  // barbs. At distance the folds merge and the single keel fills their outline.
+  // Two narrow folds share the throat. At distance keep the split ends
+  // of the brush, spending fewer rings on the foot and central fold.
   for (const side of lod === 0 ? [-1, 1] : [0]) {
     const phase = 1.8 + side * .6
     // Water between the near filaments gives way to a single folded brush.
     const coral = lod === 1 ? 1.25 : lod === 2 ? 1.11 : 1
-    m.sweep([6, 5, 6][lod], [3, 3, 4][lod], (t, c, s) => {
+    m.sweep(lod ? 4 : 6, 3, (t, c, s) => {
       const spread = Math.sin(t * Math.PI * .77)
-      const x = .015 + .034 * t * t + [.043, .077, .142][lod] * spread * c
+      const x = .015 + .034 * t * t + [.043, .071, .078][lod] * spread * c
       const y = .703 + .282 * t + .009 * c
-      const z = spread * (side * .024 + [.023, .054, .077][lod] * s)
+      const z = spread * (side * .024 + [.023, .051, .064][lod] * s)
       return [x, y, z, [coral * (.33 + .38 * t), .018 + .033 * t, .026 + .026 * t],
-        lod === 2 && t === 1 ? 1 : 0, phase]
+        0, phase]
     }, true)
 
     // The thin ends turn outwards at different heights. Their roots start
     // inside the fold and the phase follows the comb from the throat up.
-    const barbs = [9, 5, 0][lod]
+    const barbs = [9, 6, 2][lod]
     for (const edge of [-1, 1]) for (let i = 0; i < barbs; i++) {
       const a = (i + .5 + .13 * edge + .09 * side) / barbs
       const wave = phase + a * 4 + edge * .37
       const variation = Math.sin(i * 4.1 + edge + phase)
       const width = .101 + .049 * Math.sin(a * 4.28) + .008 * variation
-      const radius = lod ? .029 : .016
+      const radius = [.016, .018, .023][lod]
       m.sweep(3, 2, (t, c, s) => {
         const u = t === .5 ? .62 : t
         const x = .015 + .035 * a * a + edge * width * u + c * radius

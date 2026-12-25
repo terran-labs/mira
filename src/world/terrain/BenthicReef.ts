@@ -738,6 +738,10 @@ export function createOpaqueStoneMaterial(opts: {
           along: bio.x, organ: bio.z.add(colony), vent: bio.w, facing,
         }))
       })
+    }).ElseIf(glow.lessThan(0), () => {
+      // Only thermal vent lips carry negative weights. Scatter the mouth's
+      // amber light through the local mineral tint, with no clock or noise.
+      out.assign(tint.mul(vec3(1.65, .83, .34)).mul(glow.negate()))
     })
     return out
   })(), vec3(0))

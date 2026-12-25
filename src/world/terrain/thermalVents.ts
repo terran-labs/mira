@@ -220,7 +220,17 @@ export class Chimneys {
     }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
     const surf = new Float32Array(pos.count * 2)
-    for (let i = 0; i < pos.count; i++) surf[i * 2 + 1] = 1
+    // Project the recessed mouth into the same frame as the fluted lip.
+    // A negative weight is reflected heat on stone. Positive weights are
+    // reserved for the reef's living colours and mineral cracks.
+    for (let i = 0; i < pos.count; i++) {
+      const dx = pos.getX(i) - .22, dy = (pos.getY(i) - .96) * 4, dz = pos.getZ(i)
+      const r2 = dx*dx + dy*dy + dz*dz
+      const facing = -(dx*normals.getX(i) + dy*normals.getY(i) + dz*normals.getZ(i))
+      const light = Math.max(0, 1 - r2 / 4) / (1 + 4 * r2)
+      surf[i * 2] = -light * Math.max(.09, .33 + facing)
+      surf[i * 2 + 1] = 1
+    }
     g.setAttribute('surf', new T.BufferAttribute(surf, 2))
     g.setAttribute('bio', new T.BufferAttribute(new Float32Array(pos.count * 4), 4))
     g.computeVertexNormals()

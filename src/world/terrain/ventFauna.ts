@@ -32,6 +32,7 @@ import {
   renderGroup,
   sin,
   smoothstep,
+  uint,
   uniform,
   uniformArray,
   vec2,
@@ -215,6 +216,7 @@ function buildVentEcosystemFromSelected(
   sea: number,
   mobile: boolean,
   field?: FieldSite[],
+  mouthLights?: Float32Array,
 ): VentEcosystemLayout {
   const activeIndices: number[] = []
   const embers: VentEmberSample[] = []
@@ -237,6 +239,15 @@ function buildVentEcosystemFromSelected(
     // 1. Throat embers inside every submerged chimney rim (seed-keyed phase, never flat array index).
     for (let mi = 0; mi < mouths.length; mi++) {
       const m = mouths[mi]
+      // Keep one fixed group per site even when a mouth is above water.
+      // A missing ember must never move the next site's light into this one.
+      if (mouthLights) {
+        const k = 4 * (ni * CHIMNEY_PIPES.length + mi)
+        mouthLights[k] = m.x
+        mouthLights[k + 1] = m.y + .02
+        mouthLights[k + 2] = m.z
+        mouthLights[k + 3] = m.y >= sea - .5 ? 0 : m.radius / .34
+      }
       if (m.y >= sea - 0.5) continue
       embers.push({
         ...m,
@@ -458,6 +469,7 @@ export class VentFauna {
   private readonly worms = ventField(true)
   private readonly swimmers = ventField(false)
   private readonly visitors = new Float32Array(FIELD_CAPACITY * 4)
+  private readonly mouthLights = new Float32Array(MAX_EMBERS * 4)
   private readonly clock = uniform(0)
   private readonly wormGeom: T.InstancedBufferGeometry
   private readonly creatureGeom: T.InstancedBufferGeometry
@@ -808,7 +820,8 @@ export class VentFauna {
       .sub(tailCurl.mul(.164)).add(cos(beat).mul(feeler).mul(.032))
     const z = local.z.add(tailCurl.mul(tailCurl).mul(.325)).add(paddle.mul(.042).mul(fish.oneMinus()))
     const scale = center.w.mul(valid).mul(smoothstep(uFadeRange.x, uFadeRange.y, range).oneMinus())
-    this.creatureMat.positionNode = origin.add(right.mul(x).add(up.mul(y)).add(forward.mul(z)).mul(scale))
+    const swimmer = origin.add(right.mul(x).add(up.mul(y)).add(forward.mul(z)).mul(scale))
+    this.creatureMat.positionNode = swimmer
 
     const n = attribute('normal', 'vec3')
     const normal = normalize(right.mul(n.x).add(up.mul(n.y)).add(forward.mul(n.z)))
@@ -818,12 +831,12 @@ export class VentFauna {
     // or dropping it altogether leaves the same round pupil on the skin.
     const eyeCenter = mix(vec2(shrimpEye.y, shrimpEye.z), vec2(minnowEye.y, minnowEye.z), fish)
     const eyeRadius = mix(float(shrimpEye.r), float(minnowEye.r), fish)
-    const eyeUV = local.yz.sub(eyeCenter).div(eyeRadius).toVarying('vVentEye')
+    const eyeUV = vec3(local.yz.sub(eyeCenter).div(eyeRadius), local.x).toVarying('vVentEye')
     const skin = part.z.greaterThanEqual(-1).and(part.z.lessThanEqual(0)).select(1, 0)
     const pigment = attribute('color', 'vec3').mul(traits.x.mul(.23).add(.86)).toVarying('vVentPigment')
     const surface = vec4(fish, part.y, skin, dot(normal, lookAt.div(range.max(.01))).abs()).toVarying('vVentSkin')
-    const d2 = dot(eyeUV, eyeUV)
-    const eye = smoothstep(.94, 1.17, d2).oneMinus().mul(surface.z)
+    const d2 = dot(eyeUV.xy, eyeUV.xy)
+    const eye = smoothstep(.94, 1.17, d2).oneMinus().mul(surface.z).mul(smoothstep(.016, .047, eyeUV.z.abs()))
     const iris = smoothstep(.41, .54, d2).mul(smoothstep(.66, .94, d2).oneMinus())
     const lens = mix(vec3(.004, .01, .019), vec3(.59, .42, .184), iris)
     const rim = surface.w.oneMinus().clamp(0, 1).pow(3)
@@ -838,7 +851,23 @@ export class VentFauna {
     const spot = vec2(fract(row).sub(.5).mul(5.9), surface.y.sub(.71).mul(7))
     const lamps = smoothstep(.14, 1, dot(spot, spot)).oneMinus().mul(row.greaterThan(0).and(row.lessThan(5)).select(1, 0))
     const mask = mix(surface.y, lamps, surface.x)
-    this.creatureMat.emissiveNode = light.mul(mask).mul(pulse).mul(nightVisNode.mul(2).add(.14))
+    // Sample the nearest bright face of the cluster at each moving vertex.
+    // Overlapping pools cannot add up to a second lamp on the shell.
+    const warmth = staged ? float(0) : Fn(() => {
+      const best = float(0).toVar()
+      const base = this.swimmers.vent.mul(uint(CHIMNEY_PIPES.length))
+      Loop(CHIMNEY_PIPES.length, ({ i }: { i: N }) => {
+        const mouth = ventRow(this.mouthLights, base.add(uint(i)))
+        const toLight = mouth.xyz.sub(swimmer).toVar()
+        const r2 = dot(toLight, toLight).toVar()
+        const facing = dot(normal, toLight).mul(.67).add(.32).max(.065)
+        const falloff = smoothstep(2, 5.76, r2).oneMinus().div(r2.add(.4))
+        best.assign(max(best, mouth.w.mul(facing).mul(falloff)))
+      })
+      return best
+    })().toVarying('vVentWarmth')
+    const reflected = pigment.mul(vec3(.46, .18, .065)).mul(warmth).mul(eye.oneMinus())
+    this.creatureMat.emissiveNode = light.mul(mask).mul(pulse).mul(nightVisNode.mul(2).add(.14)).add(reflected)
     applyCurve(this.creatureMat)
 
     this.creatureMesh = new T.Mesh(this.creatureGeom, this.creatureMat)
@@ -1028,7 +1057,7 @@ export class VentFauna {
     if (!sitesChanged && !profileChanged && !seaChanged && !springsChanged && sig === this.lastSignature) return
 
     this.field.length = 0
-    const layout = buildVentEcosystemFromSelected(selected, sampler, sea, isMobile, this.field)
+    const layout = buildVentEcosystemFromSelected(selected, sampler, sea, isMobile, this.field, this.mouthLights)
     this.detail(eye, isMobile, true)
     this.activeIndices.clear()
     for (let i = 0; i < layout.activeIndices.length; i++) this.activeIndices.add(layout.activeIndices[i])

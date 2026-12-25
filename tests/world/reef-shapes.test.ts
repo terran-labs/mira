@@ -12,6 +12,7 @@ describe('generated reef formations (issue #145)', () => {
     for (let kind = 0; kind < REEF_KIND_COUNT; kind++) {
       for (const seed of SEEDS) {
         const shape = buildReefShape(kind, seed)
+        expect(shape.surf.every((v, i) => i % 2 !== 0 || v >= 0), 'Only vent lips reflect amber light').toBe(true)
         expectSolid(shape, `reef kind ${kind} seed ${seed}`)
         // The layout keeps `REEF_KIND_HEIGHT * scale` under the sea: a taller shape would breach.
         expect(shape.top, `reef kind ${kind} seed ${seed} height`).toBeLessThanOrEqual(REEF_KIND_HEIGHT[kind])
