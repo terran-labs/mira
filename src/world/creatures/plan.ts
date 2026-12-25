@@ -537,9 +537,9 @@ export function* prepareReturns(group: CreatureGroup, index: number): Generator<
       // to b. A tight starting cell can be left, but never entered.
       if (g.clearance[b] < need) continue
       const crowd = Math.max(0, comfort - g.clearance[b]) / comfort
-      const bx = b % g.n, bz = (b - bx) / g.n
+      const bx: number = b % g.n, bz: number = (b - bx) / g.n
       for (let i = 0; i < 8; i++) {
-        const x = bx + NDX[i], z = bz + NDZ[i]
+        const x: number = bx + NDX[i], z: number = bz + NDZ[i]
         if (x < 0 || z < 0 || x >= g.n || z >= g.n) continue
         const a = z * g.n + x
         if (settled[a]) continue
