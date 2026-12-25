@@ -29,6 +29,8 @@ export const reyGatherTime = defineParam({ id: 'rey.gatherTime', label: 'Gather 
 export const reyStopFollow = defineParam({ id: 'rey.stopFollow', label: 'Stopping follow-through', group: 'Rey', scope: 'client', default: 1, min: 0, max: 1.2, step: .05 })
 export const reyStepDown = defineParam({ id: 'rey.stepDown', label: 'Step down from Omega (m)', group: 'Rey', scope: 'client', default: .61, min: .35, max: .75, step: .01 })
 export const reyTurnLead = defineParam({ id: 'rey.turnLead', label: 'Look into turns (degrees)', group: 'Rey', scope: 'client', default: 32, min: 0, max: 55, step: 1 })
+export const reyPassRange = defineParam({ id: 'rey.passRange', label: 'Notice passing riders (m)', group: 'Rey', scope: 'client', default: 12, min: 0, max: 24, step: 1 })
+export const reyPassPause = defineParam({ id: 'rey.passPause', label: 'Pause between glances (s)', group: 'Rey', scope: 'client', default: 6, min: 3, max: 15, step: .5 })
 export const reyTailResponse = defineParam({ id: 'rey.tailResponse', label: 'Tail response', group: 'Rey', scope: 'client', default: 1, min: .5, max: 2, step: .05 })
 export const reyRunAt = defineParam({ id: 'rey.runAt', label: 'Break into a run (m/s)', group: 'Rey', scope: 'client', default: 3.8, min: 2, max: 10, step: .1 })
 

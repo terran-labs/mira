@@ -160,6 +160,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.amberGlow': 'Set the light inside the amber as Rey breathes after dusk. Daylight keeps the stone unlit.',
   'rey.fingerCurl': 'How far Rey curls his fingers when his hands are free. His grip and wave stay the same.',
   'rey.turnLead': 'How far Rey looks into a turn before his shoulders follow.',
+  'rey.passRange': 'How close a rider must pass for Rey to glance back while walking.',
+  'rey.passPause': 'Give Rey a few quiet seconds between glances at passing riders.',
   'rey.weightShift': 'How far his hips shift over the boot carrying his weight.',
   'rey.pivotAngle': 'How far Rey turns over his planted boots before the first step.',
   'rey.pivotTime': 'How long a quiet turn takes per boot. Faster turns shorten each step to protect his knees.',

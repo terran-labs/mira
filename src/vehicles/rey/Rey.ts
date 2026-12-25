@@ -26,6 +26,8 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { Game } from '../../core/Game'
 import { RAPIER } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
+import { dayNow } from '../../world/sky/dayCycle'
+import { ReyPassing } from './passing'
 import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type Footfall, type WaterWheel } from '../Vehicle'
 import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
@@ -46,6 +48,7 @@ import { reyDetailLevel } from './detail'
 import { EnergyHoverboard } from './hoverboard'
 import {
   REY_REST_HEIGHT,
+  reyEyeMotion,
   reyGlideLift,
   reyGlideSink,
   reyHoverAirSpin,
@@ -1075,6 +1078,7 @@ export class Rey extends Vehicle {
   }
 
   private lastLook?: Vehicle
+  private readonly passing = new ReyPassing()
   private lookedAt = -Infinity
   /** Prefer a new arrival to staring at the same neighbour. Use the drawn
    * positions so a remote rider can still be interesting while physics sleeps. */
@@ -1084,7 +1088,7 @@ export class Rey extends Vehicle {
     const front = this.tmpFwd.set(0, 0, -1).applyQuaternion(this.object.quaternion)
     let best = 0, chosen: Vehicle | undefined
     for (const v of activeVehicles) {
-      if (v === this || !v.object.visible || v.object.parent !== this.object.parent) continue
+      if (v === this || !v.object.visible || v.object.parent !== this.object.parent || this.passing.noticed(v, now)) continue
       const q = v.object.position
       const x = wrap > 0 ? wrapDelta(p.x, q.x, wrap) : q.x - p.x
       const z = wrap > 0 ? wrapDelta(p.z, q.z, wrap) : q.z - p.z
@@ -1100,6 +1104,7 @@ export class Rey extends Vehicle {
     }
     if (!chosen) return false
     this.lastLook = chosen
+    this.passing.notice(chosen)
     this.lookedAt = now
     return true
   }
@@ -1147,9 +1152,13 @@ export class Rey extends Vehicle {
     const separation = v.x * normal.x + v.y * normal.y + v.z * normal.z
     const grounded = this.isLocal ? this.groundedNow
       : showBoard ? Math.abs(v.y) < 1.8 : this.remoteSupport && Math.abs(separation) < 1.8
+    if (this.resetMotion) this.passing.reset()
+    const walking = grounded && !showBoard && !this.zorbed && this.towTimer <= 0 && fwdSpd > .1
     const pose: ReyPoseInput = {
       dt,
       riderName: this.name,
+      passing: walking && this.rig.detail !== 2 && reyEyeMotion.value
+        ? this.passing.update(this, activeVehicles, this.terrain.wrapSize ?? 0, dayNow()) : undefined,
       lookAside: this.lookAside,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
