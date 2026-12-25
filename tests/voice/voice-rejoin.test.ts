@@ -632,6 +632,24 @@ describe('the mic chip through a pause', () => {
   })
 })
 
+// Chrome lists the system's own choice as well as the microphone it stands for (#855). The bug:
+// with one microphone, a picker came up with nothing to choose.
+describe('the microphone picker', () => {
+  it.each([
+    ['hides for one microphone', ['builtin'], true],
+    ['hides for one microphone that Chrome lists again', ['default', 'communications', 'builtin'], true],
+    ['shows for two', ['default', 'builtin', 'headset'], false],
+  ])('%s', async (_, ids, hidden) => {
+    const c = await turnedOn()
+    Object.assign(made.at(-1)!, { inputs: () => Promise.resolve(ids.map(id => ({ id, label: id }))) })
+    const inner = c.vc as unknown as { inputPick: { hidden: boolean }; inputRow: { hidden: boolean }; onDevices(): void }
+    inner.onDevices()
+    await c.settle()
+    expect(inner.inputPick.hidden).toBe(hidden)
+    expect(inner.inputRow.hidden).toBe(false) // the level meter stays either way
+  })
+})
+
 // Opening a microphone takes a moment (#855). The bug: one picked in that moment was refused, the
 // first one stayed, and the player was told that the second could not be opened.
 describe('a join the room has not answered yet (#977)', () => {

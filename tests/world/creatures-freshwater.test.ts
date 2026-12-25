@@ -22,7 +22,8 @@ import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { buildLakeFloorLayout } from '../../src/world/terrain/LakeFloorScenery'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
-import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, forEachWildlifeNear } from '../../src/world/wildlifeRegistry'
+import { multiLakeFaunaFrame } from '../../src/world/creatures/worldFauna/species'
 import {
   evaluateBeaverLodgePose,
   evaluateDivingLoonPose,
@@ -221,6 +222,62 @@ it('spawns all freshwater species across Sierra seeds with zero extra skinned-me
     } finally {
       fauna.dispose()
     }
+  }
+})
+
+it('draws the swimming otter and reports it to bots across a classic lake from the inlet', () => {
+  const { ground, frame, terrain, sampler, world } = sierraWorld(1, 1)
+  const { habitat } = buildLakeFloorLayout(terrain, sampler)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  const water = () => 0
+  setDayClock(() => 30)
+  camera.position.set(frame.origin.x, 2, frame.origin.z)
+  const fauna = createAlpineFauna({ scene, camera } as Game, ground, water, true, world.clear,
+    frame, undefined, habitat, terrain.size)
+  try {
+    const lake = fauna.freshwater!
+    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.sunkenLogs[0], ground, water,
+      30, 0, 1, undefined, newAquaticPose())
+    camera.position.set(pose.x, pose.y + 1, pose.z + 2)
+    fauna.update(1)
+    const otter = scene.getObjectByName('River otter')!
+    expect(otter.parent!.visible && otter.visible).toBe(true)
+    expect(otter.position.distanceTo(new THREE.Vector3(pose.x, pose.y, pose.z))).toBeLessThan(.01)
+    let found = false
+    forEachWildlifeNear(pose.x, pose.z, 1, (x, _y, z, _radius, _buffer, id) => {
+      if (id === 'alpine-river-otter' && Math.hypot(x - pose.x, z - pose.z) < .01) found = true
+    }, terrain.size)
+    expect(found).toBe(true)
+  } finally {
+    fauna.dispose()
+  }
+})
+
+it('keeps the same visibility limit above both the inlet and the lake on Alpine revision 2', () => {
+  applyPlanet('alpine', 1, { nameSeed: 1, fresh: true })
+  try {
+    const data = generateTerrain(1, { ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, landlocked: 0 })
+    const sampler = new HeightSampler(data)
+    const frame = multiLakeFaunaFrame(data, sampler)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const fauna = createWorldFauna({ data, game: { scene, camera } as Game, sampler,
+      liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, x, z, -80) })!
+    try {
+      const group = scene.getObjectByName('Sierra wildlife')!
+      const reach = Math.max(150, Math.min(260, frame.lake.radius + 110))
+      let time = 0
+      for (const point of [frame.origin, frame.lake.centre]) {
+        for (const delta of [-.5, .5]) {
+          camera.position.set(point.x, frame.waterY! + reach + delta, point.z)
+          fauna.update(++time)
+          expect(group.visible).toBe(delta < 0)
+        }
+      }
+    } finally {
+      fauna.dispose()
+    }
+  } finally {
+    applyPlanet('volcanic', 1, { nameSeed: 0 })
   }
 })
 

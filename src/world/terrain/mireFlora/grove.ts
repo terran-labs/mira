@@ -42,13 +42,18 @@ export function poolFits(sampler: HeightSampler, level: Water, x: number, z: num
   return true
 }
 
+/** The giants the marsh was made with. */
+export function mireLaid(now: HeightSampler, water: WaterIn, grottos: readonly Site[]) {
+  const made = madeGround(now)
+  return laidOnce(now, `mire ${grottos.map(g => `${g.x},${g.z}`).join()}`, () => layGiants(made, (x, z) => water(x, z, made.data), grottos))
+}
+
 /**
  * The giants of a Mire world, on its ground as it now is (madeGround.ts).
  * `grottos`: where they were laid (Grottos.laid), so one a stroke has removed shifts nothing here.
  */
 export function mireSites(now: HeightSampler, water: WaterIn, grottos: readonly Site[]) {
-  const made = madeGround(now)
-  const laid = laidOnce(now, `mire ${grottos.map(g => `${g.x},${g.z}`).join()}`, () => layGiants(made, (x, z) => water(x, z, made.data), grottos))
+  const made = madeGround(now), laid = mireLaid(now, water, grottos)
   if (now === made) return laid
   const level: Water = (x, z) => water(x, z, now.data)
   return laid.flatMap(p => {
