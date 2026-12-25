@@ -2107,6 +2107,7 @@ export function createEnvironment(
     },
     prepareClimb: () => { reflections.invalidate() },
     discoverCoveredHelpers: discoverReflections,
+    discoverGroundLight: discoverReflections,
     prepareWorldDraw,
     prepareWorldCapture: prepareReflections,
     dispose() {

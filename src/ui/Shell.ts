@@ -107,7 +107,7 @@ import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
-import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
+import { KIND_VOLCANIC, TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
@@ -2113,6 +2113,8 @@ export class Shell implements System {
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
       })
+      // The room may have changed the planet since the tap: keep them for the one that was built.
+      this.game.keepEntryPipelines?.(currentPlanet().id)
     } finally { progress.remove() }
   }
 
@@ -2133,6 +2135,7 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
+      this.game.requestTapPipelines?.(currentPlanet().id, true)
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       prepared = true
@@ -2140,6 +2143,7 @@ export class Shell implements System {
       console.warn('World preparation failed; entering anyway.', error)
     } finally {
       if (ground) ground.staged = staged
+      this.game.stopTapPipelines?.()
       this.game.holdDraws = false
       this.dropping = false
       if (!entering) {
@@ -2196,7 +2200,10 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    const nextGround = this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
+    // them what this planet's last entry asked for (#904). Off by default: this does nothing.
+    this.game.requestTapPipelines?.(galaxyId.split('~')[0])
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -2215,8 +2222,19 @@ export class Shell implements System {
       let skip = false
       // Listen from the next frame, so the tap that started the drop does not also end it.
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
-      covered = await galaxy.descend(galaxyId, seen > 0)
+      const planet = galaxyId.split('~')[0]
+      const wear = planet === currentPlanet().id ? (write: () => void) => write() : this.wearForTap(planet, nextGround)
+      if (wear && this.ground?.ready !== false && this.game.groundTextDue?.(planet)) {
+        // The tap's own answer is painted first, then the ground's text is written, then the flight's clock starts (#904).
+        await frame()
+        await new Promise<void>(resolve => setTimeout(resolve, 0))
+        if (!this.abort.signal.aborted) this.game.writeGroundText?.(wear)
+      }
+      const flight = galaxy.descend(galaxyId, seen > 0)
+      if (skip) galaxy.skipDescent()
+      covered = await flight
       if (!covered) return
+      this.game.coverTapPipelines?.()
       galaxy.setSurfaceWorld(galaxyId)
       // Only now can a recipe or a room welcome start rebuilding the world. Keep the
       // game camera over the latest spawn while both the terrain and its draws settle.
@@ -2289,6 +2307,7 @@ export class Shell implements System {
       if (preconnected) this.onCancelPreconnect?.()
       if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
+      this.game.stopTapPipelines?.()
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
@@ -5029,7 +5048,24 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
+  /**
+   * How to draw the ground as another planet's while its shader text is written at the tap (#904), or
+   * null where that text cannot be known yet: a volcanic world's lava, a sea that freezes or a world
+   * that is dry when this one is not (the shore's wet band reads both). Never once a world was played:
+   * a cancelled dive would then have to compile that world's own ground again.
+   */
+  private wearForTap(planet: string, settings: TerrainSettings | undefined): ((write: () => void) => void) | null {
+    const wearLook = (this.ground as { wearLook?(settings: TerrainSettings, write: () => void): void } | undefined)?.wearLook
+    const recipe = planetById(planet)
+    if (this.started || !settings || !recipe || typeof wearLook !== 'function' || settings.kind === KIND_VOLCANIC) return null
+    for (const id of ['world.seaFrozen', 'terrain.dry']) {
+      const param = params.get(id)
+      if (param && (recipe.values[id] ?? param.def.default) !== param.value) return null
+    }
+    return write => wearLook.call(this.ground, settings, write)
+  }
+
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): TerrainSettings | undefined {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
@@ -5052,6 +5088,7 @@ export class Shell implements System {
     // A waiting tap has already built this world.
     if (targetSeed === worldSeed.value && terrainKey(targetSeed, target) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+    return target as TerrainSettings
   }
 
   /** Entering this galaxy world sets world settings, even when a waiting tap has set most of them already. */
