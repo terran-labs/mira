@@ -2122,6 +2122,8 @@ export class Game {
     this.tapped = true
   }
   private tapped = false
+  /** The pipelines writeGroundText asked for, for the entry to wait on. */
+  private groundAsked: Promise<boolean> | null = null
   /** Nothing is kept for this planet at this level: the ground's text is worth writing before the flight. */
   groundTextDue(planet: string): boolean { return this.tapped && !!this.kept && !this.kept.has(this.keptLevel(), planet) }
   /**
@@ -2153,9 +2155,11 @@ export class Game {
         this.postChain?.setCovered?.(true)
         wear(() => { batch.run(true, () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)) })
       }))
+      this.groundAsked = batch.ready()
     } catch (error) {
       console.warn('The ground shader could not be asked for at the tap', error)
     } finally {
+      this.postChain?.setCovered?.(false)
       for (const [o, mask] of masked) o.layers.mask = mask
       for (const o of culled) o.frustumCulled = true
       for (const o of hidden) o.visible = false
@@ -2694,7 +2698,10 @@ export class Game {
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      // The ground asked for at the tap is this world's own where the lobby had built it: three has its
+      // request already and makes no second one, so this batch does not know of it (writeGroundText).
+      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true), this.groundAsked && wait(this.groundAsked)])
+      this.groundAsked = null
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()
