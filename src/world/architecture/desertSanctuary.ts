@@ -18,6 +18,7 @@
  *                                Buckminster Fuller oasis biosphere greenhouse domes + spiral ramp
  */
 import {
+  DOME_LANE,
   type ArchPalette,
   type ArchPrimitive,
   type BiosphereSpec,
@@ -695,7 +696,7 @@ function buildStarPavilionBiosphere(seed: number, palette: ArchPalette): SpaceBa
     primitives.push({
       kind: 'dome',
       x: bx, y: upperY + 0.1, z: bz,
-      radius: bioR,
+      radius: bioDeckR - DOME_LANE,
       subdivisions: bIdx === 0 ? 3 : 2,
       haloRing: true,
       biosphere: makeOasisBiosphere(next, seed ^ (0x5460 + bIdx * 331), bioR, palette.mist),

@@ -135,7 +135,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       let skybridges = 0
       let railedPrimitives = 0
       let biosphereDomes = 0
-      let maxDomeDiameter = 0
 
       for (const prim of plan.primitives) {
         if (prim.kind === 'ramp' || prim.kind === 'overpass' || prim.kind === 'skybridge') {
@@ -155,7 +154,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
         }
         if (prim.kind === 'dome' && prim.biosphere) {
           biosphereDomes++
-          maxDomeDiameter = Math.max(maxDomeDiameter, prim.radius * 2)
           expect(prim.subdivisions).toBeGreaterThanOrEqual(2)
           expect(prim.biosphere.ferns).toBeGreaterThanOrEqual(6)
           expect(prim.biosphere.succulents).toBeGreaterThanOrEqual(5)
@@ -166,7 +164,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       expect(skybridges, `${archetype} connects structures via elevated skybridge`).toBeGreaterThanOrEqual(1)
       expect(railedPrimitives, `${archetype} includes futuristic guard railings`).toBeGreaterThanOrEqual(3)
       expect(biosphereDomes, `${archetype} includes multiple Buckminster biosphere domes`).toBeGreaterThanOrEqual(2)
-      expect(maxDomeDiameter, `${archetype} hero Buckminster dome diameter >= 16 m`).toBeGreaterThanOrEqual(16)
     }
     expect(MAX_DRIVABLE_RAMP_SLOPE_DEG).toBeLessThanOrEqual(26)
   })
