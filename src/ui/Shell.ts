@@ -3903,11 +3903,12 @@ export class Shell implements System {
   linkGuest?: (recipe: RecipeId) => string | undefined
   /** The planet of such a link: its card opens by itself, once, when the lobby stands complete. Never over anything the visitor has opened. */
   linkCard?: RecipeId
+  /** Asked by `lobbyUpdate`, the only tick a lobby over an unentered world has, and by `update` in a lobby without the galaxy. */
   private openLinkCard(): void {
     const recipe = this.linkCard
     if (!recipe) return
-    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen ||
-      this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
+    if (this.started || this.selectedBiome || this.planetCardEntry || this.lobbySettings.isOpen || this.inviteOpen || this.creationOpen ||
+      this.lobbySpotlight.open || this.twinChooser?.open || this.lobbySheets.some(sheet => sheet.isOpen)) { this.linkCard = undefined; return }
     if (!this.publicDirectoryVisible() || this.galaxy && !this.galaxy.awaitsChoice) return
     this.linkCard = undefined
     const world = this.galaxyWorlds.find(world => world.id === recipe)
@@ -5997,6 +5998,7 @@ export class Shell implements System {
   lobbyUpdate(): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (!this.menuVisible) return
+    if (this.linkCard) this.openLinkCard()
     this.lobbySettings.update()
     this.mobileNudge.sync()
   }

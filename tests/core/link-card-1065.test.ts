@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 import { Shell } from '../../src/ui/Shell'
 import { readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import type { MeetStart } from '../../src/world/Terrain'
@@ -40,14 +41,17 @@ describe('a plain ?meet= link', () => {
 })
 
 describe('the lobby a plain ?meet= link opens', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const quiet = { isOpen: false, update() {} }
   const lobby = (state: object = {}) => {
     const galaxy = { awaitsChoice: true }, activateGalaxyWorld = vi.fn()
+    const { openLinkCard, lobbyUpdate } = Shell.prototype as unknown as { openLinkCard(): void; lobbyUpdate(this: unknown): void }
     const shell = {
-      linkCard: 'ice', galaxy, galaxyWorlds: [{ id: 'alpine' }, { id: 'ice' }], lobbySettings: { isOpen: false }, lobbySheets: [],
+      openLinkCard, menuVisible: true, mobileNudge: { sync() {} }, lobbySpotlight: { open: false }, linkCard: 'ice', galaxy, galaxyWorlds: [{ id: 'alpine' }, { id: 'ice' }], lobbySettings: quiet, lobbySheets: [],
       publicDirectoryVisible: () => true, activateGalaxyWorld, ...state,
     }
-    const openLinkCard = (Shell.prototype as unknown as { openLinkCard(this: unknown): void }).openLinkCard
-    return { shell, galaxy, activateGalaxyWorld, frame: () => openLinkCard.call(shell) }
+    // The tick the game gives a lobby over a world nobody has entered yet (Game.stepLobbyTick): `update` does not run there.
+    return { shell, galaxy, activateGalaxyWorld, frame: () => lobbyUpdate.call(shell) }
   }
 
   it('opens the card once, when the lobby stands complete', () => {
@@ -62,12 +66,24 @@ describe('the lobby a plain ?meet= link opens', () => {
   })
 
   it('never opens it over what the visitor has opened, then or later', () => {
-    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { planetCardEntry: { id: 'custom' } }, { lobbySettings: { isOpen: true } }, { lobbySheets: [{ isOpen: true }] }, { started: true }]) {
+    for (const chose of [{ selectedBiome: { recipe: 'alpine' } }, { planetCardEntry: { id: 'custom' } }, { lobbySettings: { ...quiet, isOpen: true } }, { lobbySheets: [{ isOpen: true }] },
+      { started: true }, { inviteOpen: true }, { lobbySpotlight: { open: true } }, { twinChooser: { open: true } }, { creationOpen: true }]) {
       const { shell, activateGalaxyWorld, frame } = lobby(chose)
       frame()
-      Object.assign(shell, { selectedBiome: undefined, planetCardEntry: undefined, lobbySettings: { isOpen: false }, lobbySheets: [], started: false })
+      Object.assign(shell, { selectedBiome: undefined, planetCardEntry: undefined, lobbySettings: quiet, lobbySheets: [], started: false, inviteOpen: false,
+        lobbySpotlight: { open: false }, twinChooser: undefined, creationOpen: false })
       frame()
       expect(activateGalaxyWorld, JSON.stringify(chose)).not.toHaveBeenCalled()
+    }
+  })
+
+  it('waits for the finger that ended the opening to lift', () => {
+    vi.stubGlobal('document', { documentElement: { dataset: { boot: 'done' } } })
+    const ready = Object.getOwnPropertyDescriptor(Galaxy.prototype, 'awaitsChoice')!.get!
+    const still = { controllable: true, opening: null, returnTo: null, drag: null, pointers: new Map() }
+    expect(ready.call(still)).toBe(true)
+    for (const busy of [{ opening: { start: 0 } }, { drag: { id: 1 } }, { pointers: new Map([[1, {}]]) }, { returnTo: {} }, { controllable: false }]) {
+      expect(ready.call({ ...still, ...busy }), Object.keys(busy)[0]).toBe(false)
     }
   })
 })
