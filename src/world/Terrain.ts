@@ -14,6 +14,7 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { TerrainSettings } from './terrain/settings'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
@@ -227,10 +228,13 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
-  /** A player is entering the world as it is now built: downloads kept out of the lobby may start. */
-  beginEntry?(): void
-  /** Resolves when nothing more will change the ground in view, for the entry's cover to wait on. */
-  entryGround?(): Promise<void>
+  /**
+   * A player has asked to enter the world these settings describe (without them, the one in the
+   * parameters), built or not: downloads kept out of the lobby start now, alongside the build.
+   */
+  beginEntry?(settings?: TerrainSettings): void
+  /** Resolves when nothing more will change the ground in view, for the entry's cover to wait on. `began`: when the player asked to enter. */
+  entryGround?(began?: number): Promise<void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

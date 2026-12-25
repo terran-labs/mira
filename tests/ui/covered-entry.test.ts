@@ -1027,9 +1027,11 @@ it('builds no shader and lifts no cover until the entered ground has its files (
   const shell = Object.assign(Object.create(Shell.prototype), {
     bottomStack: { isConnected: true, append: vi.fn() }, ground: { entryGround }, game: { precompile },
   })
+  shell.entryBegan = 1234
   const warming = shell.warmEntryGraphics()
   await Promise.resolve()
-  expect(entryGround).toHaveBeenCalledOnce()
+  // Its limit runs from the tap.
+  expect(entryGround).toHaveBeenCalledExactlyOnceWith(1234)
   expect(precompile).not.toHaveBeenCalled()
   arrived()
   await warming

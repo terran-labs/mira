@@ -643,7 +643,8 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 - **Few binary assets in ordinary play.** Today's exceptions are Omega's five model files in
   section 6 and the biome ground packs (#762, #926): a world with a pack fetches one file on
   entry, at most 600 KiB on phones and 1.5 MiB on desktops, the lobby fetches none, and one pack
-  is in graphics memory at a time. The entry's cover waits for it up to 10 s (`ENTRY_WAIT_MS`,
+  is in graphics memory at a time. It is fetched from the tap on, alongside the ground's
+  build. The cover waits for what is left of it, up to 10 s from the tap (`ENTRY_WAIT_MS`,
   `pbrTerrainPacks.ts`), and a later one is left out of the visit, so the ground's shader is never
   built again in view. The About images load only after a deliberate About entry.
 

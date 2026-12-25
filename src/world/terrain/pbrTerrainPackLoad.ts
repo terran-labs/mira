@@ -66,6 +66,7 @@ export async function fetchAndTranscodeTerrainPack(
   packId: TerrainPbrPackId,
   tier: 'mobile' | 'desktop',
   renderer: THREE.WebGPURenderer,
+  signal?: AbortSignal,
 ): Promise<TranscodedTerrainPack> {
   const urls = TERRAIN_PBR_PACK_URLS[packId]
   const assetUrl = tier === 'mobile' ? urls.mobileUrl : urls.desktopUrl
@@ -74,7 +75,7 @@ export async function fetchAndTranscodeTerrainPack(
   const loader = getSharedKtx2Loader(renderer)
 
   const tStart = performance.now()
-  const resp = await fetch(fullUrl)
+  const resp = await fetch(fullUrl, { signal })
   if (!resp.ok) throw new Error(`KTX2 terrain pack ${pathname} returned ${resp.status}`)
   const buf = await resp.arrayBuffer()
   const wireBytes = buf.byteLength
@@ -82,6 +83,10 @@ export async function fetchAndTranscodeTerrainPack(
   const texture = await new Promise<THREE.CompressedArrayTexture>((resolve, reject) => {
     loader.parse(buf, (t) => resolve(t as THREE.CompressedArrayTexture), reject)
   })
+  if (signal?.aborted) {
+    texture.dispose()
+    signal.throwIfAborted()
+  }
   const tDone = performance.now()
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.magFilter = THREE.LinearFilter

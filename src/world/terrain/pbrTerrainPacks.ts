@@ -14,6 +14,7 @@ import { shadeAt } from './seamShift'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { fastNoise3 } from '../../core/shaderF16'
 import { createPackResidency, type PackLoadTicket } from './pbrPackResidency'
+import type { TranscodedTerrainPack } from './pbrTerrainPackLoad'
 import { TERRAIN_PBR_PACKS, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
 
 export {
@@ -246,37 +247,88 @@ export function setResidentTerrainPbrPack(packId: TerrainPbrPackId | null, withh
 
 /**
  * The game builds a world behind the lobby before anyone has chosen one (main.ts). Its pack is over a
- * megabyte and the player may well pick another world, so it is held until openTerrainPbrPacks.
+ * megabyte and the player may well pick another world, so it is held until an entry begins.
  */
 export function holdTerrainPbrPacks(): void { residency.hold() }
 
+interface PackFile {
+  readonly packId: TerrainPbrPackId
+  readonly tier: 'mobile' | 'desktop'
+  readonly abort: AbortController
+  readonly file: Promise<TranscodedTerrainPack>
+  /** Left out of its visit. It may finish into the browser's cache, but nothing takes it any more. */
+  late: boolean
+}
+/** The one pack file on its way. Asking for another world's ends it. */
+let coming: PackFile | null = null
+
+const packTier = (): 'mobile' | 'desktop' => (resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop')
+
+function dropPackFile(): void {
+  if (!coming) return
+  coming.abort.abort()
+  // At once, not when the file notices: its world may be chosen again straight away.
+  const rt = runtimeFor(coming.packId)
+  rt.activeLoad = null
+  rt.activeTier = null
+  coming = null
+}
+
+function packFile(packId: TerrainPbrPackId, tier: 'mobile' | 'desktop', renderer: THREE.WebGPURenderer): PackFile {
+  if (coming?.packId === packId && coming.tier === tier) {
+    if (!coming.late) return coming
+  } else dropPackFile()
+  const abort = new AbortController()
+  const file = import('./pbrTerrainPackLoad').then(m => m.fetchAndTranscodeTerrainPack(packId, tier, renderer, abort.signal))
+  // Whoever takes the file hears of a failure; one that nobody takes is not an error.
+  file.catch(() => {})
+  return (coming = { packId, tier, abort, file, late: false })
+}
+
+/**
+ * A player is entering a world whose ground wears `packId` (null for none), and that world may still be
+ * being built: fetch and unpack its file alongside. It stays out of graphics memory, and off the
+ * ground of the world being left, until the new ground asks for it.
+ */
+export function fetchTerrainPbrPackAhead(packId: TerrainPbrPackId | null): void {
+  if (coming && coming.packId !== packId) dropPackFile()
+  if (!packId || !pbrRocksActive(packId)) return
+  if (packId === residency.resident()) void openTerrainPbrPacks()
+  else if (activeRenderer) packFile(packId, packTier(), activeRenderer)
+}
+
 /** A player is entering the world as it is now built: fetch its pack, if it is not here already. */
-export function openTerrainPbrPacks(): Promise<void> {
+function openTerrainPbrPacks(): Promise<void> {
   const packId = residency.open()
   lateFor = null
   return packId && pbrRocksActive(packId) ? ensureTerrainPbrPackLoaded(packId) : Promise.resolve()
 }
 
-/** The longest an entry's cover waits for its ground: the largest pack on a line of about 1 Mbit/s. */
+/** The longest an entry waits for its ground, from the tap: the largest pack on a line of about 1 Mbit/s. */
 const ENTRY_WAIT_MS = 10_000
+/** After a long build, time for a file that has already come to be handed over. */
+const HAND_OVER_MS = 500
 let lateFor: TerrainPbrPackId | null = null
 
 /**
  * Resolves when the entered world's ground is the one the player will see. The cover waits for it: a
  * pack that lands in play changes the ground in one step and builds the ground's shader again in view.
  * One that is later than the limit is left out of this visit, and the next entry asks for it again.
+ * `began` is when the player asked to enter (performance.now()).
  */
-export async function terrainPbrPackForEntry(): Promise<void> {
+export async function terrainPbrPackForEntry(began = performance.now()): Promise<void> {
   const loading = openTerrainPbrPacks()
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = await Promise.race([
     loading.then(() => false),
-    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), ENTRY_WAIT_MS) }),
+    new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), Math.max(HAND_OVER_MS, began + ENTRY_WAIT_MS - performance.now())) }),
   ])
   clearTimeout(timer)
   const packId = residency.resident()
+  if (coming && coming.packId !== packId) dropPackFile()
   if (!late || !packId) return
   residency.hold()
+  if (coming) coming.late = true
   const rt = runtimeFor(packId)
   rt.activeLoad = null
   rt.activeTier = null
@@ -344,7 +396,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     return Promise.resolve()
   }
   const rt = runtimeFor(packId)
-  const tier: 'mobile' | 'desktop' = resolvedQualityProfile() === 'mobile' ? 'mobile' : 'desktop'
+  const tier = packTier()
   if (rt.loadedTexture && rt.activeTier === tier) return Promise.resolve()
   if (rt.activeLoad && rt.activeTier === tier) return rt.activeLoad
 
@@ -377,10 +429,11 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     stats: rt.stats,
   })
 
+  const own = packFile(packId, tier, renderer)
   const job = (async () => {
     try {
-      const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
-      const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
+      const res = await own.file
+      if (coming === own) coming = null
       const tex = res.texture
       tex.anisotropy = stats.anisotropy = packSamples(packId, tier)
       stats.url = res.url
@@ -404,10 +457,13 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       console.info('[terrainPbr]', JSON.stringify(stats))
       for (const fn of readyListeners) fn(packId)
     } catch (err) {
-      stats.failed = true
-      stats.error = String(err)
+      if (coming === own) coming = null
       const current = residency.current(ticket)
       residency.abandon(ticket)
+      // Ended for another world's file, which is not a failure.
+      if (own.abort.signal.aborted) return
+      stats.failed = true
+      stats.error = String(err)
       // A failure that lands after the player left must not undo the next visit's load.
       if (!current) return
       rt.failed = true

@@ -2074,6 +2074,9 @@ export class Shell implements System {
     recordEntryStep('ground wait')
   }
 
+  /** When the player asked for the entry being made (performance.now()). */
+  private entryBegan?: number
+
   private async warmEntryGraphics() {
     const progress = document.createElement('div')
     progress.className = 'entry-warm-progress liquid-glass'
@@ -2083,9 +2086,8 @@ export class Shell implements System {
     // bottom-centre stack (bottom-stack.css).
     ;(this.bottomStack?.isConnected ? this.bottomStack : this.element).append(progress)
     try {
-      // Before any shader is built, because the ground's own files decide its shader. Not sooner than
-      // here: until the entered world is built, they would be the files of the one left behind.
-      await this.ground?.entryGround?.()
+      // Before any shader is built, because the ground's own files decide its shader.
+      await this.ground?.entryGround?.(this.entryBegan)
       recordEntryStep('ground files')
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
@@ -2108,8 +2110,10 @@ export class Shell implements System {
     let prepared = false
     try {
       if (ground) ground.staged = true
+      this.entryBegan = performance.now()
       entering = changeWorld?.() !== false
       if (!entering) return
+      this.ground?.beginEntry?.()
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       prepared = true
@@ -2173,6 +2177,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
+    this.entryBegan = performance.now()
     this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
@@ -5006,7 +5011,7 @@ export class Shell implements System {
     if (typeof targetSeed !== 'number' || !Number.isFinite(targetSeed)) return
     const targetId = galaxyId.split('~')[0]
     if (targetId === currentPlanet().id && targetSeed === worldSeed.value && !sierra) {
-      // The world is already built behind the lobby, so its own files can come during the dive.
+      // Already built behind the lobby: only its own files are still to come.
       this.ground?.beginEntry?.()
       return
     }
@@ -5021,6 +5026,7 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    this.ground?.beginEntry?.(target as TerrainSettings)
     void prepare.call(this.ground, targetSeed, target as TerrainSettings)
   }
 
