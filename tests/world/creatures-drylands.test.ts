@@ -4,6 +4,7 @@ import { params } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
+import { spaceBaseSolids } from '../../src/world/architecture/baseFootprint'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { DRYLANDS_CAST } from '../../src/world/creatures/drylandFauna'
 import { CYCLE, drylandPose, newFrame, SAND, TOWN, type Moment } from '../../src/world/creatures/drylandFauna/pose'
@@ -81,10 +82,10 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
     const sampler = new HeightSampler(data)
     const ground = (x: number,z: number) => sampler.heightAt(x,z)
     // As the game asks. Without a first view they may live round one pad only, and a base beside that pad leaves them no room.
-    const arrival = () => new Arrival(data,sampler)
+    const arrival = () => new Arrival(data,sampler), built = (data.spaceBases ?? []).flatMap(spaceBaseSolids)
     const plan = () => planDrylands({ data,sampler,arrival: arrival() },0)
 
-    it('keeps a whole round continuous on dry ground outside the road, pad and base grades', () => {
+    it('keeps a whole round continuous on dry ground outside the roads, pads and buildings', () => {
       const site = plan()!, again = plan()!
       expect(site).toBeDefined()
       expect(site).toEqual(again)
@@ -116,9 +117,10 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
             if (Math.hypot(wrapDelta(x,pad.x,data.size),wrapDelta(z,pad.z,data.size)) <= SPAWN_FLAT_RADIUS)
               throw Error(role+' entered a pad')
           }
-          for (const base of data.spaceBases ?? []) {
-            if (Math.hypot(wrapDelta(x,base.x,data.size),wrapDelta(z,base.z,data.size)) <= (base.gradeRadius ?? base.footprintRadius))
-              throw Error(role+' entered a base')
+          // They may live in a base's yard, in sight of the start, and never where something stands.
+          for (const part of built) {
+            if (Math.hypot(wrapDelta(x,part.x,data.size),wrapDelta(z,part.z,data.size)) <= part.r)
+              throw Error(role+' entered a building')
           }
         }
       }
