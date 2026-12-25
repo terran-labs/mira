@@ -5,6 +5,10 @@ import { fixed, grip, restOf, strand, type Hold, type Shares } from '../../world
 export interface MothPose {
   spread: number
   beat: number
+  /** Signed stroke speed, including the fade into a glide. */
+  sweep?: number
+  breath?: number
+  pitch?: number
   feelers: number
   glow: number
 }
@@ -198,17 +202,31 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
     span:.28, eyes, wings:fans.map(f => f.hinge),
     pose(p: MothPose) {
       thorax.userData.volcanicLight = .38+1.32*p.glow
-      const fold = 1-p.spread
-      abdomen.rotation.z = .13*p.spread
-      head.rotation.z = .07+.08*p.feelers
+      const { beat, sweep = 0, breath = 0 } = p
+      const open = p.spread+.16*breath
+      const carry = smooth(p.spread,.68,1)
+      thorax.rotation.z = p.pitch ?? 0
+      abdomen.rotation.z = .13*carry+.054*breath-.06*beat
+      head.rotation.z = .07+.08*p.feelers+.035*breath
       for (const { hinge,rim,side,fore } of fans) {
-        const lift = fore ? .13+1.02*p.beat : .07+.82*p.beat
-        hinge.rotation.set(side*lerp(fore ? .48 : .41,-lift,p.spread),-side*fold*(fore ? 1.21 : 1.04),0)
-        hinge.scale.x = lerp(fore ? .55 : .36,1,p.spread)
-        rim.rotation.x = side*lerp(.05,fore ? .17 : .12,p.spread)
+        // The hindwing follows the forewing by .18 radians. Each hem
+        // trails its hinge by a further half radian, including on reversal.
+        const stroke = fore ? beat : .984*beat-.179*sweep
+        const edge = fore ? .878*beat-.479*sweep : .778*beat-.629*sweep
+        const amplitude = fore ? 1.02 : .82
+        const lift = (fore ? .13 : .07)+amplitude*stroke
+        const yaw = (1-open)*(fore ? 1.21 : 1.04)+.055*sweep
+        hinge.rotation.set(side*lerp(fore ? .48 : .41,-lift,open),-side*yaw,0)
+        hinge.scale.x = lerp(fore ? .55 : .36,1,open)
+        rim.rotation.x = side*(lerp(.05,fore ? .17 : .12,open)+amplitude*(stroke-edge))
       }
-      for (const hip of feet) hip.rotation.z = -.92*p.spread
-      for (const [i,feeler] of feelers.entries()) feeler.rotation.set(0,sides[i]*.24*p.feelers,.28*p.feelers)
+      // The front pair reach forward. Folding them back through the
+      // contact plane would put the toes inside the shell on departure.
+      for (let i=0;i<feet.length;i++) feet[i].rotation.z = (i===2 ? .71 : -.92)*carry
+      for (let i=0;i<feelers.length;i++) {
+        const twitch = p.feelers+.14*sides[i]*breath-.1*sweep
+        feelers[i].rotation.set(0,sides[i]*.24*twitch,.28*twitch)
+      }
     },
   }
 }
