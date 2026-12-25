@@ -19,11 +19,12 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, attribute, cameraPosition, cos, dot, float, ivec2, max, mix, modelWorldMatrixInverse, mrt, normalWorld, normalize,
+  Fn, If, abs, attribute, cameraPosition, cos, dot, float, ivec2, max, mix, modelWorldMatrixInverse, normalWorld, normalize,
   positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl'
 import { stampSwappableTexture } from '../../core/textureLifecycle'
 import { REJECT_HISTORY_VELOCITY } from '../../fx/post/CurvedVelocity'
+import { giveMotion } from '../../fx/post/surfaceMotion'
 import { fastFractal3 } from '../../vehicles/effects/fastFractal'
 import { fastNoise3 } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
@@ -311,16 +312,7 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
     })
     return out
   })()
-  // Decided as the material is built for a pass, from that pass's own targets (as keepVelocity.ts).
-  const setup = material.setup.bind(material)
-  let over: { own: N; node: THREE.MRTNode } | null = null
-  material.setup = (builder: THREE.NodeBuilder) => {
-    const pass = (builder.renderer as unknown as { getMRT(): { outputNodes: Record<string, N> } | null }).getMRT()
-    const own = pass?.outputNodes.velocity
-    if (own && over?.own !== own) over = { own, node: mrt({ velocity: motionOver(own) }) as unknown as THREE.MRTNode }
-    material.mrtNode = own ? over!.node : null
-    return setup(builder)
-  }
+  giveMotion(material, motionOver)
 
   return { material, uTime, uColor, uDestTint, uLinked, uOpen, uView, uWindow, picture, motion, uMoving, uWindowWas, uNow, uWas }
 }
