@@ -19,7 +19,7 @@ export const murmurBirds = defineParam<number>({
 export const murmurBirdSize = defineParam<number>({
   ...C, id: 'murmur.birdSize', label: 'Murmur bird wingspan (m)', default: 0.8, min: 0.3, max: 2, step: 0.05,
 })
-/** How many times larger than the vehicle its drawing is. */
-export const murmurDrawingScale = defineParam<number>({
-  ...C, id: 'murmur.drawingScale', label: 'Murmur drawing size (x vehicle)', default: 8, min: 2, max: 14, step: 0.5,
+/** Length of a drawing in the sky, metres: the same for every vehicle, so a phone held upright holds any of them. */
+export const murmurDrawingLength = defineParam<number>({
+  ...C, id: 'murmur.drawingLength', label: 'Murmur drawing length (m)', default: 34, min: 12, max: 80, step: 1,
 })

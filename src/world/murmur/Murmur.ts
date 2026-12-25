@@ -21,10 +21,10 @@
  * - Loosening peels away gradually. Nothing appears or vanishes: far birds and birds within a
  *   twenty metres of the camera shrink to nothing, so a jet flying up to the flock sees it thin
  *   around the windscreen instead of paper triangles filling it.
- * - It never flees. The drawing keeps its place beside its subject whatever the subject does.
+ * - It never flees. The drawing keeps its place ahead of its subject whatever the subject does.
  *
- * Cost (docs/PERFORMANCE-STANDARDS.md): one opaque instanced draw of two triangles a bird, no
- * texture, no shadow, no transparency. The count comes from `murmur.birds`, set per graphics
+ * Cost (docs/PERFORMANCE-STANDARDS.md): one instanced draw of two triangles a bird, no texture
+ * and no shadow. It is drawn with the transparent things but is solid. The count comes from `murmur.birds`, set per graphics
  * level, and only changes the instance count of the one mesh built at construction. Frame
  * cost not yet measured.
  */
@@ -35,7 +35,8 @@ import {
 } from 'three/tsl'
 import { applyCurve } from '../curve'
 import { rng } from '../terrain/noise'
-import { MURMUR_CAPACITY, murmurBirdSize, murmurBirds, murmurDrawingScale } from './params'
+import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { MURMUR_CAPACITY, murmurBirdSize, murmurBirds, murmurDrawingLength } from './params'
 import {
   SLOW_HZ, T_ARROW, T_GATHER, T_RELEASE, murmurFrame, newMurmurFrame,
   type MurmurFrame, type MurmurHome, type MurmurOptions, type MurmurPerson,
@@ -123,6 +124,8 @@ export class Murmur {
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
     this.mesh.matrixAutoUpdate = false
+    // The flock keeps to the air: always on the upper side of any water.
+    registerAcrossWater(this.mesh, 'above')
     scene.add(this.mesh)
   }
 
@@ -148,7 +151,10 @@ export class Murmur {
   }
 
   private material(): THREE.MeshBasicNodeMaterial {
-    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
+    // Solid, but drawn with the transparent things and writing no depth. Motion blur takes every
+    // surface for one fixed to the world and would smear birds that travel with the driver; it
+    // leaves whatever has the sky's depth alone.
+    const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide, transparent: true, depthWrite: false, forceSinglePass: true })
     const a: N = attribute('murmurA', 'vec4'), b: N = attribute('murmurB', 'vec4')
     const onVehicle: N = attribute('murmurVehicle', 'vec3'), onArrow: N = attribute('murmurArrow', 'vec3')
     const lag: N = a.x, ride: N = a.yzw
@@ -271,7 +277,7 @@ export class Murmur {
     const m = f.attitude, a = f.arrowAttitude
     this.attitude.value.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8])
     this.arrowAttitude.value.set(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8])
-    this.size.value = (this.drawn?.half ?? 1) * murmurDrawingScale.value
+    this.size.value = murmurDrawingLength.value / 2
     this.span.value = murmurBirdSize.value
 
     const count = Math.max(0, Math.min(MURMUR_CAPACITY, Math.round(murmurBirds.value)))
@@ -280,6 +286,7 @@ export class Murmur {
   }
 
   dispose(): void {
+    unregisterAcrossWater(this.mesh)
     this.scene.remove(this.mesh)
     this.mesh.geometry.dispose()
     this.mesh.material.dispose()

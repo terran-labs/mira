@@ -13,7 +13,8 @@
  *   murmurStep=1              the clock moves only when a capture calls window.murmurLab.step(seconds)
  *   murmurView=seat           look from the driver's seat toward the drawing
  *   murmurView=eye            the seat's view with the vehicle hidden, to tell the birds from the glass
- *   murmurView=side           stand off the vehicle's far side and look across it at the drawing
+ *   murmurView=chase          from behind the vehicle, as its driver sees it in the game
+ *   murmurView=side           stand off to one side of the vehicle and the drawing ahead of it
  *   murmurView=among          fly inside the flock at the drawing's place, to see birds thin round the camera
  *   murmurHeight=<metres>     fly the vehicle this high (for aircraft)
  *   murmurBirds=<count>       draw this many birds: the laboratory applies no graphics level of its own
@@ -24,7 +25,7 @@ import { gameVehicles } from '../vehicleLab/exhibits/gameVehicles'
 import type { LabState } from '../vehicleLab/types'
 import { params } from '../../../shared/params'
 import { Murmur } from '../../world/murmur/Murmur'
-import { murmurBirdSize, murmurBirds, murmurDrawingScale } from '../../world/murmur/params'
+import { murmurBirdSize, murmurBirds, murmurDrawingLength } from '../../world/murmur/params'
 import { T_GATHER, type MurmurPerson } from '../../world/murmur/score'
 import { sampleVehicleShape, type MurmurShape } from '../../world/murmur/shape'
 import type { Exhibit } from './types'
@@ -38,7 +39,7 @@ export const exhibits: Exhibit[] = [{
   label: 'The Murmur draws your vehicle',
   // The Creatures page stages every tile under water; a flock belongs in open air.
   category: 'FX',
-  parameters: [murmurBirds.def.id, murmurBirdSize.def.id, murmurDrawingScale.def.id],
+  parameters: [murmurBirds.def.id, murmurBirdSize.def.id, murmurDrawingLength.def.id],
   async build(_look, ctx) {
     const query = new URLSearchParams(globalThis.location?.search ?? '')
     const entry = gameVehicles.find(v => v.id === query.get('murmur')) ?? gameVehicles[0]
@@ -128,21 +129,26 @@ export const exhibits: Exhibit[] = [{
         travel.value.y += person.vz * dt
         model.update?.(dt, state)
         murmur.update()
-        if (view === 'seat' || view === 'eye' || view === 'side' || view === 'among') {
+        if (view === 'chase' || view === 'seat' || view === 'eye' || view === 'side' || view === 'among') {
           const anchor = murmur.frame.anchor
           model.object.updateWorldMatrix(true, false)
           if (view === 'seat' || view === 'eye') {
             from.copy(eye).applyMatrix4(model.object.matrixWorld)
             to.fromArray(anchor)
+          } else if (view === 'chase') {
+            const reach = Math.hypot(person.vx, person.vz) || 1
+            const fx = person.vx / reach, fz = person.vz / reach
+            from.set(-fx * 8, height + 3, -fz * 8)
+            to.set(fx * 40, height + 7, fz * 40)
+            if (ctx.camera.fov !== 70) { ctx.camera.fov = 70; ctx.camera.updateProjectionMatrix() }
           } else if (view === 'among') {
             // In the thick of it, looking the way the subject travels.
             from.fromArray(anchor)
             to.set(anchor[0] + person.vx, anchor[1], anchor[2] + person.vz)
           } else {
-            // Across the vehicle from the drawing, low, so both sit in one frame against the sky.
-            const reach = Math.hypot(anchor[0], anchor[2]) || 1
-            from.set(-anchor[0] / reach * 70, height + 5, -anchor[2] / reach * 70)
-            to.set(anchor[0] * 0.8, (anchor[1] + height) * 0.62, anchor[2] * 0.8)
+            // Level with the space between them, low, so both sit in one frame against the sky.
+            from.set(anchor[0] * 0.5 - anchor[2] * 0.95, height + 5, anchor[2] * 0.5 + anchor[0] * 0.95)
+            to.set(anchor[0] * 0.55, (anchor[1] + height) * 0.6, anchor[2] * 0.55)
           }
           ctx.camera.position.copy(from)
           ctx.camera.lookAt(to)

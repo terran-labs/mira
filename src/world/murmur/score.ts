@@ -24,10 +24,20 @@ export const T_RELEASE = 38
 
 /** A visitor within this many metres of the flock's home is greeted. */
 export const REACH = 600
-/** The drawing hangs this far to the side of its subject, this far above and ahead, metres. */
-const SIDE = 34, ABOVE = 20, AHEAD = 6
-/** Least height of the drawing's centre above the ground under it, metres. */
+/**
+ * The drawing flies this far ahead of its subject, this far above and to one side, metres. A
+ * phone held upright sees about 19 degrees either way from behind the vehicle: abeam, its driver
+ * would never see the drawing at all.
+ */
+const AHEAD = 80, ABOVE = 24, SIDE = 5
+/** The drawn vehicle is turned this far toward its subject's path, so the driver sees its flank. */
+const TURNED = Math.PI / 4
+/** Rise of an arrow that points dead ahead of its subject, metres for each metre along. */
+const TIPPED = 1.2
+/** Least height of the drawing's centre above the ground round it, metres. */
 const CLEARANCE = 16
+/** Ground this far before and behind the drawing begins to lift it, metres, so no cliff jolts it. */
+const RISE = 48, RISE_STEP = 3
 
 /** Cycles per second of the eight slow phases: the flock's path (4), flutter (2), ripple, breath. */
 export const SLOW_HZ: readonly number[] = [1 / 19, 1 / 27, 1 / 11, 1 / 7.3, 0.37, 0.53, 0.21, 0.13]
@@ -120,18 +130,32 @@ function inReach(home: MurmurHome, people: readonly MurmurPerson[], out: MurmurP
 const reachScratch: MurmurPerson[] = []
 const spot = { x: 0, y: 0, z: 0 }
 
-/** Where the drawing of `p` hangs in `turn`: beside it, on a side the seed picks for that turn. */
+/** -1 or 1: which side of the subject's path the drawing keeps to in `turn`. */
+const sideOf = (home: MurmurHome, turn: number): number => hash01(home.seed, turn) < 0.5 ? -1 : 1
+
+/** Where the drawing of `p` hangs in `turn`: ahead of it, on a side the seed picks for that turn. */
 function stationOf(home: MurmurHome, p: MurmurPerson, turn: number, o: MurmurOptions): typeof spot {
-  // Heading on the ground from the attitude's forward axis (a vehicle's nose is toward -Z);
-  // a vehicle standing on its nose has none, and the drawing then hangs beside world north.
-  let fx = -2 * (p.qx * p.qz + p.qw * p.qy), fz = 2 * (p.qx * p.qx + p.qy * p.qy) - 1
-  const len = Math.hypot(fx, fz)
-  if (len > 1e-3) { fx /= len; fz /= len } else { fx = 0; fz = 1 }
-  const side = hash01(home.seed, turn) < 0.5 ? -SIDE : SIDE
+  // Heading on the ground: the attitude's turn about the vertical alone (a vehicle's nose is
+  // toward -Z). Unlike the nose's own direction it holds still through a somersault or a roll.
+  const about = p.qy * p.qy + p.qw * p.qw
+  const fx = about > 1e-6 ? -2 * p.qy * p.qw / about : 0
+  const fz = about > 1e-6 ? (p.qy * p.qy - p.qw * p.qw) / about : -1
+  const side = SIDE * sideOf(home, turn)
   spot.x = p.x + fx * AHEAD + fz * side
   spot.z = p.z + fz * AHEAD - fx * side
   spot.y = p.y + ABOVE
-  if (o.ground) spot.y = Math.max(spot.y, o.ground(spot.x, spot.z) + CLEARANCE)
+  if (o.ground) {
+    // Added up along the path, and whole once half of that ground is high: the drawing is already
+    // climbing before a cliff's foot, and it is over the top by the edge.
+    let lift = 0, peak = 0
+    for (let d = -RISE + RISE_STEP; d < RISE; d += RISE_STEP) {
+      const w = 1 - smooth(0, RISE, Math.abs(d))
+      const over = o.ground(spot.x + fx * d, spot.z + fz * d) + CLEARANCE - spot.y
+      if (over > 0) { lift += w * over; peak = Math.max(peak, over) }
+    }
+    // The weights of all that ground add up to RISE / RISE_STEP.
+    spot.y += Math.min(peak, lift / (RISE / RISE_STEP / 2))
+  }
   return spot
 }
 
@@ -178,9 +202,9 @@ export function murmurFrame(
   out.velocity[0] = p.vx; out.velocity[1] = p.vy; out.velocity[2] = p.vz
 
   // Loose flight circles the drawing's own place, so a gather is a short flight. Over the rest
-  // at the start of a turn it crosses from the last subject to this one.
+  // at the start of a turn it crosses from its last place to this one.
   let cx = ax, cy = ay, cz = az
-  if (before !== p) {
+  if (u < T_GATHER) {
     const was = stationOf(home, before, turn - 1, o)
     const k = smooth(0, T_GATHER, u)
     cx = was.x + (ax - was.x) * k; cy = was.y + (ay - was.y) * k; cz = was.z + (az - was.z) * k
@@ -189,29 +213,39 @@ export function murmurFrame(
   out.centre[1] = home.y + (cy - home.y) * come
   out.centre[2] = home.z + (cz - home.z) * come
 
-  // Attitude: the subject's own rotation, so the drawing pitches and banks as it does.
+  // Attitude: the subject's own rotation, so the drawing pitches and banks as it does, then
+  // turned about the vertical to show its flank.
   const { qx, qy, qz, qw } = p
   const m = out.attitude
   m[0] = 1 - 2 * (qy * qy + qz * qz); m[1] = 2 * (qx * qy - qz * qw); m[2] = 2 * (qx * qz + qy * qw)
   m[3] = 2 * (qx * qy + qz * qw); m[4] = 1 - 2 * (qx * qx + qz * qz); m[5] = 2 * (qy * qz - qx * qw)
   m[6] = 2 * (qx * qz - qy * qw); m[7] = 2 * (qy * qz + qx * qw); m[8] = 1 - 2 * (qx * qx + qy * qy)
+  const yaw = -TURNED * sideOf(home, turn), c = Math.cos(yaw), s = Math.sin(yaw)
+  for (let i = 0; i < 3; i++) {
+    const x = m[i], z = m[i + 6]
+    m[i] = c * x + s * z; m[i + 6] = c * z - s * x
+  }
 
-  // The arrow lies along the bearing to its target and turns its face to the subject, who
-  // sees it from below and beside. (Tipped any other way it shows the driver only its edge.)
+  // The arrow points along the bearing to its target, tipped as a road sign's is: up for a place
+  // ahead of the subject, down for one behind. Flat, it would show the subject only its end.
   const a = out.arrowAttitude
   let dx = (o.target?.x ?? ax + 1) - ax, dz = (o.target?.z ?? az) - az
-  const dl = Math.hypot(dx, dz)
-  if (dl > 1e-3) { dx /= dl; dz /= dl } else { dx = 1; dz = 0 }
-  // Its face normal: toward the subject, less whatever of that runs along the arrow. A little
-  // of straight down is added first, so an arrow pointing over the subject's head still has one.
-  let nx = p.x - ax, ny = p.y - ay - 6, nz = p.z - az
-  const along = nx * dx + nz * dz
-  nx -= dx * along; nz -= dz * along
+  const flat = Math.hypot(dx, dz)
+  if (flat > 1e-3) { dx /= flat; dz /= flat } else { dx = 1; dz = 0 }
+  const tx = ax - p.x, tz = az - p.z
+  let dy = (dx * tx + dz * tz) / (Math.hypot(tx, tz) || 1) * TIPPED
+  const dl = Math.hypot(1, dy)
+  dx /= dl; dy /= dl; dz /= dl
+  // Its face turns to the subject, less whatever of that runs along the arrow. A little of
+  // straight down is added first, so an arrow along the line of sight still has a face.
+  let nx = -tx, ny = p.y - ay - 6, nz = -tz
+  const along = nx * dx + ny * dy + nz * dz
+  nx -= dx * along; ny -= dy * along; nz -= dz * along
   const nl = Math.hypot(nx, ny, nz) || 1
   nx /= nl; ny /= nl; nz /= nl
-  // Columns: along (dx, 0, dz); across = normal x along; normal.
-  a[0] = dx; a[3] = 0; a[6] = dz
-  a[1] = ny * dz; a[4] = nz * dx - nx * dz; a[7] = -ny * dx
+  // Columns: along; across = normal x along; normal.
+  a[0] = dx; a[3] = dy; a[6] = dz
+  a[1] = ny * dz - nz * dy; a[4] = nz * dx - nx * dz; a[7] = nx * dy - ny * dx
   a[2] = nx; a[5] = ny; a[8] = nz
   return out
 }
