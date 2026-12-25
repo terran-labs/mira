@@ -671,7 +671,8 @@ export class PortalGun implements System {
    * where the vehicle comes out, also for a pair that stands against rock, where the lead is a
    * hull's length. The lift is the one for where the vehicle would be taken if it went straight
    * at the opening from where it is now: its place set onto the plane a crossing is read at, no
-   * further to the side than the opening reaches. That moves smoothly as the vehicle does and is
+   * further to the side, above or below than the opening reaches (a vehicle down in a valley is
+   * not one that would cross under the ground). That moves smoothly as the vehicle does and is
    * the crossing's own by the time it crosses.
    */
   private offsetFor(from: PlacedPortal, to: PlacedPortal, out: THREE.Vector3): THREE.Vector3 | null {
@@ -685,12 +686,18 @@ export class PortalGun implements System {
     const leadIn = Math.max(0, reach - from.free), lead = leadIn + Math.max(0, reach - to.free)
     let turn = portalTurn(entry, to.pose)
     if (lead > 0) turn = shiftTurn(turn, to.pose.n[0] * lead, to.pose.n[1] * lead, to.pose.n[2] * lead)
-    const frame = orthonormalPortalFrame(entry.n, entry.up), n = frame.n, r = frame.right
+    const frame = orthonormalPortalFrame(entry.n, entry.up), n = frame.n, r = frame.right, u = frame.up
+    // As wide as the opening is for this hull (cross).
+    const radius = PORTAL_RADIUS + Math.min(PORTAL_RADIUS, Math.max(0, rest - 0.9) * 0.65)
     const dx = at.x - entry.p[0], dy = at.y - entry.p[1], dz = at.z - entry.p[2]
     const depth = dx * n[0] + dy * n[1] + dz * n[2] - leadIn
-    const side = dx * r[0] + dy * r[1] + dz * r[2]
-    const over = side - Math.max(-PORTAL_RADIUS, Math.min(PORTAL_RADIUS, side))
-    _taken.set(at.x - n[0] * depth - r[0] * over, at.y - n[1] * depth - r[1] * over, at.z - n[2] * depth - r[2] * over)
+    const side = dx * r[0] + dy * r[1] + dz * r[2], rise = dx * u[0] + dy * u[1] + dz * u[2]
+    const over = side - Math.max(-radius, Math.min(radius, side)), above = rise - Math.max(-radius, Math.min(radius, rise))
+    _taken.set(
+      at.x - n[0] * depth - r[0] * over - u[0] * above,
+      at.y - n[1] * depth - r[1] * over - u[1] * above,
+      at.z - n[2] * depth - r[2] * over - u[2] * above,
+    )
     const lift = this.liftOf(turn, _taken, rest, size)
     return out.set(to.pose.n[0] * lead, to.pose.n[1] * lead + lift, to.pose.n[2] * lead)
   }
