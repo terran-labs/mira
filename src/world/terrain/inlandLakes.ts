@@ -39,6 +39,10 @@ const HOLLOW = 1.5
 /** On the glaciated range it may lie this far under it instead. A glacier's valley floor is broad and flat,
  * with no hollow for the scan to find, and its lake is the bowl it dug there: `carvedHeight` digs it. */
 const FLAT_FLOOR = 2.5
+/** Whether a lake there would part the ground (`partsGround`): the grid it looks on and how far past the
+ * lake's circle, metres; the steepest ground that counts as a way through (a Buggy's climb, 14 degrees);
+ * and the smallest piece, square metres, that matters. */
+const PART_STEP = 8, PART_REACH = 120, PART_CLIMB = 0.25, PART_AREA = 8000
 /** Rim samples. */
 const RIM_SAMPLES = 32
 const RIM_COS = new Float64Array(RIM_SAMPLES)
@@ -105,6 +109,55 @@ function carvedHeight(lake: { radius: number; surface: number; depth: number; ke
   const u = Math.min(1, Math.max(0, (h - lake.surface) / (lake.keepAbove ?? KEEP_ABOVE)))
   const keep = u * u * (3 - 2 * u)
   return bowl + (h - bowl) * keep
+}
+
+/**
+ * Whether a lake would part ground a vehicle now crosses into two pieces, as one filling the neck of a
+ * valley does (#1009: the owner's world lost the whole valley behind its north eastern lake). Compares
+ * the gentle ground round the lake before it is dug and after: one piece must not become two, each
+ * bigger than a pocket. The ring in `closesValley` is quicker and misses necks under 120 m wide.
+ */
+function partsGround(s: HeightSampler, lake: { x: number; z: number; radius: number; surface: number; keepAbove?: number }, seed: number): boolean {
+  const m = 2 * Math.ceil((lake.radius + PART_REACH) / PART_STEP) + 1, mid = (m - 1) / 2
+  const ph = phases(lake.x, lake.z, seed), spec = { ...lake, depth: lakeDepth(lake.radius) }
+  const now = new Float64Array(m * m), dug = new Float64Array(m * m)
+  for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+    const dx = (i - mid) * PART_STEP, dz = (j - mid) * PART_STEP, k = j * m + i
+    now[k] = s.heightAt(lake.x + dx, lake.z + dz)
+    dug[k] = carvedHeight(spec, Math.hypot(dx, dz), Math.atan2(dz, dx), ph, now[k])
+  }
+  const gentle = (h: Float64Array, k: number, i: number, j: number) => {
+    const gx = (h[j * m + Math.min(m - 1, i + 1)] - h[j * m + Math.max(0, i - 1)]) / ((Math.min(m - 1, i + 1) - Math.max(0, i - 1)) * PART_STEP)
+    const gz = (h[Math.min(m - 1, j + 1) * m + i] - h[Math.max(0, j - 1) * m + i]) / ((Math.min(m - 1, j + 1) - Math.max(0, j - 1)) * PART_STEP)
+    return gx * gx + gz * gz <= PART_CLIMB * PART_CLIMB && (h === now || h[k] >= lake.surface || Math.hypot(i - mid, j - mid) * PART_STEP >= lake.radius)
+  }
+  /** Numbers the pieces of gentle ground from 1; `areas[piece]` in cells. */
+  const pieces = (h: Float64Array) => {
+    const of = new Int32Array(m * m), areas = [0], stack: number[] = []
+    for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) of[j * m + i] = gentle(h, j * m + i, i, j) ? -1 : 0
+    for (let start = 0; start < m * m; start++) {
+      if (of[start] !== -1) continue
+      const piece = areas.length; areas.push(0); of[start] = piece; stack.push(start)
+      while (stack.length) {
+        const k = stack.pop()!, i = k % m; areas[piece]++
+        if (i > 0 && of[k - 1] === -1) { of[k - 1] = piece; stack.push(k - 1) }
+        if (i < m - 1 && of[k + 1] === -1) { of[k + 1] = piece; stack.push(k + 1) }
+        if (k >= m && of[k - m] === -1) { of[k - m] = piece; stack.push(k - m) }
+        if (k < m * (m - 1) && of[k + m] === -1) { of[k + m] = piece; stack.push(k + m) }
+      }
+    }
+    return { of, areas }
+  }
+  const before = pieces(now), after = pieces(dug), least = PART_AREA / (PART_STEP * PART_STEP)
+  // The big piece each old piece became; a second one means the lake stands between them.
+  const became = new Int32Array(before.areas.length)
+  for (let k = 0; k < m * m; k++) {
+    const old = before.of[k], piece = after.of[k]
+    if (!old || !piece || after.areas[piece] < least) continue
+    if (became[old] && became[old] !== piece) return true
+    became[old] = piece
+  }
+  return false
 }
 
 /** Choose the lakes for `data` (pure: reads the ground, roads, pad and water; writes nothing). */
@@ -177,6 +230,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
     return stretches > 1
   }
   const hollow = shore ? -FLAT_FLOOR : HOLLOW
+  const parts = (c: Candidate) => !!shore && partsGround(s, c, seed)
   const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
@@ -247,7 +301,8 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
         if (nearRoad(x, z, radius)) continue
         const padDistance = pad ? dist(x, z, pad.x, pad.z) : Infinity
         candidates.push({ x, z, radius, surface, score: basin + radius * 0.08 - (rimMax - rimMin) * 0.05, padDistance })
-        break
+        // On the glaciated range the largest that fits may part the ground, so the smaller ones stay in hand.
+        if (!shore) break
       }
     }
   }
@@ -257,12 +312,12 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   // The primary lake, beside the pad (#762): a lake on the pad's own valley floor, the nearest that
   // fits, which the arrival's descent faces and a player reaches by driving off the pad; failing one,
   // the best basin at a middle distance.
-  const primary = (pad && valleyLake(data, s, pad, nearRoad, closesValley, water, seed))
-    ?? candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius)
+  const primary = (pad && valleyLake(data, s, pad, nearRoad, closesValley, parts, water, seed))
+    ?? candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius && !parts(c))
   if (primary) chosen.push(primary)
   for (const c of candidates) {
     if (chosen.length >= INLAND_LAKES_MAX) break
-    if (c !== primary && fits(c)) chosen.push(c)
+    if (c !== primary && fits(c) && !parts(c)) chosen.push(c)
   }
   return chosen.map(c => ({ x: c.x, z: c.z, radius: c.radius, surface: c.surface, depth: lakeDepth(c.radius), primary: c === primary, ...(c.keepAbove ? { keepAbove: c.keepAbove } : {}) }))
 }
@@ -352,6 +407,7 @@ function valleyLake(
   data: TerrainData, s: HeightSampler, pad: { x: number; z: number },
   nearRoad: (x: number, z: number, r: number, roadClear?: number) => boolean,
   closesValley: (x: number, z: number, r: number) => boolean,
+  parts: (c: Candidate) => boolean,
   water: { x: number; z: number; r: number }[],
   seed: number,
 ): Candidate | undefined {
@@ -405,7 +461,7 @@ function valleyLake(
         // Its shore nearest the pad first (whatever its size), and the more of its bowl that holds water
         // and the larger it is the better.
         const cost = d - radius - (wet / WET_TOTAL) * 60 - radius * 0.2
-        if (cost < bestCost) {
+        if (cost < bestCost && !parts(c)) {
           bestCost = cost
           best = c
           const beat = Math.floor((d - radius - radius * 0.2 - bestCost) * (WET_TOTAL / 60))
@@ -475,7 +531,7 @@ function valleyLake(
         if (aborted || wet / WET_TOTAL < TIER2_WET || maxDep < 1.8) continue
         const c: Candidate = { x, z, radius, surface, score: 0, padDistance: d, keepAbove: TIER2_KEEP }
         const cost = d - radius - (wet / WET_TOTAL) * 60 - radius * 0.2
-        if (cost < best2Cost) {
+        if (cost < best2Cost && !parts(c)) {
           best2Cost = cost
           best2 = c
           const beat = Math.floor((d - radius - radius * 0.2 - best2Cost) * (WET_TOTAL / 60))
