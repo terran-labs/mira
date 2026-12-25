@@ -7,9 +7,10 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { PortalView, discInPicture, type PortalViewEnd } from '../../src/gear/portal/PortalView'
 import { PORTAL_RADIUS } from '../../src/gear/portal/portalMath'
-import { blankPicture, type PortalMaterialRig } from '../../src/gear/portal/portalMesh'
+import { blankPicture, createPortalMaterial, type PortalMaterialRig } from '../../src/gear/portal/portalMesh'
 import { WindowCamera, aimThroughOpening, carriedFrame, openingWindow, screenOnPlane, type PlaneBox } from '../../src/gear/portal/windowCamera'
 
 const ONE = new THREE.Vector3(1, 1, 1)
@@ -88,6 +89,17 @@ describe('seeing through a portal (#1075)', () => {
     const box = openingWindow(PORTAL_RADIUS, screenOnPlane(camera, new THREE.Matrix4(), camera.position))!
     expect(box[0]).toBeCloseTo(-PORTAL_RADIUS, 6)
     expect(box[3]).toBeCloseTo(PORTAL_RADIUS, 6)
+  })
+
+  // The bug this catches: the shader read the far side's colours as its motion, which smeared the
+  // view through a moving opening, and showed the picture unfiltered, as blocks (25 December 2026).
+  it('reads the picture and its motion as two textures, and the picture smoothly', () => {
+    const rig = createPortalMaterial(0, uniform(0))
+    type Hashed = { getUniformHash(builder: null): string }
+    const hash = (node: unknown) => (node as Hashed).getUniformHash(null)
+    expect(hash(rig.picture)).not.toBe(hash(rig.motion))
+    expect(rig.picture.value.magFilter).toBe(THREE.LinearFilter)
+    expect(rig.picture.value.minFilter).toBe(THREE.LinearFilter)
   })
 
   it('lets no disc read the picture while the picture is being drawn', () => {

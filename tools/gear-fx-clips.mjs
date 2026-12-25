@@ -89,7 +89,8 @@ const SCENES = {
   // A pair already open (issue 1075). `face` turns an opening from facing the driver, radians: half a turn faces on ahead.
   cross: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [0.5, 1.5, 2.3, 2.7, 2.9, 3.0, 3.1, 3.3, 4.0, 5.5], cues: [
     { at: -3, portal: { slot: 0, ahead: 60 } }, { at: -1.8, portal: { slot: 1, ahead: 48, side: 18, face: Math.PI } }] },
-  crosswalk: { gear: 'portal', speed: 1.5, lead: 8, back: 12, aside: 0, stills: [0.5, 2.5, 3.2, 3.5, 3.8, 4.5, 6.0], cues: [
+  // Uphill, the other way along the same ground: downhill the Buggy rolls faster than a walk with no throttle at all.
+  crosswalk: { at: { ...AT, heading: AT.heading - Math.PI }, gear: 'portal', speed: 1.5, lead: 8, back: 12, aside: 0, stills: [0.5, 2.5, 3.2, 3.5, 3.8, 4.5, 6.0], cues: [
     { at: -3, portal: { slot: 0, ahead: 9.8 } }, { at: -1.8, portal: { slot: 1, ahead: 8, side: 18, face: Math.PI } }] },
   crossangle: { gear: 'portal', speed: 10, lead: 8, back: 77, aside: -0.4, stills: [0.5, 1.5, 2.3, 2.7, 2.9, 3.0, 3.1, 3.3, 4.0, 5.5], cues: [
     { at: -3, portal: { slot: 0, ahead: 60, face: 0.9 } }, { at: -1.8, portal: { slot: 1, ahead: 48, side: 18, face: Math.PI - 0.6 } }] },

@@ -134,12 +134,17 @@ export function buildPortalGeometry(radius = PORTAL_RADIUS): THREE.BufferGeometr
   return geo
 }
 
-/** What a disc reads until a picture of its far side is drawn. */
+/**
+ * What a disc reads until a picture of its far side is drawn. It is filtered as the picture is:
+ * a shader is built for the filters of the texture its node starts with, and one built for a
+ * nearest texture (a DataTexture's own default) shows every later picture as blocks.
+ */
 let blank: THREE.DataTexture | undefined
 export function blankPicture(): THREE.DataTexture {
   if (!blank) {
     blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
     blank.name = 'portal-no-picture'
+    blank.minFilter = blank.magFilter = THREE.LinearFilter
     stampSwappableTexture(blank)
   }
   return blank
@@ -188,8 +193,10 @@ export function createPortalMaterial(slot: 0 | 1, uTime: N): PortalMaterialRig {
   const uOpen = uniform(1.0)
   const uView = uniform(0.0)
   const uWindow = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
-  const picture: N = texture(blankPicture())
-  const motion: N = texture(blankPicture())
+  // Kept apart: texture nodes that start with the same texture are built as one, and the disc then
+  // read the far side's colours as its motion.
+  const picture: N = texture(blankPicture()), motion: N = texture(blankPicture())
+  picture.mergeable = motion.mergeable = false
   const uMoving = uniform(0.0)
   const uWindowWas = uniform(new THREE.Vector4(0.5, 0.5, 0.5, 0.5))
   const uNow: N = uniform(new THREE.Matrix4())
