@@ -20,6 +20,7 @@ import { hotExposureDim } from '../../vehicles/skins/hotExposure'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { guideArrow, guideArrowSize, guideColor, guideHue } from './params'
 import type { Waypoint } from './waypoint'
+import type { Steep } from './worldIndex'
 
 /** Metres over the roof at the least, and over the gem's top when there is one. */
 const OVER_ROOF = 1, OVER_GEM = 0.9
@@ -29,14 +30,30 @@ const FULL_SIZE_AT = 9
 const SHOWN_FACE = 0.7
 /** Steepest it tips up or down (radians), so it still reads as an arrow from behind. */
 export const TIP_MOST = 0.35
+/** For a place below or above (steepTo) it stands on its nose or its tail instead, a little off upright. */
+export const STEEP_TIP = 1.4
+/** How far it rises to keep its nose off the roof then, in shares of its size. */
+const NOSE_ROOM = 0.5
 /** Nearer than this the camera is in or against the vehicle: the chip and the map point instead. */
 const CAMERA_LEAST = 2
 
-/** Heading (about +Y, 0 facing -Z) and tip of the arrow for an offset to the target. */
-export function arrowAim(dx: number, dy: number, dz: number): { yaw: number; pitch: number } {
+/** Heading (about +Y, 0 facing -Z) and tip of the arrow for an offset to the target, `steep` when that is below or above. */
+export function arrowAim(dx: number, dy: number, dz: number, steep: Steep = 0): { yaw: number; pitch: number } {
+  if (steep) return { yaw: Math.atan2(-dx, -dz), pitch: steep * STEEP_TIP }
   const flat = Math.hypot(dx, dz)
   return { yaw: Math.atan2(-dx, -dz), pitch: Math.max(-TIP_MOST, Math.min(TIP_MOST, Math.atan2(dy, Math.max(flat, 1e-3)))) }
 }
+
+/**
+ * The heading that shows a steep arrow's broad face to a camera looking along `view`, of the two there
+ * are the one nearer `yaw`. Its bearing says nothing there, and might turn its thin edge to the player.
+ */
+export function broadYaw(view: THREE.Vector3, yaw: number): number {
+  const ahead = Math.atan2(-view.x, -view.z)
+  return Math.cos(ahead - yaw) < 0 ? ahead + Math.PI : ahead
+}
+/** 0 while it lies on a bearing, 1 stood on end. */
+const stood = (pitch: number): number => Math.max(0, Math.min(1, (Math.abs(pitch) - TIP_MOST) / (STEEP_TIP - TIP_MOST)))
 
 const UP = new THREE.Vector3(0, 1, 0)
 const tiltAxis = new THREE.Vector3(), tilt = new THREE.Quaternion(), aimed = new THREE.Euler(0, 0, 0, 'YXZ')
@@ -51,7 +68,8 @@ export function arrowPose(yaw: number, pitch: number, view: THREE.Vector3, out: 
   if (tiltAxis.lengthSq() < 1e-6) return out
   // Looking down on it already shows its upper side; looking up at it needs more.
   const down = Math.atan2(-view.y, Math.hypot(view.x, view.z))
-  const lean = Math.max(0, Math.min(1.3, SHOWN_FACE - down))
+  // Stood on end it faces the camera already, and a lean would swing its nose off the target.
+  const lean = Math.max(0, Math.min(1.3, SHOWN_FACE - down)) * (1 - stood(pitch))
   return out.premultiply(tilt.setFromAxisAngle(tiltAxis.normalize(), lean))
 }
 
@@ -149,7 +167,8 @@ export class GuideArrow implements System {
     camera.getWorldPosition(this.cam)
     const back = this.cam.distanceTo(this.centre)
     if (!(back > CAMERA_LEAST)) { this.hide(); return }
-    const aim = arrowAim(w.offset.x, w.offset.y, w.offset.z)
+    const aim = arrowAim(w.offset.x, w.offset.y, w.offset.z, w.steep)
+    if (w.steep) aim.yaw = broadYaw(this.view.copy(this.centre).sub(this.cam), this.own ? this.yaw : aim.yaw)
     if (!this.own) { this.yaw = aim.yaw; this.pitch = aim.pitch }
     // Swing the short way round, quick but never a snap.
     const k = 1 - Math.exp(-step * 7), turn = aim.yaw - this.yaw
@@ -158,9 +177,10 @@ export class GuideArrow implements System {
     const size = guideArrowSize.value * THREE.MathUtils.clamp(back / FULL_SIZE_AT, 0.8, 3), bob = Math.sin(this.t * 2.2) * 0.07
     camera.updateMatrixWorld()
     this.foot.copy(v.object.position)
-    this.span.bottom = this.span.top = 0.8 * size
-    const roof = this.envelope.top - this.foot.y + OVER_ROOF * size
-    const base = Number.isFinite(ownGem.lift) ? Math.max(roof, ownGem.lift + MARKER_TOP + OVER_GEM * size) : roof
+    const nose = this.pitch < 0 ? stood(this.pitch) * NOSE_ROOM * size : 0
+    this.span.top = 0.8 * size; this.span.bottom = this.span.top + nose
+    const roof = this.envelope.top - this.foot.y + OVER_ROOF * size + nose
+    const base = Number.isFinite(ownGem.lift) ? Math.max(roof, ownGem.lift + MARKER_TOP + OVER_GEM * size + nose) : roof
     this.own = stepOwnMarker(this.own, base + bob, ownMarkerClear.value, this.screenOf, step, this.span)
     this.mesh.position.set(this.foot.x, this.foot.y + this.own.lift, this.foot.z)
     arrowPose(this.yaw, this.pitch, this.view.copy(this.mesh.position).sub(this.cam), this.mesh.quaternion)

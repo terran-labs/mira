@@ -1,15 +1,9 @@
 /** What the player is being guided to, how far it is, and the button that lets it go (#1155). In the bottom strip (bottom-stack.css). */
 import type { Waypoint } from '../../world/guide/waypoint'
-import { compassPoint } from '../../world/guide/worldIndex'
+import { whereWord } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
 import { distanceText } from '../units'
-import { GUIDE_DART, dartTurn } from './WorldFinder'
-
-/** The compass point, or "below" and "above" for a place more down or up than along: a boat over a dive (#1089). */
-function whereTo({ target, offset }: Waypoint): string {
-  const rise = Math.abs(offset.y)
-  return !target!.over && rise > 8 && rise > 1.5 * Math.hypot(offset.x, offset.z) ? (offset.y < 0 ? 'below' : 'above') : compassPoint(offset.x, offset.z)
-}
+import { GUIDE_DART, guideTurn } from './WorldFinder'
 
 export class GuideChip {
   readonly element = document.createElement('div')
@@ -33,13 +27,13 @@ export class GuideChip {
 
   /** Every frame; writes only what changed (liveText.ts says why). */
   update(waypoint: Waypoint, heading: number, visible: boolean): void {
-    const { target } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
+    const { target, offset, steep } = waypoint, on = visible && !!target && Number.isFinite(waypoint.distance)
     if (this.element.hidden === on) this.element.hidden = !on
     if (!on) return
     this.element.classList.toggle('is-there', waypoint.arrived)
     setLiveText(this.name, waypoint.arrived ? `Reached ${target!.name}` : target!.name)
-    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereTo(waypoint)}`)
-    const turn = dartTurn(waypoint.offset.x, waypoint.offset.z, heading)
+    setLiveText(this.where, waypoint.arrived ? '' : `${distanceText(waypoint.distance)} ${whereWord(steep, offset.x, offset.z)}`)
+    const turn = guideTurn(steep, offset.x, offset.z, heading)
     if (turn !== this.turn) { this.turn = turn; this.dart.style.rotate = `${turn}deg` }
     // Whole for most of the fade, so the word "Reached" can be read.
     const opacity = Math.round(Math.min(1, waypoint.shown * 2.5) * 20) / 20

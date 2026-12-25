@@ -295,6 +295,20 @@ export function compassPoint(dx: number, dz: number): string {
 }
 
 /** Metres to go: along the ground to what is reached at any height, straight to anything else. */
+/** -1 far more down than along to it, 1 far more up, else 0. */
+export type Steep = -1 | 0 | 1
+/**
+ * Whether a place is below or above rather than off to a side: a boat over a dive (#1089). The word
+ * and every arrow ask this, so none can point another way. `was`, the last answer, holds on a little
+ * longer than it takes to begin, so nothing flips back and forth at the edge.
+ */
+export function steepTo(find: Pick<WorldFind, 'over'>, flat: number, rise: number, was: Steep = 0): Steep {
+  const side = rise < 0 ? -1 : 1, held = was === side, high = Math.abs(rise)
+  return !find.over && high > (held ? 7 : 8) && high > (held ? 1.2 : 1.5) * flat ? side : 0
+}
+/** The compass point toward an offset, or "below" and "above". */
+export const whereWord = (steep: Steep, x: number, z: number): string => steep ? steep < 0 ? 'below' : 'above' : compassPoint(x, z)
+
 export function toGo(find: Pick<WorldFind, 'over'>, flat: number, rise: number): number {
   return find.over ? flat : Math.hypot(flat, rise)
 }

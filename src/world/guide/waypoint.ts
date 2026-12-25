@@ -10,7 +10,7 @@
  * Pure: no renderer and no DOM.
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
-import { HERD, toGo, type WorldFind } from './worldIndex'
+import { HERD, steepTo, toGo, type Steep, type WorldFind } from './worldIndex'
 
 /** Seconds between looks for a followed animal; the marker eases between them. */
 export const TRACK_EVERY = 0.1
@@ -47,6 +47,8 @@ export class Waypoint {
   readonly offset: GuidePoint = { x: 0, y: 0, z: 0 }
   /** Metres to go (toGo). */
   distance = Infinity
+  /** Below or above the player rather than off to a side (steepTo). */
+  steep: Steep = 0
   /** 1 while guiding, falling to 0 once reached. */
   shown = 0
   arrived = false
@@ -82,7 +84,7 @@ export class Waypoint {
     this.target = find
     this.goal.x = this.at.x = find.x; this.goal.y = this.at.y = find.y; this.goal.z = this.at.z = find.z
     this.arrived = false; this.shown = 1; this.dwell = 0; this.lost = 0; this.sinceLook = TRACK_EVERY
-    this.distance = Infinity
+    this.distance = Infinity; this.steep = 0
     this.onChange(find, 'picked')
     return true
   }
@@ -125,7 +127,9 @@ export class Waypoint {
     this.offset.x = wrapDelta(player.x, this.at.x, size)
     this.offset.y = this.at.y - player.y
     this.offset.z = wrapDelta(player.z, this.at.z, size)
-    this.distance = toGo(t, Math.hypot(this.offset.x, this.offset.z), this.offset.y)
+    const flat = Math.hypot(this.offset.x, this.offset.z)
+    this.distance = toGo(t, flat, this.offset.y)
+    this.steep = steepTo(t, flat, this.offset.y, this.steep)
     if (this.arrived) return
     this.dwell = this.distance <= t.radius ? this.dwell + step : 0
     if (this.dwell >= ARRIVE_DWELL) this.arrived = true

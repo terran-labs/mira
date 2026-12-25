@@ -3,9 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { RIM, UNITS, cameraHeading, placeMark, turnOffset } from '../../src/ui/Minimap'
-import { dartTurn } from '../../src/ui/finder/WorldFinder'
-import { GuideArrow, TIP_MOST, arrowAim, arrowPose, buildGuideArrowGeometry } from '../../src/world/guide/GuideArrow'
+import { dartTurn, guideTurn } from '../../src/ui/finder/WorldFinder'
+import { GuideArrow, TIP_MOST, arrowAim, arrowPose, broadYaw, buildGuideArrowGeometry } from '../../src/world/guide/GuideArrow'
 import { Waypoint } from '../../src/world/guide/waypoint'
+import { steepTo, whereWord, type Steep } from '../../src/world/guide/worldIndex'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -50,6 +51,27 @@ describe('the way every arrow points', () => {
       const { yaw, pitch } = arrowAim(flat, rise, 0)
       expect(Number.isFinite(yaw)).toBe(true); expect(Math.abs(pitch)).toBeLessThanOrEqual(TIP_MOST + NEAR)
     }
+  })
+})
+
+// A boat over the sky floor was told "61 m below" by the word while both arrows pointed elsewhere (#1089).
+describe('a place far more down or up than along', () => {
+  it('is pointed at by the word, the chip and the arrow alike, from every side', () => {
+    for (const steep of [-1, 1] as Steep[]) for (let k = 0; k < 24; k++) {
+      const a = k / 24 * 2 * Math.PI, view = new THREE.Vector3(Math.sin(a), -0.25, -Math.cos(a)).normalize()
+      expect(whereWord(steep, 3, 4)).toBe(steep < 0 ? 'below' : 'above'); expect(guideTurn(steep, 3, 4, a)).toBe(steep < 0 ? 180 : 0)
+      const aim = arrowAim(3, steep * 60, 4, steep), q = arrowPose(broadYaw(view, aim.yaw), aim.pitch, view, new THREE.Quaternion())
+      const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q), face = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+      expect(nose.y * steep).toBeGreaterThan(Math.sin(70 * Math.PI / 180))
+      expect(Math.abs(face.dot(view))).toBeGreaterThan(0.6) // Never its thin edge.
+    }
+  })
+  it('does not flip back and forth at the edge, and a place meant from over it is never below', () => {
+    let was: Steep = 0, turns = 0
+    for (let i = 0; i < 200; i++) { const now = steepTo({}, 40 + Math.sin(i) * 3, -60, was); if (now !== was) turns++; was = now }
+    expect(was).toBe(-1); expect(turns).toBe(1)
+    expect(steepTo({}, 200, -60, was)).toBe(0)
+    expect(steepTo({ over: true }, 0, -60)).toBe(0)
   })
 })
 
