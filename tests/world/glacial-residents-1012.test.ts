@@ -20,6 +20,7 @@ import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { planStepAside } from '../../src/world/creatures/visit'
 import type { WorldPerson } from '../../src/world/people'
+import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -150,6 +151,32 @@ describe('Glacial residents (#1012)', () => {
     expect(gap).toBeGreaterThanOrEqual(3.3)
     expect(fire).toBeGreaterThanOrEqual(1.6)
     residents.dispose()
+  })
+
+  // #1194: Daydream leaves whoever is watching them where they parked.
+  it('is company for a vehicle parked at the camp or beside a bear, and not for one out on the snow', () => {
+    const { gathering, campRest: rest, yeti } = plans
+    if (!yeti || !gathering || !rest) throw Error('The Glacial family has no route to camp')
+    const { parking } = gathering, size = data.size, night = yeti.group.cycle + (rest.arrive + rest.leave) / 2 - yeti.group.phase
+    let clock = night
+    setDayClock(() => clock)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(parking.x, gathering.hearth.y + 2, parking.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    const family = createGlacialResidents({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'], data, sampler, liquidHeightAt: () => 0 })
+    try {
+      expect(wildlifeCompanyAt(parking.x, parking.z, size)).toBe(true)
+      expect(wildlifeCompanyAt(parking.x + size, parking.z - size, size), 'from across the seam').toBe(true)
+      const bears: [number, number][] = []
+      forEachWildlife((x, _y, z, _radius, _buffer, id) => { if (id === 'glacial-polar-bear') bears.push([x, z]) })
+      expect(bears.length).toBeGreaterThan(0)
+      for (const [x, z] of bears) expect(wildlifeCompanyAt(x + 10, z, size)).toBe(true)
+      // By day the family potters about its camp. Sixty metres off there is nobody to stay for.
+      clock = night + yeti.group.cycle / 2
+      family.update(1)
+      expect(wildlifeCompanyAt(parking.x, parking.z, size)).toBe(true)
+      expect(wildlifeCompanyAt(parking.x + 60, parking.z, size)).toBe(false)
+    } finally { family.dispose(); setDayClock(roomSeconds) }
   })
 
   it('holds the family at the fire on a stopped evening and resumes the round in daylight', () => {

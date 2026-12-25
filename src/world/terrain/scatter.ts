@@ -34,7 +34,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
 import { MAX_BRUSH, MIN_BRUSH } from './sculpt'
 import { REDWOOD_TRUNK_GAP } from './forestKinds'
-import { treeFoot, treeStands } from './standingForest'
+import { groundUnderFoot, isBroad, mostFall, treeFoot, treeStands } from './standingForest'
 import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, nearSea, onCliffFace, plannedTrees, riverEdgeDistance } from './forest'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -72,6 +72,10 @@ export const VEHICLE_REACH = 7
 export const MAX_SCATTER = 600
 /** Painted trees stand on a world-aligned grid this many metres apart, so overlapping strokes never stack trees. */
 export const PAINT_SPACING = 7
+/** How far past the brush a standing trunk can still crowd a painted one, m: two giants' feet and the gap between, or a log's length. */
+const TRUNK_REACH = 28
+/** How deep a trunk is drawn into the ground at the least, m (trees.ts FOOT_SINK, less a little). */
+const ROOT_SINK = 0.3
 /** Trees stand on ground at least this level (normal's up component): the forest's own limit. */
 const MIN_UP = 0.86
 /** Painted trees keep this far from a cavern mouth, a pool's edge and a lava river, m (forest.ts). */
@@ -214,25 +218,32 @@ function gapBeside(species: number): number {
   return species === SPECIES.redwood || species === SPECIES.redwoodYoung ? REDWOOD_TRUNK_GAP : SceneryCatalog.tree.clearance
 }
 
-/** Species and typical size the world grows near (x, z), weighted by how common each is there. Plants are [x, y, z, scale, species, slot]. */
-function speciesNear(plants: readonly number[][], x: number, z: number, size: number, reach: number): { species: number; scale: number; weight: number }[] {
+/**
+ * Species and typical size the world grows near (x, z), weighted by how common each is there. `grown` is the
+ * forest as it was planted: read off the trees standing now, felling one a hundred metres away would turn
+ * trees somebody painted last week into other kinds.
+ */
+function speciesNear(grown: Float32Array, x: number, z: number, size: number, reach: number): { species: number; scale: number; weight: number }[] {
   const near = new Map<number, { n: number; scale: number }>()
   const all = new Map<number, { n: number; scale: number }>()
   const add = (m: Map<number, { n: number; scale: number }>, sp: number, scale: number) => { const e = m.get(sp) ?? { n: 0, scale: 0 }; e.n++; e.scale += scale; m.set(sp, e) }
-  for (const p of plants) {
-    if (!paintable(p[4])) continue
-    add(all, p[4], p[3])
-    if (Math.hypot(wrapCoord(p[0] - x, size), wrapCoord(p[2] - z, size)) < reach) add(near, p[4], p[3])
+  for (let i = 0; i < grown.length; i += TREE_STRIDE) {
+    const scale = grown[i + 3], species = grown[i + 4]
+    if (!paintable(species)) continue
+    add(all, species, scale)
+    if (Math.hypot(wrapCoord(grown[i] - x, size), wrapCoord(grown[i + 2] - z, size)) < reach) add(near, species, scale)
   }
   const pool = near.size ? near : all
   return [...pool].sort((a, b) => a[0] - b[0]).map(([species, e]) => ({ species, scale: e.scale / e.n, weight: e.n }))
 }
 
 /** The kinds of brush this world offers: trees only where it grows trees, flora only where it has ground cover. */
-export function scatterKindsFor(data: Pick<TerrainData, 'trees'>, hasGroundFlora: boolean): ScatterKind[] {
+export function scatterKindsFor(data: Pick<TerrainData, 'trees' | 'treePlan'>, hasGroundFlora: boolean): ScatterKind[] {
   const kinds: ScatterKind[] = []
+  // As it was planted, so clearing the last tree does not take the tree brush away with it.
+  const grown = plannedTrees(data)
   let trees = false
-  for (let i = 4; i < data.trees.length && !trees; i += TREE_STRIDE) trees = paintable(data.trees[i])
+  for (let i = 4; i < grown.length && !trees; i += TREE_STRIDE) trees = paintable(grown[i])
   if (trees) kinds.push(SCATTER.trees)
   if (hasGroundFlora) kinds.push(SCATTER.flora)
   if (trees || hasGroundFlora) kinds.push(SCATTER.clear)
@@ -249,14 +260,14 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
   const { size, cell, resolution } = data
   const half = size / 2
   const invCell = 1 / cell
-  const source = data.trees
+  const source = data.trees, grown = plannedTrees(data)
   const slots = data.treeOriginalSlots
   // Each plant as [x, y, z, scale, species, slot].
   const plants: number[][] = []
   for (let i = 0, j = 0; i < source.length; i += TREE_STRIDE, j++) plants.push([source[i], source[i + 1], source[i + 2], source[i + 3], source[i + 4], slots?.[j] ?? j])
   let changed = false
   const occupancy = structuralOccupancy(data)
-  const sampler = new HeightSampler(data)
+  const sampler = new HeightSampler(data), heightAt = (x: number, z: number) => sampler.heightAt(x, z)
   const n = { x: 0, y: 0, z: 0 }
   const padClear = Math.max(SPAWN_BLEND_RADIUS * 0.6, PAD_VEGETATION_CLEAR + 6)
   const lake = data.lava.lake
@@ -278,7 +289,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       if (Math.hypot(wrapCoord(x - parked[v], size), wrapCoord(z - parked[v + 1], size)) < VEHICLE_REACH + trunk + KEEP_OUT_CLEAR) return false
     }
     if (riverEdgeDistance(data, x, z, RIVER_CLEAR + 2) < RIVER_CLEAR) return false
-    if (onCliffFace((px, pz) => sampler.heightAt(px, pz), x, y, z)) return false
+    if (onCliffFace(heightAt, x, y, z)) return false
     return !occupancy.overlaps(x, z, trunk, SceneryCatalog.tree.clearance)
   }
   for (const stamp of stamps) {
@@ -293,13 +304,14 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       continue
     }
     if (!(stamp.d > 0)) continue
-    const kinds = speciesNear(plants, stamp.x, stamp.z, size, Math.max(150, stamp.r * 2))
+    const kinds = speciesNear(grown, stamp.x, stamp.z, size, Math.max(150, stamp.r * 2))
     const total = kinds.reduce((t, k) => t + k.weight, 0)
     if (!total) continue
     // Existing trunks, so a painted tree never stands in another.
     const trunks = new SceneryOccupancy(size)
-    for (const p of plants) if (Math.hypot(wrapCoord(p[0] - stamp.x, size), wrapCoord(p[2] - stamp.z, size)) < stamp.r + PAINT_SPACING * 2) {
-      trunks.register({ x: p[0], z: p[2], radius: treeFoot(p[4], p[3]), clearance: 0, category: 'tree' })
+    for (const p of plants) if (Math.hypot(wrapCoord(p[0] - stamp.x, size), wrapCoord(p[2] - stamp.z, size)) < stamp.r + TRUNK_REACH) {
+      // A fallen log is trunk along its whole length.
+      treeStands(p, 0, data.seed, (x, z, radius) => { trunks.register({ x, z, radius, clearance: 0, category: 'tree' }); return false })
     }
     const g0x = Math.floor((stamp.x - stamp.r + half) / PAINT_SPACING), g1x = Math.ceil((stamp.x + stamp.r + half) / PAINT_SPACING)
     const g0z = Math.floor((stamp.z - stamp.r + half) / PAINT_SPACING), g1z = Math.ceil((stamp.z + stamp.r + half) / PAINT_SPACING)
@@ -322,8 +334,15 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       const y = sampler.heightAt(x, z)
       if (!clearAt(x, z, y, trunk, stamp.v ?? NO_PARKED)) continue
       if (trunks.overlaps(x, z, trunk, gapBeside(kind.species))) continue
+      // A giant on a slope is set by its downhill roots, so none of them hang in the air; at a cliff's lip it has no place.
+      let seat = y
+      if (isBroad(kind.species, trunk)) {
+        const under = groundUnderFoot(heightAt, x, z, trunk)
+        if (under.high - under.low > mostFall(kind.species, trunk)) continue
+        seat = Math.min(y, under.low + ROOT_SINK)
+      }
       trunks.register({ x, z, radius: trunk, clearance: 0, category: 'tree' })
-      plants.push([x, y, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])
+      plants.push([x, seat, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])
       changed = true
     }
   }

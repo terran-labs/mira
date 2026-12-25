@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { retire } from '../../../core/retire'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
@@ -482,11 +483,12 @@ export function createFireFlora(
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
-        warmMesh.dispose()
+        retire(warmMesh)
         warmMesh = null
       }
       if (warmImpostor) {
         warmImpostor.removeFromParent()
+        retire(warmImpostor)
         warmImpostor = null
       }
       if (warmImpostorGeo) {
@@ -495,9 +497,10 @@ export function createFireFlora(
       }
       for (const { mesh } of batches) {
         mesh.removeFromParent()
-        mesh.dispose()
+        retire(mesh)
       }
       impostors.removeFromParent()
+      retire(impostors)
       farGeometry.dispose()
       // The materials, shapes, impostor views and atlas belong to the kit, which outlives this.
       releaseKit(kit)
