@@ -50,8 +50,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
     const close = .31 * pack
-    const back = 1.46 * pack + close + .49 * bend + .12 * brake
-    const forward = 1.85 * pack - .45 * bend - .21 * brake
+    // The web ahead of the elbow holds the upper arm and forearm in
+    // one line in a glide. Sweep the outer hand back from the wrist.
+    const back = 1.46 * pack + close - .09 * bend + .12 * brake
+    const forward = 1.85 * pack - .12 * bend - .21 * brake
     const sweep = 1.78 * pack + .76 * bend - .09 * brake + .28 * recovery
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
@@ -76,22 +78,21 @@ export function wing(body: Group, side: number, plum: Plumage) {
     hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .08 * press), 1 - .85 * pack, length)
   }
 
-  // The tertials grow from the upper arm, overlapping the mantle and
-  // the first secondaries. They turn with the shoulder, so the trailing
-  // edge can reach the rump without stretching the skin at the socket.
+  // The web and the inner flight feathers ride on the upper arm. They
+  // bridge the narrow socket from the front of the breast to the rump.
   function tertials(ctx: Coat) {
     part(ctx,body,'Inner flight feathers',fixed(body.parent!,coverts),(s,tier) => {
+      const [front,back] = plum.outline[0]
       const rows = [
-        [-.204,.033,0,.006,.057],[-.17,.035,0,.015,.102],
-        [-.107,.044,0,.022,.125],[-.042,.046,0,.024,.117],[.045,.038,0,.016,.087],
+        [back,.033,0,.006,.092],[back*.84,.035,0,.015,.143],
+        [-.065,.044,0,.023,.16],[front*.63,.042,0,.021,.148],[front,.036,0,.009,.112],
       ]
-      // Two triangular sections span the notch in the far silhouette.
-      const far = [[-.174,.035,0,.012,.159],[.04,.038,0,.015,.131]]
+      const far = [[back,.035,0,.012,.197],[front,.038,0,.015,.19]]
       s.loft(tier === 2 ? far : rows, (v,top,f) => {
-        v.z += side*.135
+        v.z += side*.176
         v.y += .012*(1-side*f)
-        const chord = (.045-v.x)/.249
-        return plum.wing(.083+.076*side*f,chord,top).multiplyScalar(1-.13*chord)
+        const chord = (front-v.x)/(front-back)
+        return plum.wing((side*v.z-shoulder)/reach,chord,top).multiplyScalar(1-.13*chord)
       },{ rings: [10,6,3][tier], steps: 1, fixedUp: [0,1,0] })
     })
   }
@@ -105,16 +106,21 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const far = tips.length ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [2,3,3] : [5,6,6]
     const rows: number[][] = [], centers: number[] = []
+    // A single curve crosses both joints. The three detail levels
+    // sample it at different densities, including the same endpoints.
+    function edge(t: number, k: 0 | 1) {
+      const u = (t-stations[0]) / (split-stations[0]), v = 1-u
+      const [a,b,c,d] = outline
+      return v*v*v*a[k] + 3*u*v*v*b[k] + 3*u*u*v*c[k] + u*u*u*d[k]
+    }
     for (let i = 0; i < 3; i++) {
-      const [a,b] = outline[i], [c,d] = outline[i+1]
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
         const u = j / cuts[i], t = stations[i] + (stations[i+1] - stations[i]) * u
-        const arch = 4 * u * (1 - u)
         // Fit a small round shoulder to the opening first. Starting
         // with a full chord lets the rear edge pass through the breast.
         const root = i ? 0 : (1-u)**4
-        const front = (a + (c-a)*u + arch * (i === 2 && !tips.length ? .065 : .014))*(1-root) + .08*root
-        const back = (b + (d-b)*u - arch * (i === 1 ? .042 : .023))*(1-root) - .004*root
+        const front = edge(t,0)*(1-root) + .08*root
+        const back = edge(t,1)*(1-root) - .004*root
         centers.push((front + back) / 2)
         rows.push([0, height, side*shoulder + span*t, .043 - .039*t - .017*root, (front - back) / 2])
       }

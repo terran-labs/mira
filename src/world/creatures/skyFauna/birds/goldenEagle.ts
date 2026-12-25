@@ -19,9 +19,9 @@ export const goldenEagle = bird({
   face: (p, top, side, t) => mix(hackles(p, top, side, t), umber, smooth(p.x, -.043, .055)),
   tail: (p, top) => mix(shaft, ash, smooth(p.x, -.36, -.28) * (.28 + .2 * Math.cos(57 * p.x)) + .07 * top),
   fan: .215, wedge: .048, neck: 0,
-  outline: [[.15, -.135], [.132, -.214], [.207, -.145], [.127, -.171]],
+  outline: [[.136, -.195], [.176, -.275], [.208, -.199], [.153, -.156]],
   split: .785,
-  tips: [[.215, .913, .089], [.146, .974, .103], [.064, 1, .106],
+  tips: [[.174, .913, .089], [.128, .974, .103], [.064, 1, .106],
     [-.022, .992, .095], [-.109, .964, .076], [-.19, .908, .055]],
   wing: (z, chord, top) => {
     // The three rows bow around the shafts. Let the colour of each

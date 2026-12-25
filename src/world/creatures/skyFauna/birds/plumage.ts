@@ -40,8 +40,8 @@ export interface Plumage {
   tail: Paint
   wing: (station: number, chord: number, top: number) => T.Color
   vane: (station: number, top: number, along: number) => T.Color
-  /** Leading and trailing edges at the shoulder, elbow, wrist and hand. */
-  outline: [number, number][]
+  /** Cubic Bézier controls for the leading and trailing edges from shoulder to hand. */
+  outline: [[number, number], [number, number], [number, number], [number, number]]
   /** Each primary ends at [fore/aft, span, upturn]. */
   tips: [number, number, number][]
   fan: number
