@@ -57,7 +57,9 @@
  *   ice between them is whole, and every bear stands on ice or land, by the water's own answer, and meets no water on its round.
  *   <build>-<1 to 3>-<world>.png: a row of plates; open water with a bear, or one of each where no bear is near any. How much of a thing
  *   can be seen is measured and not worked out: the pixels that change when it is taken out of the scene and change back with it.
- *   It fails on an uncaught error and on a graphics warning about something deleted. `webgl` runs both on WebGL 2, where that warning is Chrome's own.
+ *   A plate's slab is turned as the face that is drawn, and every bear has a round to be asked about.
+ *   It fails on an uncaught error, on a graphics warning about something deleted, on any console line with `failed` in it (a rebuild whose step
+ *   throws goes on and says only that), and on a console error that `before` does not have. `webgl` runs both on WebGL 2, where that warning is Chrome's own.
  *
  * Only the game's canvas is copied, behind a draw, so no frame shows the interface. One PASS or FAIL line for each check,
  * and a non-zero exit when one failed. Every wait has a limit.
@@ -84,6 +86,8 @@ const HALF = 12.5, RING = { inner: 14, outer: 18.2, centre: 11, deep: 2 }
 /** Hours to try for a sun as high as asked for, degrees. */
 const DAY = { hours: [15, 9.5, 14, 10.5, 13, 16, 8, 17, 7], from: 25, to: 60 }, DUSK = { hours: [18, 18.25, 17.75, 18.5, 17.5, 6, 5.75, 6.25, 19, 5], from: -6, to: 4 }, DARK = { hours: [0, 23, 1, 22, 2, 21, 3], from: -90, to: -20 }
 const ENTER_LIMIT_MS = 240000, VEIL_LIMIT_MS = 180000, PICTURE_LIMIT_MS = 90000, DRIVE_LIMIT_MS = 560000
+/** A second build and its server's start, and the three changes of world of `worlds` in one build: own-after-job.sh adds these up. */
+const BUILD_LIMIT_MS = 540000, SERVE_LIMIT_MS = 90000, VISIT_LIMIT_MS = 600000
 const SIZES = {
   desktop: { viewport: { width: 1440, height: 900 } },
   phone: { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' },
@@ -91,6 +95,18 @@ const SIZES = {
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 /** The processes started here: a run ended from outside takes them with it. */
 const started = new Set()
+/** Ends one of them and all that it started, by their ids, and waits for it: a build puts its checkout away as it goes. */
+async function end(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const gone = new Promise(done => child.once('exit', done)), of = new Map()
+  for (const line of spawnSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).stdout.trim().split('\n')) {
+    const [pid, parent] = line.trim().split(/\s+/).map(Number)
+    of.set(parent, [...of.get(parent) ?? [], pid])
+  }
+  const tree = pid => [...(of.get(pid) ?? []).flatMap(tree), pid]
+  for (const pid of tree(child.pid)) try { process.kill(pid) } catch { /* already gone */ }
+  await Promise.race([gone, sleep(20000)])
+}
 const load = () => os.loadavg()[0]
 const ms = v => (typeof v === 'number' ? `${Math.round(v)} ms` : 'unknown')
 const openBrowser = () => {
@@ -614,6 +630,24 @@ function installWorlds() {
     mesh.updateWorldMatrix(true, false)
     return mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld)
   }
+  /**
+   * The middle of a plate's ash face as it is drawn, and its own right and ahead, in the world. There the texture coordinate is the place on
+   * the plate (chime/look.ts), the same each way from the middle, so each one's weight over the places gives its axis.
+   */
+  const faceOf = ({ plate: { near: mesh } }) => {
+    const { position, uv } = mesh.geometry.attributes, middle = new V(), right = new V(), ahead = new V(), at = new V()
+    let count = 0
+    for (let i = 0; i < uv.count; i++) {
+      const a = uv.getX(i), b = uv.getY(i)
+      if (Math.max(Math.abs(a), Math.abs(b)) > 0.8) continue
+      at.fromBufferAttribute(position, i)
+      middle.add(at); right.addScaledVector(at, a); ahead.addScaledVector(at, b); count++
+    }
+    mesh.updateWorldMatrix(true, false)
+    return { middle: middle.divideScalar(count).applyMatrix4(mesh.matrixWorld), right: right.transformDirection(mesh.matrixWorld), ahead: ahead.transformDirection(mesh.matrixWorld) }
+  }
+  /** Degrees between two directions. */
+  const apartBy = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI
   const plates = () => {
     const { standing, root } = chime(), is = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-3
     let slabs = 0, feet = 0
@@ -625,9 +659,15 @@ function installWorlds() {
     })
     const list = standing.map(s => {
       const box = boxOf(s), middle = box.getCenter(new V()), half = box.getSize(new V()).multiplyScalar(0.5)
+      const live = s.colliders.filter(c => c.isValid()), slab = live.find(c => c.halfExtents()), foot = live.find(c => c !== slab), face = faceOf(s)
+      const way = (c, x, y, z) => new V(x, y, z).applyQuaternion(c.rotation())
+      // How far the top of the slab's middle lies from the drawn face's, and how far the slab is turned from it; the foot is round and stands upright.
+      const up = slab && way(slab, 0, slab.halfExtents().y, 0), at = slab?.translation()
+      const beside = slab ? Math.hypot(near(at.x + up.x - face.middle.x), at.y + up.y - face.middle.y, near(at.z + up.z - face.middle.z)) : Infinity
+      const turned = slab && foot ? Math.max(apartBy(way(slab, 1, 0, 0), face.right), apartBy(way(slab, 0, 0, 1), face.ahead), apartBy(way(foot, 0, 1, 0), new V(0, 1, 0))) : Infinity
       // How far the middle of a solid lies outside the shape.
-      const off = s.colliders.map(c => { const t = c.translation(); return Math.max(Math.abs(near(t.x - middle.x)) - half.x, Math.abs(t.y - middle.y) - half.y, Math.abs(near(t.z - middle.z)) - half.z) })
-      return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: s.colliders.length === 2 && s.colliders.every(c => c.isValid() && c.isEnabled()), off: Math.max(...off) }
+      const off = live.map(c => { const t = c.translation(); return Math.max(Math.abs(near(t.x - middle.x)) - half.x, Math.abs(t.y - middle.y) - half.y, Math.abs(near(t.z - middle.z)) - half.z) })
+      return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: s.colliders.length === 2 && s.colliders.every(c => c.isValid() && c.isEnabled()), off: Math.max(...off), beside, turned }
     })
     return { list, kept: root.children.length, slabs, feet, ice: !!terrain.ice, leads: terrain.leads.plan.count }
   }
@@ -845,9 +885,17 @@ else process.exit(await main())
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
   if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry', 'worlds'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film, entry or worlds; and set NEXUS_URL for all but entry'); return 2 }
-  for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.once(signal, () => { console.log(`FAIL ended by ${signal}, past its limit`); for (const child of started) if (child.exitCode === null) child.kill(); process.exit(124) })
-  /** `faults`: of what the pages said, the errors nobody caught and the graphics warnings about something thrown away. */
-  const out = path.resolve(dir), checks = [], errors = new Set(), faults = new Set()
+  let ending = false
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.on(signal, async () => {
+    // A stop may come twice, from the clock round this and from the job's own shell.
+    if (ending) return
+    ending = true
+    console.log(`FAIL ended by ${signal}`)
+    await Promise.all([...started].map(end))
+    process.exit(124)
+  })
+  /** `heard`: every line the pages' consoles had, `{ name, type, text }`, and the errors nobody caught. */
+  const out = path.resolve(dir), checks = [], errors = new Set(), heard = []
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
   if (!['sky', 'pair', 'wet', 'worlds'].includes(kind)) {
@@ -860,8 +908,8 @@ async function main() {
   /** A page of its own in `world`, a world link's code, at quality `level`, once its player has control. `first`: the eye's planet from under the cover on. `at` another server, with `more` in the link. */
   const enter = async (name, world, size, level, first = null, { at: from = base, more = {} } = {}) => {
     const page = await (await browser.newContext(SIZES[size])).newPage()
-    page.on('pageerror', e => { errors.add(`${name}: ${e.message}`); faults.add(`${name}: ${e.message}`) })
-    page.on('console', m => { const said = `${name}: ${m.text().slice(0, 300)}`; if (m.type() === 'error') errors.add(said); if (GONE.test(said)) faults.add(said) })
+    page.on('pageerror', e => { errors.add(`${name}: ${e.message}`); heard.push({ name, type: 'uncaught', text: e.message }) })
+    page.on('console', m => { if (m.type() === 'error') errors.add(`${name}: ${m.text().slice(0, 300)}`); heard.push({ name, type: m.type(), text: m.text() }) })
     await page.addInitScript({ content: `(${installStage})(${installShots}, ${skyPlanets}, ${JSON.stringify(MARKS)}, ${JSON.stringify(first && { body: first, name })})` })
     const room = `own${Date.now().toString(36)}`
     await page.goto(`${from}/?${new URLSearchParams({ world, room, gfx: level, vehicle: 'buggy', autoplay: 1, daydream: 0, ...more })}`, { timeout: 60000 })
@@ -1028,12 +1076,8 @@ async function main() {
       await light(page, DAY)
     }
     const fire = async (page, called) => {
-      const p = await page.evaluate(() => window.__own.plates()), n = p.list.length, asleep = p.list.filter(s => !s.solid).length, off = Math.max(...p.list.map(s => s.off))
-      check(n > 0 && n % 4 === 0, `${called}: ${n} plates stand, at ${new Set(p.list.map(s => s.site)).size} places`)
-      check(n > 0 && p.list.every(s => s.there) && p.kept === n, `${called}: every one of them is in the scene, and nothing else is kept with them (${p.kept})`)
-      check(n > 0 && !asleep && off <= 0, `${called}: both solids of every plate are awake and inside the shape that is drawn (${asleep} asleep or gone, ${off <= 0 ? 'none outside' : `one ${off.toFixed(2)} m outside`})`)
-      check(p.slabs === n && p.feet === n, `${called}: the physics world holds the slab and the foot of each and no others (${p.slabs} and ${p.feet})`)
-      check(!p.ice && !p.leads, `${called}: nothing of the ice and its leads is left`)
+      const p = await page.evaluate(() => window.__own.plates())
+      judgePlates(check, called, p)
       const seen = await page.evaluate(name => window.__own.platesPicture(name), called)
       check(seen.ok, `${called}: a row of plates can be seen: ${seen.said}`)
       return p.list.map(s => s.at)
@@ -1044,9 +1088,7 @@ async function main() {
       check(i.awake && i.pieces > 0, `${called}: the ice is solid, and has leads (${i.pieces} pieces)`)
       check(open.asked > 0 && open.water === open.asked && open.holes === open.asked, `${called}: down the middle of the leads ${open.water} of ${open.asked} places are open water, and the solid ice has its hole at ${open.holes}`)
       check(whole.asked > 0 && whole.dry === whole.asked && whole.solid === whole.asked, `${called}: away from them the ice is whole at ${whole.solid} of ${whole.asked} places, with no water at ${whole.dry} (at most ${whole.worst.toFixed(2)} m off the sea's level)`)
-      for (const b of bears) console.log(`BEAR ${called}: ${b.bear} on ${b.on}, ${b.over} m over the ground there${b.ice === null ? '' : `, the solid ice ${b.ice} m over the sea`}, ${b.lead} m from the nearest lead; ${b.wet} of ${b.asked} places on its round in open water`)
-      check(bears.length > 0 && bears.every(b => b.water === null && Math.abs(b.over) < 0.35 && (b.ice === null || Math.abs(b.ice) < 0.35)), `${called}: every one of ${bears.length} bears stands on solid ice or on land`)
-      check(bears.length > 0 && bears.every(b => !b.wet), `${called}: and none walks through open water on its round`)
+      judgeBears(check, called, bears)
       const pictures = await page.evaluate(name => window.__own.icePictures(name), called)
       if (pictures.length > 1) console.log(`NOTE ${called}: open water and a bear are not in one picture, so there is one of each`)
       const [both] = pictures
@@ -1067,13 +1109,21 @@ async function main() {
           told[build.name].push(await (recipe === 'ice' ? frozen : fire)(page, called))
         }
       } finally { await save(page, about => about.said) }
-      const own = [...faults].filter(line => line.startsWith(`${build.name}: `))
-      check(!own.length, `${build.name}: no error left uncaught and no warning about anything deleted${own.length ? `: ${own.slice(0, 4).join(' | ')}` : ''}`)
     }
     try {
       for (const make of [() => ({ name: 'after', url: base }), () => serveBuild('before', before)]) {
-        // One build that fails does not keep the other from its turn.
-        try { await visit(await make()) } catch (error) { check(false, String(error?.message ?? error)) }
+        // One build that fails, or takes the other's time, does not keep the other from its turn.
+        let timer
+        try {
+          const build = await make(), seen = visit(build)
+          seen.catch(() => {})
+          await Promise.race([seen, new Promise((_, late) => { timer = setTimeout(() => late(new Error(`${build.name}: the three changes of world were not over in ${VISIT_LIMIT_MS / 1000} s`)), VISIT_LIMIT_MS) })])
+        } catch (error) { check(false, String(error?.message ?? error)) } finally { clearTimeout(timer) }
+        for (const context of browser.contexts()) await context.close().catch(() => {})
+      }
+      for (const name of new Set(heard.map(h => h.name))) {
+        const own = consoleFaults(heard, name, 'before')
+        check(!own.length, `${name}: nothing failed, no error left uncaught or new, and no warning about anything deleted${own.length ? `: ${own.slice(0, 6).join(' | ')}` : ''}`)
       }
       const [a, b] = [told.before, told.after]
       check(a?.length === 3 && JSON.stringify(a) === JSON.stringify(b), 'the same plates, the same leads and the same homes of the bears in both builds')
@@ -1370,19 +1420,57 @@ function entryTimes() {
   return { reveal: since(t.firstRevealMs), playable: since(t.firstPlayableFrameMs), steps: (t.entrySteps ?? []).map(({ name, ms }) => ({ name, ms })) }
 }
 
+/** Fire, from what `plates` told: every plate stands, is drawn and is solid where and as it is drawn, and there is nothing else. */
+function judgePlates(check, called, p) {
+  const n = p.list.length, asleep = p.list.filter(s => !s.solid).length, most = key => Math.max(...p.list.map(s => s[key]))
+  const off = most('off'), beside = most('beside'), turned = most('turned')
+  check(n > 0 && n % 4 === 0, `${called}: ${n} plates stand, at ${new Set(p.list.map(s => s.site)).size} places`)
+  check(n > 0 && p.list.every(s => s.there) && p.kept === n, `${called}: every one of them is in the scene, and nothing else is kept with them (${p.kept})`)
+  check(n > 0 && !asleep && off <= 0, `${called}: both solids of every plate are awake and inside the shape that is drawn (${asleep} asleep or gone, ${off <= 0 ? 'none outside' : `one ${off.toFixed(2)} m outside`})`)
+  check(n > 0 && beside <= 0.02 && turned <= 1, `${called}: every slab lies in the face that is drawn and is turned with it (at most ${beside.toFixed(3)} m and ${turned.toFixed(2)} degrees apart, 0.02 and 1 allowed)`)
+  check(p.slabs === n && p.feet === n, `${called}: the physics world holds the slab and the foot of each and no others (${p.slabs} and ${p.feet})`)
+  check(!p.ice && !p.leads, `${called}: nothing of the ice and its leads is left`)
+}
+
+/** Ice's bears, from what `bears` told: each on solid ice or land, and dry on a round it really has. */
+function judgeBears(check, called, bears) {
+  for (const b of bears) console.log(`BEAR ${called}: ${b.bear} on ${b.on}, ${b.over} m over the ground there${b.ice === null ? '' : `, the solid ice ${b.ice} m over the sea`}, ${b.lead} m from the nearest lead; ${b.wet} of ${b.asked} places on its round in open water`)
+  const idle = bears.filter(b => !(b.asked > 0)).map(b => b.bear)
+  check(bears.length > 0 && bears.every(b => b.water === null && Math.abs(b.over) < 0.35 && (b.ice === null || Math.abs(b.ice) < 0.35)), `${called}: every one of ${bears.length} bears stands on solid ice or on land`)
+  check(bears.length > 0 && !idle.length && bears.every(b => b.wet === 0), `${called}: and none walks through open water on its round${idle.length ? `: NO ROUND TO ASK ABOUT for ${idle.join(', ')}` : ''}`)
+}
+
+/**
+ * What the pages of the build `name` said that they may not: an error nobody caught, a warning about something thrown away, any line with
+ * `failed` in it, and an error the build `known` does not have. Numbers and room names differ from one page to the next, and are no difference.
+ */
+function consoleFaults(heard, name, known) {
+  const plain = text => text.replace(/own[0-9a-z]{6,}/g, 'own').replace(/\d+/g, '#'), old = new Set(heard.filter(h => h.name === known && h.type === 'error').map(h => plain(h.text)))
+  const bad = h => h.type === 'uncaught' || GONE.test(h.text) || h.text.includes('failed') || (h.type === 'error' && !old.has(plain(h.text)))
+  return [...new Set(heard.filter(h => h.name === name && bad(h)).map(h => h.text.slice(0, 300)))]
+}
+
 /** A commit built and served, as entry-cost.mjs does it; an address as it is. */
 async function serveBuild(name, what) {
   if (/^https?:/.test(what)) return { name, url: what.replace(/\/$/, '') }
   console.log(`BUILD ${name} ${what}`)
-  const made = spawnSync('bash', [path.join(os.homedir(), 'mira-runner/nexus-build.sh'), what], { encoding: 'utf8', timeout: 1200000, env: { ...process.env, NEXUS_NESTED: '1' } })
-  if (made.status !== 0) throw new Error(`the ${name} build failed: ${(made.stderr || made.stdout || String(made.error)).slice(-1500)}`)
+  // Beside this process and not in place of it, so that a stop is heard while it builds.
+  const made = await new Promise(done => {
+    const build = spawn('bash', [path.join(os.homedir(), 'mira-runner/nexus-build.sh'), what], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NEXUS_NESTED: '1' } }), told = { stdout: '', stderr: '' }
+    started.add(build)
+    for (const from of ['stdout', 'stderr']) build[from].on('data', d => { told[from] += d })
+    const timer = setTimeout(async () => { await end(build); done({ ...told, stderr: `${told.stderr}\nstopped after ${BUILD_LIMIT_MS / 1000} s` }) }, BUILD_LIMIT_MS)
+    build.on('error', error => { clearTimeout(timer); done({ ...told, stderr: String(error) }) })
+    build.on('close', status => { clearTimeout(timer); done({ ...told, status }) })
+  })
+  if (made.status !== 0) throw new Error(`the ${name} build failed: ${(made.stderr || made.stdout).slice(-1500)}`)
   const dir = made.stdout.trim().split('\n').at(-1), port = await new Promise((ok, fail) => { const s = createServer(); s.once('error', fail); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
   let log = ''
   const child = spawn(process.execPath, ['tools/dry-run-server.mjs', '--dir', dir, '--port', String(port), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
   for (const from of [child.stdout, child.stderr]) from.on('data', d => { log += d })
   started.add(child)
   const url = `http://127.0.0.1:${port}`
-  for (const by = Date.now() + 90000; ;) {
+  for (const by = Date.now() + SERVE_LIMIT_MS; ;) {
     try { if ((await fetch(`${url}/status`, { signal: AbortSignal.timeout(5000) })).ok) break } catch { /* not up yet */ }
     if (child.exitCode !== null || Date.now() > by) throw new Error(`the ${name} server did not answer: ${log.slice(-1500)}`)
     await sleep(500)

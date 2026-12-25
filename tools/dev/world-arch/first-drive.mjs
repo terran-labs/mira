@@ -68,7 +68,11 @@
  * Into a frozen sea with open water nobody is let go early: the picture shows that ice whole. An ON line says so, and the
  * held crossing is judged instead, by its time, the speed, the camera and whether anything but physics moved the vehicle.
  *
- * It is a failure too when the camera does not stand on the car as it did at the plane once the driver is let go; the
+ * It is a failure too when the vehicle does not come out where it went in, by the arch's own axes and with the road it drove in between
+ * taken away: the ON place line, or PLACE without --drive-on, says both places, what is left between them and what may be. The world is then
+ * watched for 2.5 s of physics, not of the clock, for a page that stalls takes few steps; ON watched says how much it was.
+ *
+ * And when the camera does not stand on the car as it did at the plane once the driver is let go; the
  * ON camera lines give both, and the length of its arm on either side. With --look the driver turns the view 50 degrees
  * aside and 14 down before the plane: seen straight from behind, a camera that starts again behind the car would pass.
  *
@@ -101,7 +105,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, placeVerdict, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
 import { askedAhead, between, describeHold, describeParts, heightsVerdict, installProbe, longestFrame, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
@@ -177,10 +181,10 @@ function tick(command) {
   const t = vehicle.body.translation(), q = vehicle.body.rotation(), v = vehicle.body.linvel()
   const speed = Math.hypot(v.x, v.y, v.z)
   const report = {
-    pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
+    now: performance.now(), pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
     picture: mira.worldArch?.pictureSite?.() !== null, destination: mira.worldArch?.destination?.() ?? null,
     connected: window.miraChat?.net?.connected === true, recipe: mira.planets?.currentPlanet?.()?.id ?? null, site: !!site,
-    throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done } : null,
+    throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done, watched: window.__archOn.watched } : null,
   }
   if (command === 'look') { report.throttle = input.y; if (!site) return report }
   if (!site || command === 'release') { input.x = 0; input.y = 0; return report }
@@ -188,6 +192,7 @@ function tick(command) {
   const front = (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2]
   const side = (t.x - p[0]) * n[2] - (t.z - p[2]) * n[0]
   report.front = front; report.side = side; report.distance = Math.hypot(t.x - p[0], t.z - p[2])
+  report.rise = t.y - p[1]; report.toward = v.x * n[0] + v.z * n[2]; report.aside = v.x * n[2] - v.z * n[0]
   if (command === 'look') return report
   if (command === 'wait') { input.x = 0; input.y = 0; return report }
   // First a point well out in front of the opening, then straight through it.
@@ -598,7 +603,7 @@ try {
   async function drive() {
     const driveBy = Date.now() + DRIVE_LIMIT_MS
     const marks = [[60, 'approach-60'], [25, 'approach-25'], [8, 'approach-08']]
-    let movedAt = Date.now()
+    let movedAt = Date.now(), plane = null
     result.framesAt = {}
     const cdp = profiled ? await page.context().newCDPSession(page) : null
     if (cdp) await cdp.send('Profiler.enable')
@@ -606,7 +611,7 @@ try {
       last = await page.evaluate(tick, 'drive')
       if (result.trace.length < 2000) result.trace.push({ t: Date.now(), ...last, lastHold: undefined })
       if (last.arriving || last.lastHold) break
-      speedIn = last.speed
+      speedIn = last.speed; plane = last
       if (last.speed >= STUCK_SPEED || !(last.throttle > 0)) movedAt = Date.now()
       else if (Date.now() - movedAt > STUCK_MS) {
         await frame('STUCK')
@@ -650,7 +655,11 @@ try {
     // How it comes down off the far deck, before a screenshot stops anything.
     result.after = []
     const until = Date.now() + 2500
-    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side }); await sleep(40) }
+    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), now: at.now, pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side, rise: at.rise, toward: at.toward, aside: at.aside }); await sleep(40) }
+    // Nobody counted the physics steps here. There were none in the hold, and at most what the clock left beside it and one frame's worth, 0.1 s.
+    const place = placeVerdict(plane, result.after[0], 0, (result.after[0].now - plane.now - last.lastHold.released) / 1000 + 0.1)
+    console.log(`PLACE ${place.line}`)
+    place.failures.forEach(fail)
     // The shaders nobody waited for come in here. A screenshot stops the page, so it is taken after.
     await sleep(AFTER_MS - 2500)
     const movedLines = await moved(last.lastHold)
@@ -683,7 +692,7 @@ try {
       console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
     }
     await savePictures(page, record.leftAt)
-    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world: the vehicle was held until it was on show, came out as it went in, and nothing but physics moved it for 2.5 s after' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
+    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world: the vehicle was held until it was on show, came out where and as it went in, and nothing but physics moved it for 2.5 s of physics after' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */

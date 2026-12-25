@@ -65,6 +65,10 @@ export function installShots() {
       const { p, n } = site.pose, near = d => (size > 0 ? d - Math.round(d / size) * size : d), x = near(at.x - p[0]), z = near(at.z - p[2])
       seen.front = x * n[0] + z * n[2]
       seen.side = x * n[2] - z * n[0]
+      seen.rise = at.y - p[1]
+      // How fast each of the first two grows.
+      seen.toward = v.x * n[0] + v.z * n[2]
+      seen.aside = v.x * n[2] - v.z * n[0]
     }
     const hit = game.world.castRay({ origin: { x: at.x, y: at.y, z: at.z }, dir: DOWN }, 60, true, NO_SENSORS, STANDS_ON, undefined, vehicle.body)
     if (hit) { seen.over = hit.timeOfImpact - vehicle.restHeight(); seen.on = shots.nameOf(hit.collider) }
@@ -113,11 +117,16 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   const car = mira.player, body = car.body
   /** What the picture shows, or stands in for something it shows: all that may be solid while it is up. */
   const PICTURED = ['the arch', 'the ground', 'a stopped cave mouth', 'a tree', 'a space base', 'the ice']
-  /** `WATCH`: how long a driver is still watched with the world on show, ms, however they came to it. */
-  const TOUCH = 0.01, DYNAMIC = 0, WATCH = 2500
+  /**
+   * `WATCH`: how long a driver is still watched with the world on show, however they came to it, in seconds of physics. A page
+   * that stalls takes few steps in much time on the clock, and nothing falls between them.
+   */
+  const TOUCH = 0.01, DYNAMIC = 0, WATCH = 2.5
   const r = (window.__archOn = {
     phase: 'in', crossedAt: null, leftAt: null, shownAt: null, endedAt: null, done: false, driving: true, wallFrom: performance.timeOrigin,
     clockIn: null, clockOut: null, speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, openIce: false, events: [], samples: [], look,
+    // Seconds of physics that moved the vehicle, none of them in the hold; and from the world on show on, how much of it was watched.
+    driven: 0, watched: null,
   })
   const note = (kind, what, detail = '') => {
     const known = r.events.find(e => e.kind === kind && e.what === what)
@@ -189,8 +198,10 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   }
   const post = transit.postPhysics
   transit.postPhysics = function (...args) {
-    const held = transit.arriving, out = post.apply(this, args)
-    try { step(typeof args[0] === 'number' ? args[0] : 0.02, held && !transit.arriving) } catch (error) { shots.error ??= String(error?.stack ?? error) }
+    const dt = typeof args[0] === 'number' ? args[0] : 0.02, held = transit.arriving, out = post.apply(this, args)
+    // The step that lets it go did not move it; the one that brought it to the plane did.
+    if (!held) r.driven += dt
+    try { step(dt, held && !transit.arriving) } catch (error) { shots.error ??= String(error?.stack ?? error) }
     return out
   }
 
@@ -219,7 +230,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     else if (r.phase === 'held' && !held) { r.phase = 'over'; r.endedAt = at }
     else if (r.phase === 'on' && !onward) { r.phase = 'shown'; r.shownAt = at }
     if (['on', 'shown', 'over'].includes(r.phase) && held) note('held again', 'another crossing began')
-    const sample = { at, phase: r.phase, ...shots.look(mira.player), ...shots.lens(mira.player), lit: shots.lit(mira.player) }
+    const sample = { at, phase: r.phase, driven: r.driven, ...shots.look(mira.player), ...shots.lens(mira.player), lit: shots.lit(mira.player) }
     if (r.samples.length < 6000) r.samples.push(sample)
 
     if (r.phase === 'in') {
@@ -235,6 +246,8 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     if (['on', 'shown', 'over'].includes(r.phase) && sample.over === null) note('fell', 'there is no ground within 60 m under it')
     if (r.phase === 'on' || r.phase === 'over') {
       if (sample.over > 8 && !sample.liquid) note('fell', 'it is high over the ground', `${sample.over.toFixed(1)} m, over ${sample.on}`)
+    }
+    if (['on', 'shown', 'over'].includes(r.phase)) {
       // On a frozen sea the ground is the ice (`heightAt`), so this is a vehicle that went through it too.
       if (sample.buried > 0.5) note('fell', r.phase === 'on' ? 'it is under the ground the picture shows' : 'it is under the ground or the ice', `${sample.buried.toFixed(1)} m`)
     }
@@ -250,7 +263,12 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
       if (mark !== null) shots.take(`dissolve-${mark.toFixed(2)}s`, sample)
     }
     if (r.driving && r.phase !== 'in') window.__archTick('away')
-    r.done = (r.phase === 'shown' && at - r.shownAt > WATCH) || (r.phase === 'over' && at - r.endedAt > WATCH)
+    if (r.phase === 'shown' || r.phase === 'over') {
+      r.watched ??= { from: r.driven, at, wanted: WATCH }
+      r.watched.physics = r.driven - r.watched.from
+      r.watched.clock = at - r.watched.at
+      r.done = r.watched.physics >= WATCH - 1e-6
+    }
   })
 }
 
@@ -469,6 +487,32 @@ function cameraVerdict(r) {
   return { lines, failures }
 }
 
+/** What a place may be off once the road in between is taken away, metres, and one physics step, seconds: a drawn place is up to one step old. */
+const PLACE = 0.25, STEP = 0.02
+/** A place by the arch's own axes, how fast each grows, and what it is called. The first is the one a crossing is driven along. */
+const AXES = [['front', 'toward', 'along the way through'], ['side', 'aside', 'to the side'], ['rise', 'vy', 'up']]
+
+/**
+ * Whether a vehicle came out where it went in: the last place seen before the plane against the first once it was let go, both by their own
+ * arch (`shots.look`). A crossing carries the place as it is (`applyCarry`), so between the two lies only what the vehicle drove:
+ * its speed, for the seconds of physics it had, between `least` and `most` of them where the count is not known. Of those the time
+ * is taken that fits best along the way through, one for all three, and what then is left may be PLACE each way.
+ * The seven crossings on record from 24 and 25 December 2026 strayed 4 cm at most to the side, with no road taken away.
+ */
+export function placeVerdict(before, after, least, most = least) {
+  if (![before, after].every(s => s && AXES.every(([at, by]) => Number.isFinite(s[at]) && Number.isFinite(s[by]))) || !(least >= 0 && most >= least)) {
+    return { line: 'place by the arch: NOT SEEN on both sides of the crossing', failures: ['the place of the vehicle was not seen on both sides of the crossing'] }
+  }
+  const told = s => `${Math.abs(s.front).toFixed(2)} m ${s.front < 0 ? 'past' : 'in front of'} the plane, ${s.side.toFixed(2)} m to the side, ${s.rise.toFixed(2)} m up`
+  const went = AXES.map(([at]) => after[at] - before[at]), rate = AXES.map(([, by]) => (before[by] + after[by]) / 2)
+  const took = Math.min(most + STEP, Math.max(least - STEP, rate[0] ? went[0] / rate[0] : least))
+  const off = AXES.map(([, , way], i) => ({ way, by: went[i] - rate[i] * took })), say = o => `${o.by.toFixed(2)} m ${o.way}`, bad = off.filter(o => !(Math.abs(o.by) <= PLACE))
+  return {
+    line: `place by the arch: at the plane ${told(before)}; let go ${told(after)}; between them ${most === least ? least.toFixed(2) : `${least.toFixed(2)} to ${most.toFixed(2)}`} s of physics, one step more or less for the drawing; with that road taken away it is off by ${off.map(say).join(', ')}, and ${PLACE} m may be left`,
+    failures: bad.length ? [`the vehicle did not come out where it went in: off by ${bad.map(say).join(' and ')}, and ${PLACE} m may be left`] : [],
+  }
+}
+
 /** The light on the car, from half a second before the plane to a second after it was let go. For the eye to judge with the stills: none of it is a failure. */
 function lightLines(r) {
   const freed = freedAt(r), seen = r.samples.filter(s => s.lit), before = seen.filter(s => s.phase === 'in').at(-1), out = seen.filter(s => s.at >= freed)
@@ -537,9 +581,12 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
   if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - freed)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
   const wet = r.samples.filter(s => s.liquid && s.at >= freed), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
   const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${e.at < freed ? `${ms(freed - e.at)} before` : `${ms(e.at - freed)} after`} it was let go${['shown', 'over'].includes(e.phase) ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
-  const camera = cameraVerdict(r)
-  lines.push(...camera.lines, ...lightLines(r))
-  failures.push(...camera.failures)
+  const plane = r.samples.filter(s => s.phase === 'in').at(-1), out = r.samples.find(s => s.at >= freed)
+  const place = placeVerdict(plane, out, (out?.driven ?? NaN) - (plane?.driven ?? NaN)), camera = cameraVerdict(r), { watched } = r
+  lines.push(`ON ${place.line}`, ...camera.lines, ...lightLines(r))
+  failures.push(...place.failures, ...camera.failures)
+  lines.push(watched ? `ON watched with the world on show: ${watched.physics.toFixed(2)} s of physics, in ${(watched.clock / 1000).toFixed(2)} s on the clock` : 'ON watched with the world on show: NEVER')
+  if (!(watched?.physics >= watched?.wanted - 1e-6)) failures.push(`it was watched for ${(watched?.physics ?? 0).toFixed(2)} s of physics with the world on show, and a fall may need ${watched ? watched.wanted : 'more'}`)
   const again = r.events.filter(e => ['moved', 'jumped', 'held again'].includes(e.kind))
   lines.push(`ON put back or held again: ${again.length || hold.drove?.replaced ? 'YES, below' : 'never'}`)
   if (hold.drove?.replaced) failures.push('the picture was dropped: the room or a setting changed the ground under the driver')

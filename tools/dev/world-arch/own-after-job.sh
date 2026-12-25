@@ -6,7 +6,7 @@
 #   nexus-queue.py add capture <commit> 993-own-follow-pair --server none --limit 2100 -- 'sh tools/dev/world-arch/own-after-job.sh pair'
 #   nexus-queue.py add capture <commit> 993-own-after-cost --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh film entry'
 #
-#   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 1500 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
+#   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 2700 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
 #
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
@@ -19,8 +19,9 @@
 #
 # Runs from a checkout with its packages installed, in the queue's folder and port when it gives them. It builds, starts
 # the server, makes the runs one after another and stops the server it started, by its recorded process id. A run that
-# fails does not stop the others. All of it ends inside OWN_SECONDS: a run gets what is left of that at most, and one
-# with nothing left is SKIPPED and counts as failed. Last an EXITS line, and a non-zero exit if one failed.
+# fails does not stop the others. All of it ends inside OWN_SECONDS and inside the queue's own limit: a run gets what is left
+# of that at most, and one with nothing left is SKIPPED and counts as failed. Last an EXITS line, and a non-zero exit if one
+# failed. A stop ends what is running, the second build of `worlds` and `entry` with it.
 cd "$(dirname "$0")/../../.." || exit 2
 . tools/dev/world-arch/room-lib.sh
 out=${NEXUS_OUT:-/tmp/world-arch-own-after-$$}
@@ -28,13 +29,17 @@ before=${OWN_BEFORE:-b976e929581fe75c0279ec0242d86cc24f2c9a1e}
 after=${OWN_AFTER:-56e609ef7a7ffc41c51b8fc6fe2fe9cbacd048b6}
 was=${OWN_WAS:-d617c5f18315c145fb50316a1e431233f1428944}
 started=$(date +%s)
-# Under the queue's own 5400, with room to stop the server and save.
+# Under the queue's own 5400, with room to stop the server and save. A job queued with less (--limit, which the queue hands on) has less.
 total=${OWN_SECONDS:-5200}
+[ $((${MIRA_HEAVY_TIMEOUT_S:-5400} - 100)) -ge "$total" ] || total=$((MIRA_HEAVY_TIMEOUT_S - 100))
+# A build takes about a minute or two there. `worlds` at its very longest: this one 480 and 90 to start its server, then 600 for one
+# build's three changes of world, 540 and 90 for the other build, 600 for its changes and 30 round them. 2430 in all, so --limit 2530 or more.
+export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
 for group in $groups; do case $group in sky | drives | pair | wet | film | entry | worlds) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
-trap 'exit 130' INT TERM
+trap 'limit_stop; exit 130' INT TERM
 status=0
 exits=""
 cores=$(sysctl -n hw.ncpu 2>/dev/null || echo 12)
@@ -46,12 +51,13 @@ run() {
   name=$(echo "$*" | sed 's/[0-9a-f]\{40\} //g' | tr ' ' '-')
   left=$((total - $(date +%s) + started))
   if [ "$left" -lt 60 ]; then echo "SKIPPED $*: $left s left of $total"; exits="$exits $name=SKIPPED"; status=1; return; fi
-  [ "$left" -lt "$seconds" ] && seconds=$left
+  [ "$left" -ge "$seconds" ] || { echo "NOTE $*: only $left s are left of the $seconds it may need"; seconds=$left; }
   one=$(uptime | sed 's/.*load average[s]*: *//; s/[ ,].*//')
   echo "== $*"
   echo "LOAD before $*: ${one:-unknown}; at most $seconds s"
-  NEXUS_URL="$ARCH_URL" limit "$seconds" node tools/dev/world-arch/own-after.mjs "$out" "$@"
-  code=$?
+  NEXUS_URL="$ARCH_URL" limit_start "$seconds" node tools/dev/world-arch/own-after.mjs "$out" "$@"
+  wait "$LIMIT_PID"
+  code=$?; LIMIT_PID=""
   [ "$code" -eq 0 ] || status=1
   exits="$exits $name=$code"
   if [ -n "$one" ] && [ "$(echo "$one > $cores" | bc 2>/dev/null)" = 1 ]; then echo "NOT A MEASUREMENT $*: load $one is above $cores cores"; fi
@@ -79,7 +85,7 @@ for group in $groups; do
       run 600 film volcanic on desktop
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
-    worlds) run 1080 worlds "$was" ${OWN_GL:-} ;;
+    worlds) run 1860 worlds "$was" ${OWN_GL:-} ;;
   esac
 done
 

@@ -15,6 +15,20 @@ limit() {
   if command -v timeout >/dev/null 2>&1; then timeout "$_s" "$@"; else perl -e 'alarm shift; exec @ARGV' "$_s" "$@"; fi
 }
 
+# limit_start <seconds> <command...>: the same beside this shell, its id in LIMIT_PID, so that the shell hears a stop while
+# it waits. A stop to that id reaches the command: `timeout` hands it on, and perl has become the command.
+LIMIT_PID=""
+limit_start() {
+  _s=$1; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$_s" "$@" & else perl -e 'alarm shift; exec @ARGV' "$_s" "$@" & fi
+  LIMIT_PID=$!
+}
+
+# The command limit_start started, ended and waited for.
+limit_stop() {
+  [ -z "$LIMIT_PID" ] || { kill "$LIMIT_PID" 2>/dev/null; wait "$LIMIT_PID" 2>/dev/null; LIMIT_PID=""; }
+}
+
 # The server started here, and only that one.
 arch_stop() {
   if [ -n "$ARCH_SERVER_PID" ]; then
@@ -32,7 +46,7 @@ arch_stop() {
 arch_serve() {
   _logs=$1
   echo "== build"
-  if limit 900 npx vite build >"$_logs/build.log" 2>&1; then echo "PASS build"; else tail -20 "$_logs/build.log"; echo "FAIL build"; return 1; fi
+  if limit "${ARCH_BUILD_S:-900}" npx vite build >"$_logs/build.log" 2>&1; then echo "PASS build"; else tail -20 "$_logs/build.log"; echo "FAIL build"; return 1; fi
   _port=${NEXUS_PORT:-$((8800 + $$ % 400))}
   ARCH_STATE="$_logs/room-state"
   echo "== Workers runtime on port $_port"
