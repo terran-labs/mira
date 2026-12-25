@@ -44,6 +44,7 @@ export interface FennecPose extends Gaze, Route {
 export interface JerboaPose extends Gaze, Slope {
   steer?: number
   earSettle?: number
+  tuftLift?: number
   hop: number
   phase: number
   upright: number
