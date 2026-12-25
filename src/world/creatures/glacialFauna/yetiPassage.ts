@@ -30,7 +30,7 @@ function step(site: YetiGathering, member: CreatureMember, index: number) {
   const leg = legOn(path, species.walk, scale, species.walk.speed * scale, 0)
   const spare = pathSeat(path, true, { ...seat })
   return { leg, seat, spare, rear: along < 0, time: 0, duration: leg.pre + leg.move + leg.post,
-    side, near: false, arrived: false, waiting: false, detour: 0 }
+    side, near: false, atSeat: false, arrived: false, until: 0, deadline: 0, detour: 0 }
 }
 
 // Bend the last few metres towards the spare seat. Use each footprint's
@@ -142,11 +142,6 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
   return {
     watch(vehicles: readonly WorldPerson[], elapsed: number) {
       dt = Math.min(.1, Math.max(0, elapsed))
-      // Read both arrivals before advancing either walker this frame.
-      for (let i = 0; i < paths.length; i++) {
-        const p = paths[i], partner = partners[i]
-        if (p && partner) p.waiting = !p.arrived || !partner.arrived
-      }
       // Once asked, stay clear even if the driver stops midway. A second
       // car still waiting inside must be able to follow the first.
       const held = open && atCamp
@@ -163,6 +158,18 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         const pullingOut = car.driving || (car.vx ?? 0) * a.x + (car.vz ?? 0) * a.z >= .3
         if ((held && v < 7) || (v <= -2 && pullingOut)) open = true
       }
+      // A car following them in can still have the outside route while
+      // the file is walking. Never switch after the first turn begins.
+      const divert = (occupied || open) && !paths.some(p => p?.rear && p.atSeat)
+      for (let i = 0; i < paths.length; i++) {
+        const p = paths[i], partner = partners[i]
+        if (!p || !partner) continue
+        if (p.near && (divert || p.detour > 0)) p.detour = Math.min(1, p.detour + dt / 2)
+        // Snapshot both clocks before either walker advances. The first
+        // to leave closes the crossing until the next shared stop.
+        p.deadline = p.arrived && partner.arrived ? Math.min(p.until, partner.until) - dt : 0
+      }
+      for (const p of paths) if (p?.rear) p.until = 0
     },
     approach(one: Resident, byFire: boolean, frozen: boolean) {
       const p = paths[one.index]
@@ -171,7 +178,7 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       const distance = Math.hypot(pose.x - p.seat.x, pose.z - p.seat.z)
       one.crossingMouth = false
       if (distance > 5) {
-        if (!frozen) { p.near = p.arrived = false; p.detour = p.time = 0 }
+        if (!frozen) { p.near = p.atSeat = p.arrived = false; p.detour = p.time = 0 }
         return
       }
       // Decide before the first footprint bends. A late driver gets the
@@ -181,7 +188,8 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         p.detour = partner?.near ? partner.detour : occupied || open ? 1 : 0
         p.near = true
       }
-      one.crossingMouth = !p.detour
+      if (byFire && !frozen) p.atSeat = true
+      one.crossingMouth = p.detour < 1
       if (!p.detour) return
       atCamp = true
       if (byFire && !pose.moving) return
@@ -192,19 +200,25 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
       if (!p) return false
       atCamp = true
       const { pose, member, ground } = one
-      const total = RISE + p.duration
+      const partner = partners[one.index]
+      // Both use the slower walker's clock. Otherwise one could still
+      // step back inside when the other has to leave from the outside.
+      const duration = Math.max(p.duration, partner?.duration ?? 0)
+      const total = RISE + duration
       if (!frozen) {
         // A stopped evening (including joining the room) starts at the
         // destination. Never start the sidestep inside a parked chassis.
         if (p.detour && !p.arrived) p.time = total + RISE
         // The tenth of a second between the walk and the turn is not a
         // stop. Hold the first arrival on its chosen side until both turn.
+        p.until = pose.until
         if (pose.until > .2) p.arrived = true
         // Start a sidestep only if there is time to retrace it. If already
         // outside when dawn comes, start the walk from that place instead.
-        const late = Math.max(0, pose.until - .2)
-        const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.waiting)
-        const target = p.waiting ? p.time : open ? total : stay || (occupied && p.rear) ? total + RISE : 0
+        const late = Math.max(0, (partner ? p.deadline : pose.until) - .2)
+        const stay = p.rear && p.time >= total && (occupied || open || p.time > late || p.detour < 1)
+        const outside = stay || (occupied && p.rear)
+        const target = open && late > 0 ? total : outside ? total + RISE : 0
         p.time = Math.min(stay ? Infinity : late, p.time + Math.max(-dt, Math.min(dt, target - p.time)))
         if (p.time < total) p.detour = 0
         else if (!p.detour) p.detour = 1
@@ -221,7 +235,7 @@ export function campPassage(site: YetiGathering, family: readonly Resident[], si
         bendPose(p, one)
       } else {
         pose.look = pose.graze = pose.drink = pose.rest = 0
-        walkPose(member, p.leg, p.time - RISE, p.seat, ground, pose)
+        walkPose(member, p.leg, (p.time - RISE) * p.duration / duration, p.seat, ground, pose)
         settlePose(member, ground, pose)
       }
       return true

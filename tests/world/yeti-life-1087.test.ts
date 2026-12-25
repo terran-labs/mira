@@ -135,14 +135,17 @@ describe('Glacial camp (#1087)', () => {
       const { width, length } = LEVIATHAN_ENVELOPE
       expect(ends.every(end => end > 0)).toBe(true)
       const first = Math.min(...ends.slice(0, 4))
-      function replay(enter?: number, leave = Infinity) {
+      function replay(enter?: number, leave = Infinity, dawn = false) {
         const family = new Residents(plans, sampler, data.size)
         const brushes = new Map<number, number>()
+        const departures = group.members.map(({ legs: [leg] }) => (leg.turn ?? leg).start)
+        const origin = dawn ? group.cycle + Math.min(...departures) : first
+        const span = dawn ? Math.max(...departures) - Math.min(...departures) : Math.max(...ends) - first
         let gap = Infinity
-        for (let k = -260; k <= Math.ceil((Math.max(...ends) - first + 16) / .05); k++) {
-          const t = first + k * .05
-          const v = enter === undefined ? -5.2 : Math.max(-5.2, -2 - (t - first - enter) * 1.5) +
-            Math.max(0, t - first - leave) * 1.5
+        for (let k = -300; k <= Math.ceil((span + 16) / .05); k++) {
+          const elapsed = k * .05, t = origin + elapsed
+          const v = (enter === undefined ? -5.2 : Math.max(-5.2, -2 - (elapsed - enter) * 1.5)) +
+            Math.max(0, elapsed - leave) * 1.5
           cars[0].x = h.x + v*a.x
           cars[0].z = h.z + v*a.z
           cars[0].driving = v > -5.2
@@ -176,7 +179,7 @@ describe('Glacial camp (#1087)', () => {
         }
         // Only the parked run has a fixed hull. The other runs prescribe
         // car motion even when a field would turn it away in play.
-        if (enter === undefined) expect(Number.isFinite(gap) && gap > 0).toBe(true)
+        if (enter === undefined && !dawn) expect(Number.isFinite(gap) && gap > 0).toBe(true)
         family.dispose()
       }
       replay()
@@ -186,6 +189,10 @@ describe('Glacial camp (#1087)', () => {
         replay(1)
         replay(7)
         replay(1, 4)
+        // At dawn the second walker must not cross back to its usual
+        // seat once the first has committed to leaving on the outside.
+        replay(undefined, -5, true)
+        replay(-5, Infinity, true)
       }
     } finally { sunDayLength.value = day }
   })
