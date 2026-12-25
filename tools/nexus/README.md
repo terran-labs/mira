@@ -44,9 +44,13 @@ Run such a check with the installed Google Chrome.
 
 **A capture starts only with its room server.** The dev server starts one beside itself, and it answers within a second.
 Three times on 24 December 2026 it never did and printed nothing, and one of those captures waited 150 seconds for a page
-that had no room. Now a silent one is started once more after 20 seconds. If it is silent again, the job ends with
-`NO ROOM SERVER`: that is the machine's fault and says nothing about the commit, so add the job again. A capture with
-`--server` of its own, and a commit without a room server, are not waited for. Held by `tests/room.sh`.
+that had no room. Now a silent one is started once more after 20 seconds, and a second silence of 60 ends the job:
+
+- `NO ROOM SERVER`: it runs and does not answer. That is the machine's fault and says nothing about the commit: add the job again.
+- `THE ROOM SERVER ENDED BY ITSELF`: its error is in the lines above. The commit is the likely cause: read them before you add it again.
+
+A capture with `--server` of its own, and a commit whose `vite.config.ts` does not name `MIRA_ROOM_PORT` (before 22 November
+2026), are not waited for. Held by `tests/room.sh`.
 
 A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`. It tries a failed fetch once
 more, prints each ref with the hash the repository now has, and exits 1 if one did not arrive: read that

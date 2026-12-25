@@ -75,19 +75,30 @@ serve() {
 }
 # room: whether the room server answers that our dev server starts beside itself (vite.config.ts). Three times on 24 December
 # 2026 it never did and printed nothing, twice in a fresh checkout and once in a reused one: the page then waits for nothing.
-ROOM_WAIT_S="${NEXUS_ROOM_WAIT_S:-20}"  # it takes a second: 60 of 60 starts that evening, in fresh and reused checkouts
+# It takes a second: 60 of 60 starts that evening. The first wait costs a restart and no more, so it is short; the second ends
+# the job, so it is as long as tools/browser-checks.mjs waits for the same room server.
+ROOM_WAIT_S="${NEXUS_ROOM_WAIT_S:-20}"; ROOM_LAST_S="${NEXUS_ROOM_LAST_S:-60}"
 room() {
-  local end=$((SECONDS + ROOM_WAIT_S))
+  local end=$((SECONDS + $1))
   until (exec 3<>"/dev/tcp/127.0.0.1/$MIRA_ROOM_PORT") 2>/dev/null; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.5; done
 }
-kin() { local c; ps -o pid=,etime=,time=,stat=,command= -p "$1" | cut -c1-160; for c in $(pgrep -P "$1" 2>/dev/null); do kin "$c"; done; }
+kin() { local c; ps -ww -o pid=,etime=,time=,stat=,command= -p "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do kin "$c"; done; }
 if [ "$SERVER" != none ]; then
   : > "$NEXUS_OUT/server.log"; serve
-  # A server of the job's own (--server) and a commit without a room server are not waited for.
-  if [ -n "$READY" ] && [ -z "${MIRA_NO_ROOM_SERVER:-}" ] && grep -q 'server/dev.ts' "$WT/vite.config.ts" 2>/dev/null && ! room; then
-    say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID"
-    killtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""; serve
-    room || { kin "$SERVER_PID"; tail -20 "$NEXUS_OUT/server.log"; die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice. The capture did not start: this says nothing about the commit"; }
+  # Not waited for: a server of the job's own (--server), and a commit whose dev server starts no room server on this port. One
+  # from before 22 November 2026 takes its port from another name, and is captured as it always was.
+  if [ -n "$READY" ] && [ -z "${MIRA_NO_ROOM_SERVER:-}" ] && grep -q 'server/dev.ts' "$WT/vite.config.ts" 2>/dev/null && grep -q MIRA_ROOM_PORT "$WT/vite.config.ts" && ! room "$ROOM_WAIT_S"; then
+    say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID" | cut -c1-200
+    OLD=$SERVER_PID; SERVER_PID=""; killtree "$OLD"  # cleared first: finish waits for it without a limit
+    for _ in $(seq 20); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.5; done
+    ! kill -0 "$OLD" 2>/dev/null || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, and the server $OLD does not end. The capture did not start: this says nothing about the commit"
+    serve
+    room "$ROOM_LAST_S" || {
+      RAN="$(kin "$SERVER_PID")"; cut -c1-200 <<< "$RAN"; tail -20 "$NEXUS_OUT/server.log"
+      # One that hangs is still there and has said nothing. One that a commit broke has ended, and its error is in the lines above.
+      ! grep -q 'server/dev.ts' <<< "$RAN" || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice, though it still runs. The capture did not start: this says nothing about the commit"
+      die "THE ROOM SERVER ENDED BY ITSELF, twice, and the capture did not start. Its last lines are above: the commit is the likely cause"
+    }
     say "the room server answers at the second try"
   fi
 fi

@@ -2,7 +2,7 @@
 # keep.sh <nexus-queue.py>: a job's checkout is kept, cleaned and given to a later job (nexus-lib.sh), which finds in it
 # what a fresh one holds and nothing else. One that an earlier job left odd is thrown away, with the reason. The release
 # operator's jobs and one marked `first` always get a fresh one. In a throwaway home folder with its own small repository.
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(cd "$(mktemp -d)" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
 export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner" "$H/mira-queue/waiting"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/toolchains/ffmpeg/bin/iostat"; chmod +x "$H/toolchains/ffmpeg/bin/iostat"
