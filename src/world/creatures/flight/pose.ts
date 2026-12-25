@@ -212,7 +212,24 @@ export function flightPose(path: FlightPath, seconds: number, out: FlightPose): 
   out.pitch = Math.atan2(p.vy, Math.max(hv, 1.5)) * w
   // Sideways pull to the bird's right is acceleration along (-dz, dx) rotated: right = (sin yaw.., ) = (-(-dz)... ) kept explicit below.
   const rx = -dz, rz = dx
-  const side = p.ax * rx + p.az * rz
+  let side = p.ax * rx + p.az * rz
+  // The cubics share velocity at a knot but their sideways pull can jump.
+  // Match the adjoining bank inside the roll, leaving the full spin below intact.
+  if (!path.follow && b.mode === MODE_ROLL) {
+    const entering = t - a.t < b.t - t
+    const gap = entering ? t - a.t : b.t - t
+    const reach = Math.min(.25, (b.t - a.t) / 2)
+    if (gap < reach) {
+      const count = knots.length - 1
+      const j = (i + (entering ? count - 1 : 1)) % count
+      if (knots[j + 1].mode !== MODE_ROLL) {
+        const adjacent = sampleSegment(knots, j, entering ? knots[j + 1].t : knots[j].t, leadSample)
+        const pull = adjacent.ax * rx + adjacent.az * rz
+        const s = gap / reach
+        side = pull + (side - pull) * s * s * (3 - 2 * s)
+      }
+    }
+  }
   let roll = Math.atan2(side, G) * w
   if (roll > 1.15) roll = 1.15
   else if (roll < -1.15) roll = -1.15

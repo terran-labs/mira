@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
 import { ALPINE_CANOPY, ALPINE_SKY_CAST, birdPoseFrom, planAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
-import { MODE_PERCH, SEAT, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
+import { MODE_PERCH, MODE_ROLL, SEAT, requiredClearance, type FlightWorld } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import { CAST, hasCast } from '../../src/world/creatures/cast'
 
@@ -49,6 +49,17 @@ describe('creatures-sky', () => {
       const name = ALPINE_SKY_CAST[index].name
       expect(path.period, name).toBeGreaterThan(60)
       expect(path.perches.length, name).toBeGreaterThan(0)
+      // A full turn crosses zero. Compare orientations on either side of the seam.
+      if (!path.follow) for (let i = 1; i < path.knots.length; i++) {
+        if (path.knots[i].mode !== MODE_ROLL) continue
+        for (const edge of [path.knots[i - 1], path.knots[i]]) {
+          const t = edge.t - path.phase
+          flightPose(path, t - 1e-6, before)
+          flightPose(path, t + 1e-6, pose)
+          const d = pose.roll - before.roll
+          expect(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))), `${name} roll at ${t}`).toBeLessThan(1e-4)
+        }
+      }
       let flew = false, sat = false
       const step = .25
       flightPose(path, -path.phase, before)
