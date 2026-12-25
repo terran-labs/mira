@@ -157,7 +157,7 @@ function robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE.
   return { blink, skin: hide.back }
 }
 
-function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin: Hold) {
+function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin: Hold, bull: boolean) {
   const { rig:{root}, head, jaw, ears } = b
   const nose = joint(head,'Nose tip',end+.029,-.162)
   const nostrils = new Sculpt(ctx,head,'Nostrils',true,fixed(root,head))
@@ -172,19 +172,24 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, skin
   chin.finish()
   const tips = ears.map((ear,i) => {
     const side = sides[i]
+    // The first ring sits inside the cheek, even on the coarse skull. The
+    // bull's cup opens sideways below the burr, behind the rising beam.
+    if (bull) ear.position.set(-.082,-.021,side*.098)
+    const rootRing = bull ? [.106,-.016,-side*.064,.014,.018] : [.013,-.076,-side*.03,.018,.025]
+    const endRing = bull ? [-.091,.082,side*.28,.005,.008] : [-.077,.19,side*.246,.005,.008]
     // The ear turns the cup. Only its child takes a skin slot, so the outer
     // half can flex about the widest ring without another shader bone.
-    const tip = joint(ear,'Ear tip',-.047,.116,side*.123)
+    const tip = bull ? joint(ear,'Ear tip',-.055,.047,side*.16) : joint(ear,'Ear tip',-.047,.116,side*.123)
     const start = at(ear,root), way = at(tip,root).sub(start)
-    // Start in the skull's own skin. The calf's larger head scales the
-    // transfer too. Keep a little skull weight even on the middle ring.
-    const blade = new Sculpt(ctx,ear,'Pale ear lining',false,strand(root,skin,[
+    // The bull's lower attachment must follow the skull just like the
+    // antler. Letting the nape lift it on a deep bite folds it into the burr.
+    const blade = new Sculpt(ctx,ear,'Pale ear lining',false,strand(root,bull ? head : skin,[
       {bone:tip,at:start.addScaledVector(way,.7),way,soft:.7*way.length()},
     ]))
-    blade.loft([[0,0,0,.018,.025],[...tip.position.toArray(),.037,.073],[-.077,.19,side*.246,.005,.008]],
+    blade.loft([rootRing,[...tip.position.toArray(),.037,bull ? .069 : .073],endRing],
       (p,h,f,t) => {
         const inside = smooth(h,.14,.91) * (1-smooth(t,.56,.93))
-        p.x -= .022*inside
+        p.x -= .022*inside*smooth(t,0,.32)
         return mix(mix(fur,black,smooth(t,.49,.97)),cream,.93*inside)
       },{rings:9,nearRings:12,steps:3,fixedUp:[1,0,0]})
     blade.finish()
@@ -202,7 +207,7 @@ export function elk(ctx: Coat, root: THREE.Group, kind: ElkKind) {
   const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
   const fur = color(bull ? 0xa47c55 : calf ? 0xb7774b : 0xa27a56)
   const { blink, skin } = robe(ctx,b,kind,end,fur)
-  const { nose, tips } = features(ctx,b,end,fur,skin)
+  const { nose, tips } = features(ctx,b,end,fur,skin,bull)
   if (bull) antlers(ctx,b)
   tailFur(ctx,b,cream,ivory)
   const aim = new THREE.Quaternion(), turn = new THREE.Euler(), target = V(), pole = V()
