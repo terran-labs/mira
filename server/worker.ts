@@ -1,7 +1,7 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
-import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, type CreatedPublicWorld } from '../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
 import { PUBLIC_SEARCH_BODY_MAX, publicSearchQuery } from '../shared/publicSearch'
 import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { legalPage } from './legalPages'
@@ -117,8 +117,8 @@ interface Env {
   /**
    * Public room overflow, deploy-time master switch (wrangler.toml [vars]). Anything but
    * "runtime" means the assignment code never runs: every public arrival goes to its base room
-   * and the registry is not asked. With "runtime", the registry's runtime flag decides
-   * (POST /overflow), and that flag is off until set.
+   * and the registry is not asked. With "runtime", overflow starts ON by default on cold boot
+   * and deploy (#1274), and POST /overflow {"on": false|true} acts as an emergency runtime switch.
    */
   PUBLIC_OVERFLOW?: string
   /** Bearer secret for POST /overflow (wrangler secret put OVERFLOW_TOKEN). Unset: no switch. */
@@ -362,7 +362,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const name = roomName(asked)
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
     if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
-      const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
+      const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
+      const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'), softCap)
       if (seat === null) return busy()
       if (seat !== name) {
         headers.set(PUBLIC_ROOM_HEADER, seat)
@@ -484,14 +485,14 @@ async function publicRoomInUse(env: Env, room: string): Promise<boolean | null> 
  * The public room this arrival should join (server/registry.ts PublicSeats), or null for
  * "close as busy".
  */
-async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null): Promise<string | null> {
+async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null, softCap?: number): Promise<string | null> {
   const returning = isPublicRoom(prefer, base) && prefer !== base && prefer !== full ? prefer : null
   if (flag && !flag.on && Date.now() - flag.at < OFF_CACHE_MS && !returning && !full) return base
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = Date.now()
   let outcome = 'ok'
   try {
-    const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS }
+    const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS, ...(softCap !== undefined ? { softCap } : {}) }
     const asked = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
       .fetch(new Request('https://registry/assign', { method: 'POST', body: JSON.stringify(body) }))
       .then(async (r) => {
@@ -1209,7 +1210,7 @@ export class RoomDO {
     if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
     return { ...online, today }
   }
-  /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
+  /** Only on the registry instance: the overflow runtime flag (ON by default unless killed via /overflow, #1274). */
   private overflowReady: Promise<boolean> | null = null
   /** Legacy snapshot entries need a tombstone until the old value expires. */
   private readonly legacyCounts = new Map<string, number>()
@@ -1337,7 +1338,9 @@ export class RoomDO {
   /** The registry instance's requests; see REGISTRY_ID. */
   private async registryFetch(req: Request, path: string): Promise<Response> {
     this.registryReady ??= this.loadRegistry()
-    this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on === true)
+    // Overflow starts ON by default on every cold boot/deploy (#1274);
+    // POST /overflow {"on": false} persists an explicit emergency kill switch.
+    this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on !== false)
     const registry = await this.registryReady
     if (path === '/public-worlds' || path === '/public-world-socket' || path === '/public-world-claim') {
       const worlds = await this.publicWorlds(registry)
@@ -1392,13 +1395,15 @@ export class RoomDO {
       return new Response(null, { status: isAnyPublicRoom(room) && registry.publicInUse(room, Date.now()) ? 204 : 404 })
     }
     if (path === '/assign' && req.method === 'POST') {
-      // Overflow off (the default): draining. New arrivals go to the base room and nothing is
-      // reserved; a returning player still goes back to an overflow room that exists.
+      // Overflow is ON by default; when switched off via POST /overflow {"on": false}, drain:
+      // new arrivals go to the base room and nothing is reserved, while returning players keep
+      // their existing overflow room.
       const open = await this.overflowReady
       const body = (await req.json().catch(() => null)) as Partial<AssignRequest> | null
       const base = isPublicBase(body?.base) ? body.base : PUBLIC_BASE
       const cap = typeof body?.cap === 'number' && Number.isInteger(body.cap) && body.cap > 0 ? body.cap : MAX_ROOM_PLAYERS
-      const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, open }, Date.now())
+      const softCap = typeof body?.softCap === 'number' && Number.isInteger(body.softCap) && body.softCap > 0 && body.softCap < cap ? body.softCap : undefined
+      const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, ...(softCap !== undefined ? { softCap } : {}), open }, Date.now())
       return new Response(seat, { status: seat === null ? 503 : 200, headers: { 'x-overflow': open ? 'on' : 'off' } })
     }
     if (path === '/overflow') {
