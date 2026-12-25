@@ -1270,11 +1270,12 @@ export const weatherSystemSpeed = defineParam<number>({
  * How often the picture of weather that travels (#954, src/world/weather/weatherPass.ts) is drawn: this many times for each cell
  * of the map its systems cross, 8 m on a planet of the usual size. At 64 it is every step they take. At 16 the clouds, their
  * shade and the air's shafts hold the last one for up to four times as long. Each player's own, for it is how the sky is drawn and
- * not what the weather is: mist, rain and wet ground do not come from the picture.
+ * not what the weather is: mist, rain and wet ground do not come from the picture. Hidden with weather.systemSpeed, without which it
+ * does nothing.
  */
 export const weatherPictureSteps = defineParam<number>({
   id: 'weather.pictureSteps', label: 'Travelling weather drawn (times a cell, preview)', group: 'Weather', scope: 'client',
-  default: 64, min: 16, max: 64, step: 48, choices: [16, 64],
+  default: 64, min: 16, max: 64, step: 48, choices: [16, 64], hidden: true,
 })
 /**
  * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.

@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Peer, Room } from '../../server/room'
 import { params } from '../../shared/params'
-import { weatherCapCloud, weatherDrying, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../shared/previewParams'
+import { weatherCapCloud, weatherDrying, weatherPictureSteps, weatherShared, weatherStormCloud, weatherSystemSpeed, weatherWetting, weatherWindTerrain } from '../../shared/previewParams'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { ParamPanel } from '../../src/ui/ParamPanel'
 import { applyPlanet, applyWorldLink } from '../../src/world/planets'
@@ -64,7 +64,8 @@ describe('the weather settings still being worked on', () => {
     const panel = new ParamPanel()
     panel.show()
     expect(offered.has(weatherWindTerrain.def.id), 'the panel was built').toBe(true)
-    for (const { def } of UNFINISHED) {
+    // How often this device draws travelling weather is each player's own, and does nothing until weather travels.
+    for (const { def } of [...UNFINISHED, weatherPictureSteps]) {
       expect(offered.has(def.id), `${def.id} must not be offered`).toBe(false)
       // The inspector leaves out what is hidden by the same flag (Inspector.ts build).
       expect(def.hidden, def.id).toBe(true)
