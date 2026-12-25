@@ -8,7 +8,9 @@
 // one of those. With it one build can be compared with itself: the same commit twice, B with the setting.
 // --cube forces a reflection cube refresh in every frame of all three arms. The rig's sun stands still, so
 // the game asks for none while frames are timed. The figures are a worst case and every row says so.
-// Exit 0: reported. Exit 3: refused, because the same build disagreed with itself by more than the limit.
+// Exit 0: reported. Exit 3: refused, because the same build disagreed with itself by more than the limit, because
+// B did not hold a setting of its own (that level's comparison is withheld), or because a forced refresh did not
+// happen in every frame (no number is reported).
 // Exit 4: unmeasured, because the box's load went above its cores. No number is reported then.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -16,16 +18,19 @@ import { cpus, homedir, loadavg } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { VISITS, cubeCount } from './nexus-cube.mjs'
 
 const saved = process.argv[2] === '--from' ? JSON.parse(readFileSync(process.argv[3], 'utf8')) : null
 const [dirA, dirB, ...rest] = saved ? [saved.dirA, saved.dirB, ...process.argv.slice(4)] : process.argv.slice(2)
 const opt = (name, fallback) => { const i = rest.indexOf(`--${name}`); return i < 0 ? fallback : rest[i + 1] }
 const rounds = saved?.rounds ?? Number(opt('rounds', 6)), levels = saved?.levels ?? opt('levels', '2,3').split(',').map(Number), out = opt('out', '.')
 const params = JSON.parse(opt('params', '{}'))
+// What a saved run was is in its file. Taken from the line instead, --cube would call an ordinary run a worst case.
+if (saved) for (const name of ['--params-b', '--cube']) if (rest.includes(name)) throw new Error(`${name} belongs to a measurement: with --from it is read from the saved run`)
 const paramsB = saved ? saved.paramsB ?? null : JSON.parse(opt('params-b', 'null'))
 if (paramsB !== null && (typeof paramsB !== 'object' || Array.isArray(paramsB) || !Object.keys(paramsB).length)) throw new Error('--params-b takes an object with at least one setting')
 const cube = rest.includes('--cube') || saved?.cube === true
-const smoke = rest.includes('--smoke') // one round, to see that it runs: never a result
+const smoke = rest.includes('--smoke') || saved?.smoke === true // one round, to see that it runs: never a result
 if (!(rounds >= 5) && !smoke) throw new Error('at least five rounds')
 const sky = rest.includes('--sky') || saved?.sky === true, wantPasses = rest.includes('--passes')
 const tools = process.env.NEXUS_TOOLS ?? join(homedir(), 'mira-tools')
@@ -138,32 +143,57 @@ for (let round = 0; round < rounds && !saved; round++) {
       runs.push(row)
       log(`round ${round + 1} ${arm}`, JSON.stringify(before), `others' GPU use during it ${row.othersGpu}%`, Object.values(row.levels).map((l) => `${l.name} gpu ${l.gpu?.toFixed(3)} script ${l.script.toFixed(2)} total ${l.total.toFixed(2)} (${l.samples})`).join(' | '))
     } finally { await browser.close() }
-    writeFileSync(join(out, 'cost.json'), JSON.stringify({ dirA, dirB, cores, rounds, levels, params, ...(paramsB ? { paramsB } : {}), sky, ...(cube ? { cube } : {}), cpu: cpus()[0].model, runs }))
+    writeFileSync(join(out, 'cost.json'), JSON.stringify({ dirA, dirB, cores, rounds, levels, params, ...(paramsB ? { paramsB } : {}), sky, ...(cube ? { cube } : {}), ...(smoke ? { smoke } : {}), cpu: cpus()[0].model, runs }))
   }
 }
 const at = (round, arm, level, metric) => runs.find((r) => r.round === round && r.arm === arm).levels[level][metric]
 const pct = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`
 const same = dirA === dirB && !paramsB
-const lines = [`Desktop frame cost on Nexus (${saved?.cpu ?? cpus()[0].model}, not a phone), WebGPU, 1280 x 720. ${same ? `Noise check: ${dirA.split('/').pop()} against itself` : `A is ${dirA.split('/').pop()}, B is ${dirB.split('/').pop()}`}. ${rounds} rounds.${sky ? ' Camera tilted to the sky.' : ''}${Object.keys(saved?.params ?? params).length ? ` Set in both builds: ${JSON.stringify(saved?.params ?? params)}.` : ''}${paramsB ? ` Set in B only: ${JSON.stringify(paramsB)}.` : ''}${cube ? ' WORST CASE: a whole reflection cube refresh was forced in every frame of every arm. In play the game makes one only when the sky has changed, over five frames.' : ''}`,
+const cubes = cube ? cubeCount(runs, levels) : null
+// A setting given twice holds the --params value in A and its control only.
+const given = Object.entries(saved?.params ?? params), twice = ([id]) => paramsB !== null && id in paramsB
+const setIn = (where, entries) => entries.length ? ` Set in ${where}: ${JSON.stringify(Object.fromEntries(entries))}.` : ''
+const lines = [`Desktop frame cost on Nexus (${saved?.cpu ?? cpus()[0].model}, not a phone), WebGPU, 1280 x 720. ${same ? `Noise check: ${dirA.split('/').pop()} against itself` : `A is ${dirA.split('/').pop()}, B is ${dirB.split('/').pop()}`}. ${rounds} rounds.${sky ? ' Camera tilted to the sky.' : ''}${setIn('both builds', given.filter((e) => !twice(e)))}${setIn('A only', given.filter(twice))}${setIn('B only', Object.entries(paramsB ?? {}))}${!cube ? '' : cubes.whole ? ' WORST CASE: a whole reflection cube refresh was forced in every frame of every arm. In play the game makes one only when the sky has changed, over five frames.' : ' A reflection cube refresh was asked for in every frame of every arm.'}`,
   `Before each measurement: load ${Math.min(...runs.map((r) => r.before.load))} to ${Math.max(...runs.map((r) => r.before.load))}, ${Math.min(...runs.map((r) => r.before.cores))} to ${Math.max(...runs.map((r) => r.before.cores))} cores in use, GPU ${Math.min(...runs.map((r) => r.before.gpuPercent))} to ${Math.max(...runs.map((r) => r.before.gpuPercent))}% busy. Other people's GPU use during the measurements: ${runs[0].othersGpu === undefined ? 'not recorded' : `${Math.min(...runs.map((r) => r.othersGpu))} to ${Math.max(...runs.map((r) => r.othersGpu))}%`}.`, '',
   '| Level | Metric | A ms | Control A against A, median (range) | B against A, median (range) | Limit | Verdict |', '|---|---|---:|---:|---:|---:|---|']
 const loads = runs.flatMap((r) => [r.before.load, r.loadAfter ?? r.before.load])
 lines[1] = `Load of the whole box: ${loads[0]} at the start, ${loads.at(-1)} at the end, ${Math.min(...loads)} to ${Math.max(...loads)} over the run, on ${cores} cores. ${lines[1]}`
-// A setting B's build does not know, or that something else wrote over, would read as "no difference". Say so.
+const plainName = (level) => runs[0].levels[level].name
+// A setting B's build does not know, that something else wrote over, or that nobody read back would show up as
+// "no difference". Each level B did not provably hold it at is refused below, whatever the numbers say.
+const unset = {}
 if (paramsB) {
   const alike = (a, b) => a === b || (a !== null && Math.abs(Number(a) - Number(b)) < 1e-6)
-  const missed = new Set()
-  for (const r of runs) for (const [level, visits] of Object.entries(r.seen ?? {})) for (const [id, value] of visits.flatMap(({ reads }) => Object.entries(reads)))
-    if (!alike(value, paramsB[id])) missed.add(`${id} at ${r.levels[level].name} (${value === null ? 'not known to this build' : `reads ${value}, not ${paramsB[id]}`})`)
-  if (missed.size) lines.splice(2, 0, `NOT IN EFFECT in B: ${[...missed].join(', ')}. What follows does not compare that setting.`)
+  for (const level of levels) {
+    const why = new Set()
+    for (const run of runs.filter((r) => r.arm === 'B')) {
+      const visits = run.seen?.[level] ?? []
+      if (visits.length < VISITS) why.add('not read back at every visit')
+      for (const { reads } of visits) for (const [id, wanted] of Object.entries(paramsB)) {
+        const value = reads?.[id]
+        if (value === undefined) why.add(`${id} not read back`)
+        else if (!alike(value, wanted)) why.add(value === null ? `${id} not known to this build` : `${id} reads ${value}, not ${wanted}`)
+      }
+    }
+    if (why.size) unset[level] = [...why].join(', ')
+  }
 }
-if (cube) {
-  // The counts run on through an arm, so its largest is its total.
-  const total = (key) => runs.reduce((sum, r) => sum + Math.max(0, ...Object.values(r.seen ?? {}).flat().map((s) => s[key])), 0)
-  const frames = total('frames'), captured = total('captured')
-  lines.splice(2, 0, `Reflection cube refreshed in ${captured} of ${frames} frames.${captured < frames || !frames ? ' NOT EVERY FRAME: this is not the worst case that was asked for.' : ''}`)
+const notInEffect = Object.entries(unset).map(([level, why]) => `${plainName(level)} (${why})`).join(', ')
+if (notInEffect) lines.splice(2, 0, `NOT IN EFFECT in B at ${notInEffect}. The comparison is withheld there.`)
+if (cube) lines.splice(2, 0, `Reflection cube refreshed in ${cubes.captured} of ${cubes.frames} frames.${cubes.whole ? '' : ' NOT EVERY FRAME: this is not the worst case that was asked for.'}`)
+// The queue keeps the end of a long report only, so what sets a row apart stands in the row itself.
+const mark = [cube && 'worst case', paramsB && `B alone has ${JSON.stringify(paramsB)}`].filter(Boolean).join(', ').replaceAll('|', '/')
+const marked = (name) => mark ? `${name} (${mark})` : name
+const marks = { ...(cube ? { worstCase: true } : {}), ...(paramsB ? { paramsB } : {}) }
+// Ordinary frames, or a mix, under the name of a worst case: no number at all, as for a load above the cores.
+if (cube && !cubes.whole) {
+  const why = `REFUSED: a reflection cube refresh was asked for in every frame and held in ${cubes.captured} of ${cubes.frames} counted, or some frames were not counted, so this run gives no number.`
+  const text = [...lines.slice(0, -2), why].join('\n')
+  writeFileSync(join(out, 'cost.md'), text + '\n')
+  writeFileSync(join(out, 'summary.json'), JSON.stringify({ refused: why }, null, 1))
+  report(text)
+  process.exit(3)
 }
-const levelName = (level) => runs[0].levels[level].name + (cube ? ' (worst case)' : '')
 const over = loads.filter((l) => l > cores).length
 if (over && !smoke) {
   const text = [lines[0], lines[1], '', `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`].join('\n')
@@ -183,7 +213,8 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   const limit = noise[level]?.[metric] ?? null
   const mc = median(control), mb = median(change)
   let verdict
-  if (smoke) verdict = 'SMOKE TEST, not a result'
+  if (unset[level]) verdict = 'REFUSED: B did not hold its setting'
+  else if (smoke) verdict = 'SMOKE TEST, not a result'
   else if (control.length < 5) { verdict = 'REFUSED: too few samples'; if (metric === 'gpu') refused = true }
   else if (limit === null) verdict = 'no limit measured yet for this scene'
   else if (Math.abs(mc) > limit.control) { verdict = 'REFUSED: control outside the limit'; if (metric === 'gpu') refused = true }
@@ -192,8 +223,8 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   else verdict = mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS'
   const range = (v) => `${pct(median(v))} (${pct(Math.min(...v))} to ${pct(Math.max(...v))})`
   // A refused row shows its control and hides the comparison: a number on the page gets quoted.
-  lines.push(`| ${levelName(level)} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${verdict.startsWith('REFUSED') ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
-  summary[`${level}.${metric}`] = { a: median(base), control, change, limit, verdict, ...(cube ? { worstCase: true } : {}) }
+  lines.push(`| ${marked(plainName(level))} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${verdict.startsWith('REFUSED') ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
+  summary[`${level}.${metric}`] = { a: median(base), control, change: unset[level] ? null : change, limit, verdict, ...marks }
 }
 // One render pass at a time. There is no limit measured beforehand for a pass, so this run's own control
 // sets it: a change counts when it is larger than the most the same build differed from itself in any
@@ -211,15 +242,16 @@ for (const level of levels) {
     const only = !base.length ? 'only in B' : change.every((v) => v === -100) ? 'only in A' : null
     const limit = Math.max(1, ...control.map(Math.abs)), mb = median(change), ms = base.length ? median(base) : null
     const steady = change.filter((v) => Math.sign(v) === Math.sign(mb)).length >= rounds - 1
-    const verdict = smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
-    rows.push([ms ?? Infinity, `| ${name.replaceAll('|', '/')} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
-    summary[`${level}.pass.${name}`] = { a: ms, control, change, limit, verdict, ...(cube ? { worstCase: true } : {}) }
+    const verdict = unset[level] ? 'REFUSED: B did not hold its setting' : smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
+    rows.push([ms ?? Infinity, `| ${marked(name.replaceAll('|', '/'))} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${unset[level] ? 'withheld' : only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
+    summary[`${level}.pass.${name}`] = { a: ms, control, change: unset[level] ? null : change, limit, verdict, ...marks }
   }
-  lines.push('', `GPU time of each pass, ${levelName(level)}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
+  lines.push('', `GPU time of each pass, ${marked(plainName(level))}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
 }
 lines.push('', 'gpu is the span from the first pass to the last by GPU timestamp. script and total also carry the processor load of other people on the box: read gpu first.')
 if (refused) lines.push('', 'REFUSED: the same build disagreed with itself on GPU time by more than the measured noise. Run it again when the box is quieter.')
+if (notInEffect) lines.push('', `REFUSED: B did not hold a setting of its own at ${notInEffect}, so nothing is compared there.`)
 writeFileSync(join(out, 'cost.md'), lines.join('\n') + '\n')
 writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1))
 report(lines.join('\n'))
-process.exit(refused ? 3 : 0)
+process.exit(refused || notInEffect ? 3 : 0)

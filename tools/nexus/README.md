@@ -66,13 +66,18 @@ refused.
     add cost <A> <A> <name> --passes --levels 4,5 --cube --params-b '{"sky.paintedDeck":3}'
 
 `--params` goes to every arm. `--params-b` goes to B alone, on top of it, and is set again after each change
-of level, so it also holds a setting the level's own preset writes. A setting B's build does not know does
-not stop the run: the report says NOT IN EFFECT and names it.
+of level, so it also holds a setting the level's own preset writes, and is read back at every visit. Every
+row names the setting. Where B did not hold it, because its build does not know it or something wrote over
+it, the report says NOT IN EFFECT, withholds that level's comparison as REFUSED and the job ends 3.
 
 `--cube` forces a whole reflection cube refresh, six faces of sky and their filtering, in every frame of all
 three arms. The rig's sun stands still, so without it no timed frame holds one. Every row is marked worst
 case: in play a refresh comes only when the sky has changed and is spread over five frames. Add `--passes` to
-read the faces apart from the rest.
+read the faces apart from the rest. If one counted frame went without its refresh, the job ends 3 and gives no
+number.
+
+`nexus-noise.mjs` sets the limits from runs of one build against itself. It refuses a run with `--params-b`, a
+smoke run, one cut short, one whose load went above the cores, and a `--cube` run that missed a refresh.
 
 Neither option changes the control arm, the load check or what is withheld.
 
