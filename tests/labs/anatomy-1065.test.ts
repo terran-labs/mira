@@ -151,14 +151,17 @@ it.each(['day', 'night'])('keeps the %s shark and its skeleton together through 
         expect(anatomy.says).toBe(`How it moves: skin over ${count} bones.`)
         const points: THREE.Vector3[] = []
         const jaw = skin.bones.find(bone => bone.name === 'Jaw')!
-        const pivot = new THREE.Vector3().setFromMatrixPosition(jaw.matrixWorld).applyMatrix4(frame)
+        // The chest carries the skull sideways as it turns. Check the midline
+        // of the posed jaw, which moves with the mouth through the stroke.
+        const jawFrame = frame.clone().multiply(jaw.matrixWorld)
+        const pivot = new THREE.Vector3().setFromMatrixPosition(jawFrame)
         let jawEnd: THREE.Vector3 | undefined
         anatomy.bones((a, b) => {
           points.push(a.clone(), b.clone())
           if (a.distanceTo(pivot) < 1e-5) jawEnd = b.clone()
         })
         expect(jawEnd).toBeDefined()
-        expect(jawEnd!.applyMatrix4(frame.clone().invert()).x).toBeCloseTo(0, 5)
+        expect(jawEnd!.applyMatrix4(jawFrame.invert()).x).toBeCloseTo(0, 5)
         for (const bone of skin.bones) {
           const at = new THREE.Vector3().setFromMatrixPosition(bone.matrixWorld).applyMatrix4(frame)
           expect(points.some(p => p.distanceTo(at) < 1e-5), bone.name).toBe(true)
