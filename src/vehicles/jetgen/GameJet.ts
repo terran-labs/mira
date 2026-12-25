@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { retire } from '../../core/retire'
 import { MK2_EYE, MK2_FITTINGS, JET_AIRFRAMES } from './shipped'
-import { JetPlume } from './JetPlume'
+import { jetField, JetPlume } from './JetPlume'
 import { NextJet } from './NextJet'
 import { jetSilhouetteGeometry, jetSilhouettePaint } from './JetSilhouette'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
@@ -47,7 +47,7 @@ export class GameJet {
   readonly size = jetScale()
   /** The pilot's eye in the jet's frame, at this size. Known without building the close model. */
   readonly eye = new THREE.Vector3(...MK2_EYE).multiplyScalar(this.size)
-  /** Thrust cones behind the nozzles and under the hover ports: one draw, shown at every level. */
+  /** The lit nozzles and hover ports share a draw at close and middle distance. */
   readonly plume = new JetPlume(MK2_FITTINGS)
   private nearModel?: NextJet
   private readonly mediumModels: [NextJet | undefined, NextJet | undefined] = [undefined, undefined]
@@ -92,7 +92,7 @@ export class GameJet {
   /** Close model: full cockpit, animated gear and vectoring petals. Built on first use. */
   get near(): NextJet {
     if (!this.nearModel) {
-      const jet = this.nearModel = new NextJet(this.design, .6, { glow: false, tail: this.foldable, ribbon: true })
+      const jet = this.nearModel = new NextJet(this.design, .54, { glow: false, tail: this.foldable, ribbon: true })
       jet.optimize()
       jet.setHeadlampLevel(this.lampLevel)
       this.adopt(jet)
@@ -104,17 +104,11 @@ export class GameJet {
   medium(pose: 0 | 1): NextJet {
     let jet = this.mediumModels[pose]
     if (!jet) {
-      // The control surfaces, petals and boom collars still move at this distance (the owner: they
-      // must show at normal play distance, which is often this level for other players' jets).
-      // They cost two draws: the surfaces in one, the petals and collars in another. Neither
-      // casts a shadow: the body's shadow carries the shape at 30 m and beyond, and the parts'
-      // own would be two more draws per jet in the shadow pass.
-      // The tail ring folds at this distance too: it is how another player's jet shows it is hovering.
+      // The moving ring, petals and controls share the hull draw, leaving one each for glass and thrust.
       jet = this.mediumModels[pose] = new NextJet(this.design, .1, { flaps: true, glow: false, tail: this.foldable })
       jet.setGear(pose)
       if (pose === 0) jet.gear.removeFromParent()
       jet.optimize({ staticGear: true })
-      for (const mesh of jet.movingParts()) mesh.castShadow = false
       markReducedShowroomDetail(jet.object)
       this.adopt(jet)
     }
@@ -169,6 +163,7 @@ export class GameJet {
   setLevel(level: Level): void {
     if (level === this.level && this.lastShownLevel === level) return
     this.level = level
+    this.plume.setDetail(level, level === 2 ? undefined : jetField(level))
     this.show()
   }
 
@@ -264,7 +259,7 @@ export class GameJet {
     this.plume.set(0, true, undefined, true)
     this.portPushZero = true
     this.plume.setPortPush(0, 0, 0, 0)
-    this.plume.mesh.visible = true
+    this.plume.setEnabled(true)
     if (this.nearModel && this.level !== 0) this.poseNear(this.nearModel)
     if (this.level !== 0 || this.nearModel) this.show()
   }

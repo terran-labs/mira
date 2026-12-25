@@ -1091,8 +1091,8 @@ export class Jet extends Vehicle {
     if (!renderVisual) return
     // Dead engines under a liquid (issue 632) show no main plume.
     this.model.update(this.gearAmount,still||this.immersed?0:Math.max(0,this.smoothed.z),this.controls,this.hoverMode,dt,grounded,wash,load,this.stepTail(dt, underLiquid))
-    // A ball carries its vehicle; even idle thrust must stay dark inside it before sampling water outlets.
-    this.model.plume.mesh.visible = !this.zorbed
+    // No idle flight exhaust with dead engines. Underwater steering can still fire individual pads.
+    this.model.plume.setEnabled(!this.zorbed && (!this.immersed || this.hoverMode))
     // Under water each thruster turns to a propulsor as it goes under (issue 81).
     this.model.plume.setWater(this.terrain, dt)
   }

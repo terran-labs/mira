@@ -12,7 +12,7 @@ export function isMovingBatchHandle(mesh: THREE.Mesh): boolean { return handles.
  * invisible transform handles, so the mechanism that moves them is unchanged; `update()` copies
  * their vertices into one dynamic buffer in the frame of `root`. A few hundred vertices cost
  * microseconds on the CPU, where a draw for every fitting, petal and flap costs the GPU more.
- * The sources must share one material and hang below `root`.
+ * The sources hang below `root`. Use movingSurfaces for mixed surface materials.
  *
  * Only the parts whose handles moved since the last update are copied and sent to the GPU, so
  * a batch can hold parts that rarely move (the jet's folding tail ring) beside ones that move

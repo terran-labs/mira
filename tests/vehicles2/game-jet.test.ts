@@ -35,15 +35,12 @@ describe('approved Mk2 game model', () => {
       jet.update(gear, .8, new THREE.Vector3(.8, -.3, -.5))
       for (const level of [0, 1, 2] as const) {
         jet.setLevel(level)
-        // Base model budget, then the plume, one draw whatever its size.
-        jet.plume.mesh.visible = false
+        // Include the active exhaust in the vehicle's budget.
         const cost = visibleCost(jet.object)
-        jet.plume.mesh.visible = true
         expect(cost.triangles).toBeLessThanOrEqual([12000, 2500, 500][level])
-        // Medium: body and glass (the throat is lit by the plume), plus the moving ring surfaces and the petals with the
-        // boom collars, which must still be seen to move at that distance.
-        expect(cost.draws).toBeLessThanOrEqual([9, 5, 1][level])
-        expect(visibleCost(jet.object).draws - cost.draws).toBe(1)
+        expect(cost.draws).toBeLessThanOrEqual([9, 3, 1][level])
+        expect(jet.plume.mesh.visible).toBe(level !== 2)
+        expect(jet.plume.beyond.geometry).toBe(jet.plume.mesh.geometry)
       }
     }
     for (const y of jet.near.footHeights()) expect(y).toBeCloseTo(GROUND_Y, 2)
@@ -382,7 +379,7 @@ describe('Mk2 thrust plume', () => {
     jet.dispose()
   })
   it.each(airframes)('airframe %i starts every cone at a real nozzle or hover port of the built model', (choice) => {
-    const jet = buildJet(choice), b = new Builder(.6, true, true); jet.design.build(b)
+    const jet = buildJet(choice), b = new Builder(jet.near.detail, true, true); jet.design.build(b)
     // Reading the pieces builds the hull, which is when its nozzle is recorded.
     void b.pieces
     // Rear nozzles: the fittings are the model's own exits.
@@ -404,11 +401,33 @@ describe('Mk2 thrust plume', () => {
     b.pieces.forEach(q => q.geometry.dispose()); b.flaps.forEach(f => f.geometry.dispose()); jet.dispose()
   })
 
+  it('submits neither water half while silent and restores thrust after a dive or distance change', () => {
+    const jet = new GameJet(), field = jet.plume
+    const draws = () => visibleCost(field.mesh).draws
+    const wash = { pitch: 0, rollYaw: 0, lift: 0, submerged: true }
+    jet.update(1, 0, undefined, true, undefined, false, wash)
+    expect(draws()).toBe(0)
+    wash.pitch = .8
+    jet.update(1, 0, undefined, true, undefined, false, wash)
+    expect(draws()).toBeGreaterThan(0)
+    jet.setLevel(2)
+    field.setLevels(1, 1, 0, 0)
+    expect(draws()).toBe(0)
+    jet.setLevel(1)
+    expect(draws()).toBeGreaterThan(0)
+    field.setLevels(0, 0, 0, 0)
+    expect(draws()).toBe(0)
+    field.setLevels(0, 0, 1, 1)
+    expect(draws()).toBeGreaterThan(0)
+    jet.dispose()
+  })
+
   it('cuts idle flames when grounded in hover, stays dark astern in hover, and flares in flight', () => {
     const jet = new GameJet(), v = new THREE.Vector3()
     jet.update(1, 0, v, true, undefined, true)
     const groundedIdle = jet.plume.levels
     expect(groundedIdle).toEqual([0, 0, 0, 0])
+    expect(visibleCost(jet.plume.mesh).draws).toBe(0)
     jet.update(1, 0, v, true, undefined, false)
     const idle = jet.plume.levels
     // Hover at rest above ground: the belly ports glow softly and the rear nozzles stay off.
@@ -438,7 +457,7 @@ describe('Mk2 thrust plume', () => {
 
   // Issue 81: the central cone looked larger than the petals round it.
   it('keeps every rear cone inside its deflector at every throttle', () => {
-    const jet = new GameJet(), b = new Builder(.6, true, true); jet.design.build(b); void b.pieces
+    const jet = new GameJet(), b = new Builder(jet.near.detail, true, true); jet.design.build(b); void b.pieces
     const g = b.gimbal!, geometry = jet.plume.mesh.geometry
     const where = geometry.getAttribute('plume'), radial = geometry.getAttribute('radial')
     let checked = 0

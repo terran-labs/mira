@@ -1327,7 +1327,6 @@ export class Hovercraft extends Vehicle {
     const braking=this.input.brakes||this.input.y<0
     this.study.update(rest?0:this.input.x,rest?0:Math.max(0,this.input.y),!rest&&braking,!rest,dt,ground,this.padPush,this.jumpFlare,headlightLevel(this.game.scene),sampleBodyHeadlight(this.object,dt))
     // Under water its rear thrust and pad fields turn to propulsors, each as it goes under.
-    this.study.plume.mesh.visible=!rest
     if(!rest)this.study.plume.setWater(this.terrain,dt)
   }
 

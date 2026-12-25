@@ -98,6 +98,8 @@ export interface PlumeShape {
   ports: 'cone' | 'frustum'
   /** A frustum's width at the port and at its far end, in port radii. */
   portWidth?: readonly [number, number]
+  /** A short slot needs fewer axial sections than a jet with variable deflectors. */
+  segments?: { rearSides: number; core: number; sheath: number; portSides: number; port: number }
 }
 
 /**
@@ -106,6 +108,8 @@ export interface PlumeShape {
  */
 const MAIN_LENGTH = 8
 const JET_SHAPE: PlumeShape = { main: MAIN_LENGTH, port: 2.2, ports: 'frustum', portWidth: [.76, 1.04] }
+// Match the vertex shader's cutoff even when eased thrust approaches zero asymptotically.
+const MIN_THRUST = .001
 /** The soft outer sheath round each rear cone: its width against the core, and its length. */
 const SHEATH_WIDTH = 1.8, SHEATH_LENGTH = .8
 
@@ -321,7 +325,7 @@ function plumeMaterial(): THREE.Material {
   const length: N = mix(state.x, state.z, port).mul(lengthParam).mul(nacelleLength).mul(mix(float(1), under.x, sub)).mul(float(1).add(clamp(push, -.75, 1.2).mul(.45).mul(port))).toVar()
   const strength: N = mix(state.y, state.w, port).mul(nacellePower).toVar()
   const strBright: N = strength.mul(brightness).toVar()
-  const coneActive: N = strBright.greaterThan(0.001).toVar()
+  const coneActive: N = strBright.greaterThan(MIN_THRUST).toVar()
   const along: N = where.x
   // Each band bobs about its place at its own rate and phase, hashed from the band's index along
   // the cone (nearest at rest), its port's seed and the look's seed. Skip 3x sin() on rear cones (port == 0)
@@ -575,7 +579,8 @@ function plumeMaterial(): THREE.Material {
       out.assign(mix(airOut, waterOut, s).mul(hw))
     })
     return out
-  })(w, rearView).toVar()
+  // Hollow lift rings have their own edge. Only feather solid exhaust.
+  })(w, vec4(rearView.xyz, rearView.w.mul(solid))).toVar()
   material.blending = THREE.CustomBlending
   material.blendSrc = THREE.OneFactor; material.blendDst = THREE.OneMinusSrcAlphaFactor
   material.blendSrcAlpha = THREE.OneFactor; material.blendDstAlpha = THREE.OneMinusSrcAlphaFactor
@@ -608,13 +613,18 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
     // Rear cores carry enough stations for the diamonds to pinch, maglev ports for their rings;
     // jet ports and sheaths are smooth. A sheath has the core's own outline: the shader spreads
     // it once it is clear of the deflector.
-    const stations: [number, number][] = port ? (shape.ports === 'frustum'
-      ? Array.from({ length: 14 }, (_, i) => { const s = i / 13, [w0, w1] = shape.portWidth ?? [.7, 1.6]; return [s, w0 + (w1 - w0) * s] as [number, number] })
-      : [[0, .62], [.1, .7], [.4, .48], [.75, .2], [1, .01]])
-      : sheath ? Array.from({ length: 8 }, (_, i) => { const s = i / 7; return [s, Math.max(.02, profile(s))] as [number, number] })
-        : Array.from({ length: 28 }, (_, i) => { const s = i / 27; return [s, Math.max(.01, profile(s))] as [number, number] })
+    const segments = shape.segments
+    const spans = port ? segments?.port ?? 13 : sheath ? segments?.sheath ?? 7 : segments?.core ?? 27
+    const stations: [number, number][] = port && shape.ports !== 'frustum'
+      ? [[0, .62], [.1, .7], [.4, .48], [.75, .2], [1, .01]]
+      : Array.from({ length: spans + 1 }, (_, i): [number, number] => {
+        const s = i / spans
+        if (!port) return [s, Math.max(sheath ? .02 : .01, profile(s))]
+        const [w0, w1] = shape.portWidth ?? [.7, 1.6]
+        return [s, w0 + (w1 - w0) * s]
+      })
     // Maglev frustums are wide and seen from below: enough sides that a big ring stays round.
-    const around = port && shape.ports === 'frustum' ? 24 : 10
+    const around = port && shape.ports === 'frustum' ? segments?.portSides ?? 24 : segments?.rearSides ?? 10
     const cosA = new Float64Array(around), sinA = new Float64Array(around)
     const stepA = (Math.PI * 2) / around
     for (let i = 0; i < around; i++) { const a = i * stepA; cosA[i] = Math.cos(a) * r; sinA[i] = Math.sin(a) * ry }
@@ -654,10 +664,20 @@ export function createPlumeGeometry(fittings: PlumeFittings, shape: PlumeShape =
   return geometry
 }
 
-let mk2PlumeGeometry: THREE.BufferGeometry | undefined
-
 /** Geometries shared between vehicles of one kind (registered by their owner): never disposed by a plume. */
 export const shareable = new WeakSet<THREE.BufferGeometry>()
+
+const jetFields: THREE.BufferGeometry[] = []
+export function jetField(level: 0 | 1): THREE.BufferGeometry {
+  if (!jetFields[level]) {
+    const segments = level === 0
+      ? { rearSides: 10, core: 14, sheath: 7, portSides: 16, port: 4 }
+      : { rearSides: 5, core: 2, sheath: 2, portSides: 5, port: 1 }
+    jetFields[level] = createPlumeGeometry(MK2_FITTINGS, { ...JET_SHAPE, segments })
+    shareable.add(jetFields[level])
+  }
+  return jetFields[level]
+}
 
 /** The water a plume samples to tell which of its thrusters are under (a Terrain). */
 export interface PlumeWater {
@@ -672,12 +692,14 @@ const scratch = new THREE.Vector3(), direction = new THREE.Vector3()
 
 /**
  * The jet's thrust plume: a soft cone behind each rear nozzle and under each belly port, drawn
- * as one mesh in one draw at every detail level. Generated; no image, no particles.
+ * together in one draw per visible water pass while active.
  */
 export class JetPlume implements ThrusterOutletSource {
   readonly mesh: THREE.Mesh
   readonly beyond: THREE.Mesh
   private readonly ownsGeometry: boolean
+  private enabled = true
+  private distant = false
   private readonly detachHalf: () => void
   private readonly state = new THREE.Vector4(.3, .3, .3, 0)
   private readonly colour = new THREE.Color()
@@ -746,10 +768,8 @@ export class JetPlume implements ThrusterOutletSource {
       const nx = fittings.nozzles[i].x
       this.nozzleSides[i] = Math.abs(nx) < .01 ? 0 : Math.sign(nx)
     }
-    geometry ??= fittings === MK2_FITTINGS
-      ? (mk2PlumeGeometry ??= createPlumeGeometry(fittings))
-      : createPlumeGeometry(fittings, shape)
-    this.ownsGeometry = geometry !== mk2PlumeGeometry && !shareable.has(geometry)
+    geometry ??= fittings === MK2_FITTINGS ? jetField(0) : createPlumeGeometry(fittings, shape)
+    this.ownsGeometry = !shareable.has(geometry)
     this.mesh = new THREE.Mesh(geometry, plumeMaterial())
     this.mesh.name = 'jet-plume'; this.mesh.castShadow = false; this.mesh.receiveShadow = false; this.mesh.renderOrder = 2
     this.beyond = new THREE.Mesh(geometry, plumeMaterial())
@@ -830,6 +850,27 @@ export class JetPlume implements ThrusterOutletSource {
     this.rearView.x = Math.max(0, look.rearGlow ?? 0)
     this.portJet.y = Math.min(1, Math.max(0, look.portJet ?? 0))
     this.under.set(underLen, underBub, underGlow, opacity)
+    this.syncVisibility()
+  }
+
+  /** Gameplay can suppress a live drive independently of camera distance. */
+  setEnabled(enabled: boolean): void {
+    if (enabled === this.enabled) return
+    this.enabled = enabled
+    this.syncVisibility()
+  }
+
+  /** Both water halves use the same cached field. The silhouette needs neither. */
+  setDetail(level: 0 | 1 | 2, field?: THREE.BufferGeometry): void {
+    if (field) this.mesh.geometry = this.beyond.geometry = field
+    this.distant = level === 2
+    this.syncVisibility()
+  }
+
+  private syncVisibility(): void {
+    // The child half has its own water visibility. Suppress the entire subtree here.
+    const rear = this.state.y * Math.max(1, this.widths.z * .7 + .3)
+    this.mesh.visible = this.enabled && !this.distant && Math.max(rear, this.state.w) * this.look.z > MIN_THRUST
   }
 
   /**
@@ -845,6 +886,7 @@ export class JetPlume implements ThrusterOutletSource {
     )
     this.widths.x = Number.isFinite(rearWidth) ? Math.max(0.05, rearWidth) : 1
     this.widths.y = Number.isFinite(portWidth) ? Math.max(0.05, portWidth) : 1
+    this.syncVisibility()
   }
 
   /**
@@ -909,6 +951,7 @@ export class JetPlume implements ThrusterOutletSource {
     }
     this.state.set(Math.max(0, v[0]), Math.max(0, v[1]), Math.max(0, v[2]), Math.max(0, v[3]))
     this.widths.set(Math.min(1, Math.max(.05, v[4])), Math.min(1 + PORT_LOAD_WIDTH, Math.max(.05, v[5])), jetNacelleScale.value, jetNacelleVector.value)
+    this.syncVisibility()
   }
 
   private sampleWaterPoint(water: PlumeWater | undefined, e: readonly number[], step: number, x: number, y: number, z: number, i: number): number {

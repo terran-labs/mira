@@ -10,6 +10,7 @@ import { markRideInterior } from '../effects/rideVisibility'
 import { isSharedGeometry, markSharedGeometry, mergeStatic, mergedMaterial, mergedSurfaces } from '../skins/mergeStatic'
 
 import { MovingBatch } from './MovingBatch'
+import { movingSurfaces } from '../skins/movingSurfaces'
 import { holdTail, TailFold, withoutTail } from './TailFold'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { buildHeadlightBay, JET_RIBBON, type OpticalSurface } from './headlightBay'
@@ -183,6 +184,7 @@ export class NextJet {
   private gearBatches: MovingBatch[] = []
   /** The main thruster's petals and the boom thrusters' collars: one material, one draw. */
   private nozzleBatch?: MovingBatch
+  private airframeBatch?: MovingBatch
   private flapBatches: MovingBatch[] = []
   private lastBatchedGear = -1
   /** Control surfaces: a handle at the hinge, the hinge axis, and which way the trailing edge moves. */
@@ -350,15 +352,24 @@ export class NextJet {
     // with the control surfaces. The surfaces come first, so the vertices that move every frame
     // in flight are one run of the buffer.
     const nozzleParts = [...(this.thruster.parent ? meshes(this.thruster) : []), ...this.pods.flatMap(p => meshes(p.group)), ...(this.tail?.nodes ?? [])]
+    const flapParts = [...this.flaps.flatMap(f => meshes(f.group)), ...(this.tail?.panels ?? [])]
+    if (o.staticGear) {
+      // At middle distance the gear pose is fixed. Keep the canopy in its own draw.
+      const parts = [...nozzleParts, ...flapParts]
+      for (const part of this.object.children) {
+        if (part instanceof THREE.Mesh && !part.material.userData.separate) parts.push(part)
+      }
+      if (this.gear.parent) parts.push(...meshes(this.gear))
+      this.airframeBatch = movingSurfaces(this.object, parts, 'jet-airframe-batch')
+      return
+    }
     if (nozzleParts.length) this.nozzleBatch = new MovingBatch(this.object, nozzleParts, 'jet-nozzle-batch')
-    this.flapBatches = byMaterial(this.object, [...this.flaps.flatMap(f => meshes(f.group)), ...(this.tail?.panels ?? [])], 'jet-flap-batch')
-    // Batches keep their handles; only merge the fixed direct body leaves, and a gear that
-    // stays in one pose (the medium level's).
+    this.flapBatches = byMaterial(this.object, flapParts, 'jet-flap-batch')
+    // Batches keep their handles. Only merge the fixed direct body leaves.
     const moving = new Set([...this.flapBatches.map(b => b.mesh), this.nozzleBatch?.mesh])
     const body = new THREE.Group()
     for (const o of [...this.object.children]) if (o instanceof THREE.Mesh && !moving.has(o)) body.add(o)
-    const gearParent = o.staticGear ? this.gear.parent : null
-    if (!gearParent && this.template.optimizedBody) {
+    if (this.template.optimizedBody) {
       const materialFor = (key: JetMaterialKey) => key === 'ribbonGuide' ? this.ribbonGuide! : this.materials[key]
       for (const entry of this.template.optimizedBody) {
         const mat = entry.surfaceMats
@@ -374,10 +385,8 @@ export class NextJet {
       if (this.cockpit) markRideInterior(this.object, m => m === this.materials.trim)
       return
     }
-    if (gearParent) body.add(this.gear)
-    mergeStatic(body, Boolean(gearParent))
-    if (gearParent) gearParent.add(this.gear)
-    if (!gearParent) {
+    mergeStatic(body)
+    {
       const matToKey = new Map<THREE.Material, JetMaterialKey>()
       for (const k of MAT_KEYS) if (!matToKey.has(this.materials[k])) matToKey.set(this.materials[k], k)
       if (this.ribbonGuide) matToKey.set(this.ribbonGuide, 'ribbonGuide')
@@ -400,6 +409,7 @@ export class NextJet {
 
   /** The batched moving parts' meshes (after optimize): control surfaces, petals and collars. */
   movingParts(): THREE.Mesh[] {
+    if (this.airframeBatch) return [this.airframeBatch.mesh]
     return [...this.flapBatches.map(b => b.mesh), ...(this.nozzleBatch ? [this.nozzleBatch.mesh] : [])]
   }
 
@@ -431,7 +441,7 @@ export class NextJet {
     const pivot = new THREE.Group(); pivot.position.set(hx, hy, hz); this.gear.add(pivot)
     const mesh = (g: THREE.BufferGeometry, m: THREE.Material, parent: THREE.Object3D) => { const o = new THREE.Mesh(this.own(g), m); o.castShadow = false; o.receiveShadow = m !== this.materials.glow && m !== this.materials.glass; parent.add(o); return o }
     // Small fittings need few sides even in the close view; keep their articulation.
-    const radial = Math.max(4, Math.round(8 * Math.min(1, this.detail)))
+    const radial = Math.max(3, Math.round(8 * Math.min(1, this.detail)))
     // The remote gear silhouette keeps the strut, oleo and skid. Small joints,
     // braces and doors disappear together on the middle model.
     const fittings = this.detail >= .4
@@ -449,7 +459,9 @@ export class NextJet {
     const piston = new THREE.Group(); pivot.add(piston)
     mesh(new THREE.CylinderGeometry(.03, .03, travel + .06, radial).translate(0, -(travel - .06) / 2, 0), chrome, piston)
     const foot = new THREE.Group(); foot.position.y = -travel; piston.add(foot)
-    const skid = mesh(new THREE.CapsuleGeometry(.06, .34, latitude, radial).rotateX(Math.PI / 2), dark, foot); skid.scale.set(1.7, .7, 1)
+    const sole = fittings ? new THREE.CapsuleGeometry(.06, .34, latitude, radial).rotateX(Math.PI / 2)
+      : new THREE.BoxGeometry(.12, .12, .46)
+    mesh(sole, dark, foot).scale.set(1.7, .7, 1)
     if (fittings) mesh(new THREE.SphereGeometry(.05, radial, latitude), chrome, foot).position.y = .03
     // Two doors that open like a clamshell along the stowed strut.
     const doors: BuiltLeg['doors'] = [], length = upper + .3, half = .15
@@ -534,6 +546,7 @@ export class NextJet {
       p.group.rotation.set(-clampRange(x + r * p.side, -safeLimit, safeLimit) * safePods, yPods, 0, 'YXZ')
     }
     this.nozzleBatch?.update()
+    this.airframeBatch?.update()
   }
 
   /**
@@ -575,6 +588,7 @@ export class NextJet {
     }
     const batches = this.flapBatches
     for (let i = 0; i < batches.length; i++) batches[i].update()
+    this.airframeBatch?.update()
   }
 
   /**
