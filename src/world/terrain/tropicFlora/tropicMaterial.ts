@@ -180,10 +180,11 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
   })()
 
   // Dissolve the outermost fronds into the air
-  const coverage = texture(atlas, uv()).bias(float(0.1)).a
   const dist = length(positionWorld.sub(cameraPosition))
   const fade = dist.sub(TROPIC_UNIFORMS.near).div(TROPIC_UNIFORMS.band).clamp()
-  material.opacityNode = fade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  // Masked, not made transparent: see ditherThreshold (#1158).
+  material.maskNode = fade.lessThanEqual(ditherThreshold())
+  material.opacityNode = texture(atlas, uv()).bias(float(0.1)).a
 
   const fromEye = length(positionWorld.sub(TROPIC_UNIFORMS.eye))
   const shadowOut = fromEye
@@ -238,13 +239,13 @@ export function createTropicLagoonMaterial(atlas: THREE.Texture, mobile: boolean
   })()
 
   // Smooth distance dither fade-out at far lagoon reach
-  const coverage = texture(atlas, uv()).bias(float(0.08)).a
   const dist = length(positionWorld.sub(cameraPosition))
   const farFade = dist
     .sub(TROPIC_UNIFORMS.lagoonFar.sub(TROPIC_UNIFORMS.lagoonBand))
     .div(TROPIC_UNIFORMS.lagoonBand)
     .clamp()
-  material.opacityNode = farFade.greaterThan(ditherThreshold()).select(float(0), coverage)
+  material.maskNode = farFade.lessThanEqual(ditherThreshold())
+  material.opacityNode = texture(atlas, uv()).bias(float(0.08)).a
 
   // Warm golden heart radiance on lotus receptacles & stamens
   material.emissiveNode = Fn(() => {
