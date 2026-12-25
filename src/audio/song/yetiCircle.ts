@@ -47,7 +47,7 @@ export function yetiSongCircle(gathering: YetiGathering, id: number, burning: bo
 /** What the camp publishes: its plan, whether the family is gathered for the evening, and who walks. */
 export interface YetiGatheringNow {
   plan: YetiGathering
-  /** False by day and while the family watches the sunset: nobody sings. */
+  /** False by day. Only family members at their seats sing. */
   active: boolean
   level?: number
   walkers: readonly (YetiWalker | undefined)[]

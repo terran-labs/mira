@@ -5,7 +5,7 @@ import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 export interface LiveYetiGathering {
   readonly plan: YetiGathering
   readonly walkers: readonly Readonly<Pick<Resident, 'pose' | 'trip'>>[]
-  /** False in daylight and while the family watches the setting sun. */
+  /** True during the evening and night while the family is in view. */
   readonly active: boolean
   /** Local gain at the drawing limit. The singers keep the room's timing. */
   readonly level?: number

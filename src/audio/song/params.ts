@@ -11,7 +11,7 @@ export const songVolume = defineParam<number>({ id: 'audio.song', label: 'Fire s
 export const songRange = defineParam<number>({ id: 'audio.songRange', label: 'Fire songs heard from (m)', group, scope: 'client', default: 320, min: 60, max: 900, step: 10 })
 /**
  * Most singers voiced at once. Past it the group singers farthest from the listener go unvoiced;
- * the caller, the drone and the pulse always sound. Each voice is nine nodes: lower on phones.
+ * the caller, the drone and the pulse always sound. Each voice uses ten nodes.
  */
 export const songMaxVoices = defineParam<number>({ id: 'audio.songVoices', label: 'Fire songs: most voices', group, scope: 'client', default: deviceClassSync() === 'desktop' ? 8 : 5, min: 1, max: 12, step: 1 })
 /** Metres inside which each singer is heard from their own seat, the near ones louder. */

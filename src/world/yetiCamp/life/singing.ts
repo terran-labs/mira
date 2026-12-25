@@ -28,9 +28,9 @@ export function createSingingPose(plan: YetiGathering) {
       if (seated > 1) singerPose(tribe, t, false, seated, answer)
     },
     apply(index: number, cue: YetiCue) {
-      if (caller < 0 || !circle.singers[index]?.seated || !cue.sit) return
+      if (caller < 0 || !circle.singers[index]?.seated) return
       const voice = index === caller ? call : answer
-      const weight = voice.singing * cue.sit
+      const weight = voice.singing
       if (!weight) return
       // A lone voice hums with its mouth shut. The breath still lifts the chest.
       cue.voiceOpen = Math.max(cue.voiceOpen, weight * voice.open)

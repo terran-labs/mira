@@ -401,7 +401,8 @@ export function singerPose(tribe: Tribe, t: number, isCaller: boolean, seatedCou
   if (!Number.isFinite(t)) return out
   const beat = t / tribe.step, bar = t / tribe.bar
   out.beat = beat - Math.floor(beat); out.bar = bar - Math.floor(bar)
-  const reach = (tribe.people.longest + 1) * tribe.step
+  // The last note can fill a spare step in the motif and then be held for one more.
+  const reach = (tribe.people.longest + 2) * tribe.step
   const n = songNotes(tribe, t - reach, t + 1e-6, poseNotes)
   const tongue = tribe.people.tongue
   for (let i = 0; i < n; i++) {

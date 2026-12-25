@@ -420,8 +420,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       b.campWeight = weight + THREE.MathUtils.clamp(settled - weight, -step, step)
       context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
+      // Turning to greet a driver lowers the hands, but the singer still has a part.
+      singing?.apply(one.index, cue)
       if (cue.sit > 0) {
-        singing?.apply(one.index, cue)
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)

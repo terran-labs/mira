@@ -5,6 +5,7 @@ import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yet
 import { levelsForProfile, presetCell, presetFor, qualityProfile } from '../../src/core/quality'
 import { faunaRange } from '../../shared/faunaParams'
 import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
+import { songStage } from '../../src/audio/song/stage'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, type CreatureEvent, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
@@ -406,6 +407,38 @@ describe('Glacial residents (#1012)', () => {
       setDayClock(roomSeconds)
     }
   }, 60_000)
+
+  it('keeps the elder singing while greeting a driver parked three metres away', () => {
+    const { gathering, campRest, yeti } = plans
+    if (!gathering || !campRest || !yeti) throw Error('The Glacial family has no route to camp')
+    const { group } = yeti, seat = gathering.seats[0]
+    let clock = group.cycle + (campRest.arrive + campRest.leave) / 2 - group.phase
+    const camera = new THREE.PerspectiveCamera()
+    // Without a network player the camera stands in for the visitor.
+    camera.position.set(seat.x + 3, seat.y + 2, seat.z)
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    setDayClock(() => clock)
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const jaw = family.group.getObjectByName('Yeti elder')!.getObjectByName('Jaw')!
+      let sang = false
+      for (let i = 1; i <= 600; i++) {
+        clock += STEP
+        family.update(i * STEP)
+        const voice = songStage.voiceAt(gathering.seed, 0, clock)
+        if (i < 40 || voice.singing * voice.open < .35) continue
+        expect(jaw.rotation.z).toBeLessThan(0)
+        sang = true
+        break
+      }
+      expect(sang).toBe(true)
+    } finally {
+      family?.dispose()
+      setDayClock(roomSeconds)
+    }
+  })
 
   it('keeps the speaker and the visible mouth together at the parked vehicle, even on a paused redraw', () => {
     const { gathering, campRest, yeti } = plans

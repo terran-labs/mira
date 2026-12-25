@@ -126,6 +126,11 @@ describe('songs by rule: what is sung', () => {
           expect(Number.isFinite(s.time) && s.time >= from && s.time < from + 4 * tribe.verse).toBe(true)
           expect(s.dur > 0 && s.dur <= (people.longest + 4) * tribe.step).toBe(true)
           if (s.part === PART_PULSE) { expect(people.pulse).not.toBeNull(); continue }
+          // A caller can hold the last vowel past the usual phrase length.
+          if (s.part === PART_CALL && s.last) {
+            const pose = { singing: 0, pitch: 0, open: 0, part: -1, beat: 0, bar: 0 }
+            expect(singerPose(tribe, s.time + s.dur - .1, true, 3, pose).singing).toBeGreaterThan(0)
+          }
           const hz = degreeHz(tribe, s.degree + tribe.cents.length + 2)
           expect(hz > 30 && hz < 2000, `${people.id}/${seed}: ${hz}`).toBe(true)
         }

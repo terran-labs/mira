@@ -1,8 +1,8 @@
 /**
  * A people's song at their fire, synthesised live (#1087): no recording, no audio file. What is
  * sung comes from compose.ts; this file only turns those notes into sound, in the manner of the
- * landmark's chord and the engine voices: every node is built once when sound is unlocked and
- * driven afterwards by AudioParam events alone.
+ * landmark's chord and the engine voices. The first audible gathering builds the pool once.
+ * AudioParam events drive it from then on.
  *
  * Graph (one of these per game; it voices the nearest singing circle in earshot):
  *
