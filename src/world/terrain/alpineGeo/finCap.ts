@@ -3,9 +3,9 @@
  *
  * A heightfield at 4 m cells draws a crest that stands steeply over the ground on both sides as a flat
  * blade. #830's frames of seed 894493 showed one at (-448, -856): three cells wide, 35 m over the ground
- * two cells out on both sides, flanks of 74 degrees, made by the stream-power geomorphology
- * (alpineGeomorph 1). The cavern, glaciated-trough and road-bank passes leave others, some a single
- * cell 40 to 160 m tall.
+ * two cells out on both sides, flanks of 74 degrees, made by the eroded ranges of #807, which the
+ * glaciated range has since replaced. The cavern, glaciated-trough and road-bank passes leave others,
+ * some a single cell 40 to 160 m tall.
  *
  * The rule: outside reserved ground, no cell stands more than FIN_CAP.slope times the distance over BOTH
  * cells d away on either side of it, for d of one and two cells, along x, z and the two diagonals. A

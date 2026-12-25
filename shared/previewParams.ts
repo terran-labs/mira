@@ -498,27 +498,18 @@ export const alpineRevisionParam = defineParam<number>({
 })
 
 /**
- * Alpine geomorphology (#807). 1 reshapes a revision 2 Alpine world's mountains after the shape pass:
- * the crag field is taken as uplift and carved by stream-power erosion into dendritic ridges, couloirs
- * and arêtes, glaciated above the snowline into troughs and cirques, with scree aprons at the foot.
- * Fresh Alpine worlds stamp this on. Missing values in old saves retain the original ground.
- *
- * 2 is the glaciated range (#1009): the same pass grows lower, broader massifs and runs two ice ages
- * over them (alpineGeo/glaciate.ts), for U-shaped valleys, hanging valleys, cirques and shoulders,
- * with the central horn brought into proportion. Worlds and links made with 1 keep 1.
+ * The glaciated range (#1009): the mountains of every Alpine world of revision 2 or later, by its
+ * revision alone (alpineGeo/landformPass.ts). They replaced the eroded ranges of #807 for every
+ * world, saved ones and old links included; a `terrain.alpineGeomorph` in an old link is ignored.
+ * The owner chose this height and rockiness from three looks on 25 December 2026: "Look B: middle".
  */
-export const alpineGeomorph = defineParam<number>({
-  id: 'terrain.alpineGeomorph', label: 'Alpine mountains: 0 crags, 1 eroded ranges, 2 glaciated range',
-  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
-})
-
-/** The glaciated range's height over its valley floor, metres (#1009; alpineGeomorph 2 only). */
+/** The glaciated range's height over its valley floor, metres (#1009). */
 export const alpineSummit = defineParam<number>({
   id: 'terrain.alpineSummit', label: 'Glaciated range: summit height over the valley (m)',
-  group: 'Terrain', scope: 'world', deferred: true, default: 170, min: 80, max: 320, step: 5,
+  group: 'Terrain', scope: 'world', deferred: true, default: 200, min: 80, max: 320, step: 5,
 })
 
-/** The central horn's height as a multiple of the range's summits (#1009; alpineGeomorph 2 only). */
+/** The central horn's height as a multiple of the range's summits (#1009). */
 export const alpineHorn = defineParam<number>({
   id: 'terrain.alpineHorn', label: 'Glaciated range: central horn, as a multiple of the summits',
   group: 'Terrain', scope: 'world', deferred: true, default: 1.5, min: 0.8, max: 4, step: 0.05,

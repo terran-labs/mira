@@ -5,7 +5,7 @@
  * mountains (slope spread, crest sharpness, drainage). A tool for comparing landform
  * algorithms, not a check.
  *
- *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--geomorph=0|1|2] [--tag=before]
+ *   npx tsx tools/alpine-geomorph-lab.ts /tmp/out --seed=4 [--tag=before]
  *     [--set=terrain.alpineSummit:170,...]   world settings, for the glaciated range (#1009)
  *     [--view=name,x,y,z,dirX,dirZ,pitch]    an extra panorama from a named pose; repeatable
  *     [--quick]                              only the --view pictures, at 800 by 300
@@ -20,7 +20,6 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
 import { defaultPasses, generateTerrain } from '../src/world/terrain/generate'
-import { alpineGeomorph } from '../src/world/terrain/alpineGeo/geomorph'
 import { alpineGlaciatedPassWith } from '../src/world/terrain/alpineGeo/landformPass'
 import { applyPlanet } from '../src/world/planets'
 import { params } from '../shared/params'
@@ -34,31 +33,22 @@ import { plantAlpineOutcroppings } from '../src/world/terrain/outcropRecipes'
 const [out = '/tmp/mira-807-rd1/lab', ...flags] = process.argv.slice(2)
 const flag = (name: string, fallback: string) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const seed = Number(flag('seed', '4'))
-const geomorph = Number(flag('geomorph', '0'))
 // --quick: only the pictures asked for with --view, smaller; the numbers are all still taken.
 const quick = flags.includes('--quick')
-const tag = flag('tag', geomorph ? 'after' : 'before')
+const tag = flag('tag', 'after')
 await mkdir(out, { recursive: true })
 
 // The Alpine planet recipe, then the values stamped on a fresh Alpine world at creation.
 applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
-for (const [id, value] of Object.entries({ ...ALPINE_SIERRA_SETTINGS, 'terrain.alpineGeomorph': geomorph })) {
+for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) {
   try { params.set(id, value) } catch { /* not every value is registered in Node */ }
 }
 for (const kv of flag('set', '').split(',').filter(Boolean)) { const [id, v] = kv.split(':'); params.set(id, Number(v)) }
-const settings = { ...currentTerrainSettings(), alpineGeomorph: geomorph }
-// --tune=key:value,... overrides the pass's tuning (GEOMORPH in alpineGeo/geomorph.ts), for
-// comparing approaches: streamPower:0 is the analytic erosion filter alone on the crag relief,
-// gullyDepth:0 the stream-power landscape alone.
+const settings = currentTerrainSettings()
+// --tune=key:value,... overrides the range's tuning (GLACIATED in alpineGeo/geomorph.ts), to find
+// which step shapes what.
 const tune = Object.fromEntries(flag('tune', '').split(',').filter(Boolean).map(kv => { const [k, v] = kv.split(':'); return [k, Number(v)] }))
-// The glaciated range (2) runs its own pass with its own tuning: the stock pass list as it is.
-const passes = geomorph === 2 ? defaultPasses().map(p => p.name !== 'alpineGlaciated' || !Object.keys(tune).length ? p : alpineGlaciatedPassWith(tune)) : defaultPasses().map(p => p.name !== 'alpineGeomorph' || !geomorph ? p : {
-  name: p.name,
-  run: (d: Parameters<typeof p.run>[0]) => {
-    const { volcano } = d.layout
-    alpineGeomorph(d, { seed: d.seed, pads: d.layout.spawns, padClear: 60, keep: [{ x: volcano.x, z: volcano.z, radius: volcano.radius * 1.15 }], timings: d.timings }, tune)
-  },
-})
+const passes = defaultPasses().map(p => p.name !== 'alpineGlaciated' || !Object.keys(tune).length ? p : alpineGlaciatedPassWith(tune))
 const t0 = performance.now()
 const data = generateTerrain(seed, settings, { passes })
 const total = performance.now() - t0
@@ -234,7 +224,7 @@ async function panorama(file: string, eye: { x: number; y: number; z: number }, 
   await png(file, w, h, rgb)
 }
 
-// The same poses as tools/alpine-geomorph-shots.mjs: the primary lake's far shore, facing the range
+// The primary lake's far shore, facing the range
 // with the most mountain between 250 and 900 m (the central horn excluded), and 120 m over it.
 // Pass --plan=x,z,dx,dz to reuse a pose planned on another world.
 const volcano = data.layout.volcano

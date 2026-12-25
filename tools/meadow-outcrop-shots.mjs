@@ -264,7 +264,7 @@ try {
     const outcrops = await page.evaluate(() => window.meadowOutcrops())
     const settings = await page.evaluate(() => {
       const d = window.mira.terrain.data
-      return { revision: d.settings.alpineRevision ?? 0, geomorph: d.settings.alpineGeomorph ?? 0, backend: window.mira.game.backend }
+      return { revision: d.settings.alpineRevision ?? 0, backend: window.mira.game.backend }
     })
     console.log(JSON.stringify({ seed, size, profile, settings, drawn: outcrops.total, anchors: outcrops.anchors, meadow: outcrops.list.length, knobs: outcrops.list.filter(o => o.knob).length }))
 

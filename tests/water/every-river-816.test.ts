@@ -31,7 +31,7 @@ describe.each([894493, 7])('rivers of Alpine %i', (seed) => {
   let ground: HeightSampler, half = 0
   const rivers: THREE.BufferGeometry[] = []
   beforeAll(() => {
-    applyWorldLink(`alpine.${seed}~terrain.alpineRevision=2,terrain.alpineAscent=1,terrain.alpineGeomorph=1,terrain.alpineRelief=4`)
+    applyWorldLink(`alpine.${seed}~terrain.alpineRevision=2,terrain.alpineAscent=1,terrain.alpineRelief=4`)
     const data = generateTerrain(seed, currentTerrainSettings())
     sealSeam(data)
     ground = new HeightSampler(data)

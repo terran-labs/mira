@@ -21,9 +21,8 @@
  * and the reader gives a link every row up to its version at the row's fresh value and every later row
  * at `legacy`. A link with no marker is version 0. Settings a link names outright always win.
  *
- * Version 0 includes the eroded Alpine ranges (terrain.alpineGeomorph 1, #807): the owner, 23 December
- * 2026 (#827), "Open the new eroded ranges". A sparse save from before #807 still opens without them,
- * because the setting's registry default is 0.
+ * The Alpine mountains have no row and no setting to choose them: the glaciated range (#1009) is what
+ * every Alpine world of revision 2 or later builds, whatever its link or its save says.
  *
  * Marker cost: `,v=1` is 4 bytes in the link and `%2Cv%3D1` 8 bytes in an invite URL. Written only
  * when a row applies to the link's biome, so links are unchanged until a feature uses it.

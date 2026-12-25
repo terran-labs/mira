@@ -1,5 +1,7 @@
 /**
- * The glaciated Alpine range (#1009, terrain.alpineGeomorph 2).
+ * The glaciated Alpine range (#1009), the mountains of every revision 2 world.
+ *  - An old link opens the same mountains as a new world, whatever it says of the setting that once
+ *    chose between them. (Two players on different ground; a link that opens the old needles.)
  *  - The ground is finite, the tile's wrap seam is exact, and the same seed makes the same ground
  *    twice. (NaN collisions, a seam step, two players on different ground.)
  *  - Each arrival pad's flat is level. (A player spawning on a slope or into rock.)
@@ -13,10 +15,10 @@
  *    piece 60 m wide was set to the height of a summit a few metres wide.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, shapePass, SPAWN_FLAT_RADIUS, terrainChecksum } from '../../src/world/terrain/generate'
-import { alpineGlaciatedPass } from '../../src/world/terrain/alpineGeo/landformPass'
+import { alpineGlaciatedPass, glaciatedRange } from '../../src/world/terrain/alpineGeo/landformPass'
 import { composeBands } from '../../src/world/terrain/alpineCliffs/bands'
 import { plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -25,7 +27,7 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 function glaciated(seed: number) {
   applyPlanet('alpine', seed, { nameSeed: 0, fresh: true })
-  return { ...currentTerrainSettings(), alpineGeomorph: 2 }
+  return currentTerrainSettings()
 }
 
 /** The slope a Buggy stands and climbs on without sliding, as the landform report uses. */
@@ -34,6 +36,23 @@ const STANDABLE = Math.tan(14 * Math.PI / 180)
 const STANDABLE_FLOOR = 0.2
 
 describe('Glaciated Alpine range (#1009)', () => {
+  it('is what an old link opens, and what no other world does', () => {
+    const fresh = glaciated(349433)
+    expect(glaciatedRange(fresh)).toBe(true)
+    for (const old of ['', ',terrain.alpineGeomorph=0', ',terrain.alpineGeomorph=1']) {
+      applyPlanet('volcanic', 1, { nameSeed: 0 })
+      expect(applyWorldLink(`alpine.349433~terrain.alpineRevision=2${old}`)).not.toBeNull()
+      const { kind, alpineSummit, alpineHorn, alpineRock, ...opened } = currentTerrainSettings()
+      expect(glaciatedRange({ ...opened, kind })).toBe(true)
+      expect({ kind, alpineSummit, alpineHorn, alpineRock }).toEqual({
+        kind: fresh.kind, alpineSummit: fresh.alpineSummit, alpineHorn: fresh.alpineHorn, alpineRock: fresh.alpineRock,
+      })
+    }
+    expect(glaciatedRange({ ...fresh, alpineRevision: 1 })).toBe(false)
+    applyPlanet('volcanic', 1, { nameSeed: 0 })
+    expect(glaciatedRange(currentTerrainSettings())).toBe(false)
+  })
+
   it.each([4, 349433])('seed %i: finite, seamless, repeatable, level at the pads and mostly standable', seed => {
     const settings = glaciated(seed)
     const passes = [shapePass, alpineGlaciatedPass]

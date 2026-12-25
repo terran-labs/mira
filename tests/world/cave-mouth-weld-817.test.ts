@@ -13,7 +13,7 @@ describe('Alpine shelter viewed from inside (#817)', () => {
   const seed = 894493
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
   const data = generateTerrain(seed, {
-    ...currentTerrainSettings(), alpineRevision: 2, alpineAscent: 1, alpineRelief: 4, alpineGeomorph: 1,
+    ...currentTerrainSettings(), alpineRevision: 2, alpineAscent: 1, alpineRelief: 4,
   })
   applyRealHoleOpenings(data)
   const c = data.caverns!.find(c => c.shelter)!

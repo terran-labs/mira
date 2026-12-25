@@ -28,8 +28,7 @@ import { wrapDelta } from '../../shared/wrap'
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 // Revision 2 alone makes the world landlocked (settings.ts isLandlocked): no landlocked flag is set.
-// alpineGeomorph (#807) reshapes the mountains before the lakes are planned: the lake rules hold either way.
-const sierra = (revision: number, alpineGeomorph = 0) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0, alpineGeomorph })
+const sierra = (revision: number) => ({ ...currentTerrainSettings(), alpineAscent: 1, alpineRelief: 4, alpineRevision: revision, landlocked: 0 })
 
 /** Frozen rev-0 and rev-1 checksums so multi-lake rev-2 work never moves saved basin worlds. */
 const SAVED_BASIN_CHECKSUMS: ReadonlyArray<[revision: number, seed: number, checksum: number]> = [
@@ -97,12 +96,12 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     expect(Math.min(...cover)).toBeGreaterThanOrEqual(4)
   })
 
-  for (const geomorph of [0, 1]) for (const seed of [373048, 1, 4, 4242, 680636]) {
-    it(`gives seed ${seed} lakes and no sea, drowning nothing${geomorph ? ' (geomorphology on)' : ''}`, () => {
+  for (const seed of [373048, 1, 4, 4242, 680636]) {
+    it(`gives seed ${seed} lakes and no sea, drowning nothing`, () => {
       applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
       const fresh = currentTerrainSettings()
-      expect(fresh).toMatchObject({ alpineRevision: 2, alpineGeomorph: 1 })
-      const data = generateTerrain(seed, geomorph ? fresh : sierra(2, 0))
+      expect(fresh).toMatchObject({ alpineRevision: 2 })
+      const data = generateTerrain(seed, fresh)
       const size = data.size
       const bodies = waterBodiesOf(data, -80, 1)
       expect(bodies.some(b => b.kind === 'ocean' || !b.center), 'a sea').toBe(false)

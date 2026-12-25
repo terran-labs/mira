@@ -1,9 +1,9 @@
 /**
- * Glaciated range captures (#1009): today's Alpine world and the looks proposed for it, from the
- * same poses at the same hour and level. A capture for review, not a check.
+ * Glaciated range captures (#1009): the Alpine mountains, and the other looks the owner chose them
+ * from, from the same poses at the same hour and level. A capture for review, not a check.
  *
  *   MIRA_ROOM_PORT=8841 tools/heavy.sh node tools/alpine-landform-shots.mjs /tmp/out \
- *     [--seeds=349433] [--sizes=desktop,phone] [--looks=b,a,c,today] [--port=5233] [--url=http://127.0.0.1:5233/]
+ *     [--seeds=349433] [--sizes=desktop,phone] [--looks=b,a,c] [--port=5233] [--url=http://127.0.0.1:5233/]
  *
  * With --url it uses a server that is already running and starts none of its own.
  *
@@ -23,19 +23,18 @@ const [out = '/tmp/mira-1009/frames', ...flags] = process.argv.slice(2)
 const opt = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const seeds = opt('seeds', '349433').split(',').map(Number)
 const sizes = opt('sizes', 'desktop,phone').split(',')
-const looks = opt('looks', 'b,a,c,today').split(',')
+const looks = opt('looks', 'b').split(',')
 const port = Number(opt('port', '5233'))
 const hour = Number(opt('hour', '10.5'))
 const VIEW = { desktop: { width: 1280, height: 720, level: 4 }, phone: { width: 915, height: 412, level: 2 } }
 // A narrow window is not a phone: src/core/device.ts classes a page as a phone by its user agent alone.
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const givenUrl = opt('url', '')
-/** The looks, as world settings over a fresh Alpine world. */
+/** The looks, as world settings over a fresh Alpine world. b is the game's own (25 December 2026). */
 const LOOKS = {
-  today: 'terrain.alpineGeomorph=1',
-  a: 'terrain.alpineGeomorph=2,terrain.alpineSummit=230,terrain.alpineRock=0.85',
-  b: 'terrain.alpineGeomorph=2,terrain.alpineSummit=200,terrain.alpineRock=0.5',
-  c: 'terrain.alpineGeomorph=2,terrain.alpineSummit=170,terrain.alpineRock=0.15',
+  a: 'terrain.alpineSummit=230,terrain.alpineRock=0.85',
+  b: 'terrain.alpineSummit=200,terrain.alpineRock=0.5',
+  c: 'terrain.alpineSummit=170,terrain.alpineRock=0.15',
 }
 /** Eye, the way it looks (x, z) and its pitch, and the field of view. */
 const POSES = {
@@ -58,8 +57,7 @@ await mkdir(out, { recursive: true })
 // A fresh Alpine world (lobby selection) stamps these at creation; a bare world link does not, so
 // put them in the world code. Read from the source so the capture never drifts from the game.
 const sierraSource = await readFile(new URL('../shared/alpineSierra.ts', import.meta.url), 'utf8')
-const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)]
-  .filter(m => m[1] !== 'terrain.alpineGeomorph').map(m => `${m[1]}=${m[2]}`).join(',')
+const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)].map(m => `${m[1]}=${m[2]}`).join(',')
 
 let server = null
 if (!givenUrl) {
@@ -169,8 +167,8 @@ try {
     const world = await page.evaluate(() => {
       const d = window.mira.terrain.data
       return {
-        geomorph: d.settings.alpineGeomorph ?? 0, summit: d.settings.alpineSummit, rock: d.settings.alpineRock,
-        ms: Math.round(d.timings.alpineGlaciated ?? d.timings.alpineGeomorph ?? 0), top: +d.layout.summitHeight.toFixed(1), backend: window.mira.game.backend,
+        summit: d.settings.alpineSummit, rock: d.settings.alpineRock,
+        ms: Math.round(d.timings.alpineGlaciated ?? 0), top: +d.layout.summitHeight.toFixed(1), backend: window.mira.game.backend,
       }
     })
     // A phone take that is not on the phone's quality profile is a desktop frame at phone size: refuse it.

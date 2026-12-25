@@ -1,5 +1,5 @@
 /**
- * The glaciated Alpine range (#1009, terrain.alpineGeomorph 2).
+ * The glaciated Alpine range (#1009): the mountains of every Alpine world of revision 2 or later.
  *
  * The owner, 24 December 2026, after driving Kanis Alpine: "Your tallest mountains are also way too
  * tall. Think more about how to generate a photorealistic alpine landscape." and "Your alpine
@@ -9,10 +9,11 @@
  * stood 695 m on a world 2 km across, and from 40 m up the ground averaged 64 to 67 degrees, with
  * 4% of it standable by a Buggy. Three quarters of the world was mountain, spent on needles.
  *
- * This mode keeps where the mountains are and rebuilds what they are: broad alps a Buggy can climb,
+ * This pass keeps where the mountains are and rebuilds what they are: broad alps a Buggy can climb,
  * rock peaks standing on them at a summit height the owner can set, cirques and bedded ledges cut
- * into the rock, with the horn held to a multiple of the summits. It runs in the #807 pass's place, before roads, lakes, springs and the
- * forest, so everything after it is planned on the new ground.
+ * into the rock, with the horn held to a multiple of the summits. It took the place of the #807 pass for every
+ * world, and runs before roads, lakes, springs and the forest, so everything after it is planned on
+ * its ground.
  */
 import type { TerrainPass } from '../generate'
 import { alpineRevision, KIND_ALPINE, type TerrainSettings } from '../settings'
@@ -57,7 +58,7 @@ const ZONE_REACH = 1.75
 /** The same snow line for everything that reads terrain.snowLine against the layout's summit. */
 const SNOW_SHARE = 0.42
 
-/** Clear ground round each arrival pad, metres: the same as the #807 pass. */
+/** Clear ground round each arrival pad, metres: the pad and its flat. The shape pass already keeps crags 70 to 150 m off it. */
 const PAD_CLEAR = 60
 
 /**
@@ -66,14 +67,14 @@ const PAD_CLEAR = 60
  */
 const HORN_CROWN = 1.135
 
-type RangeSettings = Pick<TerrainSettings, 'kind' | 'alpineRevision' | 'alpineGeomorph' | 'alpineSummit' | 'alpineHorn' | 'alpineRock'>
+type RangeSettings = Pick<TerrainSettings, 'kind' | 'alpineRevision' | 'alpineSummit' | 'alpineHorn' | 'alpineRock'>
 
 /** Whether this world's mountains are the glaciated range. */
 export function glaciatedRange(s: RangeSettings): boolean {
-  return s.kind === KIND_ALPINE && alpineRevision(s) >= 2 && s.alpineGeomorph === 2
+  return s.kind === KIND_ALPINE && alpineRevision(s) >= 2
 }
 
-const summitOf = (s: RangeSettings) => s.alpineSummit ?? 170
+const summitOf = (s: RangeSettings) => s.alpineSummit ?? 200
 
 /** The horn's height setting that stands it at its multiple of the range's summits. */
 export function hornHeightFor(s: RangeSettings): number {

@@ -13,7 +13,7 @@ import type { TerrainOutcropping } from '../../src/world/terrain/TerrainOutcropp
 it('anchors the granite and snow blend to the same ground on rotated and wrapped cliffs at every LOD', () => {
   const data = generateTerrain(894493, {
     ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE,
-    alpineAscent: 1, alpineRelief: 4, alpineRevision: 2, alpineGeomorph: 1,
+    alpineAscent: 1, alpineRelief: 4, alpineRevision: 2,
   })
   const before = terrainChecksum(data)
   const sampler = new HeightSampler(data)

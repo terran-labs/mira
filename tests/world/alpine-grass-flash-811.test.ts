@@ -38,7 +38,7 @@ interface DrawLayer {
 
 it('finishes the blade fade before a distant grass batch reaches the moving camera', () => {
   applyPlanet('alpine', 894493, { fresh: true, nameSeed: 1 })
-  const data = generateTerrain(894493, { ...currentTerrainSettings(), alpineRevision: 2, alpineGeomorph: 1, alpineRelief: 4 })
+  const data = generateTerrain(894493, { ...currentTerrainSettings(), alpineRevision: 2, alpineRelief: 4 })
   const camera = new THREE.PerspectiveCamera()
   const cover = new GroundCover(new THREE.Scene(), new HeightSampler(data), camera)
   cover.sliceMs = Infinity

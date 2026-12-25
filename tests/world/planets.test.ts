@@ -214,13 +214,12 @@ describe('compact Sierra Alpine share links (#793, #762)', () => {
     const alpine = PLANETS.find(p => p.id === 'alpine')!
 
     // A compact rev-1 share link from v26.12.2011 carries no link version (#827), so it opens with the
-    // ground-shaping Sierra values of v26.12.2307 and every later row at its legacy value. That
-    // ground has the eroded ranges (alpineGeomorph 1) even for links made before #807 shipped,
-    // which cannot be told apart: the owner, 23 December 2026, "Open the new eroded ranges".
+    // ground-shaping Sierra values of v26.12.2307 and every later row at its legacy value. It
+    // has no setting for its mountains: those follow the revision alone (#1009).
     const { LINK_VERSIONS } = await import('../../shared/worldLinkVersion')
     const { TERRAIN_PARAM_IDS } = await import('../../src/world/terrain/settings')
     const V0_SIERRA_GROUND: Record<string, number> = {
-      'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'terrain.alpineGeomorph': 1, 'terrain.treeCover': 0.7, 'terrain.snowLine': 0.64,
+      'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'terrain.treeCover': 0.7, 'terrain.snowLine': 0.64,
     }
     applyPlanet('volcanic', 1, { source: 'preset' })
     expect(decodeWorld('alpine.373048~terrain.alpineRevision=1')).toBe(true)

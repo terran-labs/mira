@@ -73,7 +73,7 @@ export const GEOMORPH = {
   steps16: 14,
   steps8: 8,
   /** 0 skips the stream-power landscape and carves the crag relief with the erosion filter alone
-   * (approach A on its own, for comparison in tools/alpine-geomorph-lab.ts). */
+   * (approach A on its own, for comparison). */
   streamPower: 1,
   /** Drainage area (m^2) at which a channel head forms; smaller faces stay at their angle of repose. */
   channelArea: 2500,

@@ -1,5 +1,5 @@
 /**
- * Road banks on the glaciated Alpine range (#1009, terrain.alpineGeomorph 2).
+ * Road banks on the glaciated Alpine range (#1009).
  *
  * Found on seed 894493, 24 December 2026: one gentle ramp carried the whole way from the arrival
  * pad up onto the shelves, and a road crossed it in a cut 10.5 m deep (ground 38.2 m to 27.7 m at

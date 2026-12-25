@@ -4,7 +4,7 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
+  alpineAscent, alpineGranite, alpineHorn, alpineRock, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineSummit, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
   riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
@@ -203,9 +203,7 @@ export interface TerrainSettings {
   alpineRelief?: number
   /** The Alpine world revision stamped at creation (#762): test it with alpineRevision(). */
   alpineRevision?: number
-  /** 1: stream-power and glacial geomorphology over the Alpine mountains (#807, alpineGeomorph.ts). */
-  alpineGeomorph?: number
-  /** The glaciated range (#1009, alpineGeomorph 2): summit height (m), horn multiple, and ice 0 to 1. */
+  /** The glaciated range (#1009): summit height (m), horn multiple, and how rocky, 0 to 1. */
   alpineSummit?: number
   alpineHorn?: number
   alpineRock?: number
@@ -276,7 +274,6 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   alpineAscent,
   alpineRelief,
   alpineRevision: alpineRevisionParam,
-  alpineGeomorph,
   alpineSummit,
   alpineHorn,
   alpineRock,
@@ -359,7 +356,6 @@ export function defaultTerrainSettings(): TerrainSettings {
     alpineAscent: alpineAscent.def.default,
     alpineRelief: alpineRelief.def.default,
     alpineRevision: alpineRevisionParam.def.default,
-    alpineGeomorph: alpineGeomorph.def.default,
     alpineSummit: alpineSummit.def.default,
     alpineHorn: alpineHorn.def.default,
     alpineRock: alpineRock.def.default,
@@ -409,7 +405,6 @@ export function currentTerrainSettings(): TerrainSettings {
     alpineAscent: alpineAscent.value,
     alpineRelief: alpineRelief.value,
     alpineRevision: alpineRevisionParam.value,
-    alpineGeomorph: alpineGeomorph.value,
     alpineSummit: alpineSummit.value,
     alpineHorn: alpineHorn.value,
     alpineRock: alpineRock.value,
