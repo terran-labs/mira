@@ -279,6 +279,8 @@ export const GEOMORPH = {
   /** A second pair of bodies this many radians either side of the way out (0: none), homeBackSize times the first pair's size. */
   homeBack: 0,
   homeBackSize: 1,
+  /** Half the length of a home mountain's summit ridge, as a share of its radius (0: a single point). */
+  homeCrest: 0,
   /** The home mountains' face, height by (distance in from the foot over distance to the crest) to this power: over 1 is concave, a horn. 0: a massif like the rest. */
   hornCurve: 0,
   /** Broken steps and facets on the steep sides of home peaks, from 0 (off) to 1. */
@@ -324,7 +326,7 @@ export const GLACIATED = {
   massClose: 80,
   // The peaks keep the crag world's towers from a third of the way up: lower, measured, it took
   // four points off the ground a Buggy stands on; from the pad the far range reads as peaks, not domes.
-  crag: 1,
+  crag: 1.6,
   cragFrom: 0.3,
   massLevel: 0.5,
   // Their radius. At 200 a horn's crest stood 300 to 350 m from the pad and 11 degrees up, under
@@ -336,15 +338,18 @@ export const GLACIATED = {
   // massifs they were walls 100 m from the pad whose lip hid everything above it.
   // Census at alpineSummit 200, alpineRock 0.5 on the 12 seeds, measured over the round planet,
   // with beds, ribs and couloirs on the horn faces (hornBeds 1, hornRibs 1) and hornCurve 1.05:
-  // rock over the trees in three of four directions from the pad on 7 of 12 (today's ground: 6
-  // of 12), the owner's seed 349433 among them (north 5, east 2, south 7, west 5 of 18 bearings each); bearings with rock,
-  // median 23.5 of 72 (today's ground: about 26); ground over 15 m above the pad reached without
-  // a road 16.6 to 25.9 percent on all 12. hornCurve 1.1 gave 5 of 12 before the beds and 1.0
-  // lost the owner's north. With #1104's rule every arrival faces a run of open bearings 90
-  // degrees wide or more, no ground 12 degrees over the eye line within 600 m along it or along
-  // the way out.
+  // rock over the trees in three of four directions from the pad (4 or more of a quarter's 18
+  // bearings) on 9 of 12 (today's ground: 6 of 12), the owner's seed 349433 among them (north 6,
+  // east 3, south 11, west 7); bearings with rock, median 26 of 72 (today's ground: about 26).
+  // Their summits are ridges (homeCrest) with the crag field's towers at 1.6: as points at crag 1
+  // they read from the pad as a loaf with a knob on it, and gave 7 of 12 and a median of 23.5.
+  // With the ridge a steeper hornCurve draws a finer peak and loses rock: 1.12 gave 6 of 12, and
+  // 1.25 took seeds 4, 7 and 1337 under three directions. With #1104's rule
+  // every arrival faces a run of open bearings 90 degrees wide or more, no ground 12 degrees
+  // over the eye line within 600 m along it or along the way out.
   homeSpread: 1.0,
   homeBack: 2.1,
+  homeCrest: 0.6,
   hornCurve: 1.05,
   hornBeds: 1,
   hornRibs: 1,
@@ -1381,7 +1386,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
         const out = Math.atan2(oz, ox)
         const clear = options.padClear + 24 + 12
-        const stamp = (cx: number, cz: number, r: number, value: number, warped: number) => {
+        // `crest` is the way a mountain's summit ridge runs. With it the ground climbs to a line, not to
+        // a point: a cone over a round foot was a dome with one tooth on it from the pad.
+        const stamp = (cx: number, cz: number, r: number, value: number, warped: number, crest?: { x: number; z: number; lead: number }) => {
           const ci = Math.round((cx + size / 2) / fineCell), cj = Math.round((cz + size / 2) / fineCell)
           const reach = Math.ceil(r * (1 + warped) / fineCell)
           for (let dj = -reach; dj <= reach; dj++) {
@@ -1396,7 +1403,18 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
                 mass[q] = value
                 if (hornW && hornU) {
                   hornW[q] = value
-                  const inward = value > 0 ? 1 - rho / edge : 0
+                  let inward = value > 0 ? 1 - rho / edge : 0
+                  if (crest && inward > 0) {
+                    const half = T.homeCrest * r
+                    const along = (di * crest.x + dj * crest.z) * fineCell
+                    const s = along < -half ? -half : along > half ? half : along
+                    const off = Math.hypot(di * fineCell - crest.x * s, dj * fineCell - crest.z * s)
+                    inward = 1 - off / (off + edge - rho + 1e-6)
+                    // Along the ridge: the summit toward one end, a saddle, a lower second peak.
+                    const v = (s / half) * crest.lead
+                    const drop = v > 0.45 ? (v - 0.45) * 0.5 : v > -0.1 ? (0.45 - v) * 0.5 : v > -0.6 ? 0.275 - (-0.1 - v) * 0.3 : 0.125 + (-0.6 - v) * 0.6
+                    inward *= 1 - drop * inward
+                  }
                   hornU[q] = value > 0 && hornU[q] > inward ? hornU[q] : inward
                 }
               }
@@ -1429,7 +1447,10 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
           }
           const a = out + side * turn
           if (t === 0 && r > longest) longest = r
-          stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3)
+          // Broadside to the pad, give or take 25 degrees, the summit at either end.
+          const lie = a + Math.PI / 2 + 0.87 * (hash2(id, 3, hSeed) / 4294967296 - 0.5)
+          stamp(pad.x + Math.cos(a) * (clear + r), pad.z + Math.sin(a) * (clear + r), r, 1, 0.3,
+            T.homeCrest > 0 ? { x: Math.cos(lie), z: Math.sin(lie), lead: u1 < 0.5 ? -1 : 1 } : undefined)
         }
         // The valley between them, from the pad to their far side.
         if (T.homeValley > 0) {
