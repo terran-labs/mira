@@ -17,6 +17,9 @@ export interface WorldPerson {
   radius?: number
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
   hull?: number
+  /** Half its width where it stands (m), over the outside of its wheels or track pods, or of its hull where it has none (`Vehicle.standingPlan`): what
+   * an animal beside it has to be clear of. `radius` is only roughly that. 0 for one in an open Zorb, which is all ball. */
+  beam?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */
   heading?: number
 }

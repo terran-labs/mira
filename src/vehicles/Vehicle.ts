@@ -215,6 +215,8 @@ export abstract class Vehicle implements System {
    */
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   private planRadius = 0
+  /** How far its solid hull reaches to the side and fore or aft of its middle, metres, measured with that. */
+  private readonly planReach = { beam: 0, long: 0 }
   private planColliders = -1
   /**
    * The radius of a circle as big as the hull seen from above, metres: from the extents of its
@@ -238,9 +240,25 @@ export abstract class Vehicle implements System {
       z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
     }
     const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
+    this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0; this.planReach.long = halfLength > 0 ? Math.max(-z0, z1) : 0
     this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
     this.planColliders = n
     return this.planRadius
+  }
+  private readonly stand = { beam: 0, long: 0 }
+  /**
+   * Half its width and half its length where it stands, metres, for whoever has to keep clear of it (#820): over the outside of
+   * every wheel or track pod it reports (getWaterWheels), which is wider than its hull, or of the hull where it has none.
+   */
+  standingPlan(): { readonly beam: number; readonly long: number } {
+    const { stand } = this, wheels = this.getWaterWheels()
+    stand.beam = stand.long = 0
+    for (const wheel of wheels) {
+      stand.beam = Math.max(stand.beam, Math.abs(wheel.x) + wheel.width / 2)
+      stand.long = Math.max(stand.long, Math.abs(wheel.z) + (wheel.length ? wheel.length / 2 : wheel.radius))
+    }
+    if (!wheels.length) { this.hullPlanRadius(); stand.beam = this.planReach.beam; stand.long = this.planReach.long }
+    return stand
   }
   /** The drawn vehicle. Water sorts its transparent parts each frame (WaterEffects, acrossSurface.ts), so it is marked as sorted (#736). */
   readonly object = Object.assign(new THREE.Group(), { userData: { acrossWaterVehicle: true } })
