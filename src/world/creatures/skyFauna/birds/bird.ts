@@ -92,7 +92,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
   const local = V(0,0)
   part(ctx,body,'Flight plumage',hide,(s,tier) => {
     const rows = [
-      [-.251,.03,0,.013,.025],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
+      [-.246,.018,0,.008,.021],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
       [.125,.006,0,.099,.092],[.157,.016,0,.078,.077],[x-.056,.027,0,.067,.061],
       [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
@@ -101,6 +101,9 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
     const profile = selected.map(i => rows[i])
     if (tier < 2) {
+      // The far mantle has one section from rump to shoulder. Keep its
+      // lower taper so the rim still turns outward when the wings close.
+      profile[0] = [-.251,.03,0,.013,.025]
       profile.splice(1, 0, [-.233,.014,0,.027,.04],[-.218,.011,0,.041,.053])
       profile.splice(4, 0, [-.164,.003,0,.071,.077])
     }
@@ -112,8 +115,8 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
       // The scapular feathers overlap the folded secondaries. Give the
       // back a round continuation over their sockets, tapering to the tail.
-      const mantle = smooth(-v.x,.06,.17) * (1-smooth(-v.x,.21,.26)) * smooth(h,-.04,.6)
-      v.y += (.034 + .015*(1-h)) * mantle
+      const mantle = smooth(-v.x,.06,.14) * (1-smooth(-v.x,.21,.246)) * smooth(h,-.04,.6)
+      v.y += (.031 + .018*(1-h)) * mantle
       v.z += .023 * f * mantle
       const breast = plum.breast(v,h,f,t)
       const nape = plum.nape(local.set(v.x-.135,v.y-.017,v.z),h,f,smooth(v.x,.124,x))

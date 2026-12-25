@@ -31,11 +31,16 @@ export const goldenEagle = bird({
     const edge = .5 - .5*Math.cos(6*Math.PI*(chord + curl))
     const shoulder = mix(umber, mantle, .62 + rows * (1.12*edge - .56))
     const coverts = mix(shoulder, sun, smooth(top,0,1) * (.17*(1-z) + rows*(.28*edge-.13)))
-    const upper = mix(coverts, shaft, smooth(chord,.62,.98) + smooth(z,.56,.94))
+    // The inner feather roots disappear into brown scapulars. Keep the
+    // dark border out on the hand where the primaries part.
+    const upper = mix(coverts, shaft, smooth(chord,.62,.98) * smooth(z,.23,.48) + smooth(z,.56,.94))
     const base = smooth(chord, .23, .48) * smooth(z,.11,.36) * (1 - smooth(z, .57, .86))
     const bars = .6 + .31 * Math.cos(36 * chord + 6 * z)
     return mix(upper, mix(mantle, ash, base * bars), smooth(-top, .02, .48))
   },
-  vane: (z, top, u) => mix(shaft, ash, (.23 + .37 * smooth(-top, .04, .76) + .19 * Math.cos(14 * u)) *
-    (1 - smooth(u, .55, .96)) * (1 - .37 * z)),
+  vane: (z, top, u) => {
+    const outer = mix(shaft, ash, (.23 + .37 * smooth(-top, .04, .76) + .19 * Math.cos(14 * u)) *
+      (1 - smooth(u, .55, .96)) * (1 - .37 * z))
+    return mix(mantle, outer, smooth(z,.23,.45))
+  },
 })
