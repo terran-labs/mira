@@ -359,6 +359,7 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
   while (!step.done) step = search.next()
   const shore = step.value!, start = materializationPointOf(ctx.sampler)
   const heightAt = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const { canopy } = tropicFloraAt(ctx.data, seaLevel())
   const guest = { id: 7, x: start.x, y: heightAt(start.x, start.z) + .7, z: start.z, heading: start.heading, hull: 2.1 }
   const sent: CreatureEvent[] = []
   setCreatureRoom({ active: () => true, speaksFor: id => id === 7, send: e => { sent.push(e) } })
@@ -397,6 +398,8 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
       expect(Math.cos(f.heading - last.heading)).toBeGreaterThan(Math.cos(.12))
       expect(Math.abs(f.attention - last.attention)).toBeLessThan(.02)
       Object.assign(last, f)
+      expect(canopy.every(c => wrapDistance(c.x, c.z, shore.sky.x + f.x, shore.sky.z + f.z, size) > c.scale * 7.7
+        || c.y + c.scale * crownTop[c.kind] < shore.sky.y + f.y)).toBe(true)
       if (f.attention < 1) continue
       hovered += 1 / 60
       const dx = wrapDelta(guest.x, shore.sky.x + f.x, size), dz = wrapDelta(guest.z, shore.sky.z + f.z, size)

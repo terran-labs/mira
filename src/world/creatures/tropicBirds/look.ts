@@ -4,7 +4,7 @@ import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureRoom, takeCreatureEvent } from '../events'
 import { comes, flight, hoverHeight, lingers, lookFrom, type Look } from './flight'
-import { openAround, type Shore } from './shore'
+import { crownsAround, openAround, type Shore } from './shore'
 
 const plan = CREATURE_PLANS.tropicTerns
 /** A visitor has stood this long, seconds, and the terns have not looked at anybody for so long. */
@@ -29,7 +29,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
   }
   function build(shore: Shore, e: CreatureEvent, guest: WorldPerson) {
     const x = e.x / 4, z = e.z / 4
-    return lookFrom(shore, { ...e, x, z }, guest, ground(shore, x, z), size)
+    return lookFrom(shore, { ...e, x, z }, guest, ground(shore, x, z), size, crownsAround(shore))
   }
   /** Room for the wings all the way down and home: clear of trees and slopes, not across the car, at a tern's speed. */
   function free(shore: Shore, trip: Look, guest: WorldPerson) {

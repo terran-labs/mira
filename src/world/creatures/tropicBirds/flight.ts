@@ -52,8 +52,9 @@ export function weave(i: number, t: number, out: Flight): Flight {
   return out
 }
 
-/** The one path of the fifth degree that leaves and arrives with the given place, speed and turn. */
-function path(from: Flight, to: Flight, T: number) {
+/** The one path of the fifth degree that leaves and arrives with the given place, speed and turn. `lift`: metres
+ * higher than that halfway, which changes nothing at either end. */
+function path(from: Flight, to: Flight, T: number, lift = 0) {
   const terms = axes.map(k => {
     const v0 = from[`v${k}`], a0 = from[`a${k}`]
     const h = to[k] - from[k] - v0 * T - a0 * T * T / 2, v = (to[`v${k}`] - v0 - a0 * T) * T, a = (to[`a${k}`] - a0) * T * T
@@ -69,6 +70,10 @@ function path(from: Flight, to: Flight, T: number) {
         out[`v${k}`] = c[1] + s * (2 * c[2] + s * (3 * c[3] + s * (4 * c[4] + s * 5 * c[5])))
         out[`a${k}`] = 2 * c[2] + s * (6 * c[3] + s * (12 * c[4] + s * 20 * c[5]))
       })
+      const u = s / T, w = u * (1 - u)
+      out.y += lift * 64 * w ** 3
+      out.vy += lift * 192 * w * w * (1 - 2 * u) / T
+      out.ay += lift * 384 * w * (1 - 5 * w) / (T * T)
     },
   }
 }
@@ -80,6 +85,8 @@ export const comes = [5, 14] as const
 /** How high over the ground round it a tern hovers, metres: over a car's roof, against the sky. */
 export const hoverHeight = 4
 const inward = 1.2
+/** The most a tern climbs over the straight way to pass over the trees, metres. */
+const climb = 14
 
 export interface Look {
   start: number
@@ -94,7 +101,7 @@ export interface Look {
  * by which way follow from the shared flock, so all players see the same bird. */
 export function lookFrom(
   shore: Shore, record: { start: number; end: number; x: number; z: number; who: number },
-  guest: { x: number; z: number }, ground: number, size: number,
+  guest: { x: number; z: number }, ground: number, size: number, crown?: (x: number, z: number, r: number) => number,
 ): Look | undefined {
   const { start, end, who } = record, travel = (end - start - lingers) / 2
   if (!(travel >= comes[0] - .01 && travel <= comes[1] + .01)) return
@@ -110,6 +117,21 @@ export function lookFrom(
     if (d < least) { least = d; lead = i }
   }
   const birds = Math.imul(Math.floor(start * 2), 0x9e3779b1) >>> 31 ? [lead, lead + 1] : [lead]
+  // How much higher a way must go to pass two metres over the trees below it. Asked of the shared record alone, not
+  // of the visitor's own pose, so that every player gets the same number.
+  const perch = flight(), probe = flight()
+  perch.x = x; perch.z = z; perch.y = ground + hoverHeight - shore.sky.y
+  const lift = (from: Flight, to: Flight) => {
+    const way = path(from, to, travel)
+    let most = 0
+    if (crown) for (let k = 1; k < 24; k++) {
+      const u = k / 24
+      way.at(u * travel, probe)
+      const under = crown(shore.sky.x + probe.x, shore.sky.z + probe.z, 3) + 2 - shore.sky.y - probe.y
+      if (under > 0) most = Math.max(most, under / (64 * (u * (1 - u)) ** 3))
+    }
+    return Math.min(climb, most)
+  }
   const tours = birds.map((bird, n) => {
     // The mate hangs back over the first one's shoulder.
     const stop = flight()
@@ -118,7 +140,8 @@ export function lookFrom(
     // It arrives still drifting toward the visitor, and that runs out in the first second.
     stop.vx = inward * fx; stop.vz = inward * fz
     stop.ax = -4 * inward * fx; stop.az = -4 * inward * fz
-    return { still, down: path(weave(bird, start, flight()), stop, travel), home: path(still, weave(bird, end, flight()), travel) }
+    const leaves = weave(bird, start, flight()), returns = weave(bird, end, flight())
+    return { still, down: path(leaves, stop, travel, lift(leaves, perch)), home: path(still, returns, travel, lift(perch, returns)) }
   })
   return {
     start, end, who, birds,

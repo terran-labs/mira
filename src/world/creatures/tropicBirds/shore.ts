@@ -51,9 +51,12 @@ const aloft = 13
 
 type Air = (x: number, z: number, r: number, y?: number) => boolean
 const around = new WeakMap<Shore, Air>()
+const trees = new WeakMap<Shore, (x: number, z: number, r: number) => number>()
 /** Whether the air over a circle is free of trees, plants and buildings, from the ground up or at the height `y`.
  * Over a landing pad or a road it is, though nobody may nest there. */
 export const openAround = (shore: Shore) => around.get(shore)
+/** The top of the highest tree over a circle, minus infinity where there is none. */
+export const crownsAround = (shore: Shore) => trees.get(shore)
 
 /** Search outwards from the landing area. All players use the settled sea and
  * the collider triangles, independent of the waves, the clock and draw quality. */
@@ -274,6 +277,6 @@ export function* findShore(
   // Bare sand near the arrival, just over the highest wave. Failing that any level ground over the beach.
   const half = Math.round(n / 2)
   const shore = (yield* scan(.05, bare, Math.min(half, Math.round(strand / cell)))) ?? (yield* scan(2, 5, half))
-  if (shore) around.set(shore, air)
+  if (shore) { around.set(shore, air); trees.set(shore, crown) }
   return shore
 }
