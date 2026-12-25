@@ -32,9 +32,9 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
         const latitude = (v - .5) * PI
         const tile = .5 + .5 * cos(6 * latitude)
         const end = i === 0 && along < 0 || i === 7 && along > 0
-        const rim = i === 0 ? (tier === 0 ? 1 : 0) : profile.length - 1
-        const edge = end && row === rim
-        const t = end ? .5 * along / abs(profile[rim][0]) : along + .039 * tile
+        const rimRow = i === 0 ? (tier === 0 ? 1 : 0) : profile.length - 1
+        const edge = end && row === rimRow
+        const t = end ? .5 * along / abs(profile[rimRow][0]) : along + .039 * tile
         const s = i + (tier === 2 ? along : t)
         const a = max(0, min(6, Math.floor(s)))
         const slide = tier === 2 ? 0 : .09 * cos(latitude) ** 2
