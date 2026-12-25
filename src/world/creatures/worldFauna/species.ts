@@ -106,6 +106,8 @@ export const MULE_DEER: SpeciesSpec = {
   fast: { phases: [0, .5, .5, 0], duty: .46, stride: 1.22, speed: 2.2, lift: .13, bob: .018, bobRate: 2, rock: 0 },
   turnRadius: 1.1,
   hurryOver: 14,
+  // A forefoot reaches forward as the muzzle lowers to the water.
+  shore: .195,
 }
 
 /**
@@ -120,7 +122,7 @@ export function padKeepOut(frame: FaunaFrame): { x: number; z: number; radius: n
 }
 
 /** The deer family. `home` is frame-local (and the world at revision 0): see `homeIn`. */
-export const SIERRA_DEER_FAMILY: GroupSpec = {
+export const SIERRA_DEER_FAMILY = {
   id: 1,
   home: { x: 18, z: -6, radius: 44 },
   // The doe leads. Her fawn sets off a moment late and trots to keep up; the buck follows.
@@ -131,9 +133,12 @@ export const SIERRA_DEER_FAMILY: GroupSpec = {
   ],
   stops: 5,
   drinks: true,
+  // At a tight grazing stop the buck may be standing in the fawn's way.
+  flexibleLag: true,
+  shallows: .91,
   linger: [16, 32],
   cell: .5,
   reach: 22,
   maxSlope: .36,
   canopy: 5,
-}
+} satisfies GroupSpec
