@@ -113,7 +113,8 @@ const NEAR_CELLS = 64
 const leadData = uniformArray(Array.from({ length: LEAD_CELLS + NEAR_CELLS }, () => new THREE.Vector4()), 'vec4')
 const leadSlot = (at: THREE.Node<'int'>, block: number): THREE.Node<'vec4'> => leadData.element(at.add(block)) as unknown as THREE.Node<'vec4'>
 const leadShapeCount = uniform(0, 'int')
-const leadShelf = uniform(10)
+/** Metres from a lead's edge to the inner end of its shelf: the shelf's width, and the terrain cell its fall starts in. */
+const leadShelf = uniform(14)
 /** The sea level the leads cut, metres: below it is the shelf mesh, which the hole never removes. */
 const leadSea = uniform(NO_SEA_LEVEL)
 /** The ragged edge (seaLeads.ts RAGGED_OCTAVES): the three octave seeds and the scale; and each octave's cells across the tile, and the tile. */
@@ -158,7 +159,7 @@ function markNearCells(caps: Float64Array, size: number, reachOut: number): void
  * An empty plan shows none. `sea` is always finite: the shelf's cut and the walls compare heights with it.
  */
 export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf: number, size: number, camX: number, camZ: number, sea = NO_SEA_LEVEL,
-  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells'>): void {
+  rag?: Pick<LeadPlan, 'ragged' | 'raggedSeeds' | 'raggedCells' | 'cell'>): void {
   const n = Math.max(0, shapes.length - 1)
   const ragged = rag ? rag.ragged : 0
   // A lead's look reaches LOOK_REACH past its edge, and the ragged edge can push the edge out further.
@@ -206,7 +207,7 @@ export function updateSeaLeadSlots(caps: Float64Array, shapes: Int32Array, shelf
   }
   leadShapeCount.value = kept
   leadSea.value = Number.isFinite(sea) ? sea : NO_SEA_LEVEL
-  leadShelf.value = shelf > 0 ? shelf : 10
+  leadShelf.value = (shelf > 0 ? shelf : 10) + (rag?.cell ?? 4)
 }
 
 // The ragged edge's integer hash needs u32 operators the TSL typings do not carry.
@@ -324,8 +325,24 @@ export function seaLeadEdgeFromSlots(x: number, z: number): number {
   return Math.min(LOOK_REACH, LOOK_REACH + (edge - LOOK_REACH) * bestW)
 }
 
-/** True where a lead's water is open (inside its outer edge): the mask the lead's sea draw uses (volcanics.ts). */
-export const seaLeadOpen = Fn(([p]: [THREE.Node<'vec2'>]) => leadEdge(p).lessThan(0))
+/**
+ * Metres to the lead's edge at this pixel, below 0 where its water is open: the mask of the lead's sea draw
+ * (volcanics.ts) and how that water knows its shelf. One value for both: it holds a loop.
+ */
+export const seaLeadEdgeHere = (): THREE.Node<'float'> => leadEdge(positionWorld.xz).toVar() as unknown as THREE.Node<'float'>
+
+/**
+ * Metres of water the shelf is taken to lie under for each metre inside the lead's edge: three times its own
+ * fall. By its true depth the water was clear for eight metres, and the side of a crack looked like more snow to
+ * drive on (#1019). Now the ice shows as a strip of about three metres, and the water beside it is water.
+ */
+export const LEAD_LIP = 0.8
+export const leadLipDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => edge.negate().max(0).mul(LEAD_LIP)
+/**
+ * The same, over the shelf alone, for water that sees what is really behind it: past the shelf's inner end the sea
+ * is deep already, and what floats there (an ice slab's wall) is seen as far down as the water is clear.
+ */
+export const leadShelfDepth = (edge: THREE.Node<'float'>): THREE.Node<'float'> => select(edge.greaterThan(leadShelf.negate()), leadLipDepth(edge), float(0)) as unknown as THREE.Node<'float'>
 
 let leadsPresent = false
 let leadEdgeCpu: (x: number, z: number) => number = () => Infinity
