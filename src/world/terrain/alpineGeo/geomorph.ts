@@ -1345,11 +1345,11 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     // broad ones.
     const mass = blur(inside, fineN, Math.max(1, Math.round(T.massClose / fineCell)), 2)
     /** How far each cell is one of the pads' home mountains (hornCurve): those are drawn as horns. */
-    let hornW: Float32Array | null = null
+    let hornW: Float64Array | null = null
     /** Inside a home mountain's own outline, how far in from its foot toward its middle, 0 to 1. */
-    let hornU: Float32Array | null = null
+    let hornU: Float64Array | null = null
     if (T.homePeak > 0) {
-      if (T.hornCurve > 0) { hornW = new Float32Array(fineCount); hornU = new Float32Array(fineCount) }
+      if (T.hornCurve > 0) { hornW = new Float64Array(fineCount); hornU = new Float64Array(fineCount) }
       const hSeed = subSeed(options.seed, 1019)
       for (let p = 0; p < options.pads.length; p++) {
         const pad = options.pads[p]
