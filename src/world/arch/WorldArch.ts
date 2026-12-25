@@ -410,6 +410,7 @@ export class WorldArch implements System {
       if (this.arch) this.showDestination()
       else { this.removeShared(); return }
     }
+    view.crossingIn = this.crossingIn
     if (this.filling || this.handingBack) {
       // At once: the new world's settings are in force from here, and the old one is not drawn under them.
       if (this.filling) view.fill = 1
