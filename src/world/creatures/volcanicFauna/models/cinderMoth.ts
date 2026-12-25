@@ -147,14 +147,17 @@ export function cinderMoth(ctx: Coat, root: T.Group, variant = 0) {
   const body = new Sculpt(coat,root,'Cinder down',false,strand(root,down,[
     { bone:abdomen, at:abdomen.position, way:new V(-1,0,0), soft:.016 },
   ]))
+  // Without the desktop down the top of the collar shows through as a
+  // solid ridge. Set that part of the coat lower between head and wings.
+  const ruff = ctx.mobile ? .0035 : 0
   body.loft([[-.062,-.004,0,.001],[-.054,-.003,0,.007],[-.043,-.002,0,.011],
     [-.031,-.001,0,.013],[-.018,0,0,.012],[-.01,0,0,.014],
-    [.001,.001,0,.018,.017],[.012,.002,0,.019,.018],[.021,.003,0,.015],
+    [.001,.001,0,.018,.017],[.012,.002-ruff/2,0,.019-ruff/2,.018],[.021,.003-ruff/2,0,.015-ruff/2,.015],
     [.029,.003,0,.013,.015],[.036,.001,0,.009,.011],[.04,0,0,.002,.004]],
   (p,h) => {
     const band = smooth(Math.cos((p.x+.031)*553),-.1,.77)
     if (p.x<-.014) return mix(wine,fawn,.23+.65*band)
-    const bib = smooth(p.x,.009,.019)*(1-smooth(p.x,.023,.029))
+    const bib = smooth(p.x,.009,.019)*(1-smooth(p.x,.023,.029))*(ctx.mobile ? 1-.52*smooth(h,.35,1) : 1)
     return mix(mix(copper,wine,.28+.25*h),silk,Math.max(.16-.37*h,bib,.5*smooth(p.x,.026,.038)))
   },{ rings:11,nearRings:14,steps:2,coat:.0049,grain:7 })
 
