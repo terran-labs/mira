@@ -390,7 +390,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
     if (look.pat === undefined || sit <= .45) look.pat = age === 'young' && !seated
     if (y.carries) {
-      down = carryPose(look, pose, Boolean(one.trip))
+      down = carryPose(look, pose, Boolean(one.trip), dt)
       one.free = down === 0
       look.huddle *= smooth(down, .94, 1)
     }

@@ -38,14 +38,19 @@ const liftLook = (down: number) => smooth(down, .36, .51) * (1 - smooth(down, .5
 const letGo = (time: number, rest: number) => time - .34 * rest
 const spread = .064
 
-export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolean) {
+export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolean, dt = 1) {
   // The whole stop is known on arrival, even for someone joining halfway
   // through it. Round off clock noise at the boundary, never the pose.
   const stopped = !pose.moving && !travelling
   const staysUp = pose.since + pose.until + 1e-6 < 2 * TRANSFER_SECONDS + PLAY_SECONDS
   const time = stopped && !staysUp ? transferTime(pose) : 0
   const cradle = stopped && staysUp ? smooth(Math.min(pose.since, pose.until), .4, 2.4) : 0
-  look.rock = .04 * cradle * Math.sin(1.7 * pose.since)
+  // Booking a step aside can reset the stop clock in mid-rock. Release
+  // the actual shoulder and head angles from the last frame independently.
+  const step = dt / .75
+  const rock = look.rock ?? 0
+  look.rock = stopped ? .04 * cradle * Math.sin(1.7 * pose.since)
+    : rock - THREE.MathUtils.clamp(rock, -.04 * step, .04 * step)
   const down = smooth(time, 2, 8)
   const release = letGo(time, pose.rest)
   look.down = down
@@ -53,7 +58,8 @@ export function carryPose(look: YetiLook, pose: CreaturePose, travelling: boolea
   // leaves the ribs, then keep the forearm still for the little hand.
   look.carry = smooth(down, .092, .237) * (1 - smooth(time, 6.84, 7.13))
   look.wave *= 1 - smooth(down, 0, .08) * (1 - smooth(release, 8.44, 9))
-  look.glance = liftLook(down) + .7 * cradle * (1 - smooth(pose.since, 4, 7))
+  look.glance = stopped ? liftLook(down) + .7 * cradle * (1 - smooth(pose.since, 4, 7))
+    : Math.max(0, (look.glance ?? 0) - .7 * step)
   look.meet = smooth(time, 5.3, 6.24) * (1 - smooth(release, 7.94, 8.54))
   look.lower = smooth(down, .32, .76) * (1 - smooth(release, 7.86, 8.61))
   look.sit = Math.max(look.sit, smooth(down, 0, .25) * (1 - smooth(time, 7.98, 9)))

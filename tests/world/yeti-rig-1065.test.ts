@@ -397,6 +397,37 @@ describe('Yeti skin', () => {
     dispose()
   })
 
+  it('turns gently away from the sling when a passing car interrupts a short stop', () => {
+    const { y, member, dispose } = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
+    const c = newCreaturePose(2), look = yetiLookAtRest()
+    const previous = new THREE.Quaternion(), current = new THREE.Quaternion()
+    try {
+      standPose(member, member, () => 0, c)
+      c.since = 3
+      c.until = 18
+      settlePose(member, () => 0, c)
+      for (let frame = 0; frame <= 60; frame++) {
+        // The trip is booked before the first foot moves.
+        if (frame === 2) {
+          c.moving = true
+          c.since = c.until = 0
+        }
+        carryPose(look, c, frame > 0, 1 / 60)
+        y.animate(3 + frame / 60, look)
+        y.bones.skull.getWorldQuaternion(current)
+        if (frame === 0) {
+          expect(look.glance).toBeGreaterThan(0)
+          expect(Math.abs(look.rock!)).toBeGreaterThan(0)
+        } else {
+          expect(current.angleTo(previous)).toBeLessThan(THREE.MathUtils.degToRad(4))
+        }
+        previous.copy(current)
+      }
+      expect(look.glance).toBe(0)
+      expect(look.rock).toBe(0)
+    } finally { dispose() }
+  })
+
   it.each([0, -.29, .29])('supports the baby in both directions on a cross slope of %s', slope => {
     const adult = model(false, 1, family.findIndex(f => 'carries' in f && f.carries))
     const small = model(false, 1, family.length - 1)
