@@ -4,6 +4,7 @@ import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { ChimePart } from '../../../audio/song/chimeStage'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { singerPlace } from '../../chime/sites'
@@ -19,10 +20,9 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { createChime } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
-/** Cue times are absolute seconds on the same clock as the writing.
- * The audio owner can read wordFor(data.seed,site) at cue.plate and use
- * visitorId to find the engine when the singer answers. */
+/** Cue times are absolute seconds on the same clock as the writing. */
 export interface SingerHooks {
+  seed?: number
   now?: () => number | undefined
   liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
   voice?: (site: number, cue: ChimeCue | undefined) => void
@@ -38,7 +38,7 @@ export const CHIME_CAST: CastFamily = {
   create(ctx) {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }
-    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
+    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
   },
 }
 
@@ -46,6 +46,7 @@ export const CHIME_CAST: CastFamily = {
 export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
   const {x,y,z,yaw,site} = place
+  const part = hooks.seed === undefined ? undefined : new ChimePart(hooks.seed, site)
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -98,7 +99,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
         const dx = wrapDelta(x,v.x,size), dz = wrapDelta(z,v.z,size)
         if (Math.abs(y+1.5-v.y) > 5 || dx*dx+dz*dz > 55*55) continue
         const vx = v.vx ?? 0, vz = v.vz ?? 0
-        visitors.push({id:v.id, x:c*dx-s*dz, z:s*dx+c*dz, vx:c*vx-s*vz, vz:s*vx+c*vz,
+        visitors.push({id:v.id, vehicle:v.vehicle, x:c*dx-s*dz, z:s*dx+c*dz, vx:c*vx-s*vz, vz:s*vx+c*vz,
           radius: v.hull ?? v.radius ?? 1.5})
       }
     }
@@ -118,11 +119,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     if (dt > 0 || !field.visible) guard.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
-    if (hooks.voice) {
-      const inEarshot = range > 0 && distance < 240**2
-      if (inEarshot || audible) hooks.voice(site,inEarshot ? motion.cue : undefined)
-      audible = inEarshot
-    }
+    const inEarshot = range > 0 && distance < 240**2
+    if (inEarshot) part?.publish(liveX, floor + 2.6, liveZ, motion.cue)
+    else if (audible) part?.clear()
+    if (inEarshot || audible) hooks.voice?.(site,inEarshot ? motion.cue : undefined)
+    audible = inEarshot
     // Keep the lit crest past 60 m even at the smallest phone preset.
     object.visible = range > 0 && distance < Math.max(70,(mobile ? 70 : 120)*range)**2
     if (!object.visible) return
@@ -134,6 +135,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   function dispose() {
     if (disposed) return
     disposed = true
+    part?.clear()
     hooks.voice?.(site,undefined)
     unregister()
     guard.dispose()

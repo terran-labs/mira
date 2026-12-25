@@ -6,6 +6,8 @@
  */
 export interface WorldPerson {
   id: number
+  /** A local visit takes the kind once. Network visits use the room's record. */
+  vehicle?: import('../../shared/protocol').WireVehicleKind
   x: number
   y: number
   z: number
