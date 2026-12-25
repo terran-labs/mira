@@ -1,11 +1,12 @@
 #!/bin/sh
-# Ship a production release the way the Orchestrator does: wait out the gap after the last
-# release, wait at the load gate, prove it with a dry run, wait at the gate again, then run
-# tools/release.sh. Holds the machine for heavy jobs throughout (tools/heavy.py), by phase:
+# Ship a production release the way the Orchestrator does: for a beta, see that Nexus passed this
+# exact commit, wait out the gap after the last release, wait at the load gate, prove it with a dry
+# run, wait at the gate again, then run tools/release.sh. Holds the machine for heavy jobs throughout
+# (tools/heavy.py), by phase:
 #   gate     from each gate wait until release.sh starts: no other heavy job starts at all,
 #            because extra load is what keeps a release waiting at its gate;
 #   running  written by release.sh itself: one other heavy job may share a slot beside it;
-#   quiet    also release.sh, for a beta's unit suite, and from each deploy to the end of its
+#   quiet    also release.sh, from each deploy to the end of its
 #            checks: no other heavy job.
 # A job already running is never stopped. The hold names this script's PID, then release.sh's,
 # so it lifts when either ends, even if killed.
@@ -78,6 +79,12 @@ else
 fi
 echo "Version: $VERSION${MODE:+ ($MODE)}"
 node tools/release-notes.mjs check "$VERSION" || finish "the release notes are not for $VERSION; nothing released (see the fix above)"
+
+# A beta's unit suite ran on Nexus (#1050). Without a pass for this exact commit nothing below can end in a
+# release, so it is asked before the gap, the dry run and the gate; release.sh asks again before it freezes.
+if [ "$MODE" = "--beta" ] && [ -z "${MIRA_BETA_SUITE_ON_MAC:-}${MIRA_SKIP_TIER:-}" ]; then
+  node tools/release-tiers.mjs suite-result || finish "no passing Nexus suite result for this commit; nothing released (see above)"
+fi
 
 # The gap after the last release, so queued builder jobs can run between releases.
 LAST="$STABLE/releases.tsv"

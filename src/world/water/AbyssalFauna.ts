@@ -573,6 +573,7 @@ export class AbyssalField {
   clear(look = this.look): void {
     this.look = look; this.weights = hueWeights(look)
     this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
+    this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0
     this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
   }
 
@@ -600,6 +601,43 @@ export class AbyssalField {
     this.clear()
   }
 
+  /** Every manta and the first jelly of each swarm surveyed so far, for Search (#1155). */
+  private readonly homes: { mantas: Manta[]; swarms: Jelly[][] } = { mantas: [], swarms: [] }
+  private surveyed = 0
+
+  /**
+   * Lay out the next `cells` cells of the whole world for `visitHomes`, however far from the
+   * camera, without touching the cells being drawn. Returns true once the world is covered.
+   */
+  survey(cells: number): boolean {
+    const total = this.perSide * this.perSide
+    for (const end = Math.min(total, this.surveyed + cells); this.surveyed < end; this.surveyed++) {
+      const c = this.layOut(this.surveyed % this.perSide, Math.floor(this.surveyed / this.perSide))
+      this.homes.mantas.push(...c.mantas)
+      if (c.jellies.length) this.homes.swarms.push(c.jellies)
+    }
+    return this.surveyed >= total
+  }
+
+  /** Where each surveyed manta and jellyfish swarm is now on its own undisturbed course. */
+  visitHomes(share: number, visit: (kind: 'manta' | 'jelly', x: number, y: number, z: number, radius: number) => void): void {
+    const t = this.time
+    for (const it of this.homes.mantas) {
+      if (it.rank >= share) continue
+      const th = it.phase * Math.PI * 2 + t * it.rate, ex = Math.cos(th) * it.a, ez = Math.sin(th) * it.b
+      visit('manta', it.cx + ex * it.ct - ez * it.st, it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave, it.cz + ex * it.st + ez * it.ct, it.scale)
+    }
+    for (const swarm of this.homes.swarms) {
+      const it = swarm.find(jelly => jelly.rank < share)
+      if (it) visit('jelly', it.x, it.y, it.z, it.scale * JELLY_BODY.radius)
+    }
+  }
+
+  private layOut(i: number, j: number): FaunaCell {
+    const key = j * this.perSide + i
+    return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights)
+  }
+
   /** The residents of canonical cell (i, j), laid out on first use. */
   cellAt(i: number, j: number): FaunaCell {
     const key = j * this.perSide + i
@@ -607,7 +645,7 @@ export class AbyssalField {
     if (!c) {
       // A long flight can visit every cell of a large world: keep only the recent ones.
       if (this.cells.size > 600) this.cells.clear()
-      c = layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights)
+      c = this.layOut(i, j)
       this.cells.set(key, c)
     }
     return c
@@ -1372,6 +1410,10 @@ export class AbyssalFauna {
   private freshWater = false
 
   get meshes(): readonly Batch[] { return this.meshList }
+  /** How much of the population this device draws; none is drawn, and none is found, at 0. */
+  private share = 0
+  survey(cells: number): boolean { return this.share <= 0 || this.field.survey(cells) }
+  visitHomes(visit: Parameters<AbyssalField['visitHomes']>[1]): void { if (this.share > 0) this.field.visitHomes(this.share, visit) }
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
@@ -1393,6 +1435,7 @@ export class AbyssalFauna {
       this.freshWater = freshWater
     }
     if (freshWater) {
+      this.share = 0
       for (const mesh of this.meshList) {
         mesh.geometry.instanceCount = 0
         mesh.visible = false
@@ -1405,6 +1448,7 @@ export class AbyssalFauna {
     const quality = FAUNA_QUALITY[levelNumber(qualityLevel.value)]
     const barrenSea = hasMarsOceans({ look: lookIdx, marsOceans: terrainMarsOceans.value })
     const share = this.sinceKey > 0 || barrenSea ? 0 : Math.max(0, Math.min(2, waterAbyssalFauna.value)) * 0.6 * quality
+    this.share = share
     if (share <= 0 && this.field.jellyCount === 0 && this.field.mantaCount === 0) {
       if (this.jelliesWarmed) this.jellies.visible = false
       if (this.mantasWarmed) this.mantas.visible = false

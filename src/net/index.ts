@@ -12,6 +12,7 @@ import { deviceFacts } from './deviceFacts'
 import { longFrames } from '../core/longFrames'
 import * as THREE from 'three/webgpu'
 import { joinedText } from '../ui/toastText'
+import { pausedNote } from '../ui/pausedNote'
 import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
@@ -376,6 +377,8 @@ export class NetClient implements System {
   private assignedRoom: string | null = null
   /** Public room that just refused us as full, so the next assign skips it. */
   private refusedRoom: string | null = null
+  /** The room the chat log and this screen's mutes belong to, as it named itself. */
+  private chatRoom: string | null = null
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
@@ -431,6 +434,10 @@ export class NetClient implements System {
   /** Chat lines, mutes and display rules (src/net/chat.ts). */
   readonly chat: ChatChannel
   private voice?: VoiceControl
+  /** Whose microphone is open to the room, true, or off, false, as the room last said (#966). */
+  private readonly mics = new Map<number, boolean>()
+  /** Counts the room's words about microphones, so the player list knows to look again. */
+  micsRevision = 0
   private voiceRoom = 0
   private readonly listenerAbort = new AbortController()
   private readonly offHooks: (() => void)[] = []
@@ -462,6 +469,7 @@ export class NetClient implements System {
         unmountVoice: this.ctx.unmountVoice,
         overlay: this.ctx.voiceOverlay,
         panelsOpen: this.ctx.voicePanelsOpen,
+        paused: () => this.pauseReason === 'user',
         isTyping: () => this.ctx.game.input.typing,
       })
     }
@@ -1659,7 +1667,7 @@ export class NetClient implements System {
       if (state) note = note ? `${note} · ${state}` : state
       tag.note = note
     }
-    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? 'PAUSED' : !r.responding ? 'NOT RESPONDING' : '')
+    for (const [id, r] of this.remotes) if (this.shown(id)) add(id, r.vehicle, r.paused ? pausedNote(this.mics.get(id)) : !r.responding ? 'NOT RESPONDING' : '')
     if (this.bots && !this.bots.remote) for (const [id, vehicle] of liveBots(this.bots.vehicles, this.ctx.game.world)) {
       if (!this.remotes.has(id)) add(id, vehicle)
     }
@@ -1864,6 +1872,8 @@ export class NetClient implements System {
   private readonly botRams = new BotRamReporter(RAM_REPEAT)
   /** Whether a remote person's game is paused (a hidden tab). */
   pausedOf(id: number): boolean { return this.remotes.get(id)?.paused ?? false }
+  /** Whether that player's microphone is open to the room; undefined when nobody can say (#966). */
+  micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
@@ -2890,6 +2900,7 @@ export class NetClient implements System {
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
+      places: this.ctx.terrain.arrivalPlaces?.(),
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -3031,10 +3042,18 @@ export class NetClient implements System {
       case 'voice-channel':
         this.voice?.receive(msg)
         break
+      case 'voice-mics':
+        this.micsRevision++
+        this.mics.clear()
+        if (Array.isArray(msg.off)) for (const id of msg.off) this.mics.set(id, false)
+        if (Array.isArray(msg.open)) for (const id of msg.open) this.mics.set(id, true)
+        break
       case 'race':
         this.raceBridge.receive(msg.race)
         break
       case 'welcome': {
+        this.micsRevision++
+        this.mics.clear() // the room says again, after this, if anyone is in voice
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -3075,6 +3094,9 @@ export class NetClient implements System {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
+        // Another world, or another copy of a full one: ids mean other people there.
+        if (this.chatRoom !== null && this.chatRoom !== msg.room) this.chat.newRoom()
+        this.chatRoom = msg.room
         this.id = msg.id
         this.slot = msg.slot
         // The vehicle's own fall and underground rescue puts it back at this slot.
@@ -3226,6 +3248,9 @@ export class NetClient implements System {
         break
       case 'portal':
         if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
+        break
+      case 'portal-refused':
+        this.portals?.refused(msg.slot, msg.p, msg.held)
         break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.
