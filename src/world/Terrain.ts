@@ -144,6 +144,8 @@ export interface Terrain {
   hasLava?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
+  /** The clear places round that point, nearest first, where a base stands beside it. */
+  arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
