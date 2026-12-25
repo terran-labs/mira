@@ -23,6 +23,7 @@ import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { PAD_SURFACE_RADIUS } from '../../src/world/terrain/roadConstants'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 
 function referenceHeightfieldCols(data: TerrainData, margin: number, shiftX: number, shiftZ: number): Float32Array {
   const n = data.resolution
@@ -165,8 +166,8 @@ function referenceForestPass(data: TerrainData): Float32Array {
   const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
   const caves = (data.caves ?? []).map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
   for (const sb of data.spaceBases ?? []) {
-    const sr = sb.footprintRadius + 6
-    caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+    if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+    for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
   }
   const archPiers: { x: number; z: number; pr2: number }[] = []
   for (const a of data.arches ?? []) {
@@ -354,9 +355,11 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('produces bit-exact reliefExclusions, packClipmap, and fused ClipmapField.relief across river worlds, non-pow2 grids, and unsealed seam maxima', () => {
+    // The reference packer knows neither cave mouths nor a base's paved ground.
+    const plain = { caves: 0, spaceBases: 0 }
     for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
       applyPlanet(planet, 4)
-      const data = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 129 })
+      const data = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 129 })
       expect(reliefExclusions(data), `${planet} reliefExclusions`).toEqual(referenceReliefExclusions(data))
 
       const expected = referencePackClipmapNoCavity(data)
@@ -374,7 +377,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Non-power-of-two grid (resolution: 51 -> n = 50) exercises the non-pow2 modulo branches.
     applyPlanet('volcanic', 4)
-    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 51 })
+    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 51 })
     expect(nonPow2.resolution - 1).toBe(50)
     expect(reliefExclusions(nonPow2), 'non-pow2 reliefExclusions').toEqual(referenceReliefExclusions(nonPow2))
     const expectedNonPow2 = referencePackClipmapNoCavity(nonPow2)
@@ -389,7 +392,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Verify fused relief scan still catches an unsealed seam maximum on row n or col n.
     applyPlanet('archipelago', 4)
-    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 65 })
+    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 65 })
     unsealed.heights[unsealed.resolution * (unsealed.resolution - 1) + 7] = 987.5
     const field = new ClipmapField()
     try {

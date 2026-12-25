@@ -28,13 +28,11 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, materialRoughness, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, renderGroup, roughness, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
+  Fn, If, cameraWorldMatrix, diffuseColor, float, isolate, materialEnvIntensity, mix, modelWorldMatrix, normalView, normalWorld, pmremTexture, positionGeometry, positionLocal, positionViewDirection, property, renderGroup, roughness, smoothstep, texture, uniform, varyingProperty, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
-import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { vegBacklight, vegBlend, vegContactShade, vegFootHeight, vegRootBlend, vegSeat } from '../../../shared/previewParams'
-import { outdoorMinimum } from './alpineCliffs/surface'
 import type { GroundReader } from './clipmapField'
 import type { FootLayers, TerrainMaterial } from './material'
 
@@ -880,16 +878,28 @@ let footGround: FootGround | null = null
 export function setFootGround(ground: FootGround | null): void { footGround = ground }
 export function currentFootGround(): FootGround | null { return footGround }
 
-/** x: 1 while plants blend into the ground, y: how high the ground's colour reaches up a trunk (metres). */
-const footState = new THREE.Vector2(1, 1)
-const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() => footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.05, vegFootHeight.value)))
+/** x: 1 while plants blend into the ground, y: how high its colour reaches up a trunk (metres), z: how dark the join is. */
+const footState = new THREE.Vector3(1, 0.25, 0)
+const footU = uniform(footState).setGroup(renderGroup).onRenderUpdate(() =>
+  footState.set(vegBlend.value > 0 ? 1 : 0, Math.max(0.02, vegFootHeight.value), Math.min(1, FOOT_SHADE * vegContactShade.value)))
+
+/** The share of the climb that is all ground: some 5 cm on a trunk half a metre thick. */
+const FOOT_FULL = 0.2
+/** How far a groove or a rib of the bark moves the climb, as a share of it: soil lies in the grooves and wears off the ribs. */
+const FOOT_RIBS = 0.2
+/** How much darker the ground's colour is right at the join, at `terrain.vegContactShade` 1. */
+const FOOT_SHADE = 0.25
+/** What a leaf that touches the ground takes of a trunk's climb: about 3 cm. */
+const FOOT_LEAF = 0.12
+/** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
+const BOUGH_LIFT = 3
 
 export interface FootOptions {
   /** The world layers this plant can stand in (material.ts). */
   layers: FootLayers
-  /** This plant's share of `terrain.vegFootHeight`: 1 for a tree, less for a plant a person's height or lower. */
+  /** This plant's share of `terrain.vegFootHeight`, for one with no bark mask that is mostly leaf. */
   reach?: number
-  /** How much of a point is wood or stalk, 0 to 1. Leaves keep their own colour where they touch the ground. */
+  /** How much of a vertex is wood or stalk, 0 to 1. Only the vertex stage reads it, so it costs a pixel nothing. */
   wood?: N
   /**
    * For a tree with boughs: how far its trunk stands from its axis at the foot, root flare and all (metres,
@@ -898,22 +908,22 @@ export interface FootOptions {
   trunk?: number
 }
 
-/** How fast a bough gets its bark back past `FootOptions.trunk`: this many metres of height for each metre out. */
-const BOUGH_LIFT = 3
-
 /**
- * How much of its own colour a trunk shows `height` metres over the ground under it, with the blend
- * reaching `reach` metres: what the seabed's ramp leaves. Level at both ends, so a wide trunk has no
- * line where it leaves the ground nor where its bark is whole. For tests.
+ * How much of its own colour a trunk shows at `up` of the climb (0 where it meets the ground, 1 where its bark is
+ * whole), with `ribs` the bark's tone there, -1 in a groove and 1 on a rib. For tests.
  */
-export function footShare(height: number, reach: number): number { return 1 - bedShare(height, Math.max(1e-3, reach)) }
+export function footShare(up: number, ribs = 0): number { return ease(FOOT_FULL, 1, up + ribs * FOOT_RIBS) }
+
+/** A pixel's share of its own colour at the foot. Set with its colour, and read by its light. */
+const footOwn: N = property('float', 'FootOwn')
 
 /**
  * Root a plant's bark in the ground it stands in. Call last, once the material's nodes are set.
  *
- * The foot takes the ground's colour, its roughness and the way it faces. The last matters as much as the
- * first: a wall and a floor of one colour are lit differently by the same sky, and the join shows. Turning
- * the foot's normal to the ground's is what a mound of earth against the trunk would do.
+ * Only the colour changes, and only low down: the owner asked for bark that matches its ground (#1067), and a
+ * climb of a metre in the ground's colour, roughness and facing read as fog round the trunk on a phone. So the
+ * plant keeps its own form, ribs and gloss to the ground, soil lies higher in the grooves than on the ribs, and
+ * the ground's colour is darker right at the join, as where any two things touch. That says where the plant ends.
  *
  * The ground is worked out per vertex and only for vertices at the foot; a pixel pays one mix. A vertex
  * higher up has no ground to give, so what the foot's vertices found is carried weighted by whether they
@@ -922,9 +932,8 @@ export function footShare(height: number, reach: number): number { return 1 - be
  *
  * The mix goes into `diffuseColor` after three has applied the atlas, the vertex colours and the
  * instance's: a ground colour put into `colorNode` would be multiplied by the plant's tint again (#728).
- * The plant's own light fades out by the same curve, so nothing glows where it meets the ground. What comes
- * in is the ground's own least light at night (`outdoorMinimum`, #715), nothing by day: without it a foot in
- * the ground's exact colour stands black on ground that never goes fully dark.
+ * The plant's own light fades out by the same curve, so nothing glows where it meets the ground. The night's
+ * least light is not added here: the sky's light gives it to all that stands on the ground (dimLightNodes.ts).
  */
 export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: FootOptions): void {
   const from = footGround
@@ -933,15 +942,10 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
   const { layers, reach = 1, wood, trunk } = options
   // An own property, so two materials that differ only here never share a compiled shader.
   m.rootedIn = `${Object.keys(layers).sort().join('+')}:${reach}:${trunk ?? ''}`
-  const height = footU.y.mul(reach)
   /** The ground's colour, and 1 where a vertex found it (0 elsewhere), the colour weighted by it. */
   const seen: N = varyingProperty('vec4', 'vFootGround')
-  /**
-   * x: the vertex's height over the ground; y: the ground's roughness and zw: its normal's x and z, weighted
-   * by the same. Two slots in all, and never three: a pixel shader takes 16 inputs, a lit conifer with motion
-   * vectors and shadows already fills 14, and one too many and the browser refuses to draw the plant.
-   */
-  const stand: N = varyingProperty('vec4', 'vFootStand')
+  /** How far up the climb a point is: 0 on the ground, 1 where the bark is whole. */
+  const up: N = varyingProperty('float', 'vFootUp')
 
   m.setupPosition = function rootedPosition(this: N, builder: unknown) {
     const local = Object.getPrototypeOf(this).setupPosition.call(this, builder)
@@ -949,58 +953,35 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
     // terrain reads its colour at the same flat place.
     const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz.toVar()
     seen.assign(vec4(0))
+    const radius = positionGeometry.xz.length().toVar()
+    // By the trunk's width, never the plant's height: 0.6 of the setting on a stem, 1.6 on a wide root flare.
+    const thick = radius.mul(2).add(0.5).clamp(0.6, 1.6)
+    const climb = footU.y.mul(reach).mul(wood ? mix(float(FOOT_LEAF), thick, float(wood).clamp(0, 1)) : thick).toVar()
     // Up the crown the shape's own height will do: it only says the bark there is far above the ground.
-    stand.assign(vec4(positionGeometry.y, 0, 0, 0))
+    up.assign(positionGeometry.y.max(climb.mul(2)).div(climb))
     // A crown's vertices stop here: nothing far up the shape can touch the ground.
-    const low = footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(height.mul(2).add(1.5)))
-    If(wood ? low.and(float(wood).greaterThan(0.01)) : low, () => {
+    If(footU.x.greaterThan(0.5).and(positionGeometry.y.lessThan(footU.y.mul(4).add(1.5))), () => {
       const ground = from.reader.read(at.xz)
       // With no atlas to read, the ground is taken to pass through the plant's own foot.
       const floor = mix(at.y.sub(positionGeometry.y), ground.height, from.reader.on).toVar()
       const lift = at.y.sub(floor)
-      const above = (trunk ? lift.add(positionGeometry.xz.length().sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).toVar()
-      stand.x.assign(above)
-      If(above.lessThan(height), () => {
-        const here = from.look.footGround(vec3(at.x, floor, at.z), ground, layers)
-        seen.assign(vec4(here.col, 1))
-        stand.assign(vec4(above, here.roughness, ground.normal.x, ground.normal.z))
-      })
+      up.assign((trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb))
+      If(up.lessThan(1 + FOOT_RIBS), () => { seen.assign(vec4(from.look.footGround(vec3(at.x, floor, at.z), ground, layers), 1)) })
     })
     return local
   }
 
-  const found = seen.w.max(1e-4)
-  const own: N = Fn(() => {
-    const out = float(1).toVar()
-    If(seen.w.greaterThan(1e-4), () => {
-      out.assign(float(1).sub(invHermite(stand.x, height, float(1).div(height))))
-    })
-    return wood ? mix(float(1), out, float(wood).clamp(0, 1)) : out
-  })().toVar('footOwn')
-
   m.setupDiffuseColor = function rootedDiffuse(this: N, builder: unknown) {
     Object.getPrototypeOf(this).setupDiffuseColor.call(this, builder)
-    diffuseColor.assign(vec4(mix(seen.xyz.div(found), diffuseColor.rgb, own), diffuseColor.a))
+    footOwn.assign(1)
+    If(seen.w.greaterThan(1e-4), () => {
+      // The bark's own tone says where it is a groove and where a rib. A mean bark is about 0.35 on this scale.
+      const ribs = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).sqrt().sub(0.35).mul(5).clamp(-1, 1)
+      footOwn.assign(smoothstep(FOOT_FULL, 1, up.add(ribs.mul(FOOT_RIBS))))
+      const shade = smoothstep(0, 1, up).oneMinus().mul(footU.z).oneMinus()
+      diffuseColor.assign(vec4(mix(seen.xyz.div(seen.w).mul(shade), diffuseColor.rgb, footOwn), diffuseColor.a))
+    })
   }
-  m.setupNormal = function rootedNormal(this: N, builder: unknown) {
-    const bark = vec3(Object.getPrototypeOf(this).setupNormal.call(this, builder))
-    return Fn(() => {
-      const out = bark.toVar()
-      If(own.lessThan(0.999), () => {
-        const lean = stand.zw.div(found)
-        const faces = cameraViewMatrix.mul(vec4(lean.x, float(1).sub(lean.dot(lean)).max(0).sqrt(), lean.y, 0)).xyz
-        // The sliver keeps bark that faces straight away from the ground's own facing from cancelling it half way.
-        out.assign(mix(faces, out, own).add(vec3(0, 0, 1e-5)).normalize())
-      })
-      return out
-    })()
-  }
-  m.roughnessNode = mix(stand.y.div(found), float(m.roughnessNode ?? materialRoughness), own)
-  const nightFloor = skipInNormalsPrePass(Fn(() => {
-    const out = vec3(0).toVar()
-    If(own.lessThan(0.999), () => { out.assign(outdoorMinimum(normalView).floor.mul(float(1).sub(own))) })
-    return out
-  })(), vec3(0))
-  m.emissiveNode = m.emissiveNode ? vec3(m.emissiveNode).mul(own).add(nightFloor) : nightFloor
+  if (m.emissiveNode) m.emissiveNode = vec3(m.emissiveNode).mul(footOwn)
   m.needsUpdate = true
 }

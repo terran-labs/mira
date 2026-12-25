@@ -13,6 +13,7 @@ import { personalityFor } from '../../src/bots/mind/personality'
 import { createGroundPilot } from '../../src/bots/pilot/ground'
 import { params } from '../../shared/params'
 import '../../src/bots/params'
+import { clearWildlifeSources, registerWildlifeSource } from '../../src/world/wildlifeRegistry'
 import { vi } from 'vitest'
 vi.mock('../../src/vehicles/effects', () => ({ attachVehicleEffects: () => () => {} }))
 
@@ -28,7 +29,7 @@ beforeEach(() => {
   world = createWorld(9.81)
   world.createCollider(RAPIER.ColliderDesc.cuboid(600, 0.5, 600).setTranslation(0, -0.5, 0).setFriction(1))
 })
-afterEach(() => world.free())
+afterEach(() => { clearWildlifeSources(); world.free() })
 
 function harness() {
   const systems: System[] = []
@@ -312,6 +313,49 @@ describe('Daydream', () => {
     expect(daydream.active).toBe(false); expect(daydream.idleFor).toBe(0)
     expect([input.state.x, input.state.y, input.state.z, input.state.w, input.state.brakes, input.state.special]).toEqual([0, 0, 0, 0, false, false])
     expect([input.external.x, input.external.y, input.external.brakes]).toEqual([0, 0, false])
+  })
+  // #1194: whoever opened a link to the Yetis and only watched was driven away from their fire.
+  it('leaves a vehicle parked beside an animal that notices it, across the seam too, and sets off once alone', () => {
+    const { game, input } = harness(), terrain = flat(800, { wrapSize: 800 })
+    const player = new MiraBuggy(game, terrain, new Vector3(390, 1, 0))
+    const daydream = new Daydream(game, terrain, player), limit = params.get('daydream.seconds')!.value as number
+    const wait = (seconds: number) => { for (let i = 0; i < seconds / DT; i++) daydream.update(DT) }
+    let x = -390
+    registerWildlifeSource(visit => { visit(x, 0, 0, 1, 6, 'friend', 'a friend', true, 34); visit(388, 0, 0, 1, 6, 'crab', 'a crab', undefined, 0) })
+    wait(120)
+    expect(daydream.active).toBe(false)
+    expect([input.state.x, input.state.y, input.state.z, input.state.w]).toEqual([0, 0, 0, 0])
+    x = -350
+    wait(limit + 1)
+    expect(daydream.active, 'nobody who notices visitors is near').toBe(true)
+    daydream.dispose()
+  })
+  // #1065: an animal that walks off, or one that never looks up, must not cost a link's visitor the picture they came for.
+  it("keeps a link visitor's vehicle parked until the controls are first touched", () => {
+    const { game, input } = harness(), terrain = flat(800)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    const daydream = new Daydream(game, terrain, player), limit = params.get('daydream.seconds')!.value as number
+    const wait = (seconds: number) => { for (let i = 0; i < seconds / DT; i++) daydream.update(DT) }
+    // The arrival counts as activity first, then the link's start is taken (net/index.ts placeArrivalAfterWelcome).
+    daydream.noteActivity(); daydream.waitsForDriver = true
+    wait(limit * 4)
+    expect(daydream.active).toBe(false)
+    input.state.y = 1; wait(DT); input.state.y = 0
+    wait(limit + 1)
+    expect(daydream.active, 'touched once, then left alone').toBe(true)
+    daydream.noteActivity(); daydream.waitsForDriver = true
+    expect(daydream.engageNow(), 'from Pause').toBe(true)
+    daydream.dispose()
+  })
+  it('starts from Pause beside an animal and drives on past one', () => {
+    const { game } = harness(), terrain = flat(800)
+    const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0))
+    const daydream = new Daydream(game, terrain, player)
+    registerWildlifeSource(visit => visit(5, 0, 0, 1, 6, 'friend', 'a friend', true, 34))
+    expect(daydream.engageNow()).toBe(true)
+    for (let i = 0; i < 40 / DT; i++) { daydream.fixedUpdate(DT); daydream.update(DT) }
+    expect(daydream.active).toBe(true)
+    daydream.dispose()
   })
   it('stays out of it while a key is held, in a menu, when switched off, and for a vehicle with no pilot', () => {
     const { game, input } = harness(), terrain = flat(800)

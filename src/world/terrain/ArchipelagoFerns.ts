@@ -188,11 +188,12 @@ export class ArchipelagoFerns implements System {
         vertexColors: true,
       })
       this.material.name = 'archipelago-ferns'
+      this.material.userData.foliage = true
       if (mobile) this.material.userData.leanFog = 'fx'
       useAdaptiveRoughEnvironment(this.material, 0.78)
       // Fronds are laid down under a hull, as grass is, instead of standing in its bodywork (issue 710).
       this.material.positionNode = landPartingPosition('press')
-      rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
+      rootInGround(this.material, { layers: { shore: true }, reach: 0.15 })
       Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(this.material)
     } else if (mobile) {

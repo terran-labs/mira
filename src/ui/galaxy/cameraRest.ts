@@ -35,7 +35,8 @@ export const returnTime = defineParam({ ...P, id: 'lobby.returnTime', lobbyGroup
  * How much light the planets' night sides catch (the owner, 17 November 2026: the camera looks
  * toward the sun, so the dark side faces the viewer and its detail should read up close). A
  * soft cool fill from the camera's side, as starlight and light reflected off the system would
- * give, plus a slightly wider terminator; the day side is unchanged. 0 is the earlier shading.
+ * give. It is the floor that sunlight rises from: full in deep night, fading as the sun comes up
+ * by the sun's own curve, gone under the sun overhead (#1057). 0 is no fill.
  * The owner asked again on 16 December 2026 (#747) to read the detail of a night side facing
  * the camera, with the fill lifting dark albedo more than bright so Mire reads like Tropic. On
  * 17 December 2026 the owner found the dark sides too bright: the default is now 1.5, the midpoint
@@ -57,7 +58,44 @@ export const selectFraming = defineParam({ ...P, id: 'lobby.select.framing', lob
 export const selectPitch = defineParam({ ...P, id: 'lobby.select.pitch', lobbyGroup: 'Camera', label: 'Selected world: view tilt above the plane (rad)', default: 0.16, min: 0.04, max: 0.6, step: 0.01 })
 export const selectZoom = defineParam({ ...P, id: 'lobby.select.zoom', lobbyGroup: 'Camera', label: 'Selected world: distance (share of the overview distance)', default: 1, min: 0.6, max: 1.4, step: 0.02 })
 export const selectYawMax = defineParam({ ...P, id: 'lobby.select.yawMax', lobbyGroup: 'Camera', label: 'Selected world: largest turn to clear a blocked world (rad)', default: 0.35, min: 0, max: 1, step: 0.05 })
-export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 1.5, min: 0, max: 3, step: 0.05 })
+export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 none)', default: 1.5, min: 0, max: 3, step: 0.05 })
+/**
+ * Extra light on the night side of the world being dived into, in lobby.nightSide's own units,
+ * on top of it (the owner, 24 December 2026, #1082, asked whether a dive onto a planet's night
+ * side should be a little brighter: "Lift the night side a little"). The dive flies to the landing
+ * site whatever its hour. At midnight no ground in view has the sun, and the resting fill, set for
+ * a world seen as a disc beside its lit half, left a screen of near black: the picture's mean
+ * light fell to about a third of a noon dive's. Starlight on the surface, so land, coast and cloud
+ * keep their own colours; never a flat brightening. 0 is the dive as it was.
+ */
+export const diveNight = defineParam({ ...P, id: 'lobby.diveNight', lobbyGroup: 'Planets', label: 'Lobby planets: extra night side light while diving in (0 none)', default: 1.5, min: 0, max: 4, step: 0.05 })
+/** Where along the flight (0 to 1) the dive's night light starts, and how long it takes to come up. */
+const DIVE_NIGHT_FROM = 0.4, DIVE_NIGHT_RISE = 0.3
+/** The sun's height over the landing site (the cosine of its angle from overhead) at and above which a dive gets none, and the span below it over which the light comes in. */
+export const DIVE_NIGHT_DAY = 0.25, DIVE_NIGHT_SPAN = 0.3
+const fifth = (t: number) => { t = Math.min(1, Math.max(0, t)); return t * t * t * (t * (t * 6 - 15) + 10) }
+/**
+ * The share of lobby.diveNight in force: `flight` is how far through the flight to the world the
+ * view is (0 leaving the lobby's view, 1 in the world's air), `siteSun` the sun's height over the
+ * landing site. It is exactly 0 until the flight is well under way, so the lobby at rest and a
+ * selected world are as they were, and exactly 0 for a site in daylight, so a dive by day is the
+ * same picture as before. Both ramps are smooth to their second derivative: nothing steps.
+ */
+export function diveNightShare(flight: number, siteSun: number): number {
+  if (!Number.isFinite(flight) || !Number.isFinite(siteSun)) return 0
+  return fifth((flight - DIVE_NIGHT_FROM) / DIVE_NIGHT_RISE) * fifth((DIVE_NIGHT_DAY - siteSun) / DIVE_NIGHT_SPAN)
+}
+/** How fast the dive's night light goes once no flight carries it, per second: the rate the dive's own light fades at. */
+export const DIVE_NIGHT_FADE = 1.5
+/**
+ * The share a frame after a flight has ended or been cut short (a failed entry, a lost context,
+ * a panel opening over the dive): it only ever falls, by no more than the fade allows in that
+ * frame, so the world on screen never steps darker (#1082).
+ */
+export function diveNightFade(share: number, seconds: number): number {
+  if (!Number.isFinite(share) || !Number.isFinite(seconds)) return 0
+  return Math.max(0, Math.min(1, share) - DIVE_NIGHT_FADE * Math.max(0, seconds))
+}
 
 /** The spring's rate for a settle time: critically damped, 1% left after about 6.6 / omega. */
 export const returnOmega = (seconds: number) => 6.64 / Math.max(0.1, seconds)

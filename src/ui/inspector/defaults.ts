@@ -35,9 +35,15 @@ const DEVICE_DEFAULTS: Record<string, () => ParamValue> = {
  * Registered values a row shows but a reset must not touch, with the reason; their rows keep
  * the empty slot. The world's name is given to each new world (a generated name seed), so it
  * is never "at its default" and is an identity, like a player's name, not a preference.
+ *
+ * The seed and the biome are the planet itself, given to each new world in the same way (#964).
+ * Counting them as changes made "Reset 2 changes" set the seed to 1 and the biome to Volcanic,
+ * which replaced the planet for everyone in the room. A player changes either on its own row.
  */
 export const NOT_RESET: Readonly<Record<string, string>> = {
   'world.nameSeed': 'the world’s name, given to each new world',
+  'world.seed': 'the planet’s seed, given to each new world',
+  'terrain.look': 'the planet’s biome, chosen with the world',
   // A picker that applies a sky preset and returns to 0: an action, not a value to go back to.
   'sky.preset': 'an action that applies a sky preset',
 }

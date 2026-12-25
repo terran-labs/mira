@@ -848,12 +848,12 @@ export const vegRootBlend = defineParam<number>({
   id: 'terrain.vegRootBlend', label: 'Plant roots: soil colour reach', group: 'Terrain', scope: 'world',
   default: 1, min: 0.1, max: 3, step: 0.05,
 })
-/** How high the ground's colour reaches up a tree's trunk (#1067). Smaller plants take a share of it. */
+/** How high the ground's colour reaches up a trunk half a metre thick (#1067). A stem takes less, a root flare more. */
 export const vegFootHeight = defineParam<number>({
   id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
-  default: 1.2, min: 0.1, max: 4, step: 0.1,
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
 })
-/** The shade just above the root in dense growth, and the soft shade on the ground under a lone plant. */
+/** The shade just above the root in dense growth, where a trunk meets the ground, and the soft shade on the ground under a lone plant. */
 export const vegContactShade = defineParam<number>({
   id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
@@ -1447,7 +1447,9 @@ export const skyMarsCirrusScale = defineParam<number>({
 })
 
 /**
- * Issue 542 (Phase 2), paused in active worlds by #665 (owner previewable and drivable in Solar Lab).
+ * Issue 542. On in every new world since the owner's direction of 24 December 2026 ("Please turn
+ * them back on and continue improving them"); #665 had paused them. A saved world keeps the value it
+ * stored, and a link that does not name one opens with the default.
  * Seed-driven procedural sci-fi space bases with connected multi-structure elevated decks, guard
  * railings, Buckminster Fuller geodesic domes, and living biosphere greenhouse domes (ferns,
  * succulents, swirling interior mist, fluttering butterflies).
@@ -1455,7 +1457,7 @@ export const skyMarsCirrusScale = defineParam<number>({
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
-  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 2, min: 0, max: 2, step: 1,
 })
 
 /**
@@ -1471,7 +1473,10 @@ export const weatherHorizonBlend = defineParam<number>({
   group: 'Weather', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
-/** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
+/**
+ * Build the connected court around the primary arrival pad without moving the pad. Off: planet
+ * arrival (`world.spaceBases` 2) lands beside its own base, and a world that has one builds no court.
+ */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
   group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,

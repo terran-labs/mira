@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireSurface } from '../../src/world/terrain/fireFlora/surface'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
-import { coniferLeafShare, coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
+import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
@@ -28,7 +28,7 @@ function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<str
   const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
   const n = geometry.getAttribute('position').count
   const add = (name: string, size: number) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
-  add('color', 3); add('leaf', 1); add('sap', 3); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 3); add('glow', 3)
+  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
   add('openPosition', 3); add('openNormal', 3); add('motion', 4); add('vein', 3); add('bloomLight', 3)
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
@@ -53,19 +53,21 @@ describe('trunks rooted in the ground (#1067)', () => {
   })
   afterAll(() => { setFootGround(null); reader.dispose(); look.dispose() })
 
-  // Bug: a line round the trunk where it meets the ground, or a trunk that never gets its bark back.
-  it('is exactly the ground at the foot, its own bark at the reach, and never turns back between', () => {
-    expect(footShare(0, 1.2)).toBe(0)
-    expect(footShare(-0.3, 1.2)).toBe(0)
-    expect(footShare(1.2, 1.2)).toBe(1)
-    let last = 0
-    for (let h = 0; h <= 1.2; h += 0.05) { const own = footShare(h, 1.2); expect(own).toBeGreaterThanOrEqual(last); last = own }
+  // Bug: a hard cut where a trunk stands on its ground, or a trunk that never gets its bark back.
+  it('is all ground where it meets the ground, all bark at the top of the climb, and never turns back between', () => {
+    for (const ribs of [-1, 0, 1]) {
+      expect(footShare(0, ribs)).toBe(0)
+      expect(footShare(-0.3, ribs)).toBe(0)
+      expect(footShare(1.2, ribs)).toBe(1)
+      let last = 0
+      for (let up = 0; up <= 1.2; up += 0.05) { const own = footShare(up, ribs); expect(own).toBeGreaterThanOrEqual(last); last = own }
+    }
   })
 
-  // Bug: the first pictures. A Glacial trunk three metres wide had its own blue back 20 cm up, a hard line on grey ground.
-  it('leaves the ground gently: a hand up a trunk is still nearly all ground', () => {
-    expect(footShare(0.05 * 1.2, 1.2) / 0.05).toBeLessThan(0.5)
-    expect(1 - footShare(0.95 * 1.2, 1.2)).toBeLessThan(0.05)
+  // Bug: one flat line round a trunk, as if it had been dipped in paint.
+  it('climbs higher in the grooves of the bark than on its ribs', () => {
+    expect(footShare(0.6, -1)).toBeLessThan(footShare(0.6))
+    expect(footShare(0.6, 1)).toBeGreaterThan(footShare(0.6))
   })
 
   // Bug: a brown sock on every tree, on ice, red sand and glass alike.
@@ -88,14 +90,14 @@ describe('trunks rooted in the ground (#1067)', () => {
     }])),
     conifer: { make: () => {
       const m = coniferMaterial(atlas(), { fade: true })
-      rootInGround(m, { layers: layerSets.trees, wood: float(1).sub(coniferLeafShare(m)) })
+      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: 1.3 })
       return m
     } },
     desert: { make: () => desertSurface(atlas(), false).mat, glows: true },
     tropic: { make: () => createTropicLandMaterial(atlas(), false), glows: true },
     fire: { make: () => {
       const { material } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
-      rootInGround(material, { layers: layerSets.fire })
+      rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
       return material
     }, glows: true },
     mire: { make: () => mireSurface(atlas()).material, glows: true },
@@ -111,22 +113,20 @@ describe('trunks rooted in the ground (#1067)', () => {
       const said = vi.spyOn(console, 'error').mockImplementation(() => {})
       const mesh = planted(plant.make(), plant.instanced)
       try {
-        const { vertex, fragment } = buildStages(mesh, target.Builder as typeof THREE.WGSLNodeBuilder, target.features)
+        const { vertex, fragment } = buildStages(mesh, target.Builder as typeof THREE.WGSLNodeBuilder, [], target.features)
         expect(said.mock.calls.map((c) => String(c[0])).filter((m) => /TSL|THREE|Renderer/.test(m))).toEqual([])
         expect(shaderScopeErrors(vertex, fragment, target.lang)).toEqual([])
         // Bug: the plant does not draw at all. These calls are not allowed in a vertex shader.
         expect(vertex).not.toMatch(/\b(?:dpdx|dpdy|fwidth|dFdx|dFdy|textureSample|textureSampleBias|textureSampleGrad|textureGrad)\s*\(/)
         expect(vertex).toMatch(/vFootGround\s*=/)
-        // Bug: a foot in the ground's own colour but lit like a wall, so the join shows as a step of light.
-        expect(fragment).toMatch(/vFootStand\s*\.zw/)
         // Bug: the ground at the foot is multiplied by the plant's own tint, and reads as ground squared (#728).
         const writes = [...fragment.matchAll(/\bDiffuseColor\s*=\s*[^;]+;/g)].map((m) => m[0])
-        const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /footOwn/.test(w))
+        const tinted = writes.findIndex((w) => /vInstanceColor/.test(w)), rooted = writes.findIndex((w) => /FootOwn/.test(w))
         expect(tinted).toBeGreaterThanOrEqual(0)
         expect(rooted).toBeGreaterThan(tinted)
         expect(writes[rooted]).not.toMatch(/vInstanceColor/)
         // Bug: a trunk that glows where it meets dark ground.
-        if (plant.glows) expect(fragment).toMatch(/EmissiveColor\s*=\s*[^;]*footOwn/)
+        if (plant.glows) expect(fragment).toMatch(/EmissiveColor\s*=\s*[^;]*FootOwn/)
       } finally {
         said.mockRestore()
         mesh.geometry.dispose()
@@ -161,19 +161,6 @@ describe('trunks rooted in the ground (#1067)', () => {
     const mesh = planted(material)
     try { buildStages(mesh, THREE.WGSLNodeBuilder); expect([...asked]).toContain('canopy') }
     finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
-  })
-
-  // Bug: at night the ground keeps a least light and the foot did not: a black stump on pale ground.
-  it('gives the foot of bark that has no light of its own the ground\'s least light at night', () => {
-    const luminance = (rooted: boolean) => {
-      const material = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
-      if (rooted) rootInGround(material, { layers: {} })
-      const mesh = planted(material), { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
-      mesh.geometry.dispose(); material.dispose()
-      return /0\.7152/.test(fragment)
-    }
-    expect(luminance(false)).toBe(false)
-    expect(luminance(true)).toBe(true)
   })
 
   // Bug: a lab or a preview with no terrain draws plants black, or not at all.

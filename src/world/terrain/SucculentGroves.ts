@@ -678,6 +678,7 @@ export class SucculentGroves implements System {
       side: THREE.DoubleSide,
     })
     this.material.name = 'mire-succulents'
+    this.material.userData.foliage = true
     // Fog parity (#681): desktop uses full terrain-matched weatherFog; mobile uses height-aware leanFog='fx'.
     if (isMobile) this.material.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(this.material, 0.56)
@@ -686,7 +687,7 @@ export class SucculentGroves implements System {
     // meshes carry no patch and are placed exactly as before: their trunks stop a hull under a
     // canopy it drives beneath (#568).
     this.material.positionNode = landPartingPosition()
-    rootInGround(this.material, { layers: { shore: true }, reach: 0.5 })
+    rootInGround(this.material, { layers: { shore: true }, reach: 0.3 })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material)
 

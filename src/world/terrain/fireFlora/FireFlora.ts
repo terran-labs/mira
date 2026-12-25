@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { attribute } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -18,7 +19,7 @@ import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, fireSurface } from './surface'
+import { atlas, emberLights, fireSurface } from './surface'
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
@@ -121,7 +122,7 @@ export function createFireFlora(
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(material, batch)
   }
-  rootInGround(surface.material, { layers: { fire: true }, reach: 0.6 })
+  rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
@@ -148,6 +149,8 @@ export function createFireFlora(
     tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
     map,
     mobile ? 48 : 80,
+    undefined,
+    emberLights(),
   )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
@@ -161,6 +164,7 @@ export function createFireFlora(
     baked,
     { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
     mobile ? 2 : 3,
+    surface.flatEmbers,
   )
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)

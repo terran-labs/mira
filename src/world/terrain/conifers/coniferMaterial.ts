@@ -8,11 +8,12 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, atan, materialColor, normalWorldGeometry, positionGeometry, vec2, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
+import { barkUV, rootSoilUV } from './coniferAtlasPaint'
 import { ditherThreshold } from './coniferImpostor'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
@@ -37,6 +38,25 @@ export const CONIFER_FADE = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferDetail ? 1 : 0)) as Node<'float'>
 
+/**
+ * A mesh's own reach, per object (userData.coniferReach, metres; no pipeline of its own): it stays a
+ * mesh out to this where it lies past the level's mesh reach (ConiferForest). A giant redwood's
+ * light mesh has one, and a fallen log, which has no picture at all. `farFrom` is where a light mesh
+ * fades in (userData.coniferFrom): the band its full mesh fades out over. Every other mesh has neither.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferReach) || 0) as Node<'float'>
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFrom ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
+/**
+ * 1 for a mesh that leaves late (userData.coniferLate, per object): an upright tree, a redwood.
+ * Its two forms are 60 m tall and do not cover the same pixels, so trading them pixel for pixel
+ * through one dither showed sky through the crown as a grey net. Its next form fades in over the
+ * first half of the band and this mesh fades out over the second, so one of them is always whole.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const leavesLate = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferLate ? 1 : 0)) as Node<'float'>
+
 export interface ConiferMaterialOptions {
   /** Bark bump strength; 0 leaves the bump out of the shader entirely (phones, shrubs). */
   relief?: number
@@ -44,12 +64,48 @@ export interface ConiferMaterialOptions {
   fade?: boolean
 }
 
-const leafShares = new WeakMap<THREE.Material, Node<'float'>>()
-/**
- * How much of a point is leaf, 0 to 1, as this conifer material already carries it. Whatever is added to the
- * material reads it here: asking for the attribute again would take the pixel shader's last free input (#1067).
- */
-export function coniferLeafShare(material: THREE.Material): Node<'float'> { return leafShares.get(material) ?? attribute('leaf', 'float') }
+// Desktop relief only. The inset is the repeating part of the bark tile,
+// excluding soil. Explicit mips are safe in the per-pixel distance branch.
+function closeRedwoodBark(atlas: THREE.Texture) {
+  const [x, y] = barkUV('redwood', 0, 0)
+  const [u, v] = barkUV('redwood', 1, 1)
+  return Fn(() => {
+    const colour = materialColor.toVar()
+    const d2 = positionView.dot(positionView)
+    const st = uv()
+    If(st.x.greaterThanEqual(x).and(st.y.lessThanEqual(v)).and(d2.lessThan(25)), () => {
+      const origin = vec2(x, y), size = vec2(u - x, v - y)
+      const tile = st.sub(origin).div(size)
+      const p = positionGeometry
+      // Undo the trunk twist. Thirteen wraps with eleven splits apiece
+      // give roughly 9 cm ropes at the stem and 12 cm round the flare.
+      const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
+      const trunk = vec2(turn, p.y.mul(0.36))
+      const ropeUV = p.x.abs().greaterThan(3.2).select(tile.mul(vec2(2, 3)), trunk)
+      const rope = texture(atlas, ropeUV.fract().mul(size).add(origin)).level(float(0))
+      const threads = tile.mul(vec2(8, 13)).add(vec2(rope.g.mul(0.15), 0))
+      const fibre = texture(atlas, threads.fract().mul(size).add(origin)).level(float(0))
+      const groove = smoothstep(0.025, 0.19, rope.g)
+      const light = fibre.g.sub(0.12).mul(3.8).add(0.53).add(groove.mul(0.8))
+      // Leave islands of pale lichen on the shaded crests.
+      const shade = smoothstep(0, 0.7, normalWorldGeometry.z.negate())
+      const patch = shade.mul(groove).mul(smoothstep(0.11, 0.21, fibre.b))
+      const bark = mix(colour.rgb, rope.rgb, float(0.38)).mul(light).add(vec3(0.12, 0.14, 0.1).mul(patch))
+      colour.rgb.assign(mix(bark, colour.rgb, smoothstep(4, 25, d2)))
+    }).ElseIf(st.x.greaterThan(0.75).and(st.y.lessThan(y)).and(d2.lessThan(100)), () => {
+      // Project the soil on the torn face. The log axis is local X.
+      const [a, b] = rootSoilUV(0, 0)
+      const [c, d] = rootSoilUV(1, 1)
+      const plane = positionGeometry.zy.add(positionGeometry.x.mul(vec2(0.31, -0.46)))
+      const coarse = plane.mul(3.7).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
+      const fine = plane.mul(16).fract().mul(vec2(c - a, d - b)).add(vec2(a, b))
+      const grit = texture(atlas, coarse).level(float(0)).r.add(texture(atlas, fine).level(float(0)).r)
+      const contrast = grit.sub(0.26).mul(3.7).clamp(-0.72, 0.88)
+      colour.rgb.mulAssign(contrast.mul(float(1).sub(smoothstep(36, 100, d2))).add(1))
+    })
+    return colour
+  })()
+}
 
 export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
   const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
@@ -58,6 +114,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
   })
   material.name = 'Conifer sprays'
+  material.userData.foliage = true
   // Where the scene pass is multisampled (desktop), spray edges resolve to partial coverage
   // instead of flickering on and off; three keeps it off on single-sample targets (phones).
   material.alphaToCoverage = true
@@ -70,10 +127,10 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // and refuses to draw a plant that asks for more; with the foot's two, apart they were the 15th and 16th.
   const carried = fade ? vec2(attribute('leaf', 'float'), length(root.sub(cameraPosition))).toVarying('vLeafAndRange') : null
   const leaf = (carried ? carried.x : attribute('leaf', 'float')) as Node<'float'>
-  leafShares.set(material, leaf)
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
   if (relief > 0) {
+    material.colorNode = closeRedwoodBark(atlas)
     const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {
@@ -82,11 +139,15 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const coverage = sprayOpacity(atlas, leaf)
   if (carried) {
     const distance = carried.y
-    const toImpostor = distance.sub(CONIFER_FADE.near).div(CONIFER_FADE.band).clamp()
+    const toImpostor = distance.sub(CONIFER_FADE.near.max(farNear)).sub(CONIFER_FADE.band.mul(leavesLate).mul(0.5))
+      .div(CONIFER_FADE.band.mul(leavesLate.mul(-0.5).add(1))).clamp()
+    // 1 for every mesh but a far one, which rises over the first half of the band past the mesh reach.
+    const fromMid = distance.sub(farFrom).div(CONIFER_FADE.band.mul(0.5)).clamp()
     // The detail layer dissolves out from detailNear - detailBand to detailNear.
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
-    material.opacityNode = out.greaterThan(ditherThreshold()).select(float(0), coverage)
+    const threshold = ditherThreshold()
+    material.opacityNode = out.greaterThan(threshold).or(fromMid.lessThan(threshold)).select(float(0), coverage)
     // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
     // in the shadow map so the ground's shadow thins out instead of switching off a tree.
     const fromEye = length(positionWorld.sub(CONIFER_FADE.eye))
@@ -112,7 +173,7 @@ export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: 
 const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
 
 class FoliageLighting extends SubsurfaceLighting {
-  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false) }
+  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false, 'needles') }
 
   override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
     super.direct(input, builder)

@@ -15,7 +15,9 @@ const cache = new WeakMap<readonly TerrainRoadPath[], Segment[]>()
 const EMPTY: readonly TerrainRoadPath[] = []
 
 /** Only marked, shallow water crossings are safe for wheels. Lava never qualifies. */
-export function isRoadFord(terrain: Terrain, x: number, z: number): boolean {
+export function isRoadFord(
+  terrain: Pick<Terrain, 'roadPaths' | 'wrapSize' | 'heightAt' | 'liquidHeightAt' | 'liquidKindAt'>, x: number, z: number,
+): boolean {
   const roads = terrain.roadPaths?.() ?? EMPTY
   let segments = cache.get(roads)
   if (!segments) {
