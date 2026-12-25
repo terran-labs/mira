@@ -232,6 +232,11 @@ test('red: a job that reported a pass while a test failed, until a later pass of
   // Words that may excuse it are shown and stop nobody (the coordinator, 24 December), but they settle nothing: it is still open.
   const perhaps = { ...here, mayBeMeant: 'without the fix' }, amber = shown([perhaps]), said = shown([perhaps], { settled: { [failed.job]: 'real: the fix does not work' } })
   assert.deepEqual([amber.stopped, said.stopped, verdict([perhaps]), verdict([{ ...perhaps, failedChecks: ['FAIL black'] }])], [false, true, 'open', 'open'])
+  // Bug: a fault that somebody had called real went green when its file passed without the test that had failed (#925). Only an answer clears it.
+  const cured = shown([here, pass()], { settled: { [failed.job]: 'real: the contact is not cured' } }), stays = cured.rows.find((r) => r.key.startsWith('hidden:'))
+  assert.deepEqual([stays.level, stays.reasons[0].text], ['red', `Reported pass, test failed, somebody called it real, and nobody has said it is fixed: ${FILE}.`])
+  assert.match(stays.notes.join(' '), /Job later passed the same file later. That does not clear it/)
+  assert.equal(verdict([failed, pass()], { settled: { [failed.job]: 'passed: the test is back and passes' } }), 'settled')
   // Bug: a mark the collector had refused, because something beside the proof failed too, was amber.
   const refused = shown([{ ...here, mayBeMeant: 'echo WANT_FAIL=$?' }]), note = refused.rows.find((r) => r.key.startsWith('hidden:')).notes.join(' ')
   assert.equal(refused.stopped, true); assert.match(note, /The mark was not taken/); assert.doesNotMatch(note, /may have been meant/)
@@ -296,7 +301,7 @@ test('work older than a week when the page began is listed and counted, and coun
   // Nothing is left here but such notes: what was copied before says nothing about them.
   assert.match(judge(record({ worktrees: [tree({ unpushed: 0, untracked: 4, copied: 'copied Dec 24, 3:00 PM', backedUp: 'copied Dec 24, 3:00 PM', places: [{ place: '/wt/11/.runtime', files: 4 }] })] })).rows[0].reasons[0].text, /^On this disk only: 4 /)
   const html = page({ at: new Date(NOW).toISOString(), seconds: 1, problems: [], actions: [], beta: null, accounts: {}, stoppers: [], headline: '', rows, older })
-  assert.ok(html.indexOf('3 worktrees and branches nobody has touched for over a week') < html.indexOf('<article')); assert.match(html, /1 are backed up. 2 are on this Mac only/)
+  assert.ok(html.indexOf('3 worktrees and branches nobody has touched for over a week') < html.indexOf('<article')); assert.match(html, /1 is backed up. 2 are on this Mac only/)
   // Newer work is as red with a bundle as without one: somebody still has to push it or drop it.
   const newer = only({ worktrees: [tree({ old: false, newestCommit: NOW - 30 * H, bundled: 'commits bundled Dec 24, 3:00 PM' })] })
   assert.deepEqual([newer.level, newer.reasons[0].text.slice(0, 20)], ['red', 'Backed up, undecided'])

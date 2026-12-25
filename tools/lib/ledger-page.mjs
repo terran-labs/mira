@@ -46,7 +46,7 @@ export function page(data) {
   const red = of('red')
   const asks = data.asks ?? [], unanswered = asks.filter((a) => a.level === 'red')
   const askFold = (title, rows, open) => (rows.length ? `<details${open ? ' open' : ''}><summary>${title} <span class="n">${rows.length}</span></summary>${rows.map(ask).join('\n')}</details>` : '')
-  const trees = data.treesAt ? `Worktrees last checked ${when(data.treesAt)}, ${age(now - data.treesAt)} before this page was built.` : 'Worktrees have never been checked: work on this disk only is not on this page.'
+  const trees = data.treesAt ? `Worktrees last checked ${when(data.treesAt)}, ${age(now - data.treesAt)} before this page was built.${data.oldestReadAt && data.treesAt - data.oldestReadAt > 3_600_000 ? ` Files that are all saved and have not changed for a week are read less often: the oldest of those readings is from ${when(data.oldestReadAt)}.` : ''}` : 'Worktrees have never been checked: work on this disk only is not on this page.'
   const jobs = data.nexusAt ? `Nexus jobs last read ${when(data.nexusAt)}.` : 'The Nexus jobs have not been read in a form this page can use: a pass that hid a failure is not on it.'
   const hidden = data.hidden && Object.values(data.hidden).reduce((a, b) => a + b, 0)
   const spent = Object.entries(data.accounts ?? {}).flatMap(([account, scopes]) => scopes.filter((s) => s.percent >= 85 && now - s.at < 7_200_000).map((s) => `${account.replace(/-account-(\w{8})[\w-]*/, ' $1')} ${s.scope.replaceAll('_', ' ')} ${Math.round(s.percent)}%`))

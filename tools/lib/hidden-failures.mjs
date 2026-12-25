@@ -22,7 +22,9 @@ const at = (iso) => (typeof iso === 'number' ? iso : Date.parse(iso ?? '') || nu
  * `passedTests`, which tools/nexus-collector.mjs takes from its log. Its name and its command prove
  * nothing: a run may skip most of a file it names. A failure that is not a test (`failedChecks`: a browser
  * check, a probe, a refused receipt) is one no test run can prove fixed, so only a person's word clears it.
- * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate
+ * The same goes for one somebody called real: a file also passes once the test that failed is taken out of it, and the
+ * record knows files and not tests (#925, 24 December 2026).
+ * @param settled what somebody recorded, by job. "real ..." overrules words that called it deliberate, and every pass
  * @param proves (failed, pass) whether that pass was made on a commit that speaks for the failed one
  */
 export function hiddenFailures(jobs, { settled = {}, proves }) {
@@ -31,13 +33,13 @@ export function hiddenFailures(jobs, { settled = {}, proves }) {
   const passes = jobs.filter((j) => j.state === 'passed' && j.passedTests?.length)
   return jobs.filter((j) => j.state === 'failed' && j.rc === 0).map((j) => {
     // No list means nobody knows which files failed: then all the command names must pass, or everything.
-    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job], check = j.failedChecks?.length > 0
+    const files = j.failedTests?.length ? j.failedTests : full(j.tests) ? j.tests : [], said = settled[j.job], real = /^real\b/.test(said ?? ''), check = j.failedChecks?.length > 0
     // Every pass that proves it, not only the first: `accept` asks later which of them is inside one tip.
     const by = check ? [] : passes.filter((p) => p.endedAt > j.endedAt && covers(p.passedTests, files) && proves(j, p)).map((p) => p.job)
-    const verdict = said && !/^real\b/.test(said) ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length ? 'passed' : 'open'
+    const verdict = said && !real ? 'settled' : j.meantToFail && !said && !check ? 'meant' : by.length && !real ? 'passed' : 'open'
     // Words that may excuse it, and nobody's answer yet. The page shows it in amber; it is still open, and `accept` refuses it.
     // A WANT_FAIL mark the collector did not take is not such a word: something beside the proof failed too.
-    return { ...j, files, by, verdict, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) && !/WANT_FAIL/.test(j.mayBeMeant) }
+    return { ...j, files, by, verdict, real, maybe: verdict === 'open' && !said && !check && Boolean(j.mayBeMeant) && !/WANT_FAIL/.test(j.mayBeMeant) }
   })
 }
 
@@ -127,7 +129,7 @@ function worthKeeping(jobs, rows, graph) {
     passes.set(job, { job, tip, issue, state, endedAt, passedTests })
     if (h.branch && !graph.contains(tip, h.tip)) branches[job] = h.branch
   }
-  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, maybe, ...h }) => h), passes: [...passes.values()] }
+  return { version: 1, branches, rows: kept.map(({ tail, files, by, verdict, real, maybe, ...h }) => h), passes: [...passes.values()] }
 }
 
 /** Written whole beside the page, by the page alone: `accept` only reads it. */

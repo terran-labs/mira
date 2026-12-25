@@ -18,8 +18,8 @@
  *     --answer <key> "<answer>"   record what became of something the owner asked for, and stop there:
  *                       "#1051", "card ...", "answered ..." or "not work ..."; the page prints each key.
  *                       For a Nexus job that hid a failure the key is the job, and the answer is
- *                       "proof ...", "passed ...", "dropped ...", "no fault ..." or, for one the page took as
- *                       deliberate, "real ..."
+ *                       "proof ...", "passed ...", "dropped ...", "no fault ..." or, for a true fault,
+ *                       "real ...": that one stays red, whatever passes, until somebody answers again
  *     --host-state <folder>   Vorteo's state, default $PASEO_HOME or ~/.local/share/vorteo-host/state/host
  *
  * It reads: unmerged remote branches (tools/unshipped-report.mjs), accepted tips (tools/accepted.mjs),
@@ -313,6 +313,7 @@ async function readRecord({ root, out, state, memory, start }) {
 
   const rescued = worktreesFrom(rescue), found = (rescued ?? []).map((w) => ({ ...w, closed: w.closed || shut(w.path), old: !listed(w) }))
   record.treesAt = rescued && time(rescue.goodAt)
+  record.oldestReadAt = rescued && rescue.oldestReadAt ? time(rescue.oldestReadAt) : null // saved and quiet files are not read every hour
   record.firstAt = memory.firstAt ?? now // where a page that has never read them counts from
   // The rescue's marks fit the list it read. After any change nothing is opened until it has read everything again. The
   // number alone does not show one place put for another, and a file moved into place keeps its mtime, but not its ctime.
@@ -438,7 +439,7 @@ async function main(argv) {
   const accepted = Object.fromEntries((record.accepted ?? []).map((a) => [a.branch, { sha: a.sha, seenAt: a.seenAt ?? (memory.memory?.accepted ? record.now : null) }]))
   const hidden = (record.hidden ?? []).reduce((n, h) => ({ ...n, [h.verdict]: (n[h.verdict] ?? 0) + 1 }), {})
   const data = { version: 1, at: new Date(record.now).toISOString(), seconds: Math.round((Date.now() - started) / 1000), headline: verdict.headline, stopped: verdict.stopped, stoppers: verdict.stoppers, start: start?.at ?? null, backlog: verdict.backlog, older: verdict.older, shut: record.shut, counts: verdict.counts,
-    problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, compared: record.compared, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
+    problems: record.problems, actions, beta: record.beta, treesAt: record.treesAt, oldestReadAt: record.oldestReadAt, compared: record.compared, nexusAt: record.nexusAt, hidden, meant: (record.hidden ?? []).filter((h) => h.verdict === 'meant').map((h) => ({ job: h.job, issue: h.issue, words: String(h.meantToFail).slice(0, 200) })), accounts: record.accounts, rows: verdict.rows, triage: triage(verdict.rows), asks, skipped: record.asked?.skipped, worktrees: record.worktrees,
     memory: { firstAt: record.firstAt, nudged, accepted, asks: record.asked ? { quoted: record.asked.quoted, issues: [...record.asked.issues], readAt: record.asked.readAt } : memory.memory?.asks } }
   for (const [file, text] of [[dataFile, JSON.stringify(data, null, 1)], [join(out, 'ledger.html'), page(data)]]) writeWhole(file, text)
   console.log(verdict.headline)
