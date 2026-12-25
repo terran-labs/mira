@@ -40,7 +40,7 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       const p = trip.at(bird, t, probe), x = shore.sky.x + p.x, z = shore.sky.z + p.z, y = shore.sky.y + p.y
       const speed = Math.hypot(p.vx, p.vz), under = Math.max(shore.sea, heightAt(x, z))
       if (speed > 14 || Math.abs(p.vy) > steep || (speed < .8 && t < trip.start + (trip.end - trip.start - lingers) / 2 - .2)) return false
-      if (y < under + 2.6 || (open && !open(x, z, 1, y))) return false
+      if (y < under + 1.6 || (open && !open(x, z, 1, y))) return false
       if (Math.hypot(wrapDelta(x, guest.x, size), y - guest.y, wrapDelta(z, guest.z, size)) < 2.8) return false
     }
     return true
@@ -57,13 +57,13 @@ export function createLooks(size: number, heightAt: (x: number, z: number) => nu
       return
     }
     if (now - parked.since < waits || now < last + rests || now < asked + 30 || parked.tried >= 6) return
-    // One try a frame: either side of the car, first the flock's, and each time in less of a hurry. A little ahead
-    // of the car and well to the side, the bird shows its face to the driver and leaves the way ahead open.
+    // One try a frame: either side of the car, first the flock's, and each time in less of a hurry. Beside the back
+    // of the car it is near the lens, and it leaves the way ahead open.
     const n = parked.tried++, h = guest.heading!, fx = -Math.sin(h), fz = -Math.cos(h)
     const dx = wrapDelta(guest.x, shore.sky.x, size), dz = wrapDelta(guest.z, shore.sky.z, size)
     const side = (dz * fx - dx * fz < 0 ? -1 : 1) * (n % 2 ? -1 : 1)
     const aside = side * Math.min(5, Math.max(2.5, (guest.hull ?? 2.1) + .4))
-    const x = toQuarters(wrapCoord(guest.x + 1.5 * fx - aside * fz, size)), z = toQuarters(wrapCoord(guest.z + 1.5 * fz + aside * fx, size))
+    const x = toQuarters(wrapCoord(guest.x - 1.5 * fx - aside * fz, size)), z = toQuarters(wrapCoord(guest.z - 1.5 * fz + aside * fx, size))
     const far = wrapDistance(shore.sky.x, shore.sky.z, x / 4, z / 4, size)
     const travel = Math.min(comes[1], Math.max(comes[0], Math.round(2 * far / 6) / 2) * [1, 1.3, 1.6][n >> 1])
     const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD

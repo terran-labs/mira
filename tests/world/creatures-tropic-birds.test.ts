@@ -405,7 +405,7 @@ it('sends a tern to look at a parked driver, the same bird for everybody, and ho
       hovered += 1 / 60
       const dx = wrapDelta(guest.x, shore.sky.x + f.x, size), dz = wrapDelta(guest.z, shore.sky.z + f.z, size)
       const off = Math.hypot(dx, shore.sky.y + f.y - guest.y, dz)
-      expect(off).toBeGreaterThan(3.9)
+      expect(off).toBeGreaterThan(2.8)
       expect(off).toBeLessThan(7)
       // Beside the way ahead, not in it.
       expect(Math.abs(dx * hz - dz * hx)).toBeGreaterThan(2)

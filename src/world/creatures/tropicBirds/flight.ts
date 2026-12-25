@@ -82,8 +82,9 @@ function path(from: Flight, to: Flight, T: number, lift = 0) {
 export const lingers = 8
 /** The fewest and the most seconds it takes to come down, and as many to go home. */
 export const comes = [5, 14] as const
-/** How high over the ground round it a tern hovers, metres: over a car's roof, against the sky. */
-export const hoverHeight = 4
+/** How high over the ground round it a tern hovers, metres: under the lens behind the car, so that a white bird has
+ * the land behind it. Before the pale sky nobody saw it. */
+export const hoverHeight = 2
 const inward = 1.2
 /** The most a tern climbs over the straight way to pass over the trees, metres. */
 const climb = 14
