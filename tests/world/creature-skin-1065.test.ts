@@ -15,6 +15,7 @@ import { evenSky, groundLightAtNight } from '../../src/world/creatures/worldFaun
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
 import { shadeBlueNode } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -218,6 +219,30 @@ describe('an animal in the light', () => {
       }
       dispose()
     }
+  })
+
+  it('keeps a black pupil black in the headlights that raise dark ground, and never shares its shader with a road', () => {
+    const { fur, polished, dispose } = materials(false, true), ground = new THREE.MeshStandardNodeMaterial({ vertexColors: true })
+    // Three makes a program's key from a material's own properties, so the mark is one. `userData` is not read.
+    expect(Object.keys(fur)).toContain('lampsAsPainted')
+    // The lamps raise what is dark by up to so much, and that shows in the shader of the ground.
+    const raised = (material: THREE.Material) => new RegExp(`1\\.0, ${LAMP_DARK_GAIN_MAX}\\.0 \\)`).test(lit(material, THREE.WGSLNodeBuilder).fragment)
+    expect(raised(ground)).toBe(true)
+    expect(raised(fur)).toBe(false)
+    expect(raised(polished)).toBe(false)
+    // A copy is lit as its own key says, whichever that is.
+    const copy = fur.clone()
+    expect(raised(copy)).toBe(!Object.keys(copy).includes('lampsAsPainted'))
+    expect(raised(lampsAsPainted(copy))).toBe(false)
+    copy.dispose()
+    ground.dispose(); dispose()
+    // The meadow's animals did not ask, and the lamps light them with the shader they had: dark hair is raised as before.
+    const older = materials(false)
+    for (const material of [older.fur, older.polished]) {
+      expect(Object.keys(material)).not.toContain('lampsAsPainted')
+      expect(raised(material)).toBe(true)
+    }
+    older.dispose()
   })
 
   type RGB = [number, number, number]

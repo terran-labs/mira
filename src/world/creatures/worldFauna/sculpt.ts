@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
@@ -144,6 +145,8 @@ function furPixels(): Uint8Array {
 
 // Hair follows each loft's longitudinal coordinate. Mipmaps average out individual
 // hairs at a distance, leaving the larger-scale coat pattern in the vertex colours.
+// `lit` asks for an animal's own light (coatLight.ts), and for the headlights to leave it as dark as it is painted: its
+// pupils, its nose and its mouth. The older animals do not ask, and are lit and drawn as they always were.
 export function materials(mobile: boolean, lit = false) {
   const size = 256
   const map = new THREE.DataTexture(furPixels(), size, size)
@@ -162,7 +165,7 @@ export function materials(mobile: boolean, lit = false) {
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
   }), mobile)
-  if (lit) { useAnimalLight(fur); useAnimalLight(polished) }
+  if (lit) for (const material of [fur, polished]) useAnimalLight(lampsAsPainted(material))
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
 
