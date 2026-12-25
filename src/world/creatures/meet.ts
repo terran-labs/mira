@@ -39,6 +39,7 @@ export const MEET = {
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
@@ -264,6 +265,36 @@ export function meetCamp(camp: MeetCamp, ground: MeetGround, aspect: number = ME
   return undefined
 }
 
+/** Half a gardener's width, metres; how far up the picture the middle of such a view stands; and the half width its way in was tried for. */
+const VIEW_GIRTH = .9, VIEW_UP = .53, VIEW_ROOM = 1.6
+/**
+ * The start for a family that has a place of its own to be looked at from: the vehicle where the way in begins, its nose to them, and a
+ * lens where that way ends. The lens stands as far back along it as holds all of `bodies` in the picture, which on a narrow screen
+ * is further, and never moves. Undefined where the ground does not leave room for it.
+ */
+export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly { x: number; z: number }[], ground: MeetGround, aspect: number = MEET_ASPECT): MeetSpot | undefined {
+  const { entry, eye, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, VIEW_ROOM)
+  if (!Number.isFinite(y)) return undefined
+  const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), spot = { x, y, z }
+  let pose: MeetPose | undefined
+  for (let back = 0; back <= room; back += .5) {
+    const k = back / Math.hypot(dx, dz), lx = near(eye.x + dx * k), lz = near(eye.z + dz * k), ly = ground.heightAt(lx, lz) + high
+    if (!Number.isFinite(ly) || ground.liquidHeightAt(lx, lz) > ly - high || ground.clear?.(lx, lz, NEAR * 5) === false || !sight(ground, { x: lx, y: ly, z: lz }, aim, 0)) continue
+    const ox = near(lx - aim.x), oz = near(lz - aim.z), pitch = Math.atan2(aim.y - ly, Math.hypot(ox, oz) * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
+    const tried: MeetPose = { x: lx, y: ly, z: lz, yaw: Math.atan2(ox, oz) - turned, pitch, near: NEAR, still: 1 }
+    if (showsHull(tried, spot, aspect, size)) continue
+    pose = tried
+    if (bodies.every(body => {
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+      return ahead > 1 && at - half > .02 && at + half < .98
+    })) break
+  }
+  const heading = Math.atan2(near(x - aim.x), near(z - aim.z))
+  return pose && { ...spot, heading, look: heading, distance: Math.hypot(near(aim.x - x), near(aim.z - z)), seen: true, pose }
+}
+
 /** How far round from the way to the vehicle the lens is tried, as the animal sees it, radians: never more than 60 degrees, so its face is to the lens. */
 const SWINGS = [30, 40, 22, 48].map(degrees => degrees * Math.PI / 180)
 /** The shares of the picture's height it stands, the wanted one first; and where it shows on a wide screen, whose right the panel covers. */
@@ -463,7 +494,7 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 
 /**
  * The start for a link, at room time `now`. `ask` is the family's own answer to where the animal is at a time, undefined where
- * none lives. A family at its fire is met as a family; else the one asked for, where it will be as the arrival's cover lifts.
+ * none lives. A family at its fire is met as a family, and one with a place to be looked at from is met there; else the one asked for, where it will be as the arrival's cover lifts.
  */
 export function meetReply(animal: string, ask: (t: number) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number): MeetReply | undefined {
   const here = ask(now)
@@ -476,6 +507,8 @@ export function meetReply(animal: string, ask: (t: number) => Whereabouts | unde
   const fire = camp?.seated ? meetCamp(camp, ground, aspect) : undefined
   if (camp && fire) return reply(camp.hearth, fire, 'the family at its fire')
   const met = ask(now + MEET_LATER) ?? here, looks = LOOKS.map(later => ask(now + later) ?? met)
+  const best = about?.view && meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
+  if (about?.view && best) return reply(about.view.aim, best, 'where it is seen best from')
   const spot = meetFind({ ...met, looks }, ground, aspect, about)
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
   return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}`, animal)
