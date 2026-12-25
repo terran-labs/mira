@@ -192,6 +192,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -328,6 +331,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
+  // The Chime's ash plates (src/world/chime, issue 1095). The figure is in the plate's own shader
+  // at every level. Near the camera a second draw adds grains of ash: how many a plate, and how
+  // many plates carry them at once. Both are instance counts, so a change of level builds
+  // nothing. A starting guess, unmeasured on any device.
+  'chime.ashGrains': [0, 0, 1200, 2500, 5000, 8000],
+  'chime.grainPlates': [0, 0, 1, 2, 3, 4],
   // Shoreline granite boulders (src/world/terrain/ShoreBoulders.ts, issue 762): solid boulders
   // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
@@ -368,6 +377,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // The native plants of Fire's obsidian country (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
+  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
@@ -394,6 +406,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'fauna.residentNear': [0, 0, 0, 8, 12, 16],
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
+  'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
+  'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
@@ -463,6 +477,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'chime.ashGrains': [0, 0, 0, 1200, 2500, 4000],
+  'chime.grainPlates': [0, 0, 0, 1, 2, 3],
   'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
   'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
@@ -489,6 +505,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
+  'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
@@ -2182,6 +2200,10 @@ export class QualityController implements QualitySource {
         if (!this.writing && source === 'local') this.coverShadingChange(previous, this.overrides[id])
         else this.shadingRevision++
       }
+      // sky.paintedDeck (issue 954) picks shader code in the sky dome and the post chain's sun mask when
+      // their graphs are built, so its change is prepared behind the veil, never compiled in view: from any
+      // source, since the dome rebuilds on every change of it, a snapshot's as much as the player's.
+      if (id === 'sky.paintedDeck' && !this.writing) this.preparePostChange('Updating clouds', () => {})
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)
@@ -2213,6 +2235,10 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
+      // No level writes this one, but it picks which fog volume is built (#954).
+      else if (source === 'local' && id === 'post.mistMatch') {
+        if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
+      }
       else if (source === 'local' && PRESET_TABLE[id]) {
         this.transient = false; this.overrides[id] = value
         if (id === terrainLodRadius.def.id || id === autoTerrainDetail.def.id) {

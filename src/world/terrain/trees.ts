@@ -15,12 +15,14 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
  * like the terrain chunks, so forest continues across the seam.
  */
 import * as THREE from 'three/webgpu'
-import { vertexColor } from 'three/tsl'
+import { attribute, vertexColor } from 'three/tsl'
+import type { FootLayers } from './material'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
-import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
+import { rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
@@ -28,7 +30,7 @@ import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './fores
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
-import { groveFernSites } from './groveFernSites'
+import { groveFernSiteSteps } from './groveFernSites'
 import { shadowQuality } from '../sky/skyParams'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
@@ -46,9 +48,9 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
@@ -314,6 +316,9 @@ export function treeUsesCanopy(data: Pick<TerrainData, 'settings'>, species: num
 /** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
 export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
+/** What a tree can be planted in, on every world this system plants (#1067). */
+const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
+
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const b = new Builder()
@@ -322,12 +327,10 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const drBase = (tip - radius) * invHeight
   const leanSlope = lean * invHeight
   const rings = [-0.5, 0, 0.28, 0.65, 1.2, height]
-  const soil = C(0x493b2b)
-  const sr = soil.r, sg = soil.g, sb = soil.b
   const br = bark.r, bg = bark.g, bb = bark.b
   const cr = crown.r, cg = crown.g, cb = crown.b
   const pos = b.pos, nor = b.nor, col = b.col, idx = b.idx
-  function vertex(y: number, side: number, expY: number, soilW: number) {
+  function vertex(y: number, side: number, expY: number) {
     const a = side * (Math.PI / 6)
     const ca = Math.cos(a), sa = Math.sin(a)
     const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
@@ -342,17 +345,14 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
     pos.push(leanSlope * y + r * ca, y, r * sa)
     nor.push(nx * invN, ny * invN, nz * invN)
     const tCrown = y > 0 ? y * invHeight : 0
-    const mr = br + (cr - br) * tCrown
-    const mg = bg + (cg - bg) * tCrown
-    const mb = bb + (cb - bb) * tCrown
-    col.push(mr + (sr - mr) * soilW, mg + (sg - mg) * soilW, mb + (sb - mb) * soilW)
+    // Bark all the way down: the ground's colour at the foot is the shader's (rootInGround, #1067).
+    col.push(br + (cr - br) * tCrown, bg + (cg - bg) * tCrown, bb + (cb - bb) * tCrown)
   }
   const base = pos.length / 3
   for (let row = 0; row < rings.length; row++) {
     const y = rings[row]
     const expY = Math.exp(-y * 2)
-    const soilW = expY < 1 ? expY : 1
-    for (let i = 0; i < 12; i++) vertex(y, i, expY, soilW)
+    for (let i = 0; i < 12; i++) vertex(y, i, expY)
   }
   for (let row = 1; row < rings.length; row++) {
     const rLo = base + (row - 1) * 12
@@ -676,7 +676,9 @@ export class Trees implements System {
   /** Plants currently planted. */
   count = 0
 
-  constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World) {
+  constructor(private readonly scene: THREE.Scene, private readonly sampler: HeightSampler, private readonly camera: THREE.Camera, private readonly world: RAPIER.World,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false) {
     // Canopies glow with the sun behind them (issue 430, surfaceLook.ts). A vertex is foliage by how
     // much greener than red it is, so bark and charred wood stay opaque. Nothing with terrain.subsurfaceLook off.
     const leaf = vertexColor()
@@ -695,11 +697,12 @@ export class Trees implements System {
     // Bushes and small cacti bend on their springs (issue 710): only meshes with a chain patch look
     // their instances up; every other tree is placed as before and keeps its temporal history.
     this.material.positionNode = landChainPosition()
+    rootInGround(this.material, { layers: TREE_GROUND })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material, 'instance')
     applyCurve(this.glow, 'instance')
     scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   /** Hide patches further than this from the camera. */
@@ -737,6 +740,7 @@ export class Trees implements System {
       useRoughEnvironment(material)
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       material.positionNode = landChainPosition()
+      rootInGround(material, { layers: TREE_GROUND })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.needleMaterial = material
@@ -793,6 +797,10 @@ export class Trees implements System {
   }
 
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     if (this.disposed) return
     this.clear()
     const data = this.sampler.data
@@ -839,13 +847,15 @@ export class Trees implements System {
       ;(buckets[slot] ??= []).push(i)
     }
     this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    yield
     // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
     // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
     this.deferredConifers = undefined
     if (conifers.length) {
       if (conifersPrepPending(!!coniferDeepCrowns.value)) this.deferredConifers = conifers
-      else this.plantConifers(conifers)
+      else yield* this.plantConiferSteps(conifers)
     }
+    yield
     const m = new THREE.Matrix4()
     const q = new THREE.Quaternion()
     const p = new THREE.Vector3()
@@ -972,7 +982,7 @@ export class Trees implements System {
   }
 
   /** Hand Alpine conifers to the per-tree forest with the planting's own pose, scale and tint. */
-  private plantConifers(slots: readonly number[]): void {
+  private *plantConiferSteps(slots: readonly number[]): Generator<SliceStep, void> {
     const started = performance.now()
     const data = this.sampler.data, trees = data.trees
     const planted: PlantedConifer[] = []
@@ -1009,7 +1019,9 @@ export class Trees implements System {
         girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant,
       })
     }
+    yield
     this.coniferAtlasTexture ??= this.paintConiferAtlas()
+    yield
     const prepare = (material: THREE.MeshStandardNodeMaterial) => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
@@ -1021,9 +1033,12 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
+      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
     }
+    // Grown or wrapped here once, so the forest finds them made.
+    yield* coniferVariantSteps(!!coniferDeepCrowns.value)
     this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
     // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
     const prep = conifersPrepTiming
@@ -1033,21 +1048,25 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
-    this.plantGroveFerns()
+    this.cullDirty = true
+    yield
+    yield* this.plantGroveFernSteps()
   }
 
   /** The ferns of the redwood groves, where the forest is planted by kind (#1044). */
-  private plantGroveFerns(): void {
+  private *plantGroveFernSteps(): Generator<SliceStep, void> {
     const data = this.sampler.data
     if (this.ferns || !forestKindsPlanted(data)) return
     const started = performance.now()
-    const sites = groveFernSites(data, this.sampler)
+    const sites = yield* groveFernSiteSteps(data, this.sampler)
     if (!sites.length) return
+    yield
     this.fernMaterial ??= groveFernMaterial()
     this.ferns = new GroveFerns(sites, data.size, this.fernMaterial)
     this.ferns.group.matrixAutoUpdate = false
     this.group.add(this.ferns.group)
     this.ferns.group.updateMatrixWorld(true)
+    this.cullDirty = true
     console.info(`[ferns] planted ${this.ferns.count} grove ferns in ${Math.round(performance.now() - started)} ms`)
   }
 
@@ -1061,6 +1080,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
+      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus() })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material
@@ -1072,6 +1092,10 @@ export class Trees implements System {
    * The 1024 atlas now, on this thread (about 0.2 s), and where the level asks for it the
    * 2048 atlas in a worker (about a second), adopted at the next covered draw. If it is not
    * ready before play, the session keeps 1024: nothing is uploaded in view.
+   *
+   * The 0.2 s is paid here only when the tree prep worker failed, passed its deadline or could not
+   * start. The lobby then has one long step while the first world is built, and nothing worse: the
+   * levels painted here are the ones the worker would have sent (#866).
    */
   private paintConiferAtlas(): THREE.DataTexture {
     // Painted in the tree prep worker while the terrain generated, when it got there (coniferPrep.ts).
@@ -1268,12 +1292,20 @@ export class Trees implements System {
   /** Plant the forest held for the prep worker: with its result if it came, on this thread if not. */
   private plantDeferredConifers(force: boolean): void {
     if (!force && conifersPrepPending(!!coniferDeepCrowns.value)) return
+    drain(this.plantHeldSteps())
+  }
+
+  /** The held forest a piece at a time, while nobody waits for it (#866). Nothing while the prep worker is still at work. */
+  *plantReadySteps(): Generator<SliceStep, void> {
+    if (!conifersPrepPending(!!coniferDeepCrowns.value)) yield* this.plantHeldSteps()
+  }
+
+  private *plantHeldSteps(): Generator<SliceStep, void> {
     this.settleConiferAtlas()
     const slots = this.deferredConifers
     if (!slots) return
     this.deferredConifers = undefined
-    this.plantConifers(slots)
-    this.cullDirty = true
+    yield* this.plantConiferSteps(slots)
   }
 
   update(): void {

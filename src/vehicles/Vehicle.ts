@@ -5,6 +5,7 @@ import { markWatchedCurveTree } from '../world/curve'
 import { BodyState } from './bodyState'
 import { CYBER_REST_HEIGHT } from './cyber/params'
 import { REY_REST_HEIGHT } from './rey/params'
+import { BUGGY_REST } from '../core/chaseStand'
 import { VehicleMatrixWalk } from './matrixWalk'
 import { fxLuminousEnergy, monumentPhenomena, phenomenaDelay, phenomenaSelector } from '../../shared/previewParams'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
@@ -154,7 +155,7 @@ const FLIP_ANGVEL = { x: 0, y: 0, z: 0 }
  * centred 0.783 m under the origin). The hovercraft's is where its four repulsor pads balance
  * its weight with the default pad settings (Hovercraft.ts); it has no height setting of its own.
  */
-export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: .69, 'buggy-syn3h': .69, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
+export const REST_HEIGHT: Readonly<Record<string, number>> = { buggy: BUGGY_REST, 'buggy-syn3h': BUGGY_REST, jet: 1.283, hovercraft: .87, tank: .69, cyber: CYBER_REST_HEIGHT, omega: 1.01, rey: REY_REST_HEIGHT }
 
 /** Live vehicles currently in physics worlds, for velocity-scaled Dune personal shield proximity checks (#459). */
 export const activeVehicles = new Set<Vehicle>()
@@ -777,6 +778,7 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(t.x + t.y + t.z)) {
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       reportRescue('nonfinite')
       return null
     }
@@ -789,6 +791,7 @@ export abstract class Vehicle implements System {
       const len = Number.isFinite(lenSq) && lenSq > 1e-12 ? Math.sqrt(lenSq) : 1
       const s = this.terrain.spawnPoint(this.spawnSlot)
       this.teleport(s.position, s.heading)
+      this.teleportSeq++
       const fv = this.forceScratch
       fv.x = vx / len; fv.y = vy / len; fv.z = vz / len
       b.setLinvel(fv, true)
@@ -1523,7 +1526,12 @@ export abstract class Vehicle implements System {
     this.prevQuat.copy(rotation)
   }
 
-  /** Monotonic count incremented on each portal transit (`teleportPose`), used by Bungee to snap tethers cleanly. */
+  /**
+   * Counts the jumps every screen must show as one: each portal transit (`teleportPose`), and each time a safety net
+   * puts a car back at its pad or a stuck bot hops to one (#1201). The network marks the next state with it; otherwise the car would slide there
+   * on other screens, through whoever stands between. Cords, tows, tracks and the camera let go on it too. Not raised
+   * by `teleport` itself, which also reseats a car where it stands.
+   */
   teleportSeq = 0
 
   /**

@@ -41,11 +41,12 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
 import { curveFactor, overHorizon } from '../../curve'
 import { SEA_ICE_FRICTION } from '../seaIce'
-import { CAP_RADII, FLOE_LODS, buildFloeGeometry, floeSolid, type FloeMeshData } from './geometry'
+import { CAP_RADII, FLOE_LODS, floeBuilds, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
 import { MAX_FLOES, emptyFloePlan, floePoseAt, floeSwellAt, type FloePlan, type FloePose } from './plan'
 import { FLOE_SHAPES } from './shape'
+import { ICE_EDGE_FAR, type LampIce } from '../lampIce'
 import { seaLeadSlabs } from '../seaIce'
 import { SLABS, clearSlab, setSlab } from '../sunkIce'
 import {
@@ -202,10 +203,11 @@ export class Floes {
   private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
   private readonly material: THREE.MeshStandardNodeMaterial
 
-  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null) {
+  /** `builds`: what `floeBuildSteps` gives, when it was made ahead of time. */
+  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null, builds: readonly FloeMeshData[] = floeBuilds()) {
     this.material = floeMaterial()
     for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
-      const d = buildFloeGeometry(shape, lod, CAP_RADII)
+      const d = builds[lod * FLOE_SHAPES + shape]
       this.caps.push(d.ranges)
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
@@ -723,8 +725,8 @@ export class Floes {
     s.body.setTranslation({ x: 0, y: -1e4, z: 0 }, false)
   }
 
-  /** The top of the floe over (x, z), metres, as it lies now, or -Infinity where there is none: a place to set a vehicle down. */
-  topAt(x: number, z: number): number {
+  /** The floe over (x, z) as it lies now, its place left in `_pose`, or -1 where there is none. */
+  private over(x: number, z: number): number {
     this.sync()
     const plan = this.plan, t = this.now()
     for (let i = 0; i < plan.count; i++) {
@@ -732,9 +734,31 @@ export class Floes {
       const hx = wrapDelta(x - plan.homeX[i], plan.size), hz = wrapDelta(z - plan.homeZ[i], plan.size)
       if (hx * hx + hz * hz > reach * reach) continue
       this.poseAt(i, t, _pose)
-      if (overFloe(plan, i, _pose, x, z)) return floeTopAt(plan, this.rideAt(i, t), i, _pose, x, z)
+      if (overFloe(plan, i, _pose, x, z)) return i
     }
-    return -Infinity
+    return -1
+  }
+
+  /** The top of the floe over (x, z), metres, as it lies now, or -Infinity where there is none: a place to set a vehicle down. */
+  topAt(x: number, z: number): number {
+    const i = this.over(x, z)
+    return i < 0 ? -Infinity : floeTopAt(this.plan, this.rideAt(i, this.now()), i, _pose, x, z)
+  }
+
+  private lampOn = -1
+  private readonly lampPose: FloePose = { x: 0, z: 0, yaw: 0 }
+  /** What `lampIce` gives back: the top of slab `lampOn`, carried on along its lean past the rim, and the metres to that rim. */
+  private readonly lampFace: LampIce = {
+    surfaceAt: (x, z) => floeTopAt(this.plan, this.ride, this.lampOn, this.lampPose, x, z),
+    edgeAt: (x, z) => Math.min(ICE_EDGE_FAR, insideFloe(this.plan, this.lampOn, this.lampPose, x, z)),
+  }
+  /** The slab under a lamp at (x, y, z), or null: its light lies on that slab and ends at its rim (lampIce.ts, #1233). Good until the next call. */
+  lampIce(x: number, y: number, z: number): LampIce | null {
+    const i = this.lampOn = this.over(x, z)
+    if (i < 0) return null
+    Object.assign(this.lampPose, _pose)
+    this.rideAt(i, this.now())
+    return y > this.lampFace.surfaceAt(x, z) ? this.lampFace : null
   }
 
   /**

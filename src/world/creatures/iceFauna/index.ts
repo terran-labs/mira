@@ -26,7 +26,9 @@ import * as THREE from 'three/webgpu'
 import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
 import type { Game } from '../../../core/Game'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree, overHorizon } from '../../curve'
 import { currentPlanet } from '../../planets'
@@ -36,7 +38,6 @@ import { hourWhere } from '../../sky/hourWhere'
 import { solarCoordinates, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../../sky/skyParams'
 import { LOOK_GLACIAL } from '../../terrain/glacialFields'
-import { SEA_ICE } from '../../terrain/palettes'
 import type { TerrainData } from '../../terrain/generate'
 import { subSeed } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
@@ -46,17 +47,20 @@ import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type
 import { BREATH_BURST, breathLife, WhaleBreath } from '../seaFauna/whaleBreath'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
-import { Sculpt, color, materials, mix, randomStream, type Coat } from '../worldFauna/sculpt'
+import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
+import { sealTrail } from './sealTrail'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhals, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
+import type { Arrival } from '../arrival'
+import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
+import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -64,6 +68,10 @@ export interface IceFaunaContext {
   game: Game
   sampler: Pick<HeightSampler, 'heightAt'>
   clear?: (x: number, z: number, radius: number) => boolean
+  /** The first view, where one file of penguins lives (#863). */
+  arrival?: Arrival
+  /** Every plant of the world, which that file keeps off. */
+  plants?: readonly WorldPlant[]
 }
 
 export interface IceFaunaHandle {
@@ -148,12 +156,20 @@ interface Animal<P> {
 }
 
 export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
+  return drain(iceFaunaSteps(ctx))
+}
+
+/** `createIceFauna`, an animal at a time (#866). Closed early, it takes back what it had made. */
+const iceFaunaSteps = (ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> => orTakenBack(made => build(made, ctx))
+
+function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> {
   const { game, data } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const group = new THREE.Group()
   group.name = 'Glacial fauna'
   scene.add(group)
+  made.drop = () => { scene.remove(group) }
 
   // The ice top follows the settled sea level: a changed level replans once.
   let plan!: IcePlan
@@ -162,23 +178,27 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
+  const settled = () => currentSeaLeads()?.sea ?? worldLavaAltitude.value
+  function* replan(): Generator<SliceStep, void> {
+    // Should the leads move between two pieces, `current` finds it and plans once more.
+    const leads = currentSeaLeads()
+    key = settled(); leadKey = seaLeadRevision()
+    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads)
+    // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+    crossings = planLeadCrossings(world, leads)
+    yield
+    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
+    yield
+    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+    pod = yield* planNarwhalsSteps(world, leads, data.cell)
+    leadsNow = leads
+  }
   const current = (): IcePlan => {
-    const ice = currentSeaLeads()?.sea ?? worldLavaAltitude.value
-    const rev = seaLeadRevision()
-    if (ice !== key || rev !== leadKey) {
-      key = ice; leadKey = rev
-      const leads = currentSeaLeads()
-      world = iceWorldOf(data, ctx.sampler, ice, ctx.clear, leads)
-      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-      crossings = planLeadCrossings(world, leads)
-      plan = planIce(world, crossings)
-      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-      pod = planNarwhals(world, leads, data.cell)
-      leadsNow = leads
-    }
+    if (settled() !== key || seaLeadRevision() !== leadKey) drain(replan())
     return plan
   }
-  current()
+  yield* replan()
+  yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
   // the skin palette's polished material for eyes, so the family adds exactly one material (the
@@ -186,6 +206,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   const skin = iceSkin(mobile)
   const fur = materials(mobile, true)
   const smoothBatch = new FaunaBatch(), furBatch = new FaunaBatch()
+  made.drop = () => { smoothBatch.dispose(); furBatch.dispose(); skin.dispose(); fur.dispose(); scene.remove(group) }
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
@@ -199,42 +220,35 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     group.add(holder)
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
+  const each = function* <T>(count: number, one: (i: number) => T): Generator<SliceStep, T[]> {
+    const all: T[] = []
+    for (let i = 0; i < count; i++) { all.push(one(i)); yield }
+    return all
+  }
   // Built once for the most the plan can hold, so a replanned world never builds in view.
   // Built for the most a crossing can hold, so leads planned anew never build in view.
-  const crossers: Animal<PenguinPose>[][] = Array.from({ length: LEAD_FILES }, (_, i) =>
+  const crossers: Animal<PenguinPose>[][] = yield* each(LEAD_FILES, i =>
     Array.from({ length: 8 }, (_, k) => make(buildPenguin, crossings[i]?.members[k]?.scale ?? 1, `Lead penguin ${i}.${k}`, newPenguinPose(), true)))
   // The narwhal pod: three adults and a calf, on the ice skin.
-  const narwhals: Animal<WhalePose>[] = [0, 1, 2, 3].map(m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
+  const narwhals: Animal<WhalePose>[] = yield* each(4, m => make(buildNarwhal, pod?.members[m]?.scale ?? (m === 3 ? 0.55 : 1), `Narwhal ${m}`, newWhalePose(), true))
   // The slope files, seals and foxes likewise: a lead that opens or closes, or a settled sea, can
   // replan more of them than the first plan held (#1019). Sizes come from the first plan where it
   // has the animal; a later plan's own sizes do not rebuild anything. The budget test counts the maximum.
-  const penguins: Animal<PenguinPose>[][] = Array.from({ length: PENGUIN_FILES }, (_, i) =>
+  const penguins: Animal<PenguinPose>[][] = yield* each(PENGUIN_FILES, i =>
     Array.from({ length: PENGUIN_FILE_MOST }, (_, k) => make(buildPenguin, plan.files[i]?.members[k]?.scale ?? 1, `Penguin ${i}.${k}`, newPenguinPose(), true)))
-  const seals = Array.from({ length: SEALS }, (_, i) => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
+  const seals = yield* each(SEALS, i => make(buildSeal, plan.seals[i]?.scale ?? 1, `Weddell seal ${i}`, newSealPose()))
   for (const seal of seals) seal.root.userData.bellyShade = true
-  const foxes = Array.from({ length: FOXES }, (_, i) => [0, 1].map(w => make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred))).flat()
+  const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
-  // A seal's belly polishes a shallow track through the snow. It stays
-  // on the ice during the hitch, and uses the coat's warmed draw path.
-  const track = new THREE.Group()
-  track.name = 'Seal trail'
-  track.visible = false
-  track.userData.afloat = true
+  const track = sealTrail(mobile)
   group.add(track)
-  const trail = new Sculpt(smooth, track, 'Scoured ice')
-  const worn = color(SEA_ICE.scour), snow = color(SEA_ICE.floe)
-  trail.loft([
-    [-5.4,0,0,.009,.04], [-4.7,0,.04,.014,.37], [-3.4,0,.07,.011,.43],
-    [-2.2,0,.04,.013,.36], [-.7,0,-.03,.012,.41], [.5,0,0,.014,.43],
-    [1.8,0,.04,.01,.34], [3.4,0,-.02,.012,.36], [4,0,0,.008,.12],
-  ], (_p, _top, side) => mix(worn, snow, .2 + .8*side*side),
-  { rings: 10, nearRings: 12, steps: 1, near: true, fixedUp: [0,1,0] })
-  trail.finish()
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
-  smoothBatch.build(group, skin.fur, skin.polished, !mobile, footing)
-  furBatch.build(group, fur.fur, skin.polished, !mobile, footing)
+  yield
+  yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
+  yield* furBatch.buildSteps(group, fur.fur, skin.polished, !mobile, footing)
+  yield
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
-  for (const part of group.children) if (part.name.startsWith('Narwhal') || part.name.startsWith(track.name)) part.castShadow = false
+  for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
   markStaticCurveTree(group)
   // The great whales' own breath, one copy of it for both seas.
   const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
@@ -285,6 +299,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     yield* smoothBatch.warmMeshes(camera)
     yield* furBatch.warmMeshes(camera)
     yield mist.mesh
+    track.frustumCulled = false
+    yield track
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
@@ -335,7 +351,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
   /** Metres the ice stands above the level the plan was made for: 0 except while the sea glides (leadKeeper.ts). */
   let lift = 0
   /** Place, level and show one animal; false when it is out of range. */
-  const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number): boolean => {
+  const place = (a: Animal<unknown>, levels: readonly number[], reach: number, size: number, least = 0): boolean => {
     const b = a.body
     // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
     if (lift !== 0) {
@@ -348,7 +364,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     const d2 = dx * dx + dy * dy + dz * dz
     // Out of range, or down behind the planet's curve: from a driver's seat that hides the seals and narwhals past
     // about 170 m. Penguins and foxes are out of range before that.
-    a.root.visible = d2 < (levels[2] * reach) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
+    a.root.visible = d2 < Math.max(levels[2] * reach, least) ** 2 && !overHorizon(a.x, a.z, HORIZON_ROOM, b.y + HORIZON_ROOM)
     if (!a.root.visible) { releaseField(a); forget(a.notice); return false }
     a.root.userData.level = d2 > (levels[1] * reach) ** 2 ? 2 : d2 > (levels[0] * reach) ** 2 ? 1 : 0
     const stand = a.model.stand * a.root.children[0].scale.x
@@ -360,6 +376,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 
   const update = (seconds: number): void => {
     const p = current()
+    track.frustumCulled = true
     lift = seaLevel() - world.ice
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -386,12 +403,12 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     // Penguins: one slow visitor near a milling or dithering file gets looked at; one of the milling
     // birds gives the head-up display.
     for (let f = 0; f < penguins.length; f++) {
-      const file = p.files[f]
+      const file = p.files[f], least = file?.near ? ctx.arrival?.firstSight(NEAR_PENGUINS) : 0
       for (let m = 0; m < penguins[f].length; m++) {
         const a = penguins[f][m]
         if (!file || !file.members[m]) { hide(a); continue }
         penguinAt(file, m, world, shown, a.body, a.pose)
-        if (!place(a, PENGUIN_LEVELS, reach, size)) continue
+        if (!place(a, PENGUIN_LEVELS, reach, size, least)) continue
         const calm = a.body.act === 'mill' || a.body.act === 'dither' || a.body.act === 'wait'
         const who = calm ? slowVisitor(people, a.x, a.z) : undefined
         glance(a.notice, who && lookYaw(a, who.x, who.z, 1.2), dt)
@@ -473,7 +490,6 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       if (!place(a, SEAL_LEVELS, reach, size)) continue
       if (member.haulOut && a.root.userData.level < 2) {
         track.visible = true
-        track.userData.level = a.root.userData.level
         track.position.set(member.a[0] + (a.x - a.body.x), world.ice + lift, member.a[1] + (a.z - a.body.z))
         track.rotation.y = Math.atan2(-member.ha[1], member.ha[0])
       }
@@ -618,7 +634,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       current()
       return nextNarwhalMeeting(pod, data.size, now)
     },
-    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i]),
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + (i < 2 ? track.geometry.index!.count / 3 : 0)),
     // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
@@ -635,6 +651,10 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
       mist.dispose()
+      track.removeFromParent()
+      track.geometry.dispose()
+      track.material.dispose()
+      retire(track)
       smoothBatch.dispose()
       furBatch.dispose()
       skin.dispose()
@@ -654,5 +674,5 @@ export function activeIceFauna(): IceFaunaHandle | null { return active }
 export const ICE_FAMILY = {
   id: 'glacial-ice',
   matches: (data: Pick<TerrainData, 'settings'>): boolean => isGlacial(data),
-  create: (ctx: IceFaunaContext): IceFaunaHandle => createIceFauna(ctx),
+  create: iceFaunaSteps,
 } as const

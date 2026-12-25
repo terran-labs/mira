@@ -2,24 +2,39 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapDelta } from '../../shared/wrap'
+import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { BUGGY_EYE, BUGGY_REST, CHASE_STAND } from '../../src/core/chaseStand'
 import type { Game } from '../../src/core/Game'
 import { faunaRange } from '../../shared/faunaParams'
 import { presetCell, qualityProfile } from '../../src/core/quality'
 import { spaceBaseSolids } from '../../src/world/architecture/baseFootprint'
 import { Arrival, SHORT_DRIVE, type ArrivalAsk } from '../../src/world/creatures/arrival'
-import { createCast, type CastFamily } from '../../src/world/creatures/cast'
+import { besideResidents, createCast, type CastFamily } from '../../src/world/creatures/cast'
 import { planDrylands } from '../../src/world/creatures/drylandFauna/plan'
+import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
+import { ICE_FAMILY, iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { planIce } from '../../src/world/creatures/iceFauna/plan'
+import { newBody, newPenguinPose, penguinAt } from '../../src/world/creatures/iceFauna/pose'
+import { VOLCANIC_CAST } from '../../src/world/creatures/volcanicFauna'
+import { plantsLeaveBareForTortoises } from '../../src/world/creatures/volcanicFauna/leaveBare'
 import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
+import { newFamilyPose, volcanicPose } from '../../src/world/creatures/volcanicFauna/pose'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import type { Terrain } from '../../src/world/Terrain'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { FIRE_BANK_MARGIN, fireSites } from '../../src/world/terrain/fireFlora/layout'
-import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { animalGround, firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
@@ -38,8 +53,7 @@ function world(id: string, seed = SEED): WorldFaunaContext {
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), sea = worldLavaAltitude.value
   const home = (v: number) => wrapDelta(0, v, data.size)
   const rest = (x: number, z: number) => lavaSurfaceAt(data.lava, home(x), home(z), sea)
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), forest = forestOccupancy(data)
-  const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), clear = animalGround(data)
   const start = new Arrival(data, sampler, clear)
   camera.position.set(start.x, sampler.heightAt(start.x, start.z) + 2, start.z)
   camera.updateMatrixWorld()
@@ -62,6 +76,44 @@ function near(ctx: WorldFaunaContext, x: number, z: number, reach: number): Map<
   return found
 }
 
+// Penguins that the rule called seen stood behind a rise in the game: it had the camera 16 cm too high (25 December 2026).
+it('looks from where the chase camera rests behind a parked buggy', () => {
+  const camera = new THREE.PerspectiveCamera(80, 16 / 9, .1, 1000), object = new THREE.Object3D(), ridePosition = new THREE.Object3D()
+  object.position.y = BUGGY_REST
+  ridePosition.position.y = BUGGY_EYE
+  object.add(ridePosition)
+  object.updateMatrixWorld(true)
+  const chase = new ChaseCamera({ camera, input: { suspended: false } } as unknown as Game, { heightAt: () => 0 } as unknown as Terrain)
+  chase.setVehicle({ kind: 'buggy', object, ridePosition, body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
+  for (let i = 0; i < 120; i++) chase.update(1 / 60)
+  chase.dispose()
+  // This ground is flat for ever. On a planet the camera stands .05 m higher (`placeCurvedCamera`), which `Arrival` adds itself.
+  expect(camera.position.y).toBeCloseTo(CHASE_STAND.up, 2)
+  expect(Math.hypot(camera.position.x, camera.position.z)).toBeCloseTo(CHASE_STAND.behind, 2)
+})
+
+// The rule knows the camera's defaults behind a buggy, never a player's own: or two friends in one room would meet the animals in two places.
+it.each([['volcanic', 982014, VOLCANIC_CAST], ['ice', 526290, ICE_FAMILY]] as const)('%s %i has one home for a player in a buggy and a friend in a jet who changed every camera setting', (id, seed, family) => {
+  const home = (jet: boolean) => {
+    const ctx = world(id, seed), { camera } = ctx.game
+    if (jet) {
+      Object.assign(ctx.game, { player: { kind: 'jet', camOffset: 9, object: camera } })
+      camera.position.add(new THREE.Vector3(40, 30, -25))
+      camera.updateMatrixWorld()
+    }
+    const cast = createCast(ctx, [family])!, { taken } = cast.arrival
+    cast.dispose()
+    return taken
+  }
+  const settings = params.all().filter(p => p.def.id.startsWith('camera.')), before = settings.map(p => p.value), buggy = home(false)
+  try {
+    for (const { def } of settings) params.set(def.id, typeof def.default === 'number' ? (def.default === def.max ? def.min : def.max) ?? def.default : !def.default)
+    expect(params.get('camera.distance')?.value).not.toBe(params.get('camera.distance')?.def.default)
+    expect(buggy).toBeDefined()
+    expect(home(true)).toEqual(buggy)
+  } finally { settings.forEach((p, i) => params.set(p.def.id, before[i])) }
+}, 120_000)
+
 // Nobody finds room ahead of these starts. In the Desert it is all sand of 28 to 67 in 100. There somebody lives a short drive away.
 describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert', 90210], ['desert', 13], ['desert', 1009]] as const)('a start on %s, seed %i', (id, seed) => {
   it('has somebody living within a short drive', () => {
@@ -75,9 +127,8 @@ describe.each([['volcanic', 41], ['volcanic', 7], ['volcanic', 1009], ['desert',
 // Seeds 2 and 3 had a trunk, a cycad and rosettes in the bank the herd walked (25 December 2026).
 describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
   it('lives on a bank where no plant grows', () => {
-    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { lava, size } = data
-    const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
-    const plants = fireSites(sampler, (x, z) => lavaSurfaceAt(lava, x, z, sea), banks, FIRE_BANK_MARGIN).map(fireFootprint)
+    const { data, sampler, clear } = world('volcanic', seed), arrival = new Arrival(data, sampler, clear!), sea = worldLavaAltitude.value, { size } = data
+    const plants = firePlants(sampler, sea)
     expect(plants.length).toBeGreaterThan(100)
     const [a, b] = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, plants)!.groups[0].stops
     for (let t = 0; t <= 1; t += .1) for (const p of plants) {
@@ -85,6 +136,112 @@ describe.each([2, 3, 373048])('the herd on Fire, seed %i', seed => {
     }
   }, 60_000)
 })
+
+// Nobody saw the herd from the start on 41 worlds of 41 (25 December 2026): it stood behind the vehicle or a ridge. 982014 is the public Fire.
+it('Fire keeps its herd beside the vehicle in the first picture, off every plant, the lava and the way the vehicle drives off', () => {
+  const shown: number[] = []
+  for (const seed of [982014, 1, 2, 3, 41, 4242, 90210]) {
+    const { data, sampler, clear } = world('volcanic', seed), sea = worldLavaAltitude.value, { lava, size } = data
+    const land = (x: number, z: number) => sampler.heightAt(x, z)
+    const plants = firePlants(sampler, sea), arrival = new Arrival(data, sampler, clear!, plants)
+    const plan = planVolcanic(data, land, sea, clear, arrival, plants)!, { members, cycle } = plan.groups[0], frame = newFamilyPose()
+    if (!arrival.taken || arrival.taken.away > 38) continue
+    let seen = 0, moments = 0
+    const last = members.map(() => [NaN, NaN])
+    for (let t = 0; t < cycle; t += .5) {
+      let best = 0
+      for (let i = 0; i < members.length; i++) {
+        volcanicPose(plan, i, t, 12, land, frame)
+        const { x, z } = frame.body, { scale } = members[i].spec, where = `seed ${seed}, tortoise ${i} at ${t} s`
+        expect(arrival.open(x, z, 1.25), `${where} stands on the pad, a road, a building or the way ahead`).toBe(true)
+        expect(land(x, z), `${where} is in the lava`).toBeGreaterThan(lavaSurfaceAt(lava, x, z, sea))
+        for (const p of plants) if (Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) < p.reach + 1.25) expect.fail(`${where} walks through a plant`)
+        if (t) expect(Math.hypot(x - last[i][0], z - last[i][1]), `${where} jumped`).toBeLessThan(1)
+        last[i] = [x, z]
+        best = Math.max(best, arrival.points(x, z, 1.7 * scale, .6 * scale))
+      }
+      moments++
+      if (best >= 20) seen++
+    }
+    expect(seen / moments, `seed ${seed}: the share of the round in which one of them is made out`).toBeGreaterThan(.6)
+    shown.push(seed)
+  }
+  // How many other starts have one is reported, not held: tools/near-homes-report.ts.
+  expect(shown).toContain(982014)
+}, 120_000)
+
+// The glass country's plants (#1093) want the same ground beside the start. 1 has no room in the first picture, so its herd lives further off.
+it.each([982014, 4242, 1])('Fire %i keeps its herd in the same place when plants grow on all the ground that is not left bare for them', seed => {
+  const { data, sampler, clear } = world('volcanic', seed), sea = worldLavaAltitude.value, { size } = data, plants = firePlants(sampler, sea)
+  const home = (all: typeof plants) => {
+    const arrival = new Arrival(data, sampler, clear!, all), plan = planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, clear, arrival, all)
+    return { arrival, plan }
+  }
+  const { arrival, plan } = home(plants), bare = plantsLeaveBareForTortoises(data, sampler, sea, clear!, plants), more = [...plants], [a, b] = plan!.groups[0].stops
+  for (const [cx, cz] of [[arrival.x, arrival.z], [(a.x + b.x) / 2, (a.z + b.z) / 2]]) for (let i = -45; i <= 45; i += 1.5) for (let j = -45; j <= 45; j += 1.5) {
+    const x = cx + i, z = cz + j, reach = .9
+    if (bare.every(c => Math.hypot(wrapDelta(c.x, x, size), wrapDelta(c.z, z, size)) >= c.radius + reach)) more.push({ x, z, reach, trunkRadius: 0 })
+  }
+  expect(more.length - plants.length, 'plants added').toBeGreaterThan(1000)
+  expect(home(more).plan).toEqual(plan)
+  // Low plants may fill the way to them. Where the herd is seen, there is such a way, and it starts under the camera.
+  const walk = bare.filter(c => c.radius > 5), lines = bare.filter(c => c.radius <= 5), seen = Boolean(arrival.taken && arrival.taken.away <= 38)
+  expect(walk.every(c => c.under === 0)).toBe(true)
+  expect(lines.length > 0).toBe(seen)
+  for (const c of lines) expect(Number.isFinite(c.under) && c.under >= 0, `${c.under} m`).toBe(true)
+  if (seen) expect(Math.max(...lines.map(c => c.under))).toBeGreaterThan(1.5)
+}, 60_000)
+
+// The nearest file lived 380 to 1100 m from the start of the public Glacial, 526290 (25 December 2026).
+it('Glacial brings its last file of penguins beside the vehicle, and moves nobody else', () => {
+  const shown: number[] = []
+  for (const seed of [526290, SEED, 1, 4242, 90210]) {
+    applyPlanet('ice', seed)
+    snapSeaLevel()
+    const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper(), { size } = data
+    keeper.sync(data, 1, true)
+    const leads = keeper.plan, forest = forestOccupancy(data), plants = planGlacialFlora(sampler).map(glacialFootprint)
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
+    const { clear } = besideResidents({ data, clear: (x, z, r) => !forest.overlaps(x, z, r) } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
+    const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
+    const meet = () => { const arrival = new Arrival(data, sampler, (x, z, r) => !forest.overlaps(x, z, r), plants); return { arrival, plan: planIce(ice, crossings, arrival, plants) } }
+    const before = planIce(ice, crossings), { arrival, plan } = meet()
+    expect(meet().plan, 'the same for everybody').toEqual(plan)
+    // Again on the same arrival, as when a lead opens.
+    expect(planIce(ice, crossings, arrival, plants)).toEqual(plan)
+    expect(plan.files.slice(0, -1)).toEqual(before.files.slice(0, -1))
+    expect([plan.seals, plan.foxes, plan.files.length]).toEqual([before.seals, before.foxes, before.files.length])
+    const file = plan.files[plan.files.length - 1]
+    if (!file.near) { expect(file).toEqual(before.files[before.files.length - 1]); continue }
+    shown.push(seed)
+    expect(file.members).toEqual(before.files[before.files.length - 1].members)
+    expect(arrival.taken!.away).toBeLessThanOrEqual(90)
+    const body = newBody(), pose = newPenguinPose(), { x: mx, z: mz } = arrival.taken!, [dx, dz] = file.down
+    let seen = 0, moments = 0
+    const last = file.members.map(() => [NaN, NaN])
+    for (let t = 0; t < file.period; t += .1) {
+      let some = false
+      for (let m = 0; m < file.members.length; m++) {
+        penguinAt(file, m, ice, t, body, pose)
+        const { x, z } = body, where = `seed ${seed}, penguin ${m} at ${t.toFixed(1)} s (${body.act})`, px = wrapDelta(mx, x, size), pz = wrapDelta(mz, z, size)
+        if (Math.abs(px * dx + pz * dz) > 9.2 || Math.abs(pz * dx - px * dz) > 4.5) expect.fail(`${where} left its ground`)
+        if (!arrival.open(x, z, .3)) expect.fail(`${where} stands on the pad, a road, a building or the way ahead`)
+        if (leadEdgeAt(leads, x, z) < 0) expect.fail(`${where} is over open water`)
+        if (!clear!(x, z, .2)) expect.fail(`${where} is in something solid or on the residents' ground`)
+        for (const p of plants) if (Math.hypot(wrapDelta(p.x, x, size), wrapDelta(p.z, z, size)) < p.reach) expect.fail(`${where} is in a plant`)
+        for (const home of homes) if (home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius) expect.fail(`${where} is at the Yeti's or the bears'`)
+        if (t && Math.hypot(x - last[m][0], z - last[m][1]) > 1) expect.fail(`${where} jumped`)
+        last[m] = [x, z]
+        if (!some && arrival.points(x, z, .7, .35) > 0) some = true
+      }
+      moments++
+      if (some) seen++
+    }
+    expect(seen / moments, `seed ${seed}: the share of the round in which half of one of them at least is in the picture`).toBeGreaterThan(.8)
+  }
+  // How many other starts have one is reported, not held: tools/near-homes-report.ts.
+  expect(shown).toContain(526290)
+}, 240_000)
 
 // The last Desert has room only past the first dunes, 48 m along the view.
 describe.each([['desert', SEED], ['desert', 100028], ['badlands', SEED], ['swamp', SEED]] as const)('the first animal on %s, seed %i', (id, seed) => {
@@ -131,8 +288,8 @@ describe.each([['volcanic', 107947, /^Basalt tortoise \d$/], ['volcanic', SEED, 
     const ctx = world(id, seed), cast = createCast(ctx)!, { arrival } = cast, { camera, scene } = ctx.game, { taken } = arrival
     expect(taken, 'somebody lives in the first view').toBeDefined()
     // Where the camera of a parked buggy stands.
-    const x = arrival.x - 9.25 * arrival.hx, z = arrival.z - 9.25 * arrival.hz
-    camera.position.set(x, ctx.sampler.heightAt(arrival.x, arrival.z) + 2.54, z)
+    const x = arrival.x - CHASE_STAND.behind * arrival.hx, z = arrival.z - CHASE_STAND.behind * arrival.hz
+    camera.position.set(x, ctx.sampler.heightAt(arrival.x, arrival.z) + CHASE_STAND.up, z)
     camera.updateMatrixWorld()
     const at = new THREE.Vector3(), family: THREE.Object3D[] = []
     scene.traverse(o => {

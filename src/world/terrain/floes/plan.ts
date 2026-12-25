@@ -13,6 +13,7 @@
  * the same candidates. Where a floe is at a given moment (floePoseAt) uses sine and cosine of the
  * room clock; engines may differ there in the last bit, which moves nothing a player could see.
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../noise'
 import { FLOE_SHAPES } from './shape'
 
@@ -93,6 +94,12 @@ const wrapDelta = (d: number, size: number): number => d - size * Math.round(d /
  */
 export function planFloes(seed: number, size: number, sea: number, sites: readonly FloeSite[],
   deep: (x: number, z: number, depth: number) => number, o: FloeOptions): FloePlan {
+  return drain(planFloesSteps(seed, size, sea, sites, deep, o))
+}
+
+/** `planFloes` in pieces, a floe at a time, for the start behind a lobby that keeps moving (#866). */
+export function* planFloesSteps(seed: number, size: number, sea: number, sites: readonly FloeSite[],
+  deep: (x: number, z: number, depth: number) => number, o: FloeOptions): Generator<SliceStep, FloePlan> {
   const s = subSeed(seed, 0x1019)
   const giantR = Math.max(MIN_RADIUS, o.giant / 2)
   const rows: number[][] = []
@@ -114,6 +121,7 @@ export function planFloes(seed: number, size: number, sea: number, sites: readon
     if (nCaps === 0) continue
     const want = Math.min(site.count, MAX_FLOES - rows.length)
     for (let f = 0; f < want; f++) {
+      yield
       // Sizes by rank: in a basin about one in five is a giant, two in five mediums, the rest small.
       const rank = site.kind === 'lead' ? 0.4 : f / Math.max(1, want)
       const pick = unit(hash2(si * 131 + f, 7, s))

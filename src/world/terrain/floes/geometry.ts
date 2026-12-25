@@ -3,9 +3,10 @@
  * The cap stays on the driving plane, with the sea at -FLOE_FREEBOARD. All three builds share
  * the broken edge's landmarks. Closer views resolve the smaller chips between them.
  */
+import { drain, type SliceStep } from '../../../core/sliced'
 import { rng } from '../noise'
 import { FLOE_FREEBOARD, FLOE_THICKNESS, floeKeelDepth } from './plan'
-import { floeOutline } from './shape'
+import { FLOE_SHAPES, floeOutline } from './shape'
 
 export const FLOE_LODS = 3
 const W = FLOE_FREEBOARD, T = FLOE_THICKNESS
@@ -98,6 +99,18 @@ function snowCap(pos: number[], band: number[], idx: number[], corners: number, 
 // Each interval in the index buffer reuses the same walls. A draw can
 // switch caps under load without constructing or uploading a new mesh.
 export const CAP_RADII = [7.2, 10.4, 15.6, 20.8, 31.2, 41.6, 72.8]
+
+/** Every build the game draws, by level of detail and then outline, as Floes takes them. One a piece. */
+export function* floeBuildSteps(): Generator<SliceStep, FloeMeshData[]> {
+  const builds: FloeMeshData[] = []
+  for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
+    builds.push(buildFloeGeometry(shape, lod, CAP_RADII))
+    yield
+  }
+  return builds
+}
+/** The same, all at once. */
+export const floeBuilds = (): FloeMeshData[] => drain(floeBuildSteps())
 
 /** Build one outline at one level of detail, for one size or for an instanced draw. */
 export function buildFloeGeometry(shape: number, lod: number, radius: number | readonly number[] = 40): FloeMeshData {
