@@ -489,8 +489,8 @@ async function main(): Promise<void> {
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
-    const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
-    game.add({ update: afterCamera, prepareWorldCapture: afterCamera }, 'Terrain after camera')
+    const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)
+    game.add({ update: (_dt, share) => afterCamera(share), prepareWorldCapture: () => afterCamera() }, 'Terrain after camera')
 
     // The start screen collects the name and unlocks audio. Networking joins on Play so the
     // room sees the chosen name. ?autoplay=1 skips the screen for automated checks.
