@@ -18,7 +18,7 @@ import { lowSunGrade, luminance, moonAmount, nightAmount, smoothstep, sunE, sunl
 import { NIGHT_SKY_DIR_Y, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from '../sky/starlightNight'
 import { CAVE_MIN_EDGE, CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../terrain/caves/skyAccessParams'
 import { paletteFor } from '../terrain/palettes'
-import { greyGrade, worldGrade } from './farGrade'
+import { greyGrade, shownTone, worldGrade } from './farGrade'
 
 /** The low sun's share in the sky's fill: the game's own number (`Environment.ts`). */
 const LOW_SUN_FILL = 0.45
@@ -117,7 +117,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   for (let i = 0; i < 3; i++) under[i] = under[i] * (1 - 0.5 * Math.min(1, bounce)) + albedo[i] * keyLight[i] * up
   // The least open ground shows after dark (`skyAccessNodes.ts` `openGroundMinimumRadiance`), through that
   // world's own grade: the picture is bent to show it (`farGrade.ts`).
-  const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain))) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
+  const least = night * exposedForShown(openGroundTarget(Number(nightGroundMinimum.value), Number(caveMinimum.value)), greyGrade(worldGrade(world.kind, world.look, world.plain)), shownTone(world.plain)) / (CAVE_MIN_EDGE * Math.max(exposure, 0.02))
   // Cloud, as the game lights its flat clouds (`AlienSkyMesh.ts` `flatCloudShadeF16`): by day the sky behind
   // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
   // behind them, the land's own fill and a little starlight; each in that world's cloud colours. The

@@ -196,3 +196,5 @@ export function gradeCube(id: number, here: Grade, there: Grade, out: Float32Arr
 
 /** The tone map in force, by the number `post.toneMap` gives it. */
 export const frameTone = (): number => Math.round(own('post.toneMap', AGX))
+/** The curve on screen, as `skyAccessParams.ts` `liveTone` has it: the renderer's own where no post chain grades the frame. */
+export const shownTone = (plain = false): number => (plain || !own('post.on', 1) ? ACES : frameTone())
