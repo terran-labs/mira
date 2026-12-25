@@ -55,7 +55,7 @@ import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMee
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import { MEET_BIG, type Whereabouts } from '../meet'
+import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -105,6 +105,8 @@ const SMALL_KEEP = 5
  * lies, and the seal from its nose to the tips of its hind flippers.
  */
 const PENGUIN_TALL = .7, SEAL_TALL = .76, SEAL_LONG = 2.85
+/** And an Arctic fox to the tips of its ears, on its feet. */
+const FOX_TALL = .445
 /** How long a parked visitor is kept off the way the penguins walk, seconds, and how often that way is asked. */
 const FILE_WAY = 60, FILE_WAY_STEP = 2
 /**
@@ -615,8 +617,28 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         const way = [0, .5, 1].map(k => ({ x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k }))
         return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
       }
-      if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
-      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
+      // `arctic-fox` is the first of the pair, and `arctic-fox:1` the other. They follow the penguins home.
+      const fox = memberOf(animal, 'arctic-fox'), round = p.foxes[0], led = round && p.files[round.file]
+      if (fox !== undefined && fox < 2 && led) {
+        const pose = newFoxPose(), place = (m: 0 | 1, at: number) => {
+          foxAt(round, led, m, world, at, body, pose)
+          return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), tall: FOX_TALL * round.scales[m] }
+        }
+        const which = fox ? 1 : 0, here = place(which, t)
+        if (!Number.isFinite(here.x + here.y + here.z)) return undefined
+        return {
+          ...here, keep: SMALL_KEEP, herd: [place(which ? 0 : 1, t)],
+          about: () => {
+            const way: { x: number; z: number }[] = [], bird = newPenguinPose()
+            for (let s = 0; s <= FILE_WAY; s += FILE_WAY_STEP) {
+              way.push(place(0, t + s), place(1, t + s))
+              for (let m = 0; m < led.members.length; m++) { penguinAt(led, m, world, t + s, body, bird); way.push({ x: body.x, z: body.z }) }
+            }
+            return { home: here.x, way }
+          },
+        }
+      }
+      if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod cruises three metres down and shows itself for seconds in many minutes: when its two adults cross tusks at the
         // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
         // time, and at the lead's next breath when it is not. Nothing is moved: these are the plan's own places.
@@ -630,7 +652,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
-      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'arctic-fox' ? { keep: SMALL_KEEP } : {}) }
+      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
     },
     nextNarwhalMeeting(now) {
       current()

@@ -248,14 +248,27 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   return {root,model,stance:p,pose:graze ? (frame: Moment) => { graze(frame); model.pose(p,frame.now) } : pose}
 }
 
+/**
+ * Where heron `i` wades at any second of the round, while it is not away on a capybara's back: for its pose, and for a link that
+ * opens beside it (meet.ts). Returns the heading it is drawn with.
+ */
+export function heronPlace(plan: MirePlan, i: number) {
+  // The wading heron may keep ground of its own in the first view of the start (#863).
+  const bank = i && plan.rise ? plan.rise : plan.bank, base = Math.atan2(bank.dz,bank.dx)
+  return (second: number, out: Site) => {
+    const t = mod(second+35*i,ROUND)
+    bankPoint(bank,bank.wades[i],edge(i)+1.4*(rise(t,6,19)-rise(t,33,46))-.7,out)
+    return -base-Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
+  }
+}
+
 export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typeof capybara>) {
   const root = new Group()
   root.rotation.order = 'YXZ'
   root.name = i ? 'Wading heron' : 'Visiting heron'
   const model = greatBlueHeron(ctx,root)
-  // The wading heron may keep ground of its own in the first view of the start (#863).
-  const bank = i && plan.rise ? plan.rise : plan.bank
-  const base = Math.atan2(bank.dz,bank.dx)
+  const bank = i && plan.rise ? plan.rise : plan.bank, base = Math.atan2(bank.dz,bank.dx)
+  const wading = heronPlace(plan,i)
   const p: HeronPose = { spread:0, flex:0, tuck:0, flap:0, dihedral:.1, tail:0, tailTwist:0, tailPitch:0,
     headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0,stretch:0 }
   const perch = new Vector3(), shift = new Vector3(), ride = new Quaternion()
@@ -271,13 +284,11 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   function pose(frame: Moment) {
     const t = mod(frame.t+35*i,ROUND)
     const forward = rise(t,6,19), back = rise(t,33,46)
-    const v = edge(i)+1.4*(forward-back)-.7
-    bankPoint(bank,bank.wades[i],v,root.position)
+    const yaw = wading(frame.t,root.position), angle = -base-yaw
     root.position.y = frame.ground(root.position.x,root.position.z)
     const visit = i ? 0 : visitAt(t)
     const flight = 4*visit*(1-visit)
-    const angle = Math.PI*(.5-rise(t,25,31)+rise(t,48,54))
-    root.rotation.set(0,-base-angle,0)
+    root.rotation.set(0,yaw,0)
     p.prints = visit===1 ? seated : prints
     if (visit<1) {
       // Take the mud prints at the wading spot, before lifting the bird.
