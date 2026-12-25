@@ -69,8 +69,29 @@ async function reachableWorld(page, kind, preferred, excluded) {
 
 const views = [
   { name: 'desktop', viewport: { width: 1280, height: 800 } },
-  { name: 'phone', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+  // The phone reads its names at one heading. Left alone the view drifts (Galaxy.ts, 0.018 radians a
+  // second), so the check used to look wherever the lobby had turned to when loading ended.
+  { name: 'phone', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, heading: { yaw: 4.1343, pitch: 0.349 } },
 ]
+/** How long a settled view has to show every name: a name waits while its neighbours move and fade. */
+const NAME_WAIT_MS = 5000
+
+/** Hold the lobby's view at one heading, through its own drift, until releaseHeading. */
+async function holdHeading(page, { yaw, pitch }) {
+  const frame = await page.evaluate(({ yaw, pitch }) => {
+    const { galaxy } = window.mira.shell
+    const hold = () => {
+      for (const [axis, to] of [[galaxy.swingYaw, yaw], [galaxy.swingPitch, pitch]]) Object.assign(axis, { aim: to, view: to, aimSpeed: 0, viewSpeed: 0 })
+    }
+    hold()
+    window.__heading = setInterval(hold, 8)
+    galaxy.refreshCaptions()
+    return galaxy.frames
+  }, { yaw, pitch })
+  // Two frames on, the names are being placed for this heading and not for the one before it.
+  await page.waitForFunction(frame => window.mira.shell.galaxy.frames > frame + 1, frame)
+}
+const releaseHeading = page => page.evaluate(() => clearInterval(window.__heading))
 
 const planetEntry = page => page.locator('.planet-card.is-pinned.is-shown .pc-enter')
 
@@ -695,7 +716,7 @@ async function verifyLobbySpotlight(view) {
 }
 
 try {
-  for (const view of views) {
+  for (const { heading, ...view } of views) {
     const context = await browser.newContext(view), page = await context.newPage()
     page.on('pageerror', e => errors.push(`${view.name}: ${e.message}`)); page.on('console', m => { if (m.type() === 'error') errors.push(`${view.name}: ${m.text()}`) })
     await page.goto(`${base}?room=galaxy-${view.name}-${Date.now()}`, { waitUntil: 'load' })
@@ -763,6 +784,10 @@ try {
         captions: chips.map(chip => ({ id: chip.dataset.world, class: chip.className, opacity: getComputedStyle(chip).opacity, visibility: getComputedStyle(chip).visibility })) }
       return { open: document.querySelector('.mira-shell').classList.contains('galaxy-open'), live: galaxy.live, view, labels, suppressed, required, seats, ids: chips.map(chip => chip.dataset.world), geometry, moving, detail }
     })
+    if (heading) {
+      await page.waitForFunction(() => !window.mira.shell.galaxy.opening && !document.documentElement.dataset.opening, null, { timeout: 30000 })
+      await holdHeading(page, heading)
+    }
     let first, previous, settledAt = 0
     const started = Date.now(), settleDeadline = started + 30000
     for (;;) {
@@ -774,17 +799,22 @@ try {
       if (!settledAt && opened && first.labels.length > 0 && previous?.geometry === first.geometry && first.moving.length === 0) settledAt = Date.now()
       previous = first
       if (settledAt) {
-        // Then wait past Shell's CAPTION_SHOW_HOLD_MS reveal hold for captions unblocked when opening skips.
+        // Then wait past Shell's holds: CAPTION_SHOW_HOLD_MS for a name whose place has just come
+        // free, and the fades of the neighbours it waits for.
         const missingNow = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
-        if (first.required.length > 0 && (missingNow.length === 0 || Date.now() - settledAt >= 1000)) break
+        if (first.required.length > 0 && (missingNow.length === 0 || Date.now() - settledAt >= NAME_WAIT_MS)) break
       }
-      assert.ok(Date.now() < settleDeadline, `${view.name}: gave up after 30 s waiting for a settled view with captions after opening: ${JSON.stringify({ moving: first.moving, ...first.detail })}`)
+      assert.ok(Date.now() < (settledAt ? settledAt + 2 * NAME_WAIT_MS : settleDeadline), `${view.name}: gave up after 30 s waiting for a settled view with captions after opening: ${JSON.stringify({ moving: first.moving, ...first.detail })}`)
       await page.waitForTimeout(50)
     }
     assert.equal(first.open, true); assert.equal(first.live, true)
     const planets = await page.evaluate(() => window.mira.planets.lobbyOrbitPlanets().map(p => p.id))
     assert.deepEqual(planets.filter(id => !first.ids.includes(id)), [], `${view.name}: a caption for each recipe`)
     assert.ok(first.required.length, `${view.name}: the default arrival has reachable, unoccluded discs`)
+    if (heading) {
+      assert.ok(Math.abs(first.detail.yaw - heading.yaw) < 0.01 && Math.abs(first.detail.pitch - heading.pitch) < 0.01,
+        `${view.name}: the names are read at the held heading: ${JSON.stringify(first.detail)}`)
+    }
     const missing = first.required.filter(place => !first.labels.some(label => label.id === place.id && label.name))
     assert.deepEqual(missing, [], `${view.name}: every reachable, unoccluded planet disc has a visible name (unless discs overlap): ${JSON.stringify({ settledAfterMs: settledAt - started, ...first.detail })}`)
     for (const { id, rows } of first.labels) {
@@ -803,6 +833,10 @@ try {
       assert.deepEqual(item.fallback, { disabled: false, tabIndex: 0, pointerEvents: 'none' }, `${view.name}: suppressed ${item.id} has an active keyboard fallback`)
     }
     await page.screenshot({ path: `${out}/${view.name}-home.png` })
+    if (heading) {
+      console.log(`${view.name}: at yaw ${first.detail.yaw.toFixed(4)}, tilt ${first.detail.pitch.toFixed(4)}, named ${first.labels.map(label => label.id).join(', ')}; required ${first.required.map(place => place.id).join(', ')}`)
+      await releaseHeading(page)
+    }
     // Dragging empty space swings the view: the worlds move across the screen.
     const before = await page.evaluate(() => {
       const { galaxy } = window.mira.shell

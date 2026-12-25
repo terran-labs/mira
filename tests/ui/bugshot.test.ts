@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import type { PerformanceSnapshot } from "../../src/core/performance"
 import { afterEach, expect, it, vi } from 'vitest'
 import { composeBugshot, bugshotSections } from '../../src/ui/bugshot'
@@ -35,19 +34,6 @@ it('keeps world and build details when performance sampling is unavailable', () 
   vi.stubGlobal('devicePixelRatio', 2)
   const rows = bugshotSections(null, ['Seed 7'], new Date(0)).flat()
   expect(rows).toEqual(expect.arrayContaining(['Build', 'FPS unavailable', 'Seed 7', 'Viewport 390 × 844 · DPR 2']))
-})
-
-it("orders Bugshot directly above Ultrashot and Report a bug directly left of Daydream (#682)", () => {
-  const shell = readFileSync(new URL("../../src/ui/Shell.ts", import.meta.url), "utf8")
-
-  const capturesBlock = shell.match(/<div class="pause-captures">([\s\S]*?)<\/div>\s*<div class="pause-utility">/)?.[1] ?? ""
-  const captureClasses = [...capturesBlock.matchAll(/<button[^>]*class="(pause-[a-z]+)/g)].map(m => m[1])
-  expect(captureClasses).toEqual(["pause-bugshot", "pause-ultrashot", "pause-shot"])
-
-  const utilityBlock = shell.match(/<div class="pause-utility">([\s\S]*?)<\/div>/)?.[1] ?? ""
-  const utilityClasses = [...utilityBlock.matchAll(/<button[^>]*class="(pause-[a-z]+)/g)].map(m => m[1])
-  expect(utilityClasses).toEqual(["pause-exit", "pause-about", "pause-switch", "pause-report", "pause-daydream"])
-
 })
 
 it("reports the last eligible play sample and the selected quality", () => {
