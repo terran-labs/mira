@@ -96,7 +96,7 @@ import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '..
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
 import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/gear/thunderRules'
 import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/gear/pester/params'
-import { portalAllowed } from '../src/gear/portal/params'
+import { portalAllowed, portalRange, portalReach } from '../src/gear/portal/params'
 import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/gear/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
@@ -399,6 +399,10 @@ function leewaySpeed(v: readonly number[]): number {
 
 /** The most of a sender's own reported speed that counts toward its fling limit, m/s. */
 const YOINK_OWN_SPEED = 60
+/** Metres from a vehicle's centre to its muzzle, plus how far a portal stands off the spot aimed at, with room to spare. */
+const PORTAL_PLACE_SLACK_M = 15
+/** Seconds of the owner's own travel allowed on top of their last state's age: over twice the slowest send interval. */
+const PORTAL_PLACE_SLACK_S = 0.5
 /** At most one relayed push per rammer and rammed player in this time. */
 const SHOVE_REPEAT_MS = 500
 /** How long a player's top speed is remembered for bounding its push. */
@@ -2394,6 +2398,19 @@ export class Room {
     for (const p of this.players.values()) this.clearPortals(p, announce)
   }
 
+  /**
+   * Could the owner's own tool have placed a portal at `p`? Its reach is the room's setting, measured
+   * round the wrap from their last state, plus what they can have travelled since it. A player the
+   * room has not seen anywhere yet reaches nothing.
+   */
+  private portalInReach(owner: Player, p: readonly number[], now: number): boolean {
+    const st = owner.lastState
+    if (!st) return false
+    const since = Math.min(RESPONDING_MS, Math.max(0, now - owner.lastStateAt)) / 1000
+    const travelled = leewaySpeed(st.v) * (since + PORTAL_PLACE_SLACK_S)
+    return this.dist(p, st.p) <= portalReach(this.paramNumber(portalRange.def)) + PORTAL_PLACE_SLACK_M + travelled
+  }
+
   /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
   private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
     if (!raw || typeof raw !== 'object' || player.heldUntil) return
@@ -2403,8 +2420,6 @@ export class Room {
     }
     if (!this.paramBool(portalAllowed.def)) return
     if (raw.slot !== 0 && raw.slot !== 1) return
-    const now = this.now()
-    if (now - player.lastPortalAt < 150) return
     const isVec = (v: unknown): v is [number, number, number] =>
       Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
     if (!isVec(raw.p) || !isVec(raw.n) || !isVec(raw.up)) return
@@ -2417,6 +2432,13 @@ export class Room {
     // Reject degenerate collinear frames where cross(up, n) collapses to zero on receivers.
     if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
     const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
+    const now = this.now()
+    if (now - player.lastPortalAt < 150 || !this.portalInReach(player, p, now)) {
+      // The owner's client opened it as it was placed. Tell it, or it stays open for them alone.
+      const held = player.portals[raw.slot]
+      this.sendTo(peer, { type: 'portal-refused', slot: raw.slot, p, held: held && { p: held.p, n: held.n, up: held.up } })
+      return
+    }
     const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
     player.portals[raw.slot] = entry
     player.lastPortalAt = now

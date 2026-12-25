@@ -3232,6 +3232,9 @@ export class NetClient implements System {
       case 'portal':
         if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
         break
+      case 'portal-refused':
+        this.portals?.refused(msg.slot, msg.p, msg.held)
+        break
       case 'unhook':
         // The player our cord (or our bot's) is tied to asked to be let go. The room checked it.
         if (msg.owner === this.id) this.bungee.letGo('unhooked')
