@@ -80,8 +80,8 @@ function invited(...of: Parameters<typeof company>) {
   return c
 }
 const FREE = { trip: false, holds: false }
-/** Parts all round the cave, shoulder to shoulder. */
-const RING = Array.from({ length: 64 }, (_, i) => part(85 * Math.sin(i * Math.PI / 32), -110 + 85 * Math.cos(i * Math.PI / 32)))
+/** Parts all round the cave, shoulder to shoulder, and clear of the seam 200 m out: a search that began in one would step off it to either side. */
+const RING = Array.from({ length: 64 }, (_, i) => part(70 * Math.sin(i * Math.PI / 32), -110 + 70 * Math.cos(i * Math.PI / 32)))
 
 describe('a gathering in a cave', () => {
   it('is reached round a base that stands between', () => {
