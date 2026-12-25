@@ -11,18 +11,23 @@
  *  - The sedge tussocks keep the cover's own height cap, draw a far cheaper shape in the distance and
  *    stop at the top of their band. A failure means a shore view that costs many times its budget,
  *    or a plant a vehicle should have met standing in its way.
+ *  - When the sea moves, the reeds are planted again along the new shore. A failure means a player who
+ *    raises the Mire's water sees its reed beds drowned where the old shore was, and none at the new one.
  */
+import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { mireReedHeight, mireWetland } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, MIRE_REED_BAND, MIRE_REED_SLOTS, MIRE_TUSSOCK_BAND, MIRE_TUSSOCK_SLOTS, type Ground, type Plant } from '../../src/world/terrain/flora'
-import { layerShapes } from '../../src/world/terrain/groundcover'
+import { GroundCover, layerShapes } from '../../src/world/terrain/groundcover'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { seaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { sharedTerrain } from './sharedTerrain'
 
 const saved = params.snapshot('all')
-afterEach(() => { params.applySnapshot(saved) })
+afterEach(() => { params.applySnapshot(saved); snapSeaLevel() })
 
 const triangles = (g: { index: { count: number } | null; getAttribute(name: string): { count: number } }) =>
   (g.index ? g.index.count : g.getAttribute('position').count) / 3
@@ -112,5 +117,56 @@ describe('the Mire wetland look (#919)', () => {
     // Inside a stand some cells hold a tussock and some are bare mud.
     expect(grown).toBeGreaterThan(400)
     expect(grown).toBeLessThan(3600)
+  })
+
+  it('plants the reeds again along the new shore when the sea moves', () => {
+    applyPlanet('swamp', 1, { source: 'preset' })
+    params.set(mireWetland.def.id, 1, 'preset')
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const sampler = new HeightSampler(data)
+    const RISE = 1
+    const before = seaLevel(), after = before + RISE
+    // A camera on a flat with plenty of ground in the reeds' band at both water levels.
+    const n = data.resolution, half = data.size / 2, reach = Math.max(1, Math.round(30 / data.cell))
+    const inBand = (y: number, sea: number) => y > sea - MIRE_REED_BAND.wade && y < sea + MIRE_REED_BAND.top
+    let best = 0, eye = { x: 0, z: 0 }
+    for (let iz = reach; iz < n - reach; iz += reach) for (let ix = reach; ix < n - reach; ix += reach) {
+      let low = 0, high = 0
+      for (let dz = -reach; dz <= reach; dz += 2) for (let dx = -reach; dx <= reach; dx += 2) {
+        const y = data.heights[(iz + dz) * n + ix + dx]
+        if (inBand(y, before)) low++
+        if (inBand(y, after)) high++
+      }
+      if (Math.min(low, high) > best) { best = Math.min(low, high); eye = { x: ix * data.cell - half, z: iz * data.cell - half } }
+    }
+    expect(best).toBeGreaterThan(0)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    camera.position.set(eye.x, before + 2, eye.z)
+    const cover = new GroundCover(scene, sampler, camera)
+    cover.setLevel(2)
+    cover.sliceMs = Infinity
+    /** The height of every reed tussock drawn round the camera. */
+    const reeds = (): number[] => {
+      for (let i = 0; i < 200; i++) { cover.update(); if (cover.stats().settled) break }
+      const beds = (cover as unknown as { layers: { meshes: THREE.Mesh[] }[] }).layers[4]
+      const out: number[] = []
+      for (const mesh of beds.meshes) {
+        const g = mesh.geometry as THREE.InstancedBufferGeometry
+        const o = g.getAttribute('aOrigin'), p = g.getAttribute('aParam')
+        for (let k = 0; k < g.instanceCount; k++) if (p.getY(k) > 0) out.push(o.getY(k))
+      }
+      return out
+    }
+    const first = reeds()
+    expect(first.length).toBeGreaterThan(0)
+    for (const y of first) expect(inBand(y, before - 0.1) || inBand(y, before + 0.1)).toBe(true)
+    params.set(worldLavaAltitude.def.id, after, 'preset')
+    snapSeaLevel()
+    const second = reeds()
+    expect(second.length).toBeGreaterThan(0)
+    // None is left standing where the old shore was, now deep under the water.
+    for (const y of second) expect(inBand(y, after - 0.1) || inBand(y, after + 0.1)).toBe(true)
+    cover.dispose()
   })
 })

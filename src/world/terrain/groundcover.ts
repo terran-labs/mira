@@ -77,7 +77,7 @@ import type { HeightSampler } from './sampler'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
-import { paletteFor } from './palettes'
+import { LOOK_MIRE, paletteFor } from './palettes'
 import { terrainFloraHue, terrainFloraSeed, terrainFlowers, terrainGroundCover, terrainNightLife, terrainRoadStyle } from './settings'
 import { prevailingWindHeading, prevailingWindStrength } from '../weather/wind'
 import { storminess } from '../weather/params'
@@ -3931,7 +3931,10 @@ export class GroundCover implements System {
     this.plantedMireReedHeight = mireReedHeight.value
     this.plantedBankMargin = bankMarginNow()
     this.plantedCaptureReach = captureGroundCoverReach.value
-    this.plantedSierraSea = glacial ? seaLevel() : undefined
+    // The Mire's reeds and tussocks (#919) are planted by their height over the water, as Sierra's shore
+    // plants are: when the sea settles at a new level the cover is planted again, so they follow the water.
+    const wetShore = data.settings.look === LOOK_MIRE && mireWetland.value > 0
+    this.plantedSierraSea = glacial || wetShore ? seaLevel() : undefined
     this.plantedUndergrowth = coverUndergrowth.value
     this.plantedTundra = coverTundra.value
     this.lakeWorld = glacial
@@ -3992,6 +3995,7 @@ export class GroundCover implements System {
   precompileQualityMeshes(): Iterable<THREE.Mesh> { return this.precompileMeshes() }
 
   private plantedCaptureReach = 0
+  /** The sea level the shore's plants were planted at, on worlds whose plants keep to the water (Sierra, and the Mire's wetland). */
   private plantedSierraSea?: number
   private plantedUndergrowth = 1
   private plantedTundra = 1
