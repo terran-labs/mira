@@ -149,7 +149,9 @@ export function chimeSurface(mobile: boolean) {
   const light = new THREE.Vector2()
   const night = uniform(light).setGroup(renderGroup).onRenderUpdate(() => light.set(skyAccessLight.night, dimLight.reference))
   const limbs = smoothstep(.75, .763, uv().y).mul(smoothstep(.863, .875, uv().y).oneMinus())
-  const paint = luminance(materialColor.rgb.mul(vertexColor().rgb))
+  // Use the brightest point of the scale strip (.84 + .095) for
+  // the whole pattern. Dark grooves keep their contrast on phones.
+  const paint = luminance(vertexColor().rgb).mul(.935)
   const gain = night.y.div(paint.max(.01)).max(1)
   fur.colorNode = materialColor.rgb.mul(mix(1, gain, night.x.mul(limbs).mul(.8)))
   fur.emissiveNode = polished.emissiveNode = emission
