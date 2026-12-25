@@ -100,6 +100,15 @@ describe('trunks rooted in the ground (#1067)', () => {
       const at = geometry.getAttribute('position')
       for (let i = 0; i < ring; i++) expect(at.getY(i)).toBeLessThan(0)
     }
+    // Bug: that side was sent straight down from where it hung, and the root flare ended in an upright step like a
+    // plinth. Up close the flare itself reaches the ground, and its end stays hidden where the ground falls away.
+    for (const [geometry, ring] of [[tree.hero, 29], [tree.mid, 15]] as const) {
+      const at = geometry.getAttribute('position')
+      for (let i = 0; i < ring; i++) {
+        expect(at.getY(ring + i)).toBeLessThan(0.35)
+        expect((0.35 - at.getY(i)) / Math.hypot(at.getX(i), at.getZ(i))).toBeGreaterThan(Math.tan(Math.PI / 6))
+      }
+    }
   })
 
   // Bug: one width for every tree, a fir's, took the giant redwoods, the stump and the fallen logs for boughs, and
