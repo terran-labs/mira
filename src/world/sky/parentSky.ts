@@ -1,6 +1,9 @@
 /**
  * Where a moon's planet stands in the moon's own sky (#1100, #253).
  *
+ * The one exception to #284, which stands every body where the lobby's orbits put it (the owner,
+ * 24 December 2026, #1100: "Hold Alpine still"; orbital-phase2.test.ts guards the rest).
+ *
  * A moon keeps one face to its planet, so from any one spot the planet never rises or sets. The
  * Sun and stars pass behind it while it waxes and wanes in place. Drive and it moves, as the Sun
  * does: overhead on the meridian the tile is centred on, on the horizon a quarter of the way
