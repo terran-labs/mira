@@ -188,11 +188,19 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
         ctx: {
           terrain: { size: 2048, wrapSize: 2048, materializationPoint: () => at(-300) },
           restoreArrivalPose: () => false, onFreshArrival: () => {},
-          arrivalStart: () => start && (params.set(sunTimeOfDay.def.id, start.planetHour), at(start.x)),
+          // Asked again as the cover lifts, the animal has walked on; the link sets its hour the first time only.
+          arrivalStart: (_others: unknown, again?: boolean | 'lifting') => {
+            if (start && !again) params.set(sunTimeOfDay.def.id, start.planetHour)
+            return start && at(start.x + (again ? 40 : 0))
+          },
         },
       })
       net.placeArrivalAfterWelcome()
-      return currentHour()
+      const placed = currentHour()
+      net.placeAsCoverLifts()
+      expect(currentHour(), 'the cover lifts and the sun stays').toBe(placed)
+      expect(net.placePlayerAtMaterialization).toHaveBeenCalledTimes(start ? 2 : 1)
+      return placed
     }
     params.set(sunTimeOfDay.def.id, 23, 'preset')
     expect(arrive({ x: 500, planetHour: 21 })).toBeCloseTo(21)
@@ -202,6 +210,10 @@ describe('an arrival that is not the first, or that names its hour, leaves the s
     expect(link('meet=yeti').lands(planet)).toBe(MEET.yeti.hour)
     expect(link('meet=yeti&time=5').lands(planet)).toBe(5)
     expect(link('meet=yeti').lands('desert')).toBeUndefined()
+    // A link with a room or a seed of its own names the planet that world is on, or means the animal's.
+    expect(link('meet=yeti&seed=7').lands(planet)).toBe(MEET.yeti.hour)
+    expect(link('meet=yeti&seed=7').lands('desert')).toBeUndefined()
+    expect(link('meet=yeti&seed=7&planet=desert').lands('desert')).toBe(MEET.yeti.hour)
     expect(link(`planet=${planet}`).lands(planet)).toBeUndefined()
     const used = link('meet=yeti')
     used.take({ terrain: { size: 2048, meetStart: () => undefined }, opens: true, setHour: () => {}, planet })
