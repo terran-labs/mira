@@ -90,7 +90,7 @@ import { createTerrain } from './world'
 import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
-import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { ArchLink } from './world/arch/archLink'
 import { ArchSlot } from './world/arch/archSlot'
@@ -1197,6 +1197,8 @@ async function main(): Promise<void> {
     },
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })
+  // No settings veil over a crossing: what the far room's settings need is built behind the picture, and waited for.
+  withoutVeil(game.quality, () => archTransit?.changingWorlds === true, () => archSlot.arch?.drawAgain())
   game.add(unseenCars, 'World arch unseen players')
   game.add(archTransit, 'World arch crossing')
   game.add(archSlot, 'World arch')

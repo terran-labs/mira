@@ -11,8 +11,9 @@ import { nearestImage } from '../../../../shared/wrap'
 import { Euler, Quaternion, Vector3, type BufferGeometry } from 'three/webgpu'
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the
- * gaps and trail back towards the cliff. Only accepted fans reserve ground. */
-export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[]): GraniteInstance[] {
+ * gaps and trail back towards the cliff. Only accepted fans reserve ground. `gone` are cliffs the world
+ * arch took (#993): each still takes its turn and holds its ground, and nothing of its fan is left. */
+export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: TerrainOutcropping[], gone?: ReadonlySet<TerrainOutcropping>): GraniteInstance[] {
   const out: GraniteInstance[] = []
   const structures = structuralOccupancy(data), trees = forestOccupancy(data)
   const occupied = new SceneryOccupancy(data.size)
@@ -89,7 +90,7 @@ export function plantTalus(data: TerrainData, sampler: HeightSampler, sources: T
       occupied.register({ x: stone.x, z: stone.z, radius: stone.radius * 0.7, clearance: 0, category: 'talus' })
       // A meadow knob has scree of its own (#1033). It still takes its turn and holds its ground here:
       // passed on, its turn would put boulders on open ground below another cliff in a saved world (#1169).
-      if (!source.variant) out.push(stone)
+      if (!source.variant && !gone?.has(source)) out.push(stone)
     }
     fans++
   }

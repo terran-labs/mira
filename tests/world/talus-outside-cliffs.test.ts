@@ -5,6 +5,8 @@ import { params } from '../../shared/params'
 import { nearestImage } from '../../shared/wrap'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
+import { ARCH_FOOTPRINT_RADIUS } from '../../src/world/arch/archClearing'
+import type { ArchSite } from '../../src/world/arch/contract'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { DEFAULT_OUTCROP_RECIPES, plantAlpineOutcroppings } from '../../src/world/terrain/outcropRecipes'
@@ -14,7 +16,8 @@ import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { outsideCliffs, plantTalus, talusCore } from '../../src/world/terrain/graniteBoulders/talus'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { outsideArchClearing, TerrainOutcroppings } from '../../src/world/terrain/TerrainOutcroppings'
+import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
@@ -144,3 +147,33 @@ it.each([349433, 4242])('gives a first-revision world no boulder it did not have
   expect(planned.some(it => it.variant), 'a world with lone rocks').toBe(true)
   for (const stone of plantTalus(data, sampler, planned)) expect(before.has(JSON.stringify(stone)), `new boulder at ${stone.x}, ${stone.z}`).toBe(true)
 }, 60_000)
+
+// The world arch clears its ground of cliffs (#993), and the stones below a cliff fell from it. With the cliff gone
+// they lay beside the arch in a heap on an open slope, for a driver to run into.
+it('leaves nothing of the loose rock below a cliff the world arch took', () => {
+  const previous = qualityProfile.value
+  params.set(qualityProfile.def.id, 2)
+  try {
+    applyPlanet('alpine', 894493, { nameSeed: 1, fresh: true })
+    const data = sharedTerrain(894493, currentTerrainSettings()), sampler = new HeightSampler(data)
+    const { standing, planned } = planBands(sampler, plantAlpineOutcroppings(data, sampler))
+    const place = (s: { x: number; z: number }) => `${s.x},${s.z}`
+    const stones = (worldArch?: ArchSite) => new Set(new TerrainOutcroppings(new THREE.Scene(), createWorld(9.81),
+      new HeightSampler({ ...data, worldArch }), new THREE.PerspectiveCamera(), DEFAULT_OUTCROP_RECIPES, false).talusStones.map(place))
+    const before = stones()
+    // Each cliff's own stones are what the plan has with it and not without it.
+    const upTo = (n: number) => plantTalus(data, sampler, planned.slice(0, n))
+    const at = planned.findIndex((it, i) => standing.includes(it) && upTo(i + 1).slice(upTo(i).length).some(s => before.has(place(s))))
+    const cliff = planned[at], own = upTo(at + 1).slice(upTo(at).length)
+    // An arch behind it, across the slope: its ground takes the cliff and comes nowhere near the stones.
+    const down = new THREE.Vector2(own[0].x - cliff.x, own[0].z - cliff.z).normalize()
+    const off = ARCH_FOOTPRINT_RADIUS + Math.max(cliff.radius, Math.max(cliff.sx, cliff.sz) * 0.56) / 2
+    const site: ArchSite = { pose: { p: [cliff.x - down.x * off, cliff.y, cliff.z - down.y * off], n: [-down.y, 0, down.x], up: [0, 1, 0] }, groundY: cliff.y, wet: false }
+    expect(outsideArchClearing([cliff], site, data.size)).toEqual([])
+    const after = stones(site)
+    expect(own.filter(s => after.has(place(s)))).toEqual([])
+    expect(after.size, 'the other cliffs keep theirs').toBeGreaterThan(0)
+  } finally {
+    params.set(qualityProfile.def.id, previous)
+  }
+}, 120_000)
