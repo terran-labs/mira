@@ -105,55 +105,54 @@ export function waftShape(rig: WaftRig, detail: Detail) {
     const path = new CatmullRomCurve3(sleeve(side), false, 'catmullrom', .48)
     let last = opening
     for (let i = 1; i <= d.along; i++) {
-      const t = i / d.along, along = t * 6.89, centre = path.getPoint(along / 8)
+      const t = i / d.along, along = t * 6.76, centre = path.getPoint(along / 8)
       const tangent = path.getTangent(along / 8)
       const root = 1 - smooth(t, .02, .31)
-      const width = new V(-side * tangent.y, side * tangent.x * (1 - root), 0).normalize()
+      const wrist = smooth(t, .76, 1)
+      const width = new V(-side * tangent.y, side * tangent.x * (1 - root) * (1 - wrist), 0).normalize()
       centre.y -= .128 * root
       const radius = .149 - .082 * smooth(t, .09, .97) + .012 * sin(PI * t)
-      const index = Math.floor(along - .5)
+      // Spread the hand's retraction along the last joint. Otherwise
+      // its palm doubles back over the end of the wrist when it rests.
+      const joint = along - .5 * (1 - smooth(along, 4, 6))
+      const index = Math.floor(joint)
       const aBone = index < 0 ? rig.hem : run[index], bBone = run[index + 1]
       const row = ring(d.arm, angle => {
         const a = angle - PI * .75
         const rib = exp(-38 * sin(a) ** 2)
         const flute = .5 + .5 * cos(6 * a + .75 * t)
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
-        const edge = smooth(t, .73, 1)
         const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root
-        p.z += .006 * edge - side * cos(a) * MathUtils.lerp(depth, .033, edge)
-        p.y -= edge * (.009 * sin(a) + .003 * flute)
-        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + edge * .78)
-        const light = (.51 + .27 * flute + 1.15 * root + .23 * edge) * (1 - .21 * rib)
-        return shell.point(p, paint, light, .72 + .1 * rib + .04 * flute - .42 * root,
-          aBone, bBone, smooth(along, index + .5, index + 1.5))
+        p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
+        const paint = reed.clone().lerp(sage, .34 + .28 * flute).lerp(wax, .86 * root + wrist * .69)
+        const light = MathUtils.lerp((.51 + .27 * flute + 1.15 * root) * (1 - .21 * rib), .72, wrist)
+        const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute - .42 * root, .96, wrist)
+        return shell.point(p, paint, light, film, aBone, bBone, smooth(joint, index, index + 1))
       })
       shell.join(last, row)
       last = row
     }
-    // Give the wrist and the palm the same profile where they meet.
-    // Both follow the last joint as the hand comes out of the sleeve.
-    const wrist = path.getPoint(6.25 / 8)
-    shell.join(last, [shell.point(wrist, sage, .37, .78, run[6])])
-    // A flattened palm overlaps the inside of the cuff. The pad of the
-    // middle finger stays centred on the point the arm reaches for.
-    for (const [j, [drop, width, depth]] of [
-      [-.124, .036, .017], [-.058, .058, .028], [-.013, .067, .033], [.008, .072, .035], [.042, .067, .029], [.068, .006, .005],
-    ].entries()) {
-      const row = ring(d.arm, a => {
-        const p = new V(side * .485 + sin(a) * width, -1.19 * SLEEVE_SCALE - drop, .006 + cos(a) * depth)
-        return skin.point(p, sage.clone().lerp(wax, .48 + j * .104), .45 + j * .068, 1,
-          run[6], run[7], smooth(drop, -.061, .033))
+    // Continue the same skin and ring direction across the palm. A
+    // separately capped sleeve left a sawtooth across the knuckles.
+    for (const [drop, width, depth, gold] of [
+      [0, .068, .033, .74], [.024, .072, .034, .86], [.046, .065, .027, .95], [.059, .044, .018, 1],
+    ]) {
+      const row = ring(d.arm, angle => {
+        const a = angle - PI * .75
+        const p = new V(side * (.485 + sin(a) * width), -1.19 * SLEEVE_SCALE - drop, .006 - side * cos(a) * depth)
+        return shell.point(p, reed.clone().lerp(sage, .48).lerp(wax, gold), .72, .97, run[7])
       })
-      if (j) skin.join(row, last)
+      shell.join(last, row)
       last = row
     }
+    shell.join(last, [shell.point(new V(side * .485, -1.19 * SLEEVE_SCALE - .067, .006), wax, .7, .97, run[7])])
     for (const f of [-1, 0, 1]) {
-      const finger = f === 0 ? run[7] : fingers[f > 0 ? 1 : 0]
-      for (const [j, [drop, radius]] of [[.012, .024], [.043, .023], [.088, .017], [.128, .021], [.15, .018], [.16, .002]].entries()) {
-        const row = ring(d.finger, a => {
+      const finger = fingers[f + 1]
+      for (const [j, [drop, radius]] of [[.027, .021], [.052, .023], [.088, .017], [.128, .021], [.15, .016], [.16, 0]].entries()) {
+        const row = ring(radius ? d.finger : 1, a => {
           const p = new V(side * (.485 - .005 * drop / .16) + f * (.04 + drop * .038) + sin(a) * radius,
             (-1.19 - drop + .018 * Math.abs(f)) * SLEEVE_SCALE, .009 * sin(PI * drop / .16) + cos(a) * radius)
-          return skin.point(p, wax, .61 + drop, 1, run[7], finger, smooth(drop, .012, .072))
+          return skin.point(p, wax, .67 + drop * .56, 1, run[7], finger, smooth(drop, .039, .114))
         })
         if (j) skin.join(row, last)
         last = row

@@ -80,8 +80,9 @@ export function createRig(seed: number) {
     const chain = new Chain(run, tip, [.61, .78, .82, .86, .86, .9, .92, .52], [.16, .18, .18, .15, .13, .1, .07, .03])
     // The middle pad stays on the solver target. The other two open
     // from the palm independently, just before the hand arrives.
-    const fingers = SIDES.map(f => bone(parent, parent.name + ' finger ' + f, new V(f * .037, -.015, .006)))
-    return { run, side, chain, tip, fingers }
+    const fingers = [-1, 0, 1].map(f => bone(parent, parent.name + ' finger ' + f, new V(f * .04, -.046, .006)))
+    const pad = tip.position.clone().sub(fingers[1].position)
+    return { run, side, chain, tip, fingers, pad }
   })
   root.updateMatrixWorld(true)
   const skeleton = new Skeleton(bones)
@@ -128,9 +129,21 @@ export function createRig(seed: number) {
         SIDES[i] * .40 + gaze.eyes * .36 + .23 * dripSide * lead, -SIDES[i] * .125, 'YXZ')
       eye.scale.y = 1 - .94 * blink
     })
-    for (const { chain, side, run, fingers } of arms) {
+    for (const { chain, side, run, fingers, pad, tip } of arms) {
       // The last joint slides out of the sleeve only as the fingers unfold.
       run[7].position.y = (-.165 + .10 * (1 - tending)) * SLEEVE_SCALE
+      const stroke = time * 1.64
+      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), .12, .86) : 0
+      const open = MathUtils.smoothstep(tending, .24, .89)
+      const spread = -.045 + (.245 - .16 * lift) * open
+      // The tips arrive curled and unroll onto the pads. Curl in again
+      // on the return, leading with the outer finger. Give the solver
+      // the actual middle fingertip so it stays on the dome as it bends.
+      for (const [i, finger] of fingers.entries()) {
+        const curl = side > 0 ? MathUtils.smoothstep(-cos(stroke + .12 * (i - 1)), -.34, .68) : 0
+        finger.rotation.set(curl * open * .58, 0, (i - 1) * spread)
+      }
+      tip.position.copy(pad).applyQuaternion(fingers[1].quaternion).add(fingers[1].position)
       chain.trail(time + side, .26, (a, e) => {
         e.x = -.48 + .21 * sin(a)
         e.z = side * (-.57 + .19 * cos(a * .71))
@@ -148,8 +161,6 @@ export function createRig(seed: number) {
       // Brush outwards against the dome. Lift for the return only, then
       // set the pad down before starting the next stroke. The other palm
       // keeps its place as the bell moves above it.
-      const stroke = time * 1.64
-      const lift = side > 0 ? MathUtils.smoothstep(-cos(stroke), .12, .86) : 0
       if (tending > 0) {
         reach.copy(cap)
         const x = side > 0 ? .195 + .105 * sin(stroke) : -.195
@@ -161,10 +172,6 @@ export function createRig(seed: number) {
         reach.lerp(rest, 1 - tending)
       } else reach.copy(rest)
       chain.reach(reach)
-      const open = MathUtils.smoothstep(tending, .24, .89)
-      const spread = -.045 + (.245 - .16 * lift) * open
-      fingers[0].rotation.z = -spread
-      fingers[1].rotation.z = spread
     }
     const swell = (.5 + .5 * breathe) * (.5 + .5 * sin(.47 * time + phase))
     return .46 + .28 * swell * swell + .24 * tending
