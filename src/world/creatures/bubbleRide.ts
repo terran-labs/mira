@@ -197,7 +197,8 @@ const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t 
 export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, vehicles: readonly Rammer[], dt: number,
   delta: (from: number, to: number) => number, rise: (dx: number, dz: number) => number): boolean {
   // The clock has jumped and it is somewhere else altogether: whatever it was stepping round is not here.
-  if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newBubbleRide())
+  const went = Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z))
+  if (went > 1.5 + 4 * dt) Object.assign(ride, newBubbleRide())
   ride.px = at.x; ride.pz = at.z
   const { hooves } = ride
   const off = () => ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0 || hooves.some(hoof => hoof.x !== 0 || hoof.z !== 0)
@@ -476,7 +477,9 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
     const part = Math.min(1 / dt, pace / Math.max(1e-9, Math.hypot(ride.x - wasX, ride.z - wasZ)))
     ride.vx = (ride.x - wasX) * part; ride.vz = (ride.z - wasZ) * part
   }
-  walkHooves(ride, at, goat, dt, delta, pushed, pushed && gap > 0 ? speed : 0, rise)
+  // After a frame that long, or one that takes it further than it can bound or past a whole stride, its hooves have all stepped.
+  const stepped = dt > 2 * STEP * Math.sqrt(goat.scale) || went > .25 + 7 * dt || (at.moving && at.stride > (ride.walks ? ride.strides : 0) + 1)
+  walkHooves(ride, at, goat, dt, delta, pushed, pushed && gap > 0 ? speed : 0, rise, stepped)
   return off()
 }
 
@@ -485,7 +488,7 @@ export function stepBubbleRide(ride: BubbleRide, at: CreaturePose, goat: Rider, 
  * hoof stays exactly where it is until its turn to step, and comes down where its leg will rest halfway through its next stand.
  * A bound keeps its own time, for its leaps hang on that: its hooves only land where the body is going.
  */
-function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number, delta: (from: number, to: number) => number, pushed: boolean, wants: number, rise: (dx: number, dz: number) => number): void {
+function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number, delta: (from: number, to: number) => number, pushed: boolean, wants: number, rise: (dx: number, dz: number) => number, stepped: boolean): void {
   const { hooves } = ride, { scale, legs, walk } = goat, arm = legs.reduce((sum, leg) => sum + Math.hypot(leg.footX, leg.footZ), 0) / legs.length * scale
   const bounds = at.moving && at.gait?.bound !== undefined, { phases, duty } = bounds ? at.gait! : walk
   for (const [i, hoof] of hooves.entries()) if (Number.isNaN(hoof.px)) { hoof.px = at.feet[i].x + hoof.x; hoof.pz = at.feet[i].z + hoof.z }
@@ -514,14 +517,22 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
     return [ride.x + ride.vx * t + fx * c - fz * s, ride.z + ride.vz * t + fx * s + fz * c]
   }
   const own = STEP * Math.sqrt(scale)
-  if (ride.carried || ride.lift > .02 || dt > 2 * own) {
-    // Off the ground they hang under it, trailing a little, and do nothing: it is not running anywhere. After a frame that long they have all stepped.
+  if (ride.carried || ride.lift > .02 || stepped) {
+    // Off the ground they hang under it, trailing a little, and do nothing: it is not running anywhere.
     for (const [i, hoof] of hooves.entries()) {
-      const { x: px, z: pz } = at.feet[i], [x, z] = wanted(i, 0), dx = hoof.x - x, dz = hoof.z - z, k = dt > 2 * own ? 0 : Math.min(Math.max(0, 1 - dt * 14), .12 * scale / Math.max(1e-6, Math.hypot(dx, dz)))
+      const { x: px, z: pz } = at.feet[i], [x, z] = wanted(i, 0), dx = hoof.x - x, dz = hoof.z - z, k = stepped ? 0 : Math.min(Math.max(0, 1 - dt * 14), .12 * scale / Math.max(1e-6, Math.hypot(dx, dz)))
       hoof.x = x + dx * k; hoof.z = z + dz * k
-      hoof.step = dt > 2 * own ? 1 : Math.min(1, hoof.step + dt / own)
+      if (hoof.free) {
+        // One picked up in the middle of a step ends that where it is carried, not over the ground it left.
+        const on = ease(hoof.step), mx = delta(hoof.px + delta(hoof.px, hoof.toX) * on, px + hoof.x), mz = delta(hoof.pz + delta(hoof.pz, hoof.toZ) * on, pz + hoof.z)
+        hoof.px += mx; hoof.toX += mx; hoof.pz += mz; hoof.toZ += mz
+      }
+      hoof.step = stepped ? 1 : Math.min(1, hoof.step + dt / own)
       hoof.free &&= hoof.step < 1
       if (!hoof.free) { hoof.px = px + hoof.x; hoof.pz = pz + hoof.z }
+      // One in the middle of a leap goes on from there.
+      const { stance, swing } = at.feet[i]
+      if (stepped && bounds && !stance && !ride.carried && ride.lift <= .02) Object.assign(hoof, { step: Math.min(.99, swing), fromX: hoof.x, fromZ: hoof.z, late: Math.min(.99, swing) })
     }
     ride.lead = 0
     return
@@ -603,7 +614,7 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
   for (const [i, hoof] of hooves.entries()) {
     const foot = at.feet[i], after = clock - phases[i] - duty
     if (hoof.step >= 1) {
-      const waits = apart || outruns || (!foot.stance && foot.swing >= .5)
+      const waits = apart || i === last || (outruns && foot.stance > 0) || (!foot.stance && foot.swing >= .5)
       // Off its own stride it stays on its print, wherever that stride has the foot.
       if (hoof.free || waits) { hoof.x = delta(foot.x, hoof.px); hoof.z = delta(foot.z, hoof.pz) }
       if (!waits && !foot.stance) { hoof.step = 0; hoof.fromX = hoof.x; hoof.fromZ = hoof.z; hoof.late = hoof.free ? foot.swing : 0 }

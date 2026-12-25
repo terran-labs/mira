@@ -405,6 +405,18 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
   })
 })
 
+/** Put the hooves of a pose where a goat of this scale has them as it stands, or, if it has any speed, `gone` metres into its walk. */
+const stand = (pose: CreaturePose, scale: number, gone = 0) => {
+  const { walk } = MOUNTAIN_GOAT, stride = walk.stride * scale, moving = pose.speed > 0
+  Object.assign(pose, { moving, gait: moving ? walk : undefined, stride: moving ? gone / stride : 0 })
+  for (const [i, foot] of pose.feet.entries()) {
+    const cycle = pose.stride - walk.phases[i], part = moving ? cycle - Math.floor(cycle) : walk.duty / 2, swing = Math.max(0, (part - walk.duty) / (1 - walk.duty))
+    // Halfway through its stand a hoof is where its leg rests.
+    const on = (i < 2 ? .4 : -.4) * scale + (walk.duty / 2 - part + swing * swing * (3 - 2 * swing)) * stride, out = (i % 2 ? .15 : -.15) * scale
+    Object.assign(foot, { x: pose.x + pose.hx * on - pose.hz * out, z: pose.z + pose.hz * on + pose.hx * out, stance: swing > 0 ? 0 : 1, swing })
+  }
+}
+
 it('do not stir for a vehicle that is turning away from them, though they are straight ahead of it', () => {
   // Round a circle of eight metres, with the goat eight metres on and well outside the turn.
   const ride = newBubbleRide(), pose = Object.assign(newCreaturePose(4), { x: 8, z: 0 })
@@ -541,7 +553,7 @@ it('walk round a vehicle that is parked on their way, and never through it', () 
     for (let k = 0; k < (34 / speed + 8) / FRAME; k++) {
       const was = ride.z
       Object.assign(pose, { x: speed * k * FRAME - 26, z: place, speed })
-      for (const [i, foot] of pose.feet.entries()) Object.assign(foot, { x: pose.x + (i < 2 ? .4 : -.4) * scale, z: place + (i % 2 ? .15 : -.15) * scale })
+      stand(pose, scale, speed * k * FRAME)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => land(place + dz) - land(place))
       const to = Math.sign(ride.z - was)
@@ -571,6 +583,7 @@ it('come by a vehicle parked on a ledge too narrow for both on the uphill side, 
     let nearest = Infinity, outermost = Infinity, lowest = Infinity
     for (let k = 0; k < ((from + 8) / speed + 8) / FRAME; k++) {
       Object.assign(pose, { x: speed * k * FRAME - from, z: place, speed })
+      stand(pose, scale, speed * k * FRAME)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
       nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, place + ride.z))
@@ -603,6 +616,7 @@ it('are not pushed off a five metre ledge by the widest vehicles there are, park
     for (let k = 0; k < 26 / FRAME; k++) {
       const t = k * FRAME - 12, x = speed * t
       Object.assign(pose, { x: walk * t, z: place, speed: Math.abs(walk) })
+      stand(pose, 1, k * FRAME * Math.abs(walk))
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true },
         [{ id: 7, x, y: 0, z: line, vx: speed, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
       const z = place + ride.z, inside = Math.min(edge + z, rock ? Infinity : edge - z)
@@ -632,7 +646,7 @@ it('standing by a parked vehicle, walk round it when they set off toward it, on 
     for (let k = 0; k < (setsOff + 10 / speed + 8) / FRAME; k++) {
       const t = k * FRAME, along = gone(t)
       Object.assign(pose, seat(t), { hx, hz, speed: (along - gone(t - FRAME)) / FRAME })
-      for (const [i, foot] of pose.feet.entries()) { const on = (i < 2 ? .4 : -.4) * scale, out = (i % 2 ? .15 : -.15) * scale; Object.assign(foot, { x: pose.x + hx * on - hz * out, z: pose.z + hz * on + hx * out }) }
+      stand(pose, scale, along + from)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, way: wayAhead(seat, t), now: t },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
       nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, pose.z + ride.z))
@@ -657,6 +671,7 @@ it('whose way bends about a parked vehicle keep outside it all the way', () => {
     for (let k = 0; k < 34 / FRAME; k++) {
       const t = k * FRAME, a = round(t)
       Object.assign(pose, seat(t), { hx: -Math.sin(a), hz: Math.cos(a), speed: r * (a - round(t - FRAME)) / FRAME })
+      stand(pose, 1, r * a)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius: MOUNTAIN_GOAT.radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, way: wayAhead(seat, t), now: t },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
       nearest = Math.min(nearest, Math.hypot(pose.x + ride.x, pose.z + ride.z))
@@ -677,6 +692,7 @@ it('make way for a second vehicle while they walk round a parked one, whichever 
     for (let k = 0; k < (when + 6) / FRAME; k++) {
       const t = k * FRAME, x = meet + fast * (t - when)
       Object.assign(pose, { x: speed * t - 12, z: place, speed })
+      stand(pose, 1, speed * t)
       const parked = { id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }, driven = { id: 8, x, y: 0, z: lane, vx: fast, vz: 0, hull }
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true }, first ? [parked, driven] : [driven, parked], FRAME, (a, b) => b - a, () => 0)
       if (Math.abs(pose.x + ride.x - x) < 1.8) through = Math.min(through, Math.abs(place + ride.z - lane))
@@ -714,14 +730,6 @@ it('go home round a parked vehicle that is in between, not through it, and stand
   }
 })
 
-/** Put the hooves of a pose where a goat of this scale has them. */
-const stand = (pose: CreaturePose, scale: number) => {
-  for (const [i, foot] of pose.feet.entries()) {
-    const on = (i < 2 ? .4 : -.4) * scale, out = (i % 2 ? .15 : -.15) * scale
-    Object.assign(foot, { x: pose.x + pose.hx * on - pose.hz * out, z: pose.z + pose.hz * on + pose.hx * out })
-  }
-}
-
 it('whose walk ends beside a parked vehicle stand where there is ground, and not out over the drop', () => {
   // A ledge with rock above it, or a ridge with a drop on either hand, and a vehicle that leaves little of it or none.
   for (const scale of [1, .55]) for (const hull of [2.2, 3.6]) for (const rock of [true, false]) for (const place of [-1.6, 0, 1.6]) for (const end of [-1.5, 0, 1]) {
@@ -730,7 +738,7 @@ it('whose walk ends beside a parked vehicle stand where there is ground, and not
     let outermost = Infinity, lowest = Infinity
     for (let k = 0; k < 32 / FRAME; k++) {
       const t = k * FRAME, at = seat(t)
-      Object.assign(pose, at, { speed: at.x < end ? speed : 0 }); stand(pose, scale)
+      Object.assign(pose, at, { speed: at.x < end ? speed : 0 }); stand(pose, scale, speed * t)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, way: wayAhead(seat, t), now: t },
         [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, (_, dz) => height(place + dz) - height(place))
       outermost = Math.min(outermost, edge + place + ride.z, rock ? Infinity : edge - place - ride.z); lowest = Math.min(lowest, ride.y)
@@ -777,7 +785,7 @@ it('come in to their own line to walk on past a cliff, and are not taken into it
     for (let k = 0; k < 20 / FRAME; k++) {
       const t = k * FRAME
       pose.x = pace * t
-      stand(pose, scale)
+      stand(pose, scale, pace * t)
       stepBubbleRide(ride, pose, { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale, ahead: 2.4, pace: 1, least: .5, field: true, clear },
         [{ id: 7, x: speed * t - behind, y: 0, z: -.3, vx: speed, vz: 0, hull: 2 }], FRAME, (a, b) => b - a, () => 0)
       if (!clear(pose.x + ride.x, ride.z, .3 * scale)) inside += FRAME
@@ -929,6 +937,7 @@ it('walk round a parked vehicle side by side, not on one spot', () => {
       const own = places.map((z, i) => ({ x: speed * k * FRAME - 12 - i * lag, z })), band = own.map(({ x, z }, i) => ({ x: x + rides[i].x, z: z + rides[i].z, ownX: x, ownZ: z, radius }))
       for (const i of places.keys()) {
         Object.assign(poses[i], own[i], { speed })
+        stand(poses[i], 1, speed * k * FRAME)
         stepBubbleRide(rides[i], poses[i], { legs: MOUNTAIN_GOAT.legs, walk: MOUNTAIN_GOAT.walk, radius, scale: 1, ahead: 2.4, pace: 1, least: .5, field: true, band, self: i },
           [{ id: 7, x: 0, y: 0, z: 0, vx: 0, vz: 0, hull }], FRAME, (a, b) => b - a, () => 0)
       }
