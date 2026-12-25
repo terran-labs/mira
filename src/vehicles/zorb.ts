@@ -218,6 +218,8 @@ const FIT_SPEED = 0.6
 const FIT_ROOM = 0.1
 /** Rock faces count as opposite sides of a ball when they push it more than about 105 degrees apart: the cosine. A wall and the ground are 90. */
 const FIT_OPPOSITE = -0.25
+/** Steps, metres, in which a gap round a wedged ball is measured. */
+const FIT_LOOK = 0.25
 /** How far the shield swells at the peak of a hop's pulse, as a fraction of the radius. */
 const PULSE_SWELL = 0.12
 /** Rate per second the swell eases back. */
@@ -697,7 +699,7 @@ export class ZorbBall {
     if (!this.isClear(centre, this.radius)) {
       this.clearFor = 0
       this.wedgedFor += dt
-      if ((this.wedgedFor >= FIT_WAIT || this.eased) && this.gapAcross(centre) < 2 * this.target) this.ease(centre, dt)
+      if (this.eased || (this.wedgedFor >= FIT_WAIT && this.gapAcross(centre) < 2 * this.target)) this.ease(centre, dt)
       return
     }
     this.wedgedFor = 0
@@ -709,30 +711,44 @@ export class ZorbBall {
   private ease(centre: THREE.Vector3, dt: number): void {
     if (!this.eased) { this.eased = true; this.hullRadius = this.hullReach(centre) }
     const least = Math.max(MIN_RADIUS, this.hullRadius)
-    this.pinned = this.radius <= least
+    this.pinned = this.radius <= least && this.wedgedFor >= FIT_WAIT
     this.radius = Math.min(this.radius, Math.max(least, this.radius - FIT_SPEED * dt))
     this.collider!.setRadius(this.radius)
   }
 
   /**
-   * How far apart the rock on opposite sides of an overlapping ball stands, or Infinity when it is on one side
-   * only: a floor, a wall or both, which the solver frees it from. The ball is moved out of the deepest rock
-   * it meets; if it then meets rock that pushes it back the other way, that overlap is what the gap lacks.
+   * How far apart the rock on opposite sides of an overlapping ball stands, or Infinity when no gap pinches it:
+   * a wall, or a wall and the ground, which the solver frees it from. A test ball grows from the ball's centre
+   * and is moved out of any rock it meets, so little at a time that it never passes a face. The size at which
+   * it is pushed back from the other side is the width of the gap.
    */
   private gapAcross(centre: THREE.Vector3): number {
-    const at = this.guardAt.copy(centre), out = this.guardNext, sides: THREE.Vector3[] = []
-    for (let round = 0; round <= FACE_ROUNDS; round++) {
-      let deepest = -FACE_CLEAR
-      this.world.intersectionsWithShape(at, ZERO_ROTATION, this.openingProbe, collider => {
-        const contact = collider.contactShape(this.openingProbe, at, ZERO_ROTATION, 0)
-        if (contact && contact.distance < deepest) { deepest = contact.distance; out.copy(contact.normal1 as THREE.Vector3) }
-        return true
-      }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
-      if (deepest === -FACE_CLEAR) return Infinity
-      for (const side of sides) if (side.dot(out) < FIT_OPPOSITE) return 2 * this.openingProbe.radius + deepest
-      sides.push(out.clone()); at.addScaledVector(out, -deepest)
+    const at = this.guardAt.copy(centre), out = this.guardNext, probe = this.openingProbe, sides: THREE.Vector3[] = []
+    probe.radius = this.radius
+    let size = Math.max(0.05, this.radius + this.deepest(at, out))
+    while (size < this.target) {
+      probe.radius = size = Math.min(this.target, size + FIT_LOOK)
+      sides.length = 0
+      for (let round = 0; round < FACE_ROUNDS; round++) {
+        const over = this.deepest(at, out)
+        if (over > -FACE_CLEAR) break
+        for (const side of sides) if (side.dot(out) < FIT_OPPOSITE) return 2 * size + over
+        sides.push(out.clone())
+        at.addScaledVector(out, -over)
+      }
     }
     return Infinity
+  }
+
+  /** The deepest overlap of `openingProbe` at `at`, a distance under zero, and the way `out` of it; 0 when it touches nothing. */
+  private deepest(at: THREE.Vector3, out: THREE.Vector3): number {
+    let distance = 0
+    this.world.intersectionsWithShape(at, ZERO_ROTATION, this.openingProbe, collider => {
+      const contact = collider.contactShape(this.openingProbe, at, ZERO_ROTATION, 0)
+      if (contact && contact.distance < distance) { distance = contact.distance; out.copy(contact.normal1 as THREE.Vector3) }
+      return true
+    }, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, CARRY_GROUPS, undefined, this.body)
+    return distance
   }
 
   /**
