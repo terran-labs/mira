@@ -2994,10 +2994,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const surf = vec4(curMireSurf).toVar()
           // The mud's grain is the ground's own close grain (to 23 a metre), which the pixel has already. None shows through a film.
           const grain: GroundNode = float(curCloseGrain.y).mul(MIRE_SURFACE.grain).mul(mireZones.x.add(mireZones.y)).mul(float(1).sub(surf.z))
-          const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(0.2)).toVar()
+          const laid = out.mul(surf.y.add(grain).mul(natural).add(1).max(0.08)).toVar()
           laid.assign(mix(laid, mireLitter, surf.w.max(0).mul(natural)))
           laid.assign(mix(laid, mireScum, surf.w.negate().max(0).mul(natural).mul(0.8)))
-          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.12))))
+          out.assign(laid.mul(float(1).sub(surf.z.mul(natural).mul(0.05))))
         })
         // Sierra's natural bank already darkens toward the water. Keep the
         // shared wet colour where the underlying pad and road still show.
