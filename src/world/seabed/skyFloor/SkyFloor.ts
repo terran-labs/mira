@@ -117,10 +117,10 @@ export class SkyFloor {
       return out
     }
     for (let k = 0; k < STONE_OUTLINES; k++) {
-      const stone = stoneGeometry(k), tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_STONES * 4), 4).setUsage(THREE.DynamicDrawUsage)
+      const stone = stoneGeometry(k), tint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_STONES * 4), 4).setUsage(THREE.StreamDrawUsage)
       stone.setAttribute('floorTint', tint)
       const batch = mesh(stone, this.stoneMaterial, MAX_STONES, `sky-floor-stones-${k}`)
-      batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+      batch.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       batch.receiveShadow = resolvedQualityProfile() !== 'mobile'
       this.stones.push(batch)
       this.stoneTint.push(tint)
@@ -129,7 +129,7 @@ export class SkyFloor {
       this.hull.push(new Float32Array(hull))
     }
     this.contact = mesh(contactGeometry(), this.contactMaterial, MAX_STONES, 'sky-floor-contact')
-    this.contact.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    this.contact.instanceMatrix.setUsage(THREE.StreamDrawUsage)
     registerAcrossWater(this.contact, 'below')
     // The chart's two shapes share one set of matrices.
     this.near = mesh(coralGeometry(false), this.coralMaterial, KNOB_CAPACITY, 'sky-floor-chart-near')
