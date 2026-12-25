@@ -87,6 +87,14 @@ export const BIGFOOT_ASIDE_SECONDS = 150
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
 /**
+ * Whether a trip may follow those that led to it, oldest first. The room answers by this, and a client asks it before it
+ * offers one: the room refuses in silence, and a goat that stood on for a refused one would stand on that screen alone.
+ */
+export const creatureFollows = (chain: readonly Pick<CreatureEvent, 'start' | 'end'>[], e: Pick<CreatureEvent, 'start' | 'end' | 'after'>): boolean => {
+  const last = chain[chain.length - 1]
+  return last !== undefined && e.after === last.start && e.start < last.end && chain.length < CREATURE_CHAIN_MOST && e.end - chain[0].start <= CREATURE_CHAIN_SECONDS
+}
+/**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
  * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012; the

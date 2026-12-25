@@ -150,10 +150,13 @@ describe('Alpine tree line', () => {
         if (!world.clear?.(p.x,p.z,member.spec.species.radius)) throw Error('Walked through a tree')
         x = p.x
         z = p.z
-        // The driver follows the local fallback. Only the observer sees the room echo.
+        // Both screens receive the echo. The observer consumes its copy
+        // here and the driver gets the other on the next frame.
         const sent = events.shift()
-        if (sent) receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(sent))!)
+        const record = sent && decodeCreatureEvent(encodeCreatureEvent(sent))!
+        if (record) receiveCreatureEvent(record)
         echo.advance(start + i*dt, [], [])
+        if (record) receiveCreatureEvent(record)
         expect(Math.hypot(echo.pose.x-x, echo.pose.z-z)).toBeLessThan(.001)
       }
       expect(walk.state.trip?.gaze).toBe(false)
@@ -211,6 +214,10 @@ describe('Alpine tree line', () => {
       first.advance(t, [car], [car])
       expect(sent).toHaveLength(1)
       const record = sent[0]
+      // A proposal alone must not take the driver off the shared walk.
+      first.advance(record.start + .25, [], [])
+      expect(first.state.trip).toBeUndefined()
+      receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(record))!)
       first.advance(record.start + 1, [], [])
       expect(first.state.trip?.out.path.length).toBeGreaterThan(0)
       receiveCreatureEvent(decodeCreatureEvent(encodeCreatureEvent(record))!)

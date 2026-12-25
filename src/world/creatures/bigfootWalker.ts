@@ -6,7 +6,7 @@ import {
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
-import { creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
+import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
 import { followGaze } from './gaze'
 import { yetiLookAtRest } from './glacialFauna/yeti'
 import { creatureOrigin, heedVehicle, planAside, type Parked } from './makeWay'
@@ -34,7 +34,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const seat = { x: 0, z: 0, hx: 1, hz: 0 }
   const guests = new Map<number, Guest>()
   const parked: Parked[] = []
-  let nextCheck = -Infinity, last = NaN
+  let nextCheck = -Infinity, awaiting = -Infinity, last = NaN
 
   function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number) {
     const { seat } = origin
@@ -103,18 +103,25 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       const distance = Math.hypot(dx, dz)
       if (!(distance < 60 && Math.abs(v.y-pose.y) < 2.5 + .4*distance)) continue
       const start = Math.ceil(t*2)/2 + (room ? CREATURE_EVENT_LEAD : 0)
-      state.pending = passingCar(v, dx, dz, t, start)
-      if (state.pending) return
-      const passing = { x: pose.x + dx, z: pose.z + dz, vx: v.vx ?? 0, vz: v.vz ?? 0 }
-      const until = heedVehicle(group, 0, state.trip, t, passing, .5, parked)
-      if (until === undefined) continue
-      state.pending = planHold(plan, key, 0, 0, start, until, v.id, state.trip, room && (e => room.send(e)))
+      const since = room ? creatureKept(key, 0, 0, v.id, t, start) : start
+      if (since === undefined) continue
+      let trip = passingCar(v, dx, dz, t, start)
+      if (!trip) {
+        const passing = { x: pose.x + dx, z: pose.z + dz, vx: v.vx ?? 0, vz: v.vz ?? 0 }
+        const until = heedVehicle(group, 0, state.trip, t, passing, .5, parked)
+        if (until === undefined) continue
+        trip = planHold(plan, key, 0, 0, start, until, v.id, state.trip, room && (e => room.send(e)), since)
+      }
+      // The room can still refuse a competing request. Both screens keep
+      // following the last agreed walk until the new record arrives.
+      if (!room) state.pending = trip
+      else if (trip) awaiting = start + .25
       return
     }
   }
 
   function visit(t: number, person: WorldPerson, guest: Guest, distance: number) {
-    if (state.trip || state.pending || guest.met || t - guest.since < 4 || pose.moving ||
+    if (state.trip || state.pending || t < awaiting || guest.met || t - guest.since < 4 || pose.moving ||
         distance < VISIT_NEAR || distance > VISIT_FAR) return
     const room = creatureRoom()
     if (room && !room.speaksFor(person.id)) return
@@ -141,7 +148,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     if (dt < 0) {
       guests.clear()
       state.pending = state.trip = state.visitor = state.tripEnd = undefined
-      nextCheck = -Infinity
+      nextCheck = awaiting = -Infinity
     }
     last = t
     trail.sync()
@@ -157,7 +164,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const check = t >= nextCheck
     if (check) {
       nextCheck = t + .2
-      if (!state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
+      if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
       for (const [id, g] of guests) if (t - g.last > 600) guests.delete(id)
     }
     let angle = 0, best = bigfootNotice, passed = 0

@@ -8,15 +8,15 @@
  * `creatureTrip`); without one (offline, the lab, tests) it decides locally exactly as before.
  *
  * The sender does not play its own proposal until the room echoes it, so a refused visit shows
- * nothing anywhere. A refused step aside, or one the room has not answered by its start, still
- * plays on the sender's own screen (`followCreatureTrip`), as it would with no room at all: the
- * animal never stands in the path of the vehicle that is passing it.
+ * nothing anywhere. Some animals can still step aside locally (`followCreatureTrip`) for an
+ * approaching car. A walker with chained trips needs the room's record even for a step aside.
  *
- * A goat's trip may break off the one it is on (`makeWay.ts`). Its record then names the one it
- * follows, and the room keeps the whole chain, since where a goat is now depends on all of it.
+ * A new trip can interrupt an earlier one (`makeWay.ts`). Its record names the previous trip.
+ * The room keeps the whole chain so a late visitor can reconstruct the same walk.
  */
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_VISIT, creatureKey, creatureTripFits, toQuarters, type CreatureEvent,
+  CREATURE_ASIDE, CREATURE_CHAIN_SECONDS, CREATURE_EVENT_LEAD, CREATURE_LIVE_PER_PERSON, CREATURE_VISIT, creatureCooldown, creatureFollows, creatureKey,
+  creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
@@ -35,6 +35,8 @@ export interface CreatureRoom {
 let room: CreatureRoom | undefined
 /** Records by animal, each following the one before it; `taken` once a fauna has tried to build it. */
 const live = new Map<number, { e: CreatureEvent; taken: boolean }[]>()
+/** Until when the room does not give an animal to the person it was last given to, by animal. */
+const rests = new Map<number, { who: number; until: number }>()
 
 export function setCreatureRoom(next: CreatureRoom | undefined): void { room = next }
 
@@ -46,12 +48,28 @@ export function receiveCreatureEvent(e: CreatureEvent): void {
   const key = creatureKey(e), chain = live.get(key), next = { e, taken: false }
   if (e.after && chain?.[chain.length - 1].e.start === e.after) chain.push(next)
   else live.set(key, [next])
+  rests.set(key, { who: e.who, until: e.end + creatureCooldown(e) })
 }
 
 /** A fresh welcome or a new world: the room's list is the whole truth. */
 export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
-  live.clear()
+  live.clear(); rests.clear()
   for (const e of list) receiveCreatureEvent(e)
+}
+
+/**
+ * Whether the room would let `who` keep this animal from `start` on, by the rules it answers with, as far as this client
+ * can know. If so, since when the animal has been kept by one trip after another, `start` when it is on none. It need not
+ * be asked for what it would refuse.
+ */
+export function creatureKept(plan: number, group: number, member: number, who: number, now: number, start: number): number | undefined {
+  const key = creatureKey({ plan, group, member }), chain = (live.get(key) ?? []).map(({ e }) => e), last = chain[chain.length - 1]
+  let others = 0
+  for (const [other, entries] of live) { const { e } = entries[entries.length - 1]; if (other !== key && e.who === who && e.end > now) others++ }
+  if (others >= CREATURE_LIVE_PER_PERSON) return
+  if (last && last.end > start) return creatureFollows(chain, { start, end: start, after: last.start }) ? chain[0].start : undefined
+  const rest = rests.get(key)
+  return rest && rest.who === who && rest.until > now ? undefined : start
 }
 
 /**
@@ -147,14 +165,15 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
 /**
  * Have a goat stand where it is from room time `start` until `gone`, breaking off `prior` if it is on a
  * trip: it pulls up from whatever it was doing first. `send` proposes it to the room. The record is made
- * first and the trip built from it, exactly as every other client will.
+ * first and the trip built from it, exactly as every other client will. `since` is when it began to be
+ * kept by trips that followed one another: the room keeps none for longer than `CREATURE_CHAIN_SECONDS`.
  */
 export function planHold(plan: CreaturePlan, planKey: number, group: number, member: number, start: number,
-  gone: number, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void): CreatureVisit | undefined {
+  gone: number, who: number, prior?: CreatureVisit, send?: (e: CreatureEvent) => void, since = start): CreatureVisit | undefined {
   const herd = plan.groups[group]
   if (!herd?.members[member] || !Number.isFinite(start + gone)) return
   const origin = creatureOrigin(herd, member, prior, start), { seat } = origin
-  const best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: gone })
+  const best = planAside(herd, member, origin, start, toQuarters(seat.x) / 4, toQuarters(seat.z) / 4, { until: gone, by: since + CREATURE_CHAIN_SECONDS })
   if (!best) return
   // Not worth breaking off for: it is standing there already, for as long.
   if (prior && start >= prior.start && !prior.gaze && start < asideUntil(prior) + 1 && best.far.x === prior.far.x && best.far.z === prior.far.z

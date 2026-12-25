@@ -118,10 +118,10 @@ function nowhere(group: CreatureGroup, index: number, at: CreatureSeat): Creatur
 /**
  * A walk from `origin` to (tx, tz), a stand there, and a walk back into the round. Given `end` it is the
  * trip that is over at that time, which is how one is rebuilt from a record; given `until` it is the
- * first that stands clear until then, or else the one that stands longest. Undefined when there is none.
+ * first that stands clear until then, or else the one that stands longest before the optional deadline `by`.
  */
 export function planAside(group: CreatureGroup, index: number, origin: Origin, start: number, tx: number, tz: number,
-  when: { end: number } | { until: number }): CreatureVisit | undefined {
+  when: { end: number } | { until: number; by?: number }): CreatureVisit | undefined {
   const { seat: home, halt, pausing, prior, ways } = origin
   const way = (a: CreatureSeat, x: number, z: number, most: number) => {
     const key = `${a.x},${a.z},${x},${z}`
@@ -142,8 +142,9 @@ export function planAside(group: CreatureGroup, index: number, origin: Origin, s
   const rests = roundRests(group, index, start, 5)
   // If another car arrives, plan within what the room can still relay.
   const chainStart = prior?.chainStart ?? prior?.start ?? start
-  const limit = group.aside.maxSeconds === undefined ? GOAT_TRIP_MAX
+  const most = group.aside.maxSeconds === undefined ? GOAT_TRIP_MAX
     : Math.min(group.aside.maxSeconds, chainStart + CREATURE_CHAIN_SECONDS - start)
+  const limit = 'until' in when && when.by !== undefined ? Math.min(most, when.by - start) : most
   // Home at an easy walk; only when no seat can be reached in time that way, at a brisker one. A trip rebuilt
   // from its end comes out at the same pace: had an easier one fitted that end, it would have been chosen.
   for (const brisk of BACK) {
