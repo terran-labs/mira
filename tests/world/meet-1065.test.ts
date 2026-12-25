@@ -51,7 +51,10 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
  * adding its animals to MEET and a `whereabouts` to what it mounts. A new family in CAST that is
  * in neither place fails the first test below.
  */
-const UNANSWERED: Record<string, string> = { waft: 'its body waits for the owner\'s choice; the link comes after it' }
+const UNANSWERED: Record<string, string> = {
+  waft: 'its body waits for the owner\'s choice; the link comes after it',
+  'yeti-camp': 'a hearth, a shelter and a sled with no animal of its own; ?meet=yeti leads to the family',
+}
 
 describe('the list', () => {
   it('has every family in the cast answer the link, or names it here with the reason', () => {

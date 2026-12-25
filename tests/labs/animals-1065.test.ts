@@ -14,6 +14,8 @@ import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 it('has an entry for every family the game can mount', () => {
   // Some have a stand of their own instead, under the name the cast knows them by: the Waft.
   const shown = new Set([...ANIMALS.map(animal => animal.family), ...exhibits.filter(each => each.category === 'NPCs').map(each => each.id)])
+  // The Yeti camp is a hearth, a shelter and a sled with no animal of its own: the Yetis have stands.
+  shown.add('yeti-camp')
   expect(CAST.map(family => family.id).filter(id => !shown.has(id))).toEqual([])
   expect(new Set(ANIMALS.map(animal => animal.id)).size).toBe(ANIMALS.length)
 })

@@ -55,7 +55,8 @@ export const CAST: readonly CastFamily[] = [
   GLACIAL_RESIDENTS_RECIPE, YETI_CAMP_FAMILY,
   ALPINE_SKY_FAMILY, TROPIC_SEA_FAMILY, DESERT_SEA_FAMILY, MIRE_SEA_FAMILY, BADLANDS_SEA_FAMILY,
   ICE_FAMILY, VOLCANIC_CAST, OBSIDIAN_CAST, DRYLANDS_CAST, MIRE_CAST, ALPINE_BIG_CAST, ARES_CAST,
-  { id: 'waft', matches: MIRE_CAST.matches, create: createGardener },
+  // The garden's own second value is a bell shape, not the families already mounted.
+  { id: 'waft', matches: MIRE_CAST.matches, create: ctx => createGardener(ctx) },
 ]
 
 export interface CastHandle extends CastMember {
