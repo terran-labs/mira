@@ -40,7 +40,14 @@ describe('speech by the hearth', () => {
       const words = YETI_MEANINGS.map(m => yetiWord(m, tribe))
       expect(new Set([...words, yetiWord('one', tribe)]).size).toBe(words.length + 1)
       const visitor = yetiGlyph('visitor', tribe)
-      expect(visitor.slice(0, 2)).toEqual(yetiGlyph('visitor', seed).slice(0, 2))
+      expect(visitor.slice(0, -1)).toEqual(yetiGlyph('visitor', seed).slice(0, -1))
+      // The accent sits in the lower left hem, clear of the track and the sun.
+      for (const [x, y] of visitor.at(-1)!) {
+        expect(x).toBeGreaterThan(0)
+        expect(x).toBeLessThan(.5)
+        expect(y).toBeGreaterThan(0)
+        expect(y).toBeLessThan(Math.min(...visitor.slice(0, -1).flat().map(point => point[1])))
+      }
       const weft = JSON.stringify(visitor.at(-1))
       if (accents.has(weft)) expect(accents.get(weft)).toBe(yetiWord('visitor', tribe))
       accents.set(weft, yetiWord('visitor', tribe))

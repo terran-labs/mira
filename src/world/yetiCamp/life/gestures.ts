@@ -1,8 +1,9 @@
 import type { YetiCue, YetiHandGoal, YetiContext } from '../../creatures/glacialFauna/yetiLife'
 import { hash2 } from '../../terrain/noise'
+import { VISITOR_SIGN } from '../../visitorSign'
 import { LOOK_UP, WATCH_BEFORE_REPLY, WATCH_DURATION } from '../language/timing'
 
-const { sin, cos } = Math
+const { sin } = Math
 const clamp = (t: number) => Math.min(1, Math.max(0, t))
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 function ease(t: number): number {
@@ -23,25 +24,37 @@ function warm(hand: YetiHandGoal, side: number, time: number, reach: number): vo
   hand.weight = .42 + .55 * reach
 }
 
-/** Lift from the warming pose, tracing the visitor mark on a plane facing the guest.
- * The pad turns edge on while crossing the open gap, then turns out for one inward stroke. */
+const [sun, horizon, track] = VISITOR_SIGN
+// Sweep back along the horizon so the hand starts beside the sun's right edge.
+const signSteps = [
+  { begin: .14, end: .43, line: sun, draw: true },
+  { begin: .43, end: .49, line: [sun[sun.length - 1], horizon[1]], draw: false },
+  { begin: .49, end: .65, line: [horizon[1], horizon[0]], draw: true },
+  { begin: .65, end: .75, line: [horizon[0], track[0]], draw: false },
+  { begin: .75, end: .85, line: track, draw: true },
+] as const
+
+/** Turn the palm edge on and draw it back between strokes. */
 function sign(hand: YetiHandGoal, t: number, child: boolean): number {
-  // Keep the palm fully raised until the inward stroke has ended, then lower it.
   const amount = hold(t, 1, .14)
   if (!amount) return 0
-  const arc = ease((t - .15) / .42)
-  const lift = ease((t - .57) / .12)
-  const stroke = ease((t - .69) / .15)
-  const angle = .62 - (Math.PI + 1.24) * arc
-  const radius = child ? .25 : .3
-  const y = .18 + radius * mix(sin(angle), 1 - 1.14 * stroke, lift)
-  const z = .49 + radius * cos(angle) * (1 - lift)
-  const edge = 4 * lift * (1 - lift)
+  let step = 0
+  while (step < signSteps.length - 1 && t > signSteps[step].end) step++
+  const { line, begin, end, draw } = signSteps[step]
+  const u = ease((t - begin) / (end - begin))
+  const at = u * (line.length - 1)
+  const i = Math.min(Math.floor(at), line.length - 2)
+  const from = line[i], to = line[i + 1], progress = at - i
+  const edge = draw ? 0 : 4 * u * (1 - u)
+  // A guest facing the walker sees the walker's +Z on the left.
+  const size = child ? .6 : .72
+  const y = .18 + size * (mix(from[1], to[1], progress) - .5)
+  const z = .49 - size * (mix(from[0], to[0], progress) - .5)
   hand.x = mix(hand.x, .68 - .14 * edge, amount)
   hand.y = mix(hand.y, y, amount)
   hand.z = mix(hand.z, z, amount)
   hand.palm.x = mix(hand.palm.x, 1 - .9 * edge, amount)
-  hand.palm.y = mix(hand.palm.y, -.25 * stroke, amount)
+  hand.palm.y = mix(hand.palm.y, line === track ? -.25 * u : 0, amount)
   hand.palm.z = mix(hand.palm.z, edge, amount)
   hand.weight = mix(hand.weight, 1, amount)
   return amount

@@ -226,26 +226,37 @@ describe('Signs at the fire', () => {
     }
   })
 
-  it('lets only the speaker open their mouth and the child repeat the open arc and inward stroke', () => {
-    for (const [member, start, duration] of [[0, -.22, 2.32], [3, 1.88, 2]]) {
-      const trace = (fraction: number) => {
-        const t = start + duration * fraction
-        const out = cueFor(member, t, newYetiCue(), exchange(t))
-        expect(out.voiceOpen).toBeGreaterThan(0)
-        expect(cueFor(3 - member, t, newYetiCue(), exchange(t)).voiceOpen).toBe(0)
-        return out.right
+  it('lets only the speaker open their mouth while the elder and child draw the same one-handed sign', () => {
+    for (const member of [0, 3]) for (const spoken of [true, false]) {
+      // Follow a complete exchange or a silent lesson. The palm turns edge on
+      // between strokes. Read the sign from the guest's side, right and up.
+      const strokes: { x: number; y: number }[][] = []
+      let drawing = false
+      for (let tick = 0; tick < (spoken ? 5 : 27) * 100; tick++) {
+        const t = tick / 100 - (spoken ? .25 : gathering.phase)
+        const state = spoken ? exchange(t) : context
+        const { right, left, voiceOpen } = cueFor(member, t, newYetiCue(), state)
+        if (right.weight < 1 || right.palm.x < .95) {
+          drawing = false
+          continue
+        }
+        if (!drawing) strokes.push([])
+        drawing = true
+        expect(left.y).toBeLessThan(0)
+        expect(voiceOpen > 0).toBe(spoken)
+        expect(cueFor(3 - member, t, newYetiCue(), state).voiceOpen).toBe(0)
+        strokes.at(-1)!.push({ x: -right.z, y: right.y })
       }
-      const a = trace(.2), bottom = trace(.36), b = trace(.57), top = trace(.69), end = trace(.84)
-      expect(bottom.y).toBeLessThan(Math.min(a.y, b.y))
-      expect(a.z).toBeGreaterThan(top.z)
-      expect(b.z).toBeLessThan(top.z)
-      expect(end.y).toBeLessThan(top.y)
-      expect(end.z).toBeCloseTo(top.z)
-      for (const t of [.72, .76, .8, .84]) {
-        const stroke = trace(t)
-        expect(stroke.weight).toBeCloseTo(1)
-        expect(stroke.z).toBeCloseTo(top.z)
-      }
+      expect(strokes).toHaveLength(3)
+      const [sun, horizon, track] = strokes
+      const top = Math.max(...sun.map(p => p.y))
+      expect(top).toBeGreaterThan(Math.max(sun[0].y, sun.at(-1)!.y))
+      expect(horizon[0].x).toBeGreaterThan(sun.at(-1)!.x)
+      expect(horizon.at(-1)!.x).toBeLessThan(sun[0].x)
+      expect(horizon.at(-1)!.y).toBeCloseTo(horizon[0].y, 2)
+      expect(track[0].y).toBeCloseTo(horizon[0].y, 2)
+      expect(track.at(-1)!.y).toBeLessThan(track[0].y)
+      expect(track.at(-1)!.x).toBeGreaterThan(track[0].x)
     }
   })
 

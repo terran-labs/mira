@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { describe, expect, it, vi } from 'vitest'
 import { createCampObjects } from '../../src/world/yetiCamp/objects'
+import { yetiGlyph } from '../../src/world/yetiCamp/language/words'
 import { sightStones } from '../../src/world/yetiCamp/objects/stones'
 import { Camp } from '../../src/world/yetiCamp/objects/surface'
 
@@ -8,14 +9,6 @@ const seed = 526290
 const glacialSunset = { x: 2 / Math.sqrt(5), z: 1 / Math.sqrt(5) }
 // A rolling slope rising across the gathering. Using a single hearth height strands the downhill feet.
 const ground = (x: number, z: number) => .14 * x - .08 * z + .09 * Math.sin(1.2 * z + x)
-const glyph = (_meaning: 'visitor', _seed: number) => [
-  Array.from({ length: 9 }, (_, i) => {
-    const a = (i - 4) * .62
-    return [.5 + .38 * Math.sin(a), .56 - .3 * Math.cos(a)] as const
-  }),
-  [[.5, .92], [.5, .52]],
-  [[.35, .1], [.65, .1]],
-] as const
 
 // Check actual rendered geometry in each part of the layout, including both sleds and both stones.
 const patches = {
@@ -44,9 +37,7 @@ describe('Yeti camp objects', () => {
     { mobile: true, sunset: undefined },
     { mobile: false, sunset: undefined },
   ])('keeps the approach and seats clear and rests on the slope at every detail (%o)', ({ mobile, sunset }) => {
-    const visitor = vi.fn(glyph)
-    const camp = createCampObjects({ seed, ground, mobile, glyph: visitor, sunset })
-    expect(visitor).toHaveBeenCalledWith('visitor', seed)
+    const camp = createCampObjects({ seed, ground, mobile, glyph: yetiGlyph, sunset })
     const materials = new Set<THREE.Material>()
     let previous = 0
     for (const level of [0, 1, 2] as const) {
@@ -134,7 +125,7 @@ describe('Yeti camp objects', () => {
   })
 
   it('reuses the prepared meshes across switches and releases the hidden ones too', () => {
-    const camp = createCampObjects({ seed, ground, mobile: false, glyph })
+    const camp = createCampObjects({ seed, ground, mobile: false, glyph: yetiGlyph })
     const disposed = vi.fn()
     const meshes = camp.root.children.filter((m): m is THREE.Mesh => m instanceof THREE.Mesh)
     const materials = new Set(meshes.map(m => m.material as THREE.Material))
