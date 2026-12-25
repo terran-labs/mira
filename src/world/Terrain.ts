@@ -331,6 +331,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
+  setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
@@ -355,6 +357,12 @@ export interface Terrain {
    * saved spot at entry (terrain/treeClearance.ts), not for each frame.
    */
   forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
+  /**
+   * Every solid granite rock with stone within `reach` of (x, z) (cliffs, meadow rocks and their
+   * loose blocks), able to say what its own surface holds. For a saved spot at entry
+   * (terrain/rockClearance.ts), not for each frame.
+   */
+  rocksNear?(x: number, z: number, reach: number): readonly import('./terrain/graniteBoulders/rockShell').RockShell[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

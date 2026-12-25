@@ -19,9 +19,12 @@
  */
 import type { RecipeId } from '../../../shared/recipes'
 import type { ParamValue } from '../../../shared/params'
+import { canonicalNameSeed, canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { parallelRoomName } from '../../net/parallel'
 import type { VehicleKind } from '../../vehicles'
+import { freshAlpineWorldCode } from '../../world/planets'
 import type { Section } from './routes'
+import type { VignetteId } from './vignettes'
 import { copyLabVisitSwitches } from './visitURL'
 
 export type BuildStatus = 'Needs Sign-Off' | 'In Progress' | 'Revision Requested' | 'Deferred'
@@ -36,6 +39,8 @@ export interface PlaytestAction {
   settings: Record<string, ParamValue>
   /** Field switches for the visit (src/core/fieldSwitches.ts), such as `diag=1`. */
   switches?: Record<string, string>
+  /** Open the land a new visitor gets. Without it the link keeps the land its seed had before Alpine was rebuilt. */
+  today?: true
 }
 export interface GalaxyAction { kind: 'galaxy'; label: string }
 export type BuildAction = InspectAction | PlaytestAction | GalaxyAction
@@ -51,19 +56,129 @@ export interface BuildFeature {
   category: string
   /** Which relief print heads the card (specimenPrint.ts). */
   print: 'volcano' | 'hull' | 'manta' | 'grove' | 'orb' | 'wake'
+  /** The scene drawn at the head of the card (vignettes). Cards with one lead the page. */
+  vignette?: VignetteId
   working: string
   lookFor: readonly [string, string, ...string[]]
   actions: readonly [BuildAction, ...BuildAction[]]
 }
 
-const DAY = { 'sun.timeOfDay': 13, 'sun.dayLength': 0 }
-const DUSK = { 'sun.timeOfDay': 17.6, 'sun.dayLength': 0 }
-const NIGHT = { 'sun.timeOfDay': 23, 'sun.dayLength': 0 }
+/**
+ * An hour with the clock running on from it, for what changes with the light. It is the hour all round the planet:
+ * left to itself the sun is elsewhere over each landing pad, and a visit "by day" can open at midnight.
+ *
+ * Not for a visit that is about the sky itself. One hour all round puts every place on the equator, with an equator's
+ * planets, aurora and sky floor. Such a card names the planet's hour that suits its own place (linkStart.ts, planetHourFor).
+ */
+const from = (hour: number) => ({ 'sun.timeOfDay': hour, 'sun.spatialScale': 0 })
+/** The same with the clock standing still. */
+const at = (hour: number) => ({ ...from(hour), 'sun.dayLength': 0 })
+const DAY = at(13), DUSK = at(17.6), NIGHT = at(23)
 const world = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: Record<string, ParamValue>, label?: string, switches?: Record<string, string>): PlaytestAction =>
   ({ kind: 'playtest', planet, seed, vehicle, settings, label, switches })
 const study = (section: InspectAction['section'], query: Record<string, string>, label?: string): InspectAction => ({ kind: 'inspect', section, query, label })
 
+const scene = (item: VignetteId): InspectAction => study('Scenes', { item }, 'Inspect')
+/** A world as a new visitor gets it today, in a room apart. Name a seed when the public world is without what the card shows. */
+const fresh = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>): PlaytestAction =>
+  ({ ...world(planet, seed, vehicle, settings, 'Playtest', switches), today: true })
+/** What has just landed is met on the planet's own public world, where every visitor meets it. */
+const visit = (planet: RecipeId, vehicle: VehicleKind, settings: Record<string, ParamValue>, switches?: Record<string, string>) =>
+  fresh(planet, canonicalSeed(planet), vehicle, { 'world.nameSeed': canonicalNameSeed(planet), ...settings }, switches)
+
 export const buildManifest: readonly BuildFeature[] = [
+  // Just landed, each with a picture of itself. Move a card below, or drop it, once it is signed off.
+  {
+    id: 'yeti-camp', title: 'Christmas at the Yeti camp', issues: [1087, 1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'yeti-camp',
+    working: 'Ten Yetis and a baby keep a camp on Glacial, with a fire, a shelter and a sled. From about five in the afternoon they sit round the fire, talk with their hands and sing.',
+    lookFor: ['Park a few metres off and see whether one of them waves.', 'Stay past sunset for the call and answer of the evening song.'],
+    actions: [scene('yeti-camp'), visit('ice', 'buggy', from(17.6), { meet: 'yeti' })],
+  },
+  {
+    id: 'waft', title: 'The Waft, gardeners of the Mire', issues: [1098], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'waft',
+    working: 'Two of the Waft tend a curved bed of mushrooms in the Mire, brushing the caps by the light they carry. One drifts over to greet you when you park, then goes back to work.',
+    lookFor: ['Watch the hands follow the curve of the cap.', 'Park close by and wait for one to look up and come over.'],
+    actions: [scene('waft'), visit('swamp', 'buggy', DUSK, { meet: 'waft' })],
+  },
+  {
+    id: 'glacial-sea', title: 'Glacial’s living sea', issues: [1026, 1019, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'wake', vignette: 'glacial-sea',
+    working: 'The frozen sea has cracked open, with real water in the gaps. Narwhals come to the edge to breathe, penguins queue to go second, and seals and Arctic foxes keep to the ice.',
+    lookFor: ['Drive along a lead and look for a tusk beside the edge. The narwhals gather about 800 m from the arrival pad.', 'Fall in, then drive out again under your own power.'],
+    actions: [scene('glacial-sea'), visit('ice', 'buggy', DAY)],
+  },
+  {
+    id: 'tropic-reef', title: 'Tropic reef neighbours', issues: [1065, 863], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'tropic-reef',
+    working: 'An octopus keeps house among the corals, garden eels stand in the current, and a white-spotted pufferfish draws its circle in the sand.',
+    lookFor: ['Glide over the eels and watch the dip follow you across the colony.', 'Crowd the octopus and it walks home, without hurrying.'],
+    // The public Tropic has no pufferfish. On this seed all three live within 160 m of the pad.
+    actions: [scene('tropic-reef'), fresh('archipelago', 4, 'hovercraft', DAY)],
+  },
+  {
+    id: 'sky-floor', title: 'The sky floor', issues: [1089], status: 'Needs Sign-Off', category: 'Water', print: 'orb', vignette: 'sky-floor',
+    working: 'Far out on Tropic’s sea bed, somebody has laid out the sky in stones. The stones move to keep up with it, and glow softly after dark.',
+    lookFor: ['Dive to the floor, about a kilometre from the arrival pad, and match a stone to the planet overhead.', 'Stay down past sunset: the light is small points on the stone, never the whole stone.'],
+    // Three in the afternoon by the sun over the floor, with the clock running.
+    actions: [scene('sky-floor'), visit('archipelago', 'hovercraft', { 'sun.timeOfDay': 19.79 })],
+  },
+  {
+    id: 'capybaras', title: 'Capybaras and their heron', issues: [863, 1065], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'capybaras',
+    working: 'A capybara family grazes, naps on the bank and swims in the Mire. A great blue heron rides along on one of them, and holds out its wings to keep its balance.',
+    lookFor: ['Stay for two minutes to see the whole round, from grass to nap to swim.', 'Watch the heron land and shift its feet as its ride wades in.'],
+    actions: [scene('capybaras'), visit('swamp', 'buggy', at(10), { meet: 'capybara' })],
+  },
+  {
+    id: 'polar-bears', title: 'Polar bears on Glacial', issues: [1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'polar-bears',
+    working: 'A mother leads two cubs along the frozen shore, and a third bear keeps to itself further on. They walk, fish, roll in the snow and slide where the ice lets them.',
+    lookFor: ['Park close by and see the mother look from the straggler to you.', 'Follow them out onto the ice and wait for the slide.'],
+    actions: [scene('polar-bears'), visit('ice', 'buggy', at(10), { meet: 'polar-bear' })],
+  },
+  {
+    id: 'basalt-tortoises', title: 'Basalt tortoises and cinder moths', issues: [863, 1117], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'basalt-tortoises',
+    working: 'Three tortoises with shells of cooled lava walk a warm bank on the Fire world. Glowing moths ride on their backs by day and circle over the bank at night.',
+    lookFor: ['Let one stretch its neck to look at you as you pass.', 'Stay until dusk, when the moths lift off before the tortoises settle.'],
+    actions: [scene('basalt-tortoises'), visit('volcanic', 'buggy', from(15), { meet: 'tortoise' })],
+  },
+  {
+    id: 'desert-fox', title: 'Fennec fox and jerboa', issues: [863], status: 'Needs Sign-Off', category: 'Creatures', print: 'grove', vignette: 'desert-fox',
+    working: 'After dark a fennec fox trots, digs and listens on the Desert’s open sand, while a jerboa bounds back and forth nearby. By day the fox sleeps in a curl.',
+    lookFor: ['Stop the engine nearby and watch each ear turn on its own.', 'Stay past sunrise, when it curls up, and see whether a quiet visitor wakes it for a stretch.'],
+    actions: [scene('desert-fox'), visit('desert', 'buggy', from(22))],
+  },
+  {
+    id: 'redwoods', title: 'Alpine redwoods and weathered granite', issues: [1044, 1033], status: 'Needs Sign-Off', category: 'Vegetation', print: 'grove', vignette: 'redwoods',
+    working: 'Alpine has redwood groves with trunks wider than your buggy, fallen giants and ferns to the knee. The rock around them has weathered from cut gems into granite.',
+    lookFor: ['Stop at the foot of a giant and look up. A grove stands within 100 m of the arrival pad.', 'Check that outcrops read as rock with a clear foot where they meet the grass.'],
+    // On the public Alpine the nearest giant is about 600 m off. On this seed a grove stands within 100 m of the pad.
+    actions: [scene('redwoods'), fresh('alpine', 12, 'buggy', DAY)],
+  },
+  {
+    id: 'moon-marker', title: 'The Moon’s one marker', issues: [1100], status: 'Needs Sign-Off', category: 'Structures', print: 'orb', vignette: 'moon-marker',
+    working: 'The Moon gained a single plain stone, with a sign cut into the side that looks to Alpine. Alpine holds still in the sky there, and nobody here is going to explain it.',
+    lookFor: ['Find it, about 600 m from the arrival pad, and see how the low Sun fills the cut on its carved side.', 'Turn round from the sign: Alpine hangs where the stone is looking. The picture shows the two together.', 'Check that nobody has left anything else beside it.'],
+    // A quarter past seven by the sun at the stone, which lights the cut side. On the public Moon it is night at the pad then;
+    // on this one it is one in the afternoon.
+    actions: [scene('moon-marker'), fresh('moon', 45, 'buggy', { 'sun.timeOfDay': 10.44, 'sun.dayLength': 0 })],
+  },
+  {
+    id: 'merged-worlds', title: 'Obsidian country, inside the Fire world', issues: [1093, 690, 746], status: 'Needs Sign-Off', category: 'Planets', print: 'volcano', vignette: 'merged-worlds',
+    working: 'Obsidian is now a region of the Fire world and the Badlands belong to Mars, in the game and in everything it says about them. Worlds you had already saved keep the look they had.',
+    lookFor: ['Search the lobby and the planet cards for a stray mention of either as a world of its own.', 'Drive from the red ground into the black glass and look for a seam.'],
+    actions: [scene('merged-worlds'), visit('volcanic', 'buggy', DAY)],
+  },
+  {
+    id: 'dusk-light', title: 'Dusk and twilight light', issues: [1156, 1035], status: 'Needs Sign-Off', category: 'Lighting', print: 'grove', vignette: 'dusk',
+    working: 'At dusk the broadleaf trees no longer glow while the pines go black and the ground stays bright. Every surface now dims with the same sinking sun.',
+    lookFor: ['Park between pines and broadleaf trees at sunset and compare the two.', 'Stay while the sun goes down and check that ground, rock and trees darken together.'],
+    actions: [scene('dusk'), visit('alpine', 'buggy', from(17))],
+  },
+  {
+    id: 'voice', title: 'Voice that answers', issues: [977, 980, 981], status: 'Needs Sign-Off', category: 'Sound', print: 'wake', vignette: 'voices',
+    working: 'If a room never answers when you turn voice on, the game now notices, tries again and says so. You hear other drivers from where they are, and the rings in the picture are only there to show it.',
+    lookFor: ['Turn voice on with a friend, then drive a circle round them and listen.', 'Drop your connection and check that the Voice tab stops saying On.'],
+    actions: [scene('voices'), visit('archipelago', 'buggy', DAY)],
+  },
+
+  // Still in review.
   {
     id: 'atmosphere', title: 'Clouds, light and night skies', issues: [709, 438, 737, 742, 384, 385, 386, 358, 357, 360, 410], status: 'In Progress', category: 'Sky', print: 'orb',
     previousCards: [
@@ -77,7 +192,8 @@ export const buildManifest: readonly BuildFeature[] = [
       study('Atmosphere', { planet: 'alpine', camera: 'flight' }, 'Open the atmosphere workbench'),
       world('alpine', 384, 'jet', DAY, 'Fly Alpine by day'),
       world('archipelago', 385, 'jet', DUSK, 'Fly Tropic at sunset'),
-      world('alpine', 410, 'jet', NIGHT, 'Fly Alpine at night'),
+      // Eleven at night by the sun at the landing pad.
+      world('alpine', 410, 'jet', { 'sun.timeOfDay': 16.55, 'sun.dayLength': 0 }, 'Fly Alpine at night'),
     ],
   },
   {
@@ -202,11 +318,14 @@ export const buildManifest: readonly BuildFeature[] = [
 export function playtestURL(target: PlaytestAction, entry: URL): URL {
   const url = copyLabVisitSwitches(entry, new URL('/', entry))
   const overrides = Object.entries(target.settings).map(([id, value]) => `${id}=${value}`)
-  url.searchParams.set('world', `${target.planet}.${target.seed}~${overrides.join(',')}`)
+  const code = `${target.planet}.${target.seed}~${overrides.join(',')}`
+  url.searchParams.set('world', target.today ? freshAlpineWorldCode(code) : code)
   url.searchParams.set('room', parallelRoomName())
   url.searchParams.set('vehicle', target.vehicle)
   url.searchParams.set('autoplay', '1')
   for (const [key, value] of Object.entries(target.switches ?? {})) url.searchParams.set(key, value)
+  // A visit that starts beside an animal takes its hour from here, and picks one of its own without it.
+  if (target.switches?.meet) url.searchParams.set('time', String(target.settings['sun.timeOfDay']))
   return url
 }
 

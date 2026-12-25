@@ -10,6 +10,7 @@ import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
 import { headingOf, reseatPosition } from './worldEntry'
 import { isIcePlace, type IcePlace } from '../world/terrain/floes/place'
+import { clearOfRocks } from '../world/terrain/rockClearance'
 import { clearOfTrees } from '../world/terrain/treeClearance'
 
 export const RESUME_KEY = 'mira.resume.v1'
@@ -221,7 +222,10 @@ export class ResumeSession implements System {
       // A tree planted on the spot since (#1044): the shortest way out of it, set down the same way.
       // Null for a spot clear of trees, which then comes back exactly as it was saved.
       const beside = ashore ? clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat) : null
-      const stood = beside ?? raised
+      // A meadow rock grown over the spot (#1239): beside it, on the open ground. Null outside every rock.
+      const aside = ashore ? clearOfRocks(o.player.body, o.terrain, beside ?? raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, heading,
+        (x, z) => reseatPosition({ x, z }, o.terrain, o.player.restHeight())) : null
+      const stood = aside ?? beside ?? raised
       if (stood) {
         o.player.teleport(new Vector3(stood.x, stood.y, stood.z), heading)
       } else {

@@ -64,6 +64,7 @@ import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
 import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
+import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
 import { type RtinBuild, levelsDownTo } from './rtin/rtinMesh'
 import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
@@ -115,6 +116,7 @@ import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
+import type { RockShell } from './graniteBoulders/rockShell'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
@@ -449,6 +451,8 @@ export class ProceduralTerrain implements Terrain {
   private arches!: NaturalArches
   /** The prototype cavern (#288). Builds nothing unless the world has one (terrain.caves). */
   caverns!: Caverns
+  /** Glow worm colonies on the damp roofs of this world's caves (#1003). */
+  glowWorms!: CaveGlowWorms
   /** Far terrain as static error-bounded chunks (#762, rtin/), drawn beyond the clipmap's exact rings. */
   rtin!: RtinTerrain
   private cascadeFerns!: ArchipelagoFerns
@@ -503,6 +507,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
+  private landmarksSkyFloorRef: TerrainLandmark | null = null
 
   /**
    * `boot`: this world's ground as the terrain worker generated it while the renderer started
@@ -837,6 +842,10 @@ export class ProceduralTerrain implements Terrain {
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
+    // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
+    this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
+      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+    yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
       () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
@@ -1013,6 +1022,18 @@ export class ProceduralTerrain implements Terrain {
   private colliderX = 0
   private colliderZ = 0
   private seam: SeamFollowers | null = null
+  private readonly playerMotionScratch = { x: 0, z: 0, speed: 0 }
+
+  /** Where the player's vehicle is and how fast it goes (m/s), or null before there is one. */
+  private playerMotion(): { x: number; z: number; speed: number } | null {
+    const body = this.seam?.player.body
+    if (!body?.isValid()) return null
+    const at = body.translation(), v = body.linvel(), out = this.playerMotionScratch
+    out.x = at.x
+    out.z = at.z
+    out.speed = Math.hypot(v.x, v.y, v.z)
+    return out
+  }
 
   /**
    * Tell the terrain who lives on it, so a wrapping world can carry them across its seam.
@@ -1742,6 +1763,7 @@ export class ProceduralTerrain implements Terrain {
       this.caves.rebuild()
       this.arches.rebuild()
       this.caverns.rebuild()
+      this.glowWorms.rebuild()
       this.rtin.rebuild()
       this.buildSkyAccess()
       this.cascadeFerns.rebuild()
@@ -2512,6 +2534,17 @@ export class ProceduralTerrain implements Terrain {
     return this.geographyCache
   }
 
+  /**
+   * The sky floor's centre stone among the landmarks (#1089). seabed/skyFloor/mount.ts finds the site and says so
+   * here, so the stone, the map's mark and Search are one place. A new object only when it moves.
+   */
+  private skyFloorMark: TerrainLandmark | null = null
+  setSkyFloor(at: { x: number; z: number } | null): void {
+    const mark = this.skyFloorMark
+    if (at ? mark?.x === at.x && mark.z === at.z : !mark) return
+    this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
+  }
+
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
@@ -2525,6 +2558,7 @@ export class ProceduralTerrain implements Terrain {
       && archsOn === this.landmarksArchs
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
+      && this.skyFloorMark === this.landmarksSkyFloorRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
@@ -2542,6 +2576,7 @@ export class ProceduralTerrain implements Terrain {
       for (const a of this.data.arches) out.push({ x: a.x, z: a.z, kind: 'monument', feature: 'arch', color: '#f0c96e' })
     }
     for (const s of sunkenSites) out.push(s)
+    if (this.skyFloorMark) out.push(this.skyFloorMark)
     for (const g of grottoSites) {
       out.push({ x: g.x, z: g.z, kind: 'grove', color: LANDMARK_DEFAULT_COLORS.grove })
     }
@@ -2584,6 +2619,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksArchs = archsOn
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
+    this.landmarksSkyFloorRef = this.skyFloorMark
     return out
   }
 
@@ -2689,6 +2725,10 @@ export class ProceduralTerrain implements Terrain {
 
   forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
     forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
+  }
+
+  rocksNear(x: number, z: number, reach: number): readonly RockShell[] {
+    return this.outcroppings?.rocksNear(x, z, reach) ?? []
   }
 
   forEachSolidObstacleNear(
@@ -2976,6 +3016,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.caves)
     remove(this.arches)
     remove(this.caverns)
+    remove(this.glowWorms)
     remove(this.rtin)
     setSkyAccessGrids([], 0)
     remove(this.cascadeFerns)
