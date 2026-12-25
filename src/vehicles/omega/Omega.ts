@@ -233,6 +233,7 @@ export class Omega extends Vehicle {
   get crabLevel(): number { return this.crabInput }
   /** Q and E belong exclusively to crab steer on the Omega; ThrottleLatch uses R/F. */
   protected override get ownsQE(): boolean { return true }
+  protected override get wheelPlanKey(): number { return this.tyre }
 
   // Per wheel, in layout order.
   /** Steering angle, radians about +Y. */
