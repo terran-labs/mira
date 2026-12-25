@@ -5567,7 +5567,8 @@ export class Shell implements System {
   setSunk(sunk: 'zorb' | 'wings' | null): void { this.sunk = sunk }
   /**
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
-   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and touch).
+   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and the touch
+   * layout). A finger on a laptop leaves the column's rows up, so the help stays under them (#972).
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
@@ -5625,7 +5626,7 @@ export class Shell implements System {
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
-    this.help.update(this.cachedHelpEntries, touch || locked ? 'drum' : 'column', now)
+    this.help.update(this.cachedHelpEntries, this.touch.layout || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {

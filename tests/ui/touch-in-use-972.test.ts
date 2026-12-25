@@ -90,3 +90,29 @@ describe('the panels when a finger takes over from the mouse (#972)', () => {
     expect(frame()).toBe(false)
   })
 })
+
+// Bug caught: a finger on a laptop's panels moved the help on top of the rows it stands under, SWITCH VEHICLE over WINGS.
+describe('where the help stands (#972)', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  function help(layout: boolean) {
+    const canvas = {}, document = { pointerLockElement: null as object | null }, places: string[] = []
+    vi.stubGlobal('document', document)
+    const touch = { inUse: layout, layout }
+    const shell = Object.assign(Object.create(Shell.prototype), {
+      started: false, touch, game: { canvas, input: { state: {} } }, drivenVehicle: null, sessionNet: () => undefined, telemetry: {},
+      pilotingHints: { performed: new Set(), suspend() {} }, helpStateCache: { init: false }, help: { update: (_: unknown, place: string) => { places.push(place) } },
+    }) as unknown as { updateContextHelp(dt: number, now: number): void }
+    return { place: () => { shell.updateContextHelp(0, 0); return places.at(-1) }, touch, capture: (on: boolean) => { document.pointerLockElement = on ? canvas : null } }
+  }
+
+  it('on a laptop it follows the cursor, not the finger', () => {
+    const { place, touch, capture } = help(false)
+    expect(place()).toBe('column')
+    touch.inUse = true
+    expect(place()).toBe('column')
+    touch.inUse = false; capture(true)
+    expect(place()).toBe('drum')
+  })
+
+  it('on a phone it stands under the gear drum', () => expect(help(true).place()).toBe('drum'))
+})
