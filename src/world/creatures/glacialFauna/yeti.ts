@@ -151,7 +151,10 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     bones: [...back.bones, ...b.limbs.map(l => l.upper), ...b.arms.flatMap(a => [a.clavicle, a.upper])],
     weigh(p, amount, shares) {
       const outer = Math.abs(p.z) / g
-      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, -.26, .075) * (1-smooth(p.x, .29, .515))
+      // Let the outside of the rump turn with the seated thigh, keeping
+      // the centre on the pelvis and the mantle on the rib cage.
+      const rear = build.forest ? -.26 : -.26 - .13 * smooth(outer, .17, .4)
+      const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, rear, .075) * (1-smooth(p.x, .29, .515))
       const arm = b.arms[p.z > 0 ? 1 : 0]
       const shoulder = smooth(outer, .25, .565) * smooth(p.y, y(1.55), y(1.96)) * (1-smooth(p.y, y(2.14), y(2.38)))
       const sleeve = .46 * smooth(outer, .36, .62) * (1-smooth(p.y, y(1.94), y(2.21)))
