@@ -64,6 +64,8 @@ export interface MeetCamp {
 /** Where one animal is, and the way it faces: a unit vector over the ground. */
 export interface Whereabouts extends Place {
   hx: number; hz: number
+  /** How long it is, or how wide the pair it stands for, metres, where that asks for a lens further off than its height does. */
+  long?: number
   /** The nearest a start may be, metres. */
   keep?: number
   /** How tall it stands, metres. */

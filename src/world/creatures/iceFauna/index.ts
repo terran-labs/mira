@@ -54,7 +54,7 @@ import { leadDepthAt, narwhalAt, narwhalShoreward, NARWHAL_SPEED, nextNarwhalMee
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import type { Whereabouts } from '../meet'
+import { MEET_BIG, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIce, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -99,6 +99,13 @@ const NARWHAL_FIELD = { radius: 1.4, rx: 2.4, ry: 0.65, rz: 0.75 } as const
 const MAX_POOLED_FIELDS = 2
 /** The nearest a visit may start to a penguin or a fox, metres: nearer than to a seal or a bear. */
 const SMALL_KEEP = 5
+/**
+ * For `whereabouts`, metres at size 1, measured on the drawn animals (25 December 2026): how tall a penguin stands and a seal
+ * lies, and the seal from its nose to the tips of its hind flippers.
+ */
+const PENGUIN_TALL = .7, SEAL_TALL = .76, SEAL_LONG = 2.85
+/** How long a parked visitor is kept off the way the penguins walk, seconds, and how often that way is asked. */
+const FILE_WAY = 60, FILE_WAY_STEP = 2
 /**
  * For `whereabouts`: a tusk crossing this near in time, seconds, is where the narwhals are met; how
  * long the tusks stay crossed; and how far into a breath the blow is, and the blowhole opens (`narwhalAt`, narwhals.ts).
@@ -565,10 +572,32 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
     plan: current,
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
-      const p = current(), body = newBody()
-      if (animal === 'penguin' && p.files[0]) penguinAt(p.files[0], 0, world, t, body, newPenguinPose())
-      else if (animal === 'seal' && p.seals[0]) sealAt(p.seals[0], 0, world, t, body, newSealPose())
-      else if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
+      const p = current(), body = newBody(), file = p.files[0]
+      // `penguin` is the leader, and `penguin:1` the next in its file: a link may meet one that stands before another.
+      const bird = animal === 'penguin' ? 0 : animal.startsWith('penguin:') ? Number(animal.slice(8)) : -1
+      if (file?.members[bird]) {
+        const pose = newPenguinPose(), place = (m: number, at: number) => {
+          penguinAt(file, m, world, at, body, pose)
+          return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
+        }
+        const here = place(bird, t), birds = file.members.map((_, m) => m)
+        if (!Number.isFinite(here.x + here.y + here.z)) return undefined
+        return {
+          ...here, keep: SMALL_KEEP, tall: PENGUIN_TALL * file.members[bird].scale, herd: birds.filter(m => m !== bird).map(m => place(m, t)),
+          about: () => ({ home: here.x, way: birds.flatMap(m => Array.from({ length: FILE_WAY / FILE_WAY_STEP + 1 }, (_, i) => place(m, t + i * FILE_WAY_STEP))) }),
+        }
+      }
+      // The seal that rests beside open water, where there is one.
+      const which = Math.max(0, p.seals.findIndex(one => one.haulOut)), seal = p.seals[which]
+      if (animal === 'seal' && seal) {
+        sealAt(seal, which, world, t, body, newSealPose())
+        const { x, y, z, yaw } = body, { a, b, scale } = seal
+        if (!Number.isFinite(x + y + z)) return undefined
+        // It hitches from one of its two places to the other.
+        const way = [0, .5, 1].map(k => ({ x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k }))
+        return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
+      }
+      if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
       else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod cruises three metres down and shows itself for seconds in many minutes: when its two adults cross tusks at the
         // far end of their loop, and when one comes up to breathe. So they are met at the crossing when that is on or near in
@@ -583,7 +612,7 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
       } else return undefined
       if (!Number.isFinite(body.x + body.y + body.z)) return undefined
       // rotation.y turns local +X onto the heading, as for every animal here.
-      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'penguin' || animal === 'arctic-fox' ? { keep: SMALL_KEEP } : {}) }
+      return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw), ...(animal === 'arctic-fox' ? { keep: SMALL_KEEP } : {}) }
     },
     nextNarwhalMeeting(now) {
       current()
