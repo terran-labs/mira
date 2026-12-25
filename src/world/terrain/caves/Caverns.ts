@@ -55,6 +55,8 @@ import { INSET_OWN_ROCK, POOL_LIT_STEPS } from '../clipmapField'
 
 /** Beyond this distance from a cavern the 2 m mesh is drawn. */
 const LOD_DISTANCE = 240
+/** Beyond `clearRadius` (m), where the page begins a cave's full detail for the player: its ring. */
+const PLAYER_RING = LOD_DISTANCE + 40
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
 /** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
@@ -63,7 +65,7 @@ const MOVER_OCCUPIED_MARGIN = 30
 const MOVER_BUILD_MARGIN = 160
 /**
  * Beyond `clearRadius` (m), where the terrain worker is asked for a cave at full detail (#904). The page
- * takes it up LOD_DISTANCE + 40 out, so a jet at 100 m/s gives the worker two seconds, and still has
+ * takes it up PLAYER_RING out, so a jet at 100 m/s gives the worker two seconds, and still has
  * nearly three left when the page begins.
  */
 const WORKER_ASK_MARGIN = 500
@@ -74,6 +76,8 @@ const WORKER_ASK_MARGIN = 500
 const HELD_MARGIN = WORKER_ASK_MARGIN + 100
 /** And how far past its ring (m) a cave under way there stays under way. */
 const RING_KEEP = 60
+/** A cave about to be entered takes a finished one's place when it is this much nearer (m). */
+const ENTRY_LEAD = 20
 /** Caves with switched-off full tiles besides the one under way in the ring: each is megabytes. */
 export const HELD_CAP = 2
 /** With all places taken, a cave gets that of another this much further off (m). */
@@ -761,78 +765,50 @@ export class Caverns implements System {
   }
 
   /**
-   * True when an unbuilt cavern at `candDistSq` from `(refX, refZ)` should materialize under the
-   * 4-entry LRU cap: always true below cap, or when a distant unoccupied victim exists, or when
-   * the candidate is strictly closer than the furthest unoccupied built cavern (`0.85` hysteresis
-   * prevents 5-cavern thrash when all sit inside `nearBuildD`).
+   * Metres from a finished cave's edge to the player, or to a bot or guest who needs it more. Their ring is
+   * narrower than the player's, so theirs count as that much further.
    */
-  private canEvictFor(
-    candDistSq: number,
-    refX: number,
-    refZ: number,
-    movers?: readonly RAPIER.RigidBody[],
-  ): boolean {
-    if (!this.lazyNear || this.nearBuiltCount < NEAR_LRU_CAP) return true
-    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
-    let furthestEvictableDSq = -1
-    for (let i = 0; i < this.entries.length; i++) {
-      const e = this.entries[i]
-      if (e.near === null) continue
-      if (this.hasActiveMoverInside(e, movers)) continue
-      const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
-      const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
-      const wz = relZ >= -half && relZ < half ? e.placement.centreZ : e.placement.centreZ - size * Math.floor(relZ * invSize + 0.5)
-      const dx = wx - refX, dz = wz - refZ
-      const dSq = dx * dx + dz * dz
-      if (dSq > e.nearBuildDSq) return true
-      if (dSq > furthestEvictableDSq) furthestEvictableDSq = dSq
+  private useOf(entry: CavernEntry, px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): number {
+    const c = entry.placement, size = this.sampler.data.size
+    let use = Math.hypot(wrapDelta(px, c.centreX, size), wrapDelta(pz, c.centreZ, size))
+    for (let j = 0; movers && j < movers.length; j++) {
+      if (!movers[j].isValid()) continue
+      const t = movers[j].translation(), d = Math.hypot(wrapDelta(t.x, c.centreX, size), wrapDelta(t.z, c.centreZ, size)) + PLAYER_RING - MOVER_BUILD_MARGIN
+      if (d < use) use = d
     }
-    return furthestEvictableDSq >= 0 && candDistSq < furthestEvictableDSq * 0.85
+    return use - c.clearRadius
   }
 
   /**
-   * Enforce the 4-entry LRU VRAM cap on built 1 m near volumes + trimesh colliders in lazy mode
-   * (#705) so mobile VRAM stays bounded as caverns scale to 8..11 per world, without ever evicting
-   * a cavern actively occupied by a mover or closer than `keep`.
+   * True when a cave whose edge is `out` metres from the vehicle may be finished under NEAR_LRU_CAP (#1130): while
+   * there is a place, or another cave is well past its ring. Otherwise it waits, unless the vehicle is about to
+   * enter it; then the one farthest from its edge goes. Distances are to the edge, not the centre: by the centre
+   * a large cave lost to a small one no nearer, and the two took turns.
    */
-  private enforceNearLru(
-    keep: CavernEntry,
-    refX: number,
-    refZ: number,
-    movers?: readonly RAPIER.RigidBody[],
-    cap = NEAR_LRU_CAP,
-  ): void {
+  private canEvictFor(out: number, px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): boolean {
+    if (!this.lazyNear || this.nearBuiltCount < NEAR_LRU_CAP) return true
+    let farthest = -Infinity
+    for (const e of this.entries) if (e.near && !this.hasActiveMoverInside(e, movers)) farthest = Math.max(farthest, this.useOf(e, px, pz, movers))
+    if (farthest > PLAYER_RING + RING_KEEP) return true
+    // Two caves close together do not take turns either, but one the vehicle is in never waits for that.
+    return out <= URGENT_COLLIDER_MARGIN && farthest > out + (out > 0 ? ENTRY_LEAD : 0)
+  }
+
+  /**
+   * Keep to NEAR_LRU_CAP finished caves (#705): of those well past their ring the one longest out of use goes, else
+   * the one farthest from its edge. Never `keep`, nor one with a vehicle in it.
+   */
+  private enforceNearLru(keep: CavernEntry, px: number, pz: number, movers?: readonly RAPIER.RigidBody[], cap = NEAR_LRU_CAP): void {
     if (!this.lazyNear) return
-    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
-    const kRelX = keep.placement.centreX - refX, kRelZ = keep.placement.centreZ - refZ
-    const kwx = kRelX >= -half && kRelX < half ? keep.placement.centreX : keep.placement.centreX - size * Math.floor(kRelX * invSize + 0.5)
-    const kwz = kRelZ >= -half && kRelZ < half ? keep.placement.centreZ : keep.placement.centreZ - size * Math.floor(kRelZ * invSize + 0.5)
-    const keepDistSq = (kwx - refX) * (kwx - refX) + (kwz - refZ) * (kwz - refZ)
     while (this.nearBuiltCount > cap) {
-      let victim: CavernEntry | null = null
-      let oldestTick = Infinity
-      let fallbackVictim: CavernEntry | null = null
-      let fallbackDistSq = keepDistSq
-      for (let i = 0; i < this.entries.length; i++) {
-        const e = this.entries[i]
-        if (e === keep || e.near === null) continue
-        if (this.hasActiveMoverInside(e, movers)) continue
-        const relX = e.placement.centreX - refX, relZ = e.placement.centreZ - refZ
-        const wx = relX >= -half && relX < half ? e.placement.centreX : e.placement.centreX - size * Math.floor(relX * invSize + 0.5)
-        const wz = relZ >= -half && relZ < half ? e.placement.centreZ : e.placement.centreZ - size * Math.floor(relZ * invSize + 0.5)
-        const dx = wx - refX, dz = wz - refZ
-        const dSq = dx * dx + dz * dz
-        if (dSq > fallbackDistSq) {
-          fallbackDistSq = dSq
-          fallbackVictim = e
-        }
-        if (dSq <= e.nearBuildDSq) continue
-        if (e.lastUsedTick < oldestTick) {
-          oldestTick = e.lastUsedTick
-          victim = e
-        }
+      let past: CavernEntry | null = null, farthest: CavernEntry | null = null, use = -Infinity
+      for (const e of this.entries) {
+        if (e === keep || !e.near || this.hasActiveMoverInside(e, movers)) continue
+        const u = this.useOf(e, px, pz, movers)
+        if (u > use) { use = u; farthest = e }
+        if (u > PLAYER_RING + RING_KEEP && (!past || e.lastUsedTick < past.lastUsedTick)) past = e
       }
-      const chosen = victim ?? fallbackVictim
+      const chosen = past ?? farthest
       if (!chosen) break
       this.evictNear(chosen)
     }
@@ -925,8 +901,8 @@ export class Caverns implements System {
     entry: CavernEntry,
     wx: number,
     wz: number,
-    refX: number,
-    refZ: number,
+    px: number,
+    pz: number,
     movers?: readonly RAPIER.RigidBody[],
   ): boolean {
     if (entry.coarse?.solid) {
@@ -937,7 +913,7 @@ export class Caverns implements System {
     }
     if (!entry.farCollider) return false
     // Keep the caves that are solid within NEAR_LRU_CAP before adding one.
-    if (this.lazyNear && this.solidCaves >= NEAR_LRU_CAP) this.enforceNearLru(entry, refX, refZ, movers, NEAR_LRU_CAP - 1)
+    if (this.lazyNear && this.solidCaves >= NEAR_LRU_CAP) this.enforceNearLru(entry, px, pz, movers, NEAR_LRU_CAP - 1)
     entry.coarse ??= new CaveSurface(this.world, entry.farCollider, wx, wz, COARSE_TILE)
     entry.coarse.show(wx, wz)
     entry.colX = wx
@@ -1034,7 +1010,7 @@ export class Caverns implements System {
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
-    const nearBuildD = lodD + 40
+    const nearBuildD = c.clearRadius + PLAYER_RING
     const entry: CavernEntry = {
       placement: c,
       near: null,
@@ -1315,13 +1291,14 @@ export class Caverns implements System {
       if (!entry.near) {
         const dx = wx - px, dz = wz - pz
         const dSq = dx * dx + dz * dz
+        const out = Math.sqrt(dSq) - c.clearRadius
         const insideR = c.clearRadius * 0.85
         const insideRSq = insideR * insideR
         const urgentR = c.clearRadius + URGENT_COLLIDER_MARGIN
         const urgentRSq = urgentR * urgentR
         // Player already inside the cavern cavity (reload-in-cave or direct teleport inside):
         // finish 1 m geometry and collider synchronously on this frame.
-        if (dSq <= insideRSq && this.canEvictFor(dSq, px, pz, movers)) {
+        if (dSq <= insideRSq && this.canEvictFor(out, px, pz, movers)) {
           if (!spanStart) spanStart = longFrames.start()
           this.ensureNear(entry, wx, wz, true, movers)
           this.placedCamX = NaN
@@ -1332,7 +1309,6 @@ export class Caverns implements System {
         // it is not coming to them. Any other counts as further off than all of those.
         const along = dx * this.wayX + dz * this.wayZ, chordSq = c.clearRadius * c.clearRadius - dSq + along * along
         const by = along > 0 && chordSq > 0 ? along - Math.sqrt(chordSq) : WORKER_ASK_MARGIN + Math.sqrt(dSq)
-        const out = Math.sqrt(dSq) - c.clearRadius
         const held = this.held.get(entry), inHand = this.pendingBuild?.entry === entry ? this.pendingBuild : null
         if (held) {
           if (out > HELD_MARGIN) this.letGo(entry)
@@ -1346,7 +1322,7 @@ export class Caverns implements System {
           pendingBy = by
         }
         if (this.fromWorker && !held && !inHand?.volume && !inHand?.stepper && out <= WORKER_ASK_MARGIN
-          && by < aheadBy && this.canEvictFor(dSq, px, pz, movers)) {
+          && by < aheadBy && (by < WORKER_ASK_MARGIN || this.canEvictFor(out, px, pz, movers))) {
           ahead = entry
           aheadBy = by
           aheadOut = out
@@ -1358,7 +1334,7 @@ export class Caverns implements System {
         let nonUrgentWx = wx, nonUrgentWz = wz, nonUrgentDSq = dSq, playerRange = false, urgentApproach = false, eligible = false
         // Player in the urgent approach ring outside the cavity: the 2 m surface is switched on, so
         // roof and walls are solid at once, and the 1 m one goes on in slices (#408).
-        if (dSq <= urgentRSq && this.canEvictFor(dSq, px, pz, movers)) {
+        if (dSq <= urgentRSq && this.canEvictFor(out, px, pz, movers)) {
           if (!spanStart) spanStart = longFrames.start()
           if (this.showCoarse(entry, wx, wz, px, pz, movers)) {
             didUrgentBuild = true
@@ -1366,7 +1342,7 @@ export class Caverns implements System {
           eligible = true
           playerRange = true
           urgentApproach = true
-        } else if (dSq <= (entry.nearBuildD + keep) ** 2 && this.canEvictFor(dSq, px, pz, movers)) {
+        } else if (dSq <= (entry.nearBuildD + keep) ** 2 && this.canEvictFor(out, px, pz, movers)) {
           eligible = true
           playerRange = true
         }
@@ -1384,7 +1360,7 @@ export class Caverns implements System {
             const mwz = mRelZ >= -half && mRelZ < half ? c.centreZ : c.centreZ - size * Math.floor(mRelZ * invSize + 0.5)
             const mdx = mwx - t.x, mdz = mwz - t.z
             const mdSq = mdx * mdx + mdz * mdz
-            if (mdSq <= insideRSq && this.canEvictFor(mdSq, t.x, t.z, movers)) {
+            if (mdSq <= insideRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
               if (!spanStart) spanStart = longFrames.start()
               this.ensureNear(entry, mwx, mwz, true, movers)
               this.placedCamX = NaN
@@ -1392,9 +1368,9 @@ export class Caverns implements System {
               triggeredInside = true
               break
             }
-            if (!urgentApproach && mdSq <= urgentRSq && this.canEvictFor(mdSq, t.x, t.z, movers)) {
+            if (!urgentApproach && mdSq <= urgentRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
               if (!spanStart) spanStart = longFrames.start()
-              if (this.showCoarse(entry, mwx, mwz, t.x, t.z, movers)) {
+              if (this.showCoarse(entry, mwx, mwz, px, pz, movers)) {
                 didUrgentBuild = true
               }
               eligible = true
@@ -1404,7 +1380,7 @@ export class Caverns implements System {
               nonUrgentDSq = mdSq
               continue
             }
-            if (!playerRange && !urgentApproach && mdSq <= moverRSq && this.canEvictFor(mdSq, t.x, t.z, movers)) {
+            if (!playerRange && !urgentApproach && mdSq <= moverRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
               if (!eligible || mdSq < nonUrgentDSq) {
                 eligible = true
                 nonUrgentWx = mwx
@@ -1415,25 +1391,27 @@ export class Caverns implements System {
           }
           if (triggeredInside) continue
         }
-        if (eligible) {
-          nonUrgentCount++
+        // One that waits for a place gets its coarse surface all the same once the vehicle is on its way there.
+        const waiting = !eligible && (entry.coarse !== null || by < WORKER_ASK_MARGIN) && out <= PLAYER_RING + keep
+        if (eligible || waiting) {
+          if (eligible) nonUrgentCount++
           if (entry.farCollider && !entry.coarse?.whole && nonUrgentDSq < coarseDSq) {
             toCoarse = entry
             coarseWx = nonUrgentWx
             coarseWz = nonUrgentWz
             coarseDSq = nonUrgentDSq
           }
-          if (this.pendingBuild?.entry === entry) {
+          if (eligible && this.pendingBuild?.entry === entry) {
             pendingStillEligible = true
             pendingWx = nonUrgentWx
             pendingWz = nonUrgentWz
           }
-          if (
+          if (eligible && (
             !bestNonUrgent
             || (urgentApproach && !bestNonUrgent.urgentApproach)
             || (urgentApproach === bestNonUrgent.urgentApproach && playerRange && !bestNonUrgent.playerRange)
             || (urgentApproach === bestNonUrgent.urgentApproach && playerRange === bestNonUrgent.playerRange && nonUrgentDSq < bestNonUrgent.dSq)
-          ) {
+          )) {
             bestNonUrgent = { entry, wx: nonUrgentWx, wz: nonUrgentWz, dSq: nonUrgentDSq, by, playerRange, urgentApproach }
           }
         } else this.removeColliders(entry)
@@ -1490,6 +1468,11 @@ export class Caverns implements System {
       const p = this.pendingBuild, data = this.sampler.data
       const waits = p && !p.volume && !p.stepper && this.fromWorker?.expectsFull(data, p.entry.placement) && !this.fromWorker.hasFull(data, p.entry.placement)
       if (bestNonUrgent?.urgentApproach || (!waits && (p ? pendingBy : bestNonUrgent!.by) <= early.by)) early = null
+    }
+    // The cave being entered goes before another's coarse surface when its tiles lie ready: it is a few turns from done.
+    if (toCoarse && bestNonUrgent?.urgentApproach && bestNonUrgent.entry !== toCoarse) {
+      const { entry } = bestNonUrgent, inHand = this.pendingBuild?.entry === entry ? this.pendingBuild.surface : null
+      if ((inHand ?? this.held.get(entry)?.surface)?.whole) toCoarse = null
     }
     // Advance at most one time-sliced cavern build stage per visual frame when no urgent build ran (#408).
     const allowNonUrgent = !didUrgentBuild && (!this.sawUpdate || !this.nonUrgentRanThisFrame)

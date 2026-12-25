@@ -8,7 +8,9 @@
  *  - a freeze for a jet that is inside before the tiles are made, because they were begun in the ring or
  *    another cave's came first;
  *  - a player circling at the edge of a cave's range who pays for its tiles on every turn, or a phone
- *    that holds the tiles of every cave they passed.
+ *    that holds the tiles of every cave they passed;
+ *  - with four caves finished, a fifth and one of them that throw each other out in turns, each built anew
+ *    each time, or a fifth that is still not there when the vehicle drives in.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -17,7 +19,7 @@ import { terrainCaves } from '../../shared/previewParams'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { Caverns, HELD_CAP } from '../../src/world/terrain/caves/Caverns'
+import { Caverns, HELD_CAP, NEAR_LRU_CAP } from '../../src/world/terrain/caves/Caverns'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import type { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { COARSE_TILE, SURFACE_TILE, type SurfaceMesh, cutSurfaceSteps } from '../../src/world/terrain/caves/caveSurface'
@@ -172,14 +174,14 @@ describe('making it', () => {
   })
 })
 
-describe('making it before its ring', () => {
-  /** The cave, and others like it `further` metres on, with a worker that answers `answers` at once. */
-  function open(further: number[] = [], answers = true) {
-    const c = data.caverns![0], caves: CavernPlacement[] = [c, ...further.map(d => ({ ...c, x: c.x - d, centreX: c.centreX - d }))]
+describe('with a worker that answers at once', () => {
+  /** The cave, and others like it this far from it, of this radius if one is given. */
+  function open(others: { x: number; z?: number; r?: number }[] = []) {
+    const c = data.caverns![0], caves: CavernPlacement[] = [c, ...others.map(({ x, z = 0, r = c.clearRadius }) => ({ ...c, x: c.x + x, z: c.z + z, centreX: c.centreX + x, centreZ: c.centreZ + z, clearRadius: r }))]
     const volumes = [1, 2].map(voxel => buildCavernVolume(data, c, voxel as 1 | 2)), here = new Set<CavernPlacement>()
     const worker = {
       take: (): CavernVolume => volumes[1], expects: () => false, close() {},
-      wantFull(_: TerrainData, ...wanted: (CavernPlacement | null)[]) { here.clear(); if (answers) for (const w of wanted) if (w) here.add(w) },
+      wantFull(_: TerrainData, ...wanted: (CavernPlacement | null)[]) { here.clear(); for (const w of wanted) if (w) here.add(w) },
       hasFull: (_: TerrainData, w: CavernPlacement) => here.has(w), expectsFull: () => true,
       takeFull: (_: TerrainData, w: CavernPlacement) => here.delete(w) ? volumes[0] : undefined,
     }
@@ -187,11 +189,12 @@ describe('making it before its ring', () => {
     const caverns = new Caverns(scene, world, new HeightSampler({ ...data, caverns: caves }), new THREE.PerspectiveCamera(), look, rock, true, false, undefined, true)
     caverns.fromWorker = worker as unknown as WorkerCaves
     caverns.rebuild()
-    const colliders = (cave: number) => { let n = 0; world.colliders.forEach(k => { if (Math.abs(k.translation().x - caves[cave].centreX) < 1) n++ }); return n }
+    const colliders = (cave: number) => { let n = 0; world.colliders.forEach(k => { if (Math.hypot(k.translation().x - caves[cave].centreX, k.translation().z - caves[cave].centreZ) < 1) n++ }); return n }
     /** The vehicle `out` metres from the first cave's edge, coming along x. */
     const at = (out: number, turns = 1) => { for (let i = 0; i < turns; i++) caverns.syncColliders(c.centreX + c.clearRadius + out, c.centreZ) }
     const solid = () => { let n = 0; world.colliders.forEach(k => { if (k.isEnabled()) n++ }); return n }
-    return { caverns, world, at, colliders, solid, close() { caverns.dispose(); const left = world.colliders.len(); rock.dispose(); look.dispose(); world.free(); return left } }
+    const whole = () => (caverns as unknown as { entries: { placement: CavernPlacement; near: unknown }[] }).entries.filter(e => e.near).map(e => caves.indexOf(e.placement)).sort()
+    return { c, caverns, world, at, colliders, solid, whole, close() { caverns.dispose(); const left = world.colliders.len(); rock.dispose(); look.dispose(); world.free(); return left } }
   }
 
   it('starts when the worker has answered, and is all there but off when the vehicle comes into the ring', () => {
@@ -233,7 +236,7 @@ describe('making it before its ring', () => {
 
   it('makes those of the cave reached first, and keeps no more than its share', () => {
     // Two more behind the first, and one in front of it: that one is reached first.
-    const w = open([40, 80, -60])
+    const w = open([{ x: -40 }, { x: -80 }, { x: 60 }])
     w.at(490); w.at(420)
     for (let i = 0; w.colliders(3) < tiles.length; i++) {
       w.at(420)
@@ -244,6 +247,40 @@ describe('making it before its ring', () => {
     expect(w.colliders(0)).toBe(tiles.length)
     expect([0, 1, 2, 3].filter(k => w.colliders(k) > 0).length).toBeLessThanOrEqual(HELD_CAP)
     expect(w.solid()).toBe(0)
+    expect(w.close()).toBe(0)
+  })
+
+  it('does not let two caves take turns at the last place', () => {
+    // Between the large cave and a small one, 260 to 320 m from the edge of either, with three more close by.
+    const { clearRadius: R } = data.caverns![0], x = R + 290
+    const w = open([{ x: R + 610, r: 30 }, { x, z: 130, r: 30 }, { x, z: -130, r: 30 }, { x, z: 160, r: 30 }])
+    w.at(290, 600)
+    for (const out of [260, 320, 260]) w.at(out, 400)
+    const whole = w.whole()
+    expect(whole).toHaveLength(NEAR_LRU_CAP)
+    const made = vi.spyOn(w.world, 'createCollider'), gone = vi.spyOn(w.world, 'removeCollider')
+    for (let i = 0; i < 6; i++) for (const out of [320, 260]) w.at(out, 200)
+    expect(w.whole()).toEqual(whole)
+    expect(made).not.toHaveBeenCalled()
+    expect(gone).not.toHaveBeenCalled()
+    expect(w.close()).toBe(0)
+  })
+
+  it('gives the cave about to be entered the place of the one farthest from its edge', () => {
+    // Four small ones to the sides, and the large one ahead.
+    const { clearRadius: R } = data.caverns![0], x = R + 270
+    const w = open([130, -130, 180, -190].map(z => ({ x, z, r: 30 })))
+    w.at(350, 1500)
+    expect(w.whole()).toEqual([1, 2, 3, 4])
+    for (let out = 340; out >= 60; out -= 10) {
+      w.at(out, 20)
+      expect(w.whole()).toEqual([1, 2, 3, 4])
+    }
+    // Everything it needs lies ready meanwhile.
+    expect(w.colliders(0)).toBe(coarse + tiles.length)
+    w.at(50, 20)
+    expect(w.whole()).toEqual([0, 1, 2, 3])
+    expect(w.caverns.solidCaves).toBe(NEAR_LRU_CAP)
     expect(w.close()).toBe(0)
   })
 })
