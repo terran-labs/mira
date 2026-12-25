@@ -32,8 +32,9 @@ const FRAMED = process.env.EVERY_STAND ? ANIMALS : [...new Set([
 describe('on the stand', () => {
   const stood: Model[] = []
   afterAll(() => { for (const model of stood) model.dispose?.() })
-  // One of each family: the rest of a family goes through the same code.
-  it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values()])('$name is alone, at the detail asked for, through everything it does', animal => {
+  // One of each family: the rest of a family goes through the same code. The Yetis do not: they share out their full
+  // coats among those a camera sees, and for a while every one of them stood here in its middle coat under Near.
+  it.each([...new Map(ANIMALS.map(animal => [animal.family, animal])).values(), ...ANIMALS.filter(({ id }) => id === 'yeti' || id === 'yeti-baby')])('$name is alone, at the detail asked for, through everything it does', animal => {
     const model = standAnimal(animal)
     stood.push(model)
     // Everybody else its family has an entry for is there under the name the entry gives.
