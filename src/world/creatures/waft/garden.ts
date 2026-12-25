@@ -13,7 +13,7 @@ import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { createBody } from './body'
 import { plantBed } from './plant'
@@ -118,12 +118,14 @@ export function createGardener(ctx: WorldFaunaContext) {
   currentRoute()
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'waft') return
+    // The first gardener answers to `waft`, the other to `waft:1`.
+    const which = memberOf(animal, 'waft')
+    if (which !== 0 && which !== 1) return
     const route = currentRoute()
     if (!route) return
     // The link opens on the undisturbed round. Copy both positions
     // before another query reuses the two poses.
-    const [one, two] = route.pairAt(t, [], data.size)
+    const pair = route.pairAt(t, [], data.size), one = pair[which], two = pair[1 - which]
     const { x, z } = one.position, y = ground(x, z)
     return {
       x, y, z, hx: Math.sin(one.yaw), hz: Math.cos(one.yaw), tall: one.position.y + CROWN_HEIGHT - y,
