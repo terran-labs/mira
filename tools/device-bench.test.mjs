@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 import {
   DEFAULT_DEBUG_WEBVIEW_PACKAGES,
   armOrderForRound,
+  coolStartFault,
   extractEntryScripts,
   formatSummary,
   groupSummary,
@@ -275,7 +276,17 @@ test('sceneURL preserves arm switches, ABBA round ordering alternates, thermal a
   assert.deepEqual(armOrderForRound(['a', 'b'], 1), ['b', 'a'])
 
   const thermal = parseThermalOutput('Thermal Status: 2\nmName=SKIN, mValue=41.5\ngpu=461000000\ncpu=1498000\n')
-  assert.deepEqual(thermal, { status: 2, skin: 41.5, gpuMaxMHz: 461, cpuMaxMHz: 1498 })
+  assert.deepEqual(thermal, { status: 2, skin: 41.5, gpuMaxMHz: 461, cpuMaxMHz: 1498, batteryC: null, fastCoreMHz: null })
+  // A cool start is status 0, a battery at 35 C or cooler and the fastest core at full; a phone that
+  // gives no reading is never taken for cool.
+  const cool = parseThermalOutput('Thermal Status: 0\n  temperature: 342\ncore=2016000/2016000\ncore=4190000/4190000\n')
+  assert.deepEqual([cool.batteryC, cool.fastCoreMHz], [34.2, [4190, 4190]])
+  assert.equal(coolStartFault(cool), null)
+  assert.match(coolStartFault({ ...cool, batteryC: 35.4 }), /battery/)
+  assert.match(coolStartFault({ ...cool, status: 1 }), /status 1/)
+  assert.match(coolStartFault(parseThermalOutput('Thermal Status: 0\n  temperature: 342\ncore=2016000/2016000\ncore=2400000/4190000\n')), /fastest core/)
+  assert.match(coolStartFault(parseThermalOutput('Thermal Status: 0\n')), /battery/)
+  assert.match(coolStartFault(null), /no thermal reading/)
   assert.equal(parseThermalOutput(''), null)
 
   const stats = summarize({
