@@ -34,7 +34,7 @@
  * sill falls on the near one (farSight.ts).
  *
  * Over the picture lies the opening's own surface, a still pool stood on edge (farPool.ts): slow swells bend
- * the next world, most near the ring, and carry this world's sky and sun on their crests. It is gone before a crossing.
+ * the next world, most near the ring, and carry broad bands of this world's sky, with the sun on a crest that faces it. It is gone before a crossing.
  *
  * Before the far ground is ready the opening shows the destination's own sky over its own
  * horizon haze, still and dim (available at once: the sky needs no terrain), and the ground
@@ -86,7 +86,7 @@ import {
 } from './contract'
 import { FAR_AIR_DIST, FAR_AIR_HEIGHT, FAR_AIR_REACH, FAR_AIR_TOP, FAR_AIR_TURN, emptyFarAir, emptyFarDay, farDaySteps, type FarDay } from './farAir'
 import { FAR_FADE_SECONDS, FAR_LAND_SECONDS, FAR_QUIET_SECONDS, copyFarHour, emptyFarHour, emptyFarNumbers, readFarHour, slideAir, slideNumbers, slideSky } from './farHour'
-import { FarPool, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
+import { FarPool, POOL_OVER_DARK, POOL_STEEPEST, poolSurface, throughPool } from './farPool'
 import { FAR_GRADE_SIDE, copyGrade, frameGrade, frameTone, gradeCube, noGrade, sameGrade, worldGrade } from './farGrade'
 import { FAR_FINE_CUT, FAR_FINE_REACH, FAR_MESH_SIDE, FAR_OPENING_MARGIN, buildFarDeck, buildFarFineMesh, buildFarMesh, buildFarOpening, emptyFarMesh, farDeckStone, farGroundRings, farMeshIndices, farRingIndices, type FarDeck, type FarMesh } from './farMesh'
 import {
@@ -2348,8 +2348,8 @@ export class FarView {
     // Bent the other way from this world's colour grade, which the whole frame is about to go through, to the far world's own.
     const own = texture3D(this.gradeTex, encodeFar(light).mul((FAR_GRADE_SIDE - 1) / FAR_GRADE_SIDE).add(0.5 / FAR_GRADE_SIDE), float(0)).rgb
     const shows: N = this.uDim.mul(this.uDim), seen = decodeFar(own).mul(shows)
-    // Only between destinations does the opening hold a little of the frame's own light, and the surface alone.
-    const between: N = onSurface.rgb.mul(float(1).sub(shows))
+    // Only between destinations does the opening hold a little of the frame's own light, and the surface alone, as it lies over a black sky.
+    const between: N = onSurface.rgb.mul(float(1).sub(shows)).mul(POOL_OVER_DARK)
     return vec4(seen.add(between).mul(this.uGain).add(this.uGlow.mul(float(1).sub(this.uDim).mul(0.05))), glowShare(quiet))
   }
 
