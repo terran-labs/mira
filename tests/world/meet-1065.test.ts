@@ -20,7 +20,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { hourWhere } from '../../src/world/sky/hourWhere'
-import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import type { MeetPose, MeetStart, Terrain } from '../../src/world/Terrain'
 import { forestOccupancy } from '../../src/world/terrain/forest'
@@ -71,7 +71,7 @@ describe('on Glacial', () => {
   const SEEDS = [MEET.yeti.seed, 373048, 1]
   type Family = ReturnType<typeof createGlacialResidents>
   const worlds: { seed: number; family: Family; ground: MeetGround; size: number }[] = []
-  const hour = sunTimeOfDay.value
+  const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
 
   beforeAll(() => {
     setDayClock(() => T)
@@ -91,6 +91,7 @@ describe('on Glacial', () => {
   afterAll(() => {
     for (const { family } of worlds) family.dispose()
     sunTimeOfDay.value = hour
+    sunDayEpoch.value = epoch
     setDayClock(roomSeconds)
   })
 
@@ -99,7 +100,8 @@ describe('on Glacial', () => {
     const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
     const start = link.take({
       terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
-      opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet },
+      // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
+      opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet; sunDayEpoch.value = T },
     })
     console.info(`[meet test] ${at.seed} ${aspect < 1 ? 'phone' : 'desktop'} ${lines.join(' | ')}`)
     return start
@@ -109,7 +111,7 @@ describe('on Glacial', () => {
     const p = planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     return p ? [{ ...p, kind: one.kind }] : []
   })
-  const starts = (at: typeof worlds[number], start: MeetStart, animal: string) => {
+  const starts = (at: typeof worlds[number], start: MeetStart, animal: string, aspect: number) => {
     const { x, y, z } = start.position
     expect(y).toBe(at.ground.heightAt(x, z))
     expect(at.ground.clear!(x, z, 2.6), 'the start is in a tree').toBe(true)
@@ -131,7 +133,7 @@ describe('on Glacial', () => {
       here.push({ x: put!.x, z: put!.z })
     }
     if (start.pose) for (let i = 0; i < 8; i++) {
-      const hull = meetThrough(start.pose, x + 2.5 * Math.cos(i * Math.PI / 4), y + 1, z + 2.5 * Math.sin(i * Math.PI / 4), DESKTOP, at.size)
+      const hull = meetThrough(start.pose, x + 2.5 * Math.cos(i * Math.PI / 4), y + 1, z + 2.5 * Math.sin(i * Math.PI / 4), aspect, at.size)
       expect(hull.ahead > .1 && hull.at > 0 && hull.at < 1, `${animal} on ${at.seed}: the vehicle is in the picture`).toBe(false)
     }
   }
@@ -145,7 +147,7 @@ describe('on Glacial', () => {
       expect(local).toBeGreaterThan(7)
       expect(local).toBeLessThan(17.5)
       expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
-      if (!at.family.plans.gathering) { starts(at, start!, 'yeti'); continue }
+      if (!at.family.plans.gathering) { starts(at, start!, 'yeti', aspect); continue }
       fires++
       for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY, MEET_LATER + 30]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
         const shows = meetThrough(start!.pose!, one.x, one.y + .5, one.z, aspect, at.size), say = `${at.seed} at ${wait} s: ${(shows.at * 100).toFixed(0)}% across, ${(shows.up * 100).toFixed(0)}% up`
@@ -156,7 +158,7 @@ describe('on Glacial', () => {
         expect(shows.up, say).toBeGreaterThan(aspect < 1 ? .335 : .2)
         expect(shows.up, say).toBeLessThan(.8)
       }
-      starts(at, start!, 'yeti')
+      starts(at, start!, 'yeti', aspect)
     }
     expect(fires, 'no world of these has a camp').toBeGreaterThan(0)
   })
@@ -167,7 +169,7 @@ describe('on Glacial', () => {
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
       expect(wrapDistance(start!.animal.x, start!.animal.z, start!.position.x, start!.position.z, at.size)).toBeGreaterThanOrEqual(MEET_BIG - .01)
-      starts(at, start!, animal)
+      starts(at, start!, animal, aspect)
     }
   })
 })
