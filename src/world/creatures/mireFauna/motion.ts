@@ -6,12 +6,12 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type FrogPlant, type Lawn, type MirePlan } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type Bank, type FrogPlant, type Lawn, type MirePlan, type Site } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
 } from './models'
-import type { Coat, Ground } from '../worldFauna/sculpt'
+import { smooth, type Coat, type Ground } from '../worldFauna/sculpt'
 import { padTurn } from '../rig'
 import { capyPads, loafShift } from './models/capybara'
 import { heronPads } from './models/heron'
@@ -109,30 +109,72 @@ function footing(root: Group, pads: Vector3[], scale: number, length: number) {
 /** When they walk on the lawn, seconds: from, to, across it (1) or back (-1), and half turns on the spot. */
 const strolls = [[28,42,1,0],[84,91,0,1],[92,106,-1,0],[112,119,0,1]] as const
 
+/** Where one of the two on the lawn is at second `t` of its own round. Returns its heading. */
+function onLawn(lawn: Lawn, calf: boolean, t: number, out: Site) {
+  let along = -LAWN_WALK-(calf ? CALF_BEHIND : 0), yaw = Math.atan2(-lawn.dx,-lawn.dz)
+  for (const [start,end,way,half] of strolls) {
+    if (t<start) break
+    const f = rise(t,start,end)
+    along += 2*LAWN_WALK*way*f; yaw += Math.PI*half*f
+  }
+  lawnPoint(lawn,along,calf ? -CALF_ASIDE : 0,out)
+  return yaw
+}
+
+/** One capybara's walks at the bank: from, to, inland, along the water, and the turn. */
+function crossings(bank: Bank, i: number): Crossing[] {
+  const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i], quarter = tau/4
+  return [
+    [14,31,distance,0,0],[31,36,0,0,quarter],[36,52,0,1.65,0],[52,57,0,0,quarter],
+    [77,81,0,0,quarter],[81,89,0,-1.65,0],[89,93,0,0,-quarter],[93,112,-distance,0,0],[112,119,0,0,-2*quarter],
+  ]
+}
+
+/** Where one of the three is at the bank at second `t` of its own round. Returns how far it has turned from facing inland. */
+function atBank(bank: Bank, i: number, route: readonly Crossing[], t: number, out: Site) {
+  let u = bank.pools[i], v = lane(i), angle = 0
+  for (const [start,end,x,z,a] of route) {
+    if (t<start) break
+    const f = rise(t,start,end)
+    u += f*x; v += f*z; angle += f*a
+  }
+  bankPoint(bank,u,v,out)
+  return angle
+}
+
+/** Who has a round on the lawn: the mother and the calf, where there is one. The heron's host never leaves the bank. */
+const lawnOf = (plan: MirePlan, i: number) => i===1 ? undefined : plan.lawn
+const lawnSecond = (t: number, i: number) => mod(t-(i===2 ? 1.9 : 0),ROUND)
+const bankSecond = (t: number, i: number) => mod(t-i*.72,ROUND)
+
+/** Where capybara `i` walks at any second of the round, for a link that opens beside her (meet.ts). Returns the heading it is drawn with. */
+export function capybaraPlace(plan: MirePlan, i: number) {
+  const lawn = lawnOf(plan,i), {bank} = plan, route = crossings(bank,i), base = Math.atan2(bank.dz,bank.dx)
+  return (t: number, out: Site) => lawn ? onLawn(lawn,i===2,lawnSecond(t,i),out) : -base-atBank(bank,i,route,bankSecond(t,i),out)
+}
+
 /**
  * The mother's or the calf's round on their lawn in the first view (#863), the same two minutes as at the bank: graze, stroll four
  * metres across the view, graze, lie down, get up and stroll back. The calf does as she does two seconds later. Each paw keeps its
  * print on the turf, as at the bank.
  */
 function grazing(root: Group, stand: number, feet: ReturnType<typeof footing>, p: CapybaraPose, scale: number, lawn: Lawn, i: number) {
-  const calf = i===2, base = Math.atan2(-lawn.dx,-lawn.dz), across = 2*LAWN_WALK
+  const calf = i===2, across = 2*LAWN_WALK
   return (frame: Moment) => {
-    const t = mod(frame.t-(calf ? 1.9 : 0),ROUND)
-    let along = -LAWN_WALK-(calf ? CALF_BEHIND : 0), yaw = base, stride = 0
-    let progress = 0, cycles = 1, walk = 0, turn = 0
+    const t = lawnSecond(frame.t,i)
+    let stride = 0, progress = 0, cycles = 1, walk = 0, turn = 0
     p.gait = 0
     for (const [start,end,way,half] of strolls) {
       if (t<start) break
       const f = rise(t,start,end)
       const count = Math.ceil(Math.max(.36*Math.PI*half,across*Math.abs(way)/scale)/.34)
-      along += across*way*f; yaw += Math.PI*half*f; stride += f*count
+      stride += f*count
       if (t<end) {
         progress=f; cycles=count; walk=across*way; turn=Math.PI*half
         p.gait = bout(t,start,end,.85)
       }
     }
-    lawnPoint(lawn,along,calf ? -CALF_ASIDE : 0,root.position)
-    root.rotation.y = yaw
+    const yaw = root.rotation.y = onLawn(lawn,calf,t,root.position)
     root.position.y = frame.ground(root.position.x,root.position.z)+stand*scale
     p.stride = stride*tau
     p.loaf = bout(t,60,82,2.5)
@@ -157,30 +199,24 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
   const p: CapybaraPose = { stride:0,gait:0,loaf:0,float:0,side:0,blink:0,headYaw:0,headPitch:0 }
   p.prints = prints
   p.ground = bed
-  const distance = 3.42+(i===0 ? .32 : i===2 ? -.23 : 0)-bank.pools[i]
-  const quarter = tau/4
-  const route: Crossing[] = [
-    [14,31,distance,0,0],[31,36,0,0,quarter],[36,52,0,1.65,0],[52,57,0,0,quarter],
-    [77,81,0,0,quarter],[81,89,0,-1.65,0],[89,93,0,0,-quarter],[93,112,-distance,0,0],[112,119,0,0,-2*quarter],
-  ]
+  const route = crossings(bank,i)
   root.name = ['Capybara', 'Capybara with a passenger', 'Capybara calf'][i]
   function pose(frame: Moment) {
-    const t = mod(frame.t-i*.72,ROUND)
+    const t = bankSecond(frame.t,i)
     const graze = bout(t,32,55,3)
-    let u = bank.pools[i], v = lane(i), angle = 0, stride = 0
-    let progress = 0, cycles = 1, du = 0, dv = 0, turn = 0
+    let stride = 0, progress = 0, cycles = 1, du = 0, dv = 0, turn = 0
     p.gait = 0
     for (const [start,end,x,z,a] of route) {
       if (t<start) break
       const f = rise(t,start,end)
       const count = Math.ceil(Math.max(.36*Math.abs(a),Math.hypot(x,z)/scale)/.34)
-      u += f*x; v += f*z; angle += f*a; stride += f*count
+      stride += f*count
       if (t<end) {
         progress=f; cycles=count; du=x; dv=z; turn=a
         p.gait = bout(t,start,end,.85)
       }
     }
-    bankPoint(bank,u,v,root.position)
+    const angle = atBank(bank,i,route,t,root.position)
     const ground = frame.ground(root.position.x,root.position.z)
     // Turn in place at either end. In the middle all three face the water.
     root.rotation.y = -base-angle
@@ -204,8 +240,7 @@ export function capybara(ctx: Coat, plan: MirePlan, i: number) {
     p.blink = blink(frame.now+i*2)
     model.pose(p,frame.now)
   }
-  const graze = plan.lawn && i!==1 ? grazing(root,model.stand,feet,p,scale,plan.lawn,i) : undefined
-  // The heron's host, the second of them, never leaves the bank.
+  const lawn = lawnOf(plan,i), graze = lawn && grazing(root,model.stand,feet,p,scale,lawn,i)
   return {root,model,stance:p,pose:graze ? (frame: Moment) => { graze(frame); model.pose(p,frame.now) } : pose}
 }
 
@@ -287,8 +322,9 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
     model.pose(p,frame.now)
   }
   // Only the first one ever flies. On its way over and back the wings beat right down and right up at these times.
-  // Riding, it holds one wing half out as its host wades in or climbs the bank (`dip`, models/heron.ts).
-  return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*(p.dip ?? 0))}}
+  // Riding, it holds both wings half out as its host wades in or climbs the bank, one a little ahead of the other (`dip`,
+  // models/heron.ts): the shield follows the one that leads.
+  return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*smooth(p.dip ?? 0,0,.86))}}
 }
 
 // Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way

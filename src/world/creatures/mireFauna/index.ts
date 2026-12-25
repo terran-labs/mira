@@ -17,12 +17,18 @@ import {
   createShieldBounce, stepCreatureShield,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
+import type { MeetAbout, Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { CAPYBARA_SIZE, planMire, type MirePlan } from './bank'
-import { capybara, chorus, frog, heron, ROUND, type Moment } from './motion'
+import { capybara, capybaraPlace, chorus, frog, heron, ROUND, type Moment } from './motion'
+
+/** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
+const CAPYBARA_TALL = .76
+
+const mod = (v: number, d: number) => ((v%d)+d)%d
 
 export interface MireFamily {
   plan?: MirePlan
@@ -30,6 +36,7 @@ export interface MireFamily {
   triangles: readonly number[]
   update(seconds: number): void
   dispose(): void
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
 function create(ctx: WorldFaunaContext): MireFamily {
@@ -157,7 +164,7 @@ function create(ctx: WorldFaunaContext): MireFamily {
       dt = initial ? 0 : seconds-last
       last = seconds
       frame.now = dayNow()
-      frame.t = ((frame.now+plan!.offset)%ROUND+ROUND)%ROUND
+      frame.t = mod(frame.now+plan!.offset,ROUND)
       frame.night = chorus(frame.now,plan!.bank.x,data.size)
       frame.surface = ctx.liquidHeightAt
       frame.visitors = worldPeople()
@@ -228,7 +235,32 @@ function create(ctx: WorldFaunaContext): MireFamily {
     palette.dispose()
   }
   update(0)
-  const handle = {plan,roots,triangles,update,dispose}
+
+  const places = family.map((_,i) => capybaraPlace(plan,i)), {model} = family[0]
+  /** For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. */
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (disposed || animal!=='capybara' || worldSeaKind.value!==1) return undefined
+    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [1,2].map(i => {
+      const p = {x:0,z:0}
+      places[i](second(t),p)
+      return p
+    })
+    const at = {x:0,z:0}, yaw = places[0](second(t),at)
+    // In the pool she floats, with her feet off the bed.
+    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-model.waterline-model.stand)
+    const about = (): MeetAbout => {
+      const way: {x: number; z: number}[] = []
+      for (const place of places) for (let s=0; s<=60; s+=2) {
+        const p = {x:0,z:0}
+        place(second(t+s),p)
+        const before = way[way.length-1]
+        if (!before || Math.hypot(p.x-before.x,p.z-before.z)>=.5) way.push(p)
+      }
+      return {home:at.x,way}
+    }
+    return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL,herd,about}
+  }
+  const handle = {plan,roots,triangles,update,dispose,whereabouts}
   top.userData.fauna = handle
   return handle
 }

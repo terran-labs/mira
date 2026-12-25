@@ -8,7 +8,8 @@ import * as THREE from 'three/webgpu'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
 import { MEET, MEET_ANIMALS, MEET_LATER, MEET_LENS, MEET_SMALL, meetFind, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
-import { createWorldFauna, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { createCast } from '../../src/world/creatures/cast'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -34,7 +35,7 @@ function worldOf(planet: RecipeId) {
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
   const clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r), liquidHeightAt = (x: number, z: number) => lavaSurfaceAt(data.lava, x, z, -80)
   const game = { camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
-  const fauna = createWorldFauna({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
+  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear } as unknown as WorldFaunaContext)
   const ground: MeetGround = {
     heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.normalAt(x, z, up).y, clear, size: data.size, sunAt: (x, z) => sunWhere(x, z, data.size),
@@ -84,7 +85,7 @@ describe('a link to an animal', () => {
   }, 120_000)
 
   it('shows a small animal large and in the open, with the vehicle out of the picture', () => {
-    const { fauna, ground, size } = worldOf('alpine'), plan = fauna!.smallCreatures
+    const { fauna, ground, size } = worldOf('alpine'), plan = fauna!.alpine!.smallCreatures
     let starts = 0, lenses = 0
     try {
       // The cottontails and the chipmunk, as they are any few minutes of their day.

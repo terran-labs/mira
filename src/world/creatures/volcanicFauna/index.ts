@@ -11,6 +11,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
+import { planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -26,11 +27,15 @@ const glow = defineParam({ ...cosmetic, id: 'fauna.volcanicGlow', label: 'Volcan
 const beat = defineParam({ ...cosmetic, id: 'fauna.cinderBeat', label: 'Cinder moth wing speed', min: .5, max: 1.5 })
 const interest = defineParam({ ...cosmetic, id: 'fauna.tortoiseLook', label: 'Tortoise curiosity range', min: 0, max: 2 })
 
+/** How tall a tortoise of size 1 stands with its head up, metres: measured on the drawn animal, 25 December 2026. */
+const TORTOISE_TALL = 1.11
+
 interface FamilyHandle {
   plan?: CreaturePlan
   frames?: FamilyPose[]
   update(seconds: number): void
   dispose(): void
+  whereabouts?(animal: string, t: number): Whereabouts | undefined
 }
 
 function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPerson[], size: number,
@@ -183,7 +188,12 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
     families.length = residents.length = 0
   }
   update(0)
-  const handle = { update, dispose, plan, frames: families.map(f => f.frame) }
+  /** For `?meet=tortoise`: the largest, at the head of the file. A link asks before anybody has passed, so its timetable is the plan's own. */
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    const at = disposed || animal !== 'tortoise' ? undefined : planWhereabouts(plan, 0, 0, t, land)
+    return at && { ...at, tall: TORTOISE_TALL * group.members[0].spec.scale, about: () => ({ home: at.x, way: planWay(plan!, 0, t, land) }) }
+  }
+  const handle = { update, dispose, plan, frames: families.map(f => f.frame), whereabouts }
   top.userData.fauna = handle
   return handle
 }

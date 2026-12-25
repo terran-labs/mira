@@ -92,6 +92,10 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
       if (j%37===0) {
         desktop.family.update(t+1)
         expect(bones(desktop.family)).toEqual(bones(family))
+        // A link opens beside her: it has to name the place and the way she is drawn (#1065).
+        const link = family.whereabouts!('capybara',now)!, {x,z} = roots[0].position, yaw = roots[0].rotation.y
+        expect(Math.hypot(link.x-x,link.z-z),'the link opens beside nobody at '+t).toBeLessThan(.01)
+        expect(link.hx*Math.cos(yaw)-link.hz*Math.sin(yaw),'the link has her facing elsewhere at '+t).toBeGreaterThan(.999)
       }
       scene.updateMatrixWorld(true)
       maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length)
