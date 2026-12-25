@@ -186,7 +186,72 @@ export function goatTrailLines(bands: GoatBands | undefined, ledges: readonly Go
       lastAt = along
     }
   }
-  return lines
+  return joinCrossings(lines, size)
+}
+
+/** Two threads that meet at less than this run together, as its sine: 25 degrees. */
+const MEETS = Math.sin((25 * Math.PI) / 180)
+/** Beyond a crossing the fainter thread is gone for this far, metres, and comes back over the next stretch. */
+const PARTED = 5
+const RETURNS = 4
+/** Where a thread is worn less than this share of itself, none is seen. */
+const GONE = 0.15
+
+/** Where thread `a` is crossed by thread `b`, and how many points along each of them. */
+export interface Crossing { a: number; i: number; b: number; j: number }
+
+/** Every place where one thread runs clean across another, or across its own way out. */
+export function trailCrossings(lines: readonly TrailLine[], size: number): Crossing[] {
+  // Steps are about a metre long, so two that cross have their middles in neighbouring cells.
+  const n = Math.max(3, Math.floor(size / 2)), cell = size / n, found: Crossing[] = []
+  const cells = new Map<number, number[]>(), at = (v: number) => Math.floor((wrapCoord(v, size) + size / 2) / cell)
+  lines.forEach(({ pts: p }, b) => {
+    for (let j = 0; j < p.length / 2 - 1; j++) {
+      const x = p[2 * j], z = p[2 * j + 1], sx = p[2 * j + 2] - x, sz = p[2 * j + 3] - z, cx = at(x + sx / 2), cz = at(z + sz / 2)
+      for (let c = 0; c < 9; c++) {
+        const near = cells.get(((cz + Math.floor(c / 3) - 1 + n) % n) * n + ((cx + (c % 3) - 1 + n) % n))
+        for (let k = 0; near && k < near.length; k += 2) {
+          const a = near[k], i = near[k + 1], q = lines[a].pts
+          if (a === b && j - i < PARTED) continue
+          const rx = q[2 * i + 2] - q[2 * i], rz = q[2 * i + 3] - q[2 * i + 1], turn = rx * sz - rz * sx
+          if (Math.abs(turn) < MEETS * Math.hypot(rx, rz) * Math.hypot(sx, sz) || !turn) continue
+          const ox = wrapDelta(q[2 * i], x, size), oz = wrapDelta(q[2 * i + 1], z, size)
+          const t = (ox * sz - oz * sx) / turn, u = (ox * rz - oz * rx) / turn
+          if (t >= 0 && t < 1 && u >= 0 && u < 1) found.push({ a, i: i + t, b, j: j + u })
+        }
+      }
+      const own = (cz % n) * n + (cx % n), here = cells.get(own)
+      if (here) here.push(b, j); else cells.set(own, [b, j])
+    }
+  })
+  return found
+}
+
+/** Whether a crossing shows as a clean X: both threads are seen two metres out on either side of it. */
+export function showsAsX(lines: readonly TrailLine[], { a, i, b, j }: Crossing): boolean {
+  const arm = (line: TrailLine, at: number) => {
+    const k = Math.round(at)
+    return k < 0 || k >= line.pts.length / 2 ? 0 : line.along ? line.along[k] : 1
+  }
+  return Math.min(arm(lines[a], i - 2), arm(lines[a], i + 2), arm(lines[b], j - 2), arm(lines[b], j + 2)) > GONE
+}
+
+/**
+ * Two trails never cross in a clean X (the coordinator, 25 December 2026): the fainter runs up to the other and joins
+ * it, and what goes on beyond comes in again some metres further along. Only how worn a thread is changes, never where
+ * it runs.
+ */
+export function joinCrossings(lines: readonly TrailLine[], size: number): TrailLine[] {
+  const out = lines.map(line => ({ ...line, along: line.along?.slice() ?? new Float32Array(line.pts.length / 2).fill(1) }))
+  for (const crossing of trailCrossings(out, size)) {
+    if (!showsAsX(out, crossing)) continue
+    const { a, i, b, j } = crossing, first = out[a].wear < out[b].wear
+    const { along } = out[first ? a : b], from = first ? i : j
+    for (let k = Math.floor(from) + 1; k < along.length && k < from + PARTED + RETURNS; k++) {
+      along[k] *= Math.max(0, (k - from - PARTED) / RETURNS)
+    }
+  }
+  return out
 }
 
 /** A thread pinches onto the one beside it and braids out again over about this length, metres. */

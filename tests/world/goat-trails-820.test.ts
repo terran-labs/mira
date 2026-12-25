@@ -2,7 +2,8 @@
  * Goat trails (#820). The bugs a player would see: a trail that wanders off where no goat ever
  * walks, a world with goats and no trails, grass left standing on the worn tread, trails that
  * change the ground a vehicle drives on, a trail that jumps metres in one step and draws a dark
- * wedge across the snow, or a strip of brown soil lying on snow.
+ * wedge across the snow, a strip of brown soil lying on snow or painted across bare granite, or two
+ * trails crossing in a clean X.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
@@ -11,7 +12,8 @@ import { goatLedgesOf, planGoats } from '../../src/world/creatures/worldFauna/go
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { PINCH_REACH, TrailMap, goatTrailLines, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
+import { PINCH_REACH, TrailMap, goatTrailLines, joinCrossings, showsAsX, trailCrossings, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
+import { hardGround } from '../../src/world/terrain/goatTrails/hardGround'
 import { GoatTrails, goatTrailWidth, ribbon } from '../../src/world/terrain/goatTrails/GoatTrails'
 import * as THREE from 'three/webgpu'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -83,17 +85,53 @@ describe('goat trails', () => {
       }))
       expect(Math.max(...steps1), 'longest step, metres').toBeLessThanOrEqual(1.5)
       expect(Math.max(...turns), 'sharpest turn, degrees').toBeLessThanOrEqual(60)
+      // Where two trails meet they join: none runs clean across another.
+      const meet = trailCrossings(lines, data.size)
+      expect(meet.filter(c => showsAsX(lines, c)), 'trails that cross in an X').toEqual([])
+      // No soil line on rock: steep granite and the floor of every shelf are hard, with either look of the rock, and
+      // level meadow is not. (Right at the foot of a wall the drawn rock and the collider part ways by a metre or two.)
+      const normal = { x: 0, y: 1, z: 0 }, points = lines.flatMap(l => Array.from({ length: l.pts.length / 2 }, (_, i) => [l.pts[2 * i], l.pts[2 * i + 1]]))
+      const steep: number[][] = [], level: number[][] = []
+      for (let k = 0; k < 20000; k++) {
+        const x = (k * 97.31) % data.size - data.size / 2, z = (k * 53.77) % data.size - data.size / 2
+        if (sampler.heightAndNormalAt(x, z, normal) < 5) continue
+        if (normal.y < .5) steep.push([x, z]); else if (normal.y > .985) level.push([x, z])
+      }
+      for (const pbr of [true, false]) {
+        const hard = hardGround(data, ground, 0, { pbr, useF16: false, shift: { x: 0, y: 0 } })
+        const share = (of: number[][], is: (h: number) => boolean) => of.filter(([x, z]) => is(hard(x, z))).length / Math.max(1, of.length)
+        expect(share(steep, h => h > .8), `steep rock, of ${steep.length} places`).toBeGreaterThan(.95)
+        expect(share(level, h => h < .35), `level ground, shelves and all, of ${level.length} places`).toBeGreaterThan(.75)
+        for (const { path, approachStart } of data.graniteShelves ?? []) for (let k = 0; k < approachStart; k++) {
+          if (path[4 * k + 3] > 3) expect(hard(path[4 * k], path[4 * k + 1]), 'the middle of a shelf').toBeGreaterThan(.8)
+        }
+        const [soil, rock] = [share(points, h => h < .35), share(points, h => h > .8)]
+        expect(soil, 'the trails still show where there is soil').toBeGreaterThan(0)
+        console.log(`seed ${seed}, ${pbr ? 'textured' : 'plain'} rock: ${Math.round(100 * soil)} % of the trails on soil, ${Math.round(100 * rock)} % on rock or a tread; ${steep.length} steep and ${level.length} level places`)
+      }
       // A look only: building the trails leaves the ground the colliders use untouched.
       expect(data.heights).toEqual(heights)
-      console.log(`seed ${seed}: ${bands.plan.groups.length} bands, ${lines.length} lines, ${lines.reduce((n, l) => n + l.pts.length / 2, 0)} points`)
+      console.log(`seed ${seed}: ${bands.plan.groups.length} bands, ${lines.length} lines, ${lines.reduce((n, l) => n + l.pts.length / 2, 0)} points, ${meet.length} meetings`)
     })
   }
+
+  it('joins a trail it meets, and goes on beyond it', () => {
+    const straight = (dx: number, dz: number) => new Float32Array(Array.from({ length: 61 }, (_, i) => [dx * (i - 30.5), dz * (i - 30.5)]).flat())
+    const crossed = [{ pts: straight(1, 0), wear: .4, half: .2 }, { pts: straight(0, 1), wear: 1, half: .2 }]
+    expect(trailCrossings(crossed, 2048).filter(c => showsAsX(crossed, c))).toHaveLength(1)
+    const [faint, strong] = joinCrossings(crossed, 2048)
+    expect(trailCrossings([faint, strong], 2048).filter(c => showsAsX([faint, strong], c))).toEqual([])
+    expect(Array.from(strong.along!), 'the stronger runs on').toEqual(Array(61).fill(1))
+    expect(Array.from(faint.along!.slice(0, 31)), 'the fainter reaches it').toEqual(Array(31).fill(1))
+    expect(faint.along![45], 'and is back beyond it').toBe(1)
+    expect(faint.pts).toEqual(crossed[0].pts)
+  })
 
   it('knows the snow it crosses, and is built before it is seen', () => {
     // Half the hillside under snow: every point of the ribbon carries the share drawn where it lies.
     const at = (x: number) => x > 0 ? 1 : 0
     const g = ribbon([{ pts: new Float32Array([-2, 0, -1, 0, 1, 0, 2, 0]), wear: 1, half: .2 }], () => 0, undefined, undefined, true, at)
-    const snow = g.getAttribute('snow')
+    const snow = g.getAttribute('lies')
     expect(Array.from({ length: snow.count }, (_, i) => snow.getX(i))).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
     // The mesh that builds the pipeline at entry has the ribbon's own layout, or the first trail in view builds one there.
     const scene = new THREE.Scene(), trails = new GoatTrails(scene, worlds.get(SEEDS[0])!.sampler, { at, sun: new THREE.Vector3(0, 1, 0) })

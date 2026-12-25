@@ -1,8 +1,9 @@
 /**
  * Goat trails drawn on the hillside (#820): trodden soil and scree along the lines the goats walk
  * (lines.ts), lying on the ground as a thin draped ribbon. The grass is thinned along the same lines
- * by groundcover, which reads `map`, so the worn ground shows through. Where the ground is drawn as
- * snow there is no worn line at all, only single hoof marks pressed into it.
+ * by groundcover, which reads `map`, so the worn ground shows through. On bare granite and on a shelf's
+ * tread there is nothing to wear away: hooves only rub the rock a little paler and smoother, here and
+ * there. Where the ground is drawn as snow there is no line at all, only single hoof marks pressed into it.
  *
  * A look only. The ribbon follows the collider's own triangles (HeightSampler.heightAt), lifted a
  * few centimetres and drawn with a depth offset, and fades out before the terrain's coarser rings
@@ -15,12 +16,16 @@ import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
-import { fastNoise3 } from '../../../core/shaderF16'
+import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
+import { seaLevel } from '../../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { GoatBands } from '../../creatures/worldFauna/goatHabitat'
 import { zoneSnowColour } from '../elevationZonesShader'
 import type { HeightSampler } from '../sampler'
 import { PALETTES } from '../palettes'
+import { pbrRocksActive } from '../pbrTerrainPacks'
+import { seamShift } from '../seamShift'
+import { hardGround } from './hardGround'
 import { TRAIL_EDGE, TrailMap, goatTrailLines, trailLedges, type TrailLine } from './lines'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -75,6 +80,7 @@ export class GoatTrails {
   private readonly soilDark: N = uniform(new T.Color())
   private readonly soilLight: N = uniform(new T.Color())
   private readonly scree: N = uniform(new T.Color())
+  private readonly rubbedRock: N = uniform(new T.Color())
   private readonly sun: N
 
   constructor(scene: T.Scene, private readonly sampler: HeightSampler, private readonly snow: TrailSnow) {
@@ -94,7 +100,7 @@ export class GoatTrails {
     })
     const t: N = attribute('trail', 'vec3') // across (m, signed), wear, half width
     const side: N = attribute('side', 'vec2') // the direction across the trail, x and z
-    const lies: N = attribute('snow', 'vec2') // share of snow drawn here, metres along the line
+    const lies: N = attribute('lies', 'vec3') // share of snow drawn here, metres along the line, how hard the ground is
     // Asked for once a metre, so the soil is gone before the snow is full: none may lie on the white.
     const snow: N = smoothstep(0, 0.6, lies.x).toVar()
     const p: N = positionWorld
@@ -112,13 +118,18 @@ export class GoatTrails {
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
     const wear: N = t.y.min(1)
+    const rock: N = smoothstep(0.35, 0.8, lies.z.add(fine.mul(0.15))).toVar()
     const worn: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
-      .mul(float(1).sub(snow)).toVar()
+      .mul(float(1).sub(snow)).mul(float(1).sub(rock)).toVar()
+    const long: N = fastNoise3(p.mul(0.11)).toVar()
+    // On rock: a rubbed streak with no edge of its own, in broken stretches a few metres long.
+    const rubbed: N = float(1).sub(smoothstep(0, t.z.add(TRAIL_EDGE), across)).mul(wear).mul(rock).mul(float(1).sub(snow))
+      .mul(smoothstep(-0.05, 0.5, long.mul(0.9).add(coarse.mul(0.6)).add(fine.mul(0.25)))).mul(0.34).toVar()
     // Bare earth, varying only slowly along the thread: no repeating pattern at the tread's scale.
     const soil: N = mix(this.soilDark, this.soilLight, coarse.mul(0.35).add(0.45).add(core.mul(0.15)).clamp(0, 1))
     // Stretches of stony tread every ten metres or so, between stretches of soil (coordinator, 23 Dec:
     // the bed was one flat mud colour end to end).
-    const stony: N = smoothstep(0.1, 0.55, fastNoise3(p.mul(0.11)))
+    const stony: N = smoothstep(0.1, 0.55, long)
     // Loose stones, toned to the local rock, never bright dots; more of them on the stony stretches.
     const stones: N = smoothstep(float(0.66).sub(stony.mul(0.16)), 0.76, pebble.add(fine.mul(0.12)).add(float(1).sub(core).mul(0.08)))
     const ground: N = mix(soil, this.scree.mul(0.8), stony.mul(0.35))
@@ -141,9 +152,10 @@ export class GoatTrails {
     m.normalNode = normalize(cameraViewMatrix.mul(vec4(normal, 0)).xyz)
     const pressed: N = zoneSnowColour(vec4(1, 0, 0, 0), normal, this.sun, coarse, coarse).mul(vec3(0.74, 0.78, 0.84))
     const mark: N = print.mul(0.8)
-    m.opacityNode = worn.add(mark).mul(this.strength).mul(near)
-    m.colorNode = mix(bare, pressed, mark.div(worn.add(mark).max(0.001)))
-    m.roughnessNode = float(0.96).sub(stones.mul(0.08))
+    const polish: N = rubbed.div(worn.add(rubbed).max(0.001)).toVar(), shown: N = worn.add(rubbed).add(mark).toVar()
+    m.opacityNode = shown.mul(this.strength).mul(near)
+    m.colorNode = mix(mix(bare, this.rubbedRock, polish), pressed, mark.div(shown.max(0.001)))
+    m.roughnessNode = mix(float(0.96).sub(stones.mul(0.08)), float(0.7), polish)
     m.metalnessNode = float(0)
     return m
   }
@@ -156,7 +168,7 @@ export class GoatTrails {
     const strength = goatTrailStrength.value
     this.strength.value = strength
     this.reach.value = goatTrailReach.value
-    const key = `${goatTrailWidth.value}|${strength > 0}`
+    const key = `${goatTrailWidth.value}|${strength > 0}|${pbrRocksActive()}`
     if (goats !== this.bands || key !== this.built) {
       this.bands = goats
       this.built = key
@@ -184,11 +196,13 @@ export class GoatTrails {
     this.soilLight.value.copy(soil).lerp(new T.Color(palette.rockLight), 0.22)
     // Stones are the hillside's own rock, half way between its dark and light tones.
     this.scree.value.setHex(palette.rockDark).lerp(new T.Color(palette.rockLight), 0.5)
+    this.rubbedRock.value.setHex(palette.rockLight).lerp(new T.Color(0xffffff), 0.2)
     if (!this.bands || !(goatTrailStrength.value > 0)) return
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
     const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
     if (!lines.length) return
     this.map = new TrailMap(lines, data.size)
+    const hard = hardGround(data, ground, seaLevel(), { pbr: pbrRocksActive(), useF16: shaderF16Enabled.value, shift: seamShift.value })
     const byChunk = new Map<string, TrailLine[]>()
     for (const line of lines) {
       const cx = Math.floor(line.pts[0] / CHUNK), cz = Math.floor(line.pts[1] / CHUNK), k = `${cx},${cz}`
@@ -198,7 +212,7 @@ export class GoatTrails {
     }
     for (const [k, list] of byChunk) {
       const [cx, cz] = k.split(',').map(Number)
-      const mesh = new T.Mesh(ribbon(list, ground, undefined, undefined, true, this.snow.at), this.material)
+      const mesh = new T.Mesh(ribbon(list, ground, undefined, undefined, true, this.snow.at, hard), this.material)
       mesh.name = 'goat trail'
       mesh.receiveShadow = true
       mesh.castShadow = false
@@ -237,10 +251,10 @@ export class GoatTrails {
 const scratch = new T.Vector3()
 
 /** One zero-area, fully transparent triangle with the ribbon's attributes: a pipeline warmer. */
-export function warmMesh(material: T.Material, withSide = false, withSnow = false): T.Mesh {
+export function warmMesh(material: T.Material, withSide = false, withLies = false): T.Mesh {
   const g = new T.BufferGeometry()
   if (withSide) g.setAttribute('side', new T.Float32BufferAttribute([1, 0, 1, 0, 1, 0], 2))
-  if (withSnow) g.setAttribute('snow', new T.Float32BufferAttribute([0, 0, 0, 0, 0, 0], 2))
+  if (withLies) g.setAttribute('lies', new T.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
   g.setAttribute('position', new T.Float32BufferAttribute([0, -1e4, 0, 0, -1e4, 0, 0, -1e4, 0], 3))
   g.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
   g.setAttribute('trail', new T.Float32BufferAttribute([0, 0, 0.1, 0, 0, 0.1, 0, 0, 0.1], 3))
@@ -259,8 +273,10 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   /** Also store each vertex's across direction (x, z), for materials that shade the two sides apart. */
   withSide = false,
   /** Also store the share of snow drawn at each point of a line, and how far along it the point is, for hoof marks. */
-  snowAt?: (x: number, z: number) => number): T.BufferGeometry {
-  const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = [], snow: number[] = []
+  snowAt?: (x: number, z: number) => number,
+  /** And how hard the ground is there, stored with it. */
+  hardAt: (x: number, z: number) => number = () => 0): T.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [], trail: number[] = [], index: number[] = [], side: number[] = [], lies: number[] = []
   const e = 0.75
   for (const line of lines) {
     const p = line.pts, count = p.length / 2, reach = line.half + margin
@@ -274,8 +290,8 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
       tx *= inv; tz *= inv
       if (snowAt) {
         if (i) run += Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1])
-        const share = snowAt(p[2 * i], p[2 * i + 1])
-        snow.push(share, run, share, run, share, run)
+        const share = snowAt(p[2 * i], p[2 * i + 1]), hard = hardAt(p[2 * i], p[2 * i + 1])
+        lies.push(share, run, hard, share, run, hard, share, run, hard)
       }
       for (let s = -1; s <= 1; s++) {
         const x = p[2 * i] - tz * reach * s, z = p[2 * i + 1] + tx * reach * s
@@ -299,7 +315,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
   g.setAttribute('normal', new T.Float32BufferAttribute(nrm, 3))
   g.setAttribute('trail', new T.Float32BufferAttribute(trail, 3))
   if (withSide) g.setAttribute('side', new T.Float32BufferAttribute(side, 2))
-  if (snowAt) g.setAttribute('snow', new T.Float32BufferAttribute(snow, 2))
+  if (snowAt) g.setAttribute('lies', new T.Float32BufferAttribute(lies, 3))
   g.setIndex(index)
   g.computeBoundingSphere()
   return g
