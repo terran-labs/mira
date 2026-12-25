@@ -188,36 +188,52 @@ export class WhaleWatch {
     this.breathSeconds = (phase > PI ? phase - 2 * PI : phase) * (54 / (2 * PI))
   }
 
-  // Only the whale yields. Use the next few seconds of a hull's course
+  private readonly previousSwim = new THREE.Vector2()
+
+  // Only the whale yields. Use the next few seconds of relative motion
   // to start the descent, then retain the exact clearance for this frame.
   private giveWay(size: number, hulls: readonly WorldPerson[], dt: number, s: number, first: boolean) {
     const p = this.position
+    // The orbit alone misses the drift that lets her pace a boat.
+    const perSecond = first || dt <= 0 ? 0 : 1 / dt
+    const swimX = wrapDelta(this.previousSwim.x, p.x, size) * perSecond
+    const swimZ = wrapDelta(this.previousSwim.y, p.z, size) * perSecond
+    this.previousSwim.set(p.x, p.z)
     const blocked = this.blocked
     blocked.length = 0
     let soon = 0
     for (const v of hulls) {
       const dx = wrapDelta(p.x, v.x, size), dz = wrapDelta(p.z, v.z, size)
-      const vx = v.vx ?? 0, vz = v.vz ?? 0
+      const vx = (v.vx ?? 0) - swimX, vz = (v.vz ?? 0) - swimZ
+      const speed = hypot(vx, vz)
       const hull = max(v.hull ?? 0, v.radius ?? 2)
-      if (hypot(dx, dz) > 23 * s + hull + 5 * hypot(vx, vz)) continue
+      if (hypot(dx, dz) > 23 * s + hull + 5 * speed) continue
       for (const [x, y, z, r] of volumes) {
         const c = this.offset.set(x, y, z).multiplyScalar(s).applyQuaternion(this.turn)
         const a = dx - c.x, b = dz - c.z, gap = v.y - p.y - c.y
         const radius = r * s + hull + .5
-        const ahead = clamp(-(a * vx + b * vz) / (vx * vx + vz * vz + .01), 0, 5)
-        const d = hypot(a, b), close = hypot(a + vx * ahead, b + vz * ahead)
+        const d = hypot(a, b)
         if (d < radius) {
           const span = Math.sqrt(radius * radius - d * d)
           blocked.push(-gap - span, -gap + span)
         }
         if (gap + this.dive < -radius) continue
-        // Use the vertical chord at closest approach. Charging the full
-        // radius at the edge of a flipper ducked the eye under a boat
-        // travelling safely alongside.
+        // A slow hull can enter the circle well before its closest pass.
+        // Subtract half the chord along its course to get first contact.
         const margin = radius + .35
+        const nearest = speed > 0 ? max(0, -(a * vx + b * vz) / (speed * speed)) : 0
+        const across = hypot(a + vx * nearest, b + vz * nearest)
+        if (across >= margin) continue
+        const halfChord = Math.sqrt(margin * margin - across * across)
+        const touch = speed > 0 ? max(0, nearest - halfChord / speed) : 0
+        if (touch >= 5) continue
+        // Only dive as far as the next five seconds require. At a
+        // glancing pass this keeps the eye up beside a parallel boat.
+        const ahead = min(5, nearest)
+        const close = nearest > 5 ? hypot(a + vx * ahead, b + vz * ahead) : across
         if (close < margin) {
           const leave = Math.sqrt(margin * margin - close * close) - gap - min(0, (v.vy ?? 0) * ahead)
-          soon = max(soon, leave * (1 - smooth(close, radius, margin)) * (1 - smooth(ahead, 1, 5)))
+          soon = max(soon, leave * (1 - smooth(close, radius, margin)) * (1 - smooth(touch, 1, 5)))
         }
       }
     }

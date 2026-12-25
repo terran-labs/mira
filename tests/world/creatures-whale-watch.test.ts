@@ -90,6 +90,32 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(cheek.y).toBeGreaterThan(boat.y)
 })
 
+it.each([0, 1])('starts giving way before the whale reaches a second hull moving at %i m/s', speed => {
+  // A daytime visit with two drivers. The whale drifts along her circuit
+  // towards the second boat while keeping her eye on the first.
+  const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
+  const day = { dark: 0, target: night.target }
+  const guest = { id: 2, x: 71, y: .75, z: 6, radius: 1.25 }
+  const crossing = { id: 1, x: 44, y: .75, z: 20, radius: 1.25, vz: -speed }
+  const watch = new WhaleWatch(0), nose = new THREE.Vector3()
+  const dt = 1 / 60
+  watch.update(site, data.size, 0, -dt, 0, day, undefined, [])
+  let fastest = 0, nearest = Infinity
+  for (let i = 0; i < 60 / dt; i++) {
+    const t = i * dt, before = watch.position.y
+    crossing.z = 20 + speed * (24 - t)
+    watch.update(site, data.size, 0, t, dt, day, guest, [guest, crossing])
+    if (!watch.clear) throw Error('Whale disappeared beside a slow hull')
+    fastest = Math.max(fastest, (before - watch.position.y) / dt)
+    nose.set(10, 0, 0).applyQuaternion(watch.turn).add(watch.position)
+    nearest = Math.min(nearest, Math.hypot(nose.x - crossing.x, nose.y - crossing.y, nose.z - crossing.z))
+  }
+  // Even a full 15 m avoidance dive should take at least four seconds
+  // at this approach speed. The brow must still clear the hull.
+  expect(fastest).toBeLessThan(15 / 4)
+  expect(nearest).toBeGreaterThan(crossing.radius + 5.3)
+})
+
 it('eases off a visit without a step in heading or turn rate when the room lets go', () => {
   const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
   const day = { dark: 0, target: night.target }
