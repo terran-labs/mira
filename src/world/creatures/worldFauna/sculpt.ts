@@ -39,6 +39,9 @@ interface LoftOptions {
    * a forehead and a chin where the plain far section comes to an edge.
    */
   farRings?: number
+  /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
+   *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
+  middlePoints?: number[][]
   steps?: number
   coat?: number
   grain?: number
@@ -260,7 +263,10 @@ export class Sculpt {
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
     if (this.worn) return
     this.loftAt(0, points, paint, options)
-    if (this.batch) { this.loftAt(1, points, paint, options); this.loftAt(2, points, paint, options) }
+    if (this.batch) {
+      this.loftAt(1, options.middlePoints ?? points, paint, options)
+      this.loftAt(2, points, paint, options)
+    }
     this.b = this.builds[0]
   }
 
