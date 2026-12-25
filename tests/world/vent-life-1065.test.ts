@@ -5,8 +5,20 @@ import { lanternMinnow, ventShrimp, ventWorm } from '../../src/world/terrain/ven
 import { stageVent, buildVentEcosystemLayout } from '../../src/world/terrain/ventFauna'
 import { Chimneys } from '../../src/world/terrain/thermalVents'
 import type { HeightSampler } from '../../src/world/terrain/sampler'
+import { expectSteadyColour } from './projectedAnimalColour'
 
 describe('life on the smokers', () => {
+  it('keeps each animal’s colour across the three distances', () => {
+    for (const [name, build] of Object.entries({ ventShrimp, lanternMinnow, ventWorm })) {
+      const levels = ([0, 1, 2] as const).map(level => [build(level)])
+      try {
+        expectSteadyColour(name, levels, 'x')
+      } finally {
+        for (const [shape] of levels) shape.dispose()
+      }
+    }
+  })
+
   it('switches the chimney outline during a vertical dive without moving the rock or rebuilding its buffers', () => {
     const sampler = { data: { size: 2048 }, heightAt: () => -60 } as unknown as HeightSampler
     const sites = [{ x: 0, y: -60, z: 0, height: 4 }]

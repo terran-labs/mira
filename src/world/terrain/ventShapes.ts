@@ -76,7 +76,8 @@ export function ventShrimp(lod: VentDetail): T.BufferGeometry {
     if (lod === 2 && i % 2) continue
     const t = i / 6, z = -.415 + t * .49, r = .024 + t * .062
     const h = .082 - .242 * (1 - t) ** 2
-    rings.push([z, h, r, .73])
+    // A coarse ring represents both the darker joint and the pearl lip.
+    rings.push([z, h, r, lod ? .98 : .73])
     if (!lod && i > 0) rings.push([z + .014, h + .012 * (1 - t), r * 1.09, 1.14])
   }
   if (!lod) rings.push([.132, .081, .107, 1])
@@ -87,7 +88,8 @@ export function ventShrimp(lod: VentDetail): T.BufferGeometry {
     const [z, y, r, light] = rings[i]
     const core = Math.max(0, 1 - Math.abs(z - .204) * 10) * Math.max(0, 1 - Math.abs(s) * 1.8)
     const rim = light * (.81 + .19 * s)
-    return [c * r * .89, y + s * r, z, [rim, rim * (.66 - core * .42), rim * (.46 - core * .39)], core]
+    const pearlGreen = lod === 2 ? .69 : .66
+    return [c * r * .89, y + s * r, z, [rim, rim * (pearlGreen - core * .42), rim * (.46 - core * .39)], core]
   })
   eyes(m, lod, shrimpEye)
   for (const side of [-1, 1]) {
@@ -132,14 +134,20 @@ export function lanternMinnow(lod: VentDetail): T.BufferGeometry {
     [.255, .098, .14], [.31, .079, .114], [.365, .055, .078], [.405, .035, .045], [.43, 0, 0],
   ]
   const rings = !lod ? body : (lod === 1 ? [0, 2, 4, 6, 8, 10, 12, 14, 15, 16] : [0, 3, 7, 10, 13, 16]).map(i => body[i])
+  // At eight or six samples the silver stripe spans most of the visible
+  // back from above. Give those broad facets the mean of each latitude.
+  const dorsal: RGB = lod === 1 ? [.017, .116, .183] : [.008, .069, .134]
+  const lateral: RGB = lod === 1 ? [.325, .556, .584] : [.213, .483, .508]
+  const belly: RGB = [lod === 1 ? .82 : .96, 1, .98]
   m.sweep([16, 8, 6][lod], rings.length - 1, (_, c, s, i) => {
     const [z, w, h] = rings[i]
     const back = Math.max(0, Math.min(1, .38 + s * 1.05))
     const stripe = Math.max(0, 1 - Math.abs(s) * 3)
     // Signed distance down the flank. Sampling a row of lights here at the vertices
     // turned the lights into diamonds and lost alternate lights on the middle skin.
-    return [w * c, .016 + h * s - .034 * Math.max(0, (z - .25) / .18), z,
-      [.68 - .661 * back, .85 - .72 * back + .14 * stripe, .83 - .63 * back + .17 * stripe], -s]
+    const tint: RGB = !lod ? [.68 - .661 * back, .85 - .72 * back + .14 * stripe, .83 - .63 * back + .17 * stripe]
+      : Math.abs(s) < .01 ? lateral : s > 0 ? dorsal : belly
+    return [w * c, .016 + h * s - .034 * Math.max(0, (z - .25) / .18), z, tint, -s]
   })
   eyes(m, lod, minnowEye)
   for (const side of [-1, 1]) {
@@ -169,12 +177,16 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   const m = new Surface('worm')
   const stalk = [[0,.081], [.07,.068], [.2,.057], [.41,.052], [.55,.054],
     [.677,.061], [.724,.068], [.751,.075], [.733,.05]]
-  const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 8] : [0, 3, 5, 7]).map(i => stalk[i])
+  const rings = !lod ? stalk : (lod === 1 ? [0, 1, 3, 5, 7, 8] : [0, 1, 3, 7]).map(i => stalk[i])
   m.sweep([9, 7, 6][lod], rings.length - 1, (_, c, s, i) => {
+    // Fold the apron into the first ring at distance. Removing its mineral
+    // footprint left only a patch of scarlet when looking down on the colony.
+    if (bed && lod === 2 && i === 0) return [.17 * c, -.045, .17 * s, [.114, .082, .055], 0, -1]
     const [y, radius] = rings[i]
     const r = radius * (1 + .054 * Math.sin(c * 5 + y * 7))
     const tint = (.125 + .16 * y + .036 * c) * (y === .733 ? .28 : 1)
-    return [.038 * Math.sin(y * 3.65) + r * c, y, r * s, [tint, .81 * tint, .57 * tint]]
+    const tube: RGB = lod === 1 ? [.91 * tint, .78 * tint, .55 * tint] : [tint, .81 * tint, .57 * tint]
+    return [.038 * Math.sin(y * 3.65) + r * c, y, r * s, tube]
   }, true, true)
 
   if (bed && lod < 2) {
@@ -199,12 +211,14 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
   // barbs. At distance the folds merge and the single keel fills their outline.
   for (const side of lod === 0 ? [-1, 1] : [0]) {
     const phase = 1.8 + side * .6
+    // Water between the near filaments gives way to a single folded brush.
+    const coral = lod === 1 ? 1.25 : lod === 2 ? 1.23 : 1
     m.sweep([6, 5, 6][lod], [3, 3, 4][lod], (t, c, s) => {
       const spread = Math.sin(t * Math.PI * .77)
       const x = .015 + .034 * t * t + [.043, .077, .142][lod] * spread * c
       const y = .703 + .282 * t + .009 * c
       const z = spread * (side * .024 + [.023, .054, .077][lod] * s)
-      return [x, y, z, [.33 + .38 * t, .018 + .033 * t, .026 + .026 * t],
+      return [x, y, z, [coral * (.33 + .38 * t), .018 + .033 * t, .026 + .026 * t],
         lod === 2 && t === 1 ? 1 : 0, phase]
     }, true)
 
@@ -223,7 +237,7 @@ export function ventWorm(lod: VentDetail, bed = true): T.BufferGeometry {
         const y = .735 + .19 * a + (.087 + .008 * variation) * u * (1.55 - .55 * u)
         const fold = side || (i % 2 ? 1 : -1)
         const z = fold * (.009 + u * u * (.061 + .015 * variation)) + s * radius
-        return [x, y, z, [(.45 + .44 * u) * (1 + .1 * variation), .034 + .081 * u, .041 + .034 * u],
+        return [x, y, z, [coral * (.45 + .44 * u) * (1 + .1 * variation), .034 + .081 * u, .041 + .034 * u],
           t, phase + t * (wave - phase)]
       }, true)
     }
