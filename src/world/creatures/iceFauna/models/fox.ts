@@ -99,6 +99,22 @@ function winterCoat(ctx: Coat) {
   })
   return (surface: BufferGeometry, level: number) => {
     const base = surface.attributes.position.count
+    if (ctx.mobile && level === 0) {
+      // On the coarse shoulder the inside of the socket can tip a belly
+      // normal skyward. Follow the rib cage here, before combing the fur.
+      const { position, normal, uv } = surface.attributes
+      const n = new V(), rib = new V()
+      for (let i = 0; i < base; i++) {
+        const x = position.getX(i), y = position.getY(i)
+        if (x < .012 || x > .111 || y > -.04 || y < -.134 || uv.getX(i) === 0) continue
+        const weight = smooth(x,.012,.074)*(1-smooth(x,.074,.111))*smooth(-y,.04,.106)
+        n.fromBufferAttribute(normal,i)
+        rib.set(0,y-.008,position.getZ(i)).normalize()
+        if (n.y <= rib.y) continue
+        n.lerp(rib,weight).normalize()
+        normal.setXYZ(i,n.x,n.y,n.z)
+      }
+    }
     next = 0
     comb(surface,level)
     if (!locks(level)) return
