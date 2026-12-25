@@ -45,49 +45,99 @@ function mantle(ctx: Coat, root: T.Group, body: T.Group, fins: ReturnType<typeof
     const xyz: number[] = [], rgb: number[] = [], uv: number[] = [], faces: number[] = []
     const slots: number[] = [], weights: number[] = []
     const shares: Shares = new Map(), point = new V()
-    const starts: number[] = []
-    // Each cross section runs from the leading edge over the back and
-    // returns under the belly. The shoulder is part of the same surface.
-    for (let i = -rows; i <= rows; i++) {
-      const s = i / rows, z = half * s * (1.18 - .18 * s * s)
+    const grid: number[][] = []
+    // Keep a continuous tangent through the last few millimetres of the tip.
+    function across(i: number) {
+      const s = i / rows
+      return half * (s * (1.18 - .18 * s * s) + .64 * (Math.sign(s) - s) * smooth(abs(s), .82, 1))
+    }
+
+    // Sections run from the leading edge over the back and return under
+    // the belly. Both skins and the markings share this same curved foil.
+    function section(z: number) {
       const width = abs(z), reach = Math.max(0, (width - shoulder) / (half - shoulder))
-      const tip = abs(i) === rows
       const flare = sqrt(Math.max(0, 1 - reach * reach))
       const cheek = 1 - smooth(width, .105, .25)
       const leading = .282 + .074 * cheek - .406 * reach ** 1.4 - .12 * (1 - flare)
       const rear = -.35 - .194 * (1 - smooth(width, 0, .20)) + .07 * sin(PI * reach) + .106 * (1 - flare)
       const thin = smooth(width, .08, .29)
       const deep = .069 * (1 - smooth(width, .05, .27)) + (.031 - .028 * reach) * flare
-      const hold = fins[i < 0 ? 0 : 1].hold
-      // Every point on this section has the same spanwise weights.
       shares.clear()
-      hold.weigh(point.set(0, body.position.y, z), 1, shares)
-      starts.push(xyz.length / 3)
-      for (let j = 0; j < (tip ? 1 : ring); j++) {
-        const a = PI * j / chords, t = .5 - .5 * cos(a)
-        const x = leading + (rear - leading) * t
-        const edge = thin * smooth(t, .68, .96)
-        const camber = thin * (.017 * sin(PI * t) - .012 * t * t) * flare
-        const y = camber + deep * sin(a) * (1 + .29 * cos(a)) * (1 - .86 * edge)
-        const sweep = .5 + .5 * cos(15 * reach + 4 * t + 1.3 * sin(7 * t))
-        const stripe = mix(shale, lagoon, .34 + .53 * sweep)
-        const underside = mix(salt, apricot, .08 + .19 * sweep)
-        const shade = mix(underside, stripe, smooth(sin(a), -.45, .22))
-        const spot = Math.hypot((reach - .55) * 1.6, t - .4)
-        if (j < chords) shade.lerp(salt, .78 * (1 - smooth(abs(spot - .135), .012, .064)))
-        const hem = Math.max(edge, thin * (1 - smooth(t, 0, .075)), smooth(reach, .78, 1))
-        shade.lerp(mix(rust, apricot, .18 + .66 * edge + .14 * sweep), hem)
-        xyz.push(x, y, z)
-        rgb.push(shade.r * 1.34, shade.g * 1.34, shade.b * 1.34)
-        uv.push(s + 1, j / ring)
-        grip(shares, bones, slots, weights)
-      }
+      fins[z < 0 ? 0 : 1].hold.weigh(point.set(0, body.position.y, z), 1, shares)
+      return { z, reach, flare, leading, rear, thin, deep }
     }
-    const at = (i: number, j: number) => starts[i] + (i && i < 2 * rows ? j % ring : 0)
+
+    function vertex(row: ReturnType<typeof section>, a: number, pale = 0) {
+      const { z, reach, flare, leading, rear, thin, deep } = row
+      const t = .5 - .5 * cos(a)
+      const x = leading + (rear - leading) * t
+      const edge = thin * smooth(t, .68, .96)
+      const camber = thin * (.017 * sin(PI * t) - .012 * t * t) * flare
+      const y = camber + deep * sin(a) * (1 + .29 * cos(a)) * (1 - .86 * edge)
+      const sweep = .5 + .5 * cos(15 * reach + 4 * t + 1.3 * sin(7 * t))
+      const stripe = mix(shale, lagoon, .34 + .53 * sweep)
+      const underside = mix(salt, apricot, .08 + .19 * sweep)
+      const shade = mix(underside, stripe, smooth(sin(a), -.45, .22))
+      if (tier === 2 && a < PI) pale = .32 * (1 - smooth(Math.hypot(abs(z) - .62, x + .083), .05, .14))
+      shade.lerp(salt, pale)
+      const hem = Math.max(edge, thin * (1 - smooth(t, 0, .075)), smooth(reach, .78, 1))
+      shade.lerp(mix(rust, apricot, .18 + .66 * edge + .14 * sweep), hem)
+      const index = xyz.length / 3
+      xyz.push(x, y, z)
+      rgb.push(shade.r * 1.34, shade.g * 1.34, shade.b * 1.34)
+      uv.push(z / half + 1, a / (2 * PI))
+      grip(shares, bones, slots, weights)
+      return index
+    }
+
+    // Leave one patch in each upper wing for the round marking. A colour
+    // sampled on the coarse grid alone fills its centre at middle distance.
+    const inner = Math.floor(.445 * rows), outer = Math.ceil(.67 * rows)
+    const front = Math.floor(.15 * chords), back = Math.ceil(.71 * chords)
+    const patch = (i: number, j: number) => tier !== 2 && abs(i) > inner && abs(i) < outer && j > front && j < back
+    for (let i = -rows; i <= rows; i++) {
+      const row = section(across(i)), indices: number[] = []
+      for (let j = 0; j < (abs(i) === rows ? 1 : ring); j++) {
+        indices.push(patch(i, j) ? -1 : vertex(row, PI * j / chords))
+      }
+      grid.push(indices)
+    }
+    const at = (i: number, j: number) => grid[i][j % grid[i].length]
+    if (tier !== 2) for (const side of sides) {
+      const lo = rows + (side < 0 ? -outer : inner), hi = rows + (side < 0 ? -inner : outer)
+      let rim: number[] = []
+      for (let j = front; j < back; j++) rim.push(at(lo, j))
+      for (let i = lo; i < hi; i++) rim.push(at(i, back))
+      for (let j = back; j > front; j--) rim.push(at(hi, j))
+      for (let i = hi; i > lo; i--) rim.push(at(i, front))
+      const cx = -.083, cz = side * .62
+      function mark(x: number, z: number, pale: number) {
+        const row = section(z)
+        const t = (x - row.leading) / (row.rear - row.leading)
+        return vertex(row, Math.acos(1 - 2 * t), pale)
+      }
+      // Project the rim onto concentric circles in metres. Each ring
+      // replaces faces in the wing and follows its spanwise weights.
+      for (const [radius, pale] of [[.084, 0], [.061, .76], [.037, .03]]) {
+        const inside = rim.map(k => {
+          const x = xyz[k * 3] - cx, z = xyz[k * 3 + 2] - cz
+          const scale = radius / Math.hypot(x, z)
+          return mark(cx + x * scale, cz + z * scale, pale)
+        })
+        for (let j = 0; j < rim.length; j++) {
+          const k = (j + 1) % rim.length
+          faces.push(rim[j], rim[k], inside[j], inside[j], rim[k], inside[k])
+        }
+        rim = inside
+      }
+      const centre = mark(cx, cz, 0)
+      for (let j = 0; j < rim.length; j++) faces.push(rim[j], rim[(j + 1) % rim.length], centre)
+    }
     for (let i = 0; i < 2 * rows; i++) {
       const fromCentre = abs(i + .5 - rows)
-      const slot = !tier && fromCentre > .31 * rows && fromCentre < .84 * rows && Math.floor(fromCentre) % 2 === 0
+      const slot = !tier && fromCentre > .31 * rows && fromCentre < .7 * rows && Math.floor(fromCentre) % 2 === 0
       for (let j = 0; j < ring; j++) {
+        if (patch(fromCentre, j + .5)) continue
         const a = at(i, j), b = at(i, j + 1), c = at(i + 1, j), d = at(i + 1, j + 1)
         // The amber rim lets daylight between its ribs. Join the two
         // surfaces around each opening, leaving the outer edge intact.

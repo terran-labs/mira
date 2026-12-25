@@ -22,9 +22,9 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
     const columns = tier === 2 ? 4 : tier ? 8 : ctx.mobile ? 12 : 16
     // Station relative to this bone, outside radius, amount of honey at the lip.
     const profile = tier === 2 ? [[-.5, .244, .7], [0, .25, 0], [.5, .244, .14]]
-      : tier ? [[-.55, .24, .48], [-.43, .25, .84], [-.12, .249, .06], [.33, .238, 0], [.54, .229, 0]]
-      : [[-.515, .236, .08], [-.563, .242, .65], [-.54, .248, 1], [-.45, .25, .65],
-        [-.29, .25, .06], [-.02, .249, 0], [.22, .247, .06], [.4, .235, 0], [.55, .228, 0]]
+      : tier ? [[-.54, .247, .8], [-.39, .25, .68], [-.06, .249, .06], [.32, .234, 0], [.55, .216, 0]]
+      : [[-.54, .245, .55], [-.525, .248, .85], [-.486, .25, 1], [-.398, .25, .61],
+        [-.23, .25, .08], [.025, .249, 0], [.24, .242, .06], [.39, .225, 0], [.55, .216, 0]]
     const half = arc * .5, h = sin(half), k = cos(half)
     for (let i = 0; i < back.length; i++) {
       skin.patch(profile.length - 1, columns, true, (_u, v, row) => {
@@ -32,19 +32,21 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
         const latitude = (v - .5) * PI
         const tile = .5 + .5 * cos(6 * latitude)
         const end = i === 0 && along < 0 || i === 7 && along > 0
-        const rimRow = i === 0 ? (tier === 0 ? 1 : 0) : profile.length - 1
-        const edge = end && row === rimRow
-        const t = end ? .5 * along / abs(profile[rimRow][0]) : along + .039 * tile
+        const rimRow = i === 0 ? 0 : profile.length - 1
+        const t = end ? .5 * along / abs(profile[rimRow][0]) : along + .023 * tile
         const s = i + (tier === 2 ? along : t)
         const a = max(0, min(6, Math.floor(s)))
-        const slide = tier === 2 ? 0 : .09 * cos(latitude) ** 2
+        const slide = tier === 2 ? 0 : .024 * cos(latitude) ** 2
         const w = max(0, min(1, s - a + slide * (i - s)))
         slots.push(a, a + 1, 0, 0)
         weights.push(1 - w, w, 0, 0)
         const d = (s - a - .5) * arc, b = (2 * w - 1) * h
         // The two ends meet on one meridian. All eight saddles gather
         // to a common point on each side of the closed ball.
-        const size = .246 + ((edge ? .249 : r) - .246 - .003 * (1 - tile)) * cos(latitude)
+        // Only the buried edge thins away. Round the hood and the tail
+        // over the same curve so they meet without a point or a step.
+        const outer = end ? radius - .001 * smooth(abs(t), .21, .5) : r
+        const size = .246 + (outer - .246 - .003 * (1 - tile)) * cos(latitude)
         const rho = size * cos(latitude), z = size * sin(latitude)
         const dx = rho * sin(d) - (2 * w - 1) * (spine * h - step * .5 * k)
         const dy = rho * cos(d) - spine * k - step * .5 * h
@@ -70,6 +72,24 @@ function shell(ctx: Coat, root: T.Group, back: T.Group[]) {
   else root.add(new T.Mesh(plates(0), ctx.palette.fur))
 }
 
+// Cutting a socket removes faces. Leave the old interior points out of
+// the draw and shield fit too, while keeping every pair on the welded rim.
+function packTorso(surface: T.BufferGeometry) {
+  const index = surface.index!, map = new Int32Array(surface.attributes.position.count)
+  for (let i = 0; i < index.count; i++) map[index.getX(i)] = 1
+  let count = 0
+  for (let i = 0; i < map.length; i++) map[i] = map[i] ? count++ : -1
+  if (count === map.length) return
+  for (const [name, attribute] of Object.entries(surface.attributes)) {
+    const { array, itemSize } = attribute
+    for (let i = 0; i < map.length; i++) {
+      if (map[i] >= 0 && map[i] !== i) array.copyWithin(map[i] * itemSize, i * itemSize, (i + 1) * itemSize)
+    }
+    surface.setAttribute(name, new T.BufferAttribute(array.subarray(0, count * itemSize), itemSize))
+  }
+  for (let i = 0; i < index.count; i++) index.setX(i, map[index.getX(i)])
+}
+
 function torso(ctx: Coat, root: T.Group, back: T.Group[]) {
   const legs = sides.flatMap(side => [limb(ctx, root, back[2], -1, side), limb(ctx, root, back[5], 1, side)])
   const hold = strand(root, back[0], back.slice(1).map((bone, i) => ({
@@ -89,7 +109,7 @@ function torso(ctx: Coat, root: T.Group, back: T.Group[]) {
       [x, -.304, z, .023], [x + .041, -.311, z, .015, .022],
     ], (_, _top, _side, t) => mix(velvet, ochre, .17 + .45 * t), { rings: 8, nearRings: 9 })
   }
-  body.finish(true)
+  body.finish(true, packTorso)
   return legs
 }
 
@@ -183,37 +203,51 @@ export const rustTumbler: TumblerBuilder = (ctx, root) => {
   return {
     radius, length: 1.08, nose,
     pose(p: TumblerPose) {
-      const c = p.curl, stand = p.stand * (1 - c), tilt = 1.08 * stand
+      const c = p.curl, stand = p.stand * (1 - c), tilt = .97 * stand
+      // The route finishes on whole turns. The shell rolls about the
+      // centre of the ball, then the hind feet unfold below the hips.
+      wheel.rotation.z = -Math.atan2(sin(p.roll), cos(p.roll)) * smooth(c, .98, 1)
       const turn = .164 + (arc - .164) * c
       const bend = step / (2 * sin(turn * .5))
+      // The feet bear the weight until the outer plates land. From
+      // there the height follows the lower of the two rounded edges.
       const floor = bend - (bend - spine) * cos(turn * 3.5) - radius * cos(turn * 3.5 + arc / 2)
-      const apex = max(floor, .324 + .056 * c + .055 * sin(PI * c))
+      const apex = max(floor, .324 + .014 * stand)
       for (let i = 0; i < back.length; i++) {
         const a = (i - 3.5) * turn
         back[i].position.set(bend * sin(a), apex - bend * (1 - cos(a)), 0)
         back[i].rotation.z = -a
       }
+      const tuck = smooth(c, .035, .36)
+      // Give the elbows room to straighten after the plates take the load.
+      const gather = smooth(c, .605, .92)
+      const fold = smooth(c, .17, .47)
+      back[7].rotation.z += .095 * (1 - tuck) * (1 - stand)
       const pelvis = back[2]
       const hx = pelvis.position.x - .03 * cos(1.5 * turn) + .074 * sin(1.5 * turn)
       const hy = pelvis.position.y - .03 * sin(1.5 * turn) - .074 * cos(1.5 * turn)
       body.rotation.z = tilt
       body.position.set(hx * (1 - cos(tilt)) + hy * sin(tilt), hy * (1 - cos(tilt)) - hx * sin(tilt) - radius, 0)
-      const tuck = smooth(c, .04, .9)
-      neck.position.set(.006 - .052 * tuck, -.053 + .042 * tuck, 0)
+      // Draw the nape back before the chin comes under. The skull
+      // passes between the hands while the feet are still planted.
+      const nest = smooth(c, .44, .94)
+      neck.position.set(.041 - .123 * tuck + .036 * nest, -.053 + .065 * tuck - .023 * nest, 0)
       neck.rotation.z = .18 - .02 * tuck - .22 * stand
-      const angle = -.2 * (1 - tuck) - 2.48 * tuck + p.pitch * (1 - tuck)
+      const angle = -.2 - 2.28 * fold + p.pitch * (1 - tuck)
       face.rotation.set(0, -p.yaw * (1 - tuck), angle - tilt + 2.5 * turn - neck.rotation.z, 'ZYX')
       gaze.position.x = .072 - .019 * p.blink
-      gaze.scale.y = 1 - .98 * p.blink
-      tail.position.set(-.096 + .159 * tuck, -.018 + .041 * tuck, 0)
-      tail.rotation.z = .035 - 1.09 * stand + .102 * tuck
+      gaze.scale.set(1, 1 - .98 * p.blink, 1 - .19 * p.blink)
+      tail.position.set(-.096 + .17 * tuck, -.018 + .052 * tuck, 0)
+      tail.rotation.z = .035 - 1.07 * stand - .135 * tuck
       for (const { hip, knee, wrist, sign, side } of feet) {
         const arm = sign > 0 ? stand : 0
-        const phase = p.stride + (side === sign ? PI : 0)
+        // During stance, pay out exactly the ground covered by the
+        // route's 42 cm stride. Only the airborne paw catches up.
+        const cycle = p.stride / (2 * PI) + (side === sign ? .5 : 0)
+        const phase = cycle - Math.floor(cycle)
         const swing = p.trot * (1 - stand) * (1 - c)
-        const gather = smooth(c, .02, .8)
-        const x = .047 * cos(phase) * swing
-        const drop = hy - ankle - .037 * max(0, sin(phase)) * swing
+        const x = .42 * (.25 - phase + smooth(phase, .5, 1)) * swing
+        const drop = hy - ankle - .041 * sin(PI * max(0, phase * 2 - 1)) ** 2 * swing
         const reach = Math.hypot(x, drop)
         const a = Math.atan2(x, drop) - sign * Math.acos(min(1, (reach * reach + upper * upper - lower * lower) / (2 * upper * reach)))
         const b = a + sign * Math.acos(max(-1, min(1, (reach * reach - upper * upper - lower * lower) / (2 * upper * lower))))

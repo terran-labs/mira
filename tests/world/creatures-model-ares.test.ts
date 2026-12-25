@@ -5,6 +5,7 @@ import { materials, randomStream, type Coat } from '../../src/world/creatures/wo
 import { dustSkimmer } from '../../src/world/creatures/aresFauna/models/dustSkimmer'
 import { rustTumbler } from '../../src/world/creatures/aresFauna/models/rustTumbler'
 import type { SkimmerPose, TumblerPose } from '../../src/world/creatures/aresFauna/models/types'
+import { TUMBLER_RADIUS } from '../../src/world/creatures/aresFauna/plan'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
@@ -81,6 +82,15 @@ it('keeps the skimmer continuous in size and clear of sand when it settles', () 
       model.pose(glide)
       const initial = bounds(tier)
       expect(Math.abs(initial.getSize(new T.Vector3()).z / model.span - 1)).toBeLessThan(.05)
+      // The route guarantees a hand's width of air plus the banked
+      // half span. Check the moving skin against that same ground plane.
+      for (const bank of [-.5, 0, .5]) {
+        const clearance = .1 + Math.abs(Math.sin(bank)) * model.span / 2
+        for (let frame = 0; frame < 6; frame++) {
+          model.pose({ ...glide, amplitude: 1, bank, ripple: frame * Math.PI / 3 })
+          expect(bounds(tier).min.y + clearance).toBeGreaterThan(0)
+        }
+      }
       for (const sign of [-1, 1]) {
         // The bank in the route points into the bend. The wing on
         // that side must be lower, even on the coarsest mesh.
@@ -111,19 +121,32 @@ it('keeps the skimmer continuous in size and clear of sand when it settles', () 
 
 it('closes the tumbler around its rolling centre and unfolds into supported poses', () => {
   examine('Rust tumbler', rustTumbler, (model, bounds) => {
+    expect(model.radius).toBe(TUMBLER_RADIUS)
     const quiet: TumblerPose = { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }
     for (const tier of [0, 1, 2]) {
       model.pose(quiet)
       const initial = bounds(tier)
       const nose = model.nose.getWorldPosition(new T.Vector3())
       expect(Math.abs(initial.getSize(new T.Vector3()).x / model.length - 1)).toBeLessThan(.09)
+      // A correctly sized ball can still skid down a dune if its
+      // plates ignore the roll or turn about the wrong centre.
+      const centre = new T.Vector3(0, model.radius, 0)
+      const point = new T.Vector3()
+      const closed: T.Vector3[] = []
       for (const phase of [0, .25, .5, .75, 1]) {
         model.pose({ ...quiet, trot: 1, stride: phase * 2 * Math.PI, blink: phase })
         bounds(tier)
         model.pose({ ...quiet, curl: phase })
         expect(bounds(tier).min.y).toBeGreaterThan(-.015)
-        model.pose({ ...quiet, curl: 1, roll: phase * 3.7 })
-        const ball = bounds(tier)
+        const roll = phase * 3.7
+        const unroll = new T.Matrix4().makeRotationZ(roll)
+        model.pose({ ...quiet, curl: 1, roll })
+        let k = 0, drift = 0
+        const ball = bounds(tier, v => {
+          if (phase === 0) closed.push(v.clone().sub(centre))
+          else drift = Math.max(drift, point.copy(v).sub(centre).applyMatrix4(unroll).distanceTo(closed[k++]))
+        })
+        expect(drift).toBeLessThan(1e-5)
         for (const d of ball.getSize(new T.Vector3()).toArray()) {
           expect(Math.abs(d / (2 * model.radius) - 1)).toBeLessThan(.1)
         }
