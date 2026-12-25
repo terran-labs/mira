@@ -460,6 +460,7 @@ def take_place(job, old):
 
 
 FOLLOWS = 5  # so many scripts of our home folder deep; what one of the commit names is not followed
+CD = r'\b(?:cd|pushd)\s+((?:(?:~|\$HOME|\$\{HOME\})(?![\w-])|/)[\w./-]*)'
 
 
 def reads(job):
@@ -467,15 +468,18 @@ def reads(job):
     which scripts right in the queue's folder are among them."""
     commit, seen, texts, opened = job['args'][0], set(), [], set()
     todo = [(' '.join(map(str, job['args'][1:])), 0, '')]
-    while todo and len(seen) < 60:
+    while todo and len(seen) < 120:  # a name in a script of ours counts for the commit and for its folder
         text, deep, folder = todo.pop(0)
         texts.append(text)
         bare = re.sub(r'["\'`]', '', text)  # "$HOME"/lists/a.sh is the same file
         if folder:  # a script that names its own folder
             bare = re.sub(r'(?:\$\()?dirname (?:-- )?\$(?:0|\{0\}|BASH_SOURCE|\{BASH_SOURCE(?:\[0\])?\})\)?|\$\{0%/\*\}', lambda _: folder, bare)
+        gone_to = re.findall(CD, bare)  # before the next line takes a `cd` away
         bare = re.sub(r'\$\(cd (\S+) && pwd(?: -P)?\)', r'\1', bare)
+        if folder:  # $HERE/any.mjs in it: the variable is as a rule one of the folders below
+            bare = re.sub(r'\$(?!HOME\b|\{HOME\})(?:\w+|\{\w+\})/', '', bare)
         # A script that imports './any.mjs' means the one beside it, so its own folder always counts.
-        beside = [folder] * bool(folder) + [re.sub(r'^(~|\$HOME|\$\{HOME\})', lambda _: str(HOME), f).rstrip('/') for f in re.findall(r'\b(?:cd|pushd)\s+((?:(?:~|\$HOME|\$\{HOME\})(?![\w-])|/)[\w./-]*)', bare)]
+        beside = [folder] * bool(folder) + [re.sub(r'^(~|\$HOME|\$\{HOME\})', lambda _: str(HOME), f).rstrip('/') for f in gone_to + re.findall(CD, bare)]
         names = re.findall(r'(?:~|\$HOME|\$\{HOME\})?[\w./-]+\.(?:sh|[mc]?js|m?ts|py|jsonl?|txt|list|[ct]sv)\b', bare) if deep < FOLLOWS else []
         for name in dict.fromkeys(n for name in names for n in [name, *(f'{f}/{name}' for f in beside if name[0] not in '~$/')]):
             path = re.sub(r'^(~|\$HOME|\$\{HOME\})(?=/)', str(HOME), name)

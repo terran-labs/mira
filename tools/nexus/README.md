@@ -93,7 +93,7 @@ ends one (the coordinator, 25 December 2026). Four things keep one whole:
 
 Five ways to read an old result are not seen, so say `--needs` yourself: a script of the commit that another script of the commit imports or
 starts, a script of our home folder that is not there yet or that stands more than five scripts deep, one behind a variable, such as
-`$D/any.sh`, one after a second `cd` that starts from the first, and a path that is put together without the words `mira-queue`.
+`$D/any.sh` (in a script of our home folder only when that is another folder than its own or one it goes to), one after a second `cd` that starts from the first, and a path that is put together without the words `mira-queue`.
 
 Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
 
@@ -509,7 +509,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
-    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 93/93
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
