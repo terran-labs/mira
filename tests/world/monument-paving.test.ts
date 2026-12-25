@@ -401,23 +401,26 @@ describe('a buggy rests on the paving it is drawn on', () => {
   it('holds a hovercraft as high over the dial as over open ground', () => {
     // The hovercraft reads every heightfield as the terrain under heightAt, so a paving
     // collider that was one would leave it hovering 17 cm low over the dial.
-    const settle = (h: ReturnType<typeof harness>, x: number, y: number, z: number) => {
+    // Height is over the ground it is on when read, not where it was set down. The monument stands
+    // where a road reaches it (#1009), which may be on a gentle slope, and a hovercraft left alone
+    // slides down one: 0.25 m of a fall it had slid down read as a low hover.
+    const settle = (h: ReturnType<typeof harness>, x: number, y: number, z: number, under: (x: number, z: number) => number) => {
       const v = createVehicle(h.game, h.terrain, 'hovercraft', new THREE.Vector3(x, y, z), 0)
       v.isLocal = false
       h.step(v as MiraBuggy, 300)
       const p = v.body.translation()
       v.dispose()
-      return p.y
+      return p.y - under(p.x, p.z)
     }
     const flat = harness()
-    const open = settle(flat, 0, 2, 0)
+    const open = settle(flat, 0, 2, 0, () => 0)
     flat.world.free()
     const L = landmarkWorld('alpine')
     placeColliders(L.h.world, L.shape, L.m)
     L.h.world.step()
     const spot = clearSpot(L, 0, L.R, 0.5)
     const top = L.pavingAt(spot.x, spot.z)
-    const over = settle(L.h, spot.x, top + 2, spot.z) - top
+    const over = settle(L.h, spot.x, top + 2, spot.z, L.pavingAt)
     expect(Math.abs(over - open)).toBeLessThan(0.04)
     L.h.world.free()
   }, 60_000)
@@ -425,28 +428,37 @@ describe('a buggy rests on the paving it is drawn on', () => {
   it.each(VEHICLE_KINDS.map(k => k.kind))('lifts a %s parked on the bare ground under the paving gently when its collider appears', kind => {
     // A save from before #484, or a same-world rebuild (reseatPosition reads heightAt), seats a
     // vehicle 17 cm under the paving's top. Only its own suspension or hover may take it up.
-    const L = landmarkWorld('alpine')
-    const spot = clearSpot(L, 0, L.R, 0.5)
-    const v = createVehicle(L.h.game, L.h.terrain, kind, new THREE.Vector3(spot.x, L.sampler.heightAt(spot.x, spot.z) + 1.5, spot.z), spot.heading)
-    v.isLocal = false
-    L.h.step(v as MiraBuggy, 300)
-    const before = v.body.translation()
-    placeColliders(L.h.world, L.shape, L.m)
-    let fastest = 0, highest = -Infinity
-    for (let i = 0; i < 300; i++) {
-      L.h.step(v as MiraBuggy)
-      const vel = v.body.linvel()
-      fastest = Math.max(fastest, Math.hypot(vel.x, vel.y, vel.z))
-      highest = Math.max(highest, v.body.translation().y)
+    // Heights are over the bare ground it is on, and its slide is held to what it does there with no
+    // paving at all: the monument stands where a road reaches it (#1009), which may be on a gentle
+    // slope, and a hovercraft left alone slides down one (0.9 m in these six seconds at 5 degrees).
+    const park = (paved: boolean) => {
+      const L = landmarkWorld('alpine')
+      const spot = clearSpot(L, 0, L.R, 0.5)
+      const v = createVehicle(L.h.game, L.h.terrain, kind, new THREE.Vector3(spot.x, L.sampler.heightAt(spot.x, spot.z) + 1.5, spot.z), spot.heading)
+      const overGround = () => { const p = v.body.translation(); return p.y - L.sampler.heightAt(p.x, p.z) }
+      v.isLocal = false
+      L.h.step(v as MiraBuggy, 300)
+      const before = v.body.translation(), low = overGround()
+      if (paved) placeColliders(L.h.world, L.shape, L.m)
+      let fastest = 0, highest = -Infinity
+      for (let i = 0; i < 300; i++) {
+        L.h.step(v as MiraBuggy)
+        const vel = v.body.linvel()
+        fastest = Math.max(fastest, Math.hypot(vel.x, vel.y, vel.z))
+        highest = Math.max(highest, overGround())
+      }
+      const after = v.body.translation(), high = overGround()
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y
+      v.dispose()
+      L.h.world.free()
+      return { fastest, hop: highest - high, slid: Math.hypot(after.x - before.x, after.z - before.z), rose: high - low, up }
     }
-    const after = v.body.translation()
-    expect(fastest).toBeLessThan(2)
-    expect(highest - after.y).toBeLessThan(0.15)
-    expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeLessThan(0.3)
-    expect(after.y).toBeGreaterThan(before.y + 0.05)
-    expect(new THREE.Vector3(0, 1, 0).applyQuaternion(new THREE.Quaternion().copy(v.body.rotation())).y).toBeGreaterThan(0.97)
-    v.dispose()
-    L.h.world.free()
+    const bare = park(false), paved = park(true)
+    expect(paved.fastest).toBeLessThan(2)
+    expect(paved.hop).toBeLessThan(0.15)
+    expect(paved.slid).toBeLessThan(bare.slid + 0.3)
+    expect(paved.rose).toBeGreaterThan(0.05)
+    expect(paved.up).toBeGreaterThan(0.97)
   }, 60_000)
 
   it('lifts a buggy parked on the bare ground under the paving gently onto it when its collider appears', () => {

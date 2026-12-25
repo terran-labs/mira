@@ -46,8 +46,11 @@ function kindOf(c: CavernPlacement): string {
 
 const at = (c: CavernPlacement, s: number, t: number) => ({ x: c.x + s * c.dirX - t * c.dirZ, z: c.z + s * c.dirZ + t * c.dirX })
 
-/** Worlds that between them hold every cave kind, Mire for succulents and Archipelago for ferns. */
-const WORLDS: readonly [string, number][] = [['alpine', 7], ['archipelago', 8526], ['archipelago', 7], ['swamp', 7], ['volcanic', 1]]
+/**
+ * Worlds that between them hold every cave kind, Mire for succulents and Archipelago for ferns. Alpine 3, 5
+ * and 10 are there for their cliff outlets: where one stands depends on where the roads run (#1009).
+ */
+const WORLDS: readonly [string, number][] = [['alpine', 7], ['alpine', 3], ['alpine', 5], ['alpine', 10], ['archipelago', 8526], ['archipelago', 7], ['swamp', 7], ['volcanic', 1]]
 
 describe('inside a cave the ground is rock (#724)', () => {
   const kinds = new Set<string>()

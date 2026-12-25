@@ -32,8 +32,8 @@ import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
-import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { ISLAND_CATHEDRAL_SPEC, nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { type CavernPlacement, centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
 import {
   CaveFindsObject, FIND_FAMILIES_PLACED, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
@@ -42,6 +42,7 @@ import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
+import { BOUNDING_VEHICLES, faultsFor } from '../vehicles2/caveDriveScenarios'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { SEA_LEVEL } from '../../src/world/terrain/generate'
 
@@ -70,6 +71,22 @@ function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
   return { data, ground: new HeightSampler(data) }
 }
 
+/** Rays along the whole valley-to-valley centreline, at axle and roof clearance, meet nothing. */
+function boreIsOpen(physics: RAPIER.World, ground: HeightSampler, tun: CavernPlacement, name: string) {
+  const w0 = { x: 0, z: 0 }, w1 = { x: 0, z: 0 }
+  for (let s = -tun.apron; s < tun.length + (tun.exitApron ?? tun.apron) - 4; s += 6) {
+    toWorld(tun, s, centreline(tun, s), w0)
+    toWorld(tun, s + 6, centreline(tun, s + 6), w1)
+    const y0 = ground.heightAt(w0.x, w0.z) + 1.8
+    const y1 = ground.heightAt(w1.x, w1.z) + 1.8
+    const dx = w1.x - w0.x, dy = y1 - y0, dz = w1.z - w0.z
+    const dist = Math.hypot(dx, dy, dz)
+    const ray = new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist })
+    const hit = physics.castRay(ray, dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_ALL, GROUP_TERRAIN))
+    expect(hit, `${name} centreline s=${s} must stay open`).toBeNull()
+  }
+}
+
 describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)', () => {
   it('places both grand cathedral and tight exploratory through-tunnels alongside single-mouth caverns across qualifying worlds', () => {
     for (const [planet, seed] of [['volcanic', 6], ['desert', 1], ['obsidian', 3]] as const) {
@@ -86,11 +103,25 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
 
       // Verify grand cathedral dimensions, drivable grade, and dual portals.
       expect(grand!.through).toBe(true)
-      expect(grand!.tunnelHalf * 2).toBeGreaterThanOrEqual(10)
-      expect(grand!.tunnelHeight).toBeGreaterThanOrEqual(10)
-      expect(grand!.length).toBeGreaterThanOrEqual(115)
+      // No smaller than the smallest the code builds. Which size a world gets depends on the ridges
+      // its roads leave free (#1009).
+      const least = ISLAND_CATHEDRAL_SPEC
+      expect(grand!.tunnelHalf).toBeGreaterThanOrEqual(least.tunnelHalf)
+      expect(grand!.tunnelHeight).toBeGreaterThanOrEqual(least.tunnelHeight)
+      expect(grand!.length).toBeGreaterThanOrEqual(least.minLen)
       expect(grand!.length).toBeLessThanOrEqual(260)
-      expect(grand!.chamberWide * 2).toBeGreaterThanOrEqual(24)
+      expect(grand!.chamberWide).toBeGreaterThanOrEqual(least.chamberWide)
+      // Whatever its size, a vehicle gets through: in at both mouths, and nothing in the way between.
+      const ends = [false, true].map(exit => ({ label: `${planet} ${seed} cathedral${exit ? ' exit' : ''}`, data, ground, cave: grand!, exit }))
+      expect(faultsFor(ends, 9.81, BOUNDING_VEHICLES)).toEqual([])
+      const bore = createWorld(9.81)
+      try {
+        const { collider } = buildCavernVolume(data, grand!, 1)
+        bore.createCollider(RAPIER.ColliderDesc.trimesh(collider.vertices, collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setTranslation(grand!.centreX, 0, grand!.centreZ))
+        bore.step()
+        boreIsOpen(bore, ground, grand!, `${planet} ${seed}`)
+      } finally { bore.free() }
       expect(grand!.portal).toBeGreaterThan(0)
       expect(grand!.exitPortal).toBeDefined()
       expect(grand!.exitPortal!).toBeGreaterThan(grand!.portal + 30)
@@ -161,20 +192,8 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         physics.createCollider(desc)
         physics.step()
         const filter = groups(GROUP_ALL, GROUP_TERRAIN)
-        const w0 = { x: 0, z: 0 }, w1 = { x: 0, z: 0 }
-
-        // Continuous forward raycast along the entire valley-to-valley centreline at axle + roof clearance.
-        for (let s = -tun.apron; s < tun.length + (tun.exitApron ?? tun.apron) - 4; s += 6) {
-          toWorld(tun, s, centreline(tun, s), w0)
-          toWorld(tun, s + 6, centreline(tun, s + 6), w1)
-          const y0 = ground.heightAt(w0.x, w0.z) + 1.8
-          const y1 = ground.heightAt(w1.x, w1.z) + 1.8
-          const dx = w1.x - w0.x, dy = y1 - y0, dz = w1.z - w0.z
-          const dist = Math.hypot(dx, dy, dz)
-          const ray = new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist })
-          const hit = physics.castRay(ray, dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
-          expect(hit, `${tun.archetype} centreline s=${s} must stay open`).toBeNull()
-        }
+        const w0 = { x: 0, z: 0 }
+        boreIsOpen(physics, ground, tun, tun.archetype!)
 
         // Downward ray from above the mountain peak hits the solid exterior mountain roof (never dropping to tunnel floor).
         const midS = tun.archetype === 'grand-cathedral' ? chamberCentreS(tun) : tun.length * 0.5

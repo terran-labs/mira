@@ -136,7 +136,9 @@ describe('Wave 34C SeabedLife lazy dry-world shapes & Grottos lazy stands (#151)
         if (dz > half) dz -= size; else if (dz < -half) dz += size
         return Math.hypot(dx, dz)
       }
-      const farSite = sites.reduce((best, s) =>
+      // One with a mushroom big enough to be given a solid stem. A stand of small ones has none to build.
+      const solid = sites.filter(s => s.plants.some(p => p.scale > 2))
+      const farSite = solid.reduce((best, s) =>
         wrapDist(s.x, s.z, pad.x, pad.z) > wrapDist(best.x, best.z, pad.x, pad.z) ? s : best,
       )
       expect(wrapDist(farSite.x, farSite.z, pad.x, pad.z)).toBeGreaterThan(250)

@@ -331,7 +331,8 @@ const GRAND_CATHEDRAL_FALLBACK_SPEC: TunnelArchetypeSpec = {
   maxGrade: 0.11,
 }
 
-const ISLAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
+/** The smallest grand cathedral, for ridges that hold no larger one. */
+export const ISLAND_CATHEDRAL_SPEC: TunnelArchetypeSpec = {
   archetype: 'grand-cathedral',
   seedSalt: 6624,
   minLen: 88,
