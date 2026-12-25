@@ -3,7 +3,7 @@
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -683,7 +683,10 @@ test('a place that may not be opened is counted and nothing else', () => {
   // Bug: two scripts in a folder named .runtime-1097 went to Nexus, because only .runtime itself was closed.
   write('.runtime-7/look.mjs', 'x\n', like); write('tools/.runtime_old/deep/look.mjs', 'x\n', like); write('src/a.runtime/open.ts', 'x\n', like)
   write('look.mjs', 'x\n', inner) // a worktree that lies in such a folder itself
-  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs'), join(inner, 'look.mjs')]
+  // And one whose folder was moved away, with a link in its place.
+  const moved = join(at, 'elsewhere')
+  git('worktree', 'add', '-q', '--detach', join(at, '.runtime-8', 'gone')); renameSync(join(at, '.runtime-8'), moved); symlinkSync(moved, join(at, '.runtime-8')); write('look.mjs', 'x\n', join(moved, 'gone'))
+  const closed = [join(at, 'repo', '.runtime/notes/private.md'), join(at, 'repo', '.runtime/.env'), join(shut, 'new.ts'), join(like, '.runtime/notes.md'), join(like, '.runtime-7/look.mjs'), join(like, 'tools/.runtime_old/deep/look.mjs'), join(inner, 'look.mjs'), join(moved, 'gone/look.mjs')]
   for (const f of closed) chmodSync(f, 0o000)
 
   // Bug: a listed path in the wrong case is there for a disk that ignores case, but it closed nothing. The
@@ -698,12 +701,12 @@ test('a place that may not be opened is counted and nothing else', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*repo\/\.runtime: skipped by rule and never opened/)
   assert.match(r.stderr, /NOT SAVED {2}1 files, 1 MB, in .*\/shut-not\/\.runtime: skipped by rule and never opened/)
-  for (const place of [join(like, '.runtime-7'), join(like, 'tools/.runtime_old'), dirname(inner)]) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${place}: skipped by rule and never opened`), place)
+  for (const place of [join(like, '.runtime-7'), join(like, 'tools/.runtime_old'), dirname(inner), moved]) assert.ok(r.stderr.includes(`NOT SAVED  1 files, 1 MB, in ${place}: skipped by rule and never opened`), place)
   assert.match(r.stderr, /NOT SAVED {2}2 files, 1 MB, in .*\/shut: skipped by rule and never opened/)
   for (const x of r.record.rows) assert.deepEqual([x.skipped.unreadable, x.skipped.secretLike], [[], []], x.path)
   assert.ok(!(r.stdout + r.stderr + JSON.stringify(r.record)).match(/private\.md|notes\.md|look\.mjs/))
   assert.deepEqual([row(shut).closed, row(shut).copiedAt, row(like).closed], [true, null, false])
-  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 3])
+  assert.deepEqual([r.record.closed.places, r.record.closed.commits, r.record.closed.files], [2, 0, 4])
   // Bug: a worktree with nothing but closed files had no date, so work of today counted as old.
   const [{ newestEdit, files }] = Object.values(row(shut).skipped.places)
   assert.ok(files === 2 && Date.now() - Date.parse(newestEdit) < 600_000)
@@ -729,14 +732,19 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   // On no list, but it lies in a private folder.
   const inner = join(at, '.runtime-9', 'inner'), inInner = (...a) => execFileSync('git', ['-C', inner, ...a], { env })
   git('worktree', 'add', '-q', '--detach', inner); write('three.ts', 'three\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'three')
+  git('branch', 'fix/74-scratched', execFileSync('git', ['-C', inner, 'rev-parse', 'HEAD'], { env, encoding: 'utf8' }).trim())
+  // One that a listed worktree stood on as well, some time ago, is closed for that reason.
+  inInner('checkout', '-q', '--detach', 'main'); write('four.ts', 'four\n', inner); inInner('add', '-A'); inInner('commit', '-qm', 'four'); inInner('branch', 'fix/75-both')
+  inShut('checkout', '-q', '--detach', 'fix/75-both'); inShut('checkout', '-q', '--detach', second)
   hide(here, git('rev-parse', `${first}:one.ts`))
   const before = remote(), sent = () => (existsSync(join(nexus, 'mira-rescue')) ? readdirSync(join(nexus, 'mira-rescue'), { recursive: true }).filter((f) => /\.(bundle|tgz)$/.test(f)) : [])
 
   writeFileSync(list, `${shut}\n${named}\n`)
   const good = tool(), seen = ({ record }) => record.rows.map((r) => [r.path && dirname(r.path) === at ? r.path.slice(at.length + 1) : null, r.branch ?? r.ref, r.closed, r.unpushed, r.push]).sort()
   assert.deepEqual([good.status, good.record.ok, good.stderr], [0, true, ''])
-  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 5, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, fileCopies: 0 })
+  assert.deepEqual(seen(good), [[null, 'refs/tags/carries-too', true, 3, 'held'], [null, 'fix/74-scratched', true, 1, 'held'], [null, 'fix/75-both', true, 1, 'held'], [null, 'fix/70-middle', true, 1, 'held'], [null, 'fix/72-open', false, 1, 'ready'], ['on-top', 'fix/71-carries', true, 3, 'held'], ['shut', null, true, 2, 'held'], ['shut-branch', null, true, 1, 'held'], [null, null, true, 1, 'held']].sort())
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 3, commits: 6, files: 1, bytes: 7, copies: 0, withCopies: 0, without: 2, scratched: ['fix/74-scratched'], fileCopies: 0 })
+  assert.match(good.stdout, /1 work branches are closed only because a worktree in a \.runtime folder stood on them, so nobody saves them: fix\/74-scratched\n/)
   for (const r of good.record.rows.filter((r) => r.closed)) assert.deepEqual([r.pushCommand, r.lastCommitAt, r.heldBecause], [null, null, [shut, named, inner].includes(r.path) ? null : 'it stands on commits of a closed place or on copies of them, so its own are only counted too'])
 
   // Without a good list nobody knows what is closed, so nothing is read or sent and the last good list stays.
@@ -759,13 +767,13 @@ test('commits of a closed worktree, and all that stands on them, are counted and
   assert.deepEqual(remote(), before)
   tool('--push', '--all')
   assert.deepEqual(remote(), { ...before, 'fix/72-open': open })
-  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|three\\.ts|73-theirs|${FAKE_TOKEN}`))))
+  assert.ok(![good, saved].some((r) => (r.stdout + r.stderr + JSON.stringify(r.record)).match(new RegExp(`one\\.ts|two\\.ts|three\\.ts|four\\.ts|73-theirs|${FAKE_TOKEN}`))))
 
   // Bug: a closed worktree that lost its .git was no worktree any more, and its commits were open.
   rmSync(join(shut, '.git'))
   writeFileSync(list, `${shut}\n`)
   const lost = tool()
-  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 5])
+  assert.deepEqual([lost.status, lost.record.notWorktrees, lost.record.closed.commits], [0, [shut], 6])
 })
 
 // Bug: a commit of a closed worktree went out under another id, from a cherry-pick, a squash, a stash entry or as
@@ -804,7 +812,7 @@ test('copies of closed commits are found by ids alone and stay here, and what on
   const before = remote(), good = tool(), shown = (r) => Object.fromEntries(r.record.rows.map((x) => [x.branch ?? x.ref ?? x.path.slice(at.length + 1), x.closed ? x.unpushed : 'open']))
   assert.deepEqual([good.status, good.stderr], [0, ''])
   assert.deepEqual(shown(good), { shut: 4, like: 'open', 'stash@{0}': 'open', 'stash@{1}': 2, 'fix/80-picked': 2, 'fix/81-on-it': 3, 'fix/82-squashed': 1, 'fix/83-changed': 'open', 'fix/84-same-picture': 'open', 'fix/85-old-version': 'open', 'fix/86-left': 1, 'fix/87-on-top': 7, 'fix/88-top-picked': 1, 'fix/89-top-squashed': 1 })
-  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, fileCopies: 0 })
+  assert.deepEqual(good.record.closed, { places: 2, worktrees: 2, commits: 11, files: 0, bytes: 0, copies: 4, withCopies: 6, without: 4, scratched: [], fileCopies: 0 })
   assert.match(good.stdout, /^ {2}closed places: 2, with 2 worktrees, 11 commits and 0 files, .*\n {2}copies elsewhere: 4 commits, which keep 6 here, and 0 uncommitted files\n/m)
   assert.match(good.stdout, /not recognised: a copy that was changed in every file it took/)
 
