@@ -6,7 +6,7 @@ import { createChime, type ChimeBones } from '../../src/world/creatures/obsidian
 // Slice the projected skin along the inside bisector of a folded elbow.
 // A patch of sky enclosed by the two halves of the arm gives two disjoint
 // intervals instead of one. Restrict the projection to this arm.
-function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number]) {
+function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number], pose: string) {
   const { upper, lower, fold } = arm
   const into = new Matrix4().compose(lower.getWorldPosition(new Vector3()),
     fold.getWorldQuaternion(new Quaternion()), new Vector3(1,1,1)).invert()
@@ -31,7 +31,7 @@ function checkElbow(mesh: SkinnedMesh, arm: ChimeBones['hands'][number]) {
   if (!spans.length) return false // The separate polished surface has no arms.
   let end = -Infinity
   for (const [a,b] of spans.sort((a,b)=>a[0]-b[0])) {
-    if (Number.isFinite(end) && a > end+.001) throw Error(`Gap of ${a-end} m inside the folded elbow`)
+    if (Number.isFinite(end) && a > end+.001) throw Error(`${pose} side ${arm.s} has an elbow gap from ${end} to ${a} m`)
     end = Math.max(end,b)
   }
   expect(end).toBeGreaterThan(0)
@@ -43,10 +43,13 @@ describe('Chime', () => {
     const c = createChime()
     try {
       for (const name of ['listen','sing','walk','blow'] as const) {
-        for (let i = 0; i <= 18; i++) {
-          c.pose(name, i%3, i*.215)
+        const times = Array.from({ length:19 }, (_,i) => i*.215)
+        if (name === 'sing') times.push(1.46, 2.22)
+        for (const t of times) for (const level of [0,1,2]) {
+          c.pose(name,level,t)
           for (const arm of c.bones.hands) {
-            const found = c.object.children.some(node => node.visible && node instanceof SkinnedMesh && checkElbow(node,arm))
+            const found = c.object.children.some(node => node.visible && node instanceof SkinnedMesh &&
+              checkElbow(node,arm,`${name} at ${t}s level ${level}`))
             expect(found).toBe(true)
           }
         }
@@ -153,6 +156,10 @@ describe('Chime', () => {
             expect(p.y).toBeGreaterThan(glass(p.x,p.z))
           }
           if (phase > 24) return
+          for (const end of [-.148,.289]) {
+            toes.localToWorld(p.set(end,0,0))
+            expect(p.y).toBeGreaterThanOrEqual(glass(p.x,p.z)-.001)
+          }
           for (let k = 0; k < 2; k++) {
             toes.localToWorld(p.set(k ? .266 : -.11,0,0))
             expect(p.y).toBeGreaterThanOrEqual(glass(p.x,p.z)-.001)

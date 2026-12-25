@@ -91,11 +91,11 @@ function gather(mouth: THREE.Group) {
 }
 
 const ahead = new V(1,0,0), across = new V(0,0,1)
-const pads = [[0,0], [-.11,0], [.266,0], [.194,.144], [.194,-.144]]
+const pads = [[0,0], [-.148,0], [-.11,0], [.266,0], [.289,0], [.194,.144], [.194,-.144]]
 const levelGlass: Ground = () => 0
 
 /** Sample an entire footprint. The longest toe and the back toe set the
- * pitch. Lift the plane just enough for the highest of the five pads. */
+ * pitch. Lift the plane just enough for the highest contact. */
 function footprint(x: number, z: number, ground: Ground, turn: THREE.Quaternion, p: THREE.Vector3) {
   const rise = (ground(x+.266,z) - ground(x-.11,z))/.376
   const cross = (ground(x+.194,z+.144) - ground(x+.194,z-.144))/.288
@@ -221,10 +221,11 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
     fold.quaternion.identity().slerp(arm.lower.quaternion, .5)
     // The inside skin gathers in the crook. Widen its central ring
     // towards the wrist, keeping the point of the elbow in place.
-    const pleat = .057*smooth(Math.abs(fold.quaternion.z),.35,.637)
+    const curl = smooth(Math.abs(fold.quaternion.z),.2,.505)
+    const pleat = .066*curl
     fold.position.set(pleat,0,0).applyQuaternion(fold.quaternion)
     fold.position.y -= f.arm
-    fold.scale.x = 1 + pleat/.063
+    fold.scale.set(1 + pleat/.063, 1 - .68*curl, 1)
   }
   return miss
 }

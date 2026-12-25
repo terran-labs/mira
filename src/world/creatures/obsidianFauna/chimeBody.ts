@@ -254,15 +254,24 @@ export function chimeBody(ctx: Coat, b: ChimeBones) {
   }
   for (const [i,{ s, upper, lower, fold, foot, fingers, thumb }] of b.hands.entries()) {
     const z = s*span, u = y-.085, wrist = u-2*a
-    body.over(strand(root, ribs, [link(upper,u+.04,.078),link(fold,u-a+.066,.061),link(lower,u-a-.066,.061),link(foot,wrist,.066)]))
+    // A fan of skin on the inside covers the moving crease. The sloping
+    // cuts keep the outer point short while taking in both inner ridges.
+    const elbow = u-a
+    body.over(strand(root, ribs, [
+      link(upper,u+.04,.078),
+      { bone:fold, at:new V(x,elbow+.103,z), way:new V(1.24,-1,0), soft:.073 },
+      { bone:lower, at:new V(x,elbow-.103,z), way:new V(-1.24,-1,0), soft:.073 },
+      link(foot,wrist,.066),
+    ]))
     // A bowed outer ridge carries the weight of the gather. It tapers
-    // into a narrow, flexible wrist above the broad thumb pad.
+    // into a narrow, flexible wrist above the broad thumb pad. The point
+    // of the elbow is an even ring so the coarsest profile retains it.
     body.limb(shoulders[i], [[x,u-.029,z,.081,.071],
-      [x-.023,u-.113,z,.073,.064],[x-.038,u-.271,z,.061,.053],
-      [x-.006,u-a+.121,z,.052,.044],[x-.004,u-a+.061,z,.056,.051],
-      [x,u-a,z,.063,.055],[x+.003,u-a-.062,z,.058,.051],
-      [x+.013,u-a-.113,z,.062,.05],[x+.026,u-a-.226,z,.068,.047],
-      [x+.017,wrist+.218,z,.05,.037],[x,wrist+.073,z,.032,.028],
+      [x-.023,u-.125,z,.073,.064],[x-.036,u-.29,z,.061,.053],
+      [x-.012,elbow+.207,z,.055,.046],[x-.004,elbow+.114,z,.053,.047],
+      [x,elbow+.058,z,.056,.051],[x,elbow,z,.063,.055],
+      [x,elbow-.058,z,.058,.051],[x+.002,elbow-.114,z,.061,.05],
+      [x+.003,elbow-.226,z,.064,.047],[x+.004,wrist+.133,z,.033,.029],
       [x,wrist,z,.039,.033],[x,wrist-.054,z,.056,.031]],
       (_, top, _side, t) => mix(basalt, plum, .4 + .38*top + .19*Math.sin(t*12)), {rings:10})
     body.over(fixed(root,foot))
