@@ -229,7 +229,7 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
   brow.loft([[-.079,.038,.045,.014],[-.057,.021,.075,.020],[-.031,.012,.09,.015],
     [-.013,.009,.093,.011],[-.005,.009,.094,.013],[-.004,.009,.094,.008]],
     (p,_h,_z,t) => mix(dapple(p,coat), t > .94 ? ink : pale, smooth(t,.63,1)),
-    { rings: 10, steps: 2, near: true })
+    { rings: 10, steps: 2 })
   for (const s of sides) {
     brow.loft([[-.052,.031,s*.047,.012],[-.031,.047,s*.057,.034,.036],
       [-.003,.054,s*.061,.043,.04],[.024,.049,s*.061,.038,.036],
@@ -237,7 +237,7 @@ export function octopusSkin(ctx: Coat, j: OctopusJoints, coat: 0 | 1) {
     skin, { rings: 12, steps: 2 })
     brow.loft([[-.019,.076,s*.061,.018],[-.009,.092,s*.063,.012],
       [-.013,.104,s*.067,.006],[-.018,.111,s*.068,.001]],
-    skin, { rings: 7, steps: 2, near: true })
+    skin, { rings: 7, steps: 2 })
     brow.loft([[-.015,.055,s*.092,.004],[-.006,.071,s*.093,.007],
       [.011,.075,s*.094,.008],[.029,.068,s*.091,.007],[.037,.052,s*.086,.003]],
     (p,top) => mix(skin(p,top,0,0), wine, .48*smooth(-top,0,1)), { rings: 8, steps: 2, near: true })

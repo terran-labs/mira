@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
-import { strand } from '../../worldFauna/skin'
+import { grip, restOf, strand, type Hold, type Shares } from '../../worldFauna/skin'
 
 export function pufferJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
@@ -58,7 +58,42 @@ const spots: Paint = (p, top, side, t) => {
   return base
 }
 
+// A narrow ridge on either face keeps the fins visible even when viewed
+// edge on. The roots bend with the same patch of skin as the full fins.
+function distantFins(hold: Hold) {
+  const positions: number[] = [], colors: number[] = [], indices: number[] = []
+  const slots: number[] = [], weights: number[] = [], shares: Shares = new Map()
+  for (const s of sides) {
+    const start = positions.length / 3
+    for (const [x,y,z] of [
+      [-.045,.025,0],[-.054,.051,0],[-.081,.053,0],[-.066,.019,0],
+      [-.061,.041,s*.003],[-.061,.041,-s*.003],
+    ]) {
+      const p = new THREE.Vector3(x,.007+s*y,z)
+      p.toArray(positions,positions.length)
+      fan(p,0,0,smooth(y,.025,.056)).multiplyScalar(1.34).toArray(colors,colors.length)
+      shares.clear()
+      hold.weigh(p,1,shares)
+      grip(shares,hold.bones,slots,weights)
+    }
+    for (let i=0;i<4;i++) {
+      const a = start+i, b = start+(i+1)%4
+      indices.push(a,b,start+4,b,a,start+5)
+    }
+  }
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3))
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(new Float32Array(positions.length/3*2),2))
+  g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(slots,4))
+  g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4))
+  g.setIndex(indices)
+  g.computeVertexNormals()
+  return g
+}
+
 export function pufferSkin(ctx: Coat, j: PufferJoints) {
+  if (!ctx.batch) throw new Error('The pufferfish needs a batch for its bending fins')
   // The eyes and beak follow the head. Keep the belly free to swell
   // between the two bends in the spine.
   const root = j.body.parent!, V = THREE.Vector3
@@ -87,6 +122,9 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
       [-.071,.007+s*.052,0,.008,.002],[-.081,.007+s*.053,0,.001]],
     fan, { rings: 8, steps: 1, near: true })
   }
+  ctx.batch.add(j.body, false, [undefined,undefined,ctx.batch.worn ? undefined : distantFins(hold)], {
+    root, bones: hold.bones, frame: restOf(j.body,root), rests: hold.bones.map(b => restOf(b,root)),
+  })
   function pectoral({ base, upper, lower }: PufferJoints['finL'], s: number) {
     // The buried end follows the same skin as the flank. Out past the
     // gill the rays fan apart, with the middle shared between them.
@@ -103,14 +141,14 @@ export function pufferSkin(ctx: Coat, j: PufferJoints) {
     return fin.finish()
   }
   function eye(pivot: THREE.Group, s: number) {
-    // The pupil, iris and two light rings face along the eye's own axis.
+    // Leave out the ring buried in the skull to pay for both distant fins.
     const eye = new Sculpt(ctx, pivot, 'Puffer eyes', true)
     eye.loft([
-      [-.006,0,-s*.009,.005],[-.003,0,-s*.005,.014],[0,0,0,.018],
+      [-.003,0,-s*.005,.014],[0,0,0,.018],
       [.004,0,s*.007,.017],[.007,0,s*.011,.014],[.009,0,s*.014,.011],
       [.010,0,s*.016,.007],[.011,0,s*.017,.002],
-    ], (_p,_top,_side,t) => [kelp,kelp,ivory,lagoon,honey,pupil,pupil,pupil][Math.round(t*7)].clone(),
-    { axis: [-s,0,.62], rings: 12, nearRings: 15, steps: 1 })
+    ], (_p,_top,_side,t) => [kelp,ivory,lagoon,honey,pupil,pupil,pupil][Math.round(t*6)].clone(),
+    { axis: [-s,0,.62], rings: 13, nearRings: 17, steps: 1 })
     eye.oval([.011,.006,s*.014],[.0028,.0026,.0024],0xfcffff,0,5,'only')
     return eye.finish()
   }
