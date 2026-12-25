@@ -59,6 +59,12 @@ const MOVER_OCCUPIED_MARGIN = 30
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
 const MOVER_BUILD_MARGIN = 160
 /**
+ * Beyond `clearRadius` (m), where the terrain worker is asked for a cave at full detail (#904). The page
+ * takes it up LOD_DISTANCE + 40 out, so a jet at 100 m/s gives the worker two seconds, and still has
+ * nearly three left when the page begins.
+ */
+const WORKER_ASK_MARGIN = 500
+/**
  * Distance beyond `clearRadius` (m) within which a player or active mover requires an immediate,
  * synchronous cavern collider so no vehicle can ever clip or fall through an unbuilt cavern (#408).
  * Outside this urgent band, distant pre-warm builds are sliced incrementally across frames.
@@ -92,6 +98,7 @@ interface PreparedNearMeshes {
 
 interface PendingNearBuild {
   entry: CavernEntry
+  /** Null once `volume` is there, and while the terrain worker is at work on it. */
   stepper: CavernVolumeStepper | null
   volume: CavernVolume | null
   wondersPlan: CavernWondersPlan | null
@@ -758,7 +765,7 @@ export class Caverns implements System {
       this.finishPendingBuild(wx, wz, markCurve, movers)
       return
     }
-    const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
+    const volume = this.fromWorker?.takeFull(this.sampler.data, entry.placement) ?? buildCavernVolume(this.sampler.data, entry.placement, 1)
     const wondersPlan = planCavernWonders(this.sampler.data, entry.placement, volume)
     this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers)
   }
@@ -777,7 +784,8 @@ export class Caverns implements System {
       pending.entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
-    const volume = pending.volume ?? pending.stepper!.finish()
+    const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, pending.entry.placement)
+      ?? pending.stepper?.finish() ?? buildCavernVolume(this.sampler.data, pending.entry.placement, 1)
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
     this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, pending.prepared)
   }
@@ -1201,6 +1209,7 @@ export class Caverns implements System {
     let pendingWx = 0, pendingWz = 0
     let bestNonUrgent: { entry: CavernEntry; wx: number; wz: number; dSq: number; playerRange: boolean; urgentApproach: boolean } | null = null
     let nonUrgentCount = 0
+    let ahead: CavernPlacement | null = null, aheadDSq = Infinity
     let spanStart = 0
 
     for (let i = 0; i < this.entries.length; i++) {
@@ -1224,6 +1233,10 @@ export class Caverns implements System {
           this.placedCamX = NaN
           didUrgentBuild = true
           continue
+        }
+        if (this.fromWorker && dSq < aheadDSq && dSq <= (c.clearRadius + WORKER_ASK_MARGIN) ** 2 && this.canEvictFor(dSq, px, pz, movers)) {
+          ahead = c
+          aheadDSq = dSq
         }
         let nonUrgentWx = wx, nonUrgentWz = wz, nonUrgentDSq = dSq, playerRange = false, urgentApproach = false, eligible = false
         // Player in the urgent approach ring outside the cavity: immediately attach the prebuilt
@@ -1340,13 +1353,18 @@ export class Caverns implements System {
       this.disposePrepared(this.pendingBuild.prepared)
       this.pendingBuild = null
     }
+    if (this.fromWorker) {
+      // Not the one in hand once it is here, or being built on the page.
+      const inHand = this.pendingBuild, here = inHand && (inHand.volume || inHand.stepper) ? inHand.entry.placement : null
+      this.fromWorker.wantFull(this.sampler.data, ahead === here ? null : ahead, here ? null : (inHand ?? bestNonUrgent)?.entry.placement ?? null)
+    }
     // Advance at most one time-sliced cavern build stage per visual frame when no urgent build ran (#408).
     const allowNonUrgent = !didUrgentBuild && (!this.sawUpdate || !this.nonUrgentRanThisFrame)
     if (allowNonUrgent) {
       if (!this.pendingBuild && bestNonUrgent) {
         this.pendingBuild = {
           entry: bestNonUrgent.entry,
-          stepper: createCavernVolumeStepper(this.sampler.data, bestNonUrgent.entry.placement, 1),
+          stepper: null,
           volume: null,
           wondersPlan: null,
           prepared: null,
@@ -1361,6 +1379,11 @@ export class Caverns implements System {
       if (pending) {
         this.nonUrgentRanThisFrame = true
         if (!spanStart) spanStart = longFrames.start()
+        if (!pending.volume && !pending.stepper) {
+          const c = pending.entry.placement, data = this.sampler.data
+          pending.volume = this.fromWorker?.takeFull(data, c) ?? null
+          if (!pending.volume && !this.fromWorker?.expectsFull(data, c)) pending.stepper = createCavernVolumeStepper(data, c, 1)
+        }
         if (pending.stepper) {
           const sliceBudget = pending.entry.colliderIsFar ? URGENT_UPGRADE_SLICE_BUDGET_MS : NON_URGENT_SLICE_BUDGET_MS
           const volume = pending.stepper.step(sliceBudget)
@@ -1368,8 +1391,10 @@ export class Caverns implements System {
             pending.volume = volume
             pending.stepper = null
           }
+        } else if (!pending.volume) {
+          // The worker is at work on it.
         } else if (pending.wondersPlan === null) {
-          pending.wondersPlan = planCavernWonders(this.sampler.data, pending.entry.placement, pending.volume!)
+          pending.wondersPlan = planCavernWonders(this.sampler.data, pending.entry.placement, pending.volume)
         } else if (pending.prepared === null) {
           pending.prepared = this.prepareNearMeshes(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz)
         } else {

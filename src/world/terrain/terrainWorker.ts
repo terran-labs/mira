@@ -14,7 +14,7 @@ import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
-import { CaveJob, type CavesOver, keepForCaves } from './caves/caveWorkerJob'
+import { type CaveFull, CaveJob, type CavesOver, keepForCaves } from './caves/caveWorkerJob'
 import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
 
 interface PlanetMapRequest {
@@ -34,11 +34,12 @@ interface PlanetMapRequest {
  * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
  */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesOver>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
+  if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index); return }
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
   if (event.data.kind === 'planetMap') {
     const { key, id, seed, width, height, overrides, relief } = event.data

@@ -3,26 +3,36 @@
  *
  * The same arithmetic as on the page (cavernVolume.ts), on a copy of the heights: the page has the
  * ones they were made from. It runs a slice at a time, so a request for another world waits one slice
- * at most, and that request ends the job. Every answer names the request it belongs to.
+ * at most, and that request ends the job. Every answer names the request it belongs to. The copy stays
+ * for as long as the world does, for the caves a vehicle comes up to.
  */
 import type { SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import { type CavernVolume, cavernVolumeSteps, nearestCavern } from './cavernVolume'
 import { adoptRealHoleState, realHoleState } from './realHoles'
 
+/** Metres to a voxel: 1 at full detail, 2 at the far level. */
+export type CaveVoxel = 1 | 2
 /** What the worker says about the caves of request `caves`, whose world is `world`. */
 export type CaveMessage = { caves: number; world: string } & (
-  | { index: number; volume: CavernVolume }
+  | { index: number; voxel: CaveVoxel; volume: CavernVolume }
   /** This one failed: the page builds it. */
-  | { index: number; error: string }
+  | { index: number; voxel: CaveVoxel; error: string }
+  /** Still at work. */
+  | { working: true }
   /** No more of them will come. */
   | { over: true }
 )
 /** The page has no more use for request `caves`. */
 export interface CavesOver { kind: 'cavesOver'; caves: number }
 
+/** A vehicle is on its way to this cave: mesh it at full detail. */
+export interface CaveFull { kind: 'caveFull'; caves: number; index: number }
+
 /** Longest the worker stays deaf to other requests (ms). */
 const SLICE_MS = 16
+/** At work on one cave for this long (ms), it says so (CAVES_SILENT_MS, caveWorkerClient.ts). */
+const WORD_MS = 400
 
 /** What the caves need of a ground, kept from before its arrays are handed to the page. */
 export function keepForCaves(data: TerrainData): TerrainData {
@@ -39,38 +49,74 @@ function buffersOf(v: CavernVolume): ArrayBuffer[] {
   return [...out]
 }
 
+interface World {
+  caves: number
+  world: string
+  ground: TerrainData
+  /** Caves still to mesh, by index: at full detail for a vehicle on its way, then all at the far level. */
+  full: number[]
+  far: number[]
+}
+
+/** The caves of one world at a time. It keeps that world's ground until the world is over. */
 export class CaveJob {
-  private now: { caves: number; world: string } | null = null
+  private now: World | null = null
+  private running = false
+  private spoke = 0
 
   constructor(private readonly post: (message: CaveMessage, transfer?: Transferable[]) => void) {}
 
   /** Mesh every cave of `ground` at the far level, the one nearest the start first. */
   start(caves: number, world: string, ground: TerrainData): void {
     this.end()
-    const mine = this.now = { caves, world }, steps = this.steps(mine, ground)
-    const turn = () => {
-      if (this.now !== mine) return
-      if (steps.next().done) this.end()
-      else setTimeout(turn)
-    }
-    setTimeout(turn)
+    const first = nearestCavern(ground)
+    const far = [...(ground.caverns ?? []).keys()].sort((a, b) => Number(b === first) - Number(a === first))
+    this.now = { caves, world, ground, full: [], far }
+    this.run()
   }
 
-  /** Drop the job and its ground: another world is wanted, or (`caves`) that request is over. */
+  /** Mesh this cave at full detail, before any other still waiting. */
+  full(caves: number, index: number): void {
+    const world = this.now
+    if (!world || world.caves !== caves || !world.ground.caverns?.[index] || world.full.includes(index)) return
+    world.full.push(index)
+    this.run()
+  }
+
+  /** Drop the world and its ground: another one is wanted, or (`caves`) that request is over. */
   end(caves?: number): void {
     const was = this.now
     if (!was || (caves !== undefined && caves !== was.caves)) return
     this.now = null
-    this.post({ ...was, over: true })
+    this.running = false
+    this.post({ caves: was.caves, world: was.world, over: true })
   }
 
-  private *steps(of: { caves: number; world: string }, ground: TerrainData): Generator<SliceStep, void> {
-    const all = ground.caverns ?? [], first = nearestCavern(ground)
-    for (const index of [...all.keys()].sort((a, b) => Number(b === first) - Number(a === first))) {
+  private run(): void {
+    if (this.running || !this.now) return
+    this.running = true
+    const world = this.now, steps = this.steps(world)
+    const turn = () => {
+      if (this.now !== world) return
+      if (steps.next().done) { this.running = false; return }
+      if (performance.now() - this.spoke > WORD_MS) this.say(world, { working: true })
+      setTimeout(turn)
+    }
+    setTimeout(turn)
+  }
+
+  private say(of: World, what: { index: number; voxel: CaveVoxel; volume: CavernVolume } | { index: number; voxel: CaveVoxel; error: string } | { working: true }, transfer?: Transferable[]): void {
+    this.spoke = performance.now()
+    this.post({ caves: of.caves, world: of.world, ...what }, transfer)
+  }
+
+  private *steps(world: World): Generator<SliceStep, void> {
+    while (world.full.length || world.far.length) {
+      const voxel: CaveVoxel = world.full.length ? 1 : 2, index = (voxel === 1 ? world.full : world.far).shift()!
       try {
-        const volume = yield* cavernVolumeSteps(ground, all[index], 2, SLICE_MS)
-        this.post({ ...of, index, volume }, buffersOf(volume))
-      } catch (error) { this.post({ ...of, index, error: String(error) }) }
+        const volume = yield* cavernVolumeSteps(world.ground, world.ground.caverns![index], voxel, SLICE_MS)
+        this.say(world, { index, voxel, volume }, buffersOf(volume))
+      } catch (error) { this.say(world, { index, voxel, error: String(error) }) }
       yield
     }
   }
