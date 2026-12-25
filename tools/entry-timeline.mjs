@@ -1,6 +1,6 @@
 /**
- * Entry and exit frame timeline: every frame from the tap on a planet until ten seconds after
- * the player can drive, then from leaving the world until the galaxy has settled.
+ * Entry and exit frame timeline: every frame from the enter button on a planet's card until ten seconds
+ * after the player can drive, then from leaving the world until the galaxy has settled.
  *
  *   tools/heavy.sh node tools/entry-timeline.mjs URL [options]
  *
@@ -156,7 +156,11 @@ async function run(index) {
   }
   const anchorAt = await page.evaluate(anchor)
   await page.waitForTimeout(500)
-  const clicked = await page.evaluate(id => { const r = window.__timeline; r.clicked = performance.now(); document.querySelector(`.galaxy-label[data-world="${id}"]`).click(); return r.clicked }, target)
+  // Choosing a world opens its card, and the card's button enters. The clock starts on that button.
+  await page.waitForFunction(() => !window.mira.shell.galaxy.opening, null, { timeout: 60000, polling: 100 })
+  await page.evaluate(id => window.mira.shell.galaxy.activate(id), target)
+  await page.waitForSelector('.planet-card.is-pinned.is-shown .pc-enter', { timeout: 30000 })
+  const clicked = await page.evaluate(() => { const r = window.__timeline; r.clicked = performance.now(); document.querySelector('.planet-card.is-pinned.is-shown .pc-enter').click(); return r.clicked })
   phase = 'entry'
   await page.waitForFunction(() => window.__timeline.drivable > 0, null, { timeout: 60000, polling: 50 })
   phase = 'driving (bot arrivals)'
