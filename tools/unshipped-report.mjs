@@ -241,6 +241,9 @@ const refs = run('git', [
   return { branch, tip, date, sha, at: Number(at), subject: subject.join('\t') }
 }).filter((r) => r.branch !== 'origin/HEAD' && (args.has('--all') || !NOT_FOR_MAIN.test(r.branch)))
 
+// Said first, on stderr: once, while git was repacking this repository, the reading took nine minutes.
+console.error(`unshipped-report: reading ${refs.length} branches, usually less than a minute`)
+
 // One request for every issue, open and closed, instead of one per branch.
 let issues = new Map()
 try {
