@@ -1027,6 +1027,38 @@ it('keep their height while they walk on turned aside, and do not sink to hooves
   expect(turned, 'frames they walked on turned aside').toBeGreaterThan(5000)
 }, 60_000)
 
+it('do not sink as they walk by someone who parks but never quite stands still', () => {
+  // On level ground, for a vehicle that rolls on across their way too slowly to count as driving: they give way by a hand at a time, and
+  // hooves change over between their own stride and that at any moment of a step. One sent to land in the wrong place draws the body down.
+  // No walker goes lower than its own walk lifts a hoof. The deepest of 4650 such drives was .062 m at full size, at 30 frames a second
+  // as at 120, and .076 m in any drive tried: that is a quarter less. With the wrong landings it was .35 m.
+  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), level: CreatureGround = () => 0, epoch = 1_800_000_000, dt = 1 / 60
+  const own = newCreaturePose(4), pose = newCreaturePose(4), { members, cycle } = plan.groups[0]
+  let walked = 0
+  for (const [m, member] of members.entries()) {
+    const { species, scale } = member.spec
+    let most = 0, says = ''
+    for (const along of [1.5, 3, 4]) for (const roll of [.1, .2, .3, .4, .45]) for (let from = epoch; from < epoch + cycle; from += 4) for (const side of [1, -1]) {
+      creaturePose(plan, 0, m, from + 3, level, own)
+      if (!own.moving || own.gait?.bound) continue
+      const ride = newBubbleRide(), { hx, hz } = own, gx = own.x + along * hx, gz = own.z + along * hz
+      for (let k = 0; k < 10 / dt; k++) {
+        const t = k * dt, off = side * (2.5 - roll * t)
+        for (const at of [own, pose]) creaturePose(plan, 0, m, from + t, level, at)
+        if (!stepBubbleRide(ride, pose, { legs: species.legs, walk: species.walk, radius: species.radius * scale, scale, ahead: goatAhead.def.default, pace: goatPace.def.default, least: goatHeed.def.default, field: false },
+          [{ id: 7, x: gx - hz * off, y: 0, z: gz + hx * off, vx: hz * side * roll, vz: -hx * side * roll, hull: 2 }], k ? dt : 0, (a, b) => b - a, () => 0)) continue
+        applyBubbleRide(ride, member, level, pose)
+        // A bound throws the body about by itself.
+        if (!own.moving || own.gait?.bound) continue
+        walked++
+        if (own.y - pose.y > most) { most = own.y - pose.y; says = `${from - epoch} s into its round, ${along} m on, rolling at ${roll} m/s from side ${side}, at ${t.toFixed(2)} s` }
+      }
+    }
+    expect.soft(most, `metres goat ${m} sinks, ${says}`).toBeLessThan(species.walk.lift * scale)
+  }
+  expect(walked, 'frames they walked beside it').toBeGreaterThan(20_000)
+}, 60_000)
+
 it('always keep a hoof on the ground as they make way at a walk', () => {
   // On level ground, at every few seconds of a band's round, for someone who drives up beside them, stops, and drives off again.
   const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), level: CreatureGround = () => 0, epoch = 1_800_000_000

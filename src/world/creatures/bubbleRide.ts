@@ -531,9 +531,9 @@ function walkHooves(ride: BubbleRide, at: CreaturePose, goat: Rider, dt: number,
       hoof.step = stepped ? 1 : Math.min(1, hoof.step + dt / own)
       hoof.free &&= hoof.step < 1
       if (!hoof.free) { hoof.px = px + hoof.x; hoof.pz = pz + hoof.z }
-      // One in the middle of a leap goes on from there.
+      // One in the middle of its own step, or a leap, goes on from there: taken for a planted one it would miss its turn.
       const { stance, swing } = at.feet[i]
-      if (stepped && bounds && !stance && !ride.carried && ride.lift <= .02) Object.assign(hoof, { step: Math.min(.99, swing), fromX: hoof.x, fromZ: hoof.z, late: Math.min(.99, swing) })
+      if (stepped && !stance && !ride.carried && ride.lift <= .02) Object.assign(hoof, { step: Math.min(.99, swing), fromX: hoof.x, fromZ: hoof.z, late: Math.min(.99, swing) })
     }
     ride.lead = 0
     return
