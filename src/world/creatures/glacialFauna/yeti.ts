@@ -153,7 +153,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const outer = Math.abs(p.z) / g
       // Let the outside of the rump turn with the seated thigh, keeping
       // the centre on the pelvis and the mantle on the rib cage.
-      const rear = build.forest ? -.26 : -.26 - .13 * smooth(outer, .17, .4)
+      const rear = build.forest ? -.26 : -.26 - .07 * smooth(outer, .17, .4)
       const hip = smooth(outer, .02, .205) * (1-smooth(p.y, y(.98), y(1.4))) * smooth(p.x, rear, .075) * (1-smooth(p.x, .29, .515))
       const arm = b.arms[p.z > 0 ? 1 : 0]
       const shoulder = smooth(outer, .25, .565) * smooth(p.y, y(1.55), y(1.96)) * (1-smooth(p.y, y(2.14), y(2.38)))
@@ -181,6 +181,17 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
     // Leave the back low and round so it can take the weight in a sit.
     const arch = smooth(p.x, -.235, .155) * (1 - smooth(Math.abs(p.z), .055, .3))
     p.y += .193 * build.tall * arch * (1 - smooth(p.y, y(.83), y(1.22)))
+    if (!forest) {
+      // The mantle runs into the nape in one arc. Shape only the back
+      // of each section so the front of the chest stays under the chin.
+      const rear = smooth(-p.x / g, .01, .35)
+      const shoulder = smooth(p.y, y(1.70), y(2.29)) * (1 - smooth(p.y, y(2.21), y(2.48)))
+      const rump = smooth(p.y, y(.84), y(1.19)) * (1 - smooth(p.y, y(1.35), y(1.93)))
+      p.x += g * rear * (.155 * shoulder - .095 * rump)
+      p.z *= 1 + .24 * (1 - smooth(p.y, y(1.04), y(1.64))) * (1 - smooth(p.x, -.15, .15))
+      // Leave room for the rolled pelvis at the bottom of the seat.
+      p.y += .029 * rear * (1 - smooth(p.y, y(.85), y(1.01)))
+    }
     const flank = mix(look.fur, look.pale, .45 * smooth(h, .12, 1))
     const base = mix(flank, look.under, .18 + .21 * (1 - smooth(p.y, y(.83), y(1.6))))
     const saddle = mix(base, look.mantle, look.mantled * smooth(p.y, y(1.68), y(2.14)) * smooth(h, -.72, .59))
@@ -282,7 +293,7 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
   }
   const pack = ctx.carries ? makePack(b, g, ctx.mobile, detail) : undefined
   const fit = {
-    pack, detail, arm, chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
+    pack, detail, arm, seat: y(.825), chest: flank.bones.indexOf(b.chest), width: ctx.lockWidth ?? 1, length: build.shag * 1.94, shoulder: y(2.08),
     wrist: origin(b.arms[0].foot).y, head: origin(b.skull), size, girth: g, forest: !!forest, longReach: forest?.longReach,
   }
   const groom = ctx.shorn ? undefined : combYeti(ctx, fit)

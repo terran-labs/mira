@@ -13,6 +13,7 @@ interface YetiFur {
   arm: number
   pack?: YetiPack
   detail: number
+  seat: number
   chest: number
   width: number
   length: number
@@ -252,7 +253,19 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
         if (fringe) trail.push(next, Math.min(.105, len * .78) * smooth(Math.abs(p.z) / girth, .5, .58) * fringe * (1 - .78 * sleeve))
       }
       next++
-      return len * (1 + .24 * guard - .26 * cap - .22 * down)
+      const reach = len * (1 + .24 * guard - .26 * cap - .22 * down)
+      if (brow) return reach
+      // The short down of the heel and underside presses against the snow.
+      // Lay the last locks out across the seat, with a broken edge.
+      if (p.y < .4) return Math.min(reach, .012 + .65 * Math.max(0, p.y - .16))
+      if (p.x < 0 && p.y > .54 && p.y < fit.seat + .33 && Math.abs(p.z) < .58 * girth) {
+        const gap = p.y - fit.seat + .12 * p.x
+        const mat = 1 - smooth(gap, 0, .16)
+        along.z += .9 * mat * Math.sign(p.z)
+        along.normalize()
+        return Math.min(reach, .014 + .008 * curl + .76 * Math.abs(gap))
+      }
+      return reach
     },
   })
   return (surface: THREE.BufferGeometry, level: number) => {
