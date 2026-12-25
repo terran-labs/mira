@@ -7,6 +7,7 @@ import { sharedTerrain } from './sharedTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import type { RoadPoint } from '../../src/world/terrain/roads'
 
 // On the smallest Archipelago tile a descending stream crosses the foot road.
@@ -19,8 +20,10 @@ const cases = [
   { recipe: alpine, seed: 19, size: 1024 },
   { recipe: alpine, seed: 373048, size: undefined },
 ].map(c => ({ ...c, name: `${c.recipe.id} seed ${c.seed}${c.size ? ' at ' + c.size + ' m' : ''}` }))
+// The three named worlds block a beta; every recipe at seed 417 runs with the long sweeps (#1103).
+const named = cases.slice(PLANETS.length), everyRecipe = cases.slice(0, PLANETS.length)
 
-it.each(cases)('$name has a continuous climb from the deck to an open summit overlook', async ({ recipe, seed, size, name }) => {
+for (const [run, list] of [[true, named], [LONG_SWEEPS, everyRecipe]] as [boolean, typeof cases][]) it.runIf(run).each(list)(sweepName(list === everyRecipe, '$name has a continuous climb from the deck to an open summit overlook'), async ({ recipe, seed, size, name }) => {
   const settings = { ...settingsForRecipe(recipe), massifStyle: 1, caves: 1, riverSeating: 1, macroShapes: 1, alpineGranite: recipe === alpine ? 1 : 0 }
   const terrain = sharedTerrain(seed, settings, { size })
   console.log(recipe.id, 'generation ms', Math.round(Object.values(terrain.timings).reduce((a, b) => a + b, 0)))

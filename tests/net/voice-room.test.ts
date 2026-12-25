@@ -9,7 +9,7 @@ import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { DEFAULT_VOICE_CHANNEL, MAX_VOICE_SDP_BYTES, type VoiceChannel, VOICE_PARTICIPANTS, voiceOn } from '../../shared/voice'
 import { VoiceProviderError, type VoiceProvider } from '../../server/voiceProvider'
-import { ICE_REFRESH_MS, VOICE_ANSWER_MS, VOICE_PUBLISH_MS } from '../../server/voice'
+import { ICE_REFRESH_MS, VOICE_ANSWER_MS, VOICE_MICS_MS, VOICE_PUBLISH_MS } from '../../server/voice'
 
 const SECRET_MARK = 'TURN-CREDENTIAL-SECRET'
 
@@ -493,5 +493,82 @@ describe('room voice through the SFU', () => {
     expect(resumed.id).toBe(a.id)
     await f.voiceJoin(resumed, true)
     expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: resumed.id, channel: 'spatial' })
+  })
+})
+
+// A paused player's name tag says whether their microphone is open (#966), so the room must know.
+// The bugs: an open microphone shown as off, or one that closed still shown as open.
+describe('the room knows whose microphone is open', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+  })
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
+  const mic = (f: ReturnType<typeof fixture>, peer: TestPeer, open: unknown) => f.send(peer, { type: 'voice-mic', open })
+  const settle = () => vi.advanceTimersByTimeAsync(VOICE_MICS_MS + 1)
+
+  it('tells everyone in the room, in voice or not, and again on every change', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join(), outside = f.join()
+    await f.voiceJoin(a); await f.voiceJoin(b)
+    mic(f, a, true); mic(f, b, false)
+    await settle()
+    for (const peer of [a, b, outside]) expect(peer.last('voice-mics')).toEqual({ type: 'voice-mics', open: [a.id], off: [b.id] })
+    mic(f, a, false); mic(f, b, true)
+    await settle()
+    expect(outside.last('voice-mics')).toEqual({ type: 'voice-mics', open: [b.id], off: [a.id] })
+  })
+
+  it('forgets a player who leaves voice or whose connection drops', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join(), outside = f.join()
+    await f.voiceJoin(a); await f.voiceJoin(b)
+    mic(f, a, true); mic(f, b, true)
+    await settle()
+    f.send(a, { type: 'voice-leave' })
+    await settle()
+    expect(outside.last('voice-mics')).toEqual({ type: 'voice-mics', open: [b.id], off: [] })
+    f.disconnect(b)
+    await settle()
+    expect(outside.last('voice-mics')).toEqual({ type: 'voice-mics', open: [], off: [] })
+  })
+
+  it('takes no word from a player who only listens, is not in voice, or sends nonsense', async () => {
+    const f = fixture()
+    const a = f.join(), listener = f.join(), outside = f.join()
+    await f.voiceJoin(a); await f.voiceJoin(listener, true)
+    mic(f, listener, true); mic(f, outside, true); mic(f, a, 'yes')
+    await settle()
+    for (const peer of [a, listener, outside]) expect(peer.all('voice-mics')).toEqual([])
+  })
+
+  it('tells a newcomer who arrives after the last change', async () => {
+    const f = fixture()
+    const a = f.join()
+    await f.voiceJoin(a)
+    mic(f, a, true)
+    await settle()
+    expect(f.join().last('voice-mics')).toEqual({ type: 'voice-mics', open: [a.id], off: [] })
+  })
+
+  it('clears the list after hibernation, when nobody is in voice any more', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.speak(a)
+    mic(f, a, true)
+    await settle()
+    expect(b.last('voice-mics')!.open).toEqual([a.id])
+    f.wake([a, b])
+    for (const peer of [a, b]) expect(peer.last('voice-mics')).toEqual({ type: 'voice-mics', open: [], off: [] })
+  })
+
+  // However fast mute is tapped, the last word stands, and the room is not flooded with lists.
+  it('keeps the last word of a player tapping mute past any message budget', async () => {
+    const f = fixture()
+    const a = f.join(), b = f.join()
+    await f.voiceJoin(a)
+    for (let i = 0; i < 500; i++) mic(f, a, i % 2 === 0)
+    await settle()
+    expect(b.all('voice-mics')).toEqual([{ type: 'voice-mics', open: [], off: [a.id] }])
   })
 })

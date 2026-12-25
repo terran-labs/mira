@@ -80,6 +80,40 @@ describe('Tropic procedural vegetation (#802)', () => {
     })
   })
 
+  it('points every tube normal out of its tube, so stems, veins and stamens are lit and hazed from the side they face (#1013)', () => {
+    species.forEach((name, kind) => {
+      for (const lod of [0, 1, 2]) {
+        const g = grow(kind, lod)
+        const pos = g.getAttribute('position'), normal = g.getAttribute('normal')
+        const at = (i: number) => new THREE.Vector3().fromBufferAttribute(pos, i)
+        let out = 0, inward = 0, closed = -1
+        // Every tube the builder makes, whatever its tile: trunks, roots and boughs, the fern's
+        // croziers, the lily's veins and rim, the lotus's stamens. A tube is rings of up to 17
+        // vertices, each a true circle round its centre and closed by a copy of its first vertex.
+        // The circle test drops two fronds that merely start at the same point.
+        for (let i = 3; i < pos.count; i++) {
+          let start = -1
+          for (let back = 3; back <= 17 && i - back > closed; back++)
+            if (at(i).distanceTo(at(i - back)) < 1e-6) { start = i - back; break }
+          if (start < 0) continue
+          const ring = Array.from({ length: i - start }, (_, k) => start + k)
+          const centre = ring.reduce((sum, k) => sum.add(at(k)), new THREE.Vector3()).divideScalar(ring.length)
+          const spokes = ring.map((k) => at(k).distanceTo(centre)), widest = Math.max(...spokes)
+          if (widest < 1e-4 || widest - Math.min(...spokes) > 1e-4 * widest) continue
+          closed = i
+          for (const k of ring) {
+            if (at(k).sub(centre).dot(new THREE.Vector3().fromBufferAttribute(normal, k)) > 0) out++
+            else inward++
+          }
+        }
+        expect(inward, `${name} level ${lod}`).toBe(0)
+        // Every plant has tubes at every level, so a plant that passes on nothing fails here.
+        expect(out, `${name} level ${lod}`).toBeGreaterThan(0)
+        g.dispose()
+      }
+    })
+  })
+
   it('paints a single 1024x1024 coverage-preserving procedural atlas and shares it across opaque alpha-tested materials', () => {
     const levels = paintTropicAtlasLevels(1)
     expect(levels[0].width).toBe(TROPIC_ATLAS_W)

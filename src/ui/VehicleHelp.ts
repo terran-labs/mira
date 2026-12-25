@@ -1,5 +1,6 @@
 import type { VehicleKind } from '../vehicles'
 import { hoverStrafeThrust } from '../../shared/previewParams'
+import { gatewayGunOffered } from '../gear/portal/params'
 import { keycap, shortcut } from './keycap'
 
 function hoverDriveHelp(): string {
@@ -62,6 +63,10 @@ export const gearTouchHelp = [
   'Portals: tap PORTAL A / PORTAL B to place linked amber and cyan doorways, and tap Close pair to clear them.',
   'Pinch with two fingers on the right to bring the camera in or out.',
 ]
+/** The gear lines for the gear this player has: portals only with their own setting on (#1038). */
+export function offeredGearHelp(lines: readonly string[]): string[] {
+  return lines.filter(line => gatewayGunOffered.value || !line.startsWith('Portals:'))
+}
 /** Chat, on a keyboard: the left column's Chat row opens the same. */
 export const chatHelp = 'Y: Chat · Enter: send · Esc: close'
 export const cameraHelp = ['Click: capture the mouse, then move it to look round · Esc: release', 'C: orbit, ride, stationary, roam · Right click: ride', 'Wheel or + / −: distance · F: scope · X: pause', 'I: interface full, driving or hidden · Esc: back to full']
@@ -156,7 +161,7 @@ export function inlineKeys(text: string): Node[] {
   return out
 }
 export function renderHelp(element: HTMLElement, kind: VehicleKind, touch = false, quick = false, gear = false, hoverSub = false, config?: number): void {
-  const lines = quick ? quickHelp(kind, touch, gear, config) : touch ? [touchHelp(kind, hoverSub, config), ...(gear ? gearTouchHelp : [])] : [...vehicleHelp(kind, hoverSub, config), ...(gear ? gearHelp : []), chatHelp, ...cameraHelp]
+  const lines = quick ? quickHelp(kind, touch, gear, config) : touch ? [touchHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearTouchHelp) : [])] : [...vehicleHelp(kind, hoverSub, config), ...(gear ? offeredGearHelp(gearHelp) : []), chatHelp, ...cameraHelp]
   const frag = document.createDocumentFragment()
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i]

@@ -23,6 +23,7 @@ import { createClipmap } from './clipmap'
 import { ClipmapField } from './clipmapField'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
+import { geographyOf, type GeographyPlace } from '../guide/geography'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -86,7 +87,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
-import { materializationPointOf, spawnPointAt } from './spawn'
+import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
@@ -1984,6 +1985,8 @@ export class ProceduralTerrain implements Terrain {
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
   }
 
+  arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
+
   spawnPoint(index: number): SpawnPoint {
     const s = spawnPointAt(this.sampler, index)
     return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
@@ -2035,6 +2038,20 @@ export class ProceduralTerrain implements Terrain {
 
   mapSanctum(cave: CavernPlacement): { x: number; z: number } | null {
     return grottoEasterEggPlacement(cave)
+  }
+
+  private geographyCache: readonly GeographyPlace[] = []
+  private geographyKey = ''
+  geography(): readonly GeographyPlace[] {
+    // The sea decides which peaks are islands and which are drowned; whole metres are enough.
+    const wet = this.data.settings.dry <= 0
+    const key = `${this.version}:${wet ? Math.round(seaLevel()) : 'dry'}:${worldSeaKind.value}`
+    if (key !== this.geographyKey) {
+      this.geographyKey = key
+      const liquid = this.data.settings.kind === KIND_VOLCANIC || (wet && (worldSeaKind.value as number) === 0) ? 'lava' : wet || this.data.inlandLakes?.length ? 'water' : null
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea: wet ? seaLevel() : -Infinity, liquid })
+    }
+    return this.geographyCache
   }
 
   landmarks(): readonly TerrainLandmark[] {

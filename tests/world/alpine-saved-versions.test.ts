@@ -61,6 +61,9 @@
  * as ground, #830) and is not held here. At each place a Buggy is saved
  * three ways: resting on today's ground; 3 m under it (the ground has since risen); and 3 m over
  * it (the ground has since fallen). Each is reloaded through the game's own resume.
+ *
+ * Those worlds had no space base, so none is built here (`spaceBases: 0`, #1119): a base grades
+ * the ground it stands on, and these places are read on the ground without one.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -146,7 +149,7 @@ describe('a vehicle saved on an Alpine world from before Sierra reloads on the g
   let approaches = 0
   it.each(SAVED)('seed %i relief %i', (seed, relief) => {
     vi.stubGlobal('window', new EventTarget()); vi.stubGlobal('document', new EventTarget())
-    const data = generateTerrain(seed, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief })
+    const data = generateTerrain(seed, { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief, spaceBases: 0 })
     sealSeam(data)
     const ground = new HeightSampler(data)
     if (data.monumentRoad && data.monumentRoad.road >= 0) approaches++

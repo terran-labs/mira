@@ -58,7 +58,8 @@ afterEach(() => {
 })
 
 // Volcanic 6: a world with all three, a single-mouth cavern and both tunnel archetypes. (Volcanic 3
-// lost its grand cathedral to #720: no site there gives a drivable approach to both mouths.)
+// lost its grand cathedral to #720: no site there gives a drivable approach to both mouths. Desert 1's planet base stands
+// where its long tunnel ran, #1119, and left it a shorter one: Desert 4 has all three at full size.)
 function buildWorld(planet: string, seed: number, caves = 1, fresh = false) {
   applyPlanet(planet, seed, { nameSeed: 1 })
   params.set(terrainCaves.def.id, caves)
@@ -89,7 +90,7 @@ function boreIsOpen(physics: RAPIER.World, ground: HeightSampler, tun: CavernPla
 
 describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)', () => {
   it('places both grand cathedral and tight exploratory through-tunnels alongside single-mouth caverns across qualifying worlds', () => {
-    for (const [planet, seed] of [['volcanic', 6], ['desert', 1], ['obsidian', 3]] as const) {
+    for (const [planet, seed] of [['volcanic', 6], ['desert', 4], ['obsidian', 3]] as const) {
       const { data, ground } = buildWorld(planet, seed, 1)
       const caverns = data.caverns ?? []
       expect(caverns.length, `${planet} ${seed} places >= 3 caverns`).toBeGreaterThanOrEqual(3)

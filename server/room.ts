@@ -96,7 +96,7 @@ import { bigRedAllowed, bigRedCooldown, bigRedSpeed, bigRedWaterSpeed } from '..
 import { thunderFlareHeight, thunderFuseArm, thunderLife as thunderLifeParam } from '../src/gear/thunderParams'
 import { burstPointPlausible, detonationEffect, fuseArmed, mayReport, thunderLife } from '../src/gear/thunderRules'
 import { pesterAllowed, pesterCooldown, pesterLife, pesterMax, pesterRange } from '../src/gear/pester/params'
-import { portalAllowed } from '../src/gear/portal/params'
+import { portalAllowed, portalRange, portalReach } from '../src/gear/portal/params'
 import { yoinkAllowed, yoinkCooldown, yoinkFling, yoinkHoldDistance, yoinkHoldTime, yoinkPunt, yoinkPuntRange, yoinkRange } from '../src/gear/yoink/params'
 import {
   KNOCK_WINDOW, WIN_PAUSE, raceAuto, gameMode, kothKnockBonus, kothRespawnDelay, kothTargetScore, tagCooldown, tagRamReach,
@@ -399,6 +399,10 @@ function leewaySpeed(v: readonly number[]): number {
 
 /** The most of a sender's own reported speed that counts toward its fling limit, m/s. */
 const YOINK_OWN_SPEED = 60
+/** Metres from a vehicle's centre to its muzzle, plus how far a portal stands off the spot aimed at, with room to spare. */
+const PORTAL_PLACE_SLACK_M = 15
+/** Seconds of the owner's own travel allowed on top of their last state's age: over twice the slowest send interval. */
+const PORTAL_PLACE_SLACK_S = 0.5
 /** At most one relayed push per rammer and rammed player in this time. */
 const SHOVE_REPEAT_MS = 500
 /** How long a player's top speed is remembered for bounding its push. */
@@ -551,7 +555,7 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track)
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
@@ -747,6 +751,11 @@ export class Room {
     }
     if (msg.type === 'voice-leave') {
       this.voice.leave(player)
+      return
+    }
+    // Nor saying that a microphone closed (server/voice.ts setMic gathers what it sends on).
+    if (msg.type === 'voice-mic') {
+      this.voice.setMic(player, msg.open)
       return
     }
     if (!this.budget(player, 'json')) return
@@ -1524,6 +1533,8 @@ export class Room {
       player.automated = (msg as { auto?: unknown }).auto === 1
       this.pending.delete(peer)
       this.voice.leave(player)
+      // A new page load numbers its shots from 1 again; the same page's reconnect counts on.
+      if (!page || player.page !== page) this.forgetShots(player)
       this.rekey(key, peer, player)
       // The replaced connection, if it was still open, is closed. Its close arrives with a
       // peer that no longer has a place, so it does nothing: no hold, no leave, no new host.
@@ -1716,6 +1727,7 @@ export class Room {
       if (sendRace) this.sendTo(peer, { type: 'race', race: race ?? null })
       for (const e of savedPortals) this.sendTo(peer, { type: 'portal', from: e.from, portal: { slot: e.slot, p: e.p, n: e.n, up: e.up } })
     }
+    this.voice.welcome(peer)
     // Show the newcomer where everyone already is, even players and bots standing still.
     for (const other of this.players.values()) {
       if (other !== player && other.lastState) peer.send(encodeStored(other))
@@ -2238,6 +2250,20 @@ export class Room {
   }
 
   /**
+   * A reloaded page is the same player with a new shot counter (src/gear/Lasers.ts). Ids kept
+   * from the page before would have its first shots refused as repeats, unseen by anyone else
+   * (#983). The bots a host simulates draw from the same counter, so theirs go too.
+   */
+  private forgetShots(player: Player): void {
+    for (const p of player.info.id === this.host ? [player, ...this.bots.values()] : [player]) {
+      p.shots.clear()
+      p.reds.clear()
+      p.pesters.clear()
+      p.pesterTargets.clear()
+    }
+  }
+
+  /**
    * A player's Bungee cord (Gear lane). Checked and relayed; the room keeps no cord state,
    * since owners resend every two seconds while attached. A hook must leave from near the
    * sender, an anchor must be within the cord's reach, and a cord can tie only to a vehicle
@@ -2378,6 +2404,19 @@ export class Room {
     for (const p of this.players.values()) this.clearPortals(p, announce)
   }
 
+  /**
+   * Could the owner's own tool have placed a portal at `p`? Its reach is the room's setting, measured
+   * round the wrap from their last state, plus what they can have travelled since it. A player the
+   * room has not seen anywhere yet reaches nothing.
+   */
+  private portalInReach(owner: Player, p: readonly number[], now: number): boolean {
+    const st = owner.lastState
+    if (!st) return false
+    const since = Math.min(RESPONDING_MS, Math.max(0, now - owner.lastStateAt)) / 1000
+    const travelled = leewaySpeed(st.v) * (since + PORTAL_PLACE_SLACK_S)
+    return this.dist(p, st.p) <= portalReach(this.paramNumber(portalRange.def)) + PORTAL_PLACE_SLACK_M + travelled
+  }
+
   /** Validate and relay a player's Portal Gun update (#37); strictly 1 A/B pair per connected player. */
   private onPortal(peer: Peer, player: Player, raw: PortalWire): void {
     if (!raw || typeof raw !== 'object' || player.heldUntil) return
@@ -2387,8 +2426,6 @@ export class Room {
     }
     if (!this.paramBool(portalAllowed.def)) return
     if (raw.slot !== 0 && raw.slot !== 1) return
-    const now = this.now()
-    if (now - player.lastPortalAt < 150) return
     const isVec = (v: unknown): v is [number, number, number] =>
       Array.isArray(v) && v.length === 3 && Number.isFinite(v[0]) && Number.isFinite(v[1]) && Number.isFinite(v[2])
     if (!isVec(raw.p) || !isVec(raw.n) || !isVec(raw.up)) return
@@ -2401,6 +2438,13 @@ export class Room {
     // Reject degenerate collinear frames where cross(up, n) collapses to zero on receivers.
     if (Math.abs(n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) > 0.99) return
     const p: [number, number, number] = [raw.p[0], raw.p[1], raw.p[2]]
+    const now = this.now()
+    if (now - player.lastPortalAt < 150 || !this.portalInReach(player, p, now)) {
+      // The owner's client opened it as it was placed. Tell it, or it stays open for them alone.
+      const held = player.portals[raw.slot]
+      this.sendTo(peer, { type: 'portal-refused', slot: raw.slot, p, held: held && { p: held.p, n: held.n, up: held.up } })
+      return
+    }
     const entry: PortalEntryWire = { from: player.info.id, slot: raw.slot, p, n, up }
     player.portals[raw.slot] = entry
     player.lastPortalAt = now
