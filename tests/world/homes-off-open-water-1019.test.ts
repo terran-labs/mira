@@ -101,7 +101,8 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
     const { data, sampler, leads, plants } = world(seed)
     const plans = planResidents(data, sampler, 1, undefined, undefined, plants, leads), homes = [plans.yeti, ...plans.bears]
     const { clear } = besideResidents({ data } as WorldFaunaContext, { plans } as GlacialResidentsHandle)
-    const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), plan = planIce(ice), body = newBody(), said = new Set<string>()
+    const ice = iceWorldOf(data, sampler, seaLevel(), clear, leads), crossings = planLeadCrossings(ice, leads)
+    const plan = planIce(ice, crossings), body = newBody(), said = new Set<string>()
     const say = (what: string, how: string) => { if (!said.has(what + how)) { said.add(what + how); wrong.push(`seed ${seed}: ${what} ${how} at ${body.x.toFixed(1)}, ${body.z.toFixed(1)} (${body.act})`) } }
     const off = (what: string) => {
       for (const home of homes) if (home && Math.hypot(wrapDelta(body.x, home.x, data.size), wrapDelta(body.z, home.z, data.size)) < home.spec.home.radius) say(what, 'on the residents\' ground')
@@ -115,7 +116,6 @@ it('keeps the penguins, seals and foxes on solid ice and off the bears\' and the
       foxAt(round, plan.files[round.file], which, ice, t, body, newFoxPose()); walks('a fox')
     }
     for (const [i, seal] of plan.seals.entries()) for (let t = 0; t < seal.period; t += .5) { sealAt(seal, i, ice, t, body, newSealPose()); walks('a seal') }
-    const crossings = planLeadCrossings(ice, leads)
     lives.crossings += crossings.length
     for (const cr of crossings) for (let m = 0; m < cr.members.length; m++) for (let t = 0; t < 2 * cr.half; t += .5) {
       crossingPenguinAt(cr, m, ice, t, body, newPenguinPose()); off('a crossing penguin')

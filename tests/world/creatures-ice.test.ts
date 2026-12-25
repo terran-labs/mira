@@ -25,7 +25,7 @@ import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
-import { crossingPenguinAt, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
+import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
 import { sharedTerrain } from './sharedTerrain'
@@ -229,6 +229,24 @@ it('a seal settles its chin between hitches and opens its eyes without a cut', (
 })
 
 describe('the Glacial cast belongs on Glacial', () => {
+  it('faces open water from both resting places and leaves a blocked shore alone', () => {
+    const leads = leadPlanOf([-40, 0, 40, 0, 12], 3, flat.size, 0)
+    const ice = { ...flat, leads, ground: (x: number, z: number) => Math.abs(x) <= 40 && Math.abs(z) < 12 ? -10 : 0 }
+    const seal = planIce(ice).seals.find(s => s.haulOut)!
+    expect(seal).toBeDefined()
+    for (const [point, heading] of [[seal.a, seal.ha], [seal.b, seal.hb]]) {
+      expect(ice.ground(...point)).toBe(0)
+      expect(ice.ground(point[0] + 11*heading[0], point[1] + 11*heading[1])).toBeLessThan(0)
+    }
+    const blocked = planIce({ ...ice, clear: (_x, z) => Math.abs(z) > 15 })
+    expect(blocked.seals.some(s => s.haulOut)).toBe(false)
+    const crossings = planLeadCrossings(ice, leads)
+    expect(crossings).toHaveLength(1)
+    // The penguins have the only crossing, including its image over the seam.
+    for (const crossing of crossings) crossing.mx += ice.size
+    expect(planIce(ice, crossings).seals.some(s => s.haulOut)).toBe(false)
+  })
+
   it('keeps the gathering place dry when a crack misses the centreline and there is no scenery callback', () => {
     const { world, plan } = iceOf(373048)
     const [x, z] = plan.files[0].home
