@@ -371,9 +371,12 @@ export function updateShIrradiance(inp: ShIrradianceInputs, state: ShIrradianceS
 
   // Lower hemisphere: energy-conserving directional redistribution of groundColor across azimuth.
   // groundColor ALREADY includes applyBounce (light.bounce), so we NEVER add a second copy of
-  // bounceAlbedo * sunColor here: only tilt existing bounce energy away from the sunward side
-  // toward sunlit opposite terrain (-sunXZ) while keeping nadir (0, -1, 0) anchored to groundColor.
-  const bounceDirAmp = 0.48 * sunElev * cloudSoft
+  // bounceAlbedo * sunColor here: only tilt existing bounce energy slightly toward sunlit opposite
+  // terrain (-sunXZ) when the sun is high enough to illuminate broad slopes, while keeping nadir
+  // (0, -1, 0) anchored to groundColor and letting sunset/twilight sky chromaticity own low-sun
+  // vertical faces (canyon wall bounce at low/mid sun is handled explicitly by valleyBounce).
+  const highSunBounce = smoothstep(0.18, 0.55, sun[1])
+  const bounceDirAmp = 0.28 * highSunBounce * cloudSoft
   for (let i = 9; i < 14; i++) {
     const q = QUAD_SAMPLES[i]
     const dx = q.u * hx + q.v * sx

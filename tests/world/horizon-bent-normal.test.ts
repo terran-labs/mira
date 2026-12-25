@@ -140,8 +140,8 @@ describe('8-direction horizon sky visibility & bent normal', () => {
       }
     }
 
-    const buildMobileWater = (giValue: number) => {
-      params.set(qualityProfile.def.id, 1)
+    const buildWater = (profile: number, giValue: number) => {
+      params.set(qualityProfile.def.id, profile)
       params.set(qualityLevel.def.id, 3)
       params.set(lightAtmosphericGI.def.id, giValue)
       const water = createWaterSurface('sea')
@@ -189,13 +189,23 @@ describe('8-direction horizon sky visibility & bent normal', () => {
     expect(gOff.fragment).not.toContain('vClipHorizon')
     expect(gOff.vertex).not.toContain('vClipHorizon')
 
-    // Mobile f16 sea water ON vs OFF: +0 textures, +0 UBOs, <= 50,000 chars, zero SH nodes when OFF.
-    const wOn = buildMobileWater(1)
-    const wOff = buildMobileWater(0)
-    expect(countTex(wOn.fragment)).toBe(countTex(wOff.fragment))
-    expect(countUbo(wOn.fragment)).toBe(countUbo(wOff.fragment))
-    expect(wOn.fragment.length).toBeLessThanOrEqual(50_000)
-    expect(wOn.fragment).toContain('shDirDeltaF16')
-    expect(wOff.fragment).not.toContain('shDirDeltaF16')
+    // Mobile f16 sea water uses custom mobileSeaResult (no scene hemisphere light): 0 extra bytes,
+    // 0 extra textures, 0 extra UBOs, and strictly <= 50,000 chars whether GI is OFF or ON.
+    const mwOn = buildWater(1, 1)
+    const mwOff = buildWater(1, 0)
+    expect(countTex(mwOn.fragment)).toBe(countTex(mwOff.fragment))
+    expect(countUbo(mwOn.fragment)).toBe(countUbo(mwOff.fragment))
+    expect(mwOn.fragment.length).toBeLessThanOrEqual(50_000)
+    expect(mwOn.fragment.length).toBe(mwOff.fragment.length)
+    expect(mwOff.fragment).not.toContain('shDirDeltaF16')
+
+    // Desktop PBR water uses TerminatorSkyLight: picks up SH GI when ON (+0 textures, +0 UBOs)
+    // and emits zero SH nodes when OFF.
+    const dwOn = buildWater(0, 1)
+    const dwOff = buildWater(0, 0)
+    expect(countTex(dwOn.fragment)).toBe(countTex(dwOff.fragment))
+    expect(countUbo(dwOn.fragment)).toBe(countUbo(dwOff.fragment))
+    expect(dwOn.fragment).toContain('shDirDeltaF16')
+    expect(dwOff.fragment).not.toContain('shDirDeltaF16')
   })
 })
