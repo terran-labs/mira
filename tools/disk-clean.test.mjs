@@ -114,9 +114,9 @@ test("a lane's word covers the names it is for, and nothing else in the same pla
 // Bug: an order names the git folder itself, or a repository under another name, and its commits go as "a build".
 test('no word covers git data, whatever it is called', () => {
   const w = world(), word = (...only) => ({ said: 'can be made again', only })
-  w.file('a/.git/objects/ab/cdef'); w.file('a/.git/refs/heads/idea'); w.file('b/copy.git/objects/ab/cdef'); w.file('c/HEAD'); w.file('c/objects/ab/cdef'); w.file('c/refs/heads/idea'); w.file('d/dist/a.js'); w.file('d/dist-notes/idea.md'); w.file('d/moved.idx')
-  w.tar('repo.tgz', { 'x/HEAD': 'ref', 'x/objects/ab/cdef': 'a commit' }); w.tar('top.tgz', { HEAD: 'ref', 'objects/ab/cdef': 'a commit' }); w.tar('build.tgz', { 'x/HEAD.js': 'built', 'x/objects/a.js': 'built' })
-  const { plan } = w.list({ go: [['a/.git', 'objects', 'refs'], ['b', ''], ['c', ''], ['d', 'dist', 'moved.idx'], ['repo.tgz', ''], ['top.tgz', ''], ['build.tgz', '']].map(([p, ...only]) => ({ path: join(w.lane, p), word: word(...only) })) })
+  w.file('a/.git/objects/ab/cdef'); w.file('a/.git/refs/heads/idea'); w.file('b/copy.git/objects/ab/cdef'); w.file('c/HEAD', 'export const source = 1\n'); w.file('c/objects/ab/cdef'); w.file('c/refs/heads/idea'); w.file('d/dist/a.js'); w.file('d/dist-notes/idea.md'); w.file('d/moved.idx')
+  w.tar('repo.tgz', { 'x/HEAD': 'ref', 'x/objects/ab/cdef': 'a commit' }); w.tar('top.tgz', { HEAD: 'ref', 'objects/ab/cdef': 'a commit' }); w.tar('build.tgz', { 'x/HEAD.js': 'built', 'x/objects/a.js': 'built' }); w.tar('nest.tgz', { 'dist/in.tgz': 'nobody looks into this one' })
+  const { plan } = w.list({ go: [['a/.git', 'objects', 'refs'], ['b', ''], ['c', ''], ['d', 'dist', 'moved.idx'], ['repo.tgz', ''], ['top.tgz', ''], ['build.tgz', ''], ['nest.tgz', '']].map(([p, ...only]) => ({ path: join(w.lane, p), word: word(...only) })) })
   assert.deepEqual(w.names(plan.go), ['build.tgz', 'd/dist/a.js'])
 })
 
@@ -162,24 +162,27 @@ test('a leftover worktree goes only when everything in it is accounted for', asy
   const w = world(), audit = 'what somebody found', nm = (at, notes = audit) => { w.put(join(at, 'node_modules/three/three.js'), 'three'); w.put(join(at, 'node_modules/.vitest-cache/abc'), at); w.put(join(at, 'node_modules/.audit/notes.txt'), notes) }
   const tree = (name, notes) => { const path = join(w.rt, 'trees', name); w.git('worktree', 'add', '-q', '--detach', path); nm(path, notes); return path }, say = { said: 'nobody needs it' }
   nm(w.repo); w.put(join(w.repo, 'second.ts'), '2'); w.git('add', '.'); w.git('commit', '-qm', 'two'); w.git('push', '-q', 'origin', 'main')
-  const [clean, work, locked, late, own, moved, past, stood, film, shut, during, after] = ['clean', 'work', 'locked', 'late', 'own', 'moved', 'past', 'stood', 'film', 'shut', 'during', 'after'].map((n) => tree(n, n === 'own' ? 'other notes' : audit)); for (const p of [clean, during]) rmSync(join(p, 'source.ts'))
+  const [clean, work, locked, late, own, moved, past, stood, film, shut, during, after, hidden, grown, patched] = ['clean', 'work', 'locked', 'late', 'own', 'moved', 'past', 'stood', 'film', 'shut', 'during', 'after', 'hidden', 'grown', 'patched'].map((n) => tree(n, n === 'own' ? 'other notes' : audit)); for (const p of [clean, during]) rmSync(join(p, 'source.ts'))
   w.put(join(work, 'idea.ts'), 'x'); w.git('worktree', 'lock', locked); w.put(join(film, 'node_modules/.cache/take.wav'), 'a take'); chmodSync(w.put(join(shut, 'node_modules/.cache/take.wav'), 'a take'), 0); w.put(join(moved, 'node_modules/three/three.js'), 'three, changed by hand')
   const on = (at, ...a) => execFileSync('git', ['-C', at, ...a], { env: w.env, stdio: 'ignore' }); w.put(join(past, 'idea.ts'), 'x'); on(past, 'add', '.'); on(past, 'commit', '-qm', 'an idea'); on(past, 'reset', '-q', '--hard', 'HEAD~1')
+  on(hidden, 'update-index', '--assume-unchanged', 'source.ts'); w.put(join(hidden, 'source.ts'), 'changed, and git does not say so')
   const holder = spawn(process.execPath, ['-e', "console.log('here'); setInterval(() => {}, 1000)"], { cwd: stood }); t.after(() => holder.kill()); await new Promise((done) => holder.stdout.once('data', done))
   writeFileSync(join(w.repo, 'source.ts'), 'export const source = 2\n'); w.git('commit', '-qam', 'not pushed'); const ahead = tree('ahead')
-  const { r, plan, path, sum } = w.list({ go: [clean, work, locked, late, own, moved, past, stood, film, shut, during, after, ahead].map((p) => ({ path: p, worktree: true, word: say })) })
-  assert.deepEqual(plan.worktrees.map((x) => x.path), [clean, late, moved, during, after])
+  const { r, plan, path, sum } = w.list({ go: [clean, work, locked, late, own, moved, past, stood, film, shut, during, after, hidden, grown, patched, ahead].map((p) => ({ path: p, worktree: true, word: say })) })
+  assert.deepEqual(plan.worktrees.map((x) => x.path), [clean, late, moved, during, after, grown, patched])
   const why = Object.fromEntries(plan.stays.map((x) => [x.path.split('/').at(-1), x.why]))
-  for (const [name, text] of [['work', /holds work: 1 .*idea\.ts/], ['locked', /it is locked/], ['own', /node_modules holds \.audit, 1 files of it nowhere else/], ['film', /node_modules holds \.cache, 1 files of it nowhere else/], ['shut', /node_modules holds \.cache, 1 files of it nowhere else/], ['past', /a commit of it is not on GitHub/], ['ahead', /a commit of it is not on GitHub/], ['stood', /stands in it/]]) assert.match(why[name], text)
+  for (const [name, text] of [['work', /holds work: 1 .*idea\.ts/], ['locked', /it is locked/], ['own', /node_modules holds \.audit, 1 files of it nowhere else/], ['film', /node_modules holds \.cache, 1 files of it nowhere else/], ['shut', /node_modules holds \.cache, 1 files of it nowhere else/], ['hidden', /git does not look at 1 files of it: source\.ts/], ['past', /a commit of it is not on GitHub/], ['ahead', /a commit of it is not on GitHub/], ['stood', /stands in it/]]) assert.match(why[name], text)
   assert.match(r.stdout, /node_modules\/\.audit: the main checkout has the same/); assert.match(r.stdout, /node_modules\/\.vitest-cache: a cache/)
-  assert.deepEqual([...r.stdout.matchAll(/1 packages of the lock file, (\d) files of them not as/g)].map((m) => m[1]), ['0', '0', '1', '0', '0'])
+  assert.deepEqual([...r.stdout.matchAll(/1 packages of the lock file, (\d) files of them not as/g)].map((m) => m[1]), ['0', '0', '1', '0', '0', '0', '0'])
   w.put(join(late, 'idea.ts'), 'x'); on(moved, 'checkout', '-q', 'HEAD~1')
-  // Somebody writes an idea into two of them while the tool is at work: right after git was asked about it, and right before git removes it.
+  w.put(join(patched, 'node_modules/three/three.js'), 'three, changed by hand')
+  // Somebody writes into three of them while the tool is at work: right after git was asked about it for the first time or the second, and right before git removes it.
   const git = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
-  chmodSync(w.put(join(w.root, 'bin/git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*"${after}") echo x > "${after}/idea.ts";; esac\n"${git}" "$@"; rc=$?\ncase "$*" in *"${during}"*" status "*|*"${during} status "*) echo x > "${during}/idea.ts";; esac\nexit $rc\n`), 0o755)
+  chmodSync(w.put(join(w.root, 'bin/git'), `#!/bin/sh\ncase "$*" in *"worktree remove"*"${after}") echo x > "${after}/idea.ts";; esac\n"${git}" "$@"; rc=$?\ncase "$*" in *"${during}"*" status "*|*"${during} status "*) echo x > "${during}/idea.ts";; *"${grown} status "*) [ -e "${w.root}/asked" ] && echo x > "${grown}/node_modules/.vitest-cache/take.wav"; echo > "${w.root}/asked";; esac\nexit $rc\n`), 0o755)
   const d = w.tool('--delete', path, '--sha256', sum, '--groups', 'word')
   assert.match(d.stdout, /late: it holds work/); assert.match(d.stdout, /moved: it is at another commit/); assert.match(d.stdout, /during: it holds work: 1 .*idea\.ts/); assert.match(d.stdout, /after: .*contains modified or untracked files/)
-  assert.deepEqual([clean, work, locked, late, own, moved, past, stood, film, shut, during, after, ahead].map((p) => existsSync(p)), [false, ...Array(12).fill(true)])
+  assert.match(d.stdout, /grown: somebody changed its node_modules/); assert.match(d.stdout, /patched: 1 files of its packages are not as in the main checkout, the plan says 0/); assert.match(d.stdout, /clean, with 0 package files/)
+  assert.deepEqual([clean, work, locked, late, own, moved, past, stood, film, shut, during, after, hidden, grown, patched, ahead].map((p) => existsSync(p)), [false, ...Array(15).fill(true)])
   assert.equal(w.git('worktree', 'list').includes(clean), false)
   const [line] = w.gone(); assert.deepEqual([line.worktree, line.parts.find((x) => x.name === '.audit').copies[0].here], [w.git('rev-parse', 'HEAD~1'), join(w.repo, 'node_modules/.audit/notes.txt')])
 })

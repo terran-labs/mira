@@ -2,7 +2,7 @@
 // checksum right before it goes. A name, a size or a date is never proof. A file without proof stays.
 import { spawnSync } from 'node:child_process'
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, unlinkSync, writeSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { placesToSkip, run, SSH } from './lost-work.mjs'
 
 const READER = readFileSync(new URL('./contents.py', import.meta.url))
@@ -61,16 +61,17 @@ export function gitData(path, there) {
  * when each file in it is somewhere: its group is then that of its weakest member, and `members` says it for each.
  * `word` is { said, only: [names] }: what lies under those names the lane can make again; `name` is what the file is
  * called there and `path` where it is. It never covers git data, and an archive goes by it only when everything else in
- * it has a copy.
+ * it has a copy. The HEAD of a repository has no proof at all while its objects are there: without it nobody would know
+ * them for what they are.
  */
 export function proofs(f, { nexus = new Map(), github = new Set(), here = new Map(), word = null, name = '', path = name }) {
-  if (!f.sha256) return []
+  if (!f.sha256 || (basename(path) === 'HEAD' && existsSync(join(dirname(path), 'objects')))) return []
   const may = word && !gitData(path, existsSync), made = (n) => may && word.only.some((o) => !o || `${n}/`.startsWith(`${o.replace(/\/$/, '')}/`))
   const ways = (c) => [!c.size && ['empty'], github.has(c.blob) && ['github'], nexus.has(c.sha256) && ['nexus', nexus.get(c.sha256)], here.has(c.sha256) && ['here', here.get(c.sha256)]].filter(Boolean).map(([group, at]) => ({ group, at: at ? [at] : [] }))
   const all = ways(f)
   if (f.members?.length) {
     const plain = (n) => join('.', n), inIt = new Set(); if (word) for (const m of f.members) for (let at = plain(m.name); at !== '.' && at !== '/'; at = dirname(at)) inIt.add(at)
-    const each = f.members.map((m) => ways(m)[0] ?? (made(plain(m.name)) && !gitData(plain(m.name), (p) => inIt.has(p)) ? { group: 'word', at: [] } : null))
+    const each = f.members.map((m) => ways(m)[0] ?? (made(plain(m.name)) && !isArchive(m.name) && !gitData(plain(m.name), (p) => inIt.has(p)) ? { group: 'word', at: [] } : null))
     if (each.every(Boolean)) all.push({ group: GROUPS[Math.max(...each.map(rank))], at: [...new Map(each.flatMap((p) => p.at).map((a) => [a.path, a])).values()], members: f.members.map((m, i) => ({ ...m, proof: each[i].group, at: each[i].at[0]?.path })) })
   } else if (!isArchive(name) && made(name)) all.push({ group: 'word', at: [] })
   return all.sort((a, b) => rank(a) - rank(b))
