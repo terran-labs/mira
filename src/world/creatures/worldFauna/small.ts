@@ -189,7 +189,7 @@ export function cottontail(ctx: Coat, root: THREE.Group, kit: boolean, legs: rea
     animate(t, look) {
       const { feed, alert, turn, rest, pace } = look
       const play = (look.play ?? 0)*(1-pace)
-      const sniff = Math.sin(t*(20 + 8*play))*(.5+.5*Math.sin(t*2.7))*(1-.6*pace)
+      const sniff = Math.sin(t*20)*(.5+.5*Math.sin(t*2.7))*(1-.6*pace)
       noseMesh.position.y = .0016*sniff*(1 + .4*play)
       // Playful rabbit binky: a joyful little vertical hop and happy wiggle in place during a visit.
       const binky = play > .01 ? play * Math.max(0, Math.sin(t*2.9))**6 : 0

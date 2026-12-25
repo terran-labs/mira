@@ -78,6 +78,45 @@ export interface ShieldEllipsoid {
   radius: number
 }
 
+/**
+ * The shield of an animal with its wings `open` so far, 0 folded to 1 spread, from one fitted to each. A wing reaches out
+ * faster than it opens, and so does its shield.
+ */
+export function shieldBetween(folded: ShieldEllipsoid, spread: ShieldEllipsoid, open: number, out: ShieldEllipsoid): void {
+  const share = open * (2 - open)
+  for (const key of ['offsetX', 'offsetY', 'rx', 'ry', 'rz', 'radius'] as const) out[key] = folded[key] + (spread[key] - folded[key]) * share
+}
+
+const OUTERMOST = new WeakMap<THREE.BufferGeometry, Uint32Array>()
+/** Half of the directions a point can be furthest along: the sides, edges and corners of a cube. The other half are their opposites. */
+const WAYS = [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1], [0, 1, 1], [0, 1, -1],
+  [1, 1, 1], [1, 1, -1], [1, -1, 1], [-1, 1, 1]]
+
+/**
+ * The few points of a shape that can touch a shield: of the skin that goes with each bone, those furthest along each of
+ * 26 directions. However the bones turn, the rest lies between them. Read once from a shape and remembered with it.
+ */
+function outermost(geometry: THREE.BufferGeometry): Uint32Array {
+  const known = OUTERMOST.get(geometry)
+  if (known) return known
+  const at = geometry.attributes.position.array, slots = geometry.attributes.skinIndex.array, weights = geometry.attributes.skinWeight.array
+  const most: number[] = [], who: number[] = [], sides = 2 * WAYS.length
+  for (let i = 0, n = geometry.attributes.position.count; i < n; i++) {
+    let own = 4 * i
+    for (let k = own + 1; k < 4 * i + 4; k++) if (weights[k] > weights[own]) own = k
+    const x = at[3 * i], y = at[3 * i + 1], z = at[3 * i + 2], from = sides * slots[own]
+    while (most.length < from + sides) { most.push(-Infinity); who.push(-1) }
+    for (let w = 0, s = from; w < WAYS.length; w++, s += 2) {
+      const way = WAYS[w], far = way[0] * x + way[1] * y + way[2] * z
+      if (far > most[s]) { most[s] = far; who[s] = i }
+      if (-far > most[s + 1]) { most[s + 1] = -far; who[s + 1] = i }
+    }
+  }
+  const chosen = Uint32Array.from(new Set(who.filter(i => i >= 0)))
+  OUTERMOST.set(geometry, chosen)
+  return chosen
+}
+
 /** The bones an animal's parts follow, each once, what undoes the pose it rests in, and every part's place among them. */
 function skeletonOf(parts: Part[]) {
   const bones: THREE.Object3D[] = [], inverses: THREE.Matrix4[] = []
@@ -344,14 +383,17 @@ export class FaunaBatch {
 
   /**
    * Compute a tight, full-enclosure protective ellipsoid in `root`'s heading frame (+X forward,
-   * +Y up, +Z right, in world metres) across all posed near-detail vertices (including raised
+   * +Y up, +Z right, in world metres) across all posed vertices (including raised
    * heads, antlers, ears, tails, fins, and hooves) plus a comfortable visible margin (#797).
+   * It is fitted to the near version, whose hands, paws and fur reach further than the middle one's, but only to its
+   * outermost points: a few hundred of its tens of thousands (#1113, #1065).
    */
   fitEllipsoid(root: THREE.Object3D, poses?: readonly (() => void)[], margin?: number): ShieldEllipsoid | undefined {
     const animal = this.animals.find(a => a.root === root)
     if (!animal) return undefined
-    const nearMeshes = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
-    if (!nearMeshes.length) return undefined
+    const near = [animal.meshes[0], animal.meshes[1]].filter((m): m is THREE.SkinnedMesh => Boolean(m))
+    const shape = near.length ? near : animal.meshes.slice(2, 3).filter((m): m is THREE.SkinnedMesh => Boolean(m))
+    if (!shape.length) return undefined
 
     const invRoot = new THREE.Matrix4()
     const pt = new THREE.Vector3()
@@ -368,9 +410,9 @@ export class FaunaBatch {
       const sx = Math.abs(root.scale.x) || 1
       const sy = Math.abs(root.scale.y) || 1
       const sz = Math.abs(root.scale.z) || 1
-      for (const mesh of nearMeshes) {
-        const placed = skinPlacer(mesh, invRoot), count = mesh.geometry.attributes.position.count
-        for (let i = 0; i < count; i++) {
+      for (const mesh of shape) {
+        const placed = skinPlacer(mesh, invRoot)
+        for (const i of outermost(mesh.geometry)) {
           placed(i, pt)
           const wx = pt.x * sx, wy = pt.y * sy, wz = pt.z * sz
           samples.push(wx, wy, wz)

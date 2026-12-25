@@ -111,7 +111,8 @@ export function poseRay(root: THREE.Object3D, j: SandRayJoints, pose: SwimPose, 
   // Buried, it lies along the slope of the bed (`liePitch`, `lieRoll`); gliding, it flies its own attitude.
   placeRoot(root, pose, x, z, pose.pitch * 0.6 * lift + liePitch * (1 - lift), pose.roll * 0.8 * lift + lieRoll * (1 - lift))
   root.scale.setScalar(d.scale)
-  const w = t * (1.6 + 1.2 * Math.min(1, pose.speed / 0.7)) + (d.seed & 1023)
+  // One beat for the whole glide. The room's clock counts from 1970: a rate that follows the speed would throw the beat anywhere, every frame.
+  const w = t * 2.7 + (d.seed & 1023)
   // Half way down, it shimmies: a quick small flutter that dies away as it lies still.
   const shimmy = lift * (1 - lift) * 4 * Math.sin(t * 17)
   const inner = lift * 0.2 * Math.sin(w) + 0.08 * shimmy
