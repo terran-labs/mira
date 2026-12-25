@@ -22,6 +22,8 @@ const species = { legs: tortoiseLegs, radius: 1.47, walk, fast: walk, turnRadius
 export const TORTOISE_SIZE = 1.7
 /** Half the way from one end of a bank to the other, when it is not a vent that sets it. */
 const HALF_BANK = 6.5
+/** How far all that is built stays from the middle of a bank in a base's own ground, metres. */
+const YARD_ROOM = 20
 /** The furthest the side of a shell gets from the line of the bank, at any moment of the round, metres: the two that walk abreast, turning on the spot. */
 const ABREAST = 3.55
 
@@ -73,10 +75,13 @@ function warmBank(data: TerrainData, land: CreatureGround, sea: number,
     place => bankAt(place, hash2(1, 4, seed), true))
   if (first) return first
   // Fire's base fills the first view. Then the nearest level ground beyond all that was graded for it, a short drive off.
-  if (arrival) for (let radius = 45; radius <= SHORT_DRIVE - 2 * HALF_BANK; radius += 15) for (let i = 0; i < 24; i++) {
+  // Now and then that is a whole district. Then a wide open part of it, with nothing built anywhere near.
+  if (arrival) for (const inYard of [false, true]) for (let radius = 45; radius <= SHORT_DRIVE - 2 * HALF_BANK; radius += 15) for (let i = 0; i < 24; i++) {
     const a = hash2(radius, i, seed) / 2147483648 - 1, b = hash2(i, radius, seed) / 2147483648 - 1, long = Math.sqrt(a * a + b * b)
     if (long < .1) continue
-    const near = bankAt({ x: arrival.x + radius * a / long, z: arrival.z + radius * b / long }, hash2(i, 5, seed), false)
+    const place = { x: arrival.x + radius * a / long, z: arrival.z + radius * b / long }
+    if (inYard && !arrival.open(place.x, place.z, YARD_ROOM)) continue
+    const near = bankAt(place, hash2(i, 5, seed), inYard)
     if (near) return near
   }
   const start = arrival ?? data.layout.spawns[0]
