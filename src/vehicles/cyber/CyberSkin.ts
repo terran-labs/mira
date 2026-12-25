@@ -28,6 +28,7 @@ import { headlightDrl } from '../effects/headlights'
 import { CYBER_CONFIG, cyberWrapTint } from './params'
 import { CYBER_BAJA_TYRE_HALF_WIDTH, CYBER_SHAPE, cyberArches, cyberMaxHubY, type ArchOutline, type CyberShape, type Station } from './shape'
 import { OmegaTrackBatches } from '../omega/omegaTrackBatches'
+import { take } from '../skins/study1065'
 import { cyberBuildFor, type CyberThrusterMode } from './Cyber'
 import { LEVIATHAN_CARRY } from './leviathanCarry'
 import { CyberLinkages } from './cyberLinkages'
@@ -728,7 +729,9 @@ export class CyberSkin implements BuggySkin {
       }
       const first = this.wheelHandles[0]?.trackPod
       if (first?.sprocket && first.belts.length === 1) {
-        this.pods = new OmegaTrackBatches(first, this.layout.length, 'cyber')
+        // Seat the inner collar inside the well wall, above the sill.
+        const socket = take ? { x: .50, y: this.shape.sill[1] - this.shape.ground + .10, material: this.rotor } : undefined
+        this.pods = new OmegaTrackBatches(first, this.layout.length, 'cyber', socket)
         this.wheelsGroup.add(...this.pods.meshes)
         for (const handle of this.wheelHandles) handle.root.visible = false
       }
@@ -983,11 +986,11 @@ export class CyberSkin implements BuggySkin {
     const countRoot = (root: T.Object3D) => {
       root.traverse(o => {
         if (!(o instanceof T.Mesh)) return
-        // The contact hierarchy below already counts every instance.
-        if (this.pods && this.pods.meshes.includes(o as T.InstancedMesh)) return
+        // The contact hierarchy already counts the belts, carriers and sprockets.
+        if (this.pods && o !== this.pods.drives?.mesh && this.pods.meshes.includes(o as T.InstancedMesh)) return
         const g = o.geometry
         const tris = (g.index ? g.index.count : g.attributes.position.count) / 3
-        n += (o === this.batchedSpin || o === this.batchedCaliper) ? tris * (o as T.InstancedMesh).count : tris
+        n += o instanceof T.InstancedMesh ? tris * o.count : tris
       })
     }
     countRoot(this.body)

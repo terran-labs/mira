@@ -1,4 +1,6 @@
 import { PodPart, type P2, type P3 } from './podGeometry'
+import { POD_PLATE_INNER as plateInner, POD_PLATE_OUTER as plateOuter } from '../trackPod'
+import { take } from '../skins/study1065'
 
 const TAU = 2 * Math.PI
 const rotor = 'CyberRotor',
@@ -11,9 +13,7 @@ const tandems = [-0.18, 0.24],
   bogieSpan = 0.12,
   pivotZ = -0.3,
   chordZ = -0.238
-const plateInner = 0.148,
-  plateOuter = 0.164,
-  armInner = 0.166,
+const armInner = 0.166,
   armOuter = 0.18
 const armPivot: P2 = [0.322, -0.192]
 const springTop: P2 = [0.188, -0.1],
@@ -133,9 +133,6 @@ function clevis(part: PodPart, top: P2, pin: P2, gap: number, thick = 0.01, wide
   part.plate(ear, [], gap, gap + thick, chamfer)
   part.plate(ear, [], -gap - thick, -gap, 0)
 }
-
-const take = typeof location !== 'undefined'
-  ? new URLSearchParams(location.search).get('study1065') : null
 
 // The long carrier can carry an open truss, a solid guard with a slot, or two
 // independent wishbones. Keep their outer face just inside the belt shoulder.
