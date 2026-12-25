@@ -39,6 +39,8 @@ function worldOf(planet: RecipeId) {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
   // The seam sealed, the caves open and Fire without the trees its plants replaced, as the game makes them ready.
+  // This writes to the shared world, which is safe here: the copy on disk is saved before, the one in memory is this file's alone,
+  // and each step does its work once.
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
   applyRealHoleOpenings(data)
