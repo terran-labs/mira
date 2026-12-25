@@ -197,6 +197,8 @@ export function gradeFitsFeatures(g: SiteGrade, groundFree: (x: number, z: numbe
 const LANDING_BLEND = 10
 /** Nearest a landing stands to its ramp (m). Level with the ramp's foot there, and with its lane further out. */
 const LANDING_SETBACK = 12
+/** Most (m) the ground may fall away at the foot of the ramp a landing faces. */
+const MAX_LEDGE = 0.1
 export function withLanding(s: HeightSampler, grade: SiteGrade, lane: Lane, setback: number, free: (x: number, z: number) => boolean): SiteGrade | null {
   const x = lane.x + lane.dx * setback, z = lane.z + lane.dz * setback
   const y = laneHeight(lane, grade.y, setback > LANDING_SETBACK ? setback : 0)
@@ -216,6 +218,9 @@ export function withLanding(s: HeightSampler, grade: SiteGrade, lane: Lane, setb
       if (Math.abs(h - target) > MAX_CUT_FILL) return null
     }
   }
+  // A landing lower than its ramp took the ground from under the ramp's foot, and left a ledge to climb (#1119).
+  const ground = sampleSiteGrade(s, result), foot = laneHeight(lane, grade.y, 0)
+  if ([-1, 0, 1].some(side => foot - ground(lane.x - side * lane.halfWidth * lane.dz, lane.z + side * lane.halfWidth * lane.dx) > MAX_LEDGE)) return null
   return result
 }
 

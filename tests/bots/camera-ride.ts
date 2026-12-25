@@ -21,7 +21,9 @@ import { island } from './island'
 const DT = 1 / 50
 
 export function ride(seed: string, seconds: number, kind = 0) {
-  const world = createWorld(9.81), terrain = island(world, 1, { kind })
+  // From the old pad. A base moves the start, and with it every hill the drive meets: the same camera's bounce reads
+  // 3.5 from one start and 12.4 from another, so the limits would follow the bases and not the camera (#1119).
+  const world = createWorld(9.81), terrain = island(world, 1, { kind, spaceBases: 0 })
   const camera = new PerspectiveCamera(60, 16 / 9, 0.1, 20000)
   const game = { world, scene: new Scene(), tick: 0, camera, input: { state: emptyInput(), suspended: false } } as unknown as Game
   const spawn = terrain.spawnPoint(0), sights = pointsOfInterest(terrain)
