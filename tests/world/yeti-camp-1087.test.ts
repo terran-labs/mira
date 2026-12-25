@@ -31,7 +31,7 @@ function scene() {
 
 // Stand in for the already mounted walkers. A culled family has no current pose.
 function residents(group: THREE.Group, plans: object) {
-  return { group, plans, shownSeconds: NaN, gatheringState: 'present', residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
+  return { group, plans, shownSeconds: NaN, gatheringState: 'present', gatheringMargin: Infinity, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
 }
 
 afterEach(() => { vi.restoreAllMocks() })

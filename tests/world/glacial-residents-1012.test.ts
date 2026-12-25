@@ -2,7 +2,9 @@ import * as THREE from 'three/webgpu'
 import { createGlacialResidents, GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
 import { coatSlots, yetiCoats } from '../../src/world/creatures/glacialFauna/yetiCoats'
-import { levelsForProfile } from '../../src/core/quality'
+import { levelsForProfile, presetCell, qualityProfile } from '../../src/core/quality'
+import { faunaRange } from '../../shared/faunaParams'
+import { onYetiGathering } from '../../src/world/yetiCamp/gathering'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { ASIDE_NEAR, ASIDE_SPEED, ASIDE_WALK, ASIDE_WALK_PER_SCALE, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_SCALE_MAX, YETI_WALKERS } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -207,6 +209,57 @@ describe('Glacial residents (#1012)', () => {
       expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
     } finally {
       family?.dispose()
+      sunDayLength.value = day
+      sunTimeOfDay.value = hour
+      setDayClock(roomSeconds)
+    }
+  })
+
+  it('fades the song before the last gathering frame on every graphics preset', () => {
+    const { gathering, yeti } = plans
+    if (!gathering || !yeti) throw Error('The Glacial family has no route to camp')
+    const { hearth } = gathering
+    const camera = new THREE.PerspectiveCamera()
+    const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    const profile = qualityProfile.value, range = faunaRange.value, day = sunDayLength.value, hour = sunTimeOfDay.value
+    let gain: number | undefined, time = 0
+    const off = onYetiGathering(frame => { gain = frame?.active ? frame.level ?? 1 : undefined })
+    setDayClock(() => BASE)
+    try {
+      sunDayLength.value = 0
+      sunTimeOfDay.value = (19 - hourWhere(yeti.x, data.size, BASE) + hour + 24) % 24
+      for (const device of ['mobile', 'desktop'] as const) {
+        qualityProfile.value = device === 'mobile' ? 1 : 2
+        const family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+          data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE])
+        if (!family) throw Error('No Glacial residents')
+        try {
+          const sample = (distance: number, up: boolean) => {
+            camera.position.set(hearth.x + (up ? 0 : distance), hearth.y + (up ? distance : 2), hearth.z)
+            family.update(time += .02)
+            return gain
+          }
+          for (const level of [0, 1, 2, 3, 4, 5] as const) {
+            faunaRange.value = Number(presetCell(faunaRange.def.id, level, device) ?? faunaRange.def.default)
+            // Find the actual withdrawal point, including the separate limit when flying overhead.
+            for (const up of [false, true]) {
+              let inside = 9, outside = up ? data.size : data.size / 2
+              expect(sample(inside, up)).toBe(1)
+              expect(sample(outside, up)).toBeUndefined()
+              while (outside - inside > .01) {
+                const mid = (inside + outside) / 2
+                if (sample(mid, up) === undefined) outside = mid
+                else inside = mid
+              }
+              expect(sample(inside, up)).toBeCloseTo(0)
+            }
+          }
+        } finally { family.dispose() }
+      }
+    } finally {
+      off()
+      qualityProfile.value = profile
+      faunaRange.value = range
       sunDayLength.value = day
       sunTimeOfDay.value = hour
       setDayClock(roomSeconds)

@@ -99,6 +99,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   readonly shownSeconds: number
   /** The fire can still be in range after the walkers stop updating. */
   readonly gatheringState: 'hidden' | 'present'
+  /** Metres until the family stops updating on this device. */
+  readonly gatheringMargin: number
   /** The same turn and vowel that the visible family is acting out. */
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
@@ -291,6 +293,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }, alone = [self]
   const previous = camera.position.clone()
   const offset = homes.map(() => ({ x: 0, z: 0, near: false }))
+  let gatheringMargin = 0
   let shown = Number.NaN, last = 0, selfReady = false, waver = -1, waveSince = 0
   // Walking eases through clock corrections. The mixer and mouths must take
   // the correction together, but a paused redraw keeps the last vowel.
@@ -513,7 +516,9 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
       // The world wraps: draw each home's residents on the copy of it nearest the eye.
       o.x = wrapSize ? nearestImage(home.x, eye.x, wrapSize) - home.x : 0
       o.z = wrapSize ? nearestImage(home.z, eye.z, wrapSize) - home.z : 0
-      o.near = group.visible && Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z) < drawn + home.radius + 12
+      const margin = drawn + home.radius + 12 - Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z)
+      o.near = group.visible && margin > 0
+      if (h === 0) gatheringMargin = o.near ? margin : 0
       anyNear ||= o.near
     }
     for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
@@ -783,6 +788,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
   return {
     update, dispose, residents, plans, group,
     get shownSeconds() { return shown },
+    get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {
       if (disposed || !gathering || !offset[0].near) return 'hidden'
       return 'present'

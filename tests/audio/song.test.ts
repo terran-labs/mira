@@ -237,12 +237,14 @@ describe('songs by rule: what is sung', () => {
     // As the camp publishes it: a walker passing its seat, away on a trip or missing does not
     // sing, day is quiet, and leaving the world empties the stage but for another camp's circle.
     const hear = yetiSongListener()
-    hear({ plan: gathering, active: true, walkers: [at(12, -4), at(8, -4, true), { ...at(10, -2), trip: {} }] })
+    hear({ plan: gathering, active: true, level: .25, walkers: [at(12, -4), at(8, -4, true), { ...at(10, -2), trip: {} }] })
     expect(songStage.circles).toHaveLength(1)
     const live = songStage.circles[0]
+    expect(live.level).toBe(.25)
     expect(live.singers.map(s => s.seated)).toEqual([true, false, false])
     hear({ plan: gathering, active: true, walkers: [undefined, at(8, -4)] })
     expect(songStage.circles[0]).toBe(live)
+    expect(live.level).toBe(1)
     expect(live.singers.map(s => s.seated)).toEqual([false, true, false])
     hear({ plan: gathering, active: false, walkers: [at(12, -4)] })
     expect(live.burning).toBe(false)
@@ -304,6 +306,22 @@ describe('songs by rule: the live voice', () => {
       const loud = (m: number) => songLevel(m, range) * nearTrim(m, range)
       expect(loud(d + range / 200), `${d} of ${range} m`).toBeLessThan(loud(d))
     }
+  })
+
+  it('falls silent at the drawing limit and comes back when the listener returns', () => {
+    const { context, output } = fakeContext()
+    const voice = new SongVoice(context, output, {} as AudioBuffer)
+    const circle = circleOf(6), ear = { x: 90, y: 1, z: 0 }
+    const gain = () => voice.update([circle], ear, true, context.currentTime, 5000 + context.currentTime)
+    const full = gain()
+    expect(full).toBeGreaterThan(0)
+    for (const level of [1, 0, .5, NaN, -1, 2, 1]) {
+      circle.level = level
+      expect(gain()).toBeCloseTo(level > 0 ? full * Math.min(1, level) : 0)
+      run(voice, context, [circle], ear, 4)
+      expect(voice.plugged).toBe(level > 0)
+    }
+    voice.dispose()
   })
 
   it('never voices more singers than the cap, keeps the caller, and builds nothing after it is made', () => {

@@ -354,7 +354,7 @@ export class SongVoice {
     this.lastSong = song; this.lastNow = now
 
     const distance = Math.sqrt(best), open = songLevel(distance, range)
-    const gain = BASE * volume * open * nearTrim(distance, range)
+    const gain = BASE * volume * open * nearTrim(distance, range) * unit(circle.level ?? 1)
     this.plug.step(gain, now)
     if (!(Math.abs(gain - this.lastGain) <= 1e-4)) { this.lastGain = gain; this.camp.gain.setTargetAtTime(gain, now, 0.3) }
     const cutoff = clampAudioHz(this.context, songCutoff(open), 20)

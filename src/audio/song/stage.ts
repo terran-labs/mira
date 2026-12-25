@@ -27,6 +27,8 @@ export interface SongCircle {
   fire: { x: number; y: number; z: number }
   /** No fire, no song. */
   burning: boolean
+  /** Optional local fade from silence to full level. Does not affect mouths or tone. */
+  level?: number
   singers: readonly SongSinger[]
   /** Defaults to the Yetis. */
   people?: SongPeople

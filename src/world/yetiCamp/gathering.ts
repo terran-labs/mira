@@ -7,6 +7,8 @@ export interface LiveYetiGathering {
   readonly walkers: readonly Readonly<Pick<Resident, 'pose' | 'trip'>>[]
   /** False in daylight and while the family watches the setting sun. */
   readonly active: boolean
+  /** Local gain at the drawing limit. The singers keep the room's timing. */
+  readonly level?: number
 }
 
 type Listener = (frame: LiveYetiGathering | undefined) => void

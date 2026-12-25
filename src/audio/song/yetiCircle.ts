@@ -49,6 +49,7 @@ export interface YetiGatheringNow {
   plan: YetiGathering
   /** False by day and while the family watches the sunset: nobody sings. */
   active: boolean
+  level?: number
   walkers: readonly (YetiWalker | undefined)[]
 }
 
@@ -67,6 +68,7 @@ export function yetiSongListener(): (now: YetiGatheringNow | undefined) => void 
       circles = [circle]
     }
     yetiSongCircle(now.plan, now.plan.seed, now.active, now.walkers, circle)
+    circle.level = now.level ?? 1
     if (songStage.circles !== circles) songStage.setCircles(circles)
   }
 }

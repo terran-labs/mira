@@ -60,7 +60,7 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
   game.add?.(warm, 'Yeti camp warm-up')
 
   const quiet = createYetiSpeechCue()
-  const frame = { plan, walkers: family.residents.yeti, active: false }
+  const frame = { plan, walkers: family.residents.yeti, active: false, level: 0 }
   const emit = createYetiSpeechEmitter()
   const mouth = new THREE.Vector3()
   const sun: Vec3 = [0, 0, 0]
@@ -85,7 +85,8 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
     }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const reach = faunaRange.value
-    const visible = residentsOn.value > 0 && reach > 0 && distance < (mobile ? 450 : 800) * reach
+    const campMargin = (mobile ? 450 : 800) * reach - distance
+    const visible = residentsOn.value > 0 && reach > 0 && campMargin > 0
     if (!visible) {
       hideGathering(frame)
       if (camp.visible) {
@@ -122,6 +123,8 @@ export function createYetiCamp({ data, sampler, game }: WorldFaunaContext, famil
     // A quiet or hidden speaker does not make the other seats empty.
     const weight = gatheringWeight(hourWhere(home.x, size, shown))
     frame.active = weight > 0 && state === 'present'
+    // The family can disappear before the fire, or the reverse when flying overhead.
+    frame.level = THREE.MathUtils.smoothstep(Math.min(family.gatheringMargin, campMargin), 0, 40)
     showGathering(frame)
     // The rig has already sampled this exchange for the hands and jaw.
     const cue = family.speech
