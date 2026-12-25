@@ -87,6 +87,8 @@ export const TROPIC_UNIFORMS = {
 
 /** Grass throws less of the night's light back up at a trunk than snow or sand does. */
 const GRASS_BOUNCE = 0.6
+/** The same for a leaf seen from its unlit side at night: a crown over the driver was a black lid. Its colour stays its own. */
+const LEAF_BOUNCE = 0.85
 const TROPIC_BOUNCE = vec3(1.0, 0.88, 0.56)
 const TROPIC_SSS_TINT: readonly [number, number, number] = [1.18, 1.05, 0.44]
 
@@ -204,7 +206,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     .clamp()
   material.maskShadowNode = shadowOut.lessThanEqual(ditherThreshold())
 
-  material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09, wood.mul(TROPIC_UNIFORMS.dusk).mul(GRASS_BOUNCE))
+  material.setupLightingModel = () => new TropicBotanicalLighting(leaf, 0.09, TROPIC_UNIFORMS.dusk.mul(mix(float(LEAF_BOUNCE), float(GRASS_BOUNCE), wood)))
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = {
     grazing: false,
     active: subsurfaceU,
