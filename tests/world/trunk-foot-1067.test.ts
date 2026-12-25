@@ -15,6 +15,7 @@ import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '..
 import { createGlacialFloraMaterial } from '../../src/world/terrain/glacialFlora/glacialMaterial'
 import { BarkMaterial } from '../../src/world/terrain/barkGround'
 import { MIRE_LOOK } from '../../src/world/water/mireGlow'
+import { glacialAtlasLevels } from '../../src/world/terrain/glacialFlora/glacialAtlasPaint'
 import { buildGlacialVariants } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { surface as mireSurface } from '../../src/world/terrain/mireFlora/surface'
 import { bloomSurface } from '../../src/world/terrain/starBloom/bloomSurface'
@@ -107,6 +108,20 @@ describe('trunks rooted in the ground (#1067)', () => {
         expect(a.length()).toBeCloseTo(1, 3)
       }
     }
+  })
+
+  // Bug: by day the bark's painted grain stepped at the same line, by a quarter of its brightness.
+  it('paints ice bark whose grain meets where it closes', () => {
+    // The step at the seam is no larger than between any two neighbours. It was twice that.
+    const { data, width, height } = glacialAtlasLevels()[1]
+    const step = (a: number, b: number) => {
+      let sum = 0
+      for (let y = 0; y < height; y++) sum += Math.abs(data[(y * width + a) * 4 + 2] - data[(y * width + b) * 4 + 2])
+      return sum / height
+    }
+    let inside = 0
+    for (let x = 1; x < width; x++) inside += step(x - 1, x) / (width - 1)
+    expect(step(width - 1, 0)).toBeLessThan(inside * 1.3)
   })
 
   const layerSets: Record<string, FootLayers> = {
