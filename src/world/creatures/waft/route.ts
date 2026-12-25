@@ -23,6 +23,15 @@ export const COMPANION = 0x71ad
 const releaseAngle = Math.acos(-RELEASE)
 type Height = (x: number, z: number) => number
 
+// Look one second ahead, up to three metres. Smoothstep's steepest slope
+// is 1.5. Shorten the sway if a full step would outrun the usual drift.
+const warning = 3
+function yieldWeight(gap: number, near: number, far: number, speed: number, travel: number) {
+  const width = far - near + Math.min(speed, warning)
+  const needed = 1.5 * speed * travel / drift.speed
+  return (1 - smoothstep(gap, near, near + width)) * width / hypot(width, needed)
+}
+
 /** Read the summit of the generated dome, including its lean and the
  * species' proportions. The same target is used at every draw distance. */
 function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
@@ -147,18 +156,22 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     for (const v of visitors) {
       const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)
       const distance = hypot(dx, dz), gap = distance - (v.hull ?? v.radius ?? 1.5)
-      if (gap >= 5 || Math.abs(v.y - summit) >= 6) continue
-      const weight = (1 - smoothstep(gap, .1, 5)) * (1 - smoothstep(Math.abs(v.y - summit), 4, 6))
-      // Turning towards a side puts the body on the other side of the
-      // mushroom. Bias a direct overlap gently so crossing the centre
-      // never flips the whole pose. A driver beyond the cap needs space
-      // straight back, within reach of the fingers.
-      const front = Math.max(0, dx * hx + dz * hz)
-      const lateral = dx * hz - dz * hx
+      if (gap >= 5 + warning || Math.abs(v.y - summit) >= 6) continue
+      const vx = v.vx ?? 0, vz = v.vz ?? 0
+      const weight = yieldWeight(gap, .1, 5, hypot(vx, vz), arc * HEM_RADIUS)
+        * (1 - smoothstep(Math.abs(v.y - summit), 4, 6))
+      if (!weight) continue
+      // Turn round the cap away from the line the car travels. Chasing
+      // its centre would reverse the turn as the car passed underneath.
+      // The drift term brings the aim back to the car as it parks.
+      const along = (dx * vx + dz * vz) / (vx * vx + vz * vz + drift.speed * drift.speed)
+      const xNear = dx - along * vx, zNear = dz - along * vz
+      const front = Math.max(0, xNear * hx + zNear * hz)
+      const lateral = xNear * hz - zNear * hx
       const side = lateral + 1.2 * (1 - smoothstep(hypot(lateral, front), 0, 2.8))
       aside += weight * MathUtils.clamp(1.6 * atan2(side, .8 + front), -arc, arc)
       withdraw += weight * smoothstep(front, 0, 2)
-      attention += weight * MathUtils.clamp(lateral / Math.max(1, distance), -1, 1)
+      attention += weight * (dx * hz - dz * hx) / Math.max(1, distance)
       total += weight
     }
     // At the caps they can step around the work. Keep the passing
@@ -205,10 +218,10 @@ export function planGarden(seed: number, look: number, sites: readonly GrottoSit
     for (const v of visitors) {
       const radius = Math.max(v.hull ?? 0, v.radius ?? 1.5)
       const gap = hypot(wrapDelta(px, v.x, size), wrapDelta(pz, v.z, size)) - radius
-      if (gap > 3.5 || v.y - radius > base + 2) continue
+      if (gap > 3.5 + warning || v.y - radius > base + 2) continue
       const lift = v.y + radius + REST_HEIGHT - base
       if (lift <= 0) continue
-      const weight = 1 - smoothstep(gap, 1.1, 3.5)
+      const weight = yieldWeight(gap, 1.1, 3.5, hypot(v.vx ?? 0, v.vz ?? 0), Math.max(REST_HEIGHT, lift))
       result.waiting = Math.max(result.waiting, weight * smoothstep(lift, 0, .55))
       position.y = Math.max(position.y, base + weight * lift)
     }
