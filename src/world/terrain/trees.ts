@@ -24,7 +24,11 @@ import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { System } from '../../core/Game'
-import { SPECIES, SPECIES_COUNT, TREE_STRIDE } from './forest'
+import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted } from './forest'
+import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
+import { redwoodStumpSize } from './redwoods/redwoodStump'
+import { GroveFerns, groveFernMaterial } from './groveFerns'
+import { groveFernSites } from './groveFernSites'
 import { shadowQuality } from '../sky/skyParams'
 import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
@@ -40,9 +44,10 @@ import { isFreshwaterWorld } from './worldTraits'
 import { sierraTreeGeometry } from './coniferTreeGeometry'
 import { ZONE_WIND } from './elevationZones'
 import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
-import { riparianKindFor } from './conifers/riparianPlanting'
+import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
+import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { CONIFER_HANDOVER_BAND, ConiferForest, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -170,6 +175,23 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
   [SPECIES.cactus]: SceneryCatalog.cactus.stem,
   [SPECIES.palm]: SceneryCatalog.palm.stem,
   [SPECIES.snag]: SceneryCatalog.snag.stem,
+  [SPECIES.redwood]: SceneryCatalog.redwood.stem,
+  [SPECIES.redwoodYoung]: SceneryCatalog.redwoodYoung.stem,
+  [SPECIES.alpinePine]: SceneryCatalog.alpinePine.stem,
+  [SPECIES.aspen]: SceneryCatalog.aspen.stem,
+  [SPECIES.cottonwood]: SceneryCatalog.cottonwood.stem,
+  [SPECIES.willow]: SceneryCatalog.willow.stem,
+}
+
+/** The solid foot round a stem's flare, in unscaled mesh space: a giant redwood's (#1044). */
+const feet: Record<number, { height: number; radius: number }> = {
+  [SPECIES.redwood]: SceneryCatalog.redwood.foot,
+}
+
+/** What draws each species the forest plants by kind (#1044): the species decides, nothing is rolled. */
+const PLANTED_KIND: Record<number, ConiferKind | 'sierraPine' | 'redwood' | 'redwoodYoung' | 'redwoodLog' | 'redwoodStump'> = {
+  [SPECIES.alpinePine]: 'sierraPine', [SPECIES.aspen]: 'aspen', [SPECIES.cottonwood]: 'cottonwood', [SPECIES.willow]: 'willow',
+  [SPECIES.redwood]: 'redwood', [SPECIES.redwoodYoung]: 'redwoodYoung', [SPECIES.redwoodLog]: 'redwoodLog', [SPECIES.redwoodStump]: 'redwoodStump',
 }
 
 /**
@@ -179,11 +201,104 @@ const stems: Record<number, { height: number; radius: number; tip: number; lean:
  */
 export function treeContact(species: number, scale: number, springs: boolean): 'solid' | 'spring' | 'none' {
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 'spring'
-  return stems[species] ? 'solid' : 'none'
+  // A fallen log has no stem: a capsule lies along it (syncColliders). An old stump is a cylinder.
+  return stems[species] || species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? 'solid' : 'none'
+}
+
+/** One solid a planted tree puts in the physics world: an upright cylinder, a capsule along an axis, or a ball. */
+export interface TreeSolid {
+  shape: 'capsule' | 'cylinder' | 'ball'
+  /** Its centre. */
+  x: number; y: number; z: number
+  /** A capsule's unit axis. A cylinder stands upright. */
+  ax: number; ay: number; az: number
+  /** Half a cylinder's height, or half a capsule's length between the centres of its round ends. */
+  half: number
+  radius: number
+}
+export const blankSolid = (): TreeSolid => ({ shape: 'ball', x: 0, y: 0, z: 0, ax: 0, ay: 1, az: 0, half: 0, radius: 0 })
+const SOLIDS: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
+function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number, z: number, ax: number, ay: number, az: number, half: number, radius: number): void {
+  o.shape = shape; o.x = x; o.y = y; o.z = z; o.ax = ax; o.ay = ay; o.az = az; o.half = half; o.radius = radius
+}
+
+/**
+ * The solids tree `i` puts in the world with its foot at (x, z): the one description its colliders
+ * are made from (`Trees.syncColliders`) and a saved spot is checked against (treeClearance.ts), so
+ * the two cannot drift apart. Written into `out`; returns how many, 0 for a plant with no stem.
+ * Whether a species is solid at all (a bush on a springy world is not) is `treeContact`'s to say.
+ */
+export function treeSolidsOf(
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed'>, i: number, x: number, z: number, sierraWorld: boolean,
+  out: [TreeSolid, TreeSolid] = SOLIDS,
+): number {
+  const { trees, treeOriginalSlots, seed } = data
+  const k = i * TREE_STRIDE, species = trees[k + 4], scale = trees[k + 3], ground = trees[k + 1]
+  if (species === SPECIES.redwoodStump) {
+    // An old stump: the upright cylinder its model is grown inside, from a metre under the ground.
+    const size = redwoodStumpSize(REDWOOD_STUMP.seed), top = size.height * scale
+    setSolid(out[0], 'cylinder', x, ground - REDWOOD_STUMP.sink * scale + (top - 1) * 0.5, z, 0, 1, 0, (top + 1) * 0.5, size.radius * scale)
+    return 1
+  }
+  if (species === SPECIES.redwoodLog) {
+    // A fallen log: a capsule lying along it from behind its root plate to its broken end, and a
+    // ball for the root plate. Level, as it is drawn (forest.ts lays it on level ground).
+    const dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
+    const y = ground + (REDWOOD_LOG.axisY - REDWOOD_LOG.sink) * scale
+    const from = REDWOOD_LOG.rootAt * scale, to = REDWOOD_LOG.half * scale, mid = (from + to) * 0.5, radius = REDWOOD_LOG.radius * scale
+    setSolid(out[0], 'capsule', x + dir[0] * mid, y, z + dir[1] * mid, dir[0], 0, dir[1], (to - from) * 0.5 - radius, radius)
+    setSolid(out[1], 'ball', x + dir[0] * from, y + 0.3 * scale, z + dir[1] * from, 0, 1, 0, 0, REDWOOD_LOG.rootRadius * scale)
+    return 2
+  }
+  const stem = stems[species]
+  if (!stem) return 0
+  // A standing stem: a capsule up its lean, as thick as the drawn trunk's middle.
+  const hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
+  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * (1 / 255)))
+  const angle = species === SPECIES.alpineKrum ? 2 * krumHalfYaw(hash, sierraWorld) : (hash & 255) * ((Math.PI * 2) / 255)
+  const lx = stem.lean * girth * Math.cos(angle), ly = stem.height * scale, lz = -stem.lean * girth * Math.sin(angle)
+  const length = Math.sqrt(lx * lx + ly * ly + lz * lz), inv = 1 / (length || 1), radius = (stem.radius + stem.tip) * 0.5 * girth
+  setSolid(out[0], 'capsule', x + lx * 0.5, ground - FOOT_SINK[species] * scale + ly * 0.5, z + lz * 0.5, lx * inv, ly * inv, lz * inv, length / 2 - radius, radius)
+  // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
+  const foot = feet[species]
+  if (!foot) return 1
+  const footTop = foot.height * girth
+  setSolid(out[1], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
+  return 2
+}
+
+/** The farthest any part of a tree's solid lies from its foot, metres at scale 1: a fallen log's root plate. */
+const SOLID_REACH = Math.max(REDWOOD_LOG.half, REDWOOD_LOG.rootRadius - REDWOOD_LOG.rootAt)
+
+/**
+ * Every solid a tree within `reach` of (x, z) puts in the world, read from `data.trees` (no list
+ * is kept). `visit` gets one shared object: read it before returning. Each solid is given at its
+ * nearest wrapped image. A linear pass over the trees, so for a saved spot at entry, not per frame.
+ */
+export function forEachTreeSolidNear(
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'size' | 'settings'>, springs: boolean,
+  x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void,
+): void {
+  const { trees, size } = data, half = size * 0.5, sierraWorld = sierraForestActive(data)
+  for (let i = 0, k = 0; k < trees.length; i++, k += TREE_STRIDE) {
+    const scale = trees[k + 3]
+    if (treeContact(trees[k + 4], scale, springs) !== 'solid') continue
+    let dx = trees[k] - x, dz = trees[k + 2] - z
+    if (dx > half || dx < -half) dx -= size * Math.round(dx / size)
+    if (dz > half || dz < -half) dz -= size * Math.round(dz / size)
+    const far = reach + SOLID_REACH * Math.max(1, scale)
+    if (dx * dx + dz * dz > far * far) continue
+    const count = treeSolidsOf(data, i, x + dx, z + dz, sierraWorld)
+    for (let s = 0; s < count; s++) visit(SOLIDS[s])
+  }
 }
 
 /** A species' drawn shape at unit scale, for tests that measure it. */
 export function treeShape(species: number, canopy?: 'near' | 'far', sierra = false, glacial = false): THREE.BufferGeometry {
+  // A species the forest plants by kind (#1044) is drawn per tree by the stand renderer, never as
+  // a patch: its shape is its grown variant's.
+  const planted = PLANTED_KIND[species]
+  if (planted) return coniferVariants()[plantedConiferVariant(planted, 1, 0)].base
   if (sierra && canopy) {
     const form = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineFir || species === SPECIES.conifer ? 'fir' : 'hemlock'
     return sierraTreeGeometry(stems[species], form, species, canopy === 'near', glacial)
@@ -470,6 +585,9 @@ const FOOT_SINK: Record<number, number> = {
   [SPECIES.alpineFir]: 0.4, [SPECIES.alpineHemlock]: 0.4, [SPECIES.alpineKrum]: 0.4,
   [SPECIES.conifer]: 0.4, [SPECIES.broadleaf]: 0.4, [SPECIES.bush]: 0.1, [SPECIES.cactus]: 0.3,
   [SPECIES.palm]: 0.3, [SPECIES.snag]: 0.2, [SPECIES.crystal]: 0.1,
+  [SPECIES.redwood]: 0.4, [SPECIES.redwoodYoung]: 0.4, [SPECIES.alpinePine]: 0.4,
+  [SPECIES.aspen]: 0.4, [SPECIES.cottonwood]: 0.4, [SPECIES.willow]: 0.4,
+  [SPECIES.redwoodLog]: REDWOOD_LOG.sink, [SPECIES.redwoodStump]: REDWOOD_STUMP.sink,
 }
 
 interface CanopyPatch {
@@ -500,11 +618,11 @@ export class Trees implements System {
   /** Each springy species' chain, cut once from its drawn shape (issue 710). */
   private readonly chains = new Map<number, ChainShape>()
   private readonly chainPatches: number[] = []
-  private readonly capsules = new Map<number, { collider: RAPIER.Collider; wx: number; wz: number }>()
+  private readonly capsules = new Map<number, { collider: RAPIER.Collider; foot?: RAPIER.Collider; wx: number; wz: number }>()
   private readonly capsuleUp = new THREE.Vector3(0, 1, 0)
   private readonly capsuleAxis = new THREE.Vector3()
   private readonly capsuleQuat = new THREE.Quaternion()
-  private readonly capsulePos = { x: 0, y: 0, z: 0 }
+  private readonly solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
@@ -551,6 +669,9 @@ export class Trees implements System {
   private drawDistance = 1600
   /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
   private conifers?: ConiferForest
+  /** Large ferns on a redwood grove's floor (#1044); only on a world with redwoods. */
+  private ferns?: GroveFerns
+  private fernMaterial?: THREE.MeshStandardNodeMaterial
   private coniferAtlasTexture?: THREE.DataTexture
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
@@ -569,6 +690,7 @@ export class Trees implements System {
     useRoughEnvironment(this.material)
     this.group.name = 'trees'
     this.material.name = 'trees'
+    this.material.userData.foliage = true
     this.glow.name = 'tree-crystals'
     if (resolvedQualityProfile() === 'mobile') {
       this.material.userData.leanFog = 'fx'
@@ -615,6 +737,7 @@ export class Trees implements System {
         alphaMap: sierra ? null : alpineNeedleAtlas(), alphaTest: sierra ? SIERRA_NEEDLE_CUTOFF : 0.42,
       })
       material.name = sierra ? 'Sierra needle shoots' : 'Alpine close needles'
+      material.userData.foliage = true
       const leaf = vertexColor()
       useSubsurfaceLighting(material, leaf.g.sub(leaf.r).mul(CANOPY_GREEN).clamp().mul(CANOPY_SHARE), LEAF_TINT, false)
       useRoughEnvironment(material)
@@ -645,6 +768,7 @@ export class Trees implements System {
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.conifers) yield* this.conifers.warmMeshes(this.camera)
     yield* this.shadows.warm(this.camera)
+    if (this.ferns) yield* this.ferns.warmMeshes(this.camera)
     if (this.shrubMaterial) {
       if (!this.shrubWarmMesh) {
         const shrubPatch = this.patches.find(mesh => mesh.material === this.shrubMaterial)
@@ -864,22 +988,35 @@ export class Trees implements System {
     const planted: PlantedConifer[] = []
     const sierra = sierraForestActive(data)
     const frame = sierra ? sierraBasinFrame({ seed: data.seed, settings: data.settings, size: data.size }) : undefined
+    // Where the forest is planted by kind (#1044) the species decides what is drawn.
+    const byKind = forestKindsPlanted(data)
     for (const i of slots) {
       const base = i * TREE_STRIDE
       const species = trees[base + 4], s = trees[base + 3]
       const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
-      const girth = s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
+      // A log keeps its proportions: its collider is cut to them.
+      const girth = species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? s : s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
       let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
       let yaw = halfYaw * 2
       // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
-      if (sierra) {
-        const pick = riparianKindFor(kind, s, h, trees[base], trees[base + 1], trees[base + 2], frame, this.sampler)
-        if (pick) { kind = pick.kind; if (pick.yaw !== undefined) yaw = pick.yaw }
+      let variant: number
+      if (byKind) {
+        // A willow leans out over the water it was planted beside.
+        if (species === SPECIES.willow) yaw = willowLeanYaw(this.sampler, trees[base], trees[base + 2]) ?? yaw
+        // A log lies the way its place says, the way its collider and the bots' grid read it.
+        if (species === SPECIES.redwoodLog) yaw = logHeading(trees[base], trees[base + 2], data.seed) * Math.PI / 8
+        variant = plantedConiferVariant(PLANTED_KIND[species] ?? kind, s, h >>> 20, trees[base + 1])
+      } else {
+        if (sierra) {
+          const pick = riparianKindFor(kind, s, h, trees[base], trees[base + 1], trees[base + 2], frame, this.sampler)
+          if (pick) { kind = pick.kind; if (pick.yaw !== undefined) yaw = pick.yaw }
+        }
+        variant = coniferVariant(kind, s, h >>> 20, trees[base + 1])
       }
       planted.push({
         x: trees[base], y: trees[base + 1] - (FOOT_SINK[species] ?? 0.4) * s, z: trees[base + 2], yaw,
-        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant: coniferVariant(kind, s, h >>> 20, trees[base + 1]),
+        girth, height: s, tint: 0.84 + 0.3 * (((h >>> 16) & 255) / 255), variant,
       })
     }
     this.coniferAtlasTexture ??= this.paintConiferAtlas()
@@ -906,6 +1043,22 @@ export class Trees implements System {
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
     this.conifers.group.updateMatrixWorld(true)
+    this.plantGroveFerns()
+  }
+
+  /** The ferns of the redwood groves, where the forest is planted by kind (#1044). */
+  private plantGroveFerns(): void {
+    const data = this.sampler.data
+    if (this.ferns || !forestKindsPlanted(data)) return
+    const started = performance.now()
+    const sites = groveFernSites(data, this.sampler)
+    if (!sites.length) return
+    this.fernMaterial ??= groveFernMaterial()
+    this.ferns = new GroveFerns(sites, data.size, this.fernMaterial)
+    this.ferns.group.matrixAutoUpdate = false
+    this.group.add(this.ferns.group)
+    this.ferns.group.updateMatrixWorld(true)
+    console.info(`[ferns] planted ${this.ferns.count} grove ferns in ${Math.round(performance.now() - started)} ms`)
   }
 
   /** The leafy bank shrub's material: the conifer sprays with the springs' bending. */
@@ -974,7 +1127,8 @@ export class Trees implements System {
   private bakeConifers(): void {
     const renderer = this.renderer?.()
     if (!this.conifers || this.conifers.baked || !renderer) return
-    // Ten variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
+    // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
     const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
     this.conifers.bake(renderer, frame, material => {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
@@ -1036,8 +1190,8 @@ export class Trees implements System {
     if (dpx * dpx + dpz * dpz < 144) return
     this.lastX = px
     this.lastZ = pz
-    const { trees, treeOriginalSlots, size, seed } = this.sampler.data
-    const sierraWorld = sierraForestActive(this.sampler.data)
+    const data = this.sampler.data, { trees, size } = data
+    const sierraWorld = sierraForestActive(data)
     const half = size * 0.5
     const invSize = 1 / size
     // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
@@ -1049,12 +1203,13 @@ export class Trees implements System {
         if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         if (dx * dx + dz * dz > 4225) {
           this.world.removeCollider(existing.collider, true)
+          if (existing.foot) this.world.removeCollider(existing.foot, true)
           this.capsules.delete(i)
         }
       }
     }
     if (!this.stemBuckets.length) return
-    const axis = this.capsuleAxis, quat = this.capsuleQuat, up = this.capsuleUp, pos = this.capsulePos
+    const solids = this.solids
     const invCell = PATCHES / size
     let minIx = Math.floor((px - 65 + half) * invCell)
     let maxIx = Math.floor((px + 65 + half) * invCell)
@@ -1064,8 +1219,6 @@ export class Trees implements System {
     if (maxIz - minIz >= PATCHES) { minIz = 0; maxIz = PATCHES - 1 }
     // 2. Visit only the 1-4 spatial patch buckets overlapping the 65 m collider radius.
     const patchMask = PATCHES - 1
-    const inv255 = 1 / 255
-    const twoPiOver255 = (Math.PI * 2) / 255
     for (let iz = minIz; iz <= maxIz; iz++) {
       const wz = iz & patchMask
       const row = wz * PATCHES
@@ -1076,8 +1229,7 @@ export class Trees implements System {
           const i = bucket[b]
           const k = i * TREE_STRIDE
           const species = trees[k + 4]
-          const stem = stems[species]
-          if (!stem) continue
+          if (!stems[species] && species !== SPECIES.redwoodLog && species !== SPECIES.redwoodStump) continue
           let dx = trees[k] - px, dz = trees[k + 2] - pz
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
@@ -1085,30 +1237,30 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
-          const scale = trees[k + 3], hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
-          const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * inv255))
-          const angle = species === SPECIES.alpineKrum
-            ? 2 * krumHalfYaw(hash, sierraWorld)
-            : (hash & 255) * twoPiOver255
-          axis.set(stem.lean * girth * Math.cos(angle), stem.height * scale, -stem.lean * girth * Math.sin(angle))
-          pos.x = x + axis.x * 0.5
-          pos.y = trees[k + 1] - FOOT_SINK[species] * scale + axis.y * 0.5
-          pos.z = z + axis.z * 0.5
+          const count = treeSolidsOf(data, i, x, z, sierraWorld, solids)
+          if (!count) continue
           if (existing) {
             existing.wx = x; existing.wz = z
-            existing.collider.setTranslation(pos)
+            existing.collider.setTranslation(solids[0])
+            if (count > 1) existing.foot?.setTranslation(solids[1])
           } else {
-            const radius = (stem.radius + stem.tip) * 0.5 * girth
-            const axisLen = axis.length()
-            axis.divideScalar(axisLen || 1)
-            const shape = RAPIER.ColliderDesc.capsule(axisLen / 2 - radius, radius)
-              .setRotation(quat.setFromUnitVectors(up, axis))
-              .setTranslation(pos.x, pos.y, pos.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            this.capsules.set(i, { collider: this.world.createCollider(shape), wx: x, wz: z })
+            this.capsules.set(i, {
+              collider: this.world.createCollider(this.solidShape(solids[0])),
+              foot: count > 1 ? this.world.createCollider(this.solidShape(solids[1])) : undefined, wx: x, wz: z,
+            })
           }
         }
       }
     }
+  }
+
+  /** The collider a tree's solid is in the physics world. */
+  private solidShape(solid: Readonly<TreeSolid>): RAPIER.ColliderDesc {
+    const shape = solid.shape === 'capsule'
+      ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
+        .setRotation(this.capsuleQuat.setFromUnitVectors(this.capsuleUp, this.capsuleAxis.set(solid.ax, solid.ay, solid.az)))
+      : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
+    return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(0.25).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
   }
 
   /** Conifer slots waiting for the tree prep worker (rebuild). */
@@ -1182,11 +1334,14 @@ export class Trees implements System {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       const forestProfile = resolvedQualityProfile()
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
-        // A 20 m hand-over band: wide enough on a phone's short mesh reach (50 to 75 m) that the
-        // screen-door cross-fade reads as a dissolve.
-        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value, band: CONIFER_HANDOVER_BAND,
+        // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
+        // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
+        // without standing a grove in both forms over the whole screen.
+        heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value,
+        band: coniferHandoverBand(forestProfile === 'mobile', coniferMidReach.value),
         far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })
+      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
     }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail
@@ -1346,10 +1501,12 @@ export class Trees implements System {
     this.chainPatches.length = 0
     for (const p of this.patches) {
       this.group.remove(p)
-      p.dispose()
       retire(p)
     }
-    for (const entry of this.capsules.values()) this.world.removeCollider(entry.collider, true)
+    for (const entry of this.capsules.values()) {
+      this.world.removeCollider(entry.collider, true)
+      if (entry.foot) this.world.removeCollider(entry.foot, true)
+    }
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
     this.patches = []
@@ -1357,18 +1514,18 @@ export class Trees implements System {
     this.shadowKinds.clear()
     this.conifers?.dispose()
     this.conifers = undefined
+    this.ferns?.dispose()
+    this.ferns = undefined
     this.deferredConifers = undefined
     this.canopyView = undefined
     if (this.shrubWarmMesh) {
       this.shrubWarmMesh.removeFromParent()
-      this.shrubWarmMesh.dispose()
       retire(this.shrubWarmMesh)
       this.shrubWarmMesh = undefined
     }
     if (this.canopyWarmMeshes) {
       for (const mesh of this.canopyWarmMeshes) {
         mesh.removeFromParent()
-        mesh.dispose()
         retire(mesh)
       }
       this.canopyWarmMeshes = undefined
@@ -1405,6 +1562,7 @@ export class Trees implements System {
     this.glow.dispose()
     this.coniferMaterial?.dispose()
     this.shrubMaterial?.dispose()
+    this.fernMaterial?.dispose()
     if (this.coniferAtlasTexture) {
       deferTextureDispose(this.coniferAtlasTexture)
       this.coniferAtlasTexture = undefined

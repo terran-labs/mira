@@ -22,7 +22,7 @@ import type { HeightSampler } from '../sampler'
 import { usePlantIrradiance } from '../vegBlend'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, fireSurface } from './surface'
+import { atlas, emberLights, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
 /**
@@ -150,6 +150,8 @@ export function createFireFlora(
     tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
     map,
     mobile ? 48 : 80,
+    undefined,
+    emberLights(),
   )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
@@ -167,6 +169,7 @@ export function createFireFlora(
     { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
     mobile ? 2 : 3,
     lodDitherKeep(attribute<'float'>('lodFade', 'float')),
+    surface.flatEmbers,
   )
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)

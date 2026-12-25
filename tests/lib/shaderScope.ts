@@ -53,7 +53,7 @@ export const WGSL_RESERVED_KEYWORDS: ReadonlySet<string> = new Set([
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: T.LightsNode; build(): void; fragmentShader: string; vertexShader: string }
 
 /** Vertex and fragment source for a mesh's current material, as the WebGPU or WebGL 2 backend would compile it. */
-export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder): { vertex: string; fragment: string } {
+export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, lights: T.Light[] = []): { vertex: string; fragment: string } {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -65,7 +65,7 @@ export function buildStages(mesh: T.Mesh, Builder: typeof T.WGSLNodeBuilder | ty
   scene.add(top, sky)
   try {
     const b = new Builder(mesh, renderer) as unknown as Built
-    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky])
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky, ...lights])
     b.build()
     return { vertex: b.vertexShader, fragment: b.fragmentShader }
   } finally { scene.remove(top) }

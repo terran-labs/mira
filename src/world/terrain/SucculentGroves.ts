@@ -678,6 +678,7 @@ export class SucculentGroves implements System {
       side: THREE.DoubleSide,
     })
     this.material.name = 'mire-succulents'
+    this.material.userData.foliage = true
     // Fog parity (#681): desktop uses full terrain-matched weatherFog; mobile uses height-aware leanFog='fx'.
     if (isMobile) this.material.userData.leanFog = 'fx'
     useAdaptiveRoughEnvironment(this.material, 0.56)

@@ -137,7 +137,7 @@ export function lodTransitionTable(source) {
     `| Margin past a switch point | ${Number((100 * value('lod.hysteresis')).toFixed(1))}% of its distance | \`lod.hysteresis\` |`].join('\n')
 }
 
-export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'light.plantShadowReach', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'water.mireNightGlow', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
+export const PRESET_ROWS = ['terrain.clipmapSpacing', 'terrain.lodRadius', 'terrain.lodMaxStep', 'terrain.microDisplacementScale', 'terrain.cliffGeologyDetail', 'gfx.shadowQuality', 'light.plantShadowReach', 'gfx.vehicleShading', 'gfx.glassBlur', 'vehicle.detailNear', 'lava.particleBudget', 'thunder.chargeDetail', 'water.seabedLife', 'fauna.range', 'fauna.detail', 'fauna.residentNear', 'fauna.residentMid', 'water.mireNightGlow', 'bases.nightLights', 'water.rippleSize', 'water.riverStones', 'sky.limbShafts', 'post.clouds', 'weather.cloudShadows', 'post.underwaterFocus', 'post.underwaterFocusScale', 'post.volumetricFog', 'post.volumetricFogSteps', 'post.volumetricFogScale', 'post.froxelSlices', 'light.landShadow', 'sky.atmoRaySteps', 'sky.ionoLayers', 'post.ao', 'post.contact', 'post.bloom', 'post.temporal', 'post.gi']
 
 /** A whole number constant, `NAME = 5400` or `name: 60_000`, from a source text. */
 function numberIn(source, name, where) {
@@ -170,6 +170,8 @@ export function testLimitsTable(viteConfig, tiers) {
     `| Beta tier, whole job | ${tier('beta')} | \`TIER_TIMEOUT_DEFAULTS.beta\` |`,
     `| Production tier, whole job | ${tier('production')} | \`TIER_TIMEOUT_DEFAULTS.production\` |`,
     `| Shortest limit the production tier accepts | ${numberIn(tiers, 'MIN_PRODUCTION_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`MIN_PRODUCTION_TIMEOUT_S\` |`,
+    `| Core browser checks, run at the beta cut | ${numberIn(tiers, 'BROWSER_CORE_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`BROWSER_CORE_TIMEOUT_S\` |`,
+    `| Long sweeps (a report, unless \`MIRA_SWEEPS_REQUIRED=1\`) | ${numberIn(tiers, 'SWEEPS_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`SWEEPS_TIMEOUT_S\` |`,
     `| Cave drive report (a report, never a verdict) | ${numberIn(tiers, 'CAVE_REPORT_TIMEOUT_S', 'tools/release-tiers.mjs')} | \`CAVE_REPORT_TIMEOUT_S\` |`,
   ].join('\n')
 }

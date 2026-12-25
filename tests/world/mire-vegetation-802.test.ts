@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -14,6 +14,7 @@ import { createGrove, mireSites, poolFits } from '../../src/world/terrain/mireFl
 import { species } from '../../src/world/terrain/mireFlora/flora'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { sharedTerrain } from './sharedTerrain'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function world(id: 'swamp' | 'volcanic' = 'swamp') {
   applyPlanet(id, 1)
@@ -39,8 +40,7 @@ it('leaves spawn, roads, bases and mushroom clearings open on both sides of the 
     const distance = (s: { x: number; z: number }) => wrapDistance(s.x, s.z, p.x, p.z, data.size)
     expect(distance(g)).toBeGreaterThanOrEqual(28)
     for (const spawn of [pad, ...data.layout.spawns]) expect(distance(spawn)).toBeGreaterThanOrEqual(42)
-    for (const base of data.spaceBases ?? [])
-      expect(distance(base)).toBeGreaterThanOrEqual(Math.max(base.footprintRadius, base.gradeRadius ?? 0))
+    expect(spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, data.size))(p.x, p.z, 0)).toBe(false)
     expect(structures.overlaps(p.x, p.z, 1)).toBe(false)
     if (p.floating) expect(poolFits(sampler, level, p.x, p.z, p.y, p.scale)).toBe(true)
     else expect(sampler.heightAt(p.x, p.z)).toBeGreaterThan(0)

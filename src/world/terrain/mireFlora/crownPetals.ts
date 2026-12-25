@@ -6,6 +6,8 @@ interface PetalPoint {
   light: Color
   vein: number
   uv: number[]
+  night?: number
+  spill?: number
 }
 
 // Row numbers on the near petal. Keep every scallop on each rim, then
@@ -29,10 +31,10 @@ export function crownPetal(far: boolean, sample: (u: number, t: number) => Petal
       // The base sits inside the stem. At distance the three columns can
       // start on the same point there and leave two triangles for the bud.
       const u = far && row === 0 ? .5 : column / (columns.length - 1)
-      const { p, tint, light, uv, vein } = sample(u, row / 12)
+      const { p, tint, light, uv, vein, night, spill } = sample(u, row / 12)
       pos.push(p.x, p.y, p.z)
-      pigment.push(tint.r, tint.g, tint.b)
-      glow.push(light.r, light.g, light.b)
+      pigment.push(tint.r, tint.g, tint.b, spill ?? 0)
+      glow.push(light.r, light.g, light.b, night ?? 0)
       tissue.push(uv[0], uv[1], vein, 0)
     }
     if (column) {
@@ -66,6 +68,7 @@ export function farCrownBud(base: Vector3) {
       p: new Vector3(Math.cos(angle) * radius, t * 3.05, Math.sin(angle) * radius).add(base),
       tint: new Color(gold ? 0xffda73 : 0xcc466d),
       light: new Color(gold ? 0xffca51 : 0xff9644).multiplyScalar(gold ? 2 : .7 + t), vein: .84,
+      night: gold ? 1 : 1.7 * (1 - t) ** .8,
     }
   }
 }

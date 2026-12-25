@@ -12,6 +12,7 @@ import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { bloomGeometry } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
@@ -27,7 +28,7 @@ export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: r
   }
   reserve(materializationPointOf(sampler), 42)
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.gradeRadius ?? 0, base.footprintRadius) + 10)
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 10)
     if (base.featured) reserve(base.featured, 36)
   }
   for (const g of grottos) reserve(g, 32)

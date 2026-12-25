@@ -80,7 +80,17 @@ class Plant {
       () => heat,
     )
   }
-  feather(path: Path, side: V, width: number, fold: number, k: number, n: number, m: number, value: number) {
+  feather(
+    path: Path,
+    side: V,
+    width: number,
+    fold: number,
+    k: number,
+    n: number,
+    m: number,
+    value: number,
+    heat?: (t: number) => number,
+  ) {
     this.grid(
       n,
       m,
@@ -93,6 +103,7 @@ class Plant {
       },
       (t, u) => value * (0.55 + 0.61 * t + 0.16 * Math.abs(2 * u - 1)),
       1,
+      heat,
     )
   }
   finish() {
@@ -171,6 +182,8 @@ export function grow(kind: Species, lod: Level, seed: number) {
               tier(4, 2, 3),
               tier(2, 1, 1),
               value,
+              // Embers on the last third of each branch. Below zero: lit at night only.
+              !far && b === count - 1 ? (t) => Math.min(0, 2 - 3 * t) : undefined,
             )
           }
         }

@@ -25,6 +25,7 @@ import type { FloraWheels } from '../springFlora'
 import { lobeSites } from './lobeSites'
 import { lobeSurface } from './lobeSurface'
 import { lobeGrove } from './lobeGrove'
+import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
 export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number; plants?: readonly unknown[] }
@@ -55,7 +56,7 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
   reserve(materializationPointOf(sampler), 42)
   for (const pad of data.layout.spawns) reserve(pad, 42)
   for (const base of data.spaceBases ?? []) {
-    reserve(base, Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius) + 12)
+    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 12)
     if (base.featured) reserve(base.featured, 36)
   }
   for (const g of grottos) reserve(g, 28)

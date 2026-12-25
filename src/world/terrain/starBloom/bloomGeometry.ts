@@ -11,15 +11,25 @@ interface Point {
   bud: T.Vector3
   flower?: T.Vector3
   pigment: T.Color
+  uv?: number[]
   light?: T.Color
   // Delay, bow at half-open, flexibility and oscillation phase.
   motion?: number[]
+  // How strongly it shows its vessels. The neck and the roots are bark: -1.
   vein?: number
+  /** At night: above 0 what it keeps of its own light, below 0 how brightly its veins are lit. */
+  night?: number
+  /** How much of the flower's heart shines on it at night. */
+  spill?: number
 }
+
 
 /** Both poses use the same topology. Each ring starts opening after its enclosing sepals. */
 export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   const hero = level === 'hero', far = level === 'far'
+  /** Light in a petal's veins that comes and goes along them. The far petals are too coarse to hold that: theirs is even, and as much. */
+  const broken = (s: number, t: number, i: number) =>
+    (far ? .28 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5
   const random = rng(seed)
   const bud: number[] = [], flower: number[] = [], indices: number[] = []
   const surface: number[] = []
@@ -36,7 +46,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         bud.push(...p.bud.toArray())
         flower.push(...(p.flower ?? p.bud).toArray())
         surface.push(p.pigment.r, p.pigment.g, p.pigment.b, p.light?.r ?? 0, p.light?.g ?? 0,
-          p.light?.b ?? 0, u, v, p.vein ?? 0, ...(p.motion ?? [0, 0, 0, 0]))
+          p.light?.b ?? 0, ...(p.uv ?? [u, v]), p.vein ?? 0, ...(p.motion ?? [0, 0, 0, 0]), p.spill ?? 0, p.night ?? 0)
       }
       if (j) for (let i = 0; i < nx; i++) {
         const a = previous + i, b = start + i
@@ -67,7 +77,7 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
     return {
       bud: radial(a, neck(v) * (.94 + .27 * flute), 1.99 * v - .06),
       pigment: C(0x102032).lerp(C(0x49aa87), flute * (.4 + .6 * v)),
-      light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7),
+      light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7), vein: -1,
     }
   })
   for (let i = 0; i < 8; i++) {
@@ -80,7 +90,9 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         bud: radial(a + .53 * (1 - v), .15 + reach * v ** 1.6 + (far ? .14 : .15) * crest,
           -.12 + (1 - v) ** 2 * (1.46 + (far ? .22 : .25) * crest) + .22 * sin(v * PI) * crest,
           s * (.14 + .12 * sin(v * PI))),
-        pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: .14,
+        pigment: C(0x132334).lerp(C(0x48876c), crest * (1 - .5 * v)), vein: -1,
+        // Nine or so fibres to a leg, no two legs alike.
+        uv: [.1 * i + .28 * u, v],
       }
     })
     // Recurved, keeled sepals. The beads nest on each central ridge.
@@ -89,10 +101,10 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         + (.09 * cos(s * PI) - .06 * s * s) * sin(PI * t), (far ? .37 : .32) * s * sin(PI * t) ** .66)
     grid(hero ? 6 : far ? 2 : 4, hero ? 8 : far ? 2 : 4, (u, v) => ({
       bud: sepal(2 * u - 1, v), pigment: C(0x073440).lerp(C(0x44dcb1), v ** 2),
-      vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4),
+      vein: .5, light: C(0x32fadb).multiplyScalar(v ** 5 * .4), night: -broken(2 * u - 1, v, i),
     }), 'both')
     if (hero) for (const v of [.35, .5, .64, .77]) {
-      pearl({ bud: sepal(0, v), pigment: C(0x7affdc), light: C(0x26ffbc).multiplyScalar(2) },
+      pearl({ bud: sepal(0, v), pigment: C(0x7affdc), light: C(0x26ffbc).multiplyScalar(2), night: 1 },
         .012 + .033 * sin((v - .28) * 5.6))
     }
   }
@@ -141,6 +153,9 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
       return {
         bud: closed, flower: open, pigment, light, vein: 1 - layer * .12,
         motion: [delay, (.53 - .1 * layer) * t, t * t * .027, a],
+        // From below the lowest petals are all there is to see: those between the lit ones show theirs faintly.
+        night: (i % 2 ? layer ? 0 : -.35 : -1) * broken(s, t, i + layer),
+        spill: layer / 3 * (1 - t) ** 2,
       }
     }, 'tip')
   }
@@ -167,10 +182,10 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
         : radial(tau * u, .013 + .026 * (1 - v) ** 3 + .014 * v ** 12, 0)
       return {
         ...p, bud: p.bud.add(offset), flower: p.flower.add(offset),
-        pigment: C(0xffc53c).lerp(C(0xff528c), v), light: C(0xff8d38).multiplyScalar(.44 + v ** 5),
+        pigment: C(0xffc53c).lerp(C(0xff528c), v), light: C(0xff8d38).multiplyScalar(.44 + v ** 5), night: 1.4 * (1 - v) ** 2,
       }
     })
-    pearl({ ...center(1), pigment: C(0xffe598), light: C(0xffbc43).multiplyScalar(5) }, radius, 1.36)
+    pearl({ ...center(1), pigment: C(0xffe598), light: C(0xffbc43).multiplyScalar(5), night: 1 }, radius, 1.36)
   }
 
   const geo = new T.BufferGeometry()
@@ -182,11 +197,12 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   geo.setAttribute('position', new T.Float32BufferAttribute(bud, 3))
   geo.computeVertexNormals()
   // Leave room for the instance matrix and phase on eight-buffer WebGPU devices.
-  const data = new T.InterleavedBuffer(new Float32Array(surface), 13)
+  const data = new T.InterleavedBuffer(new Float32Array(surface), 15)
   geo.setAttribute('pigment', new T.InterleavedBufferAttribute(data, 3, 0))
   geo.setAttribute('bloomLight', new T.InterleavedBufferAttribute(data, 3, 3))
   geo.setAttribute('vein', new T.InterleavedBufferAttribute(data, 3, 6))
   geo.setAttribute('motion', new T.InterleavedBufferAttribute(data, 4, 9))
+  geo.setAttribute('night', new T.InterleavedBufferAttribute(data, 2, 13))
   geo.boundingSphere = new T.Sphere(new T.Vector3(0, 2.15, 0), 3)
   return geo
 }
