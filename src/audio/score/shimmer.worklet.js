@@ -36,8 +36,11 @@ class Shimmer extends AudioWorkletProcessor {
     this.sleepAfter = Math.ceil(SLEEP_SECONDS * sampleRate)
     this.quietFrames = 0
     this.asleep = false
+    this.over = false // Told to end by ScoreSynth.dispose: the next block is the last.
+    this.port.onmessage = event => { if (event.data === 'end') this.over = true }
   }
   process(inputs, outputs, parameters) {
+    if (this.over) return false
     const frames = outputs[0][0].length
     if (this.asleep) {
       let heard = false

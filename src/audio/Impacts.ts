@@ -408,6 +408,9 @@ export class ScrapeVoice {
  * step. A jump in position means a respawn or a wrap of the world, not a crash. Blows closer
  * together than `gap` seconds are one event, and `suppress` lets the caller say another
  * system has already made a sound for this one (a vehicle against a vehicle).
+ *
+ * It counts its own time from the physics steps. The audio clock will not do: muting stops it,
+ * and the blows are still felt on a phone (#851).
  */
 export class CrashWatcher {
   private hasLast = false
@@ -417,14 +420,17 @@ export class CrashWatcher {
   private lvx = 0
   private lvy = 0
   private lvz = 0
+  private clock = 0
   private quietUntil = -Infinity
   private readonly thresholdSq: number
   constructor(private readonly threshold = 3.5, private readonly gap = 0.18) {
     this.thresholdSq = threshold * threshold
   }
-  suppress(time: number): void { this.quietUntil = Math.max(this.quietUntil, time + this.gap) }
+  suppress(): void { this.quietUntil = Math.max(this.quietUntil, this.clock + this.gap) }
   reset(): void { this.hasLast = false }
-  step(p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, time: number): number {
+  /** `dt` is the seconds since the last step. */
+  step(p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, dt: number): number {
+    const time = this.clock += dt
     const had = this.hasLast
     const px = this.lx, py = this.ly, pz = this.lz
     const vx = this.lvx, vy = this.lvy, vz = this.lvz

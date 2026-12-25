@@ -83,6 +83,19 @@ class HeavyTests(HeavyCase):
         after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
         self.assertEqual(after.returncode, 0, 'the slot is free again')
 
+    def test_a_job_is_told_when_it_will_be_stopped(self):
+        # The fault: on 24 December 2026 a production tier believed it had 7,200 s while its runner
+        # stopped it at 2,700, because nothing told the job the limit that applied (#1103).
+        show = 'import os; print(os.environ.get("MIRA_HEAVY_DEADLINE", "none"))'
+        before = time.time()
+        told = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', show], env={**self.env, 'MIRA_HEAVY_TIMEOUT_S': '600'}, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(told.returncode, 0, told.stderr)
+        self.assertGreaterEqual(float(told.stdout), before + 599)
+        self.assertLessEqual(float(told.stdout), time.time() + 601)
+        # An outer wrapper's earlier deadline stands: a longer inner limit must not hide it.
+        outer = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', show], env={**self.env, 'MIRA_HEAVY_TIMEOUT_S': '600', 'MIRA_HEAVY_DEADLINE': '1000'}, capture_output=True, text=True, timeout=LIMIT)
+        self.assertEqual(outer.stdout.strip(), '1000')
+
     def test_a_finished_job_leaves_nothing_holding_its_slot(self):
         # 26 November: a bounded job's watchdog, `( sleep 1800; kill $$ ) &`, inherited the slot's
         # lock and pinned the slot for up to 30 minutes after the job ended.

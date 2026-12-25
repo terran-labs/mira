@@ -1,15 +1,36 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
+  RECEIPT_FORMAT,
   REQUIRED_PRODUCTION_CHECKS,
+  browserCoreResultPath,
+  hasSweepsScript,
+  readSweepsResult,
+  sweepsResultPath,
+  browserNotes,
+  browsersOfScript,
+  checkoutState,
+  readBrowserCoreResult,
+  reusableChecks,
+  runChecksWithResume,
+  splitFrameCost,
+  progressSaver,
+  nonDefaultSettings,
+  withinDeadline,
+  lookLine,
+  hashFrozenCopy,
+  describeContentDifference,
+  receiptTools,
+  TIER_FILES,
   parseCaveDriveReport,
   finishProductionTier,
+  formatReportRow,
   runCaveDriveReport,
   runCommand,
   TIER_TIMEOUT_DEFAULTS,
@@ -62,6 +83,22 @@ test('resolveTierTimeout enforces defaults and rejects short production limits',
   assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '0' }).ok, true)
   assert.equal(resolveTierTimeout('beta', { MIRA_HEAVY_TIMEOUT_S: '-5' }).ok, false)
   assert.equal(resolveTierTimeout('beta', { MIRA_HEAVY_TIMEOUT_S: 'abc' }).ok, false)
+
+  // The fault (#1103): on 24 December 2026 a runner removed MIRA_HEAVY_TIMEOUT_S and stopped the job
+  // at 2,700 s, so the guard reported its 7,200 s default and let a tier start that could not finish.
+  // The runner's deadline is the limit that applies, whatever the job asked for.
+  const nowS = 1_800_000_000
+  const cut = resolveTierTimeout('production', { MIRA_HEAVY_DEADLINE: String(nowS + 2700) }, { nowS })
+  assert.equal(cut.ok, false)
+  assert.equal(cut.timeoutS, 2700)
+  assert.match(cut.reason, /stopped in 2700 s/)
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '7200', MIRA_HEAVY_DEADLINE: String(nowS + 2700) }, { nowS }).ok, false)
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '0', MIRA_HEAVY_DEADLINE: String(nowS + 2700) }, { nowS }).ok, false)
+  // A deadline further off than what the tier asks changes nothing, and a past one leaves no time at all.
+  assert.deepEqual(resolveTierTimeout('production', { MIRA_HEAVY_DEADLINE: String(nowS + 9000) }, { nowS }), { ok: true, timeoutS: 7200, source: 'default' })
+  assert.deepEqual(resolveTierTimeout('production', { MIRA_HEAVY_TIMEOUT_S: '0', MIRA_HEAVY_DEADLINE: String(nowS + 9000) }, { nowS }), { ok: true, timeoutS: 9000, source: 'deadline' })
+  assert.equal(resolveTierTimeout('production', { MIRA_HEAVY_DEADLINE: String(nowS - 5) }, { nowS }).ok, false)
+  assert.equal(resolveTierTimeout('beta', { MIRA_HEAVY_DEADLINE: String(nowS + 600) }, { nowS }).timeoutS, 600)
 })
 
 test('parseTypecheck accepts exit 0 and rejects non-zero', () => {
@@ -240,25 +277,493 @@ test('parseNetSmoke, parseRuntimeAssets, parseReconnectCheck, and parsePublicChe
   assert.equal(parsePublicCheck(pubRaw.replace('PASS step 0\n', ''), 0).ok, false)
 })
 
-test('validateProductionReceipt verifies id, fingerprint, checks, and browser-core count', () => {
+const CHROME = 'Chrome/143.0.7499.40 (/Applications/Google Chrome.app/Contents/MacOS/Google Chrome)'
+const RAN_BY = { toolsCommit: 'c0ffee1', unmodified: true, host: 'm5', browsers: { chrome: CHROME } }
+const CONTENT = { hash: 'aa11', files: 3, parts: { dist: 'd1', src: 's1' } }
+
+test('validateProductionReceipt verifies id, fingerprint, checks, what ran them, and browser-core count', () => {
   const receipt = {
     tier: 'production',
+    format: RECEIPT_FORMAT,
     id: '20261129-123416-2a114903',
     fingerprint: 'abc123',
+    content: CONTENT,
     passed: true,
     timeoutS: 7200,
+    ranBy: { toolsCommit: 'c0ffee1', unmodified: true, host: 'release-mac' },
     checks: REQUIRED_PRODUCTION_CHECKS.map((name) => ({
       name,
       ok: true,
       counted: 'ok',
+      ranBy: RAN_BY,
       ...(name === 'browser-core' ? { expected: 10 } : {}),
     })),
   }
-  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 10 }).valid, true)
-  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'different', expectedBrowserChecks: 10 }).valid, false)
-  assert.equal(validateProductionReceipt(receipt, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 11 }).valid, false)
-  assert.equal(validateProductionReceipt({ ...receipt, checks: receipt.checks.slice(0, 6) }, { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 10 }).valid, false)
+  const same = { id: '20261129-123416-2a114903', fingerprint: 'abc123', expectedBrowserChecks: 10 }
+  assert.equal(validateProductionReceipt(receipt, same).valid, true)
+  assert.equal(validateProductionReceipt(receipt, { ...same, fingerprint: 'different' }).valid, false)
+  assert.equal(validateProductionReceipt(receipt, { ...same, expectedBrowserChecks: 11 }).valid, false)
+  assert.equal(validateProductionReceipt({ ...receipt, checks: receipt.checks.slice(0, 6) }, same).valid, false)
   assert.match(formatSummary({ ...receipt, fromReceipt: true }), /TIER SUMMARY \(production\): PASS \(7\/7 checks, heavy timeout 7200 s, receipt 20261129-123416-2a114903\)/)
+
+  // The fault (#1103, review): the fingerprint is typed beside a copy on another machine, so a
+  // copy cut short or edited there got a valid receipt. The receipt names the bytes it was made
+  // on, and is not this copy's receipt when they differ.
+  assert.equal(validateProductionReceipt(receipt, { ...same, content: CONTENT }).valid, true)
+  const edited = validateProductionReceipt(receipt, { ...same, content: { hash: 'bb22', files: 3, parts: { dist: 'd2', src: 's1' } } })
+  assert.equal(edited.valid, false)
+  assert.match(edited.reason, /not the copy the checks ran on \(dist differs; 3 files then, 3 here\)/)
+  const { content: _content, ...unbound } = receipt
+  assert.match(validateProductionReceipt(unbound, same).reason, /does not record the bytes/)
+
+  // The frame cost tool stays a required check for its error verdict (#1103): it alone draws Low and Ultra.
+  assert.ok(REQUIRED_PRODUCTION_CHECKS.includes('quality-frame-cost'))
+
+  // The fault (#1103): on 24 December 2026 a run with patched check files and a substituted browser
+  // would have left the same receipt as a clean one. A receipt that cannot say what ran it is not
+  // reused: one written before the format recorded it, one from a modified checkout, one with a
+  // check that names no browser build.
+  const { format: _format, ranBy: _ranBy, ...old } = receipt
+  const refusedOld = validateProductionReceipt({ ...old, checks: old.checks.map(({ ranBy: _r, ...c }) => c) }, same)
+  assert.equal(refusedOld.valid, false)
+  assert.match(refusedOld.reason, /written before receipts recorded what ran the checks/)
+  assert.equal(validateProductionReceipt({ ...receipt, ranBy: { ...receipt.ranBy, unmodified: false } }, same).valid, false)
+  const silent = receipt.checks.map((c) => (c.name === 'latency-smoke' ? { ...c, ranBy: { ...RAN_BY, browsers: {} } } : c))
+  assert.match(validateProductionReceipt({ ...receipt, checks: silent }, same).reason, /does not say what ran latency-smoke/)
+
+  // Who ran it is in the summary, and a substituted browser cannot be missed there.
+  assert.match(formatSummary(receipt), /ran by checkout c0ffee1 \(unmodified\) on release-mac; browsers: Chrome\/143/)
+  assert.doesNotMatch(formatSummary(receipt), /SUBSTITUTED BROWSER/)
+  const shell = 'HeadlessChrome/143.0.7499.4 (/Users/x/Library/Caches/ms-playwright/chromium_headless_shell-1200/chrome-headless-shell)'
+  const onShell = { ...receipt, checks: receipt.checks.map((c) => ({ ...c, ranBy: { ...RAN_BY, browsers: { chrome: shell } } })) }
+  assert.equal(browserNotes(onShell.checks).length, 1)
+  assert.match(formatSummary(onShell), /SUBSTITUTED BROWSER: the checks asked for channel 'chrome' and got a headless shell: HeadlessChrome\/143/)
+  assert.equal(validateProductionReceipt(onShell, same).valid, true, 'a substituted browser is recorded, never refused')
+  const other = { ...RAN_BY, browsers: { chrome: 'Chrome/143.0.7499.4 (/opt/chromium/chrome)' } }
+  assert.match(browserNotes([{ ranBy: other }])[0], /got another program/)
+})
+
+test('a production tier stopped part way goes on from the check it stopped in', async () => {
+  // The fault (#1103): the receipt was written once, after every check, so a promotion stopped in
+  // its sixth check started again at the first and lost 45 minutes.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-resume-'))
+  try {
+    const file = join(dir, 'frozen-a.json.progress')
+    const names = REQUIRED_PRODUCTION_CHECKS.filter((n) => n !== 'browser-core')
+    const tied = { id: 'frozen-a', fingerprint: 'fp-a', ranBy: RAN_BY, content: CONTENT }
+    const save = (passed) => writeFileSync(file, JSON.stringify({ tier: 'production', format: RECEIPT_FORMAT, partial: true, id: 'frozen-a', fingerprint: 'fp-a', content: CONTENT, checks: passed }))
+    const saved = () => JSON.parse(readFileSync(file, 'utf8'))
+    const ran = []
+    const runUntil = (stopAt) => async (name) => {
+      if (name === stopAt) throw new Error('the job was stopped')
+      ran.push(name)
+      return { name, ok: true, counted: 'ok', ranBy: RAN_BY }
+    }
+    await assert.rejects(runChecksWithResume({ names, run: runUntil(names[3]), save, log: () => {} }), /stopped/)
+    assert.deepEqual(ran, names.slice(0, 3))
+
+    ran.length = 0
+    const checks = await runChecksWithResume({ names, kept: reusableChecks(saved(), tied), run: runUntil(null), save, log: () => {} })
+    assert.deepEqual(ran, names.slice(3), 'only the checks the stopped run had not passed run again')
+    assert.deepEqual(checks.map((c) => [c.name, c.ok, Boolean(c.resumed)]), names.map((n, i) => [n, true, i < 3]))
+    assert.equal(saved().checks.length, names.length)
+
+    // The fault this guards: a pass kept across fingerprints would promote bytes nobody checked.
+    // Nothing is kept for another fingerprint, no fingerprint, another frozen id, another commit of
+    // the tools, a modified checkout or another browser build.
+    assert.equal(reusableChecks(saved(), tied).size, names.length)
+    assert.equal(reusableChecks(saved(), { ...tied, fingerprint: 'fp-b' }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, fingerprint: '' }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, id: 'frozen-b' }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, ranBy: { ...RAN_BY, toolsCommit: 'deadbee' } }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, ranBy: { ...RAN_BY, unmodified: false } }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, ranBy: { ...RAN_BY, browsers: { chrome: 'HeadlessChrome/143.0.7499.4' } } }).size, 0)
+    assert.equal(reusableChecks({ ...saved(), format: 1 }, tied).size, 0)
+    // Nor for other bytes of the copy, or on another machine: a progress file carried along would
+    // end in a receipt that names a machine the checks never ran on.
+    assert.equal(reusableChecks(saved(), { ...tied, content: { ...CONTENT, hash: 'bb22' } }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, content: undefined }).size, 0)
+    assert.equal(reusableChecks(saved(), { ...tied, ranBy: { ...RAN_BY, host: 'release-mac' } }).size, 0)
+    // A saved failure, and the core browser checks (read from their own result), are never kept.
+    const odd = { ...saved(), checks: [{ name: names[0], ok: false, counted: 'x', ranBy: RAN_BY }, { name: 'browser-core', ok: true, counted: '10/10', ranBy: RAN_BY }] }
+    assert.equal(reusableChecks(odd, tied).size, 0)
+
+    // --only runs what it names again even though it passed, keeps the other saved passes, and a
+    // failure takes its own earlier pass out: the latest result stands.
+    ran.length = 0
+    const failing = async (name) => { ran.push(name); return { name, ok: false, counted: 'broke', reason: 'exit 1', ranBy: RAN_BY } }
+    await runChecksWithResume({ names: [names[1]], alsoSaved: reusableChecks(saved(), tied), run: failing, save, log: () => {} })
+    assert.deepEqual(ran, [names[1]])
+    assert.deepEqual(saved().checks.map((c) => c.name).sort(), names.filter((n) => n !== names[1]).sort())
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a page or GL error at any level fails the frame cost check; its timings only report', async () => {
+  // The faults (#1103): the table held up promotions as a measurement, and taking the whole tool
+  // out of the verdict would have left Low and Ultra with nothing that fails on a page or GL error.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-frame-'))
+  const passing = () => ({ tier: 'production', id: 'frozen-x', passed: true, checks: [{ name: 'gl-error-probe', ok: true, counted: '2/2' }], reports: [] })
+  const read = (file) => JSON.parse(readFileSync(file, 'utf8'))
+  const row = (backend, level, cost = '8.1') => `| ${backend} | ${level} | ${cost} | 9.2 | 10.3 | 11.4 | note |`
+  const tableOf = (cost) => ['Frame cost (ms), 1280 x 720', ...['WebGPU', 'WebGL 2'].flatMap((b) => [1, 2, 3, 4, 5, 6].map((l) => row(b, `L${l}`, cost)))].join('\n')
+  const table = tableOf('8.1')
+  const quiet = { loadBefore: 3, loadAfter: 4, cores: 12, measuredAt: '2026-12-24T22:00:00.000Z', host: 'm5' }
+  try {
+    const clean = splitFrameCost(table, 0, quiet)
+    assert.deepEqual([clean.check.ok, clean.timings.ok], [true, true])
+    assert.match(clean.markdown, /^Frame cost \(ms\)[\s\S]*\| WebGL 2 \| L6 \|/)
+
+    // The tool exits non-zero on a page or GL error: the check fails, whatever the table says.
+    const errored = splitFrameCost(table, 1, quiet)
+    assert.equal(errored.check.ok, false)
+    assert.match(errored.check.reason, /exit 1/)
+    assert.equal(errored.markdown, '')
+    // The fault (review): a WebGL error left by the change to a level, where its materials are
+    // built, was printed by the tool and ended with 0. It fails the check.
+    const onChange = splitFrameCost(table, 0, { ...quiet, output: `${table}\nwebgl Ultra GL error present before sampling: 1282\n` })
+    assert.equal(onChange.check.ok, false)
+    assert.match(onChange.check.reason, /1 GL error on the change to a level \(webgl Ultra GL error present before sampling: 1282\)/)
+    // Timings kept from a stopped run say when and where they were measured, never as this run's.
+    assert.deepEqual([clean.timings.measuredAt, clean.timings.host], ['2026-12-24T22:00:00.000Z', 'm5'])
+    assert.match(formatReportRow({ ...clean.timings, kept: true }), /\[measured 2026-12-24T22:00:00\.000Z on m5, in an earlier run that was stopped\]/)
+    assert.doesNotMatch(formatReportRow(clean.timings), /earlier run/)
+    // A run that ended well but did not draw every level has not checked every level.
+    const short = splitFrameCost(row('WebGPU', 'L1'), 0, quiet)
+    assert.equal(short.check.ok, false)
+    assert.match(short.check.reason, /expected 6 WebGPU and 6 WebGL 2 rows, saw 1 and 0/)
+
+    // Taken above the core count the timings read unmeasured, and the error verdict stands.
+    const loaded = splitFrameCost(table, 0, { loadBefore: 31, loadAfter: 31, cores: 12 })
+    assert.equal(loaded.check.ok, true)
+    assert.equal(loaded.timings.ok, false)
+    assert.match(loaded.timings.reason, /unmeasured: the one-minute load was 31\.0 before and 31\.0 after, above this machine's 12 cores/)
+    assert.equal(loaded.markdown, '')
+    // A timing that is not a number never fails the check either.
+    const blank = splitFrameCost(tableOf('n/a'), 0, quiet)
+    assert.deepEqual([blank.check.ok, blank.timings.ok], [true, false])
+
+    // The receipt is on disk, and the progress file gone, before a report is added; the table for
+    // the release notes is beside it.
+    const receipt = join(dir, 'a.json'), progress = `${receipt}.progress`
+    writeFileSync(progress, '{}')
+    let atCave = null
+    const cave = async () => { atCave = { receipt: read(receipt), progress: existsSync(progress) }; return { exitCode: 0, durationS: 1, output: '| alpine 7 | 9.81 | 2 | 10 | 0 | 3 |' } }
+    assert.equal(await finishProductionTier({ report: passing(), receiptPath: receipt, progressPath: progress, savedReports: [clean.timings], frameCostTable: clean.markdown, runReport: cave, log: () => {} }), 0)
+    assert.equal(atCave.progress, false)
+    assert.equal(atCave.receipt.passed, true)
+    assert.deepEqual(read(receipt).reports.map((r) => [r.name, r.ok]), [['frame-cost-timings', true], ['cave-drive-report', true]])
+    assert.match(readFileSync(`${receipt}.frame-cost.md`, 'utf8'), /\| WebGL 2 \| L6 \|/)
+
+    // Unmeasured timings leave the tier passing with its receipt, and take an older table away.
+    const lines = []
+    assert.equal(await finishProductionTier({ report: passing(), receiptPath: receipt, savedReports: [loaded.timings], frameCostTable: '', log: (l) => lines.push(l) }), 0)
+    assert.equal(read(receipt).passed, true)
+    assert.equal(existsSync(`${receipt}.frame-cost.md`), false)
+    // The fault (F4): a LOOK was only seen after the deploy. It is counted in one line under the summary.
+    assert.ok(lines.includes('READ BEFORE PROMOTING: 1 report line says LOOK (frame-cost-timings).'), lines.join('\n'))
+    assert.equal(lookLine(passing()), '')
+    assert.match(formatSummary({ ...read(receipt), fromReceipt: true }), /READ BEFORE PROMOTING: 1 report line says LOOK/)
+    assert.equal(await finishProductionTier({ report: { ...passing(), passed: false }, log: () => {} }), 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a pass is saved for a later run only from an unchanged checkout and the tier as written', () => {
+  // The faults (#1103, review): the checkout was looked at once, at the start, so a file patched
+  // while the checks ran still saved passes as clean; and a pass made with fewer switch levels or
+  // one probe level was kept as if the whole check had run.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-save-'))
+  try {
+    const path = join(dir, 'a.json.progress')
+    const tools = { commit: 'c0ffee1', unmodified: true }
+    let now = { ...tools }
+    const lines = []
+    const save = progressSaver({ path, head: { tier: 'production', id: 'frozen-a' }, tools, state: () => now, log: (l) => lines.push(l) })
+    const one = { name: 'gl-error-probe', ok: true }, two = { name: 'latency-smoke', ok: true }
+    save([one])
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).checks, [one])
+    now = { commit: 'c0ffee1', unmodified: false }
+    save([one, two])
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).checks, [one], 'nothing is saved once a tracked file changed')
+    now = { ...tools }
+    save([one, two])
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')).checks, [one], 'and nothing after it, even if the file is put back')
+    assert.equal(lines.length, 1)
+    const moved = progressSaver({ path: join(dir, 'b'), head: {}, tools, state: () => ({ commit: 'deadbee', unmodified: true }), log: () => {} })
+    moved([one])
+    assert.equal(existsSync(join(dir, 'b')), false, 'a checkout moved to another commit saves nothing')
+
+    assert.deepEqual(nonDefaultSettings({ switchLevels: '3' }, {}), [])
+    assert.deepEqual(nonDefaultSettings({ switchLevels: '1' }, { MIRA_PROBE_GFX: '6', MIRA_PROBE_PLANET: '' }), ['--switch-levels', 'MIRA_PROBE_GFX'])
+    assert.deepEqual(nonDefaultSettings({}, { MIRA_PROBE_PLANET: 'lava' }), ['MIRA_PROBE_PLANET'])
+    // The frame cost check draws other parameters or another camera with these two.
+    assert.deepEqual(nonDefaultSettings({}, { MIRA_FRAME_COST_PARAMS: '{}', MIRA_FRAME_COST_SKY: '1' }), ['MIRA_FRAME_COST_PARAMS', 'MIRA_FRAME_COST_SKY'])
+
+    // The fault (F2): the two commands kept their own limit past the moment their job is stopped.
+    assert.equal(withinDeadline(2400, {}, 1000), 2400)
+    assert.equal(withinDeadline(2400, { MIRA_HEAVY_DEADLINE: '2000' }, 1000), 940)
+    assert.equal(withinDeadline(2400, { MIRA_HEAVY_DEADLINE: '9000' }, 1000), 2400)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the long sweeps are one report line at promotion and never refuse it', async () => {
+  // The fault (#1103): the sweep cases were moved out of the blocking suite behind MIRA_LONG_SWEEPS=1
+  // and nothing ran them, so a broken sweep could ship unseen. They must be seen, and must not gate.
+  const commit = 'a54c0cbfdf8a3d775adfa91556f5eb7b232110bd'
+  const result = {
+    tier: 'sweeps', format: RECEIPT_FORMAT, commit, passed: true, ranAt: '2026-12-24T23:30:00.000Z',
+    check: { name: 'long-sweeps', ok: true, counted: 'files 7/7, tests 41/41', ranBy: { toolsUnmodified: true, checkout: commit, unmodified: true, host: 'nexus' } },
+  }
+  const passed = readSweepsResult(result, { commit })
+  assert.deepEqual(passed, { name: 'long-sweeps', ok: true, counted: 'files 7/7, tests 41/41, saved 2026-12-24T23:30:00.000Z on nexus' })
+  const missing = readSweepsResult(null, { commit, path: '/stable/tiers/sweeps.json' })
+  assert.equal(missing.ok, false)
+  assert.ok(missing.reason.includes(`node tools/release-tiers.mjs sweeps --commit ${commit} --result /stable/tiers/sweeps.json`))
+  const failed = readSweepsResult({ ...result, passed: false, check: { ...result.check, ok: false, counted: 'files 6/7, tests 40/41', reason: '1 failed tests' } }, { commit })
+  assert.deepEqual([failed.ok, failed.counted, failed.reason], [false, 'files 6/7, tests 40/41', 'failed when it ran: 1 failed tests'])
+  assert.equal(readSweepsResult(result, { commit: 'fd438e6c7' }).ok, false, 'a pass for another commit is not this commit\'s')
+  const elsewhere = readSweepsResult({ ...result, check: { ...result.check, ranBy: { ...result.check.ranBy, checkout: 'fd438e6c7' } } }, { commit })
+  assert.match(elsewhere.reason, /ran in a checkout of fd438e6c7/)
+  // A commit from before the script existed has nothing to run: one plain line, not a LOOK.
+  const absent = readSweepsResult(null, { commit, present: false })
+  assert.deepEqual([absent.ok, absent.counted], [true, 'not present at this commit (no npm run test:sweeps)'])
+  assert.equal(hasSweepsScript('{"scripts":{"test:sweeps":"MIRA_LONG_SWEEPS=1 vitest run tests/world/massif-routes.test.ts"}}'), true)
+  assert.equal(hasSweepsScript('{"scripts":{"test":"vitest run"}}'), false)
+  assert.equal(hasSweepsScript('not json'), false)
+  assert.equal(sweepsResultPath('/stable/tiers', commit), `/stable/tiers/sweeps-${commit}.json`)
+
+  // NOTE and LOOK under the summary, and a missing or failed sweep leaves the tier passing with its receipt.
+  const report = () => ({ tier: 'production', id: 'frozen-x', passed: true, checks: [{ name: 'gl-error-probe', ok: true, counted: '2/2' }], reports: [] })
+  assert.match(formatSummary({ ...report(), reports: [passed] }), /NOTE  long-sweeps\s+files 7\/7, tests 41\/41, saved .*\(report only\)/)
+  assert.match(formatSummary({ ...report(), reports: [missing] }), /LOOK  long-sweeps\s+no saved result/)
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-sweeps-'))
+  try {
+    const receipt = join(dir, 'a.json')
+    assert.equal(await finishProductionTier({ report: report(), receiptPath: receipt, savedReports: [failed], log: () => {} }), 0)
+    const written = JSON.parse(readFileSync(receipt, 'utf8'))
+    assert.equal(written.passed, true)
+    assert.deepEqual(written.reports.map((r) => [r.name, r.ok]), [['long-sweeps', false]])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the promotion reads the core browser result saved for its commit and refuses any other', () => {
+  // The fault (#1103): the ten checks run from source at a commit, so a pass for another commit, a
+  // failed run or no run at all says nothing about the build being promoted.
+  const commit = 'a54c0cbfdf8a3d775adfa91556f5eb7b232110bd'
+  const webkit = 'WebKit 26.0 (Playwright build 2227)'
+  const result = {
+    tier: 'browser-core', format: RECEIPT_FORMAT, commit, passed: true, ranAt: '2026-12-24T20:00:00.000Z',
+    expectedNames: ['galaxy', 'touch-stick'],
+    check: {
+      name: 'browser-core', ok: true, counted: '2/2 checks passed', passed: 2, expected: 2, durationS: 561,
+      scripts: { galaxy: ['chrome'], 'touch-stick': ['webkit'] },
+      ranBy: { toolsCommit: 'c0ffee1', toolsUnmodified: false, checkout: commit, unmodified: true, browsers: { chrome: CHROME, webkit }, host: 'm5' },
+    },
+  }
+  const read = readBrowserCoreResult(result, { commit })
+  assert.equal(read.ok, true)
+  assert.equal(read.expected, 2)
+  assert.deepEqual(read.ranBy.browsers, { chrome: CHROME, webkit })
+  assert.match(read.report, /read from the result saved 2026-12-24T20:00:00\.000Z on m5/)
+  // The fault (F1): toolsUnmodified was written and never read, and the commit was the file's own claim.
+  assert.match(read.report, /the tools that ran them came from a checkout with changed tracked files/)
+  const cleanTools = { ...result, check: { ...result.check, ranBy: { ...result.check.ranBy, toolsUnmodified: true } } }
+  assert.doesNotMatch(readBrowserCoreResult(cleanTools, { commit }).report, /changed tracked files/)
+  const elsewhere = { ...result, check: { ...result.check, ranBy: { ...result.check.ranBy, checkout: 'fd438e6c7' } } }
+  assert.match(readBrowserCoreResult(elsewhere, { commit }).reason, /ran in a checkout of fd438e6c7, not a54c0cbfd/)
+
+  assert.match(readBrowserCoreResult(null, { commit }).reason, /were not saved for a54c0cbfd/)
+  assert.match(readBrowserCoreResult(result, { commit: 'fd438e6c7' }).reason, /saved for a54c0cbfd.*, not fd438e6c7/)
+  const failed = { ...result, passed: false, check: { ...result.check, ok: false, counted: '1/2 checks passed', reason: 'failed: galaxy' } }
+  assert.deepEqual([readBrowserCoreResult(failed, { commit }).ok, readBrowserCoreResult(failed, { commit }).reason], [false, 'failed when it ran: failed: galaxy'])
+  // A result that claims a pass over a short count, from a modified checkout, or without its browsers.
+  assert.equal(readBrowserCoreResult({ ...result, check: { ...result.check, passed: 1 } }, { commit }).ok, false)
+  const patched = { ...result, check: { ...result.check, ranBy: { ...result.check.ranBy, unmodified: false } } }
+  assert.match(readBrowserCoreResult(patched, { commit }).reason, /changed tracked files/)
+  const unnamed = { ...result, check: { ...result.check, ranBy: { ...result.check.ranBy, browsers: {} } } }
+  assert.match(readBrowserCoreResult(unnamed, { commit }).reason, /which browsers/)
+  assert.equal(readBrowserCoreResult({ ...result, format: 1 }, { commit }).ok, false)
+
+  assert.equal(browserCoreResultPath('/stable/tiers', commit), `/stable/tiers/browser-core-${commit}.json`)
+  // Which browsers a check starts is read from what it imports, so the result can name them.
+  assert.deepEqual(browsersOfScript("import { chromium, webkit, devices } from 'playwright-core'"), ['chrome', 'webkit'])
+  assert.deepEqual(browsersOfScript("import { webkit, devices } from 'playwright-core'"), ['webkit'])
+  assert.deepEqual(browsersOfScript("import assert from 'node:assert/strict'"), [])
+})
+
+test('the production tier refuses without a saved core browser pass, and --only writes no receipt', () => {
+  // The faults (#1103): a promotion that went ahead with no core browser result for its commit, and
+  // single checks added up to a receipt nobody ran in full.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-core-'))
+  try {
+    const commit = 'a54c0cbfdf8a3d775adfa91556f5eb7b232110bd'
+    mkdirSync(join(dir, 'frozen/dist'), { recursive: true })
+    mkdirSync(join(dir, 'tiers'))
+    writeFileSync(join(dir, 'frozen/dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }))
+    const receipt = join(dir, 'tiers/frozen-a.json')
+    const { MIRA_HEAVY_DEADLINE: _d, MIRA_HEAVY_TIMEOUT_S: _t, SYN3H_HEAVY_TIMEOUT_S: _s, ...env } = process.env // rename-keep
+    const tier = () => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', join(dir, 'frozen'), '--fingerprint', 'fp-a', '--receipt', receipt, '--only', 'browser-core'], { encoding: 'utf8', env })
+
+    const missing = tier()
+    assert.equal(missing.status, 1, missing.stderr)
+    assert.match(missing.stdout, /FAIL browser-core: no saved result/)
+    assert.ok(missing.stderr.includes(`node tools/release-tiers.mjs browser-core --commit ${commit} --result ${browserCoreResultPath(join(dir, 'tiers'), commit)}`), missing.stderr)
+
+    const result = {
+      tier: 'browser-core', format: RECEIPT_FORMAT, commit, passed: true, ranAt: '2026-12-24T20:00:00.000Z', expectedNames: ['galaxy'],
+      check: { name: 'browser-core', ok: true, counted: '1/1 checks passed', passed: 1, expected: 1, durationS: 60, scripts: { galaxy: ['chrome'] },
+        ranBy: { toolsCommit: 'c0ffee1', checkout: commit, unmodified: true, browsers: { chrome: CHROME }, host: 'm5' } },
+    }
+    writeFileSync(browserCoreResultPath(join(dir, 'tiers'), commit), JSON.stringify(result))
+    const pass = tier()
+    assert.equal(pass.status, 0, pass.stderr + pass.stdout)
+    assert.match(pass.stdout, /PASS browser-core: 1\/1 checks passed/)
+    assert.equal(existsSync(receipt), false, '--only writes no receipt by itself')
+
+    writeFileSync(browserCoreResultPath(join(dir, 'tiers'), commit), JSON.stringify({ ...result, commit: 'fd438e6c7' }))
+    const other = tier()
+    assert.equal(other.status, 1)
+    assert.match(other.stdout, /FAIL browser-core: another commit/)
+
+    // The owner, 24 December 2026: "Production checks always run on your M5." Asked only to read a
+    // receipt, the tier runs nothing without one and prints the lines to run there.
+    const noReceipt = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', join(dir, 'frozen'), '--fingerprint', 'fp-a', '--receipt', receipt, '--require-receipt'], { encoding: 'utf8', env })
+    assert.equal(noReceipt.status, 1)
+    assert.match(noReceipt.stderr, /NO PRODUCTION RECEIPT for frozen-a/)
+    assert.ok(noReceipt.stderr.includes('production --frozen <frozen copy> --fingerprint fp-a --receipt <tiers>/frozen-a.json'), noReceipt.stderr)
+    assert.doesNotMatch(noReceipt.stdout, /^-- /m, 'no check started')
+
+    // A copy with one changed byte in dist gets no promotion: the receipt made on the first bytes
+    // is read for the copy as it is now, and is not its receipt. Put back, it is read again.
+    const frozen = join(dir, 'frozen')
+    const names = ['browser-core', 'gl-error-probe', 'quality-frame-cost', 'vehicle-switch-cost', 'latency-smoke', 'runtime-assets', 'reconnect-check']
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: new URL('.', import.meta.url).pathname, encoding: 'utf8' }).stdout.trim()
+    const ranBy = { toolsCommit: head, unmodified: true, host: 'm5', browsers: { chrome: CHROME } }
+    writeFileSync(receipt, JSON.stringify({
+      tier: 'production', format: RECEIPT_FORMAT, id: 'frozen-a', fingerprint: 'fp-a', content: hashFrozenCopy(frozen), passed: true, ranBy,
+      checks: names.map((name) => ({ name, ok: true, counted: 'ok', ranBy, ...(name === 'browser-core' ? { expected: 10 } : {}) })),
+    }))
+    const promote = () => spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', frozen, '--fingerprint', 'fp-a', '--receipt', receipt, '--require-receipt'], { encoding: 'utf8', env: { ...env, MIRA_HEAVY_TIMEOUT_S: '600' } })
+    const carried = promote()
+    assert.equal(carried.status, 0, carried.stderr + carried.stdout)
+    assert.match(carried.stdout, /TIER SUMMARY \(production\): PASS \(7\/7 checks/)
+    writeFileSync(join(frozen, 'dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }) + ' ')
+    const changed = promote()
+    assert.equal(changed.status, 1)
+    assert.match(changed.stdout, /is not reused: the frozen copy here is not the copy the checks ran on \(dist differs/)
+    assert.match(changed.stderr, /NO PRODUCTION RECEIPT/)
+    writeFileSync(join(frozen, 'dist/build.json'), JSON.stringify({ id: 'frozen-a', version: 'v26.12.2407', commit }))
+    rmSync(receipt)
+
+    // A receipt is for the tier as written: a full run with a probe pointed at one level is refused.
+    const narrowed = spawnSync(process.execPath, [new URL('./release-tiers.mjs', import.meta.url).pathname, 'production',
+      '--frozen', join(dir, 'frozen'), '--fingerprint', 'fp-a', '--receipt', receipt], { encoding: 'utf8', env: { ...env, MIRA_PROBE_GFX: '6' } })
+    assert.equal(narrowed.status, 2)
+    assert.match(narrowed.stderr, /changes what the checks do \(MIRA_PROBE_GFX\)/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a frozen copy is hashed from its own files, and a receipt from unknown tools is refused', () => {
+  // The faults (#1103, review): nothing tied a receipt to the bytes that were tested, and a
+  // receipt from a checkout weeks old or on another branch was as good as any.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-bytes-'))
+  try {
+    const copy = join(dir, 'copy')
+    mkdirSync(join(copy, 'dist/assets'), { recursive: true })
+    mkdirSync(join(copy, 'src'))
+    mkdirSync(join(copy, '.wrangler'))
+    writeFileSync(join(copy, 'dist/assets/a.js'), 'a')
+    writeFileSync(join(copy, 'src/main.ts'), 'm')
+    writeFileSync(join(copy, 'wrangler.toml'), 'w')
+    const first = hashFrozenCopy(copy)
+    assert.equal(first.files, 3)
+    assert.deepEqual(Object.keys(first.parts).sort(), ['dist', 'src', 'wrangler.toml'])
+    // What the checks write, and the link to another checkout's modules, are not the copy.
+    writeFileSync(join(copy, '.wrangler/state'), 'written by a check')
+    symlinkSync(join(dir, 'elsewhere'), join(copy, 'node_modules'))
+    assert.equal(hashFrozenCopy(copy).hash, first.hash)
+    writeFileSync(join(copy, 'dist/assets/a.js'), 'b')
+    const second = hashFrozenCopy(copy)
+    assert.notEqual(second.hash, first.hash)
+    assert.equal(describeContentDifference(first, second), 'dist differs; 3 files then, 3 here')
+    rmSync(join(copy, 'src'), { recursive: true })
+    assert.match(describeContentDifference(first, hashFrozenCopy(copy)), /src is missing here; 3 files then, 2 here/)
+
+    const repo = join(dir, 'repo')
+    mkdirSync(join(repo, 'tools'), { recursive: true })
+    const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' })
+    git('init', '-q')
+    writeFileSync(join(repo, 'tools/check.mjs'), 'strict\n')
+    writeFileSync(join(repo, 'notes.md'), 'one\n')
+    git('add', 'tools/check.mjs', 'notes.md')
+    git('commit', '-q', '-m', 'one')
+    const made = git('rev-parse', 'HEAD').stdout.trim()
+    assert.deepEqual(receiptTools({ ranBy: { toolsCommit: made } }, repo), { ok: true, look: '' })
+    writeFileSync(join(repo, 'notes.md'), 'two\n')
+    git('commit', '-q', '-am', 'notes only')
+    assert.equal(receiptTools({ ranBy: { toolsCommit: made } }, repo).look, '', 'a change outside the checks is nothing to read')
+    writeFileSync(join(repo, 'tools/check.mjs'), 'stricter\n')
+    git('commit', '-q', '-am', 'the check changed')
+    assert.match(receiptTools({ ranBy: { toolsCommit: made } }, repo).look, new RegExp(`LOOK  receipt tools\\s+made by the tools at ${made.slice(0, 9)}; 1 file that make the checks differ from this checkout: tools/check\\.mjs`))
+    // What the checks ARE refuses: the core list, a file it names, one of the tier's own files.
+    mkdirSync(join(repo, 'ops'))
+    mkdirSync(join(repo, 'tests/ui'), { recursive: true })
+    writeFileSync(join(repo, 'ops/browser-core.json'), '["galaxy"]\n')
+    writeFileSync(join(repo, 'tests/ui/galaxy.mjs'), 'one\n')
+    writeFileSync(join(repo, 'tests/ui/other.mjs'), 'one\n')
+    writeFileSync(join(repo, 'tools/gl-error-probe.mjs'), 'one\n')
+    git('add', 'ops/browser-core.json', 'tests/ui/galaxy.mjs', 'tests/ui/other.mjs', 'tools/gl-error-probe.mjs')
+    git('commit', '-q', '-m', 'checks')
+    const withChecks = git('rev-parse', 'HEAD').stdout.trim()
+    const after = (file, text) => { writeFileSync(join(repo, file), text); git('commit', '-q', '-am', file); return receiptTools({ ranBy: { toolsCommit: withChecks } }, repo) }
+    const helper = after('tests/ui/other.mjs', 'two\n')
+    assert.equal(helper.ok, true, 'a tests/ui file the list does not name is a LOOK')
+    assert.match(helper.look, /tests\/ui\/other\.mjs/)
+    const namedFile = after('tests/ui/galaxy.mjs', 'two\n')
+    assert.deepEqual([namedFile.ok, namedFile.reason], [false, `it was made at ${withChecks.slice(0, 9)} for other checks than this checkout's: tests/ui/galaxy.mjs changed since`])
+    assert.match(after('tools/gl-error-probe.mjs', 'two\n').reason, /tests\/ui\/galaxy\.mjs, tools\/gl-error-probe\.mjs changed since/)
+    assert.match(after('ops/browser-core.json', '["galaxy","other"]\n').reason, /ops\/browser-core\.json/)
+    assert.equal(TIER_FILES.includes('tools/release-tiers.mjs'), true)
+    const unknown = receiptTools({ ranBy: { toolsCommit: '0123456789abcdef0123456789abcdef01234567' } }, repo)
+    assert.deepEqual([unknown.ok, unknown.reason], [false, 'the tools that made it are at 012345678, which this repository does not have'])
+    assert.equal(receiptTools({ ranBy: {} }, repo).ok, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a checkout with a changed tracked file is not unmodified, and an untracked file does not count', () => {
+  // The fault (#1103): six patched check files left the same receipt as a clean checkout.
+  const dir = mkdtempSync(join(tmpdir(), 'mira-tier-checkout-'))
+  try {
+    const git = (...args) => spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8' })
+    git('init', '-q')
+    writeFileSync(join(dir, 'check.mjs'), 'export const ok = true\n')
+    git('add', 'check.mjs')
+    assert.equal(git('commit', '-q', '-m', 'one').status, 0)
+    const clean = checkoutState(dir)
+    assert.equal(clean.unmodified, true)
+    assert.match(clean.commit, /^[0-9a-f]{40}$/)
+    writeFileSync(join(dir, 'node_modules.note'), 'untracked')
+    assert.equal(checkoutState(dir).unmodified, true)
+    writeFileSync(join(dir, 'check.mjs'), 'export const ok = "patched"\n')
+    assert.deepEqual(checkoutState(dir), { commit: clean.commit, unmodified: false, changed: ['check.mjs'] })
+    assert.equal(checkoutState(join(dir, 'missing')).unmodified, false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('release.sh wires beta tier before Freeze, beta live summary before BETA OK, and production tier before Deploy', () => {
@@ -268,8 +773,32 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
   assert.ok(at('run_tier beta') < at('# --- Freeze'))
   assert.ok(at('summarize-beta-live') > at('tools/domain.sh check beta.mira.cc'))
   assert.ok(at('summarize-beta-live') < at('echo "BETA OK:'))
-  assert.ok(at('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
-  assert.ok(at('run_tier production') < at('# --- Deploy'))
+  const last = (needle) => release.lastIndexOf(needle)
+  assert.ok(last('run_tier production') > at('need_secrets wrangler.toml syn3h')) // rename-keep
+  assert.ok(last('run_tier production') < at('# --- Deploy'))
+  // The fault (#1103, review): a promotion pointed ../Syn3h-stable/current at the new build and
+  // then stopped for a missing receipt, leaving `current` on a build production does not serve.
+  // The receipt is read, and the fingerprint compared with the beta's, before the link moves.
+  const link = at('ln -sfn "$ID" ../Syn3h-stable/current')
+  assert.ok(at('--require-receipt') > 0 && at('--require-receipt') < link)
+  assert.ok(at('changed since it shipped as a beta') < link)
+  assert.ok(at('MIRA_TIER_FORCE=1 discards a receipt') < link, 'a forced promotion is refused in words, not ignored')
+  assert.match(release, /a direct release would run the production checks on this machine/)
+  // The core browser checks belong to the beta cut (#1103), after the beta is recorded and never as
+  // something that can take it down; they run on this machine only when a reason is named (#1050).
+  assert.ok(at('browser-core --commit $COMMIT_FULL --result') > at('>> release-notes/betas.tsv'))
+  // The fault (F3): the optional run on this machine sat before BETA OK, so a live beta said nothing for ten minutes.
+  assert.ok(at('if $CORE_LINE "$CORE_RESULT"') > at('echo "BETA OK:'))
+  // A promotion reads the M5's receipt and runs the production checks here only for a named reason.
+  assert.match(release, /if \[ -z "\$\{MIRA_PRODUCTION_TIER_ON_MAC:-\}" \]; then\n {4}_tier_m5=1/)
+  assert.match(release, /The production checks will run on this machine \(MIRA_PRODUCTION_TIER_ON_MAC=\$MIRA_PRODUCTION_TIER_ON_MAC\)/)
+  assert.match(release, /if \[ -z "\$STUB" \] && \[ -n "\$\{MIRA_BROWSER_CORE_ON_MAC:-\}" \]; then/)
+  assert.ok(!/CORE_LINE "\$CORE_RESULT".*\|\| fail/.test(release), 'a failed core browser run must not fail the beta')
+  // The long sweeps: release.sh only prints the line to queue, after BETA OK, and says so when the
+  // commit has no such script. It never runs them itself.
+  assert.ok(at('release-tiers.mjs sweeps --commit $COMMIT_FULL --result <file>') > at('echo "BETA OK:'))
+  assert.match(release, /are not present at \$COMMIT: nothing to queue/)
+  assert.ok(!/^\s*(?:node tools\/release-tiers\.mjs sweeps|npm run test:sweeps)/m.test(release), 'release.sh must not run the sweeps')
   assert.ok(at('# --- Deploy') < at('\n  DEPLOYED=1\n'))
   // The unit suite runs on Nexus (#1050). The machine goes quiet only when something does run here, and
   // the function it calls is defined by then.
@@ -312,6 +841,56 @@ test('release.sh wires beta tier before Freeze, beta live summary before BETA OK
     assert.equal(skipRun.status, 0)
     assert.match(skipRun.stderr, /MIRA_SKIP_TIER=1 skipped/)
     assert.equal(readFileSync(calls, 'utf8'), '')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a promotion that is refused moves nothing, and MIRA_SKIP_TIER cannot skip its receipt', () => {
+  // The faults (#1103): MIRA_SKIP_TIER=1 let a promotion through with no receipt, and a promotion
+  // stopped for a missing receipt left ../Syn3h-stable/current on a build production does not serve.
+  const release = readFileSync(new URL('./release.sh', import.meta.url), 'utf8')
+  const start = release.indexOf('elif [ -n "$PROMOTE" ]; then\n  # No build:')
+  const end = release.indexOf('\nelse\necho "Freezing', start)
+  assert.ok(start > 0 && end > start)
+  const body = `fail() { echo "$*" >&2; exit 1; }\nrun_tier() { echo "run_tier $*"; [ -f "../Syn3h-stable/tiers/$ID.json" ] || fail "production test tier failed"; }\n_tier_m5=""\nif false; then :\n${release.slice(start, end)}\nfi\n` // rename-keep
+  const dir = mkdtempSync(join(tmpdir(), 'mira-promote-'))
+  try {
+    const repo = join(dir, 'repo'), stable = join(dir, 'Syn3h-stable') // rename-keep
+    mkdirSync(join(repo, 'release-notes'), { recursive: true })
+    mkdirSync(join(repo, 'bin'))
+    mkdirSync(join(stable, 'tiers'), { recursive: true })
+    mkdirSync(join(stable, 'old'))
+    mkdirSync(join(stable, 'new'))
+    symlinkSync('old', join(stable, 'current'))
+    writeFileSync(join(repo, 'release-notes/betas.tsv'), 'v1\tm-1\tc\tt\tnew\tfp-new\n')
+    writeFileSync(join(repo, 'bin/node'), '#!/bin/sh\necho fp-new\n', { mode: 0o755 })
+    const promote = (extra) => spawnSync('/bin/sh', ['-eu', '-c', body], {
+      cwd: repo, encoding: 'utf8',
+      env: { PATH: `${join(repo, 'bin')}:${process.env.PATH}`, PROMOTE: '1', PROMOTE_ID: 'new', DEST: join(stable, 'new'), CALVER: 'v1', MILESTONE: 'm-1', COMMIT: 'c', APPROVAL: 'ship it', ...extra },
+    })
+    const current = () => spawnSync('readlink', [join(stable, 'current')], { encoding: 'utf8' }).stdout.trim()
+
+    const skipped = promote({ MIRA_SKIP_TIER: '1' })
+    assert.notEqual(skipped.status, 0)
+    assert.match(skipped.stderr, /MIRA_SKIP_TIER=1 is refused on a promotion/)
+    assert.equal(current(), 'old')
+    // Named as the way to run the checks here, the override does not bring the skip back.
+    assert.notEqual(promote({ MIRA_SKIP_TIER: '1', MIRA_PRODUCTION_TIER_ON_MAC: 'the M5 is away' }).status, 0)
+    assert.equal(current(), 'old')
+
+    const noReceipt = promote({})
+    assert.notEqual(noReceipt.status, 0)
+    assert.match(noReceipt.stdout, /run_tier production .* --require-receipt/)
+    assert.equal(current(), 'old', 'a promotion without a receipt leaves current where it was')
+    const forced = promote({ MIRA_TIER_FORCE: '1' })
+    assert.match(forced.stderr, /MIRA_TIER_FORCE=1 discards a receipt/)
+    assert.equal(current(), 'old')
+
+    writeFileSync(join(stable, 'tiers/new.json'), '{}')
+    const read = promote({})
+    assert.equal(read.status, 0, read.stderr)
+    assert.equal(current(), 'new')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

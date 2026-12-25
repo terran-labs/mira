@@ -555,8 +555,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   rule", #1025).** The build carries five GLB files, 476.1 KiB in all. None is in the startup files.
   A new one needs the owner's approval naming it. The game requests the shared Omega file and one body
   when it builds an Omega (`src/vehicles/omega/stockBase.ts`). Entry preparation covers the standard
-  body. The Behemoth and Leviathan bodies are fetched and mounted the first time one appears in play,
-  outside that preparation, and what the mount costs is unmeasured (#1025).
+  body and the body of every truck already in the room, waiting up to 8 seconds
+  (`src/vehicles/unseenBody.ts`). A Behemoth or Leviathan first met later is fetched in play, and its
+  body mounts only while the truck cannot be seen (`Vehicle.whenUnseen`,
+  `tests/vehicles2/unseen-body-mount-1025.test.ts`): the player keeps the truck they have until the new
+  one is whole, and another player's truck is out of the scene until its body is ready.
+  Measured on a Pixel 11 Pro in Chrome, Alpine, Medium with Auto, 24 December 2026: around the player's
+  own first switch the longest frame was 50 to 63 ms, against 39 to 49 ms when the body mounted in view,
+  and no shader or pipeline was built (`b35fa2175` against `f68fc3fda`, results on #1025).
 
   | File, before its content hash | Size | Source |
   |---|---:|---|
@@ -711,8 +717,10 @@ Enforced today, so a change need not re-prove it:
 - `tools/gl-error-probe.mjs`, in the production tier: no GL errors and no builds in view
   through loading, play, a quality change down and up, four bots arriving and a vehicle switch
   (section 6).
-- `tools/quality-frame-cost.mjs`, in the production tier: the frame-cost table for all six
-  levels on both backends finishes with zero GL errors. Its timings are reported, not gated
+- `tools/quality-frame-cost.mjs`, in the production tier: all six levels on both backends. A
+  page error or a WebGL error at any level fails the tier; the frame-cost table from the same
+  run is a report (the owner, 24 December 2026, `#1103`). Timings taken while the one-minute
+  load is above the machine's core count read `LOOK` as unmeasured and stop nothing
   (`ops/RELEASE-PERFORMANCE.md`: frame cost is reported for reference, and releases proceed
   regardless).
 - `tools/living-docs.mjs check`, in `tools/release.sh`: the tables in section 3 match the code.

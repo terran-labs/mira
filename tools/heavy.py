@@ -1098,6 +1098,15 @@ while True:
         signal.signal(signal.SIGTERM, forward)
         signal.signal(signal.SIGINT, forward)
         try:
+            # Tell the job when it will be stopped (an epoch second), so one that needs longer can refuse
+            # to start instead of being cut short (tools/release-tiers.mjs, #1103). An earlier deadline
+            # inherited from an outer wrapper stands.
+            if TIMEOUT_S > 0:
+                try:
+                    outer = float(os.environ.get('MIRA_HEAVY_DEADLINE') or 'inf')
+                except ValueError:
+                    outer = float('inf')
+                os.environ['MIRA_HEAVY_DEADLINE'] = f'{min(started + TIMEOUT_S, outer):.0f}'
             child = subprocess.Popen(['nice', '-n', '10', *sys.argv[1:]],
                                      start_new_session=True, pass_fds=(lock.fileno(),))
             # A signal can arrive inside Popen before it returns the child handle.

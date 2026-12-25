@@ -11,6 +11,7 @@
 #   MIRA_HEAVY_NEEDS_MAC=shader-probe tools/heavy.sh node tools/gl-error-probe.mjs ...
 #   tools/heavy.sh status      who holds each slot, for how long, and who waits (takes no slot)
 #
+# The job sees MIRA_HEAVY_DEADLINE, the epoch second at which it will be stopped (#1103).
 # A job is stopped after MIRA_HEAVY_TIMEOUT_S seconds (default 1800; 0 for none): its own process
 # group only, with the slot freed and a line in heavy.log in the slot folder.
 #

@@ -109,6 +109,10 @@ fi
 # to production, so it needs an explicit reason (a recorded exception from the Foreman).
 if [ -z "$MODE" ] || [ "$MODE" = "--immediate" ]; then
   [ -n "${MIRA_DIRECT_RELEASE:-}" ] || { echo "release.sh: production releases go through --beta, then --promote with the owner's approval (ops/RELEASE.md). Set MIRA_DIRECT_RELEASE=<reason> only on the Foreman's explicit word." >&2; exit 2; }
+  # A direct release freezes a new build in this run, so no receipt from the M5 can exist for it.
+  # The owner's rule holds here too: the checks run on this machine only for a named reason.
+  [ -z "${MIRA_SKIP_TIER:-}" ] || { echo "release.sh: MIRA_SKIP_TIER=1 is refused on a release to production: it would ship with no production check at all." >&2; exit 2; }
+  [ -n "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ] || { echo "release.sh: a direct release would run the production checks on this machine, and they always run on the M5 (ops/RELEASE.md). Ship a beta and promote it, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> on the coordinator's word." >&2; exit 2; }
 fi
 STUB="${MIRA_RELEASE_STUB:-}"; [ -z "$DRY" ] || STUB=""
 # Served locally (a dry run or a stub) there is no R2, so the frozen checks look at this release alone.
@@ -299,6 +303,7 @@ fi
 # unit suite, smoke tests and public checks, and first waits (at most ten minutes, before the deploy, never
 # after it) for one already running; typechecks and named unit tests go on. Never fails a release.
 machine() { [ -z "${MIRA_RELEASE_SLOT:-}" ] || python3 tools/heavy.py phase "$1" || true; }
+_tier_m5=""
 
 if [ -n "$BETA" ] && [ -z "$RESUME" ]; then
   # A beta's typecheck, unit suite and tool tests run on Nexus, not here (#1050; the owner, 24 December
@@ -323,6 +328,27 @@ if [ -n "$RESUME" ]; then
 elif [ -n "$PROMOTE" ]; then
   # No build: the beta's frozen copy, its versions list and its .assetsignore as they were shipped.
   ID="$PROMOTE_ID"
+  # MIRA_SKIP_TIER is for a beta, whose suite ran elsewhere on the exact commit. On a promotion it
+  # would ship with no receipt at all, so it is refused (the coordinator, 24 December 2026).
+  [ -z "${MIRA_SKIP_TIER:-}" ] || fail "MIRA_SKIP_TIER=1 is refused on a promotion: production checks always run on the M5 and the promotion reads their receipt. The only way past the receipt is MIRA_PRODUCTION_TIER_ON_MAC=<reason>, on the coordinator's word."
+  # Everything that can refuse this promotion is asked first, so a refusal leaves nothing changed
+  # (#1103): ../Syn3h-stable/current still names what production serves.
+  FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"
+  echo "Fingerprint: $FINGERPRINT"
+  _tested="$(awk -F '\t' -v id="$PROMOTE_ID" '$5 == id { f = $6 } END { print f }' release-notes/betas.tsv)"
+  [ -n "$_tested" ] || fail "release-notes/betas.tsv has no fingerprint for $PROMOTE_ID: it cannot be shown to be what the owner tested"
+  [ "$_tested" = "$FINGERPRINT" ] || fail "$PROMOTE_ID changed since it shipped as a beta (fingerprint $_tested then, $FINGERPRINT now): nothing promoted. Ship a new beta."
+  echo "Fingerprint matches the beta the owner tested."
+  # The owner, 24 December 2026: "Production checks always run on your M5." A promotion reads the
+  # receipt carried from there, which names the bytes of the copy it was made on, and runs none of
+  # the checks on this machine unless MIRA_PRODUCTION_TIER_ON_MAC names a reason.
+  if [ -z "${MIRA_PRODUCTION_TIER_ON_MAC:-}" ]; then
+    _tier_m5=1
+    [ -z "${MIRA_TIER_FORCE:-}" ] || fail "MIRA_TIER_FORCE=1 discards a receipt, and a promotion only reads the one made on the M5: make a new receipt there, or name MIRA_PRODUCTION_TIER_ON_MAC=<reason> to run the checks here"
+    run_tier production --frozen "$DEST" --fingerprint "$FINGERPRINT" --receipt "../Syn3h-stable/tiers/$ID.json" --require-receipt
+  else
+    echo "The production checks will run on this machine (MIRA_PRODUCTION_TIER_ON_MAC=$MIRA_PRODUCTION_TIER_ON_MAC)."
+  fi
   ln -sfn "$ID" ../Syn3h-stable/current
   echo "Promoting the frozen copy $ID ($CALVER, $MILESTONE $COMMIT) unchanged; approved as \"$APPROVAL\""
 else
@@ -342,19 +368,13 @@ printf '*.map\n' > "$DEST/dist/.assetsignore"
 node tools/frozen-versions.mjs prepare "$DEST" "$CALVER" || fail "could not prepare the frozen versions list"
 fi
 echo "Frozen copy: $DEST"
-if [ -n "$BETA" ] || [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
+if [ -z "$PROMOTE" ] && { [ -n "$BETA" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; }; then
   FINGERPRINT="$(node tools/frozen-fingerprint.mjs hash "$DEST")" || fail "could not fingerprint $DEST"
   echo "Fingerprint: $FINGERPRINT"
 fi
 if [ -n "$RESUME" ]; then
   [ "$RESUME_FP" = "$FINGERPRINT" ] || fail "$RESUME_ID fingerprints as $FINGERPRINT, not the $RESUME_FP it was deployed with: nothing resumed"
   echo "Fingerprint matches the copy deployed to staging."
-fi
-if [ -n "$PROMOTE" ]; then
-  _tested="$(awk -F '\t' -v id="$PROMOTE_ID" '$5 == id { f = $6 } END { print f }' release-notes/betas.tsv)"
-  [ -n "$_tested" ] || fail "release-notes/betas.tsv has no fingerprint for $PROMOTE_ID: it cannot be shown to be what the owner tested"
-  [ "$_tested" = "$FINGERPRINT" ] || fail "$PROMOTE_ID changed since it shipped as a beta (fingerprint $_tested then, $FINGERPRINT now): nothing promoted. Ship a new beta."
-  echo "Fingerprint matches the beta the owner tested."
 fi
 # Secrets, before any deploy. A beta needs them on staging (it deploys there) and only warns about
 # production, which gets a new secret in the same minute as the promote (setting one redeploys the
@@ -588,8 +608,43 @@ else
         printf 'VOICE CHECK FAILED on %s. The beta stands; tell the coordinator (log: %s).\n' "$BETA_URL" "$LOG-beta-voice.log" >&2
       fi
     fi
+    # The ten core browser checks (ops/browser-core.json) belong to the beta cut (#1103): the
+    # promotion reads their saved result for this exact commit and refuses without a pass. They are
+    # about ten minutes of Chrome and WebKit, so they do not run on this machine (#1050) unless
+    # MIRA_BROWSER_CORE_ON_MAC names a reason, and then only after BETA OK is printed: the line to run
+    # on the M5 is printed under it. Never fatal: the beta is live and recorded by now.
+    CORE_RESULT="../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json"
+    CORE_LINE="node tools/release-tiers.mjs browser-core --commit $COMMIT_FULL --result"
     echo
     echo "BETA OK: $CALVER ($MILESTONE $COMMIT), frozen as $ID, is live at $BETA_URL. Production was not touched."
+    CORE_DONE=""
+    if [ -z "$STUB" ] && [ -n "${MIRA_BROWSER_CORE_ON_MAC:-}" ]; then
+      echo "Running the core browser checks on this machine (MIRA_BROWSER_CORE_ON_MAC=$MIRA_BROWSER_CORE_ON_MAC), about ten minutes..."
+      if $CORE_LINE "$CORE_RESULT" >"$LOG-beta-browser-core.log" 2>&1; then
+        CORE_DONE=1
+        grep -E '^TIER SUMMARY|SUBSTITUTED BROWSER|^Result written' "$LOG-beta-browser-core.log" || true
+      else
+        tail -20 "$LOG-beta-browser-core.log" >&2 || true
+        printf 'CORE BROWSER CHECKS FAILED for %s. The beta stands; a promotion refuses until they pass (log: %s).\n' "$COMMIT" "$LOG-beta-browser-core.log" >&2
+      fi
+    fi
+    if [ -z "$CORE_DONE" ]; then
+      echo "Before a promotion, the core browser checks must pass for this commit. Run them on the M5 (Chrome and WebKit installed, heavy work allowed):"
+      echo "  $CORE_LINE <file>"
+      echo "then put the result here as $CORE_RESULT (the promotion refuses without it)."
+    fi
+    echo "The production checks run on the M5 too, ahead of the promotion, on a copy of $ID:"
+    echo "  node tools/release-tiers.mjs production --frozen <copy of $ID> --fingerprint ${FINGERPRINT:-<fingerprint>} --receipt <file>"
+    echo "Read its LOOK lines, then put the receipt here as ../Syn3h-stable/tiers/$ID.json (the promotion reads it and runs none of them)."
+    # The long sweeps (npm run test:sweeps, #1103) are never run here and never stop anything: the
+    # promotion prints their saved result for this commit as a report line.
+    if git show "$COMMIT_FULL:package.json" 2>/dev/null | grep -q '"test:sweeps"'; then
+      echo "The long sweeps are a report at promotion. Queue them for this commit where heavy work is allowed:"
+      echo "  node tools/release-tiers.mjs sweeps --commit $COMMIT_FULL --result <file>"
+      echo "then put the result here as ../Syn3h-stable/tiers/sweeps-$COMMIT_FULL.json."
+    else
+      echo "The long sweeps (npm run test:sweeps) are not present at $COMMIT: nothing to queue."
+    fi
     echo "Promote only on the owner's approval of $CALVER in their own words:"
     echo "  tools/release.sh <n> \"$NOTE\" --promote $ID --approved $CALVER --approval \"<their words>\""
     exit 0
@@ -605,7 +660,16 @@ else
   if [ -n "$PROMOTE" ] || [ -n "${MIRA_DIRECT_RELEASE:-}" ]; then
     machine running
     _tier_receipt="../Syn3h-stable/tiers/$ID.json"
-    if [ -n "${MIRA_TIER_FORCE:-}" ]; then
+    if [ -z "$PROMOTE" ] && [ -z "$STUB" ] && [ -z "${MIRA_SKIP_TIER:-}" ]; then
+      # A direct release was never a beta, so nothing saved its core browser checks: run them now.
+      node tools/release-tiers.mjs browser-core --commit "$COMMIT_FULL" --result "../Syn3h-stable/tiers/browser-core-$COMMIT_FULL.json" \
+        || fail "the core browser checks failed (production untouched)"
+    fi
+    # A promotion without MIRA_PRODUCTION_TIER_ON_MAC has read the M5's receipt already, before
+    # anything was changed (the Freeze step above).
+    if [ -n "$_tier_m5" ]; then
+      :
+    elif [ -n "${MIRA_TIER_FORCE:-}" ]; then
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt" --force
     else
       run_tier production --frozen "$DEST" --fingerprint "${FINGERPRINT:-}" --receipt "$_tier_receipt"
