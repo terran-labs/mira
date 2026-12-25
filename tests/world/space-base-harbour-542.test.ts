@@ -64,7 +64,10 @@ describe('Trade Wind Harbour', () => {
 
   it('stands on a dry beach over a lagoon a vehicle can leave', () => {
     const recipe = lobbyOrbitPlanets().find(p => p.id === 'archipelago')!
-    const data = generateTerrain(canonicalSeed('archipelago'), { ...settingsForRecipe(recipe), spaceBases: 2 })
+    let words = 0
+    const data = generateTerrain(canonicalSeed('archipelago'), { ...settingsForRecipe(recipe), spaceBases: 2 }, { onPass: name => { if (name === 'spaceBases') words++ } })
+    // A page that hears nothing for six seconds makes the world itself, frozen. The beach has a search of its own.
+    expect(words, 'reports from the search for a beach').toBeGreaterThan(50)
     const site = data.spaceBases?.[0]
     expect(site?.archetype).toBe('tropic-harbour')
     const plan = site!.plan!, s = new HeightSampler(data)

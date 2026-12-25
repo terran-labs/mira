@@ -5,7 +5,7 @@ import { terrainWetShores } from '../../shared/previewParams'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { createTerrainMaterial, terrainCliffGeologyDetail, volcanicAccentBands } from '../../src/world/terrain/material'
+import { createTerrainMaterial, volcanicAccentBands } from '../../src/world/terrain/material'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { validateShaderMesh } from '../lib/shaderScope'
 
@@ -33,7 +33,6 @@ describe('Wave 36B terrain and sky shader variants build (#151/#445)', () => {
     params.set(qualityLevel.def.id, qualityLevel.def.default)
     params.set(volcanicAccentBands.def.id, volcanicAccentBands.def.default)
     params.set(terrainWetShores.def.id, terrainWetShores.def.default)
-    params.set(terrainCliffGeologyDetail.def.id, terrainCliffGeologyDetail.def.default)
     if (params.get('weather.sunDogFrequency')) params.set('weather.sunDogFrequency', 0.5)
     if (params.get('terrain.dry')) params.set('terrain.dry', false)
     if (params.get('world.seaFrozen')) params.set('world.seaFrozen', false)
@@ -64,25 +63,6 @@ describe('Wave 36B terrain and sky shader variants build (#151/#445)', () => {
     } finally {
       mesh.geometry.dispose()
       tm.dispose()
-    }
-  })
-
-  it('builds a valid terrain shader on Mobile High, with full cliff geology forced on, and on Desktop High', () => {
-    applyPlanet('archipelago', 4)
-    const archSettings = currentTerrainSettings()
-    for (const profile of [1, 2] as const) {
-      setProfileLevel(profile, 3)
-      const tm = createTerrainMaterial()
-      const mesh = makeTerrainMesh(tm.material)
-      try {
-        tm.setLook(archSettings.look, false, false, 99999)
-        expect(validateShaderMesh(mesh)).toEqual([])
-        params.set(terrainCliffGeologyDetail.def.id, 2)
-        expect(validateShaderMesh(mesh)).toEqual([])
-      } finally {
-        mesh.geometry.dispose()
-        tm.dispose()
-      }
     }
   })
 

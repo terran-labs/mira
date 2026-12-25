@@ -34,7 +34,8 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
 import type { NetClient } from '../net'
@@ -181,7 +182,7 @@ import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
-import { wrapDelta } from '../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { controlTips, disableContextTips } from './help/params'
 import './help/help.css'
 import { startHudReveal } from './hudReveal'
@@ -365,6 +366,8 @@ const heading = (text: string) => `<h2 tabindex="-1">${text}</h2>`
 export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
+  /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly livePhotoActive?: boolean
@@ -1961,7 +1964,7 @@ export class Shell implements System {
     this.syncWorldBiome(galaxyId.split('~')[0])
     const timeOfDay = automatic || this.invited ? undefined : (capturedTime ?? this.lobbySolarHour(currentPlanet().id))
     this.unlockAudio()
-    const join = () => { this.begin(); this.onPlay?.({ timeOfDay, automatic }) }
+    const join = () => { this.begin(automatic); this.onPlay?.({ timeOfDay, automatic }) }
     if (descend && this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches) { void this.descent(galaxyId, join); return }
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
@@ -1975,8 +1978,11 @@ export class Shell implements System {
     void this.audio.unlock().catch(() => this.toast('Audio is unavailable. You can still play.'))
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
-  private begin(): void {
+  private begin(automatic = false): void {
     longFrames.event('Join world')
+    // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
+    // by itself does not: Reload still takes them to what they asked for.
+    if (!automatic) forgetNewerWorld()
     // Play has begun: from here the cursor request made at the entering gesture (if any) is
     // judged like any other.
     this.enteringByGesture = false
@@ -2454,9 +2460,12 @@ export class Shell implements System {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
     if (!self || !camera) { this.descentTop = undefined; return () => {} }
+    // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
+    const lens = camera.linkLens, size = ground?.wrapSize ?? 0
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
+      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size) } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
@@ -2620,12 +2629,15 @@ export class Shell implements System {
   /** The room line in the bottom stack (a full room, a parallel universe): see showRoomNotice. */
   private roomNotice?: HTMLElement
   private roomNoticeTimer?: ReturnType<typeof setTimeout>
+  /** Waiting for a sign that the player is there to read the notice (showRoomNotice, untilSeen). */
+  private roomNoticeSeen?: AbortController
   /**
    * One calm line about where the player is, with round pills, in the bottom stack (bottom-stack.css,
    * order 0: the top of the column, so nothing already there moves). It fades in, stays 20 seconds
-   * and goes; the Players card keeps the same actions (setUniverse).
+   * and goes; the Players card keeps the same actions (setUniverse). With `untilSeen` the 20 seconds
+   * start at the player's next move, press or key, so someone away from the screen still reads it (#988).
    */
-  showRoomNotice(text: string, actions: { label: string; run(): void }[]): void {
+  showRoomNotice(text: string, actions: { label: string; run(): void }[], untilSeen = false): void {
     const notice = this.roomNotice ??= document.createElement('aside')
     notice.className = 'room-notice'
     notice.setAttribute('role', 'status')
@@ -2641,8 +2653,15 @@ export class Shell implements System {
     }
     if (notice.parentElement !== this.bottomStack) this.bottomStack.append(notice)
     notice.hidden = false
-    clearTimeout(this.roomNoticeTimer)
-    this.roomNoticeTimer = setTimeout(() => { notice.hidden = true }, 20000)
+    // The lobby's player count steps aside while the notice stands over it (room-notice.css).
+    this.element.classList.add('has-room-notice')
+    clearTimeout(this.roomNoticeTimer); this.roomNoticeSeen?.abort()
+    const expire = () => { this.roomNoticeTimer = setTimeout(() => { notice.hidden = true; this.element.classList.remove('has-room-notice') }, 20000) }
+    if (!untilSeen) { expire(); return }
+    const seen = this.roomNoticeSeen = new AbortController()
+    for (const type of ['pointermove', 'pointerdown', 'keydown']) {
+      window.addEventListener(type, () => { seen.abort(); expire() }, { capture: true, passive: true, signal: seen.signal })
+    }
   }
   /**
    * The Players card's room block. In the public room: Enter a parallel universe and
@@ -3683,6 +3702,8 @@ export class Shell implements System {
       // Read again: another tab may have deleted or changed the record after rendering it.
       const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
+      // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
+      if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
@@ -5805,8 +5826,10 @@ export class Shell implements System {
       : seconds === null ? 'You cannot return to it.'
       : `You can return in ${seconds >= 3600 ? `${formatInt(Math.round(seconds / 3600))} hours` : `${formatInt(Math.max(1, Math.round(seconds / 60)))} minutes`}.`
     this.playerPanel?.close(false)
-    this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [])
+    this.showRoomNotice(`You were ejected from this world by ${by}. ${when}`, [], true)
     if (this.started) {
+      // As in answerExit: the pause ends first, or the lobby opens under the pause veil (#988).
+      if (this.userPaused) { if (this.pauseControl) this.pauseControl.resume('user'); else this.applyPause(false, null) }
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
@@ -6167,7 +6190,7 @@ export class Shell implements System {
     this.pauseFade?.cancel()
     this.whisper(false)
     this.biomeEntryPending?.abort(); this.biomeEntryPending = undefined
-    clearTimeout(this.roomNoticeTimer); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
+    clearTimeout(this.roomNoticeTimer); this.roomNoticeSeen?.abort(); clearTimeout(this.shotTimer); clearTimeout(this.tipsFade); clearTimeout(this.livePhotoStatusTimer)
     this.livePhotoSession?.abort(); this.livePhotoSession = undefined
     if (this.twinChooser?.open) this.closeTwinChooser(false)
     if (this.vehicleSwitcher?.open) this.vehicleSwitcher.close()

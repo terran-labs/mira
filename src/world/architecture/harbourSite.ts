@@ -131,6 +131,8 @@ export function fitHarbourSite(
   reachable: (x: number, z: number) => boolean = () => true,
   joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
   opens?: Opens,
+  /** Told at every row of beach and every pose checked in full, for the same reason as in `fitFeaturedSite` (#1119). */
+  working?: () => void,
 ) {
   const { size } = sampler.data
   const limit = size / 2 - 60
@@ -159,6 +161,7 @@ export function fitHarbourSite(
     const asked = Array.from({ length: STRIDE }, (_, i) => footprint.filter((_, j) => j % STRIDE === i)).flat()
     const sites: { x: number; z: number; yaw: number; score: number }[] = []
     for (let x = -limit; x <= limit; x += 16) {
+      working?.()
       for (let z = -limit; z <= limit; z += 16) {
         const h = sampler.heightAt(x, z) - sea
         if (h < 1.2 || h > (minWet ? 9 : 60) || !free(x, z) || !reachable(x, z)) continue
@@ -189,6 +192,7 @@ export function fitHarbourSite(
     }
     sites.sort((a, b) => a.score - b.score)
     for (const { x, z, yaw } of audit ? sites : sites.slice(0, FULL_CHECKS)) {
+      working?.()
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]
       // Level the court just proud of the beach, whatever small dune the sample stood on.

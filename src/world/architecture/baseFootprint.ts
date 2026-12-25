@@ -1,13 +1,12 @@
 /**
- * Where a space base actually stands (#542).
+ * Where a space base actually stands (#542, #1200).
  *
- * Plants, rocks and other scenery used to keep clear of one disc as wide as the whole base and
- * its graded ground, so every base sat in a bald circle, up to 670 m across where a district had
- * been fitted. A fitted base knows its own plan. This lists the ground it really occupies, as
- * world-space discs: decks, domes, rooms, spires, the plinth, and each road as a string of discs
- * along its centreline. Everything between them is free for the planet to grow back into.
+ * A base used to be one solid disc as wide as itself to everything that asked. A fitted base knows
+ * its own plan. This lists the ground it really occupies, as world-space discs: decks, domes, rooms,
+ * spires, the plinth, and each road as a string of discs along its centreline. Everything between
+ * them is open ground.
  *
- * Only scenery reads this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
+ * Scenery and bots read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
  * full disc, so no terrain moves.
  */
 import type { ArchPrimitive } from './grammar'
@@ -22,6 +21,10 @@ type Point = readonly [number, number, number]
 const RUN_OUT = 26
 /** Ground beyond an arrival pad's edge that stays open to bots, m: room for one to come alongside. */
 const PAD_YARD = 4
+/** Ground round each other arrival place that stays open to bots, m. Nothing stands nearer: siteFootprint.ts keeps 5.5. */
+const SPOT_YARD = 5
+/** How far past an unfitted base's footprint bots keep, m. */
+const STATION_CLEAR = 6
 
 const cache = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 const solids = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
@@ -30,6 +33,7 @@ function outerRadius(base: SpaceBasePlacement): number {
   return Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
 }
 
+/** The radius a part stands on, or undefined for the roads, which are laid out along their lines below. */
 function solid(p: ArchPrimitive): number | undefined {
   switch (p.kind) {
     case 'deck':
@@ -39,18 +43,26 @@ function solid(p: ArchPrimitive): number | undefined {
     case 'oasis-pool': return p.radius
     case 'minaret':
     case 'spire': return p.baseRadius * 1.5 + Math.hypot((p as { leanX?: number }).leanX ?? 0, (p as { leanZ?: number }).leanZ ?? 0)
+    // Their feet only, as siteFootprint.ts has them: at a vehicle's height a blade has leaned about a metre.
+    case 'shard': return p.width * 0.5
+    case 'sail': return p.mastRadius * 2
     // The skirt is buried in the slope below the deck. Nothing may grow up through it.
     case 'plinth': return p.bottomRadius
     case 'room': return Math.hypot(p.length * 0.5, p.halfWidth + p.wallThickness)
     case 'arch': return p.halfSpan + p.thickness + Math.abs(p.sweep)
     case 'ogee-arch': return p.halfSpan + p.frameWidth + p.depth * 0.5
-    default: return undefined
+    case 'ramp':
+    case 'overpass':
+    case 'skybridge':
+    case 'avenue': return undefined
+    // A new kind of part does not compile until it is listed: unlisted, it would be open ground to bots.
+    default: { const unlisted: never = p; return unlisted }
   }
 }
 
 /**
  * The ground a base occupies, in world coordinates. A base placed without a fitted plan (the
- * older overlook stations) reports one disc, as before.
+ * older overlook stations) reports one disc.
  */
 export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   const known = cache.get(base)
@@ -59,7 +71,8 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   if (!plan) {
     const whole = [{ x: base.x, z: base.z, r: outerRadius(base) }]
     cache.set(base, whole)
-    solids.set(base, whole)
+    // Its graded ground runs out past the ramps and is open to drive on.
+    solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR }])
     return whole
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
@@ -104,17 +117,22 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   }
   if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, true)
   cache.set(base, discs)
-  // A raised deck or road may reach over the edge of the arrival pad: the ground there is open.
+  // A raised deck or road may reach over the edge of the arrival pad, and a plinth's buried skirt under the
+  // places beside it where later players arrive (#1200): the ground there is open.
   const pad = discs.at(-1)!
-  solids.set(base, !plan.arrivalDisc ? hard : hard.flatMap(d => {
-    const r = Math.min(d.r, Math.hypot(d.x - pad.x, d.z - pad.z) - plan.arrivalDisc!.radius - PAD_YARD)
+  const open = !plan.arrivalDisc ? [] : [
+    { x: pad.x, z: pad.z, r: plan.arrivalDisc.radius + PAD_YARD },
+    ...(base.featured?.spots ?? []).map(spot => ({ x: spot.x, z: spot.z, r: SPOT_YARD })),
+  ]
+  solids.set(base, hard.flatMap(d => {
+    const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
     return r > 1 ? [{ x: d.x, z: d.z, r }] : []
   }))
   return discs
 }
 
 /**
- * What a bot on wheels may not drive through: the same ground without the arrival pad, the avenues
+ * What a bot on wheels may not drive through: the same ground without the arrival places, the avenues
  * and the clear run beyond each ramp. A player parked in a base's yard can then be reached. Taking the
  * whole base for one solid disc, every bot drove to the nearest spot outside it, which was often
  * through the player.

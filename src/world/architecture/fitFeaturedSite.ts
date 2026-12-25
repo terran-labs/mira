@@ -151,6 +151,8 @@ const OPEN_SHELVES = 24
 export function fitFeaturedSite(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
   available?: (x: number, z: number) => boolean,
+  /** Told at every shelf: this search is the longest quiet stretch of making a world, and the page gives up on a quiet worker (#840). */
+  working?: () => void,
 ) {
   const sampler = new HeightSampler(data)
   const pad = data.layout.spawns[0]
@@ -209,9 +211,9 @@ export function fitFeaturedSite(
   const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
   if (design === 'tropic-harbour') {
     const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
-    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens)
+    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working)
     if (found) return seat(found.core, found.placed, found.yaw, true)
-    const isle = fitHarbourSite(sampler, seed, sea, open)
+    const isle = fitHarbourSite(sampler, seed, sea, open, undefined, undefined, undefined, working)
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
   // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
@@ -229,6 +231,7 @@ export function fitFeaturedSite(
   for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (shelves >= last) break
     shelves++
+    working?.()
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
     for (const yaw of line ? broadsideYaws(sampler, x, z, y) : YAWS) {
@@ -244,7 +247,8 @@ export function fitFeaturedSite(
       const coreFree = () => free ??= !available || districtFootprintClear(core, 0, (u, v) =>
         clear(x + u * cos + v * sin, z - u * sin + v * cos))
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable, opens)
-      if (placed && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
+      // With a whole base in hand only an open landing is better, and `joins` copies the ground to ask.
+      if (placed && (placed.open || !best || best.rank < 2) && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
         if (!available || !joined || placed.open) return seat(core, placed, yaw, joined)
         offer(false, true, core, placed, yaw, joined)
       }
