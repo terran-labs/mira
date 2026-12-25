@@ -4,14 +4,14 @@
  *   node tools/sky-floor-shots.mjs <url> <out dir> [planet:seed] [desktop,phone,dive]
  *
  * Opens the game at <url> (a server somebody else started) and finds the floor the world laid.
- *   desktop, phone  the evening hour with the most worlds well up, and a day hour: the floor from
- *                   above, from a diver's eye, from its edge, and the sea and the sky from the
- *                   surface over it. The phone page has a phone's user agent and touch, and the
+ *   desktop, phone  a moment within the next six hours of the room clock when the most worlds stand
+ *                   high at night, and midday at the same moment's sky: the floor from above, from a
+ *                   diver's eye, from its edge, and the sea and the sky from the surface over it. The phone page has a phone's user agent and touch, and the
  *                   run fails if the game does not take its phone profile.
  *   dive            a hovercraft at rest on the sea over the floor becomes the submarine by its own
  *                   key and dives by its own key: the time to the bed, and the driver's view.
  * Writes shots.json beside the PNGs with the stones, the sky's own bodies and where each falls in
- * the frame, and compare-<size>.png: the floor from above beside the sky at the same moment, named.
+ * the frame, and compare-desktop.png: the floor from above beside the sky at the same moment, named.
  */
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -35,12 +35,15 @@ const ticks = async (page, n) => {
 /** The floor as the game holds it now, and where each stone and light falls in the frame. Runs in the page. */
 const read = async () => {
   const { localSolarHour } = await import('/src/world/sky/localHour.ts')
+  const { curveOffset } = await import('/src/world/curve.ts')
   const s = window.mira, site = s.skyFloor.site(), camera = s.game.camera, V = camera.position.constructor
   const pixel = v => {
     const p = v.clone().project(camera)
     const front = v.clone().sub(camera.position).dot(camera.getWorldDirection(new V())) > 0
     return front && Math.abs(p.x) <= 1 && Math.abs(p.y) <= 1 ? [Math.round((p.x + 1) / 2 * innerWidth), Math.round((1 - p.y) / 2 * innerHeight)] : null
   }
+  // A small round world draws the bed about 12 per cent closer in at 60 m down (curve.ts).
+  const drawn = v => { const o = curveOffset(v.x, v.y, v.z, { x: 0, y: 0, z: 0 }); return v.add(new V(o.x, o.y, o.z)) }
   const sky = s.shell?.skyEnvironment?.().celestialBodies ?? []
   const at = s.skyFloor.floor.group.position
   return {
@@ -48,21 +51,35 @@ const read = async () => {
     camera: camera.position.toArray().map(v => +v.toFixed(1)),
     sea: s.params.get('world.lavaAltitude')?.value ?? 0,
     radius: s.params.get('water.skyFloorRadius')?.value,
-    stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(new V(at.x + p.x, site.y + p.radius, at.z + p.z)) })),
+    stones: s.skyFloor.floor.placed.map(p => ({ id: p.id, kind: p.kind, x: +p.x.toFixed(2), z: +p.z.toFixed(2), radius: +p.radius.toFixed(2), glow: +p.glow.toFixed(2), pixel: site && pixel(drawn(new V(at.x + p.x, site.y + p.radius * 0.6, at.z + p.z))) })),
     drawn: { stones: s.skyFloor.floor.stones.count, chart: s.skyFloor.floor.near.count, near: s.skyFloor.floor.near.visible, visible: s.skyFloor.floor.group.visible },
     sky: [...sky].map(b => ({ id: b.id, kind: b.kind, direction: b.direction.map(v => +v.toFixed(4)), pixel: pixel(new V(...b.direction).multiplyScalar(1000).add(camera.position)) })),
   }
 }
 
-/** Put the camera somewhere. Runs in the page. */
-const pose = ({ from, to, fov, car }) => {
+/** Hold the camera at a place exactly, after the game's own camera each frame, or let go with null. Runs in the page. */
+const pose = view => {
   const s = window.mira, V = s.game.camera.position.constructor
-  if (car) s.player.teleport(new V(car.x, s.terrain.heightAt(car.x, car.z) + 1, car.z), 0)
-  s.camera.setCinematicPose(new V(from.x, from.y, from.z), new V(to.x, to.y, to.z), fov)
+  if (!window.__floorShot) {
+    const own = s.camera.update
+    window.__floorShot = { view: null }
+    s.camera.update = function (...args) {
+      own.apply(this, args)
+      const v = window.__floorShot.view, c = s.game.camera
+      if (!v) return
+      c.position.set(v.from.x, v.from.y, v.from.z)
+      c.up.set(0, 1, 0)
+      c.lookAt(new V(v.to.x, v.to.y, v.to.z))
+      c.fov = v.fov
+      c.updateProjectionMatrix()
+      c.updateMatrixWorld()
+    }
+  }
+  window.__floorShot.view = view
+  if (view?.car) s.player.teleport(new V(view.car.x, s.terrain.heightAt(view.car.x, view.car.z) + 1, view.car.z), 0)
 }
 const setParam = (page, id, value) => page.evaluate(([id, value]) => window.mira.params.set(id, value), [id, value])
-/** Degrees the Sun is below the horizon, from its stone: the shelf outside the ring holds 90 degrees (layout.ts). */
-const sunBelow = (now, R) => { const s = now.stones.find(s => s.kind === 'sun'); return s ? (Math.hypot(s.x, s.z) / R - 1) / 0.22 * 90 : 0 }
+
 
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 const report = { world, shots: [], dives: [] }
@@ -77,6 +94,7 @@ async function open(size, vehicle) {
   await page.waitForFunction(() => window.mira?.game.tick > 10 && window.mira.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 240000 })
   const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
   if (profile !== (size === 'phone' ? 'mobile' : 'desktop')) throw new Error(`the ${size} page runs the ${profile} profile`)
+  await page.waitForFunction(() => { const s = window.mira; return s.player.object.visible && !s.materialize.isMaterializing(s.player) }, null, { timeout: 60000 })
   await page.evaluate(() => {
     const s = window.mira
     for (const [id, v] of [['bots.count', 0], ['daydream.seconds', 0], ['gfx.auto', false], ['sun.dayLength', 0], ['weather.storminess', 0], ['weather.cloudCoverage', 0]]) s.params.set(id, v)
@@ -90,24 +108,42 @@ async function open(size, vehicle) {
   return { page, first }
 }
 
-/** The evening with the most worlds well up, and a day hour. Read once, on the first page. */
-async function findHours(page, R) {
-  if (hours) return hours
-  const list = []
-  for (let hour = 0; hour < 24; hour += 0.5) {
-    await setParam(page, 'sun.timeOfDay', hour)
-    await ticks(page, 4)
-    const now = await page.evaluate(read)
-    const up = now.stones.filter(s => s.kind === 'world').map(s => 90 * Math.hypot(s.x, s.z) / R).filter(z => z < 88)
-    list.push({ hour, localHour: now.localHour, sunBelow: +sunBelow(now, R).toFixed(1), up: up.length, high: up.filter(z => z < 60).length })
-  }
-  const night = list.filter(h => h.sunBelow > 12).sort((a, b) => b.high * 2 + b.up - a.high * 2 - a.up)[0]
-  const day = list.filter(h => h.sunBelow < -35).sort((a, b) => a.sunBelow - b.sunBelow)[0]
-  if (!night || !day) throw new Error(`no night or no day found: ${JSON.stringify(list)}`)
-  console.log(`hours ${JSON.stringify(list)}`)
-  console.log(`night ${JSON.stringify(night)} day ${JSON.stringify(day)}`)
-  report.hours = list
-  return hours = { night, day }
+/**
+ * The night moment with the most worlds high in the sky, and midday, read once from the floor's own
+ * stones, which follow the game's ephemeris. The room clock is then run on from that moment.
+ */
+async function findMoment(page, site, R) {
+  hours ??= await page.evaluate(async ({ site, R, planet }) => {
+    const s = window.mira, { stonesAt } = await import('/src/world/seabed/skyFloor/stones.ts')
+    const { dayNow } = await import('/src/world/sky/dayCycle.ts')
+    const place = { x: site.x, z: site.z, size: s.terrain.size }, from = dayNow(), out = []
+    let night = null, day = null
+    for (let hour = 0; hour < 24; hour += 0.5) {
+      s.params.set('sun.timeOfDay', hour)
+      for (let k = 0; k < 180; k++) {
+        const now = from + k * 120, at = stonesAt(planet, place, R, out, now)
+        const zenith = p => { const t = Math.hypot(p.x, p.z) / R; return 90 * (t <= 1 ? t : 1 + (t - 1) / 0.22) }
+        const below = zenith(at.find(p => p.kind === 'sun')) - 90
+        const up = at.filter(p => p.kind === 'world').map(p => ({ id: p.id, zenith: +zenith(p).toFixed(1) })).filter(p => p.zenith < 85)
+        const score = up.reduce((sum, p) => sum + (p.zenith < 60 ? 3 : 1), 0)
+        if (below > 14 && (!night || score > night.score)) night = { hour, now, score, sunBelow: +below.toFixed(1), up }
+      }
+    }
+    for (let hour = 0; hour < 24; hour += 0.5) {
+      s.params.set('sun.timeOfDay', hour)
+      const at = stonesAt(planet, place, R, out, night.now), sun = at.find(p => p.kind === 'sun')
+      const high = Math.hypot(sun.x, sun.z)
+      if (!day || high < day.high) day = { hour, high }
+    }
+    return { night, day, ahead: +((night.now - from) / 60).toFixed(0) }
+  }, { site, R, planet })
+  await page.evaluate(async now => {
+    const { setDayClock } = await import('/src/world/sky/dayCycle.ts'), start = performance.now()
+    setDayClock(() => now + (performance.now() - start) / 1000)
+  }, hours.night.now)
+  console.log(`moment ${JSON.stringify(hours)}`)
+  report.moment = hours
+  return hours
 }
 
 async function shoot(page, size, label, name) {
@@ -128,21 +164,25 @@ async function stills(size) {
   const car = { x: x + 170, z: z + 40 }
   await page.evaluate(pose, { from: { x, y: y + 20, z: z + 0.5 }, to: { x, y, z }, fov: 60, car })
   await ticks(page, 60)
-  const { night, day } = await findHours(page, R)
+  const { night, day } = await findMoment(page, first.site, R)
   const nearest = first.stones.filter(s => s.kind === 'world').sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0]
   const wide = size === 'phone' ? 100 : 78
   const views = now => {
     // A diver beside a marker: the stone's own surface has to hold up at arm's length.
     const s = now.stones.filter(s => s.kind === 'world' && s.glow > 0.9)[0] ?? nearest
     const sx = x + s.x, sz = z + s.z
+    const high = [...now.sky].sort((a, b) => b.direction[1] - a.direction[1])[0]
     return [
       { name: 'above', from: { x, y: y + 24, z: z + 0.5 }, to: { x, y, z }, fov: wide },
       { name: 'eye', from: { x, y: y + 7, z: z + 4 }, to: { x, y: y + 0.5, z: z - R * 0.45 }, fov: 72 },
       { name: 'edge', from: { x: x + R * 0.75, y: y + 5, z: z + R * 0.75 }, to: { x, y: y + 0.5, z }, fov: 64 },
       { name: 'stone', from: { x: sx + 4.2, y: y + 2.4, z: sz + 2.4 }, to: { x: sx, y: y + 1, z: sz }, fov: 50 },
       { name: 'boat', from: { x, y: sea + 5, z: z + 9 }, to: { x, y: sea - 20, z: z - 6 }, fov: 70 },
-      // North at the top, as the floor is drawn from above. Clear of a 2.4 m sea.
-      { name: 'sky', from: { x, y: sea + 7, z }, to: { x, y: sea + 107, z: z + 0.5 }, fov: 126 },
+      // North at the top, as the floor is drawn from above. Clear of a 2.4 m sea. A phone held
+      // upright is too narrow for the whole sky, so it looks at the highest world.
+      size === 'phone'
+        ? { name: 'sky', from: { x, y: sea + 7, z }, to: { x: x + high.direction[0] * 100, y: sea + 7 + high.direction[1] * 100, z: z + high.direction[2] * 100 + 0.01 }, fov: 80 }
+        : { name: 'sky', from: { x, y: sea + 7, z }, to: { x, y: sea + 107, z: z + 0.5 }, fov: 126 },
     ]
   }
   for (const [label, hour] of [['night', night.hour], ['day', day.hour]]) {
@@ -152,9 +192,8 @@ async function stills(size) {
       if (label === 'day' && view.name === 'sky') continue
       await page.evaluate(pose, view)
       await ticks(page, view.name === 'sky' || view.name === 'boat' ? 260 : 90)
-      await page.evaluate(pose, view)
-      await ticks(page, 6)
-      await shoot(page, size, label, view.name)
+      const shot = await shoot(page, size, label, view.name)
+      if (Math.abs(shot.camera[1] - view.from.y) > 0.2) { failed = true; console.log(`  the camera is at ${shot.camera[1]} m, not ${view.from.y}`) }
       if (label === 'day' && view.name === 'stone') {
         // The same stone with its light off: what the light itself adds by day.
         await setParam(page, 'water.skyFloorGlow', 0)
@@ -165,7 +204,7 @@ async function stills(size) {
     }
   }
   await page.close()
-  await compare(size)
+  if (size === 'desktop') await compare(size)
 }
 
 /** The floor from above beside the sky at the same moment, each light named on both, with a grown whale's length for scale. */
@@ -191,15 +230,16 @@ async function compare(size) {
 async function dive() {
   const { page, first } = await open('desktop', 'hovercraft')
   const { x, z, y } = first.site, sea = first.sea
-  const { night, day } = await findHours(page, first.radius)
+  const { night, day } = await findMoment(page, first.site, first.radius)
   const hz = await page.evaluate(async () => (await import('/src/core/physics.ts')).FIXED_HZ)
   const craft = () => page.evaluate(() => { const s = window.mira, p = s.player.object.position, v = s.player.body.linvel(); return { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2), sub: s.player.wingsOpen === true, time: s.game.tick } })
   for (const [label, hour] of [['day', day.hour], ['night', night.hour]]) {
     await setParam(page, 'sun.timeOfDay', hour)
     // Afloat over the floor's south edge, facing north, at rest before the dive.
-    await page.evaluate(([x, y, z]) => { const s = window.mira; s.camera.clearCinematicPose?.(); s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0) }, [x, sea + 1.5, z + 14])
+    await page.evaluate(([x, y, z]) => { const s = window.mira; s.player.teleport(new s.game.camera.position.constructor(x, y, z), 0) }, [x, sea + 1.5, z + 14])
     await ticks(page, 400)
     const start = await craft()
+    if (Math.hypot(start.x - x, start.z - z) > 30) throw new Error(`the hovercraft is not over the floor: ${JSON.stringify(start)}`)
     await shoot(page, 'desktop', label, 'dive-start')
     await page.keyboard.press('Space')
     await ticks(page, 30)

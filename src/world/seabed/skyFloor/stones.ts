@@ -54,15 +54,15 @@ export const STONE_RADIUS = {
   moon: 0.45,
 } as const
 
-const PALE: readonly [number, number, number] = [0.80, 0.79, 0.74]
+const PALE: readonly [number, number, number] = [0.56, 0.55, 0.51]
 /**
  * By night the deep plain is dark, so every stone carries a little light of its own or it could
  * not be found: a world below the horizon rests at REST_GLOW, a world no eye
  * sees at UNSEEN_GLOW.
  */
-export const REST_GLOW = 0.16
+export const REST_GLOW = 0.25
 export const UNSEEN_GLOW = 0.1
-const SUN_TINT: readonly [number, number, number] = [0.90, 0.78, 0.52]
+const SUN_TINT: readonly [number, number, number] = [0.66, 0.56, 0.36]
 const base = (id: string) => id.split('~')[0]
 const tintOf = (colour: number, toward: number, out: [number, number, number]) => {
   // Swatches are sRGB hex; a rough square is close enough to linear for a tint this faint.
@@ -107,7 +107,7 @@ export function stonesAt(recipe: string, place: FloorPlace, radius: number, out:
     return s
   }
   const home = put(base(recipe), 'home', STONE_RADIUS.home)
-  home.tint[0] = 0.90; home.tint[1] = 0.90; home.tint[2] = 0.87
+  home.tint[0] = 0.62; home.tint[1] = 0.62; home.tint[2] = 0.59
   home.glow = 0.55
   const sunStone = put('sun', 'sun', STONE_RADIUS.sun)
   skyToFloor(sun, radius, at)

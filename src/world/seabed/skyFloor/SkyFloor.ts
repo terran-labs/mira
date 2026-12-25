@@ -14,7 +14,7 @@
  * "nothing but physics moves a player").
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, float, instanceIndex, positionGeometry, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, instanceIndex, normalWorldGeometry, positionGeometry, renderGroup, sin, smoothstep, time, uniform, vec3 } from 'three/tsl'
 import { wrapCoord } from '../../../../shared/wrap'
 import { skyFloorDetail, skyFloorDrawn, skyFloorGlow, skyFloorStoneScale } from '../../../../shared/skyFloorParams'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -22,7 +22,7 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve, markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { createOpaqueStoneMaterial, stoneLook } from '../../terrain/BenthicReef'
-import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
+import { nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { BELOW_HORIZON_SHELF, chartKnobs, mulberry } from './layout'
 import { CORAL_RADIUS, coralGeometry, stoneGeometry } from './shape'
@@ -34,13 +34,16 @@ type N = any // TSL node
 /** Coral heads drawn in their near shape within this many metres of the floor's centre, and at all within the far one. */
 export const CHART_NEAR = 90, FLOOR_FAR = 360
 const KNOB_CAPACITY = 320
-/** How deep a stone or head sits in the sand, as a share of its height. */
+/** How deep a coral head sits in the sand, as a share of its height. */
 const SUNK = 0.14
+/** How deep a marker stone sits, as a share of its height. */
+const STONE_SUNK = 0.2
 /**
- * The light in a stone's cracks. The eye is about seven times less sensitive by day than by night
- * (the sky's auto exposure), so the light is lifted by day to stay readable through the water.
+ * The polyps that light a marker stone. `cells` is how many stand to a unit of the pattern and
+ * `haze` the faint light of the tissue between them. The eye is about seven times less sensitive
+ * by day than by night (the sky's auto exposure), so `dayLift` keeps them readable by day.
  */
-const CRACK = { level: 0.45, dayLift: 1.5 } as const
+const POLYPS = { cells: 6.5, haze: 0.16, dayLift: 1.5 } as const
 
 export interface SkyFloorWorld {
   seed: number
@@ -58,7 +61,7 @@ export class SkyFloor {
   readonly placed: Stone[] = []
   private readonly stoneMaterial = this.buildStoneMaterial()
   /** The reef's own coral: the same shader and pipeline, so the chart compiles nothing new. */
-  private readonly coralMaterial = createOpaqueStoneMaterial({ isPolyp: 1, name: 'benthic-polyp' })
+  private readonly coralMaterial = createOpaqueStoneMaterial({ isPolyp: 1, roughBias: 0.25, name: 'benthic-polyp' })
   private readonly stoneTint: THREE.InstancedBufferAttribute
   private site: SkyFloorSite | null = null
   private world: SkyFloorWorld | null = null
@@ -99,8 +102,8 @@ export class SkyFloor {
   }
 
   /**
-   * A marker stone: the seabed's weathered stone, paler, with living light in its cracks. The
-   * light is small and local, never the whole surface (docs/ART-STYLE.md, #1056). Everything is
+   * A marker stone: the seabed's weathered stone, paler, grown over with small luminous polyps.
+   * The light is small and local, never the whole surface (docs/ART-STYLE.md, #1056). Everything is
    * read at the shape's own coordinates, so it turns with the stone as it rolls.
    */
   private buildStoneMaterial(): THREE.MeshStandardNodeMaterial {
@@ -125,16 +128,20 @@ export class SkyFloor {
       const out = vec3(0).toVar()
       const level = tint.w.mul(strength).toVar()
       If(level.greaterThan(0.001), () => {
-        // Cracks lie where a slow noise crosses zero: a bright thread in a soft margin.
-        const off = abs(fastNoise3(at.mul(0.95).add(7.3)) as N).toVar()
-        const thread = float(1).sub(smoothstep(0.012, 0.07, off))
-        const margin = float(1).sub(smoothstep(0, 0.3, off))
-        const lit = thread.add(margin.mul(margin).mul(0.22)).toVar()
-        If(lit.greaterThan(0.001), () => {
-          // Slow, and each stone in its own time: never so low that a risen world looks set.
-          const rise = (bioSwell(organ, at.y.mul(0.5)) as N).mul(0.3).add(0.7)
-          const hour = nightBloomNode.add(float(1).sub(nightVisNode).mul(CRACK.dayLift))
-          out.assign(tint.xyz.mul(lit).mul(level).mul(rise).mul(hour).mul(CRACK.level))
+        // Colonies of small polyps in patches, thickest on the side turned up to the light.
+        const patch = (smoothstep(-0.08, 0.3, fastNoise3(at.mul(1.1).add(7.3)) as N) as N)
+          .mul(smoothstep(-0.5, 0.5, normalWorldGeometry.y).mul(0.7).add(0.3)).toVar()
+        If(patch.greaterThan(0.001), () => {
+          // One polyp to a cell, off centre by the cell's own hash, three cells in ten bare.
+          const cells = at.mul(POLYPS.cells).toVar(), cell = cells.floor()
+          const h = sin(cell.dot(vec3(127.1, 311.7, 74.7))).mul(43758.5453).fract().toVar()
+          const h2 = h.mul(61.7).fract().toVar()
+          const off = cells.fract().sub(0.5).sub(vec3(h, h2, h.mul(113.3).fract()).sub(0.5).mul(0.4)).length()
+          const polyp = float(1).sub(smoothstep(0.08, 0.32, off)).mul(h.mul(29.3).fract().greaterThan(0.3).select(float(1), float(0)))
+          // Each opens and closes in its own slow time, so a stone never pulses as one.
+          const open = sin(time.mul(h2.mul(0.3).add(0.2)).add(h.mul(6.2832))).mul(0.2).add(0.8)
+          const hour = nightBloomNode.add(float(1).sub(nightVisNode).mul(POLYPS.dayLift))
+          out.assign(tint.xyz.mul(polyp.mul(open).add(POLYPS.haze)).mul(patch).mul(level).mul(hour))
         })
       })
       return out
@@ -209,7 +216,7 @@ export class SkyFloor {
       const st = stones[i]
       const r = st.radius * scale
       const flat = st.kind === 'home' ? 0.5 : 1
-      const y = world.heightAt(site.x + st.x, site.z + st.z) + r * 0.92 * flat * (1 - 2 * SUNK)
+      const y = world.heightAt(site.x + st.x, site.z + st.z) + r * 0.92 * flat * (1 - 2 * STONE_SUNK)
       // Rolled, not slid: its turn is its distance travelled over its radius, on each axis.
       if (st.kind === 'home') this.q.identity()
       else {

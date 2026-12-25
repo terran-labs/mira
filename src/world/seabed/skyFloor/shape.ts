@@ -75,9 +75,9 @@ function blob(seed: number, around: number, up: number, squash: number, list: Sw
   return g
 }
 
-/** A marker stone, radius 1: a rounded cobble with a few worn shoulders. About 1,000 triangles. */
+/** A marker stone, radius 1: a rounded cobble with a few worn shoulders. About 3,000 triangles: a diver swims right up to one, and its outline must stay round. */
 export function stoneGeometry(): THREE.BufferGeometry {
-  return blob(11, 28, 18, 0.92, [...swells(11, 5, [1.4, 2.6], 0.15), ...swells(13, 5, [3.4, 5.6], 0.05)], 0)
+  return blob(11, 48, 32, 0.92, [...swells(11, 5, [1.4, 2.6], 0.15), ...swells(13, 5, [3.4, 5.6], 0.05)], 0)
 }
 
 /** Radius a coral head is built at, metres: the size of a real one, so its polyps are the reef's size (BenthicReef.ts, POLYP_DENSITY). */
@@ -109,10 +109,10 @@ export function coralGeometry(far: boolean): THREE.BufferGeometry {
     const crest = far ? 0.6 : Math.min(1, Math.max(0, 0.5 + out / 0.16))
     const up = Math.min(1, Math.max(0, (d.y + 1) / 2))
     for (let c = 0; c < 3; c++) color[i * 3 + c] = VALLEY[c] + (CREST[c] - VALLEY[c]) * crest
-    surf[i * 2] = 0.7 * (0.25 + 0.75 * crest) * (0.35 + 0.65 * up)
+    surf[i * 2] = 1.3 * (0.25 + 0.75 * crest) * (0.35 + 0.65 * up)
     bio[i * 4] = up
     bio[i * 4 + 1] = Math.atan2(d.z, d.x) / (2 * Math.PI) + 0.5
-    bio[i * 4 + 3] = 0.6
+    bio[i * 4 + 3] = 0.3
   }
   g.setAttribute('color', new THREE.BufferAttribute(color, 3))
   g.setAttribute('surf', new THREE.BufferAttribute(surf, 2))
