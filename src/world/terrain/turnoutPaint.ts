@@ -84,6 +84,19 @@ export function turnoutShapes(turnouts: readonly RoadTurnout[], roads: readonly 
   })
 }
 
+/** How much of the summit road wears its turnout's flagstone, metres. */
+const PAVED_RUN = 60
+
+/** The point a summit road's flagstone begins at, where it ends at one of these turnouts; else -1. */
+export function pavedFrom(road: Road, turnouts: readonly RoadTurnout[]): number {
+  const pts = road.points
+  let i = pts.length - 1
+  if (road.kind !== 'volcano' || road.closed || i < 1) return -1
+  if (!turnouts.some(t => (pts[i].x - t.x) ** 2 + (pts[i].z - t.z) ** 2 < t.radius * t.radius)) return -1
+  for (let run = 0; i > 0 && run < PAVED_RUN; i--) run += Math.sqrt((pts[i].x - pts[i - 1].x) ** 2 + (pts[i].z - pts[i - 1].z) ** 2)
+  return i
+}
+
 /** The distance to a centreline that (x, z) should read as part of this turnout, metres. */
 export function turnoutRoadDist(shape: TurnoutShape, x: number, z: number): number {
   let out = Math.sqrt((x - shape.x) ** 2 + (z - shape.z) ** 2) - shape.radius

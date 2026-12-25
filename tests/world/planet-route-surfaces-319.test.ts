@@ -5,8 +5,8 @@
  *  - Every planet recipe in PLANETS resolves a distinct, complete, finite RoadSurfacePalette
  *    in PLANET_ROAD_SURFACES with valid roughness and blend parameters.
  *  - Alpine preserves its exact signed-off granite/causeway road palette and route assignments.
- *  - Non-Alpine biomes (Fire, Desert, Tropic, Glacial, Mire, Moon) assign per-route road surfaces
- *    deterministically and produce clean order-independent causeway raster weights.
+ *  - Every other planet shows its second kind of road, flagstone: on the rim road, or where the
+ *    summit road ends below the rim, on the place it ends at and the last of the way in (#1009).
  *  - Terrain shaders compile cleanly on Mobile L2 (WGSL f16) and Desktop L4 (WGSL f32) across
  *    newly wired biomes with zero shader scope errors and zero extra sampled textures.
  */
@@ -76,8 +76,8 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
     expect(alpinePal.passStrength).toBe(1.0)
   })
 
-  it.each(['volcanic', 'desert', 'archipelago', 'ice', 'swamp', 'moon'] as const)(
-    'assigns multi-style per-route surfaces and rasterizes causeway weights on %s',
+  it.each(PLANETS.filter(p => p.id !== 'alpine').map(p => p.id))(
+    'shows both kinds of road on %s',
     planetId => {
       const recipe = PLANETS.find(p => p.id === planetId)!
       const settings = settingsForRecipe(recipe)
@@ -89,11 +89,15 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
         expect(road.surface === 'granite' || road.surface === 'causeway', `${planetId} road ${road.kind}`).toBe(true)
       }
       expect(networkRoads.some(r => r.surface === 'granite')).toBe(true)
-      expect(networkRoads.some(r => r.surface === 'causeway')).toBe(true)
 
-      const weights = new Uint8Array(65 * 65)
-      rasterCauseway(data.roads, data.size, 65, weights)
-      expect(weights.some(v => v > 0)).toBe(true)
+      // As the ground's own map holds it: flagstone at the rim road, or at the summit's turnaround.
+      const n = 256, weights = new Uint8Array(n * n)
+      rasterCauseway(data.roads, data.size, n, weights, data.roadTurnouts)
+      const rim = networkRoads.find(r => r.kind === 'rim')
+      const at = rim ? rim.points[rim.points.length >> 1] : data.roadSummit
+      expect(at, `${planetId} has a rim road or a summit place`).toBeTruthy()
+      const cell = (v: number) => Math.round((v / data.size + 0.5) * (n - 1))
+      expect(weights[cell(at!.z) * n + cell(at!.x)], `${planetId} flagstone at its ${rim ? 'rim road' : 'summit turnaround'}`).toBeGreaterThan(127)
     },
   )
 

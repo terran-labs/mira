@@ -68,6 +68,8 @@ export interface RoadTurnout {
   radius: number
   /** Cut into a hillside: the ground round it is battered back to it, not blended over a shoulder. */
   bench?: boolean
+  /** The summit's, on a planet whose rim road is flagstone and a world that has no rim road: it wears the flagstone. */
+  surface?: 'causeway'
 }
 
 /**

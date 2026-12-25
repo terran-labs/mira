@@ -915,6 +915,13 @@ export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, ro
   const palette = data.settings.planetRouteStyles && PLANET_ROAD_SURFACES[data.settings.look]
   if (!palette) return
   for (const road of data.roads) road.surface = palette.routes?.[road.kind] ?? palette.network
+  // Where the summit road ends below the rim there is no rim road to carry the planet's second
+  // kind of road (#319), so the place it ends at does (rasterCauseway paints it and the way in).
+  const place = data.roadSummit
+  if (palette.routes?.rim === 'causeway' && place && !data.roads.some(road => road.kind === 'rim')) {
+    const turnout = data.roadTurnouts?.find(t => t.x === place.x && t.z === place.z)
+    if (turnout) turnout.surface = 'causeway'
+  }
   if (routed && palette.monument) {
     gradeMonumentRoad(data, sampler, routed)
     data.roads.push({ ...routed, surface: palette.monument })

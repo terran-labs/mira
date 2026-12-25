@@ -325,10 +325,10 @@ export class RoadField {
   setRoads(roads: readonly Road[], worldSize: number, turnouts: readonly RoadTurnout[] = []): void {
     this.turnouts = turnoutShapes(turnouts, roads)
     this.worldSize = Math.max(256, worldSize)
-    const hasStyles = roads.some(road => road.surface === 'causeway')
+    const hasStyles = roads.some(road => road.surface === 'causeway') || turnouts.some(t => t.surface === 'causeway')
     if (hasStyles || this.hasStyles) {
       const style = new Uint8Array(STYLE_N * STYLE_N)
-      rasterCauseway(roads, this.worldSize, STYLE_N, style)
+      rasterCauseway(roads, this.worldSize, STYLE_N, style, turnouts)
       for (let z = 0; z < STYLE_N; z++) for (let x = 0; x < STYLE_N; x++) {
         this.data[4 * (z * ROAD_TEX_N + x) + 3] = style[z * STYLE_N + x]
       }

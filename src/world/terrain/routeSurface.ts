@@ -1,5 +1,7 @@
+import type { RoadTurnout } from './roadArrivals'
 import type { Road } from './roads'
 import { visitNearPolyline } from './raster'
+import { pavedFrom, turnoutRoadDist, turnoutShapes } from './turnoutPaint'
 import { LOOK_ALPINE } from './settings'
 import { smoothstep } from './noise'
 
@@ -357,11 +359,13 @@ export function roadSurfacePaletteFor(look: number): RoadSurfacePalette {
 }
 
 /** One filtered weight per map sample. Equal distance means equal shares at
- * a junction. Taking minima makes the result independent of road order. */
-export function rasterCauseway(roads: readonly Road[], size: number, resolution: number, out: Uint8Array): void {
+ * a junction. Taking minima makes the result independent of road order. A turnout marked
+ * causeway is flagstone all over, and so is the last of the summit road that runs into it. */
+export function rasterCauseway(roads: readonly Road[], size: number, resolution: number, out: Uint8Array, turnouts: readonly RoadTurnout[] = []): void {
   out.fill(0)
   if (!Number.isFinite(size) || !(size > 0) || !Number.isFinite(resolution) || resolution < 2) return
-  let hasCauseway = false
+  const paved = turnouts.filter(t => t.surface === 'causeway')
+  let hasCauseway = paved.length > 0
   for (let i = 0; i < roads.length; i++) {
     if (roads[i].surface === 'causeway') { hasCauseway = true; break }
   }
@@ -375,7 +379,17 @@ export function rasterCauseway(roads: readonly Road[], size: number, resolution:
   const visitGranite = (i: number, d: number) => { if (d < granite[i]) granite[i] = d }
   for (let r = 0; r < roads.length; r++) {
     const road = roads[r]
-    visitNearPolyline(grid, road.points, road.closed, reach, road.surface === 'causeway' ? visitStone : visitGranite)
+    const from = paved.length ? pavedFrom(road, paved) : -1
+    if (from >= 0) {
+      visitNearPolyline(grid, road.points.slice(0, from + 1), false, reach, visitGranite)
+      visitNearPolyline(grid, road.points.slice(from), false, reach, visitStone)
+    } else visitNearPolyline(grid, road.points, road.closed, reach, road.surface === 'causeway' ? visitStone : visitGranite)
+  }
+  for (const shape of turnoutShapes(paved, roads)) {
+    const at = (v: number) => Math.max(0, Math.min(resolution - 1, Math.round((v + size / 2) / grid.cell)))
+    for (let j = at(shape.minZ - reach); j <= at(shape.maxZ + reach); j++) for (let i = at(shape.minX - reach); i <= at(shape.maxX + reach); i++) {
+      visitStone(j * resolution + i, turnoutRoadDist(shape, i * grid.cell - size / 2, j * grid.cell - size / 2))
+    }
   }
   for (let i = 0; i < len; i++) {
     const s = stone[i]
