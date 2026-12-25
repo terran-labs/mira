@@ -192,16 +192,17 @@ export function knobbed<T>(m: Arithmetic<T>, body: T, cell: T, share: T): T {
   return m.add(body, m.mul(m.sub(m.mul(cell, m.of(KNOBS.move)), m.of(KNOBS.less)), share))
 }
 /**
- * Where post.cloudKnobHold keeps the knobs out of the outline. thin: what a place needs to be cloud, from where knobs hold
- * back to where none is left; the loose bits knobs leave are nearly all in the thinnest cloud. far: metres from the eye,
- * where a loose bit is a speck. The planet is drawn small, so cloud on the horizon is 700 to 1,350 m off and none is further.
+ * How post.cloudKnobHold ties the knobs to a cloud. Loose bits came from places just short of being cloud: a knob there
+ * stands alone in clear air. A place's nearest billow is told from what the march has read: over a ball the cloud falls by
+ * about `ball` from its middle, where the crease is 0, to its rim. So body + crease * ball is what the billow holds at its
+ * middle, wherever in it the place lies. One whose middle is no cloud has no knobs, and they are whole on one whose middle
+ * is `over` past what cloud needs. A small puff stays a smooth puff, and a knob roughens a cloud but never makes one.
  */
-export const KNOB_HOLD = { thin: [0.7, 0.95], far: [600, 1200] } as const
-/** The share of the knobs the outline keeps, 1 with `hold` at 0. The hollows between them are shaded whole either way. */
-export function knobsKept<T>(m: Arithmetic<T>, need: T, metres: T, hold: T): T {
-  const ramp = (v: T, [from, to]: readonly [number, number]): T => m.clamp01(m.mul(m.sub(v, m.of(from)), m.of(1 / (to - from))))
-  const kept = (part: T): T => m.sub(m.of(1), m.mul(hold, part))
-  return m.mul(kept(ramp(need, KNOB_HOLD.thin)), kept(ramp(metres, KNOB_HOLD.far)))
+export const KNOB_HOLD = { ball: 0.35, over: 0.08 } as const
+/** The share of the knobs the outline takes, 1 with `hold` at 0. The hollows between them are shaded whole either way. */
+export function knobsKept<T>(m: Arithmetic<T>, body: T, crease: T, need: T, hold: T): T {
+  const proud = m.sub(m.add(body, m.mul(crease, m.of(KNOB_HOLD.ball))), need)
+  return m.sub(m.of(1), m.mul(hold, m.sub(m.of(1), m.clamp01(m.mul(proud, m.of(1 / KNOB_HOLD.over))))))
 }
 
 let baked: Data3DTexture | null = null

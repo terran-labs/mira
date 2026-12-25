@@ -486,7 +486,7 @@ interface GraphSpec {
   cloudLightTaps: number
   /** post.cloudShape (#954), 0 the march as it was. A graph of its own from 1 up. */
   cloudShape: number
-  /** Shape 3's knobs hold back from the outline (post.cloudKnobHold over 0), which is built in or not. */
+  /** Shape 3's knobs are tied to the cloud they stand on (post.cloudKnobHold over 0), which is built in or not. */
   cloudKnobHold: boolean
   /** The clock look 2's noise turns over on (#954, weatherStateNodes.ts sharedTurnKey): '' is the page's own. */
   cloudClock: string

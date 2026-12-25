@@ -418,7 +418,7 @@ export function cloudVolumeStrata(
   const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
   /** Whether the outline takes shape 3's knobs too (KNOB_STEPS). */
   const knobby = billowy === 3 && marchSteps >= KNOB_STEPS
-  /** Whether they may hold back from it (post.cloudKnobHold): a choice of what to build too. */
+  /** Whether they are tied to the cloud they stand on (post.cloudKnobHold): a choice of what to build too. */
   const holding = knobby && !!options.knobHold
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
@@ -892,7 +892,7 @@ export function cloudVolumeStrata(
             If(billowBody.greaterThan(need.sub(KNOBS.move * (1 - knobAverage))), () => {
               nearWisps.assign(detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb)
               const whole = float(1).sub(clamp(cellBlur.mul(KNOBS.fade), 0, 1)).toVar(), cell = nearWisps.y.sub(knobAverage).toVar()
-              const moving = holding ? whole.mul(share.y).mul(knobsKept<N>(NODES, need, length(point.sub(camera.camPos)), knobHold)) : whole.mul(share.y)
+              const moving = holding ? whole.mul(share.y).mul(knobsKept<N>(NODES, billowBody, shape.a, need, knobHold)) : whole.mul(share.y)
               billowBody.assign(knobbed<N>(NODES, billowBody, cell, moving))
               fold.assign(clamp(fold.sub(clamp(cell.mul(1 / 0.3), -1, 1).mul(whole).mul(KNOBS.fold)), 0, 1))
             })

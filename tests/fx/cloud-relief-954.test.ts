@@ -85,17 +85,13 @@ describe('cloud relief (#954)', () => {
     const knob = (x: number, y: number, z: number) => detail[(((z * 2 + (x + y & 1)) % d * d + (y * 2 + (z & 1)) % d) * d + (x * 2 + (y >> 1 & 1)) % d) * 4 + 1] / 255 - mean
     for (const need of [0.4, 0.55, 0.7, 0.85, 0.95]) {
       let was = 0, astray = 0, whole = 0, half = 0, knobs = 0, halfKnobs = 0, held = 0
-      const near0 = knobsKept(NUMBERS, need, 0, 1), far1 = knobsKept(NUMBERS, need, 5000, 1)
-      expect(knobsKept(NUMBERS, need, 5000, 0)).toBe(1)
-      expect(near0).toBeGreaterThanOrEqual(far1)
-      expect(far1).toBeGreaterThanOrEqual(0)
       for (let i = 0; i < plain.length; i++) {
         const x = i % n, y = Math.floor(i / n) % n, z = Math.floor(i / n / n), cell = knob(x, y, z), faded = billowBlend(NUMBERS, at(i, 0), at(i, 1), at(i, 2), 0.5, 0.5, BILLOWS.back)
         if (plain[i] > need) was++
         if (faded > need) half++
         if (knobbed(NUMBERS, faded, cell, 0.5) > need) halfKnobs++
         if (knobbed(NUMBERS, at(i, 2), cell, 1) > need) knobs++
-        if (knobbed(NUMBERS, at(i, 2), cell, near0) > need) held++
+        if (knobbed(NUMBERS, at(i, 2), cell, knobsKept(NUMBERS, at(i, 2), bytes[i * 4 + 3] / 255, need, 1)) > need) held++
         if (at(i, 2) <= need) continue
         whole++
         // Half a byte's width is given, for what the texture rounds.
