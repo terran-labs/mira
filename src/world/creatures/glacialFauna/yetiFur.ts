@@ -121,8 +121,14 @@ export function combYeti(ctx: Coat, fit: YetiFur, brow = false) {
       along.set(sweep + .21 * curl + .22 * (random() - .5), -1,
         .19 * (random() - .5) + .36 * crown * n.z + .65 * part * Math.tanh(9 * p.z))
       along.addScaledVector(n, -along.dot(n)).normalize()
-      const len = length * Math.max(.08, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
-      const guard = leg(p) + .85 * arm(p)
+      // Looking up a waving arm, straight locks disappear end on. Comb
+      // small whorls around the forearm, tapering out above the palm.
+      const h = (p.y - wrist) / (shoulder - wrist)
+      const wristFur = brow ? 0 : smooth(Math.abs(p.z) / girth, .45, .56)
+        * smooth(h, .005, .09) * (1 - smooth(h, .32, .52))
+      if (wristFur) along.applyAxisAngle(n, 2.24 * wristFur * curl)
+      const len = length * Math.max(.08, .88 * wristFur, coat(p.x, p.y, p.z)) * (.55 + .67 * random()) * (1 - .31 * crown)
+      const guard = leg(p) + Math.max(.85 * arm(p), wristFur)
       const cap = fit.pack && !brow ? smooth(Math.abs(p.z) / girth, .56, .75) * smooth(p.y, shoulder - .32, shoulder) : 0
       hair.spread = width * (hair.level ? 1.83 : nearWidth) * (1 + .65 * guard)
       hair.flare = .31 * crown * (1 - cap)
