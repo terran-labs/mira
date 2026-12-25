@@ -178,7 +178,7 @@ async function run() {
 
   const off = on => { if (on) view.update = () => { view.apertureMesh.visible = false }; else delete view.update }
   const pictureOf = () => (view.plane
-    ? { size: `${view.plane.width}x${view.plane.height}`, bytes: view.plane.width * view.plane.height * (4 + (view.plane.samples > 1 ? view.plane.samples * 8 : 4)) }
+    ? { size: `${view.stats.drawnWide}x${view.stats.drawnHigh} of ${view.plane.width}x${view.plane.height}`, bytes: view.plane.width * view.plane.height * (4 + (view.plane.samples > 1 ? view.plane.samples * 8 : 4)) }
     : { size: `${view.layers.width}x${view.layers.height} of layers`, bytes: view.targetBytes })
   /** Change to a case with `ready` its test, let it settle, and time a block of frames. */
   const time = async (change, ready, what, still) => {
