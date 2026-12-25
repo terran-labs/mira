@@ -128,9 +128,11 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         }
         expect(bound.size).toBe(bones.length)
         const folds = [meshes[0], meshes[2], meshes[3]].map(mesh => checkFold(mesh, bird.span))
-        for (let step = 0; step <= 16; step++) {
-          const f = step/16
-          bird.pose({ ...soar, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
+        // The shoulder rolls through most of its turn just as the feet
+        // settle. Sample that last turn with both flat and raised wings.
+        for (const dihedral of [0, .1]) for (let step = 0; step <= 80; step++) {
+          const f = step/80
+          bird.pose({ ...soar, dihedral, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
           top.updateMatrixWorld(true)
           for (const check of folds) check(f)
         }
