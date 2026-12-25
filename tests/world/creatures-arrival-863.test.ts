@@ -30,7 +30,7 @@ import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { firePlants } from './firePlants'
+import { animalGround, firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
 // What a player would see as a bug: nobody in sight where the world has somebody to show, an animal standing on the pad, on a
@@ -49,8 +49,7 @@ function world(id: string, seed = SEED): WorldFaunaContext {
   const data = sharedTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), sea = worldLavaAltitude.value
   const home = (v: number) => wrapDelta(0, v, data.size)
   const rest = (x: number, z: number) => lavaSurfaceAt(data.lava, home(x), home(z), sea)
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), forest = forestOccupancy(data)
-  const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(80, 16 / 9), clear = animalGround(data)
   const start = new Arrival(data, sampler, clear)
   camera.position.set(start.x, sampler.heightAt(start.x, start.z) + 2, start.z)
   camera.updateMatrixWorld()

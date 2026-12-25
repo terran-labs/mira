@@ -21,14 +21,13 @@ import { NEAR_FAR, planVolcanic } from '../src/world/creatures/volcanicFauna/pla
 import type { WorldFaunaContext } from '../src/world/creatures/worldFauna'
 import { applyPlanet } from '../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../src/world/seaLevel'
-import { forestOccupancy } from '../src/world/terrain/forest'
 import { generateTerrain } from '../src/world/terrain/generate'
 import { planGlacialFlora } from '../src/world/terrain/glacialFlora/glacialPlacement'
 import { glacialFootprint } from '../src/world/terrain/glacialFlora/plantFootprints'
 import { LeadKeeper } from '../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
-import { firePlants } from '../tests/world/firePlants'
+import { animalGround, firePlants } from '../tests/world/firePlants'
 
 const SEEDS = [41, 373048, 4242, 90210, 1, 2, 7, 13, 77, 1009, 349433, 894493, ...Array.from({ length: 28 }, (_, i) => 5000 + i * 7919)]
 
@@ -36,8 +35,7 @@ const SEEDS = [41, 373048, 4242, 90210, 1, 2, 7, 13, 77, 1009, 349433, 894493, .
 function visit(planet: string, seed: number): { away?: number; ms: number } {
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
-  const data = generateTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), forest = forestOccupancy(data)
-  const free = (x: number, z: number, r: number) => !forest.overlaps(x, z, r)
+  const data = generateTerrain(seed, currentTerrainSettings()), sampler = new HeightSampler(data), free = animalGround(data)
   if (planet === 'volcanic') {
     const sea = worldLavaAltitude.value, plants = firePlants(sampler, sea), arrival = new Arrival(data, sampler, free, plants), began = performance.now()
     planVolcanic(data, (x, z) => sampler.heightAt(x, z), sea, free, arrival, plants)

@@ -20,8 +20,12 @@ const LOW = .2
  *
  * Only for plants. It says nothing about where one may build, drive, land or fly: the pads, the roads and the way ahead are not in it.
  *
- * `clear` and `plants` are what the animals are given: the forest, and the plants that Fire had before. Pure and the same for every
- * player. It plans the herd once more, so ask once for a world and keep the answer.
+ * `clear` must be the very function the animals are given (`ProceduralTerrain`, `clear` of the cast): the forest, the rocks, and the
+ * Chime's plates and paths. With less than that the herd is planned somewhere else, and the bare ground lies in the wrong place. `plants`
+ * are those that Fire had before. Pure and the same for every player. It plans the herd once more, so ask once for a world and keep the answer.
+ *
+ * Plants that stay lower than `under` must not go into the `plants` the animals are given either: `Arrival` knows how wide a plant is
+ * and not how high, so moss under a line of sight would move the home.
  */
 export function plantsLeaveBareForTortoises(data: TerrainData, sampler: HeightSampler, sea: number,
   clear: (x: number, z: number, radius: number) => boolean, plants: readonly WorldPlant[]): BareGround[] {
