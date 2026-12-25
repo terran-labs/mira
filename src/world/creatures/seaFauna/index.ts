@@ -124,6 +124,7 @@ interface Turtle extends Shielded {
   joints: TurtleJoints
   pose: SwimPose
   visit: Visit
+  guest: THREE.Vector3
   x: number
   z: number
 }
@@ -169,7 +170,8 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
     group.add(root)
     const joints = turtleJoints(root, plan.turtles[i]?.members[0]?.scale ?? 1)
     turtleSkin(coat, joints)
-    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i), TURTLE_HALF), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
+    turtles.push({ root, joints, pose: newSwimPose(), visit: new Visit(data.seed ^ (0x3863 + i), TURTLE_HALF),
+      guest: new THREE.Vector3(), x: 0, z: 0, shield: createCreatureShieldState(), pulse: 0 })
   }
   // The strand of seaweed the pod hands round: one soft ribbon, its own small animal in the batch.
   const strand = new THREE.Group()
@@ -418,6 +420,9 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       if (!round || !member) { turtle.root.visible = false; releaseField(turtle); continue }
       const pose = podPose(round, sea, 0, shown, turtle.pose)
       turtle.visit.update(dt, sea, pose.x, pose.z, people, pose.breath > 0)
+      if (!frozen && turtle.visit.guest >= 0) {
+        for (const p of people) if (p.id === turtle.visit.guest) turtle.guest.set(p.x, p.y, p.z)
+      }
       turtle.visit.apply(pose, sea, shown)
       turtle.x = pose.x + Math.round((eye.x - pose.x) / size) * size
       turtle.z = pose.z + Math.round((eye.z - pose.z) / size) * size
@@ -428,7 +433,10 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       if (!turtle.root.visible) { releaseField(turtle); continue }
       if (!paused) syncField(turtle, TURTLE_FIELD, turtle.x, pose.y, turtle.z, pose.yaw, dt, last, vehicles, mobile || d2 > 45 * 45)
       turtle.root.userData.level = d2 > (TURTLE_MID * reach) ** 2 ? 2 : d2 > (TURTLE_NEAR * reach) ** 2 ? 1 : 0
-      poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance: 0.5 * turtle.visit.weight })
+      const glance = .5 * turtle.visit.weight
+      if (glance) visitor.set(turtle.x + wrapCoord(turtle.guest.x - turtle.x, size), turtle.guest.y,
+        turtle.z + wrapCoord(turtle.guest.z - turtle.z, size))
+      poseTurtle(turtle.root, turtle.joints, pose, member, shown, turtle.x, turtle.z, { glance, visitor: glance ? visitor : undefined })
     }
     schools.update(shown, view, bodies)
     // The eels dip for anything large that passes: hulls, and the pod and the turtles too.

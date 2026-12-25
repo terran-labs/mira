@@ -66,8 +66,9 @@ export function poseDolphin(root: THREE.Object3D, j: DolphinJoints, pose: SwimPo
 export const STRAND_HOLD = { x: 0.16, y: -0.2, z: -0.16 } as const
 
 export interface TurtleLook {
-  /** Head turn toward a visitor, radians, left positive. */
+  /** Head turn in radians. With a visitor, its magnitude limits the turn to either side. */
   glance: number
+  visitor?: THREE.Vector3
 }
 
 /** How far a breathing turtle tips nose up, radians: with the neck's reach it puts the head out of the water. */
@@ -79,10 +80,23 @@ export const TURTLE_BREATH_TILT = 0.42
  * strokes it glides. At the surface it stretches its neck up for each breath of a bout.
  */
 export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose, member: PodMember, t: number, x: number, z: number, look: TurtleLook): void {
-  placeRoot(root, pose, x, z, (pose.pitch * 0.8 + TURTLE_BREATH_TILT * pose.breath) * (1 - pose.rest), pose.roll * 0.6 * (1 - pose.rest))
+  const { visitor } = look
+  const weight = visitor ? clamp01(2 * Math.abs(look.glance)) * (1 - pose.rest) : 0
+  let turn = look.glance, tilt = 0
+  if (visitor) {
+    const dx = visitor.x - x, dz = visitor.z - z
+    const across = dx * Math.sin(pose.yaw) + dz * Math.cos(pose.yaw)
+    const distance = Math.hypot(dx, dz)
+    // A guest crossing directly behind the shell never flips the neck.
+    const follow = weight * weight * (3 - 2 * weight)
+    turn = -.5 * follow * across / Math.max(.3, distance)
+    tilt = .28 * follow * Math.atan2(visitor.y - pose.y, Math.max(.3, distance)) * (1 - pose.breath)
+  }
+  placeRoot(root, pose, x, z, (pose.pitch * 0.8 + TURTLE_BREATH_TILT * pose.breath) * (1 - pose.rest),
+    (pose.roll * .6 + .16 * turn * weight) * (1 - pose.rest))
   // A few strokes, then a glide: the stroke's strength comes and goes on a slower rhythm.
   const rate = member.beat * 0.27
-  const w = TAU * (member.sway + rate * t)
+  const w = strokePhase(t, rate, member.sway)
   const glide = 0.5 + 0.5 * Math.sin(TAU * (member.sway * 3 + rate * 0.21 * t))
   // Settled on the bed, the flippers are still and laid back along the shell.
   const a = clamp01(0.25 + pose.speed / 1.1) * (0.3 + 0.7 * glide) * (1 - 0.6 * pose.breath) * (1 - pose.rest)
@@ -91,8 +105,12 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   const fold = 0.55 * (pose.rest - 0.7 * pose.afloat)
   j.foreL.arm.rotation.set(-flap, sweep + 0.12 + fold, 0)
   j.foreR.arm.rotation.set(flap, -sweep - 0.12 - fold, 0)
-  j.foreL.tip.rotation.set(-trail, 0.2 * a, 0)
-  j.foreR.tip.rotation.set(trail, -0.2 * a, 0)
+  // The elbow finishes the sweep after the shoulder. Turn the leading
+  // edge up on the return, then flatten the blade for the glide.
+  const elbow = (.28 + .18 * Math.cos(w - .8)) * a + .46 * pose.rest
+  const feather = .74 * a * Math.max(0, -Math.cos(w - .45)) ** 2
+  j.foreL.tip.rotation.set(-trail, elbow, feather)
+  j.foreR.tip.rotation.set(trail, -elbow, feather)
   const rudder = pose.roll * 0.6
   j.hindL.arm.rotation.set(-0.1 - 0.12 * a * Math.sin(w + 1.2), rudder, 0)
   j.hindR.arm.rotation.set(0.1 + 0.12 * a * Math.sin(w + 1.2), rudder, 0)
@@ -101,7 +119,8 @@ export function poseTurtle(root: THREE.Object3D, j: TurtleJoints, pose: SwimPose
   // A bout of breaths: the head comes up, dips, and comes up again while the body stays at the top.
   const lift = pose.breath * (0.6 + 0.4 * Math.sin(1.9 * t + member.sway * TAU))
   const sway = .05*Math.sin(w*.5)*(1-pose.rest)
-  j.spine[2].rotation.set(0, look.glance*.24, .31*lift + sway)
-  j.spine[1].rotation.set(0, look.glance*.37, .29*lift)
-  j.spine[0].rotation.set(0, look.glance*.39, .25*lift - .6*sway)
+  j.spine[2].rotation.set(0, turn*.24, .31*lift + sway + .24*tilt)
+  j.spine[1].rotation.set(0, turn*.37, .29*lift + .37*tilt)
+  j.spine[0].rotation.set(0, turn*.39, .25*lift - .6*sway + .39*tilt)
+  j.look(t, member.sway, weight, visitor)
 }

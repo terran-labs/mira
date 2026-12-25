@@ -1,12 +1,12 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, cos, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
   materialColor, materialNormal, max, min, mix as blend, normalize, positionView, sign, sin, smoothstep,
   uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { Sculpt, color, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
+import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 
-import { swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
+import { strokePhase, swimArm, swimBody, swimSpine, type Fin } from '../swimBody'
 import { fixed } from '../../worldFauna/skin'
 
 export function turtleJoints(root: THREE.Group, scale = 1) {
@@ -15,7 +15,30 @@ export function turtleJoints(root: THREE.Group, scale = 1) {
   const shell = body.spine[3]
   const fore = (s: number) => swimArm(shell,.295,-.054,s*.294,0,-.013,s*.252)
   const hind = (s: number) => swimArm(shell,-.37,-.049,s*.203,-.09,0,s*.09)
-  return { ...body, shell, foreL:fore(-1), foreR:fore(1), hindL:hind(-1), hindR:hind(1) }
+  const eyes = sides.map(side => {
+    const frame = joint(body.spine[0], side < 0 ? 'Eye' : 'Far eye', .647 - body.stations[0], .004, side * .065)
+    // Local +Z points out through the cheek, a little forward and up.
+    frame.rotation.set(-.14, side > 0 ? .26 : Math.PI - .26, 0, 'YXZ')
+    return { frame, iris: joint(frame, 'Iris') }
+  })
+  const aim = new THREE.Vector3()
+  function look(t: number, phase: number, weight: number, visitor?: THREE.Vector3) {
+    const blink = 1 - smooth(1 - Math.cos(strokePhase(t, 1 / 9.8, phase)), .0007, .008)
+    for (const { frame, iris } of eyes) {
+      let yaw = 0, pitch = 0
+      if (visitor && weight > 0) {
+        frame.worldToLocal(aim.copy(visitor)).normalize()
+        // Only the eye with a view of the visitor turns. The neck catches up later.
+        const interest = smooth(aim.z, 0, .48) * smooth(weight, 0, .38)
+        yaw = THREE.MathUtils.clamp(Math.atan2(aim.x, aim.z), -.37, .37) * interest
+        pitch = THREE.MathUtils.clamp(Math.asin(aim.y), -.23, .28) * interest
+      }
+      iris.rotation.set(-pitch, yaw, 0, 'YXZ')
+      iris.position.z = -.017 * blink
+      iris.scale.y = 1 - .8 * blink
+    }
+  }
+  return { ...body, shell, foreL:fore(-1), foreR:fore(1), hindL:hind(-1), hindR:hind(1), eyes, look }
 }
 
 export type TurtleJoints = ReturnType<typeof turtleJoints>
@@ -153,7 +176,7 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
   turtleDetail(ctx.palette.fur)
   const seed = Math.floor(ctx.random()*8)
   const shell = new Sculpt(ctx, j.shell, 'Sunburst carapace and plastron')
-  const eyes = new Sculpt(ctx, j.root, 'Turtle eyes', true, fixed(j.root,j.spine[0]))
+  const nostrils = new Sculpt(ctx, j.root, 'Nostrils', true, fixed(j.root,j.spine[0]))
   shell.loft([
     [-.5,.012,0,.009,.023],[-.45,.014,0,.056,.14],[-.37,.025,0,.097,.225],
     [-.28,.036,0,.132,.289],[-.18,.043,0,.159,.345],[-.075,.047,0,.18,.384],
@@ -205,10 +228,14 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
     nearUV:(x,y,z)=>[x-8,x>.46 ? .075*Math.atan2(Math.abs(z),y+.02) : Math.abs(z)],
     detail:[ctx.mobile ? [20,2,9] : [24,2,13], [16,1,7], [8,1,3]],
   })
-  for (const s of sides) {
-    eyes.oval([.649,.006,s*.075],[.023,.021,.012],0xbc8537,0,11)
-    eyes.oval([.653,.006,s*.081],[.016,.016,.01],0x18232b,0,9)
-    eyes.oval([.709,.003,s*.019],[.005,.003,.004],umber,0,6)
+  for (const s of sides) nostrils.oval([.709,.003,s*.019],[.005,.003,.004],umber,0,6)
+  nostrils.finish()
+  for (const { iris } of j.eyes) {
+    const globe = new Sculpt(ctx, iris, 'Turtle eye', true, fixed(j.root,iris))
+    globe.oval([0,0,0],[.024,.023,.023],0x94602c,0,11)
+    globe.oval([0,0,.015],[.016,.016,.0095],0x09161b,0,9)
+    globe.oval([-.006,.006,.023],[.0027,.0027,.0015],0xdcefee,0,6,true)
+    globe.finish()
   }
   const carapace = shell.finish(false,(geometry,level)=>{
     const { position,uv,color } = geometry.attributes
@@ -226,5 +253,5 @@ export function turtleSkin(ctx: Coat, j: TurtleJoints) {
       uv.setXY(i,level === 2 ? 0 : position.getX(i)-5,level === 2 ? 0 : arc+2*seed)
     }
   })
-  return { body, shell:carapace, eyes:eyes.finish() }
+  return { body, shell:carapace, eyes:j.eyes[0].frame }
 }

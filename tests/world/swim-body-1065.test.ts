@@ -23,6 +23,27 @@ const member = { scale:1, right:0, back:0, down:0, group:0, breathLag:0, sway:.1
 const look = { carry:0, glance:0 }
 const late = 1_800_000_000
 
+it('the turtle turns the nearer eye to visitors on either side without bending the shell', () => {
+  const root = new THREE.Group(), j = turtleJoints(root), pose = newSwimPose()
+  pose.yaw = .73
+  const shell = j.shell.quaternion.clone()
+  const origin = new THREE.Vector3(80, pose.y, -100)
+  for (const [i, side] of [-1, 1].entries()) {
+    const visitor = new THREE.Vector3(.5, .3, side * 3)
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), pose.yaw).add(origin)
+    const draw = () => poseTurtle(root, j, pose, member, late, origin.x, origin.z, { visitor, glance: .5 })
+    draw()
+    const iris = j.eyes[i].iris
+    const direction = iris.getWorldDirection(new THREE.Vector3())
+    const target = visitor.clone().sub(iris.getWorldPosition(new THREE.Vector3())).normalize()
+    expect(direction.dot(target)).toBeGreaterThan(.97)
+    expect(j.spine[0].rotation.y * side).toBeLessThan(0)
+    expect(j.shell.quaternion).toEqual(shell)
+    draw()
+    expect(iris.getWorldDirection(new THREE.Vector3())).toEqual(direction)
+  }
+})
+
 it('the visiting spinner tracks a guest on either side without changing the stroke', () => {
   const root = new THREE.Group(), j = dolphinJoints(root)
   const pose = newSwimPose()
