@@ -522,7 +522,7 @@ export class WorldArch implements System {
     eye.lookAt(p[0], p[1], p[2])
     eye.updateMatrixWorld()
     view.prepare()
-    const until = performance.now() + ENTRY_PICTURE_MS
+    const from = performance.now(), until = from + ENTRY_PICTURE_MS
     for (let left = ENTRY_PICTURE_STEPS; left > 0 && this.view === view && this.aperture === opening && performance.now() < until;) {
       // Where there is no worker the far ground is made a slice at each update.
       if (view.farSite || view.stats.sliced) {
@@ -533,6 +533,10 @@ export class WorldArch implements System {
       } else await new Promise(resolve => setTimeout(resolve, 15))
       await yieldFrame('Preparing world')
     }
+    // The systems after this one in the same step wait for it too, so its length is worth knowing (arch-link.mjs prints it).
+    const { sliced, generationMs } = view.stats
+    const ground = sliced ? 'made in slices on the page' : generationMs > 0 ? `made in ${Math.round(generationMs)} ms by the worker` : 'not here yet'
+    console.info(`world arch: the entry waited ${Math.round(performance.now() - from)} ms for the picture (${view.ready ? 'whole' : 'not whole'}), the far ground ${ground}`)
   }
 
   /** What a driver who is let go sees over the picture beside the vehicle: its shade, and the ring at each detail level. */
