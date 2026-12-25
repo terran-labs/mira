@@ -266,7 +266,7 @@ export function standAnimal(animal: Animal): Model {
    * metres. `lift` is what a pose on another footing adds, so that the body stays where the picture is. An owl framed on
    * the wing once sat on its mound just below the picture, and the stand looked empty.
    */
-  let framed: { afoot: boolean; over: number } | undefined, lift = 0
+  let pictured: { afoot: boolean; over: number } | undefined, lift = 0
   const land = animal.lives === 'land'
   let patch: Patch | undefined
 
@@ -314,7 +314,7 @@ export function standAnimal(animal: Animal): Model {
     while (now < moment.at) { step(.05); watch(.05) }
     placeOf(live.root, live.scene, place)
     const { afoot, over } = footing(moment)
-    lift = framed && framed.afoot !== afoot ? over - framed.over : 0
+    lift = pictured && pictured.afoot !== afoot ? over - pictured.over : 0
     settleLevel()
   }
   /** Whether it is on its feet, the height the stand keeps to, and how far over that its body is: for the animal at `place`. */
@@ -354,7 +354,7 @@ export function standAnimal(animal: Animal): Model {
     const at = skinPlacer(mesh, new THREE.Matrix4())
     for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
   }
-  framed = footing(live!.moments[showing])
+  pictured = footing(live!.moments[showing])
   if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3().setFromMatrixPosition(into), new THREE.Vector3(1, 1, 1))
   const radius = box.getSize(corner).length() * .5
   object.position.copy(box.getCenter(corner)).negate()
