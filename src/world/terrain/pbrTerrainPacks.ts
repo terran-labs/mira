@@ -14,7 +14,7 @@ import { shadeAt } from './seamShift'
 import { rockSnowColour, rockSnowCover } from './alpineRockSnow'
 import { fastNoise3 } from '../../core/shaderF16'
 import { createPackResidency, type PackLoadTicket } from './pbrPackResidency'
-import type { TerrainPbrPackId } from './pbrTerrainPackRegistry'
+import { TERRAIN_PBR_PACKS, type TerrainPbrPackId } from './pbrTerrainPackRegistry'
 
 export {
   TERRAIN_PBR_PACKS, terrainPbrPackFor,
@@ -40,7 +40,8 @@ export const terrainPbrRocks = defineParam({
 
 /**
  * How many samples one read of a ground pack may take where the ground is seen at a low angle (#926).
- * 0 follows the device: 4 on phones, 8 on desktops. A change shows at once and builds no shader.
+ * 0 follows the device: 8 on desktops, 2 on phones, 4 for Alpine's granite there. Beside 4, a phone's beach at 2
+ * is a little softer far off and the same near by. A change shows at once and builds no shader.
  */
 export const packAnisotropy = defineParam({
   group: 'Graphics',
@@ -52,8 +53,9 @@ export const packAnisotropy = defineParam({
   max: 16,
   step: 1,
 })
-const packSamples = (tier: 'mobile' | 'desktop'): number =>
-  packAnisotropy.value >= 1 ? Math.round(packAnisotropy.value) : tier === 'mobile' ? 4 : 8
+const packSamples = (packId: TerrainPbrPackId, tier: 'mobile' | 'desktop'): number =>
+  packAnisotropy.value >= 1 ? Math.round(packAnisotropy.value)
+    : tier === 'desktop' ? 8 : TERRAIN_PBR_PACKS[packId].ground.kind === 'layered' ? 2 : 4
 
 // The registry of packs and the worlds they belong to is data in pbrTerrainPackRegistry.ts (#926).
 // Alpine's names for the four roles every pack fills (wall rock, loose rock, shore or bed,
@@ -192,9 +194,9 @@ params.onChange((id) => {
 
 /** Give the pack in memory the filtering now asked for. three.js renews a sampler only with its texture, so the pack is uploaded again. */
 function refilterPacks(): void {
-  for (const { loadedTexture: tex, activeTier, stats } of runtimes.values()) {
-    if (!tex || !activeTier || tex.anisotropy === packSamples(activeTier)) continue
-    tex.anisotropy = packSamples(activeTier)
+  for (const [packId, { loadedTexture: tex, activeTier, stats }] of runtimes) {
+    if (!tex || !activeTier || tex.anisotropy === packSamples(packId, activeTier)) continue
+    tex.anisotropy = packSamples(packId, activeTier)
     if (stats) stats.anisotropy = tex.anisotropy
     stampSwappableTexture(tex)
   }
@@ -325,7 +327,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
     layers: 0,
     levels: 0,
     format: 0,
-    anisotropy: packSamples(tier),
+    anisotropy: packSamples(packId, tier),
   }
   rt.stats = stats
   ;(globalThis as Record<string, unknown>).__miraPbrRocksStats = stats
@@ -340,7 +342,7 @@ export function ensureTerrainPbrPackLoaded(packId: TerrainPbrPackId = 'alpine'):
       const { fetchAndTranscodeTerrainPack } = await import('./pbrTerrainPackLoad')
       const res = await fetchAndTranscodeTerrainPack(packId, tier, renderer)
       const tex = res.texture
-      tex.anisotropy = stats.anisotropy = packSamples(tier)
+      tex.anisotropy = stats.anisotropy = packSamples(packId, tier)
       stats.url = res.url
       stats.wireBytes = res.wireBytes
       stats.fetchMs = res.fetchMs
