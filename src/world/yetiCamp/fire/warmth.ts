@@ -22,18 +22,22 @@ export function snowPool(ground: Ground, seed: number, light: THREE.Node<'vec3'>
     const edge = 1 - smoothstep(2, reach, r)
     const scatter = .8 + .12 * gap + .18 * perlin(x, z, seed)
     const shade = (1 - smoothstep(.78, 1.57, r)) * .71
-    p.setY(i, ground(x, z) + .036)
+    // Keep the light below the toes of the smallest seated child.
+    p.setY(i, ground(x, z) + .003)
     spill.push(.36 * edge * scatter / (.84 + r * r), shade)
   }
   g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   g.computeBoundingSphere()
-  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -2 })
+  const m = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
   applyFireBlend(m)
   applyCurve(m)
   const pool = attribute('spill', 'vec2')
   m.colorNode = light.mul(pool.x)
   m.opacityNode = pool.y
-  return new THREE.Mesh(g, m)
+  const mesh = new THREE.Mesh(g, m)
+  // Light the snow before blending the residents' soft contact shadows.
+  mesh.renderOrder = -1
+  return mesh
 }
 
 /** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.

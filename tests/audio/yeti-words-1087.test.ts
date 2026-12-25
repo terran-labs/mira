@@ -59,7 +59,7 @@ describe('speech by the hearth', () => {
     const emit = createYetiSpeechEmitter(), cue = createYetiSpeechCue()
     const heard: YetiPhrase[] = []
     const off = onYetiPhrase({ phrase: p => heard.push({ ...p }), cancel() {} })
-    let previousEnd = -Infinity
+    let previousEnd = -Infinity, lastCall: number | undefined
     try {
       for (let i = 0; i < 120 * 30; i++) {
         const seconds = i / 30
@@ -74,6 +74,13 @@ describe('speech by the hearth', () => {
         const start = seconds - cue.elapsed
         expect(start).toBeGreaterThan(previousEnd)
         previousEnd = start + cue.duration
+        if (cue.kind === 'call') {
+          if (lastCall !== undefined) {
+            expect(start - lastCall).toBeGreaterThanOrEqual(9)
+            expect(start - lastCall).toBeLessThanOrEqual(15)
+          }
+          lastCall = start
+        }
         if (cue.kind === 'reply') {
           const call = heard[before - 1]
           expect(call.kind).toBe('call')

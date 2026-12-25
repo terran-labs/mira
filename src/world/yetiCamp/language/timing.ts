@@ -41,6 +41,7 @@ export function setYetiSpeechWindow(reader?: WindowReader): WindowReader | undef
 // The child looks up before the first word. The elder watches the reply
 // until its last nod, slightly longer than the longest closing murmur.
 const FADE = .30
+const CONVERSATION_PERIOD = 12
 export const LOOK_UP = .35, WATCH_BEFORE_REPLY = .33, WATCH_DURATION = 2.6
 
 // Normalized articulation shared by the jaw and the vocal tract.
@@ -91,8 +92,8 @@ export function yetiSpeechAt(seed: number, seconds: number, out: YetiSpeechCue):
     untilCall = start - seconds + FADE + LOOK_UP
     available = length - FADE - LOOK_UP
   } else {
-    slot = Math.floor(seconds / 7.5)
-    untilCall = .65 + 1.8 * unit(slot, 2, seed) - (seconds - slot * 7.5)
+    slot = Math.floor(seconds / CONVERSATION_PERIOD)
+    untilCall = .65 + 1.8 * unit(slot, 2, seed) - (seconds - slot * CONVERSATION_PERIOD)
   }
   const count = YETI_MEANINGS.length
   // Visit the whole vocabulary in each round, in a different starting place.
