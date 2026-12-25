@@ -12,13 +12,14 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { ChaseCamera } from '../../src/core/ChaseCamera'
 import { emptyInput } from '../../src/core/Input'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
 import { PortalGun, type PortalVehicle } from '../../src/gear/portal/PortalGun'
 import { PORTAL_RADIUS, type PortalPose, portalTurn } from '../../src/gear/portal/portalMath'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Terrain } from '../../src/world/Terrain'
 
-export const TRACE_DT = 1 / 60
+/** One frame to one physics step, so the camera is told the time that really passed. */
+export const TRACE_DT = FIXED_DT
 
 export interface TraceFrame {
   /** Seconds since the drive began. */
@@ -189,11 +190,14 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   })
 
   const frames: TraceFrame[] = []
-  const frame = (cruise: boolean) => {
-    if (cruise) {
-      // Hold the pace on the way in, and the height of one that flies. Nothing is held once the vehicle is through.
-      const lv = buggy.body.linvel()
-      buggy.body.setLinvel({ x: 0, y: flying ? 0 : lv.y, z: -setup.speed }, true)
+  // The way the vehicle is held to: into the entry, and after the crossing where the pair's turn points that.
+  const ahead = new THREE.Vector3(0, 0, -1)
+  const frame = (hold: 'free' | 'hover' | 'cruise') => {
+    if (hold !== 'free') {
+      // Hold the pace, and the height of one that flies. The hold is set before the step, so a
+      // change of speed made by a crossing is still read after it (the velocity step).
+      const lv = buggy.body.linvel(), pace = hold === 'cruise' ? setup.speed : 0
+      buggy.body.setLinvel({ x: ahead.x * pace, y: flying ? 0 : lv.y, z: ahead.z * pace }, true)
     }
     // The game's own order (Game.ts): fixed updates, the step, what follows the step, then the frame.
     buggy.fixedUpdate(TRACE_DT); gun.fixedUpdate(TRACE_DT); world.step(); buggy.postPhysics(TRACE_DT); gun.postPhysics(TRACE_DT)
@@ -202,16 +206,18 @@ export async function traceCrossing(setup: CrossingSetup): Promise<CrossingTrace
   }
   try {
     // Parked and settled on its springs, with the camera at rest behind it. One that flies is held level instead.
-    for (let i = 0; i < 120; i++) frame(flying)
+    for (let i = 0; i < 120; i++) frame(flying ? 'hover' : 'free')
     if (!gun.placeLocalPose(0, entry) || !gun.placeLocalPose(1, exit)) throw new Error('the pair was not placed')
 
     const q = new THREE.Quaternion(), t0 = time
     let at = -1
     const keep = Math.round((setup.seconds ?? 1.5) / TRACE_DT)
     for (let i = 0; i < 1200 && (at < 0 || frames.length < at + keep); i++) {
-      frame(crossings === 0)
+      // The pace is held on both sides: a vehicle left to coast would be slowing, turning or
+      // settling in the second after, and that is not the camera catching up.
+      frame('cruise')
       const through = crossings > 0
-      if (through && at < 0) at = frames.length
+      if (through && at < 0) { at = frames.length; ahead.applyQuaternion(backTurn.clone().invert()) }
       const bp = buggy.body.translation(), bv = buggy.body.linvel(), br = buggy.body.rotation()
       q.set(br.x, br.y, br.z, br.w)
       const p = new THREE.Vector3(bp.x, bp.y, bp.z), v = new THREE.Vector3(bv.x, bv.y, bv.z)

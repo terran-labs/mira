@@ -171,7 +171,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.crabGlow': 'How brightly the beach crabs glow after dark: their eyes and a seam round the shell. 0 turns their light off.',
   'world.crabCatchlight': 'A small bright highlight in each beach crab eye, as a wet eye catches the light, so they look alive by day. 0 leaves the eyes plain dark glass.',
   'portal.allowed': 'Allows players in this world to open a linked pair of amber and cyan portals on terrain or cliffs and drive or fly straight through.',
-  'gear.portalGun': 'Keeps the portal gun in your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
+  'gear.portalGun': 'Keeps portals in your gear, so you can open a linked pair of your own. Turning this off closes the pair you have open. You can still drive through any pair another player opens.',
   'portal.warpBlur': 'How strong the time warp is at a portal crossing, when that view is chosen: a moment of blur along the line of travel. It stretches the motion blur the game already draws, so it shows only at graphics levels that have motion blur.',
   'portal.crossingLook': 'How the view takes a portal crossing. Through follows the vehicle through the opening. Into the seat eases to the driver\'s view on the way in and back out on the far side. Time warp blurs along the line of travel for a moment. Plain adds nothing.',
   'portal.viewSize': 'Size in pixels of the picture of a portal\'s far side, seen through it. 0 leaves the portal as swirling gas. The game draws the world a second time for it while a linked portal is in view, so lower graphics levels leave it off.',

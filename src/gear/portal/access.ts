@@ -14,7 +14,7 @@ import { portalAllowed } from './params'
 /** The player's own choice to carry the tool. It counts only for a player who is offered it. */
 export const portalGunInGear = defineParam<boolean>({
   id: 'gear.portalGun',
-  label: 'Portal gun in my gear',
+  label: 'Portals in my gear',
   group: 'Input',
   scope: 'client',
   default: true,

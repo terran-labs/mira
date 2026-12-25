@@ -120,6 +120,8 @@ export const camFov = number('fov', 'Orbit FOV', 80, 40, 110, 1)
 export const camRideFov = number('rideFov', 'Ride FOV', 70, 10, 110, 0.01)
 /** How long before a crossing the view begins to ease into the seat, and how long it takes to ease back out (see ChaseCamera.approach). */
 export const camSeatEase = number('seatEase', 'Seat ease round a crossing (s)', 1.1, 0, 4, 0.05)
+/** A crossing predicted no further off than this, and then no longer predicted, is taken to have happened: a few physics steps. */
+const SEAT_TURN_SECONDS = 0.06
 /** Past this share of the way into the seat the vehicle is shown as the ride view shows it. */
 const SEAT_AS_RIDE = 0.9
 export const cockpitZoomDial = defineParam({ id: 'camera.cockpitZoomDial', label: 'Ride zoom dial', group: 'Camera', scope: 'client', default: true })
@@ -984,6 +986,7 @@ export class ChaseCamera implements System {
   private readonly carryView = new THREE.Quaternion()
   /** Seconds to the crossing ahead, or null (see `approach`); how far into the seat the view is, 0 to 1. */
   private seatDue: number | null = null
+  private seatDueWas: number | null = null
   private seatWeight = 0
   private readonly seatAt = new THREE.Vector3()
   /** The chase view's own pose under whatever shaped the drawn one (the seat ease, the trail, a frame drawn from before a carry), given back to it before it next updates. */
@@ -1347,8 +1350,15 @@ export class ChaseCamera implements System {
     const lead = camSeatEase.value
     const able = vehicle !== null && lead > 0 && !this.cinematic && !this.scopeHeld && normalizeCameraMode(camMode.value) === CAMERA_MODE.orbit
     const wanted = able && this.seatDue !== null ? clamp(1 - this.seatDue / lead, 0, 1) : 0
+    const was = this.seatDueWas
+    this.seatDueWas = this.seatDue
     if (!able) this.seatWeight = 0
-    else if (wanted > this.seatWeight) this.seatWeight = Math.min(wanted, this.seatWeight + 2 * dt / lead)
+    // The crossing fell between the last frame and this one. The ease turns round at the crossing
+    // itself, not at the frame before it: the view was `was` seconds short of the seat then, and
+    // is that much less than a frame past it now. Turning at the frame would be a small bounce.
+    else if (this.seatDue === null && was !== null && was < SEAT_TURN_SECONDS && this.seatWeight >= 1 - was / lead - 1e-3) {
+      this.seatWeight = clamp(1 - Math.max(0, dt - was) / lead, 0, 1)
+    } else if (wanted > this.seatWeight) this.seatWeight = Math.min(wanted, this.seatWeight + 2 * dt / lead)
     else this.seatWeight = Math.max(wanted, this.seatWeight - dt / lead)
     if (!(this.seatWeight > 0) || !target || !vehicle) return
     this.keepOwn()
