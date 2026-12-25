@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { obsidianFloraBudget, obsidianFloraDensity, obsidianFloraReach } from '../../shared/obsidianFloraParams'
 import { params } from '../../shared/params'
 import { lavaBankMargin, lavaBankStyle } from '../../shared/previewParams'
@@ -15,7 +15,7 @@ import { fireRadius, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bankAt, bankMarginNow } from '../../src/world/terrain/lavaBanks'
 import { WELL_INSIDE } from '../../src/world/terrain/obsidianFlora/country'
-import { createObsidianGrove } from '../../src/world/terrain/obsidianFlora/grove'
+import { createObsidianGrove, obsidianGroveSteps } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
 import { emberSprouts } from '../../src/world/terrain/obsidianFlora/sprouts'
 import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
@@ -246,6 +246,28 @@ describe('the setting', () => {
     expect([...flora.precompileMeshes()].length).toBe(0)
     expect(scene.children.length).toBe(0)
     flora.dispose()
+  })
+
+  // They are planned and built over many frames (#866), and a player may leave the world, or change it, in any of them.
+  it('takes back what was begun when the world goes away, and plants the next one whole', async () => {
+    const sampler = world(7, 1, 'volcanic'), scene = new T.Scene(), ground = fireGround(sampler)
+    const steps = obsidianGroveSteps(scene, sampler, [], ground)
+    let pieces = 0
+    for (; !scene.children.length; pieces++) expect(steps.next().done).toBe(false)
+    expect(pieces).toBeGreaterThan(100)
+    steps.return(null)
+    expect(scene.children.length).toBe(0)
+
+    const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], () => ground)
+    flora.update(1 / 60)
+    await vi.waitFor(() => expect(scene.children.length).toBe(1), { timeout: 20_000, interval: 1 })
+    flora.rebuild()
+    expect(scene.children.length).toBe(0)
+    await flora.warmCpuDuringBatch(async () => {})
+    expect(scene.children.length).toBe(1)
+    expect([...flora.precompileMeshes()].length).toBe(2)
+    flora.dispose()
+    expect(scene.children.length).toBe(0)
   })
 
   // As a setting of the terrain it made the whole world again for everybody at each step, seated them anew and ended their race.

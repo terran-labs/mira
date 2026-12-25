@@ -2,17 +2,18 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { obsidianFloraBudget, obsidianFloraDensity, obsidianFloraReach } from '../../../../shared/obsidianFloraParams'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { shadowQuality } from '../../sky/skyParams'
 import { terminatorLive } from '../../sky/terminator'
 import { seaLevel } from '../../seaLevel'
 import { prevailingWindHeading, prevailingWindStrength } from '../../weather/wind'
-import { FIRE_BANK_MARGIN, fireRadius, fireSites } from '../fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireRadius, fireSiteSteps } from '../fireFlora/layout'
 import { bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { LOOK_OBSIDIAN } from '../regionalGeology'
 import type { HeightSampler } from '../sampler'
 import { growPlant, type Tier } from './plants'
 import { emberSprouts } from './sprouts'
-import { LAVA_CLEAR, OBSIDIAN_KINDS, obsidianPlantSites, type ObsidianKind, type ObsidianSite } from './sites'
+import { LAVA_CLEAR, OBSIDIAN_KINDS, obsidianPlantSiteSteps, type ObsidianKind, type ObsidianSite } from './sites'
 import { obsidianSurface } from './surface'
 
 /**
@@ -70,24 +71,38 @@ function pose(site: ObsidianSite, sampler: HeightSampler): T.Matrix4 {
 /** Where the liquid lies now, for laying out Fire's own forest again exactly as it was planted. */
 export interface FireGround { liquid: (x: number, z: number) => number; banks: BankSources }
 
-export function createObsidianGrove(
-  scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround,
-) {
+type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly { x: number; z: number }[], ground?: FireGround]
+
+export const createObsidianGrove = (...world: GroveWorld) => drain(obsidianGroveSteps(...world))
+
+/** `createObsidianGrove`, a clump of plants, a shape or a few matrices at a time (#866). Closed early, it leaves nothing behind. */
+export const obsidianGroveSteps = (...world: GroveWorld) => orTakenBack(made => build(made, ...world))
+
+function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]: GroveWorld) {
   // Fire's own trees, ferns and cycads were there first. The old glass world has none.
   // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
-  const forest = ground ? fireSites(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN) : []
+  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN) : []
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
-  const planned = obsidianPlantSites(sampler.data, sampler, grottos,
+  const planned = yield* obsidianPlantSiteSteps(sampler.data, sampler, grottos,
     forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
     ground && onFire ? emberSprouts(sampler, ground.banks) : undefined)
   const bare = bankMarginNow()
   const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
   if (!sites.length) return null
+  yield
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)
   const group = new T.Group()
   group.name = 'obsidian-flora'
   scene.add(group)
+  const meshes: T.InstancedMesh[] = [], shapes: T.BufferGeometry[] = []
+  const dispose = () => {
+    group.removeFromParent()
+    for (const mesh of meshes) mesh.dispose()
+    for (const shape of shapes) shape.dispose()
+    skin.material.dispose()
+  }
+  made.drop = dispose
 
   const batch = (geometry: T.BufferGeometry, name: string) => {
     const mesh = new T.InstancedMesh(geometry, skin.material, CAPACITY)
@@ -100,16 +115,27 @@ export function createObsidianGrove(
     mesh.count = 0
     mesh.visible = false
     group.add(mesh)
+    meshes.push(mesh)
     return { mesh, cost: geometry.index!.count / 3, held: [] as (Near | undefined)[], count: 0, dirty: false }
   }
-  const batches = OBSIDIAN_KINDS.map(kind => ([0, 1, 2] as Tier[]).map(tier =>
-    batch(growPlant(kind, tier, onFire), `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`)))
+  const batches: ReturnType<typeof batch>[][] = []
+  for (const kind of OBSIDIAN_KINDS) {
+    const tiers: ReturnType<typeof batch>[] = []
+    for (const tier of [0, 1, 2] as Tier[]) {
+      yield
+      const shape = growPlant(kind, tier, onFire)
+      shapes.push(shape)
+      tiers.push(batch(shape, `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`))
+    }
+    batches.push(tiers)
+  }
   const all = batches.flat()
 
   const across = Math.max(1, Math.floor(size / CELL)), cell = size / across
   const cells: Item[][] = Array.from({ length: across * across }, () => [])
   const wrapCell = (i: number) => ((i % across) + across) % across
-  for (const site of sites) {
+  for (const [i, site] of sites.entries()) {
+    if (i % 64 === 0) yield
     cells[wrapCell(Math.floor((site.z + half) / cell)) * across + wrapCell(Math.floor((site.x + half) / cell))].push({
       site, matrix: pose(site, sampler), tint: shade(site, onFire), kind: OBSIDIAN_KINDS.indexOf(site.kind), far: RANGE[site.kind].reach,
     })
@@ -221,11 +247,6 @@ export function createObsidianGrove(
         if (b.dirty) { b.mesh.instanceMatrix.needsUpdate = true; b.mesh.instanceColor!.needsUpdate = true; b.dirty = false }
       }
     },
-    dispose() {
-      group.removeFromParent()
-      for (const mesh of warm) mesh.dispose()
-      for (const { mesh } of all) { mesh.dispose(); mesh.geometry.dispose() }
-      skin.material.dispose()
-    },
+    dispose,
   }
 }

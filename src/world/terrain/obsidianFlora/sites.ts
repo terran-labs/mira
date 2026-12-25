@@ -10,6 +10,7 @@
  * ferns. Cushion moss fills in round all three and leans toward the lower ground.
  */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { plateClearings, singerClearings } from '../../chime/sites'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
@@ -96,10 +97,15 @@ export function arrivalForward(heading: number): { x: number; z: number } {
 }
 
 /** Every plant of the world, in full. How many of them stand is a filter on `turn`, so that setting moves nothing and plans nothing. */
-export function obsidianPlantSites(
+export function obsidianPlantSites(...world: Parameters<typeof obsidianPlantSiteSteps>): ObsidianSite[] {
+  return drain(obsidianPlantSiteSteps(...world))
+}
+
+/** `obsidianPlantSites`, a clump at a time (#866). */
+export function* obsidianPlantSiteSteps(
   data: TerrainData, sampler: HeightSampler, grottos: readonly { x: number; z: number }[] = NONE,
   standing: readonly Standing[] = NOTHING, sprouting?: (x: number, z: number, radius: number) => boolean,
-): ObsidianSite[] {
+): Generator<SliceStep, ObsidianSite[]> {
   const sites: ObsidianSite[] = []
   if (!hasGlassCountry(data)) return sites
   const look = Math.round(data.settings.look)
@@ -109,7 +115,9 @@ export function obsidianPlantSites(
   // The shared table reserves 80 m round a pad, and 36 m round a base's landing. These plants keep their own distances instead.
   const occupied = structuralOccupancy({ ...data, layout: { ...layout, spawns: [] }, spaceBases: [] })
   occupied.reserveInsets(data)
+  yield
   const forest = forestOccupancy(data)
+  yield
   const planted = new SceneryOccupancy(size)
   const reserve = (p: { x: number; z: number }, radius: number) =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Obsidian flora', clearance: 0 })
@@ -211,7 +219,7 @@ export function obsidianPlantSites(
 
   type Clump = 'reeds' | 'globes' | 'ferns'
   /** One clump. The tall plants take their places first, and the moss grows in what is left. */
-  function clump(cx: number, cz: number, kind: Clump, big: number, flower: boolean) {
+  function* clump(cx: number, cz: number, kind: Clump, big: number, flower: boolean): Generator<SliceStep, number> {
     const seed = hash2(Math.floor(cx), Math.floor(cz), data.seed) | 0
     turn = hash2(seed, 0x7475, stream) / 4294967296
     draws(seed, 0)
@@ -251,6 +259,7 @@ export function obsidianPlantSites(
       if (globes < 0.35) fill(1, 'globe', 7, 5, 0.7, 1.2)
     }
     if (sites.length === before) return 0
+    yield
     // Moss: large cushions first, then small ones into the gaps, each pair of tries keeping the lower ground.
     const cushions = 5 + Math.floor(5.99 * big)
     for (let i = 0; i < cushions * 5; i++) {
@@ -291,8 +300,9 @@ export function obsidianPlantSites(
     }
     return got
   }
-  const anchor = (kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number) => {
+  function* anchor(kind: ObsidianKind, from: number, to: number, lo: number, hi: number, hand: number, least: number): Generator<SliceStep, { along: number; side: number } | null> {
     for (let i = 0; i < 90; i++) {
+      yield
       draws(Math.floor(from) * hand, i)
       // Reach further along and further out the longer the search goes on.
       const reach = i / 90, along = from + (to - from) * random() * (0.3 + 0.7 * reach), side = 14 + (2.5 + 13 * reach) * random()
@@ -304,7 +314,7 @@ export function obsidianPlantSites(
     return null
   }
   for (const hand of [1, -1]) {
-    const main = anchor('spire', 17, 40, 1, 1.14, hand, 6)
+    const main = yield* anchor('spire', 17, 40, 1, 1.14, hand, 6)
     if (main) {
       // Behind the globes, away from the lane; if a road or a slope is in the way, further along.
       for (let i = 0, reeds = 0; i < 6 && reeds < 4; i++)
@@ -314,7 +324,7 @@ export function obsidianPlantSites(
       around(7, 'moss', main.along + 1, main.side * hand, 5.2, 3.2, 0.5, 1.15)
     }
     const from = main ? main.along + 15 : 34
-    const second = anchor('globe', from, from + 14, 1, 1.4, hand, 3)
+    const second = yield* anchor('globe', from, from + 14, 1, 1.4, hand, 3)
     if (second) {
       around(4, 'reed', second.along + 4, (second.side + 3) * hand, 3, 2, 0.75, 1.15)
       around(3, 'fern', second.along, second.side * hand, 4, 3, 0.85, 1.25)
@@ -322,7 +332,7 @@ export function obsidianPlantSites(
     }
     const next = (second ? second.along : from) + 15
     // One of the two last groups has flowered: it is the one an upright phone sees down the lane.
-    const third = anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
+    const third = yield* anchor(hand > 0 ? 'spire' : 'globe', next, next + 16, 1, 1.14, hand, hand > 0 ? 3 : 1)
     if (third) {
       around(3, 'reed', third.along + 3, (third.side + 2) * hand, 2.6, 1.8, 0.75, 1.1)
       around(2, 'moss', third.along, third.side * hand, 3, 2.4, 0.5, 0.9)
@@ -334,12 +344,13 @@ export function obsidianPlantSites(
     const a = random() * 2 - 1, b = random() * 2 - 1, d = Math.sqrt(a * a + b * b)
     if (d < 0.1 || d > 1 || (a * ahead.x + b * ahead.z) / d > 0.5) continue
     const out = 62 + 46 * random()
-    if (clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
+    if (yield* clump(start.x + a / d * out, start.z + b / d * out, made % 2 ? 'reeds' : 'globes', 0.5 * random(), false)) made++
   }
 
   // The rest of the glass, in its own stretches of growth with bare glass between.
   const CELL = 46, cells = Math.floor(size / CELL), half = size * 0.5
   for (let cz = 0; cz < cells; cz++) for (let cx = 0; cx < cells; cx++) {
+    yield
     draws(0x63656c, cz * cells + cx)
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
@@ -354,19 +365,25 @@ export function obsidianPlantSites(
       : h < -0.4 ? (pick < 0.75 ? 'globes' : 'ferns')
         : pick < 0.42 ? 'globes' : pick < 0.72 ? 'ferns' : 'reeds'
     // About one silver globe in twenty has flowered.
-    clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
+    yield* clump(x, z, kind, big, kind === 'globes' && random() < 0.27)
   }
   if (look === LOOK_OBSIDIAN) return sites
   // The Chime's plates and its two walking paths lie on level glass too, and stay as bare as the ground cover leaves them.
   // Fire's ember sprouts keep their ground: a cushion that would lie over one stays small, or is left out.
   // Both done last, so that no other plant moves for them.
   const bare = [...plateClearings(data), ...singerClearings(data)]
-  return sites.filter(site => {
+  const keep = (site: ObsidianSite) => {
     const wide = site.radius * (site.kind === 'moss' ? SPREAD : 1)
     if (bare.some(c => wrapDistance(site.x, site.z, c.x, c.z, size) < c.radius + wide)) return false
     if (site.kind !== 'moss') return true
     const spread = [SPREAD, 1].find(s => !sprouting?.(site.x, site.z, site.scale * s * MOSS_COVERS + BLADE))
     site.scale *= spread ?? 1
     return spread !== undefined
-  })
+  }
+  const kept: ObsidianSite[] = []
+  for (const [i, site] of sites.entries()) {
+    if (i % 16 === 0) yield
+    if (keep(site)) kept.push(site)
+  }
+  return kept
 }
