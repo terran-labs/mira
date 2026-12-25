@@ -1,4 +1,6 @@
 import * as T from 'three/webgpu'
+import { Fn, If, abs as magnitude, attribute, cos as cosine, fwidth, materialColor, max, mix as blend,
+  sin as sine, smoothstep, uv, vec3, vec4 } from 'three/tsl'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat } from '../../worldFauna/sculpt'
 import { fixed, grip, restOf, strand, type Shares } from '../../worldFauna/skin'
 import type { Tier } from './parts'
@@ -9,6 +11,29 @@ const V = T.Vector3
 const shale = color(0x203847), lagoon = color(0x38787a), salt = color(0xffebcb)
 const rust = color(0xc45232), apricot = color(0xffbc70), pupil = color(0x100e20)
 const span = 2.02, half = span / 2, shoulder = .18, rays = 7, step = (half - shoulder) / rays
+
+/** The orange hem follows the resting wing, even when its sparse phone mesh banks.
+ * Negative V marks the wing alone on the shared, prewarmed Ares coat. */
+export const aresColour = Fn(() => {
+  const result = vec4(materialColor.rgb, 1).toVar()
+  const st = uv(), pixel = fwidth(st.y).mul(.5).toVar()
+  If(st.y.lessThan(-1.5), () => {
+    const width = magnitude(st.x.sub(1)).mul(half)
+    const reach = width.sub(shoulder).div(half - shoulder).clamp(0, 1).toVar()
+    const t = st.y.add(3).toVar()
+    const thin = smoothstep(.08, .29, width)
+    const rear = thin.mul(smoothstep(.68, .96, t))
+    const blur = max(.03, pixel)
+    const front = thin.mul(smoothstep(blur.negate().add(.04), blur.add(.04), t).oneMinus())
+    const hem = max(max(rear, front), smoothstep(.78, 1, reach))
+    const sweep = cosine(reach.mul(15).add(t.mul(4)).add(sine(t.mul(7)).mul(1.3))).mul(.5).add(.5)
+    const dye = blend(vec3(rust.r, rust.g, rust.b), vec3(apricot.r, apricot.g, apricot.b),
+      rear.mul(.66).add(sweep.mul(.14)).add(.18))
+    const base = max(attribute('color', 'vec3'), vec3(.001))
+    result.mulAssign(vec4(dye.mul(1.34).div(base).sub(1).mul(hem).add(1), 1))
+  })
+  return result
+})
 
 function wing(root: T.Group, body: T.Group, side: number) {
   const joints: T.Group[] = []
@@ -80,12 +105,11 @@ function mantle(ctx: Coat, root: T.Group, body: T.Group, fins: ReturnType<typeof
       const shade = mix(underside, stripe, smooth(sin(a), -.45, .22))
       if (tier === 2 && a < PI) pale = .32 * (1 - smooth(Math.hypot(abs(z) - .62, x + .083), .05, .14))
       shade.lerp(salt, pale)
-      const hem = Math.max(edge, thin * (1 - smooth(t, 0, .075)), smooth(reach, .78, 1))
-      shade.lerp(mix(rust, apricot, .18 + .66 * edge + .14 * sweep), hem)
       const index = xyz.length / 3
       xyz.push(x, y, z)
       rgb.push(shade.r * 1.34, shade.g * 1.34, shade.b * 1.34)
-      uv.push(z / half + 1, a / (2 * PI))
+      // Both surfaces carry the same chord fraction, with no wrap at the leading edge.
+      uv.push(z / half + 1, t - 3)
       grip(shares, bones, slots, weights)
       return index
     }

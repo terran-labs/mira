@@ -37,7 +37,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
-import { dustSkimmer } from './models/dustSkimmer'
+import { aresColour, dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
 import { planAres, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
@@ -133,6 +133,7 @@ export function createAresFauna(ctx: WorldFaunaContext): AresFaunaHandle {
   freezeMatrix(top)
   const palette = materials(mobile)
   palette.fur.name = 'Ares wildlife coat'
+  palette.fur.colorNode = aresColour()
   palette.polished.name = 'Ares wildlife gloss'
   const batch = new FaunaBatch()
   const tumblers: Tumbler[] = []
