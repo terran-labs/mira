@@ -47,9 +47,11 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   fur.loft([[-15.12,8.22,0,1.36],[-13.57,8.74,0,5.28,5.42],[-10.84,9.16,0,7.19,7.54],
     [-7.21,9.17,0,7.97,8.2],[-2.17,8.93,0,7.28,7.43],[2.36,8.62,0,6.16,6.32],
     [5.44,9.01,0,6.12,5.94],[8.25,9.52,0,4.43,4.37],[9.94,10.57,0,3.7,3.94],
-    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[17.19,11.23,0,4.58,5.21],
-    [18.44,10.86,0,3.34,4.09],[19.26,10.79,0,2.55,3.54],[20.08,10.86,0,1.53,2.03]],
-  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:18, steps:3, grain })
+    [12.56,11.32,0,5.51,5.34],[15.36,11.31,0,5.47,5.83],[16.68,11.16,0,5.03,5.65],
+    [17.79,10.91,0,4.18,5.32],[18.73,10.74,0,3.13,4.63],[19.54,10.76,0,2.23,3.46],
+    [20.08,10.86,0,1.53,2.03]],
+  // Keep the same socket rims after the phone's ring and step reductions.
+  coatAt,{ sockets:holes, fixedUp:[0,1,0], rings:11, nearRings:ctx.mobile ? 26 : 18, steps:ctx.mobile ? 5 : 3, grain })
   for (const [i,l] of legs.entries()) {
     const reach = l.fore ? 3.59 : 4.85
     paw(fur,back,l,holes[i],l.fore ? 3.04 : 4.26,reach,coatAt,oat,false,1.23)
@@ -69,11 +71,12 @@ export const prairieDog: DrylandBuilder<PrairieDogPose> = (ctx,root) => {
   }
   fur.over(fixed(frame,head))
   for (const s of sides) {
-    fur.oval([11.94,12.62,s*4.7],[1.17,.72,.56],mix(tawny,oat,.32),.14,9)
+    // Five or more slices allow the distant profile to skip alternate rings.
+    fur.oval([11.94,12.62,s*4.7],[1.17,.72,.56],mix(tawny,oat,.32),.14,ctx.mobile ? 11 : 9)
     fur.oval([11.97,12.53,s*5.19],[.64,.135,.11],mix(tawny,bark,.52),.16,7,'only')
-    fur.oval([17.28,10.21,s*3.24],[2.36,1.98,2.01],0xf5d4ae,-.09,8,'only')
-    fur.loft([[17.31,9.48,s*4.56,.05],[18.89,9.26,s*2.94,.11],
-      [19.72,9.58,s*.59,.043]],bark,{ rings:6,steps:2,near:'only',grain })
+    fur.loft([[17.48,9.37,s*5.04,.028],[18.39,8.96,s*4.17,.073],
+      [19.26,8.98,s*2.73,.08],[19.84,9.53,s*1.49,.034]],
+    mix(bark,tawny,.28),{ rings:6,steps:2,near:'only',grain })
   }
   whiskers(fur,18.76,10.46,3.55,3.71)
   fur.finish(false,coatDetail(ctx,362,p => p.x>16.85 || p.y<3.74 ? 0 : p.x<7.21 ? .83 : .57))
