@@ -10,8 +10,10 @@
  * the same per-frame colours the march works out (cloudLook.ts), so a change of graphics level
  * changes how the sky is computed and not what the sky is.
  *
- * Three looks, chosen by `sky.paintedDeck` (0 keeps the dome's own noise clouds). The look is read when
- * a graph is built (paintedDeckLook), so each is its own shader:
+ * Three looks, chosen by `sky.paintedDeck` (0 keeps the dome's own noise clouds). The look goes into a graph's
+ * build key (paintedDeckLook) and is handed down from there, so each is its own shader and a key never holds another
+ * look's code. A shader built for a look has no dome clouds in it: where the deck has nothing to draw from (`ready`),
+ * that sky has no low cloud until it does.
  *   1  one tap on the column's one weather read: the phone's look, two texture reads a cloud pixel and one
  *      a clear one. Its shade comes from how deep in the billow the tap stands, with no tap toward the sun.
  *      It gives up depth through the column.
@@ -24,7 +26,7 @@
  *
  * The shape noise is the march's own baked atlas (cloudAtlas.ts), shared, never a second copy. It is
  * baked when the sky is made (covered entry preparation) if a look is chosen, or on the player's own
- * change of the selector; never while drawing. Until it exists the dome's own clouds are drawn.
+ * change of the selector; never while drawing.
  * It wraps in every direction and a whole number of its tiles spans the world, so a wind drift
  * that wraps by whole worlds lands on the same noise.
  *
@@ -108,7 +110,11 @@ export const PAINTED_HIGH_SUN = 0.6
  * cloudTurnAt), which this makes one whole tile, so its wrap reads the same texel.
  */
 export function deckChurn(turn: number): number { return turn * 0.004 }
-export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.2, 0.45], [0.58, 0.55]]
+/**
+ * Look 2. The lower tap stood at 0.2, and in the dusk frames of issue 954 most of the march's clouds were missing
+ * from this look while looks 1 and 3, tapping at 0.35 and 0.4, drew them. A trial value, to judge from frames.
+ */
+export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.35, 0.45], [0.58, 0.55]]
 export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
@@ -324,6 +330,8 @@ export interface PaintedDeckSource {
   readonly lightDirection?: { readonly x: number; readonly y: number; readonly z: number }
   readonly sunColor?: { readonly r: number; readonly g: number; readonly b: number }
   readonly horizonColor?: { readonly r: number; readonly g: number; readonly b: number }
+  /** Where the player's camera is, live: what a draw with no place of its own in the world sees the deck from (PaintedDeck.eye). */
+  readonly eye: { readonly x: number; readonly y: number; readonly z: number }
 }
 
 /** The deck's light this frame, linear: cloudStrata.ts `refresh`, look 2. */
@@ -422,38 +430,42 @@ type HazeNodes = Record<string, N>
 export interface PaintedDeck {
   /** The sky this deck is drawn from. Environment sets it once; null draws nothing. */
   source: PaintedDeckSource | null
-  /** sky.paintedDeck as a uniform: 0 the dome's own clouds, 1 to 3 the looks. */
-  readonly mode: N
+  /** 1 when there is something to draw from: a source, and the shape noise baked. Never the selector: a graph draws the look it was built for until it is replaced. */
+  readonly ready: N
   /**
-   * The deck toward `direction` from `origin` (world): premultiplied light in rgb, opacity in a,
-   * composited as the march's volume is (sunGlare.ts cloudCompositeHdr). Call inside a shader function.
+   * The deck toward `direction` from `origin` (world), in the look its graph was keyed for: premultiplied light in
+   * rgb, opacity in a, composited as the march's volume is (sunGlare.ts cloudCompositeHdr). Call inside a shader function.
    */
-  node(direction: N, origin: N, haze?: HazeNodes): N
+  node(direction: N, origin: N, look: PaintedLook, haze?: HazeNodes): N
   /**
    * The deck's opacity alone toward `direction`: the same taps with no light worked out. What the sun
    * shaft mask and the sun's glare read (AlienSkyMesh.skyCloudField), so the sun is covered or clear
    * alike wherever the deck is painted.
    */
-  opacity(direction: N, origin: N): N
+  opacity(direction: N, origin: N, look: PaintedLook): N
   /** Bake the shape noise if it is not baked yet. The deck's graph calls it when a shader that paints the deck is built, never while drawing. */
   prepare(): void
   dispose(): void
-  /** The main camera's place, kept from the dome's own draw, for a pass whose camera is not the player's. */
+  /**
+   * Where the dome's draw sees the deck from. A camera that stands in the world is asked itself. The reflection
+   * capture's cube camera never leaves the world's origin and a post pass's quad has a flat camera of its own, so
+   * both are given the player's place (PaintedDeckSource.eye).
+   */
   readonly eye: N
 }
 
+/** A look a graph can be built for. */
+export type PaintedLook = 1 | 2 | 3
 /**
- * Whether graphs built now paint the deck. Read in JavaScript when the dome's material and the post
- * chain's graph are built, never tested in a shader: at 0 neither graph holds any of the deck's nodes,
- * textures or functions, and both are exactly the shipped ones. A change of sky.paintedDeck rebuilds
- * both behind the settings veil (core/quality.ts).
- */
-export function paintedDeckBuilt(): boolean { return paintedDeckLook() > 0 }
-/**
- * The look graphs built now paint, 0 for none. Each look is its own shader: look 1 holds one shape tap,
- * look 3 its thirteen, and neither carries the other's code. The look asked for is the look built, on
- * every device: look 3 does not fit a phone's frame (thirteen taps a cloud pixel), and keeping it off a
- * phone is the job of the phone's preset row when the selector has one, never of this builder.
+ * The look a graph described now is to paint, 0 for none. Read in JavaScript for the build key of the dome's
+ * material and of the post chain's graph, never tested in a shader and never read again as the shader compiles:
+ * at 0 neither graph holds any of the deck's nodes, textures or functions, and both are exactly the shipped ones.
+ * A change of sky.paintedDeck rebuilds both behind the settings veil (core/quality.ts).
+ *
+ * Each look is its own shader: look 1 holds one shape tap, look 3 its thirteen, and neither carries the other's
+ * code. The look asked for is the look built, on every device: look 3 does not fit a phone's frame (thirteen taps
+ * a cloud pixel), and keeping it off a phone is the job of the phone's preset row when the selector has one, never
+ * of this builder.
  */
 export function paintedDeckLook(): 0 | 1 | 2 | 3 {
   return Math.max(0, Math.min(3, Math.round(skyPaintedDeck.value))) as 0 | 1 | 2 | 3
@@ -468,9 +480,14 @@ export function paintedDeckKey(): string { const look = paintedDeckLook(); retur
 export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
 /** The look and the clock together as one number, for the post chain to compare a kept graph by. */
 export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }
+/** The look in a build id: 0 for none. */
+export function paintedLookOf(buildId: number): 0 | PaintedLook { return (buildId & 3) as 0 | PaintedLook }
 
 let domeDeck: PaintedDeck | null = null
-/** The sky's painted deck, for skyCloudField. One sky at a time, as the cloud shadows have one set of uniforms. */
+/**
+ * The game's painted deck, for skyCloudField. Environment names it when it gives the deck its source, so a sky a
+ * lab scene makes for itself never takes the game's place; a disposed sky's deck takes itself out.
+ */
 export function domePaintedDeck(): PaintedDeck | null { return domeDeck }
 export function setDomePaintedDeck(deck: PaintedDeck | null): void { domeDeck = deck }
 
@@ -478,28 +495,35 @@ const hermite = (x: N, from: number | N, inv: number | N): N => smoothstep(0, 1,
 const invHermite = (x: N, from: number | N, inv: number | N): N => float(1).sub(hermite(x, from, inv))
 
 export function createPaintedDeck(): PaintedDeck {
-  type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } | null }
+  type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> } } | null }
   const p = {} as DeckPlacement
   const light = createDeckLight()
   const s = { id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0 }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
-  const deck: PaintedDeck = { source: null, mode: null, node: null as never, opacity: null as never, eye: null, prepare: null as never, dispose: null as never }
+  const deck: PaintedDeck = { source: null, ready: null, node: null as never, opacity: null as never, eye: null, prepare: null as never, dispose: null as never }
   // Called from the graph's own build (below), which runs only when a material that paints the deck is
   // compiled: during the covered entry preparation, or behind the settings veil when the selector changes.
   deck.prepare = () => { shapeNode.value = cloudAtlas().shape }
-  deck.dispose = () => {}
+  deck.dispose = () => { if (domeDeck === deck) domeDeck = null }
 
+  const standing = new Vector3()
+  /** Where this draw sees the deck from (PaintedDeck.eye). */
+  const stand = (frame?: Frame): Vector3 => {
+    const cam = frame?.camera, m = cam?.matrixWorld?.elements
+    if (cam?.isPerspectiveCamera && m && cam.parent?.type !== 'CubeCamera') return standing.set(m[12], m[13], m[14])
+    const eye = deck.source?.eye
+    return eye ? standing.set(eye.x, eye.y, eye.z) : standing
+  }
   const refresh = (frame?: Frame): typeof s => {
     const id = frame?.renderId
     if (id !== undefined && id === s.id) return s
     s.id = id
     const source = deck.source
-    const mode = paintedDeckLook()
-    // Nothing is baked while drawing: without the shape noise (prepare) the dome's own clouds stay.
-    const atlas = mode > 0 ? bakedCloudAtlas() : null
-    s.on = source && atlas ? mode : 0
+    // Nothing is baked while drawing: without the shape noise (prepare) no deck is drawn.
+    const atlas = bakedCloudAtlas()
+    s.on = source && atlas ? 1 : 0
     if (!source || !s.on) return s
     deckPlacement(source.clouds, undefined, p)
     s.invThickness = 1 / Math.max(1e-6, p.thickness)
@@ -509,7 +533,7 @@ export function createPaintedDeck(): PaintedDeck {
     const cf = curveFactor()
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
-    deckLightFrame(source, p.thickness, frame?.camera?.position?.y ?? 0, light)
+    deckLightFrame(source, p.thickness, stand(frame).y, light)
     weatherNode.value = source.clouds.weatherMap?.texture ?? neutralWeatherTexture()
     if (atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
     return s
@@ -518,13 +542,8 @@ export function createPaintedDeck(): PaintedDeck {
   const vec = (read: () => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { refresh(frame); self.value.copy(read()) })
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
-  const mode = num(() => s.on)
-  ;(deck as { mode: N }).mode = mode
-  // The player's camera, not a reflection capture's and not a post pass's quad.
-  ;(deck as { eye: N }).eye = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => {
-    const cam = frame?.camera, m = cam?.matrixWorld?.elements
-    if (cam?.isPerspectiveCamera && m && cam.parent?.type !== 'CubeCamera') self.value.set(m[12], m[13], m[14])
-  })
+  ;(deck as { ready: N }).ready = num(() => s.on)
+  ;(deck as { eye: N }).eye = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { self.value.copy(stand(frame)) })
   const planetCover = num(() => p.planetCover), cover = num(() => p.cover), deckDensity = num(() => p.density)
   const base = num(() => p.base), thickness = num(() => p.thickness), invThickness = num(() => s.invThickness)
   const invTileSize = num(() => p.invTileSize), tileScale = num(() => p.tileScale)
@@ -547,13 +566,14 @@ export function createPaintedDeck(): PaintedDeck {
   const fromGround = live(() => Math.max(0, postCloudFromGround.value)), fromSpace = live(() => Math.max(0, postCloudFromSpace.value))
   const limbRing = live(() => clamp01(postCloudLimbRing.value))
   const softness = live(() => Math.max(0, Math.min(0.3, skyPaintedDeckSoftness.value)))
-  // How far the billows have turned over. In a graph built with weather.shared on it is the room's turn, so two
+  // How far the billows have turned over. Asked for as each graph is built, not once with the sky: a guest's sky is
+  // made before the room's weather.shared arrives. In a graph built with weather.shared on it is the room's turn, so two
   // players in one room see the same churn; built with it off, sharedTurn hands back this very product of the
   // page's own time and the shader is the one it was. The room's turn wraps every 250, and 250 x 0.004 is one
   // whole tile of a shape noise that repeats up and down as well (cloudAtlas.ts), so the wrap shows nothing.
   // deckChurn(300) is the number 300 * 0.004 this line has always held, so built with weather.shared off the
   // node is today's exactly; deckChurn(1) is what a unit of the room's turn moves the read.
-  const evShape: N = sharedTurn(time.mul(speed).mul(deckChurn(300)), deckChurn(1))
+  const churn = (): N => sharedTurn(time.mul(speed).mul(deckChurn(300)), deckChurn(1))
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
 
   /** TODO(954, merge): slice A's weather node replaces this read. coverage, kind, moisture, lift at a place (fractions of the world tile). */
@@ -565,11 +585,12 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook()): N => Fn((_: unknown[], builder: N) => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look: PaintedLook): N => Fn((_: unknown[], builder: N) => {
     deck.prepare()
-    // The look is fixed when the graph is built (paintedDeckLook): its taps are counted here in JavaScript.
+    const evShape = churn()
+    // The look is the one this graph was keyed for, handed down: its taps are counted here in JavaScript.
     const taps = look === 3 ? PAINTED_TAPS_3 : look === 2 ? PAINTED_TAPS_2 : PAINTED_TAPS_1
-    const oneRead = look <= 1
+    const oneRead = look === 1
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
@@ -578,7 +599,7 @@ export function createPaintedDeck(): PaintedDeck {
     /**
      * The march's density at a world point (cloudStrata.ts makeSampleDensityAtlas), without the
      * detail noise: writes density to `rho` and the height within the cloud to `within`.
-     * `blur` softens the edge as the march does for a long step; a tap toward the sun passes none.
+     * `blur` softens the edge as the march does for a long step.
      * `known` is a weather read already taken for this column, used in place of one here.
      * `depth`, when given, takes how far the shape stands over its edge (body less need): look 1's sun term.
      */
@@ -819,9 +840,11 @@ export function createPaintedDeck(): PaintedDeck {
               If(hasSun, () => {
                 // Look 2 reads toward the sun at its first tap and lets the next keep a share of that depth;
                 // look 3 reads at every tap. Look 1 has nothing in the sun's way.
+                // Softened like the taps: the march's own sun tap is sharp, but it averages one at every step. With two or
+                // three, a sharp one drew its edge across the cloud as a hard dark bite (look 3 at dusk on Alpine).
                 const sunTap = () => {
                   const rhoSun = float(0).toVar(), unused = float(0).toVar()
-                  sampleDeck(point.add(sunTapVec), null, rhoSun, unused)
+                  sampleDeck(point.add(sunTapVec), softness, rhoSun, unused)
                   tau.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
                 }
                 if (look === 3) sunTap()
@@ -912,7 +935,7 @@ export function createPaintedDeck(): PaintedDeck {
     })
     return out
   })()
-  deck.node = (direction, origin, haze) => build(direction, origin, haze, true)
-  deck.opacity = (direction, origin) => build(direction, origin, undefined, false).a
+  deck.node = (direction, origin, look, haze) => build(direction, origin, haze, true, look)
+  deck.opacity = (direction, origin, look) => build(direction, origin, undefined, false, look).a
   return deck
 }

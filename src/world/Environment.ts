@@ -29,6 +29,7 @@ import type { TerrainData } from './terrain/generate'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { setDomePaintedDeck } from './sky/paintedDeck'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -957,7 +958,8 @@ export function createEnvironment(
     weatherMap,
   }
   // The painted deck (sky.paintedDeck, issue 954) draws the same deck from the same sky where no level marches it.
-  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor }
+  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor, eye: game.camera.position }
+  setDomePaintedDeck(sky.paintedDeck)
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither
   // cloudShadow nor atmoNodes can submit a deferred-disposed DataTexture.
