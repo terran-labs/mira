@@ -36,7 +36,7 @@ export function standBeluga(): Model {
   const now = () => MOMENTS.find(each => each.id === chosen) ?? MOMENTS[Math.floor(t / LONG) % MOMENTS.length]
   const show = () => {
     belugaMoment(now().id, t, p)
-    whale.model.pose(p)
+    whale.model.pose(p, t)
     whale.root.userData.level = level
     batch.sync()
   }
