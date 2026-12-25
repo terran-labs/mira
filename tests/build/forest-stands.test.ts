@@ -20,7 +20,7 @@ import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCATTER, keepOffPieces, type ScatterStamp } from '../../src/world/terrain/scatter'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
-import { isBroad, treeFoot } from '../../src/world/terrain/standingForest'
+import { groundUnderFoot, isBroad, mostFall, treeFoot } from '../../src/world/terrain/standingForest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapDelta } from '../../shared/wrap'
 
@@ -199,6 +199,21 @@ describe('trees on alpine, seed 6, among a player\'s water, roads and pieces', (
     expect(after.some(t => t[0] === x && t[2] === z), 'the giant whose roots are under the piece').toBe(false)
     expect(after.some(t => t[0] === log[0] && t[2] === log[2]), 'the log whose end is under the piece').toBe(false)
   })
+
+  it('paints no giant on the lip of a drop, where half its roots would hang in the air', () => {
+    const [gx, , gz] = giants[0], scatter: ScatterStamp[] = [], sculpt: SculptStamp[] = []
+    // Pits with steep walls, close together, so that much of the wood is a rim.
+    for (const [x, z] of [[-30, -30], [30, -30], [-30, 30], [30, 30], [0, 0]]) sculpt.push({ t: SCULPT.carve, x: gx + x, z: gz + z, r: 14, a: 16 })
+    scatter.push({ k: SCATTER.clear, x: gx, z: gz, r: 70, d: 1, s: 2 })
+    for (let s = 3; s < 9; s++) scatter.push({ k: SCATTER.trees, x: gx, z: gz, r: 60, d: 1, s })
+    const made = generateTerrain(6, settings, { sculpt, scatter }), ground = new HeightSampler(made)
+    const painted = [...bySlot(made)].filter(([slot, t]) => !before.has(slot) && isBroad(t[4], treeFoot(t[4], t[3]))).map(([, t]) => t)
+    expect(painted.length, 'giants painted').toBeGreaterThan(3)
+    for (const [x, , z, scale, species] of painted) {
+      const foot = treeFoot(species, scale), under = groundUnderFoot((px, pz) => ground.heightAt(px, pz), x, z, foot)
+      expect(under.high - under.low, `the fall across a giant at ${x.toFixed(0)}, ${z.toFixed(0)}`).toBeLessThan(mostFall(species, foot) + 0.05)
+    }
+  }, 60_000)
 
   it('paints redwoods a vehicle can drive between, and never a log or a stump', () => {
     const [gx, , gz] = giants[0]

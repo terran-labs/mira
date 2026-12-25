@@ -23,6 +23,12 @@ const world = (scatter?: ScatterStamp[]): TerrainData => {
   return d
 }
 const REDWOODS = new Set<number>([SPECIES.redwood, SPECIES.redwoodYoung, SPECIES.redwoodLog, SPECIES.redwoodStump])
+/** The world with only the trees `keep` says, each still with its own look: what felling the rest leaves. */
+function felled(d: TerrainData, keep: (species: number) => boolean): TerrainData {
+  const trees: number[] = [], slots: number[] = []
+  for (let i = 0, j = 0; i < d.trees.length; i += TREE_STRIDE, j++) if (keep(d.trees[i + 4])) { trees.push(...d.trees.subarray(i, i + TREE_STRIDE)); slots.push(d.treeOriginalSlots?.[j] ?? j) }
+  return { ...d, trees: Float32Array.from(trees), treeOriginalSlots: Uint16Array.from(slots), treePlan: d.treePlan ?? d.trees }
+}
 
 describe('the far trees of an Alpine world', async () => {
   await initPhysics()
@@ -34,12 +40,9 @@ describe('the far trees of an Alpine world', async () => {
   } as unknown as THREE.WebGPURenderer
   const plain = world(), scene = new THREE.Scene()
   const far = () => scene.getObjectByName('Conifer impostors') as THREE.Mesh<THREE.InstancedBufferGeometry> | undefined
-  const planted = (d: TerrainData) => {
-    const trees = new Trees(scene, new HeightSampler(d), new THREE.PerspectiveCamera(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }))
-    trees.setRenderer(() => renderer)
-    return trees
-  }
-  const entered = planted(plain)
+  const ground = new HeightSampler(plain)
+  const entered = new Trees(scene, ground, new THREE.PerspectiveCamera(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }))
+  entered.setRenderer(() => renderer)
   entered.rebuild()
   entered.prepareCoveredDraw()
   afterAll(() => entered.dispose())
@@ -66,11 +69,34 @@ describe('the far trees of an Alpine world', async () => {
     expect(giants.length, 'redwoods to clear').toBeGreaterThan(0)
     const cut = world(giants)
     for (let i = 4; i < cut.trees.length; i += TREE_STRIDE) expect(REDWOODS.has(cut.trees[i]), 'a redwood left standing').toBe(false)
-    entered.dispose()
-    const before = drawn, trees = planted(cut)
-    trees.rebuild()
+    const before = drawn
+    ground.data = cut
+    entered.rebuild()
     expect(far()?.geometry.instanceCount, 'far trees drawn as pictures').toBeGreaterThan(1000)
     expect(drawn, 'bakes in view').toBe(before)
-    trees.dispose()
+  })
+
+  it('stand beside a log left behind by the last redwood, which still has its model', () => {
+    const before = drawn
+    ground.data = felled(plain, species => species === SPECIES.redwoodLog || !REDWOODS.has(species))
+    expect(() => { entered.rebuild(); entered.update() }).not.toThrow()
+    expect(far()?.geometry.instanceCount, 'far trees drawn as pictures').toBeGreaterThan(1000)
+    expect(drawn, 'bakes in view').toBe(before)
+  })
+
+  it('are pictures when a world entered without its redwoods gets them back in view', () => {
+    const scene2 = new THREE.Scene(), bare = new HeightSampler(felled(plain, species => !REDWOODS.has(species)))
+    const returned = new Trees(scene2, bare, new THREE.PerspectiveCamera(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }))
+    try {
+      returned.setRenderer(() => renderer)
+      returned.rebuild()
+      returned.prepareCoveredDraw()
+      const before = drawn
+      bare.data = plain
+      returned.rebuild()
+      const pictures = scene2.getObjectByName('Conifer impostors') as THREE.Mesh<THREE.InstancedBufferGeometry> | undefined
+      expect(pictures?.geometry.instanceCount, 'far trees drawn as pictures').toBeGreaterThan(1000)
+      expect(drawn, 'bakes in view').toBe(before)
+    } finally { returned.dispose() }
   })
 })

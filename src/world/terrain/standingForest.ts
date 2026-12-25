@@ -86,6 +86,12 @@ export function groundUnderFoot(at: (x: number, z: number) => number, x: number,
   return { low, high }
 }
 
+/** How far the ground may fall across a broad foot before it is steeper than that kind stands on, m. */
+export function mostFall(species: number, foot: number): number {
+  const least = uprightOf(species)
+  return 2 * foot * Math.sqrt(1 - least * least) / least
+}
+
 /** What the forest was planted on: the ground, the roads and the water before the player's work. */
 type Before = Pick<TerrainData, 'heights' | 'lava'> & { data: TerrainData; roads: number }
 
@@ -151,8 +157,7 @@ export function settleForest(data: TerrainData, before: Before): void {
     if (isBroad(species, foot)) {
       // Its downhill roots stay as deep as they were planted, or the ground now falls away too steeply across them.
       const stood = groundUnderFoot(wasAt, x, z, foot), stands = groundUnderFoot(nowAt, x, z, foot)
-      const least = uprightOf(species), fall = 2 * foot * Math.sqrt(1 - least * least) / least
-      if (stands.high - stands.low > fall && stands.high - stands.low > stood.high - stood.low + 0.1) continue
+      if (stands.high - stands.low > mostFall(species, foot) && stands.high - stands.low > stood.high - stood.low + 0.1) continue
       rise = stands.low - stood.low
     }
     if (log) {

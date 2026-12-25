@@ -140,7 +140,17 @@ export class BiomeFloraSystem implements System {
     return false
   }
 
+  /** Plant again on the ground as it now is. A stroke of a player's brush is watched (#542), so the painted skin and its compiled material stay. */
   rebuild(): void {
+    this.revision++
+    const { resources } = this
+    this.pending = !this.disposed && this.sampler.data.settings.look === LOOK_DESERT
+    this.release(this.pending)
+    if (this.pending && resources) this.surfaceStage = { atlas: resources.atlas, surface: resources.surface, mobile: resources.mobile }
+  }
+
+  /** The planet is out of sight, behind the galaxy: nothing of it stays in memory. */
+  private leave(): void {
     this.revision++
     this.release()
     this.pending = !this.disposed && this.sampler.data.settings.look === LOOK_DESERT
@@ -182,12 +192,8 @@ export class BiomeFloraSystem implements System {
     const { data } = this.sampler
     this.currentLayout = prebuiltLayout ?? buildDesertFloraLayout(data, this.sampler, this.liquidTop, this.wet)
     if (!this.plantCount) {
-      if (this.surfaceStage) {
-        this.clearWarmMeshes()
-        this.surfaceStage.surface.mat.dispose()
-        deferTextureDispose(this.surfaceStage.atlas.atlas)
-        this.surfaceStage = undefined
-      }
+      // The skin waits: a player who cleared every plant can paint some back, in view.
+      this.clearWarmMeshes()
       return
     }
     const stage = this.surfaceStage && this.surfaceStage.mobile === mobile
@@ -263,7 +269,7 @@ export class BiomeFloraSystem implements System {
   prepareCoveredDraw(): void {
     if (!this.pending && !this.resources && !this.surfaceStage) return
     if (!this.canActivate()) {
-      if (this.resources || this.surfaceStage) this.rebuild()
+      if (this.resources || this.surfaceStage) this.leave()
       return
     }
     const mobile = this.wantMobile()
@@ -338,7 +344,7 @@ export class BiomeFloraSystem implements System {
     if (!this.pending && !this.resources && !this.surfaceStage) return
     // A Desert can be selected behind the galaxy before the first drive.
     if (!this.canActivate()) {
-      if (this.resources || this.surfaceStage) this.rebuild()
+      if (this.resources || this.surfaceStage) this.leave()
       return
     }
     const mobile = this.wantMobile()
@@ -359,14 +365,16 @@ export class BiomeFloraSystem implements System {
     forest.update(this.camera.position, this.frustum, this.drawDistance, mobile, shadows)
   }
 
-  private release() {
+  private release(keepSkin = false) {
     this.physics.clear()
     this.clearWarmMeshes()
     this.resources?.forest.dispose()
-    this.resources?.surface.mat.dispose()
-    deferTextureDispose(this.resources?.atlas.atlas)
+    if (!keepSkin) {
+      this.resources?.surface.mat.dispose()
+      deferTextureDispose(this.resources?.atlas.atlas)
+    }
     this.resources = undefined
-    if (this.surfaceStage) {
+    if (this.surfaceStage && !keepSkin) {
       this.surfaceStage.surface.mat.dispose()
       deferTextureDispose(this.surfaceStage.atlas.atlas)
       this.surfaceStage = undefined

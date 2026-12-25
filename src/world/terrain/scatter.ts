@@ -34,7 +34,7 @@ import type { TerrainData, TerrainPass } from './generate'
 import { SPAWN_BLEND_RADIUS } from './generate'
 import { MAX_BRUSH, MIN_BRUSH } from './sculpt'
 import { REDWOOD_TRUNK_GAP } from './forestKinds'
-import { groundUnderFoot, isBroad, treeFoot, treeStands } from './standingForest'
+import { groundUnderFoot, isBroad, mostFall, treeFoot, treeStands } from './standingForest'
 import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, nearSea, onCliffFace, plannedTrees, riverEdgeDistance } from './forest'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
@@ -333,9 +333,14 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
       const y = sampler.heightAt(x, z)
       if (!clearAt(x, z, y, trunk, stamp.v ?? NO_PARKED)) continue
       if (trunks.overlaps(x, z, trunk, gapBeside(kind.species))) continue
+      // A giant on a slope is set by its downhill roots, so none of them hang in the air; at a cliff's lip it has no place.
+      let seat = y
+      if (isBroad(kind.species, trunk)) {
+        const under = groundUnderFoot(heightAt, x, z, trunk)
+        if (under.high - under.low > mostFall(kind.species, trunk)) continue
+        seat = Math.min(y, under.low + ROOT_SINK)
+      }
       trunks.register({ x, z, radius: trunk, clearance: 0, category: 'tree' })
-      // A giant painted on a slope is set by its downhill roots, so none of them hang in the air.
-      const seat = isBroad(kind.species, trunk) ? Math.min(y, groundUnderFoot(heightAt, x, z, trunk).low + ROOT_SINK) : y
       plants.push([x, seat, z, scale, kind.species, PAINTED_SLOT + ((hash2(gx, gz, stamp.s + 4) >>> 0) % 40000)])
       changed = true
     }
