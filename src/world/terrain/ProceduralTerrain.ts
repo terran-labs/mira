@@ -32,6 +32,8 @@ import { createSeaIceCollider, seaFrozen } from './seaIce'
 import { alpineIceLine, alpineIceWaveScale, terrainSnowHeight } from './alpineIce'
 import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
+import { chimePlates } from '../chime/params'
+import { PLATE_HALF as CHIME_PLATE_HALF, chimeSites } from '../chime/sites'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -361,6 +363,7 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
   private staticObstacleOutcroppings = false
+  private staticObstacleChime = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
@@ -2115,8 +2118,10 @@ export class ProceduralTerrain implements Terrain {
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
     const outcroppingsOn = this.outcroppings.active
+    const chimeOn = Boolean(chimePlates.value)
     if (
       this.version === this.staticObstacleVer
+      && chimeOn === this.staticObstacleChime
       && archesOn === this.staticObstacleArches
       && cavesOn === this.staticObstacleCaves
       && archsOn === this.staticObstacleArchs
@@ -2185,8 +2190,15 @@ export class ProceduralTerrain implements Terrain {
       const lakeObs = this.lakeFloor.obstacles()
       for (let i = 0; i < lakeObs.length; i++) obs.push(lakeObs[i])
     }
+    if (chimeOn) {
+      // The Chime's ash plates (issue 1095): each plate on its stand, so bots drive round the glass.
+      for (const site of chimeSites(this)) {
+        for (const plate of site.plates) obs.push({ x: plate.x, z: plate.z, radius: CHIME_PLATE_HALF + 1.6, topY: plate.y + 2.2 })
+      }
+    }
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
+    this.staticObstacleChime = chimeOn
     this.staticObstacleArches = archesOn
     this.staticObstacleCaves = cavesOn
     this.staticObstacleArchs = archsOn

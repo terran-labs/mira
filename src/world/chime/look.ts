@@ -16,11 +16,11 @@ import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { ASH_REACH, PLATE_ROUNDING } from './figure'
 import { GRAIN_MAX } from './params'
+import { PLATE_HALF } from './sites'
 
 type N = any // TSL node
 
-/** Half the plate's width in metres. */
-export const PLATE_HALF = 1.2
+export { PLATE_HALF }
 /** Height of the ball joint the plate leans on, above the ground. */
 export const PIVOT_HEIGHT = 0.7
 /** Height of the plate's top face above the joint, along the plate's own up. */
