@@ -498,9 +498,9 @@ export class Minimap {
     'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
     'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
   private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M0 -4 Q3.6 -4 3.8 -.2 Q3.6 3.6 0 4 Q-3.6 3.6 -3.8 -.2 Q-3.6 -4 0 -4Z')
+    'M0 -4.3 Q4.2 -4.3 4.3 -.6 Q4 3.8 0 4.1 Q-4 3.8 -4.3 -.6 Q-4.2 -4.3 0 -4.3Z')
   private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
-    'M-3.1 -1 A1.05 1.2 0 1 0 -1 -1 A1.05 1.2 0 1 0 -3.1 -1Z M1 -1 A1.05 1.2 0 1 0 3.1 -1 A1.05 1.2 0 1 0 1 -1Z')
+    'M-3.55 -.8 A1.45 1.65 0 1 0 -.65 -.8 A1.45 1.65 0 1 0 -3.55 -.8Z M.65 -.8 A1.45 1.65 0 1 0 3.55 -.8 A1.45 1.65 0 1 0 .65 -.8Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -1445,17 +1445,17 @@ export class Minimap {
     }
     if (kind === 'yeti') {
       if (this.yetiHead && this.yetiFace && this.yetiEyes) {
-        const scale = .95 * m
+        // Keep the two eyes distinct even on a desktop with one device pixel per CSS pixel.
+        const scale = 1.2 * m
         ctx.scale(scale, scale)
-        // Pale fur with a dark outline that holds against snow, and the bare slate face inside it.
         ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
         ctx.lineWidth = 2.4
         ctx.stroke(this.yetiHead)
         ctx.fillStyle = '#f4f1e8'
         ctx.fill(this.yetiHead)
-        ctx.fillStyle = '#56657a'
+        ctx.fillStyle = '#82a5ca'
         ctx.fill(this.yetiFace)
-        ctx.fillStyle = '#141c28'
+        ctx.fillStyle = '#0b1726'
         ctx.fill(this.yetiEyes)
       }
       ctx.restore()
