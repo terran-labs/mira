@@ -152,7 +152,18 @@ it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, 
       if (moved > species.fast.speed * dt * 1.5 + 1e-6) throw Error(`Swimmer jumped ${moved} m, ${label}`)
       let turn = Math.abs(pose.yaw - old.yaw)
       if (turn > Math.PI) turn = 2 * Math.PI - turn
-      if (turn > .05 + moved / (.25 * species.turnRadius)) throw Error(`Swimmer snapped round ${turn} rad, ${label}`)
+      if (turn > .05 + moved / (.25 * species.turnRadius)) {
+        if (moved > 1e-6) throw Error(`Swimmer snapped round ${turn} rad, ${label}`)
+        // The beaver can paddle round on the spot before leaving a stop.
+        // A real turn divides with the clock. A jump survives in one slice.
+        let yaw = old.yaw
+        for (let i = 1; i <= 16; i++) {
+          creaturePose(plan, 0, 0, start + (frame - 1 + i / 16) * dt, surface, again)
+          const step = Math.abs(Math.atan2(Math.sin(again.yaw - yaw), Math.cos(again.yaw - yaw)))
+          expect(step, `Swimmer heading at slice ${i}, ${label}`).toBeLessThan(turn / 2)
+          yaw = again.yaw
+        }
+      }
     }
     if (frame % 211 === 0) {
       creaturePose(late, 0, 0, t, surface, again)
