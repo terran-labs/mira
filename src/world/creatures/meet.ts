@@ -631,11 +631,12 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   const here = ask(now)
   if (!here) return undefined
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
-  const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about): MeetStart => ({
+  const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about, row = besideStart(spot, at, here.keep ?? MEET_BIG, ground, its)): MeetStart => ({
     animal: { x: at.x, y: at.y, z: at.z }, home: its?.home ?? home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look,
-    ...(spot.pose ? { pose: spot.pose, follow } : {}), note, beside: besideStart(spot, at, here.keep ?? MEET_BIG, ground, its),
+    ...(spot.pose ? { pose: spot.pose, follow } : {}), note, beside: row,
   })
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  const off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
   const crowdAt = (at: Place, lensOf: (car: Place, aspect: number) => MeetPose | undefined): MeetCrowd | undefined => {
     const cars = others.filter(one => Math.hypot(near(one.x - at.x), near(one.z - at.z)) < CROWD_REACH)
     const lenses = cars.flatMap(car => [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const pose = lensOf(car, shape); return pose ? [{ pose, aspect: shape }] : [] }))
@@ -658,12 +659,19 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       const dx = near(car.x - met.x), dz = near(car.z - met.z)
       return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
     })
-    const apart = crowd && meetFind(seen, ground, aspect, its, crowd), spot = apart ?? meetFind(seen, ground, aspect, its)
-    // With no place clear of the others, one more visitor shares the picture they have, parked in a row with them where there is room.
-    const parked = !crowd || !!apart || !!spot && besideStart(spot, met, here.keep ?? MEET_BIG, ground, its).some(p => crowd.cars.every(car => Math.hypot(near(car.x - p.x), near(car.z - p.z)) >= APART))
+    const apart = crowd && meetFind(seen, ground, aspect, its, crowd)
+    let spot = apart ?? meetFind(seen, ground, aspect, its), row: { x: number; z: number }[] | undefined
+    // With no place clear of the others, friends who may be sent to another animal share a picture instead: parked in a row, where the
+    // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own.
+    const alone = !!crowd && !apart && names.length > 1, pose = spot?.pose
+    if (spot && pose && alone) {
+      const hidden = (car: Place) => off(car, pose) > HULL + HULL_ROOM / 2 && !showsHull(pose, car, aspect ?? MEET_ASPECT, ground.size)
+      row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its).filter(p => crowd.cars.every(car => off(car, p) >= APART - .5) && hidden({ ...p, y: ground.heightAt(p.x, p.z) })) : []
+      if (row.length) spot = { ...spot, x: row[0].x, y: ground.heightAt(row[0].x, row[0].z), z: row[0].z }
+    }
     // A lens at all, then the company in it: nothing else is asked of one that is to be met in another's place.
-    const worth = !spot ? -1 : !spot.pose ? 0 : !parked ? .4 : crowd && !apart ? SHARED : 1 + companyIn(ground, spot.pose, { ...seen, x: near(met.x), z: near(met.z) }, aspect)
-    return { name, met, spot, worth, its }
+    const worth = !spot ? -1 : !spot.pose ? 0 : row ? row.length ? SHARED : .4 : 1 + companyIn(ground, spot.pose, { ...seen, x: near(met.x), z: near(met.z) }, aspect)
+    return { name, met, spot, worth, its, row: row?.length ? row : undefined }
   }
   const first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
   const joined = others.length && names.length > 1 ? names.filter(name => {
@@ -680,7 +688,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   }
   // Any picture beside a friend goes before the best there is, their own as well; among the others the first with its company is taken, else the best.
   const friend = bestOf(joined, 1), best = friend && friend.worth >= SHARED ? friend : bestOf(names.filter(name => !joined.includes(name)), 1 + ONE_BACK, friend)
-  const { met, spot, name, its } = best!
+  const { met, spot, name, its, row } = best!
   if (!spot) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}`, name, its)
+  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${row ? ', in a row with those there' : ''}`, name, its, row)
 }
