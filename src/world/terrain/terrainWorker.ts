@@ -61,6 +61,8 @@ scope.onmessage = event => {
     const start = performance.now()
     // A word after every stage, so a slow phone still at work is not taken for a silent worker (#840).
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
+    // The first word before any work: this worker runs (firstWorld.ts).
+    working('started')
     const data = generateTerrain(seed, settings, { onPass: working })
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)

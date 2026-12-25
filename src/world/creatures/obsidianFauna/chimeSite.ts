@@ -4,6 +4,7 @@ import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { singerPlace } from '../../chime/sites'
@@ -11,12 +12,13 @@ import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
-import { createChime } from './chime'
+import { chimeSteps } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
 /** Cue times are absolute seconds on the same clock as the writing.
@@ -35,21 +37,26 @@ const along = Math.cos(ASIDE[0]), towards = Math.sin(ASIDE[0])
 export const CHIME_CAST: CastFamily = {
   id: 'chime',
   matches: data => data.settings.look === 0,
-  create(ctx) {
+  *create(ctx) {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }
-    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
+    return yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
   },
 }
 
 /** Place and remove one singer, independently of how the plates were found. */
-export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
+export function mountChime(...from: Parameters<typeof mountChimeSteps>) {
+  return drain(mountChimeSteps(...from))
+}
+
+/** `mountChime`, a piece at a time (#866). Nothing is in the world before the last one. */
+export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
   const {x,y,z,yaw,site} = place
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
-  const singer = createChime(mobile)
+  const singer = yield* chimeSteps(mobile)
   const { object, bones } = singer
   object.name = 'Chime by the ash word'
   object.rotation.y = yaw
@@ -82,6 +89,13 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   // walking, the same entry follows the singer even beyond sight.
   const unregister = registerWildlifeSource(visit => {
     if (present()) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
+  })
+  const mark: WildlifeMark = { kind: 'chime', x, z }
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (!present()) return
+    mark.x = liveX
+    mark.z = liveZ
+    emit(mark)
   })
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
@@ -136,6 +150,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     disposed = true
     hooks.voice?.(site,undefined)
     unregister()
+    unmark()
     guard.dispose()
     game.remove(precompile)
     unregisterAcrossWater(object)
