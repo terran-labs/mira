@@ -32,7 +32,7 @@ import { PerformancePanel } from './PerformancePanel'
 import type { PauseControl } from './pauseControl'
 import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
-import { speedUnit, speedValue } from './units'
+import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
 import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
 import { SavedMoons } from './galaxy/SavedMoons'
@@ -73,8 +73,11 @@ import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
-import { LobbySpotlight } from './galaxy/LobbySpotlight'
+import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { WorldGuide } from './finder/WorldGuide'
+import { GuideArrow } from '../world/guide/GuideArrow'
+import { compassPoint, offsetTo, toGo } from '../world/guide/worldIndex'
 import { inEditable, isSearchShortcut } from './searchShortcut'
 import type { PublicSearchResult } from './galaxy/publicSearch'
 import { CARD_CLOSE, trackFocusModality } from './cardClose'
@@ -444,6 +447,8 @@ export class Shell implements System {
   /** The frame rate meter (Settings > Diagnostics), over everything in the lower right. */
   private readonly fpsMeter: FpsMeter
   private readonly raceHud: RaceHud
+  /** Search in the world and the marker it sets (#1155). */
+  readonly guide: WorldGuide
   onRaceLeave?: () => void
   onRaceCancel?: () => void
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
@@ -936,7 +941,8 @@ export class Shell implements System {
         }
       },
       settings: () => this.lobbySettings.spotlightSettings(),
-      placeholder: () => this.playing ? 'Settings' : 'Settings, worlds, players',
+      placeholder: () => this.playing ? 'Creatures, places, settings' : 'Settings, worlds, players',
+      places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
         // In a world, Search finds settings only: a saved or public world is the lobby's to open.
@@ -1037,6 +1043,10 @@ export class Shell implements System {
     railTop.remove()
     const cards = this.inspector.element.querySelector('.wi-cards')!
     cards.before(command); cards.after(foot)
+    // What Search finds in the world stands between the field and the settings it filters.
+    this.guide = new WorldGuide(search, this.element, { picked: pinned => this.guidePicked(pinned) }, signal)
+    command.after(this.guide.finder.element)
+    noticeStack.prepend(this.guide.chip.element)
     // The column's width and its grab handle (sidebarWidth.ts). Mounted before the shell's own
     // keydown listener, so the handle's arrow keys resize instead of driving.
     mountSidebarResize({ shell: this.element, rail: this.inspector.element, signal })
@@ -1717,6 +1727,7 @@ export class Shell implements System {
     this.padUnsub = terrain.onRegenerate?.(() => { this.padDirty = true })
     this.minimap?.dispose()
     this.minimap = new Minimap(terrain, this.element)
+    this.guide.setTerrain(terrain)
     this.minimap.setVisible(showMinimap.value && effectiveMapShow(hasCreatorAccess()))
   }
   /** Overlap the deferred minimap terrain bake with entry pipeline compilation (#151). */
@@ -1734,6 +1745,30 @@ export class Shell implements System {
   stopAttract(): void { this.lastActivity = performance.now() }
   get attracting(): boolean { return false }
   setMapEntities(entities: readonly MapEntity[]): void { this.minimap?.setEntities(entities) }
+  /** Search in the world for the shortcut's own card (LobbySpotlight). */
+  private placeResults(query: string): SpotlightResult[] {
+    const { guide, self } = this
+    if (!this.playing || !self) return []
+    const size = this.ground?.wrapSize ?? this.ground?.size ?? 1
+    return guide.find(query).slice(0, 6).map(find => {
+      const to = offsetTo(self, find, size), kind = find.kind === find.name ? '' : `${find.kind} · `
+      return {
+        kind: 'place', id: find.id, label: find.name,
+        detail: `${kind}${distanceText(toGo(find, to.distance, find.y - (self.y ?? 0)))} ${compassPoint(to.x, to.z)}`,
+        // Chosen by name here, so it is always marked, never let go.
+        activate: () => { if (!guide.waypoint.isPinned(find)) guide.pick(find) },
+      }
+    })
+  }
+  /** Something was picked in the world: give the keys back to driving, and on touch the view. */
+  private guidePicked(pinned: boolean): void {
+    this.audio.cue('click')
+    const field = this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!
+    field.blur()
+    if (!pinned || !this.touch.available || !this.inspector.open) return
+    if (field.value) { field.value = ''; field.dispatchEvent(new Event('input', { bubbles: true })) }
+    this.returnToDriving()
+  }
   setMapSelf(entity: MapEntity): void { this.self = entity; this.minimap?.setSelf(entity) }
   /**
    * The player's speed (m/s), height above the ground (m, for the arrival camera) and height
@@ -5973,14 +6008,17 @@ export class Shell implements System {
       this.minimap?.refreshMapAccess()
       this.inspector.rebuild()
     }
+    // The camera has moved for this frame already (the chase camera updates before the shell).
+    const inWorld = this.playing && !this.menuVisible && !this.transitioning
+    if (!this.menuVisible) this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
+    this.guide.update(dt, this.self, this.viewHeading, inWorld, interfaceMode.value === 2 || (this.touch.available && this.inspector.open), this.inspector.open)
     if (this.minimap) {
       const mapVisible = showMinimap.value && effectiveMapShow(hasCreatorAccess())
       this.minimap.setVisible(mapVisible)
       if (!this.menuVisible && mapVisible) {
-        // The camera has moved for this frame already (the chase camera updates before the shell).
         this.minimap.setNorthUp(mapNorthUp.value)
-        this.viewHeading = cameraHeading(this.game.camera.quaternion, this.viewHeading)
         this.minimap.setView(this.viewHeading)
+        this.minimap.setGuide(this.guide.waypoint.target ? this.guide.waypoint.at : null, this.guide.waypoint.shown)
         this.minimap.update(now)
       }
     }
@@ -6306,6 +6344,8 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
   }
+  // Over the player's own roof, so after the camera and the vehicle have moved this frame.
+  const guideArrow = game.add(new GuideArrow(game, shell.guide.waypoint, () => shell.playing && !shell.transitioning && interfaceMode.value !== 2 ? activePlayer : null), 'Guide arrow')
   const bridge = game.add({ update(dt = 0) {
     const v = activePlayer.body.linvel(), p = activePlayer.body.translation(), speed = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
     shell.setSpeed(speed)
@@ -6344,7 +6384,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     shell.updateTips(dt, tipInput)
   } }, 'Telemetry and hints')
   game.add(audio, 'Game audio')
-  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(bridge); game.remove(shell); game.remove(audio) } }
+  return { shell, audio, setPlayer(next) { activePlayer = next; height = new HeightAboveGround(); hints.reset(); audio.setPlayer(next,terrain); shell.setVehicleKind(next.kind, next.config) }, dispose() { game.remove(guideArrow); game.remove(bridge); game.remove(shell); game.remove(audio) } }
 }
 
 /** Mode toggle toast copy for vehicles that expose their secondary mode through `wingsOpen` (#716). */
