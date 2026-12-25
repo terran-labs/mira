@@ -3,7 +3,7 @@ import { coatDetail } from './coat'
 import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
-import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, limbSkin, milk, neckMotion, onSand, skeleton, socket, V, whiskers } from './skeleton'
 import type { DrylandBuilder, JerboaPose } from './types'
 
 export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
@@ -111,6 +111,7 @@ export const jerboa: DrylandBuilder<JerboaPose> = (ctx,root) => {
   return {
     nose,length:.29,
     pose(p) {
+      onSand(frame,p)
       const air = p.hop*(.5-.5*Math.cos(p.phase)), kick = p.hop*Math.sin(p.phase)
       const wash = p.groom, high = p.upright
       pelvis.position.y = 6.1+8.3*air+1.14*high-.38*wash

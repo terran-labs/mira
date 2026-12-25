@@ -6,6 +6,7 @@ import { fennecFox } from '../../src/world/creatures/drylandFauna/models/fennecF
 import { jerboa } from '../../src/world/creatures/drylandFauna/models/jerboa'
 import { burrowingOwl } from '../../src/world/creatures/drylandFauna/models/burrowingOwl'
 import { prairieDog } from '../../src/world/creatures/drylandFauna/models/prairieDog'
+import { drylandPose, newFrame, type Frame } from '../../src/world/creatures/drylandFauna/pose'
 import type { FennecPose, JerboaPose, OwlPose, PrairieDogPose } from '../../src/world/creatures/drylandFauna/models/types'
 import { slotsOf } from './skinSlots'
 
@@ -82,6 +83,37 @@ function grounded(box: T.Box3) {
   expect(box.min.y).toBeLessThan(.012)
 }
 
+function onSlope(role: 'fox' | 'jerboa', root: T.Group, pose: (p: Frame['look']) => void) {
+  const site = { seed:1,town:false,x:0,z:0,dx:.6,dz:.8,phase:0,floor:0 }
+  const frame = newFrame()
+  const head = root.getObjectByName('nose')!.parent!
+  const end = root.getObjectByName(role==='fox' ? 'tail tip' : 'white tip')!
+  const paws: T.Object3D[] = []
+  root.traverse(o => {
+    if (o.name.endsWith(role==='fox' ? ' paw' : ' hind paw')) paws.push(o)
+  })
+  expect(paws).toHaveLength(role==='fox' ? 4 : 2)
+  const stand = (ground: (x: number, z: number) => number) => {
+    drylandPose(site,role,{ seconds:0,hour:0,size:4096,visitors:[],watch:14,reach:.24,ground },frame)
+    root.rotation.y = frame.yaw
+    pose(frame.look)
+    return head.getWorldQuaternion(new T.Quaternion())
+  }
+  const level = stand(() => 0), tailHeight = point(end).y
+  for (const [sx,sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
+    const sand = (x: number,z: number) => sx*x+sz*z
+    const clearance = (p: T.Vector3) => p.y-sand(p.x,p.z)
+    expect(stand(sand).angleTo(level)).toBeLessThan(Math.PI/180)
+    for (const paw of paws) {
+      expect(Math.abs(clearance(point(paw)))).toBeLessThan(.01)
+      const toe = paw.localToWorld(new T.Vector3(role==='fox' ? 1.5 : 4,0,0))
+      expect(Math.abs(clearance(toe))).toBeLessThan(.01)
+    }
+    expect(Math.abs(clearance(point(end))-tailHeight)).toBeLessThan(.01)
+  }
+  root.rotation.y = 0
+}
+
 it('turns the fennec ears independently and wraps the brush around the sleeping muzzle', () => {
   examine('Fennec', 22, fennecFox, (model, bounds, root) => {
     const rest: FennecPose = { ...gaze, stride: 0, trot: 0, sit: 0, dig: 0, curl: 0, earLeft: 0, earRight: 0 }
@@ -94,6 +126,7 @@ it('turns the fennec ears independently and wraps the brush around the sleeping 
     model.pose({ ...rest, earRight: -1 })
     expect(left.quaternion.equals(l)).toBe(true)
     expect(right.quaternion.equals(r)).toBe(false)
+    onSlope('fox',root,model.pose)
     for (const tier of [0,1,2]) {
       model.pose(rest)
       const initial = bounds(tier)
@@ -121,7 +154,8 @@ it('turns the fennec ears independently and wraps the brush around the sleeping 
 })
 
 it('lifts both jerboa feet clear during a hop and returns to the same stance after grooming', () => {
-  examine('Jerboa', 22, jerboa, (model, bounds) => {
+  examine('Jerboa', 22, jerboa, (model, bounds, root) => {
+    onSlope('jerboa',root,model.pose)
     const rest: JerboaPose = { ...gaze, hop: 0, phase: 0, upright: 0, groom: 0 }
     for (const tier of [0,1,2]) {
       model.pose(rest)

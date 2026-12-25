@@ -205,7 +205,7 @@ export function drylandPose(site: DrylandPlan, role: Role, now: Moment, out: Fra
   else if (role === 'jerboa') bounce(site,t,awake,out)
   else town(site,role,t,now,out)
   out.y += now.ground(out.x,out.z)
-  if (role === 'fox' || role === 'west' || role === 'east') {
+  if (role === 'fox' || role === 'jerboa' || role === 'west' || role === 'east') {
     const x = .1*Math.cos(out.yaw), z = -.1*Math.sin(out.yaw)
     p.slopeX = (now.ground(out.x+x,out.z+z)-now.ground(out.x-x,out.z-z))*5
     p.slopeZ = (now.ground(out.x-z,out.z+x)-now.ground(out.x+z,out.z-x))*5

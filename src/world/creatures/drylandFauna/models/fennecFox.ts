@@ -3,7 +3,7 @@ import { Chain, placeOf } from '../../chain'
 import { color, joint, mix, sides, smooth, Sculpt } from '../../worldFauna/sculpt'
 import { fixed, strand } from '../../worldFauna/skin'
 import { prints } from './prints'
-import { dark, eyes, grain, leg, milk, neckMotion, paw, skeleton, socket, V, whiskers } from './skeleton'
+import { dark, eyes, grain, leg, milk, neckMotion, onSand, paw, skeleton, socket, V, whiskers } from './skeleton'
 import { coatDetail } from './coat'
 import type { DrylandBuilder, FennecPose } from './types'
 
@@ -105,6 +105,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
   return {
     nose, length:.68,
     pose(p) {
+      onSand(frame,p)
       const c = smooth(p.curl,.28,1), rest = Math.max(smooth(p.curl,0,.68),p.recline ?? 0), up = 1-c
       const front = p.frontStretch ?? 0, back = p.backStretch ?? 0
       // As the coat comes to rest on the sand it takes over from the
@@ -133,7 +134,7 @@ export const fennecFox: DrylandBuilder<FennecPose> = (ctx,root) => {
         l.plant(l.foot.x+walk*(ft.x-l.foot.x)+stroke*(4.45+6.24*l.side*beat)
           +(l.fore ? 1.8 : 3.8)*sit+(l.fore ? 2.39 : -2.15)*rest
           +(l.fore ? 8*push-5*tuck+5*land+6.42*front : -8*push+4*tuck+7*land-5.18*back),
-          walk*ft.y+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
+          walk*ft.lift+stroke*5.19*scoop+(l.fore ? 6*push+8*tuck : 2*push+5*tuck+5*jump*land),
           l.foot.z+walk*(ft.z-l.foot.z)-l.side*1.46*rest,-.55*stroke*scoop-(l.fore ? .92 : .54)*tuck-.32*push,ft.yaw)
       }
       // In a curl, the last length turns towards the actual nose, so

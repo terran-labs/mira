@@ -3,6 +3,7 @@ import { Chain, carryHead, placeOf } from '../../chain'
 import { solveLimb } from '../../rig'
 import { joint, mix, color, sides, smooth, Sculpt, type Coat, type Socket } from '../../worldFauna/sculpt'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
+import type { Slope } from './types'
 
 /** A centimetre frame keeps even the jerboa's ankles above Sculpt's
  * metre-scale detail cutoffs. Only explicitly marked trim disappears. */
@@ -17,6 +18,13 @@ export const grain = .032
 export const dark = color(0x261b20), milk = color(0xffedcf)
 const down = V(0,-1)
 const at = V(), pole = V(), turn = new T.Quaternion()
+const up = V(0,1), normal = V()
+
+/** Tilt the whole stance onto the sampled plane. The long toes, heels
+ * and tail then share one surface even as the animal turns in place. */
+export function onSand(frame: T.Group, { slopeX = 0, slopeZ = 0 }: Slope) {
+  frame.quaternion.setFromUnitVectors(up,normal.set(-slopeX,1,-slopeZ).normalize())
+}
 
 /** Cutting a socket can leave complete rings of unused vertices inside
  * the opening. They have no surface normal and would still be skinned
@@ -116,6 +124,8 @@ export function neckMotion(frame: T.Group, chest: T.Group, base: T.Group, middle
   return (yaw: number, pitch: number, bend: number, nod: number, tilt = 0) => {
     neck.spread(bend,nod)
     placeOf(chest,frame,position,parent)
+    // Look in the visitor's direction independently of the slope underfoot.
+    parent.premultiply(frame.quaternion)
     wanted.setFromEuler(angles.set(tilt,yaw,pitch,'YZX')).premultiply(parent.invert())
     carryHead(neck,head,centre,wanted,1.68)
   }
