@@ -55,9 +55,9 @@
  * seconds going up and `weather.drying` coming down. While they stand still nothing passes and nothing dries:
  * wetness is then only where the rain falling now leaves the ground, so build no drying on it.
  *
- * DRIFT AND TURNOVER are closed forms of the clock, never sums of frame times, and wrap: the drift by whole
- * worlds (`DriftLaw.cells`) and the turn every TURN_REPEAT. Noise that reads them must repeat over the same,
- * as the baked atlas does. The dome's old hashed noise does not, and jumps at each wrap.
+ * DRIFT AND TURNOVER are closed forms of the clock, never sums of frame times, and wrap: the drift by many whole
+ * worlds at once (DRIFT_MOST) and the turn every TURN_REPEAT. Noise that reads them must repeat over one world and
+ * over the turn, as the baked atlas does. The dome's old hashed noise does not, and jumps at each wrap of the drift.
  */
 import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/cloudColumns'
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
@@ -264,7 +264,7 @@ export interface DriftLaw {
   /** The seed's steady wind heading, radians, 0 toward +x. */
   heading: number
   seed: number
-  /** Lattice cells across the world: the noise repeats over them, so the drift is kept within them. */
+  /** Lattice cells across the world: the noise repeats over them, so the drift comes round after a whole number of worlds. */
   cells: number
 }
 
@@ -273,6 +273,14 @@ const SWAY = [{ period: 540, slope: 0.2 }, { period: 1270, slope: 0.15 }] as con
 /** The cloud noise turns over at this many units a second per unit of cloud speed, and repeats after this many. */
 const TURN_RATE = 300, TURN_REPEAT = 250
 
+/**
+ * The drift is kept under this many lattice cells, and comes round after as many whole worlds as fit. Noise that repeats over
+ * a world sees no difference. The dome's does not repeat, and its clouds jump when the drift comes round: about every day and
+ * a half at the usual speed, where one world would be every ten minutes. Further still and a shader's numbers are too coarse
+ * for the wisps: at 4096 cells they are a two thousandth of a cell apart, some six centimetres.
+ */
+const DRIFT_MOST = 4096
+
 const wrapTo = (v: number, size: number) => v - Math.floor(v / size) * size
 
 /** How fast the deck drifts, in lattice cells a second. */
@@ -280,9 +288,9 @@ export function driftSpeed(law: DriftLaw): number {
   return Math.SQRT2 * 1000 * law.speed * (1 + CLOUD_STORM_SPEEDUP * Math.max(0, law.storminess))
 }
 
-/** Cloud drift at room second `t`, in lattice cells within the world, downwind of `heading` with a slow sway. Added to the noise's place, as clouds.offset is. */
+/** Cloud drift at room second `t`, in lattice cells from 0 to DRIFT_MOST, downwind of `heading` with a slow sway. Added to the noise's place, as clouds.offset is. */
 export function cloudDriftAt(law: DriftLaw, t: number, out = { x: 0, z: 0 }): { x: number; z: number } {
-  const cells = law.cells > 0 && Number.isFinite(law.cells) ? law.cells : 1
+  const cells = law.cells > 0 && Number.isFinite(law.cells) ? law.cells : 1, round = cells * Math.max(1, Math.floor(DRIFT_MOST / cells))
   const rate = driftSpeed(law)
   if (!Number.isFinite(rate) || !Number.isFinite(t) || !Number.isFinite(law.heading)) { out.x = 0; out.z = 0; return out }
   let sway = 0
@@ -292,8 +300,8 @@ export function cloudDriftAt(law: DriftLaw, t: number, out = { x: 0, z: 0 }): { 
   }
   const cos = Math.cos(law.heading), sin = Math.sin(law.heading), along = rate * t
   // The lookup moves against the wind, so the pattern is carried down it.
-  out.x = wrapTo(-(cos * along - sin * sway), cells)
-  out.z = wrapTo(-(sin * along + cos * sway), cells)
+  out.x = wrapTo(-(cos * along - sin * sway), round)
+  out.z = wrapTo(-(sin * along + cos * sway), round)
   return out
 }
 

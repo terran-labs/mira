@@ -230,6 +230,20 @@ describe('cloud drift', () => {
     expect(along / (rate * 4000)).toBeCloseTo(1, 2)
   })
 
+  // The clouds of the lowest levels do not repeat over a world. Each time the drift came round, every one of them was another.
+  it('comes round seldom, and never runs so far out that a shader can no longer tell two wisps apart', () => {
+    let rounds = 0, before = { ...cloudDriftAt(law, 1.79e9) }
+    for (let t = 10; t <= 86400; t += 10) {
+      const now = { ...cloudDriftAt(law, 1.79e9 + t) }
+      if (Math.abs(now.x - before.x) > 1 || Math.abs(now.z - before.z) > 1) rounds++
+      // The sky takes it as a thousandth of itself, in single precision.
+      for (const v of [now.x, now.z]) expect(Math.abs(v - Math.fround(v / 1000) * 1000)).toBeLessThan(0.001)
+      before = now
+    }
+    // Once for each way at the very most in a day.
+    expect(rounds).toBeLessThan(3)
+  })
+
   it('stays finite for any law, and still with no speed', () => {
     for (const bad of [{ ...law, cells: 0 }, { ...law, speed: NaN }, { ...law, heading: Infinity }]) { const d = cloudDriftAt(bad, 1.79e9); expect(Number.isFinite(d.x + d.z)).toBe(true) }
     expect({ ...cloudDriftAt({ ...law, speed: 0 }, 5) }).toEqual({ ...cloudDriftAt({ ...law, speed: 0 }, 5000) })
