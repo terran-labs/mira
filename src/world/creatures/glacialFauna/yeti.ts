@@ -163,7 +163,16 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
         shares.set(arm.upper, amount*shoulder*sleeve)
       }
       if (hip) shares.set(b.limbs[p.z > 0 ? 0 : 1].upper, amount*hip)
-      back.weigh(p, amount*(1-hip-shoulder), shares)
+      // The soft belly spans the bend in the spine. Carry its front straight
+      // from pelvis to breastbone so the rib hinge never folds the coat.
+      const trunk = amount * (1 - hip - shoulder)
+      const belly = build.forest ? 0 : smooth(p.x / g, .02, .35) * (1 - smooth(p.y, y(1.73), y(2)))
+      if (belly) {
+        const upper = smooth(p.y, y(1.04), y(1.88))
+        shares.set(b.pelvis, trunk * belly * (1 - upper))
+        shares.set(b.chest, trunk * belly * upper)
+      }
+      back.weigh(p, trunk * (1 - belly), shares)
     },
   }
   const skin = new Sculpt(ctx, root, 'Yeti skin', false, flank)
@@ -188,7 +197,11 @@ function sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: B
       const shoulder = smooth(p.y, y(1.70), y(2.29)) * (1 - smooth(p.y, y(2.21), y(2.48)))
       const rump = smooth(p.y, y(.84), y(1.19)) * (1 - smooth(p.y, y(1.35), y(1.93)))
       p.x += g * rear * (.155 * shoulder - .095 * rump)
-      p.z *= 1 + .24 * (1 - smooth(p.y, y(1.04), y(1.64))) * (1 - smooth(p.x, -.15, .15))
+      // The haunch is fullest a palm above the snow. Pull the low rings
+      // back under it and let the waist narrow below the rib cage.
+      const haunch = smooth(p.y, y(.856), y(1.08)) * (1 - smooth(p.y, y(1.08), y(1.48)))
+      const waist = smooth(p.y, y(1.24), y(1.47)) * (1 - smooth(p.y, y(1.47), y(1.81)))
+      p.z *= 1 + (.41 * haunch - .068 * waist) * (1 - smooth(p.x / g, -.09, .16))
       // Leave room for the rolled pelvis at the bottom of the seat.
       p.y += .029 * rear * (1 - smooth(p.y, y(.85), y(1.01)))
     }
