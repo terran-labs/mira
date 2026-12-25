@@ -1,3 +1,4 @@
+import { Vector3 } from 'three/webgpu'
 import { describe, expect, it, vi } from 'vitest'
 import { BOT_ID_BASE, encodeState } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
@@ -106,6 +107,28 @@ describe('materialize hold in networking', () => {
       expect(place.mock.calls[1][1]).toEqual([{ x: 107, y: 2, z: 100, human: true }, { x: 100, y: 2, z: 100, human: true }])
       expect(net.arrivalPlacementPending).toBe(false)
     } finally { now.mockRestore() }
+  })
+
+  it('lands beside people whose news is late, and beside each other when all arrive at once (#1197)', () => {
+    // Nobody hears from anybody: each knows only who was in the room before them.
+    const land = (id: number) => {
+      const { net } = fixture(), teleport = vi.fn()
+      Object.assign(net, {
+        id, slot: id - 1, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map(Array.from({ length: id }, (_, i) => [i + 1, { id: i + 1, slot: i }])),
+        ctx: {
+          ...net.ctx, player: { ...net.ctx.player, teleport, restHeight: () => 1 }, restoreArrivalPose: () => false, onFreshArrival: () => {},
+          terrain: { size: 2048, wrapSize: 2048, heightAt: () => 0, normalAt: () => ({ y: 1 }), materializationPoint: () => ({ position: new Vector3(100, 0, 100), heading: 0 }) },
+        },
+        spotNormal: new Vector3(),
+      })
+      net.placeArrivalAfterWelcome()
+      net.finishArrivalPlacement()
+      const at = teleport.mock.lastCall![0] as Vector3
+      return { x: at.x, z: at.z }
+    }
+    const at = [1, 2, 3, 4].map(land)
+    expect(at[0]).toEqual({ x: 100, z: 100 })
+    for (let a = 0; a < at.length; a++) for (let b = 0; b < a; b++) expect(Math.hypot(at[a].x - at[b].x, at[a].z - at[b].z), `metres between player ${b + 1} and player ${a + 1}`).toBeGreaterThan(6)
   })
 
   it("asks a link's start again once it hears who stands there, and only the people (#1065)", () => {
