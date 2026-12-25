@@ -25,7 +25,7 @@ const [base = 'http://127.0.0.1:5617/', out = '/tmp/mira-1085/shots', scenesArg 
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.split('=')[1] ?? fallback
 const sizes = flags.includes('--phone') ? ['phone'] : flags.includes('--desktop') ? ['desktop'] : ['desktop', 'phone']
 const tag = flag('tag', 'now'), level = Number(flag('level', 3))
-const WORLDS = { cave: flag('cave-world', 'alpine.7,archipelago.8526,alpine.373048'), bed: flag('bed-world', 'archipelago.8526'), floes: flag('floe-world', 'ice.406384') }
+const WORLDS = { cave: flag('cave-world', 'archipelago.8526,alpine.373048,archipelago.7,alpine.4,swamp.562949,archipelago.406384,alpine.7'), bed: flag('bed-world', 'archipelago.8526'), floes: flag('floe-world', 'ice.406384') }
 const AFTERNOON = 13.5, LOW_SUN = 17.2
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('caustics-reach-shots: deadline reached'); process.exit(2) }, 40 * 60 * 1000).unref()
@@ -111,6 +111,8 @@ try {
         // The shallowest: its ceiling sits where the network is strongest.
         const depth = c => (t.liquidLevelAt?.(c.x, c.z) ?? 0) - c.y
         const c = wet.sort((a, b) => depth(a) - depth(b))[0]
+        // Past 30 m there is no caustic light at all, and from 12 m it thins: a cave that deep shows nothing either way.
+        if (depth(c) > 18) return { error: `submerged caverns are too deep for caustics: floors ${wet.map(w => depth(w).toFixed(1)).join(', ')} m down` }
         const at = (along, lift) => {
           const w = shape.toWorld(c, along, shape.centreline(c, along), { x: 0, z: 0 })
           return { x: w.x, y: shape.floorAt(c, along) + lift, z: w.z }
@@ -143,7 +145,7 @@ try {
         if (!level) return { error: 'no level bed 3 to 6 m down within 900 m' }
         const across = (q, name) => q && { name, low: true, eye: { x: q.x, y: q.y + 2.2, z: q.z + 9 }, target: { x: q.x, y: q.y + 0.2, z: q.z }, fov: 62, lean: [+q.gx.toFixed(2), +q.gz.toFixed(2)] }
         return {
-          vehicle: { x: level.x + 14, y: level.y + 2.5, z: level.z + 14 },
+          vehicle: { x: level.x + 14, y: sea({ x: level.x + 14, z: level.z + 14 }) + 0.4, z: level.z + 14 }, loose: true,
           shots: [
             { name: 'bed-level-from-above', eye: { x: level.x, y: level.y + 3, z: level.z + 4.5 }, target: { x: level.x, y: level.y, z: level.z }, fov: 62 },
             across(east, 'bed-slope-falling-east-low-sun'), across(west, 'bed-slope-falling-west-low-sun'),
@@ -179,7 +181,10 @@ try {
       await ticks(240)
       placed = await page.evaluate(v => { const p = window.mira.player.body.translation(); return Math.hypot(p.x - v.x, p.z - v.z) < 12 }, shots.vehicle)
     }
-    if (!placed) { console.log(`${scene} ${size}: placement did not hold`); trace.push({ tag, scene, size, error: 'placement did not hold' }); await page.close(); continue }
+    const off = await page.evaluate(v => { const p = window.mira.player.body.translation(); return +Math.hypot(p.x - v.x, p.z - v.z).toFixed(1) }, shots.vehicle)
+    // The open bed is shot with nothing but the bed in frame: there the vehicle only has to be near.
+    if (!placed && !(shots.loose && off < 400)) { console.log(`${scene} ${size}: placement did not hold, ${off} m off`); trace.push({ tag, scene, world, size, error: `placement did not hold, ${off} m off` }); await page.close(); continue }
+    if (!placed) console.log(`${scene} ${size}: the vehicle rests ${off} m from where it was put`)
 
     for (const shot of shots.shots) {
       await hour(shot.low ? LOW_SUN : AFTERNOON)
