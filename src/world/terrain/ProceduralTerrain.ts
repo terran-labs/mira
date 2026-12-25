@@ -428,12 +428,14 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
   private staticObstacleMarker?: readonly TerrainStaticObstacle[]
+  private staticObstacleCamp?: readonly TerrainStaticObstacle[]
   private staticObstacleOutcroppings = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
   private solidObstacleGridMarker?: readonly TerrainStaticObstacle[]
+  private solidObstacleGridCamp?: readonly TerrainStaticObstacle[]
   private solidObstacleGridOutcroppings = false
   private landmarksCache: TerrainLandmark[] = []
   private landmarksVer = -1
@@ -868,6 +870,7 @@ export class ProceduralTerrain implements Terrain {
     this.trees.syncColliders(px, pz)
     this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz, otherBodies)
+    this.fauna?.glacial?.syncColliders?.(f.player.body, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.caves.syncColliders(px, pz, otherBodies)
@@ -2284,6 +2287,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
+    const camp = this.fauna?.glacial?.campObstacles?.()
     const archesOn = Boolean(worldArches.value)
     const cavesOn = Boolean(worldSpringCaves.value)
     const archsOn = Boolean(worldArchitecture.value)
@@ -2297,9 +2301,11 @@ export class ProceduralTerrain implements Terrain {
       && archsOn === this.staticObstacleArchs
       && marsRocksOn === this.staticObstacleMarsRocks
       && marker === this.staticObstacleMarker
+      && camp === this.staticObstacleCamp
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = [...marker]
+    if (camp) obs.push(...camp)
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
     if (cavesOn && this.data.caves) {
@@ -2370,6 +2376,7 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleArchs = archsOn
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleMarker = marker
+    this.staticObstacleCamp = camp
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
   }
@@ -2386,6 +2393,7 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
+    const camp = this.fauna?.glacial?.campObstacles?.()
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
     if (
@@ -2394,6 +2402,7 @@ export class ProceduralTerrain implements Terrain {
       || this.solidObstacleGridSprings !== springs
       || this.solidObstacleGridRocks !== rocksOn
       || this.solidObstacleGridMarker !== marker
+      || this.solidObstacleGridCamp !== camp
       || this.solidObstacleGridOutcroppings !== outcroppingsOn
     ) {
       this.solidObstacleGrid = buildSolidObstacleGrid(
@@ -2402,11 +2411,13 @@ export class ProceduralTerrain implements Terrain {
         rocksOn ? this.marsRocks.obstacles() : undefined,
         marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
+        camp,
       )
       this.solidObstacleGridVer = this.version
       this.solidObstacleGridSprings = springs
       this.solidObstacleGridRocks = rocksOn
       this.solidObstacleGridMarker = marker
+      this.solidObstacleGridCamp = camp
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
