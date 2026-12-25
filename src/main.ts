@@ -108,10 +108,12 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
-  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): the first start of this visit is beside them and not on the pad, and
-  // a pose saved by an earlier visit is not restored over it. Read once here; the start is asked for once, at the first
-  // arrival, when the room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
-  const linkStart = readLinkStart(query)
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+  const reloaded = navigation?.type === 'reload'
+  // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
+  // reload resumes where the player drove to. Read once here; the start is asked for once, at the first arrival, when the
+  // room's clock is known. Its picture is held until the player takes the controls (core/linkCamera.ts).
+  const linkStart = readLinkStart(query, undefined, reloaded)
   let linkHold: LinkCameraHold | undefined, linkFollows: string | undefined
   const arrivalStart = () => {
     const room = hostControls()
@@ -148,8 +150,6 @@ async function main(): Promise<void> {
   // A link's world, else this tab's resumed session, else a fresh random planet. Automated
   // browsers (navigator.webdriver: the smoke tests, frame profiles and shot tools) keep the
   // old fixed seed 1, so their measurements compare from run to run.
-  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-  const reloaded = navigation?.type === 'reload'
   const showUpdates = consumeUpdateReload()
   const localView = !showUpdates && import.meta.env.DEV ? consumeLocalReloadView(location.href, reloaded) : undefined
   const room = exactPublicRoom(roomFromQuery(query)) ?? ''
