@@ -99,7 +99,7 @@ const BIOME_GRADE: readonly { tint: RGB; colour: number; light: number }[] = [
   { tint: [1.06, 1.0, 0.88], colour: 0.9, light: 1.05 },  // desert: sun-bleached
   { tint: [0.94, 1.0, 1.06], colour: 0.95, light: 1.0 },  // alpine: cool and clear
   { tint: [1.0, 1.0, 1.0], colour: 1.08, light: 1.02 },   // archipelago: fresh
-  { tint: [0.92, 1.0, 1.1], colour: 0.75, light: 1.12 },  // ice: frosted
+  { tint: [1, 1, 1], colour: 1, light: 1 },               // ice has its own pigments below
   { tint: [0.95, 0.9, 1.05], colour: 1.0, light: 0.78 },  // obsidian: dark
   { tint: [1.1, 0.96, 0.86], colour: 0.95, light: 0.95 }, // badlands: red dust
   { tint: [1.0, 1.0, 1.0], colour: 0.55, light: 0.95 },   // moon: grey
@@ -119,6 +119,30 @@ const grade = (c: RGB, g: { tint: RGB; colour: number; light: number }): RGB => 
 
 const speciesCache = new Array<GrottoSpecies | undefined>(BIOME_GRADE.length * GROTTO_SPECIES.length)
 
+// A blue tint still leaves russet brown. Give each species ice of its own,
+// keeping its proportions and the order in which the world deals the stands.
+const ICE_PAINT = [
+  // cap, slate edge, light under the cap
+  [0xb5dfef, 0x6797b1, 0x64e2ef],
+  [0xb5c9ec, 0x66799f, 0xb4bff8],
+  [0xe0f4f9, 0x89b0c4, 0x86ded9],
+  [0x90bcdf, 0x516f98, 0x75c8ff],
+  [0xd3d9f3, 0x788cb6, 0xd0c8fe],
+  [0x9ddbdc, 0x548ba0, 0x6de8ce],
+  [0xa9c6de, 0x5a7993, 0x9de7fe],
+  [0xc1e8f6, 0x76a5c5, 0x889ef3],
+] as const
+
+function frostSpecies(s: GrottoSpecies, index: number): GrottoSpecies {
+  const [cap, rim, glow] = ICE_PAINT[index]
+  const m = s.marking
+  return {
+    ...s, stem: rgb(0xc9e1ec), cap: rgb(cap), rim: rgb(rim), gill: rgb(0x95bed3), glow: rgb(glow), mark: rgb(0xf0fbff),
+    // Rime catches on the radial ribs and in fine flecks instead of broad warts.
+    marking: { spots: 0, bands: m.bands * 0.5, ribs: m.ribs + m.spots * 0.55, speckle: 0.5 + m.speckle * 0.5 },
+  }
+}
+
 /** Species `index` as it grows on a planet of `look`. The light after dark keeps its own colour. */
 export function grottoSpeciesFor(index: number, look: number): GrottoSpecies {
   const n = GROTTO_SPECIES.length
@@ -130,7 +154,8 @@ export function grottoSpeciesFor(index: number, look: number): GrottoSpecies {
   if (!cached) {
     const s = GROTTO_SPECIES[specIdx]
     const g = BIOME_GRADE[lookIdx]
-    cached = { ...s, stem: grade(s.stem, g), cap: grade(s.cap, g), rim: grade(s.rim, g), gill: grade(s.gill, g), mark: grade(s.mark, g) }
+    cached = lookIdx === 4 ? frostSpecies(s, specIdx)
+      : { ...s, stem: grade(s.stem, g), cap: grade(s.cap, g), rim: grade(s.rim, g), gill: grade(s.gill, g), mark: grade(s.mark, g) }
     speciesCache[cacheIdx] = cached
   }
   return cached
