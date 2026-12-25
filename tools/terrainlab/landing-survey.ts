@@ -56,7 +56,7 @@ function span(p: ArchPrimitive, x: number, z: number, y: number | undefined): re
 const asked = (process.argv[2] ?? '1,7,42,4242,90210').split(',').map(Number).filter(Number.isFinite)
 const DEG = Math.PI / 180
 for (const planet of PLANETS) {
-  const tally = { worlds: 0, landings: 0, walls: 0, noLane: 0, noRoute: 0, noAway: 0 }
+  const tally = { worlds: 0, landings: 0, walls: 0, noLane: 0, noRoute: 0, noAway: 0, oldPad: 0 }
   for (const seed of [...new Set([canonicalSeed(planet.id), ...asked])].filter(s => Number.isFinite(s) && s > 0)) {
     applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
     params.set('world.spaceBases', 2, 'preset')
@@ -65,6 +65,8 @@ for (const planet of PLANETS) {
     tally.worlds++
     const landing = data.spaceBases?.[0]?.featured
     if (!landing) { console.log(`LANDING ${planet.id} ${seed}: no base landing`); continue }
+    // No shelf wheels can reach: the base stands, and everyone still arrives at the old pad (the bases lane, #1119).
+    if (landing.joined === false) { tally.oldPad++; console.log(`LANDING ${planet.id} ${seed}: arrives at the old pad, base not joined`); continue }
     tally.landings++
     const pad = sampler.heightAt(landing.x, landing.z), eye = pad + EYE
     const fx = -Math.sin(landing.heading), fz = -Math.cos(landing.heading)
@@ -116,5 +118,5 @@ for (const planet of PLANETS) {
       + `LANE ${steps.length ? `driven from ${from} m to ${to} m ahead` : 'nothing driven on ahead'}${noLane ? ' NO-LANE' : ''}; `
       + `ROUTE ${reachAhead} m ahead ${ahead ? 'reached' : 'NOT REACHED'}, mountain and back ${away === null ? 'no rim road' : away ? 'reached' : 'NOT REACHED'}`)
   }
-  if (tally.landings) console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, base landings ${tally.landings}, a solid part nearer than it is tall (reported, not a fault) ${tally.walls}, no driven surface within 24 m ahead ${tally.noLane}, lane ahead not reached by wheels ${tally.noRoute}, mountain and back not reached ${tally.noAway}`)
+  if (tally.landings || tally.oldPad) console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, arrives at the old pad ${tally.oldPad}, base landings ${tally.landings}, a solid part nearer than it is tall (reported, not a fault) ${tally.walls}, no driven surface within 24 m ahead ${tally.noLane}, lane ahead not reached by wheels ${tally.noRoute}, mountain and back not reached ${tally.noAway}`)
 }
