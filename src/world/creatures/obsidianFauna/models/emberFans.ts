@@ -36,8 +36,9 @@ export function fan(ctx: Coat, root: THREE.Group, pivot: THREE.Group, plumes: Pl
       }
       const start = vertex(0,0,0,flint,up)
       if (level===2) {
-        const a = vertex(.56,-1,0,glass,up), b = vertex(.56,1,0,glass,up)
-        const end = vertex(1,0,0,tip,up)
+        const a = vertex(.81,-1,0,glass,up), b = vertex(.81,1,0,glass,up)
+        // A single hot corner would tint half a vane at distance.
+        const end = vertex(1,0,0,tip.clone().multiplyScalar(.73),up)
         faces.push(start,b,end,start,end,a, start,end,b,start,a,end)
         continue
       }

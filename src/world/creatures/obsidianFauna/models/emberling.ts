@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint, type Socket } from '../../worldFauna/sculpt'
-import { standLeg, type CreatureRig } from '../../rig'
+import { solveLimb, standLeg, type CreatureRig } from '../../rig'
 import { strand, fixed } from '../../worldFauna/skin'
 import { groom } from '../../worldFauna/groom'
 import { fan, type Plume } from './emberFans'
@@ -80,8 +80,8 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
     {bone:neck[1],at:v(.215),way:x,soft:.063},
     {bone:head,at:v(.274),way:x,soft:.036},
   ]))
-  const hips: Socket[] = legs.map(l=>({at:v(l.hipX,.343,l.hipZ),way:v(.27,-1,Math.sign(l.hipZ)*.83),along:.054,across:.04}))
-  const shoulders: Socket[] = sides.map(s=>({at:v(.086,.406,s*.074),way:v(0,.16,s),along:.032,across:.031}))
+  const hips: Socket[] = legs.map(l=>({at:v(l.hipX,.343,l.hipZ),way:v(.27,-1,Math.sign(l.hipZ)*.83),along:.044,across:.021}))
+  const shoulders: Socket[] = sides.map(s=>({at:v(.086,.406,s*.074),way:v(0,.16,s),along:.028,across:.019}))
   feathers.loft([
     [-.552,.41,0,.011,.022],[-.514,.41,0,.017,.024],[-.456,.41,0,.021,.026],
     [-.39,.41,0,.023,.028],[-.33,.41,0,.025,.033],[-.26,.41,0,.03,.038],
@@ -175,8 +175,6 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
   for (const s of sides) {
     face.over(skull)
     face.oval([.073,-.002,s*.019],[.004,.003,.002],coal,.1,5,'only')
-    face.loft([[-.047,-.008,s*.046,.003],[-.018,-.018,s*.058,.006],
-      [.012,-.022,s*.057,.004],[.039,-.018,s*.048,.002]],silver,{rings:6,steps:1,near:true})
     face.loft([[.04,-.021,s*.035,.002],[.063,-.021,s*.026,.002],
       [.087,-.019,s*.014,.001]],coal,{rings:5,steps:1,near:'only'})
     face.over(fixed(root,lids))
@@ -200,6 +198,25 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
   // Turn each tail segment by the difference between these headings.
   // The last fan then lies across the bill in the curled pose.
   const wrapAngles = [.64,2.21,3.13,3.49]
+
+  // A standing bird has the ankle well below the knee. Once the belly
+  // comes down the hock goes behind it. Solve that shorter chain from a
+  // raised knee to the same sole, without sliding a tucked foot forward.
+  const folded = rig.legs.map(({upper,lower,cannon,foot},i)=>{
+    const spec = legs[i]
+    const shin = {upper:lower, lower:cannon, foot}
+    const lengths = {upper:spec.lower,lower:spec.cannon,ankle:spec.ankle,fore:true}
+    const goal = {at:v(0),turn:new THREE.Quaternion(),pole:v(-1,1)}
+    return () => {
+      const fold = smooth(foot.position.y-upper.position.y,-.344,-.173)
+      if (!fold) return
+      upper.rotation.z = lerp(upper.rotation.z,1.38,fold)
+      lower.position.set(0,-spec.upper,0).applyQuaternion(upper.quaternion).add(upper.position)
+      goal.at.copy(foot.position)
+      goal.turn.copy(foot.quaternion)
+      solveLimb(shin,root,lengths,goal)
+    }
+  })
   return {
     rig, nose, eyes, length: 1.035,
     pose(p,t) {
@@ -207,15 +224,20 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       const puff = 1 + .1*fluff
       breast.scale.set(1,1 + .06*fluff + .009*Math.sin(t*4 + variant),puff)
       breast.rotation.set(.043*p.armFlap*(1-curl),-.085*p.tailYaw*(1-curl),-.12*dip+.034*p.neck*(1-curl))
-      for (const leg of rig.legs) leg.upper.scale.set(puff,1,puff)
+      for (let i=0;i<rig.legs.length;i++) {
+        if (curl || fluff) folded[i]()
+        rig.legs[i].upper.scale.set(puff,1,puff)
+      }
       for (let i = 0; i < tail.length; i++) {
         const factor = (i ? .6 : 1)*(1-.32*p.pace)
         tail[i].rotation.set(0,lerp(p.tailYaw*factor,wrapAngles[i]-(wrapAngles[i-1] ?? 0),p.tailWrap),
           -lerp(p.tailPitch*factor,i ? 0 : .08,p.tailWrap),'YZX')
       }
       for (let i = 0; i < arms.length; i++) {
-        const open = (p.arms + .18*p.armFlap)*(1-curl)
-        arms[i].rotation.set(sides[i]*open*.45,sides[i]*open*1.22,.34*open)
+        const open = Math.max(0,p.arms + .36*sides[i]*p.armFlap)*(1-curl)
+        const dust = smooth(fluff,.5,1)*(1-curl)
+        arms[i].rotation.set(sides[i]*open*lerp(.45,-.44,dust),sides[i]*open*1.22,
+          .34*open-.16*dust-.2*sides[i]*p.armFlap)
       }
       const pitch = lerp(p.headPitch,1.14,dip)*(1-curl)
       head.rotation.set(p.tilt*(1-curl),-lerp(p.headYaw,2.36,curl),-pitch,'YZX')
