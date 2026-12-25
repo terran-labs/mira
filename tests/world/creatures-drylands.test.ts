@@ -169,7 +169,7 @@ for (const biome of ['desert','badlands']) describe.each([373048,1,4242,90210])(
         }
         // Those on a mound stand on the earth that is drawn, neither over it nor in it.
         if (site.town) for (const name of ['Prairie dog sentinel','Burrowing owl']) {
-          const gap = overMound(desktop.scene,name)
+          const gap = overMound(phone.scene,name)
           expect(Math.abs(gap),name+' stands '+(100*gap).toFixed(1)+' cm over its mound').toBeLessThan(.015)
         }
         const held = phone.bones()
