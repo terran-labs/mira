@@ -110,9 +110,10 @@ function mantle(ctx: Coat, body: Group, spine: Hold) {
       const [shoulder,inner,hand] = w.hold.bones
       const turn = sides[i]*closed
       shoulder.position.x = -.015*closed
+      // Carry the root back as it comes in. Otherwise the rear of
+      // the first ring crosses its seam on the breast at full fold.
+      shoulder.position.z = .014*turn
       shoulder.rotation.y -= .19*turn
-      shoulder.scale.x *= 1 - .35*closed
-      shoulder.scale.y *= 1 - .45*closed
       inner.parent!.rotation.y += .135*turn
       inner.position.y = .006*closed
       inner.scale.y *= 1 - .73*closed
