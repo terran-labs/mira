@@ -107,6 +107,8 @@ const FLIGHT_LOOK_REACHES = [12, 25, 45, 70] as const
 const STANDING_REACH = 420
 /** How far beyond its edge a standing thing is kept clear of, m; the route planner (nav/grid.ts) keeps the same. */
 const STANDING_MARGIN = 14
+/** The same for one part of a base, m: a jet's half span and a little. */
+const PART_MARGIN = 7
 const FLEE_TURNS = [0, 0.7, -0.7, 1.4, -1.4] as const
 const FLEE_COS = FLEE_TURNS.map(a => Math.cos(a))
 const FLEE_SIN = FLEE_TURNS.map(a => Math.sin(a))
@@ -1332,25 +1334,33 @@ export class Mind {
 
   /**
    * The space bases, arches and the like a flying bot may cross soon, for its pilot to climb over or
-   * go round (#1208): the terrain under them says nothing of them. A bot is still let down between
-   * them to a place it must reach (a hill to hold, somebody to catch), and out when it is already there.
+   * go round (#1208): the terrain under them says nothing of them. A base it only passes is one hill.
+   * A base it is in, or that its place is in (somebody to keep up with, a hill to hold, a sight), is its
+   * separate towers, decks and roads, each at its own height, so that it comes down between them.
    */
   private standingNear(here: { x: number; y: number; z: number }): readonly StandingThing[] {
     if (this.time < this.standingTime) return this.standing
     this.standingTime = this.time + 0.5
     this.standing.length = 0
     const a = this.activity, wrap = this.terrain.wrapSize
-    const place = a.kind === 'hold' || (a.kind === 'follow' && this.contact) ? a.destination : null
+    const place = a.kind === 'hold' || a.kind === 'follow' || a.kind === 'visit' ? a.destination : null
+    let among = false
     for (const o of this.terrain.staticObstacles?.() ?? []) {
-      if (o.groundOnly) continue
+      if (o.groundOnly && !among) continue
       const x = wrap ? nearestImage(o.x, here.x, wrap) : o.x, z = wrap ? nearestImage(o.z, here.z, wrap) : o.z
-      const r = o.radius + STANDING_MARGIN, dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
+      const r = o.radius + (o.groundOnly ? PART_MARGIN : STANDING_MARGIN), dx = x - here.x, dz = z - here.z, apart = dx * dx + dz * dz
+      if (!o.groundOnly) among = false
       if (apart > (STANDING_REACH + r) * (STANDING_REACH + r)) continue
-      const leaving = dx * this.forward.x + dz * this.forward.z < 0
-      if (here.y < o.topY && apart < (leaving ? r * r : o.radius * o.radius)) continue
-      if (place) {
-        const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
-        if (px * px + pz * pz < r * r) continue
+      const under = here.y < o.topY, leaving = dx * this.forward.x + dz * this.forward.z < 0
+      if (o.groundOnly) {
+        if (under && apart < o.radius * o.radius) continue
+      } else {
+        among = under && apart < (leaving ? r * r : o.radius * o.radius)
+        if (!among && place) {
+          const px = (wrap ? nearestImage(place.x, x, wrap) : place.x) - x, pz = (wrap ? nearestImage(place.z, z, wrap) : place.z) - z
+          among = px * px + pz * pz < r * r
+        }
+        if (among) continue
       }
       this.standing.push({ x, z, r, topY: o.topY })
     }

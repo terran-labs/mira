@@ -13,7 +13,8 @@ import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { skybridgeCenterline } from './roadRibbon'
 
-export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number }
+/** `top` is the world height (m) of what stands on it. */
+export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number }
 
 type Point = readonly [number, number, number]
 
@@ -107,17 +108,17 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   if (known) return known
   const plan = base.plan
   if (!plan) {
-    const whole = [{ x: base.x, z: base.z, r: outerRadius(base) }]
+    const high = base.y + STATION_TOP, whole = [{ x: base.x, z: base.z, r: outerRadius(base), top: high }]
     cache.set(base, whole)
     // Its graded ground runs out past the ramps and is open to drive on.
-    solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR }])
+    solids.set(base, [{ x: base.x, z: base.z, r: base.footprintRadius + STATION_CLEAR, top: high }])
     return whole
   }
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
   const discs: BaseDisc[] = [], hard: BaseDisc[] = []
-  // `open`: ground kept clear that a vehicle may still stand on.
-  const add = (lx: number, lz: number, r: number, open = false) => {
-    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r }
+  // `high`: how far what stands there reaches above the base's own ground. `open`: ground kept clear that a vehicle may still stand on.
+  const add = (lx: number, lz: number, r: number, high: number, open = false) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high }
     discs.push(disc)
     if (!open) hard.push(disc)
   }
@@ -131,15 +132,15 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, open)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r, open)
+    add(last[0], last[2], r, last[1] + 2, open)
   }
   for (const p of plan.primitives) {
     const r = solid(p)
-    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r); continue }
+    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r, top(p)); continue }
     if (p.kind === 'skybridge') { ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false); continue }
     if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
     if (p.points.length < 2) continue
@@ -150,10 +151,10 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
     const dx = toe[0] - uphill[0], dz = toe[2] - uphill[2]
     const length = Math.hypot(dx, dz) || 1
     for (let d = p.halfWidth; d <= RUN_OUT; d += p.halfWidth) {
-      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2, true)
+      add(toe[0] + dx / length * d, toe[2] + dz / length * d, p.halfWidth + 2, 0, true)
     }
   }
-  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, true)
+  if (plan.arrivalDisc) add(plan.arrivalDisc.x, plan.arrivalDisc.z, plan.arrivalDisc.radius + 4, 0, true)
   cache.set(base, discs)
   // A raised deck or road may reach over the edge of the arrival pad, and a plinth's buried skirt under the
   // places beside it where later players arrive (#1200): the ground there is open.
@@ -164,7 +165,7 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   ]
   solids.set(base, hard.flatMap(d => {
     const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
-    return r > 1 ? [{ x: d.x, z: d.z, r }] : []
+    return r > 1 ? [{ x: d.x, z: d.z, r, top: d.top }] : []
   }))
   return discs
 }
