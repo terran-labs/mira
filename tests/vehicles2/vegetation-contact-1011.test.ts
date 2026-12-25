@@ -15,7 +15,9 @@
  * most of it get the full drive below, picked by their numbers, never by name: the kind with the
  * most roots, planted as a streamed tree, and the tallest standing kind, planted on its spring.
  * Every other standing kind is met at its trunk, turned so the trunk leans away from the vehicle,
- * which is the way round that makes a ramp of it, from close by and again at full pace.
+ * which is the way round that makes a ramp of it, from close by and again at full pace. At pace the
+ * middle of three approaches counts: measured over 1,584 runs, a plain upright post leaves the Buggy
+ * leaning on its tail about once in sixty (#1121), and a ramp does it time after time.
  *
  * Nothing below is a typed speed, distance or angle. Each vehicle first drives its line with
  * nothing on it, which says which way it goes, how fast, how high and how far it reverses. It then
@@ -275,22 +277,25 @@ describe('every vehicle meets a solid plant as a solid thing (#1011)', () => {
       // Turned so that the trunk leans the way the vehicle is going, its foot on the vehicle's line.
       const yaw = Math.atan2(-line.z, line.x) - Math.atan2(-(top.z - foot.z), top.x - foot.x)
       const fx = foot.x * Math.cos(yaw) + foot.z * Math.sin(yaw), fz = -foot.x * Math.sin(yaw) + foot.z * Math.cos(yaw)
-      for (const pace of ['close by', 'at pace'] as const) {
-        const ahead = hull.halfLength + foot.r + (pace === 'close by' ? RUN_UP : free.paced)
-        const at = run(kind, (world, from) => {
+      const meet = (gap: number) => {
+        const ahead = hull.halfLength + foot.r + gap
+        return run(kind, (world, from) => {
           const x = from.x + line.x * ahead - fx, z = from.z + line.z * ahead - fz
           return { planted: plant(world, shape, 'static', x, z, yaw), shape: { struts: [], height: 0 }, x, z }
         }, false)
-        const say = (what: string, got: number, room: number) => { if (got > room) faults.push(`${candidate.id} ${pace}: ${what} ${got.toFixed(2)}, allowed ${room.toFixed(2)}`) }
-        // From close by, no more than a plain wall does. At pace the Buggy kicks up off any upright
-        // thing (#1121), by more or less as its nose meets it, so there only the ending is held.
-        if (pace === 'close by') {
-          say('lifted it, metres', at.highest, near.highest + hull.halfHeight)
-          say('tilted it, radians', at.tilt, near.tilt + pitchRoom)
-        }
-        say('left it up, metres', at.endHigh, free.highest + hull.halfHeight)
-        say('left it tilted, radians', at.endTilt, free.tilt + pitchRoom)
       }
+      const say = (what: string, got: number, room: number) => { if (got > room) faults.push(`${candidate.id} ${what} ${got.toFixed(2)}, allowed ${room.toFixed(2)}`) }
+      const close = meet(RUN_UP)
+      // From close by, no more than a plain wall does, and level at the end.
+      say('close by: lifted it, metres', close.highest, near.highest + hull.halfHeight)
+      say('close by: tilted it, radians', close.tilt, near.tilt + pitchRoom)
+      say('close by: left it up, metres', close.endHigh, free.highest + hull.halfHeight)
+      say('close by: left it tilted, radians', close.endTilt, free.tilt + pitchRoom)
+      // At pace the Buggy kicks up off any upright thing (#1121), so there only the ending is held.
+      const fast = [0.8, 1, 1.2].map(share => meet(free.paced * share))
+      const middle = (of: (r: Run) => number) => fast.map(of).sort((a, b) => a - b)[1]
+      say('at pace: left it up, metres', middle(r => r.endHigh), free.highest + hull.halfHeight)
+      say('at pace: left it tilted, radians', middle(r => r.endTilt), free.tilt + pitchRoom)
     }
     expect(met, 'standing kinds driven at').toBeGreaterThan(0)
     expect(faults).toEqual([])

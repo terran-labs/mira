@@ -47,10 +47,14 @@ export const vegRootFloor = defineParam({
   id: 'world.vegRootFloor', label: 'Roots: thinnest collider (metres)', group: 'World', scope: 'world',
   default: 0.18, min: 0.05, max: 0.5, step: 0.01,
 })
-/** Metres above the ground up to which roots collide and trunks collide as upright posts: above it no vehicle on the ground reaches them. */
+/**
+ * Metres above the ground up to which roots collide and trunks collide as upright posts. Higher than
+ * a vehicle stands: a Buggy kicks its nose up off anything upright (#1121), and at 3.2 m it hung by
+ * its nose on the posts' flat tops. Taller than 4 m gained nothing.
+ */
 export const vegRootReach = defineParam({
   id: 'world.vegRootReach', label: 'Roots and trunk posts: collide up to this height (metres)', group: 'World', scope: 'world',
-  default: 3.2, min: 1, max: 8, step: 0.1,
+  default: 4, min: 1, max: 8, step: 0.1,
 })
 
 export type VegClass = 'soft' | 'low' | 'standing'
