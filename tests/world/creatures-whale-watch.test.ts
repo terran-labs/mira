@@ -1,5 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { creatureTripFits, decodeCreatureEvent, encodeCreatureEvent } from '../../shared/creatureEvents'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { findWhaleSite, WHALE_DEPTH, WHALE_RADIUS } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleWatch } from '../../src/world/creatures/seaFauna/whaleWatch'
@@ -79,6 +82,68 @@ it('travels with a slow parallel boat without ducking the eye below the water', 
   expect(w.position.x - start.x).toBeCloseTo(boat.vx * 8)
   const cheek = new THREE.Vector3(eye.x, eye.y, eye.z).applyQuaternion(w.turn).add(w.position)
   expect(cheek.y).toBeGreaterThan(boat.y)
+})
+
+it('holds one visitor until departure or sinking, regardless of vehicle order', () => {
+  const near = { id: 7, x: 14, y: 0, z: 0 }, later = { id: 2, x: 13, y: 0, z: 0 }
+  const seat = new THREE.Vector3()
+  const visitor = new WhaleVisitor(0)
+  const pick = (list: typeof near[], clock: number) => visitor.pick(list, seat, 2048, 0, clock, clock, true)
+  expect(pick([near], 10)).toBeUndefined()
+  expect(pick([near], 26)).toBe(near)
+  expect(pick([later, near], 33)).toBe(near)
+  expect(pick([near, later], 38)).toBe(near)
+  expect(pick([later], 39)).toBe(later)
+  expect(pick([later], 90)).toBeUndefined()
+  expect(pick([near], 25)).toBe(near)
+})
+
+it('uses the same agreed whale visitor on the sender and on a late joiner', () => {
+  const adult = new WhaleVisitor(1), seat = new THREE.Vector3()
+  const us = { id: 17, x: 10, y: 0, z: -8 }
+  const other = { id: 2, x: 4, y: 0, z: 8 }
+  const send = vi.fn()
+  setCreatureRoom({ active: () => true, speaksFor: id => id === us.id, send })
+  try {
+    expect(adult.pick([us], seat, 2048, 0, 120, 25, true)).toBeUndefined()
+    expect(send).toHaveBeenCalledTimes(1)
+    const e = decodeCreatureEvent(encodeCreatureEvent(send.mock.calls[0][0]))!
+    expect(creatureTripFits(e, 120)).toBe(true)
+    expect(e.member).toBe(1)
+    resetCreatureEvents([e])
+    expect(adult.pick([us, other], seat, 2048, 0, e.start - .05, 25, true)).toBeUndefined()
+    expect(adult.pick([us, other], seat, 2048, 0, e.start, 26, true)).toBe(us)
+    resetCreatureEvents([e])
+    expect(new WhaleVisitor(1).pick([other, us], seat, 2048, 0, 140, 45, true)).toBe(us)
+    expect(new WhaleVisitor(2).pick([us], seat, 2048, 0, 140, 45, true)).toBeUndefined()
+  } finally {
+    setCreatureRoom(undefined)
+    resetCreatureEvents()
+  }
+})
+
+it('raises the head before turning the nearer cheek toward a waiting hull', () => {
+  const site = { x: 0, z: 0, bearing: 0, scale: 1, depth: WHALE_DEPTH }
+  for (const d of [15, 44]) {
+    const w = new WhaleWatch(0)
+    w.update(site, 2048, 0, 30, 0, night, undefined, [])
+    const boat = { id: 1, x: w.position.x, y: 0, z: w.position.z + d, radius: 2 }
+    const before = w.turn.clone()
+    for (let k = 1; k <= 30 * 32; k++) {
+      const prior = w.turn.clone()
+      w.update(site, 2048, 0, 30 + k / 30, 1 / 30, night, boat, [boat])
+      if (prior.angleTo(w.turn) > .02) throw Error('Abrupt turn toward a guest')
+      if (k === 1) expect(w.turn.angleTo(before)).toBeLessThan(.001)
+    }
+    const toward = new THREE.Vector3(boat.x, boat.y, boat.z).sub(w.position)
+    const best = Math.max(...[-1, 1].map(side => {
+      const centre = new THREE.Vector3(eye.x, eye.y, eye.z * side).applyQuaternion(w.turn)
+      const normal = eye.outward.clone()
+      normal.z *= side
+      return normal.applyQuaternion(w.turn).dot(toward.clone().sub(centre).normalize())
+    }))
+    expect(best).toBeGreaterThan(.8)
+  }
 })
 
 it('lets Search find the family beyond draw range and keeps a parked visitor beside an adult', () => {

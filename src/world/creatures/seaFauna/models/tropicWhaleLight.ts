@@ -128,9 +128,22 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     .add(smoothstep(.002, .016, healed.abs()).oneMinus()
       .mul(smoothstep(.06, .53, run.sub(.68).abs()).oneMinus()).mul(.6))
   const down = p.y.negate().max(.01)
-  const valley = cosine(atan(z, down).mul(16)).mul(.5).add(.5)
-  const grooves = smoothstep(.68, 1, down).mul(valley.mul(valley))
-  const detail = grain.mul(.085).sub(grooves.mul(.36)).mul(close).add(1)
+  // Five folds around the keel, carried with the undeformed hide. Derive
+  // their normal from the posed surface so the low light moves over the
+  // sides of a fold even on the distant mesh, between its coarse vertices.
+  const angle = atan(z.mul(.86), down)
+  const valley = cosine(angle.mul(16)).mul(.5).add(.5)
+  const chin = smoothstep(.58, 1.21, down).mul(smoothstep(.83, 1.07, angle).oneMinus())
+    .mul(smoothstep(-2.7, 1.8, p.x)).mul(smoothstep(12.6, 13.76, p.x).oneMinus())
+  const grooves = chin.mul(valley.mul(valley))
+  const depth = grooves.mul(age === 'calf' ? .014 : .056)
+  const dx = positionView.dFdx(), dy = positionView.dFdy()
+  const across = dy.cross(normalView), along = normalView.cross(dx)
+  const det = dx.dot(across)
+  const slope = across.mul(depth.dFdx()).add(along.mul(depth.dFdy())).mul(det.sign())
+  const folded = normalView.mul(det.abs().max(.000001)).add(slope).normalize()
+  coat.normalNode = skipInNormalsPrePass(folded, normalView)
+  const detail = grain.mul(.085).mul(close).sub(grooves.mul(.27)).add(1)
   // The level of the live swell sweeps the narrow reflections across the
   // curved cheek. The last hand's breadth above it carries a wet film.
   const turn = normalView.x.add(warp.mul(.056)).add(sin(air.mul(1.62).add(p.y.mul(3))).mul(.023))
@@ -170,10 +183,13 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
     const front = water.runoff.mul(1.5).sub(p.x.sub(8).mul(.085)).add(tracks.mul(.12))
     const sheet = smoothstep(.04, .92, front).mul(water.runoff)
     const damp = mix(float(1), sheet.mul(.42).add(.48), smoothstep(.025, .22, air))
-    const above = close.mul(night).mul(smoothstep(-.04, .06, air))
+    const above = night.mul(smoothstep(-.04, .06, air))
     const throat = smoothstep(.15, .8, p.y.negate())
-    const shade = film.mul(throat.mul(.38).oneMinus()).mul(detail)
-    const albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above))
+    // The wet throat faces the water. Keep it subdued through dusk
+    // as the world light falls, including on the middle coat.
+    const shade = film.mul(throat.mul(.66).oneMinus()).mul(detail)
+      .mul(mix(float(.35), float(1), night))
+    const albedo = materialColor.rgb.mul(mix(float(1), float(.72), damp)).mul(mix(float(1), shade, above.sqrt()))
     const rough = mix(float(SEA_SKIN_ROUGHNESS), float(.17), damp)
     coat.colorNode = skipInNormalsPrePass(albedo, materialColor.rgb)
     coat.roughnessNode = skipInNormalsPrePass(mix(rough, float(.58), above.mul(mouth)), float(1))

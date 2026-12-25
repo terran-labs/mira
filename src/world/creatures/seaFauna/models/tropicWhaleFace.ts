@@ -10,7 +10,7 @@ const { lerp, clamp } = THREE.MathUtils
 const { radius } = eye
 const pupil = color(0x100e16), umber = color(0x311c19), honey = color(0x80522e)
 const sclera = color(0xb7a995), wet = color(0xeafaff), ink = color(0x1b2532)
-const crown = color(0x233e56)
+const crown = color(0x233e56), wetRim = color(0x36586b)
 
 class Surface {
   private points: number[] = []
@@ -82,12 +82,15 @@ function globe(n: number, phase: number, near: boolean) {
 
 function vent(n: number) {
   const skin = new Surface()
-  skin.point(0, 0, .012, pupil)
-  for (const [r, height] of [[.36,.009], [.49,.024], [.57,.049], [.7,.061], [.91,.029], [1.12,-.065]]) {
+  skin.point(0, 0, .017, pupil)
+  for (const [r, height] of [[.23,.018], [.32,.026], [.48,.036], [.7,.033], [.91,.018], [1.12,-.046]]) {
     skin.ring(n, a => {
       const x = .36 * r * cos(a)
       const y = .172 * r * sin(a) + .056 * (x / .36) ** 2
-      skin.point(x, y, height - .33 * x * x, mix(pupil, crown, smooth(r, .4, .72)))
+      // The opening alone is dark. A shallow, skin-coloured guard
+      // blends into the wet stripe on the back.
+      const guard = mix(wetRim, crown, smooth(r, .48, .91))
+      skin.point(x, y, height - .23 * x * x, mix(pupil, guard, smooth(r, .23, .32)))
     })
   }
   return skin.mesh()
@@ -106,7 +109,7 @@ export function whaleFace(ctx: Coat, root: THREE.Group, skull: THREE.Group, skul
     const up = new THREE.Vector3().crossVectors(normal, tangent)
     frame.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tangent, up, normal))
     const iris = joint(frame, 'Iris', 0, 0, -eye.inset)
-    const nostril = joint(skull, 'Blowhole', x - skullX, y + height - .013, side * .239)
+    const nostril = joint(skull, 'Blowhole', x - skullX, y + height - .008, side * .239)
     nostril.rotation.set(-PI / 2 + side * .093, 0, side * .21)
     batch.add(iris, true, batch.worn ? [] : [
       globe(mobile ? 32 : 48, phase, true), globe(20, phase, false), globe(7, phase, false),

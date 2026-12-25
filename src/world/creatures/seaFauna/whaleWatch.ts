@@ -20,7 +20,10 @@ const { PI, cos, sin, hypot, atan2, min, max } = Math
 const { lerp, clamp } = THREE.MathUtils
 const turn = (from: number, to: number) => atan2(sin(to - from), cos(to - from))
 export interface WatchSky { dark: number; target: THREE.Vector3 }
-export const WHALE_NOTICE = 42
+// Allow for the raised head and a hull just behind a visitor 40 m from the eye.
+export const WHALE_NOTICE = 54
+export const WATCH_START = 21, WATCH_END = 73
+export const watchClock = (time: number) => strokePhase(time, 1 / 108, 0) * 108 / (2 * PI)
 
 /** Use the same projection as Environment at the site, never the camera's hour.
  * In the gap between visible worlds, trace the hour circle. */
@@ -66,6 +69,7 @@ export class WhaleWatch {
   private started = false
   private side = 1
   private interest = 0
+  private attention = 0
   private previous = -Infinity
   private pitch = 0
   private roll = 0
@@ -88,13 +92,13 @@ export class WhaleWatch {
     const first = !this.started || t < this.previous || t - this.previous > 2
     this.previous = t
     this.started = true
-    if (first) { this.facing.reset(); this.drift.set(0, 0); this.interest = this.dive = 0; this.side = 1 }
+    if (first) { this.facing.reset(); this.drift.set(0, 0); this.attention = this.interest = this.dive = 0; this.side = 1 }
     const calf = this.index === 2, s = site.scale * (calf ? .25 : 1)
     const slow = first ? 1 : 1 - Math.exp(-dt / 2.8)
     // The calf takes a breath between the two standing adults.
     const time = t + site.bearing * 13 + (calf ? 58 : 43 * this.index)
-    const clock = strokePhase(time, 1 / 108, 0) * 108 / (2 * PI)
-    const stand = smooth(clock, 0, 21) * (1 - smooth(clock, 73, 96))
+    const clock = watchClock(time)
+    const stand = smooth(clock, 0, WATCH_START) * (1 - smooth(clock, WATCH_END, 96))
     // The calf watches from below. A held breath is followed by a long glide.
     const rise = calf ? 0 : stand * smooth(sky.dark, 0, .63)
     // At night most of the travel happens between watches. The correction
@@ -107,14 +111,17 @@ export class WhaleWatch {
     const vx = guest?.vx ?? 0, vz = guest?.vz ?? 0
     const gx = guest ? wrapDelta(x, guest.x, size) : 0, gz = guest ? wrapDelta(z, guest.z, size) : 0
     const speed = hypot(vx, vz)
-    const visit = guest && !calf ? (1 - smooth(hypot(gx, gz, guest.y - sea), 18, WHALE_NOTICE)) * (1 - smooth(speed, 3, 7)) : 0
-    if (this.interest < .02 && visit > 0) {
+    const visit = guest && !calf ? (1 - smooth(hypot(gx - this.drift.x, gz - this.drift.y, guest.y - sea), 47, WHALE_NOTICE)) * (1 - smooth(speed, 3, 7)) : 0
+    if (this.interest < .02 && visit > 0 && !calf) {
       // Pick the nearer eye once. Passing across the bow cannot flip a roll.
       const yaw = Number.isFinite(this.facing.angle) ? this.facing.angle : -arc - PI / 2
       this.side = gx * sin(yaw) + gz * cos(yaw) < 0 ? -1 : 1
     }
     this.interest = lerp(this.interest, visit, slow)
-    const attention = this.interest
+    // First raise the head, then turn. Ease both ends of the turn and
+    // retain the current course if the visitor crosses directly astern.
+    this.attention = lerp(this.attention, this.interest * smooth(this.lift, .72, .83), slow)
+    const attention = smooth(this.attention, 0, 1)
     this.orbit.set(x, z).sub(this.previousCentre)
     if (first) this.orbit.set(0, 0)
     this.previousCentre.set(x, z)
@@ -134,16 +141,18 @@ export class WhaleWatch {
     const along = -arc - PI / 2
     const study = bearing + PI / 2
     let want = along + turn(along, study) * rise
-    const eye = atan2(this.side * (gx - this.drift.x), this.side * (gz - this.drift.y))
-    const pace = eye + turn(eye, atan2(-vz, vx)) * smooth(speed, .3, 1.8)
-    want += turn(want, pace) * attention
-    const yaw = this.facing.toward(want, .15, dt)
+    // Facing measures the nose bearing. Offer the chosen cheek about
+    // 65 degrees round from it. Speed matching lives in the drift above.
+    const cheek = atan2(this.drift.y - gz, gx - this.drift.x) + this.side * (65 * PI / 180)
+    if (guest) want += turn(want, cheek) * attention
+    const remaining = Math.abs(turn(this.facing.angle, want))
+    const yaw = this.facing.toward(want, min(.15, remaining * .63), dt)
     const phase = strokePhase(time, 1 / 54, .46)
     const air = smooth(cos(phase), .83, .997)
-    const high = max(rise, attention * .84)
+    const high = max(rise, this.interest * .84)
     const pitch = lerp(.07 * air, 1.24, high)
     this.pitch = lerp(this.pitch, pitch, slow)
-    this.roll = lerp(this.roll, lerp(-.28 * rise, -this.side * .6, attention), slow)
+    this.roll = lerp(this.roll, lerp(-.28 * rise, this.side * lerp(-.44, .14, rise), attention), slow)
     this.turn.setFromEuler(this.angles.set(this.roll, yaw, this.pitch, 'YZX'))
     this.lift = clamp((this.pitch - .07) / 1.17, 0, 1)
     // A sheet of water on the emerging cheek breaks into threads over
@@ -157,7 +166,7 @@ export class WhaleWatch {
     p.y = sea - s * depth + this.swell * max(air, high)
     this.giveWay(size, hulls, dt, s, first)
     const aim = this.look
-    const point = guest && visit > 0
+    const point = guest && visit > 0 && attention > .01
     const follow = first ? 1 : 1 - Math.exp(-dt / .85)
     aim.x = lerp(aim.x, point ? nearestImage(guest.x, p.x, size) : p.x + 200 * star.x, follow)
     aim.y = lerp(aim.y, point ? guest.y : p.y + 200 * star.y, follow)

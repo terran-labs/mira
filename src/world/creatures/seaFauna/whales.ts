@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { positionWorld, uniform } from 'three/tsl'
 import { tropicWhaleLength } from '../../../../shared/faunaParams'
-import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
@@ -19,7 +19,8 @@ import { randomStream, smooth } from '../worldFauna/sculpt'
 import { buildTropicWhale } from './models/tropicWhale'
 import { seaSkin } from './skin'
 import { findWhaleSite, WHALE_REACH, type WhaleSite } from './whaleSite'
-import { WHALE_NOTICE, WhaleSky, WhaleWatch } from './whaleWatch'
+import { WhaleVisitor } from './whaleVisitor'
+import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
 import { WhaleBreath } from './whaleBreath'
 import type { TropicSeaPart } from './index'
 
@@ -49,7 +50,7 @@ function animal(top: THREE.Group, mobile: boolean, seed: number, index: number) 
   batch.build(top, palette.fur, palette.polished, false)
   root.visible = false
   const voice: WhaleVoice = { ...model.landmarks(), seconds: 0, seed }
-  return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), aim: new THREE.Vector3(),
+  return { batch, palette, root, model, voice, runoff, watch: new WhaleWatch(index), visitor: new WhaleVisitor(index), aim: new THREE.Vector3(),
     previousHeight: NaN, lastWash: -Infinity }
 }
 
@@ -83,6 +84,7 @@ export class GreatWhales {
       this.sky = new WhaleSky()
       for (const a of this.family) {
         a.watch = new WhaleWatch(a.watch.index)
+        a.visitor = new WhaleVisitor(a.watch.index)
         a.previousHeight = NaN
         a.lastWash = a.voice.seconds = -Infinity
       }
@@ -107,22 +109,17 @@ export class GreatWhales {
     this.settle(water)
     const site = this.site, size = this.data.size
     if (!site || !seaSettled()) { this.hide(); return }
+    const continuing = this.planned
     this.planned = true
     this.mist.clear()
     const sea = water.sea, sky = this.sky.at(site, size, t)
-    let guide = this.family[0].watch
-    let guest: WorldPerson | undefined, best = Infinity
-    for (const { watch } of this.family) {
-      if (watch.index === 2) continue
-      for (const v of vehicles) {
-        const d = Math.hypot(wrapDistance(watch.position.x, watch.position.z, v.x, v.z, size), v.y - sea)
-        if (d < best || (d === best && guest && v.id < guest.id)) { guest = v; best = d; guide = watch }
-      }
-    }
     for (const a of this.family) {
       const { root, model, watch, batch, voice, aim, runoff } = a
       const scale = site.scale * (watch.index === 2 ? .25 : 1)
-      watch.update(site, size, sea, t, dt, sky, watch === guide ? guest : undefined, vehicles)
+      const clock = watchClock(t + site.bearing * 13 + 43 * watch.index)
+      const guest = continuing && dt > 0
+        ? a.visitor.pick(vehicles, watch.position, size, sea, t, clock, sky.dark >= .63) : undefined
+      watch.update(site, size, sea, t, dt, sky, guest, vehicles)
       const p = watch.position, pos = root.position
       pos.set(nearestImage(p.x, eye.x, size), p.y, nearestImage(p.z, eye.z, size))
       const distance = pos.distanceTo(eye)
