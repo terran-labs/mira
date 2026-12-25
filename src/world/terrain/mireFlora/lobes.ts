@@ -21,18 +21,27 @@ class Shell {
     this.tissue.push(u, v, part, light)
   }
 
-  sweep(rings: number, sides: number, sample: Point) {
+  sweep(rings: number, sides: number, sample: Point, foot = false) {
     const first = this.positions.length / 3
     sample(0, 0)
+    let row = first + 1, previous = 0
     for (let i = 1; i <= rings; i++) {
-      const row = first + 1 + (i - 1) * sides
-      for (let j = 0; j < sides; j++) {
-        sample(i / (rings + 1), tau * j / sides)
-        const a = row + j, b = row + (j + 1) % sides
+      // Double the spokes only where the five toes meet the mud.
+      const count = foot && i <= 2 ? 2 * sides : sides
+      for (let j = 0; j < count; j++) {
+        sample(i / (rings + 1), tau * j / count)
+        const a = row + j, b = row + (j + 1) % count
         if (i === 1) this.faces.push(first, a, b)
-        else this.faces.push(a - sides, a, b, a - sides, b, b - sides)
-        if (i === rings) this.faces.push(a, row + sides, b)
+        else {
+          const k = row - previous + j * previous / count
+          const next = row - previous + ((j + 1) % count) * previous / count
+          if (previous === count) this.faces.push(k, a, b, k, b, next)
+          else this.faces.push(k, a, k + 1, k + 1, a, b, k + 1, b, next)
+        }
+        if (i === rings) this.faces.push(a, row + count, b)
       }
+      previous = count
+      row += count
     }
     sample(1, 0)
   }
@@ -49,25 +58,26 @@ class Shell {
   }
 }
 
-// The same cup grows at every fork. The outer lip rolls up and back over
-// the thinner blade. Map the veins from the heel to the notch on both faces.
+// The leaf rolls over a continuous rounded lip. At distance two staggered
+// rings trace the upper and lower edges. Their poles sit in the hollow.
 export function lobe(kind: LobeKind, tier: Tier) {
   const pad = kind === 'ripple', g = new Shell()
-  const rings = (pad ? [15, 7, 3] : [13, 5, 3])[tier]
-  const sides = (pad ? [22, 10, 5] : [18, 12, 4])[tier]
+  const rings = [9, 5, 2][tier]
+  const sides = (pad ? [36, 14, 8] : [26, 12, 6])[tier]
   const green = new T.Color(pad ? 0x799661 : 0x719a75)
   const rim = new T.Color(pad ? 0xb87c77 : 0xacc751)
   const shade = new T.Color(0x50592a), tint = new T.Color()
   g.sweep(rings, sides, (u, a) => {
-    const d = sin(Math.PI * u), up = -cos(Math.PI * u)
-    const t = .5 + .5 * d * cos(a), side = d * sin(a)
+    const farRim = tier === 2 && u > 0 && u < 1
+    const d = farRim ? .98 : sin(Math.PI * u), up = -cos(Math.PI * u)
+    const angle = farRim ? a + (u > .5 ? 1 : -1) * .19 * tau / sides : a
+    const t = .5 + .5 * d * cos(angle), side = d * sin(angle)
     const lip = t ** 3, roll = side * side
-    const notch = Math.exp(-side * side * 29) * lip
-    const x = (pad ? 4.55 : 2.66) * t - (pad ? .18 : .25) * notch
-    const z = side * (pad ? 1.52 * (t + .14) : 1.21 * (.55 + .85 * t)) + .09 * lip
-    const y = .16 + .24 * sin(t * Math.PI) + (pad ? .95 : 1.22) * lip
-      + roll * (pad ? .69 : .82) + .14 * side * t - .14 * notch
-      + up * (pad ? .26 + .2 * t : .15 + .09 * t)
+    const x = pad ? 4.44 * t : 3.04 * t ** 1.32
+    const z = side * (pad ? 1.52 * (t + .14) : 1.89 * (.94 + .15 * t)) + .08 * lip
+    const y = pad
+      ? .16 + .24 * sin(t * Math.PI) + .88 * lip + roll * .69 + .14 * side * t + up * (.26 + .2 * t)
+      : .14 + 1.64 * t ** 2.3 + roll * (1.23 + .2 * t) + .13 * side * (t + .3) + up * (.18 + .1 * t)
     const top = T.MathUtils.smoothstep(up, -.65, .44)
     const edge = T.MathUtils.smoothstep(d, .65, 1) * T.MathUtils.smoothstep(t, .38, .91)
     tint.copy(shade).lerp(green, top).lerp(rim, edge).multiplyScalar(.68 + .42 * t + .16 * roll)
@@ -84,7 +94,7 @@ function seed(g: Shell, fork: Fork, rings: number, sides: number) {
     const h = fork.size * (.9 * u + .09 * sin(2 * a) * sin(Math.PI * u))
     tint.copy(husk).lerp(flesh, u * (.82 + .18 * fold))
     g.vertex(fork.x + r * cos(twist) + .12 * u * u * fork.size, fork.y + h,
-      fork.z + r * sin(twist), tint, 0, u, 2, (.35 + .65 * u) * (.82 + .18 * fold))
+      fork.z + r * sin(twist), tint, 0, u, 2, (.03 + .97 * u) * (.65 + .35 * fold))
   })
 }
 
@@ -97,10 +107,10 @@ const padLeaves = Array.from({ length: 8 }, (_, i) => {
 
 function padRoot(g: Shell, tier: Tier) {
   const tint = new T.Color()
-  const rings = [18, 8, 4][tier]
+  const rings = [18, 8, 3][tier]
   g.sweep(rings, [20, 12, 6][tier], (u, a) => {
     const t = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
-    const rib = cos(6 * a - 4 * t)
+    const rib = tier === 2 ? 0 : cos(6 * a - 4 * t)
     const r = (u === 0 || u === 1) ? 0 : (.74 + 1.55 * (1 - t) ** 5 + .34 * t ** 5) * (1 + .16 * rib)
     const y = t * 1.88 - .41 + (u === 1 ? .16 : 0)
     g.vertex(r * cos(a), y, r * sin(a), tint.set(0x747336).multiplyScalar(.83 + .17 * rib), a / tau, t, 0)
@@ -123,11 +133,13 @@ const forks: Fork[] = [
   { x: 1.67, y: 6.85, z: 4.44, yaw: -.37, size: .84 },
   { x: -.85, y: 7.25, z: -4.88, yaw: .84, size: .91 },
 ]
-const treeLeaves = forks.flatMap(f => [0, 1].map(i => {
-  const yaw = f.yaw + i * Math.PI
-  return { x: f.x + .08 * cos(yaw), y: f.y - .19 * f.size, z: f.z - .08 * sin(yaw),
-    yaw, size: f.size * (i ? .96 : 1) }
-}))
+function treeLeaves(forks: Fork[]) {
+  return forks.flatMap(f => [0, 1].map(i => {
+    const yaw = f.yaw + i * Math.PI
+    return { x: f.x + .035 * cos(yaw), y: f.y - .12 * f.size, z: f.z - .035 * sin(yaw),
+      yaw, size: f.size * (i ? .96 : 1) }
+  }))
+}
 
 function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean) {
   const V = T.Vector3, tip = new V(f.x, f.y, f.z)
@@ -139,33 +151,41 @@ function limb(g: Shell, tier: Tier, f: Fork, trunk: boolean) {
     new V(.68 * f.x, 5.5, .68 * f.z), new V(.94 * f.x, f.y - 1.53, .94 * f.z), tip,
   ])
   const rings = (trunk ? [30, 16, 8] : [16, 8, 5])[tier]
-  const sides = (trunk ? [30, 12, 6] : [16, 8, 3])[tier]
+  const sides = (trunk ? [30, 12, 5] : [16, 8, 3])[tier]
   const centre = new V(), axis = new V(), offset = new V(), up = new V(0, 1, 0)
   const tilt = new T.Quaternion(), tint = new T.Color()
   g.sweep(rings, sides, (u, a) => {
-    const t = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
+    const along = T.MathUtils.clamp((u * (rings + 1) - 1) / (rings - 1), 0, 1)
+    const t = trunk ? along ** 1.32 : along
     if (a === 0) {
       path.getPoint(t, centre)
       path.getTangent(t, axis)
       if (t === 0 || t === 1) axis.copy(up)
       tilt.setFromUnitVectors(up, axis)
     }
-    const flute = cos((trunk ? 6 : 4) * a - 7 * t + .44 * sin(3 * a + t))
+    const flute = cos((trunk ? 5 : 4) * a - 7 * t + .44 * sin(3 * a + t))
     const foot = trunk ? (1 - t) ** 8 : 0
     const radius = trunk ? 1.23 - .99 * t + 1.9 * foot : .72 - .53 * t
-    const r = (u === 0 || u === 1) ? 0 : radius * (1 + flute * (.13 + .16 * foot) + .28 * t ** 9)
+    const relief = tier < 2 ? .13 + .16 * foot : trunk ? .29 * foot : 0
+    const breadth = tier < 2 ? 1 : trunk ? 1.08 : 1.24
+    const r = (u === 0 || u === 1) ? 0 : radius * breadth * (1 + flute * relief + .28 * t ** 9)
     offset.set(r * cos(a), 0, r * sin(a)).applyQuaternion(tilt).add(centre)
     if (u === 1) offset.y += .13
     tint.set(0x807739).multiplyScalar(.74 + .28 * flute + .14 * t)
     g.vertex(offset.x, offset.y, offset.z, tint, a / tau, t, 0)
-  })
+  }, trunk && tier === 2)
 }
 
-export function rainCatcher(tier: Tier) {
+export function rainCatcher(tier: Tier, variant = 0) {
   const g = new Shell()
-  for (const f of forks) {
-    limb(g, tier, f, f === forks[0])
-    seed(g, f, [7, 4, 1][tier], [10, 6, 4][tier])
+  const branches = forks.map((f, i) => {
+    const turn = variant * tau / 3 + i * 2.21
+    const reach = 1 + .14 * sin(turn)
+    return { ...f, x: f.x * reach, z: f.z * reach, y: f.y + (i ? .91 : .41) * cos(turn) }
+  })
+  for (const f of branches) {
+    limb(g, tier, f, f === branches[0])
+    seed(g, { ...f, y: f.y - .1 }, [7, 4, 1][tier], [10, 6, 4][tier])
   }
-  return { trunk: g.finish(), blade: lobe('catcher', tier), forks: treeLeaves }
+  return { trunk: g.finish(), blade: lobe('catcher', tier), forks: treeLeaves(branches) }
 }

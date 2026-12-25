@@ -21,24 +21,41 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
     meshes.push(mesh)
     return mesh
   }
-  function group(kind: LobeKind, grow: typeof ripplePad) {
+  function group(kind: LobeKind, grow: typeof rainCatcher) {
     const members = sites.filter(p => p.kind === kind)
     if (!members.length) return []
-    const tiers = ([0, 1, 2] as const).map(level => {
-      const { trunk, blade, forks } = grow(level)
-      const name = 'Mire ' + kind + ' ' + level
-      return {
-        cost: (trunk.index!.count + blade.index!.count * forks.length) / 3,
-        base: batch(name + ' base', trunk, members.length),
-        cups: batch(name + ' lobes', blade, members.length * forks.length),
-        forks,
-      }
+    const variants = [...new Set(members.map(p => p.variant ?? 0))]
+    const shared: T.InstancedMesh[] = []
+    let shape: ReturnType<typeof lobeProfile>
+    return variants.flatMap(variant => {
+      const plants = members.filter(p => (p.variant ?? 0) === variant)
+      const tiers = ([0, 1, 2] as const).map(level => {
+        const { trunk, blade, forks } = grow(level, variant)
+        const name = 'Mire ' + kind + ' ' + level
+        const n = members.length * forks.length
+        // Only the branches differ. All trees share one draw of cups per
+        // level, with the same short stretch of vein lit on selected cups.
+        if (!shared[level]) {
+          const lamp = Float32Array.from({ length: n }, (_, j) => {
+            const i = j % forks.length
+            return i % 3 === 0 ? .32 + (i * .71 % .4) : -1
+          })
+          blade.setAttribute('veinCentre', new T.InstancedBufferAttribute(lamp, 1))
+          shared[level] = batch(name + ' lobes', blade, n)
+          if (!level) shape = lobeProfile(blade)
+        } else blade.dispose()
+        trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(new Float32Array(plants.length), 1))
+        const cups = shared[level]
+        return {
+          cost: (trunk.index!.count + cups.geometry.index!.count * forks.length) / 3,
+          base: batch(name + ' base', trunk, plants.length), cups, forks,
+        }
+      })
+      return plants.map(p => ({
+        p, tiers, x: p.x, z: p.z, d: 0, level: -1,
+        leaves: tiers[0].forks.map(fork => attachLobe(p, fork, shape, springs)),
+      }))
     })
-    const shape = lobeProfile(tiers[0].cups.geometry)
-    return members.map(p => ({
-      p, tiers, x: p.x, z: p.z, d: 0, level: -1,
-      leaves: tiers[0].forks.map(fork => attachLobe(p, fork, shape, springs)),
-    }))
   }
   const items = [...group('ripple', ripplePad), ...group('catcher', rainCatcher)]
   const visible: typeof items = []

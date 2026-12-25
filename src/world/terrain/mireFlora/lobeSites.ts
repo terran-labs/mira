@@ -12,6 +12,7 @@ import type { LobeKind } from './lobes'
 
 export interface LobeSite {
   kind: LobeKind
+  variant?: number
   x: number; y: number; z: number
   scale: number; yaw: number; radius: number
 }
@@ -37,6 +38,7 @@ export function lobeSites(sampler: HeightSampler, level: Water, grottos: readonl
   for (const p of flora) reserve(p, 5.2 * p.scale)
   for (const p of bloomSites(sampler, level, grottos)) reserve(p, 4 * p.scale)
   const normal = new Vector3()
+  let spreading = (data.seed >>> 0) % 3
   function plant(x: number, z: number) {
     const tree = Math.round((sites.length + 1) * .4) !== Math.round(sites.length * .4)
     const scale = .82 + random() * .24, radius = (tree ? 10 : 5.3) * scale
@@ -52,6 +54,7 @@ export function lobeSites(sampler: HeightSampler, level: Water, grottos: readonl
         || Math.abs(sampler.heightAt(x + dx * reach, z + dz * reach) - y) > .28 * scale) return false
     }
     const site: LobeSite = { kind: tree ? 'catcher' : 'ripple', x, z, y: y - .04, scale, radius, yaw: random() * tau }
+    if (tree) site.variant = spreading++ % 3
     sites.push(site)
     reserve(site, radius)
     return true

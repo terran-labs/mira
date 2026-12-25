@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import {
   Fn, If, attribute, cameraViewMatrix, float, mix, normalViewGeometry, positionGeometry,
-  positionWorld, sin, smoothstep, texture, vec3,
+  positionWorld, smoothstep, texture, vec3, vec4,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
@@ -32,17 +32,19 @@ export function lobeSurface(atlas: T.Texture, { daylight }: ReturnType<typeof su
   })().toVarying()
   const bark = rise.mul(wood).toVarying()
   const foot = rise.oneMinus().mul(wood).toVarying()
-  const up = cameraViewMatrix[1].xyz
+  const up = cameraViewMatrix.mul(vec4(0, 1, 0, 0)).xyz
   material.normalNode = mix(normalViewGeometry, up, foot.mul(.9)).normalize()
   material.colorNode = paint.mul(fibre.mul(bark.mul(.68).add(blade.mul(.1))).add(1))
     .add(vec3(.19, .23, .08).mul(vein))
   material.roughnessNode = float(.48).add(wood.mul(.4)).sub(vein.mul(.14))
   // Let a few short stretches of the actual vessels show through. Keep the
   // rolled rim and the base dark, including at full night exposure.
-  const breaks = sin(skin.y.mul(29).add(skin.x.mul(13))).add(sin(skin.x.mul(39).sub(skin.y.mul(8))))
-  const threads = smoothstep(.52, 1.38, breaks).mul(vein).mul(smoothstep(.12, .42, skin.y))
-  material.emissiveNode = vec3(1, .31, .065).mul(seed.mul(skin.w).mul(1.4))
-    .add(vec3(.55, .82, .22).mul(threads)).mul(daylight.oneMinus())
+  const segment = attribute('veinCentre', 'float')
+  const along = skin.y.sub(segment).abs(), across = skin.x.sub(.5).abs()
+  const fade = smoothstep(.06, .24, along.add(across.mul(.73))).oneMinus()
+  const threads = fade.mul(vein).mul(smoothstep(.08, .28, skin.y))
+  material.emissiveNode = vec3(1, .29, .06).mul(seed.mul(skin.w).mul(1.55))
+    .add(vec3(.42, .67, .15).mul(threads)).mul(daylight.oneMinus())
   applyCurve(material, 'instance')
   return material
 }
