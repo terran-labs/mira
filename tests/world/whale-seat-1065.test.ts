@@ -5,7 +5,7 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { meetReply, meetThrough, MEET_LATER, type MeetGround } from '../../src/world/creatures/meet'
-import { whaleSeat } from '../../src/world/creatures/seaFauna/whaleSeat'
+import { whaleSeat, whaleSwell } from '../../src/world/creatures/seaFauna/whaleSeat'
 import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
 import { WhaleVisitor } from '../../src/world/creatures/seaFauna/whaleVisitor'
@@ -36,7 +36,8 @@ function live(home: WhaleSite, who: number, from: number, hull: { x: number; z: 
   for (let i = -300; i <= seconds * 10; i++) {
     const t = from + i * .1, here = i < 0 ? [] : [boat]
     watch.update(home, SIZE, 0, t, .1, sky, visitor.pick(here, watch.position, SIZE, 0, t, watchClock(t + home.bearing * 13 + 43 * who), night), here)
-    if (i >= 0) eyes.push(new THREE.Vector3(9.64 * home.scale, 0, 0).applyQuaternion(watch.turn).add(watch.position))
+    // Over calm water: the waves of this instant run on the real clock.
+    if (i >= 0) { const eye = new THREE.Vector3(9.64 * home.scale, 0, 0).applyQuaternion(watch.turn).add(watch.position); eye.y -= whaleSwell(home, watch); eyes.push(eye) }
   }
   return eyes
 }
@@ -50,7 +51,7 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
       const now = T + c, start = linkTo(home, now, aspect), say = `scale ${home.scale}, ${c} s, ${aspect.toFixed(1)}`
       expect(start?.position && start.pose, `${say}: no start`).toBeDefined()
       const { x, z } = start!.position!, pose = (start as { pose: Parameters<typeof meetThrough>[0] }).pose
-      expect(start!.position && start.lend, say).toBe('hovercraft')
+      expect(start?.position && start.lend, say).toBe('hovercraft')
       const eyes = live(home, whaleSeat(home, SIZE, 0, now).who, now, { x, z }, 20, true), first = eyes.findIndex(eye => eye.y > .3)
       expect(first, `${say}: nobody comes up`).toBeGreaterThanOrEqual(0)
       expect(first, `${say}: a long wait at an empty sea`).toBeLessThan(100)

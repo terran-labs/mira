@@ -2,6 +2,8 @@
 import * as THREE from 'three/webgpu'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { MeetSeat } from '../meet'
+import { liquidWaveOffset } from '../../water/liquidWaves'
+import { SEA_BODY } from '../../water/localSurface'
 import { WHALE_ORBIT, type WhaleSite } from './whaleSite'
 import { WATCH_END, WATCH_START, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
 
@@ -18,6 +20,15 @@ const FIRST = [18, 74] as const
 const ROWS = [0, .29, -.29, .58, -.58]
 /** The longest she is watched ahead for, seconds, and the step. */
 const AHEAD = 30, STEP = .1
+
+/**
+ * How far the swell of this moment carries a whale who is up. Whether she comes up must not hang on it: her watch is run ahead in one
+ * instant of the waves, and in a trough her eye would stay under for all of it.
+ */
+export function whaleSwell(site: WhaleSite, watch: WhaleWatch): number {
+  const wave = liquidWaveOffset(SEA_BODY, watch.position.x, watch.position.z, site.depth)
+  return Math.max(-site.scale, Math.min(site.scale, wave)) * watch.lift
+}
 
 /**
  * The adult who is up at room time `t`, or by day the first, who rises to whoever waits. `aim` is where her eye comes to rest, found by
@@ -39,6 +50,7 @@ export function whaleSeat(site: WhaleSite, size: number, sea: number, t: number)
     const s = i * STEP, now = watchClock(t + s + site.bearing * 13 + 43 * who), looks = i >= 0 && (!night || now >= WATCH_START && now < WATCH_END)
     watch.update(site, size, sea, t + s, i < 0 ? 0 : STEP, light, looks ? guest : undefined, i < 0 ? [] : [guest])
     eye.set(EYE * site.scale, 0, 0).applyQuaternion(watch.turn).add(watch.position)
+    eye.y -= whaleSwell(site, watch)
     if (!seen && eye.y < sea + SHOWS[when]) continue
     if (!seen) up = Math.max(0, s)
     // The turn of her cheek to the visitor takes some seconds: the middle of the first of them.
