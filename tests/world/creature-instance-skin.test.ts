@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { attribute } from 'three/tsl'
-import { InstanceSkin } from '../../src/world/creatures/instanceSkin'
+import { InstanceSkin, instanceSkinOf } from '../../src/world/creatures/instanceSkin'
 import { validateShaderMesh } from '../lib/shaderScope'
 
 function swimmer() {
@@ -58,7 +58,10 @@ it('builds the weighted positions and normals on both graphics paths', () => {
     const posed = skin.nodes(attribute('poseRow','float'))
     material.positionNode = posed.position
     material.colorNode = posed.normal.toVarying()
-    expect(validateShaderMesh(new T.Mesh(g,material))).toEqual([])
+    const mesh = new T.Mesh(g,material)
+    skin.attach(mesh)
+    expect(instanceSkinOf(mesh)).toBe(skin)
+    expect(validateShaderMesh(mesh)).toEqual([])
   } finally {
     g.dispose()
     material.dispose()

@@ -10,8 +10,15 @@ import { restOf } from './worldFauna/skin'
 
 type Identity = number | string
 
+// Keep the live joints out of userData. A mesh can be cloned for the
+// focus pass without trying to serialise its scene and bone hierarchy.
+const skins = new WeakMap<T.Object3D,InstanceSkin>()
+export function instanceSkinOf(mesh: T.Object3D): InstanceSkin | undefined {
+  return skins.get(mesh)
+}
+
 export class InstanceSkin {
-  private readonly inverseBind: T.Matrix4[]
+  readonly inverseBind: readonly T.Matrix4[]
   private readonly inverseRoot = new T.Matrix4()
   private readonly matrix = new T.Matrix4()
   private readonly stride: number
@@ -23,7 +30,7 @@ export class InstanceSkin {
   private last = new Map<Identity,number>()
   private writing = new Map<Identity,number>()
 
-  constructor(private readonly root: T.Object3D, private readonly bones: readonly T.Object3D[], private readonly capacity: number) {
+  constructor(readonly root: T.Object3D, readonly bones: readonly T.Object3D[], private readonly capacity: number) {
     this.inverseBind = bones.map(bone => restOf(bone,root).invert())
     // Three affine rows per joint. Integer texel fetches avoid filtering
     // across a joint boundary and work on both WebGPU and WebGL 2.
@@ -38,6 +45,11 @@ export class InstanceSkin {
     for (let k=0;k<this.data.length;k+=12) this.data[k] = this.data[k+5] = this.data[k+10] = 1
     this.history.set(this.data)
     this.texture.needsUpdate = this.previous.needsUpdate = true
+  }
+
+  /** Let the laboratory show the rig behind this batch. */
+  attach(mesh: T.Mesh): void {
+    skins.set(mesh,this)
   }
 
   write(row: number, id: Identity = row): void {
