@@ -353,23 +353,27 @@ export function parseGlErrorProbe(output, exitCode) {
 }
 
 /**
- * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915)
- * and then enters a second world without a reload (#1090).
+ * One line for the same probe at Ultra, where it drops the post effects and brings them back (#915).
  * A report beside the check: it never fails a release.
  */
-export function describeUltraProbe(output, exitCode) {
+export const describeUltraProbe = (output, exitCode) => describeExtraProbe('Ultra', output, exitCode)
+
+/** The same for its trip into a second world without a reload (#1090), which says where it went and how far it drove. */
+export const describeSecondWorldProbe = (output, exitCode) => describeExtraProbe('Second world', output, exitCode, true)
+
+function describeExtraProbe(name, output, exitCode, second = false) {
   const clean = stripAnsi(output)
   const built = /^webgpu: built in play (\d+) (\{.*\})\s*$/m.exec(clean)
-  if (!built) return `Ultra, report only: did not finish (exit ${exitCode})`
+  if (!built) return `${name}, report only: did not finish (exit ${exitCode})`
   const notes = [...clean.matchAll(/^webgpu: ((?:effects|second world) .*did not happen .*)$/gm)].map((m) => m[1])
   if (Number(built[1]) > 0) {
     const phases = Object.entries(JSON.parse(built[2])).map(([phase, what]) => `${phase} ${what.length}`)
     notes.unshift(`${built[1]} built in play (${phases.join(', ')})`)
   }
-  const second = /^webgpu: (second world entered: .*)$/m.exec(clean)?.[1]
-  if (!second && !notes.some((note) => note.startsWith('second world'))) notes.push('no word of the second world')
+  const entered = second && /^webgpu: second world (entered: .*)$/m.exec(clean)?.[1]
+  if (second && !entered && !notes.some((note) => note.startsWith('second world'))) notes.push('no word of the second world')
   if (!notes.length && exitCode !== 0) notes.push(`0 built in play, but the probe failed (exit ${exitCode}); see its output`)
-  return `Ultra, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}${second ? `; ${second}` : ''}`
+  return `${name}, report only: ${notes.length ? `LOOK AT THIS: ${notes.join('; ')}` : '0 built in play'}${entered ? `; ${entered}` : ''}`
 }
 
 /**
@@ -870,7 +874,7 @@ export function lookLine(report) {
   // release.sh sets MIRA_TIER_PROMOTING when it runs the tier inside one.
   const lead = report.promoting || process.env.MIRA_TIER_PROMOTING === '1' ? 'READ THIS' : 'READ BEFORE PROMOTING'
   const looks = (report.reports ?? []).filter((r) => !r.ok).map((r) => r.name)
-  for (const c of report.checks ?? []) if (/LOOK AT THIS/.test(c.report ?? '')) looks.push(`${c.name} (Ultra)`)
+  for (const c of report.checks ?? []) for (const [, part] of (c.report ?? '').matchAll(/(\w[\w ]*), report only: LOOK AT THIS/g)) looks.push(`${c.name} (${part})`)
   return looks.length ? `${lead}: ${looks.length} report line${looks.length > 1 ? 's say' : ' says'} LOOK (${looks.join(', ')}).` : ''
 }
 
@@ -1615,9 +1619,12 @@ async function runProductionTier(opts) {
       const res = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir])
       const entry = record(name, parseGlErrorProbe(res.output, res.exitCode), res.durationS, res.output)
       const ultra = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
-        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1', MIRA_PROBE_SECOND: 'archipelago' },
+        env: { MIRA_PROBE_GFX: '5', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_DROP: '1' },
       })
-      entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s)`
+      const second = await runCommand(process.execPath, ['tools/gl-error-probe.mjs', frozenDir], {
+        env: { MIRA_PROBE_GFX: '4', MIRA_PROBE_BACKENDS: 'webgpu', MIRA_PROBE_SECOND: 'archipelago' },
+      })
+      entry.report = `${describeUltraProbe(ultra.output, ultra.exitCode)} (${ultra.durationS.toFixed(1)} s); ${describeSecondWorldProbe(second.output, second.exitCode)} (${second.durationS.toFixed(1)} s)`
       console.log(`   ${entry.report}`)
       return entry
     }
