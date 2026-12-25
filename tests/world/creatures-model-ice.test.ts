@@ -157,7 +157,7 @@ animal('Penguin',buildPenguin,{...look,prone:0,stride:0,gait:0,flap:0,flipperSpr
 animal('Seal',buildSeal,{...look,bend:0,strokePhase:0,stroke:0,arch:0,hump:0,humpPhase:0,foreL:0,foreR:0,
   scratch:0,yawn:0},20,[8000,3500,1200])
 animal('Fox',buildFox,{...look,stride:0,gait:0,crouch:0,pounce:0,curl:0,tailLift:0,tailSway:0,
-  ears:0,playBow:0},29,[6000,2500,400])
+  ears:0,playBow:0},24,[6000,2500,400])
 const whale = {...look,strokePhase:0,stroke:0,bend:0,arch:0,flipperL:0,flipperR:0,melon:0,purse:0,blowhole:0}
 animal('Beluga',buildBeluga,whale,11,[9000,4000,1200])
 animal('Narwhal',buildNarwhal,whale,10,[9000,4000,1200])
