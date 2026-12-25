@@ -1,4 +1,5 @@
 import { wrapCoord } from '../../../../shared/wrap'
+import { clearOfPlates } from '../../chime/sites'
 import { nearCavern } from '../caves/cavernLayout'
 import { bankAt, bankMarginNow, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
@@ -126,5 +127,6 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
       plant(p.x + r * Math.cos(angle), p.z + r * Math.sin(angle), kind)
     }
   }
-  return sites
+  // Last, and never inside plant(): a plant refused there would move every one after it (#1095).
+  return clearOfPlates(data, sites, (p) => p.scale * (p.kind === 'araucaria' || p.kind === 'fern' ? 3 : p.kind === 'cycad' ? 1.65 : 1))
 }
