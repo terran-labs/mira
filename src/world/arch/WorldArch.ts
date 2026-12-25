@@ -38,6 +38,8 @@ import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { liquidsAhead } from '../water/liquidsAhead'
 import { ARCH_SHEET_ORDER, FarView } from './FarView'
+import { FAR_LAND_SECONDS } from './farHour'
+import { FAR_PAINT_PIECES } from './farLayers'
 import { archFarRange } from './farViewParams'
 import { archSun } from './archClock'
 import { secondsToArch } from './archCrossing'
@@ -64,8 +66,10 @@ const LATE_SECONDS = 3
 const SUN_LOOK_SECONDS = 0.25
 /** The longest a world's entry waits for the picture in its arch, milliseconds. Past it the opening shows that world's sky and haze, and clears in play. */
 const ENTRY_PICTURE_MS = 10_000
-/** Steps of a tenth of a second the picture is given under the cover once the far ground is in it: its haze is gone in less. */
-const ENTRY_PICTURE_STEPS = 12
+/** Seconds the picture is moved on by in each step it is given under the cover, the most it takes of one. */
+const ENTRY_PICTURE_STEP = 0.1
+/** Those steps, once the far ground is in it: a piece painted in each, and then the land clears of its haze. */
+const ENTRY_PICTURE_STEPS = FAR_PAINT_PIECES + Math.ceil(FAR_LAND_SECONDS / ENTRY_PICTURE_STEP)
 /** The far sun is moved in the picture when it has turned this far, as a cosine (2 degrees). */
 const SUN_STEP = Math.cos(2 * Math.PI / 180)
 /**
@@ -569,7 +573,7 @@ export class WorldArch implements System {
       // Where there is no worker the far ground is made a slice at each update.
       if (view.farSite || view.stats.sliced) {
         this.lookFrom(eye)
-        view.update(eye, this.face!, 0.1)
+        view.update(eye, this.face!, ENTRY_PICTURE_STEP)
         this.followSun(SUN_LOOK_SECONDS)
         if (view.ready) left--
       } else await new Promise(resolve => setTimeout(resolve, 15))
