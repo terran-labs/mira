@@ -199,8 +199,12 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(villagers.villagers.length).toBe(6)
     const pose = newCreaturePose(2)
     for (const v of villagers.villagers) {
-      for (const t of [0, 7, 19, 41]) {
+      v.poseAt(0, pose)
+      const planted = pose.feet.map(({ x, y, z }) => [x, y, z])
+      for (const t of [1 / 60, .5, 7, 19, 41]) {
         v.poseAt(t, pose)
+        expect(pose.feet.map(({ x, y, z }) => [x, y, z])).toEqual(planted)
+        expect(pose.feet.every(f => f.stance === 1 && f.lift === 0)).toBe(true)
         expect(Number.isFinite(pose.x + pose.y + pose.z + pose.yaw)).toBe(true)
         expect(Math.hypot(pose.x - s.hearthX, pose.z - s.hearthZ)).toBeGreaterThan(2.0)
         // Every anatomical foot target must stay grounded near its Yeti's body (never left at world origin).

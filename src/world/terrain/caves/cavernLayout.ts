@@ -29,7 +29,7 @@ import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { bestWelcomeMeadow, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
+import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -246,7 +246,7 @@ export function findCavernSite(data: TerrainData, existing: readonly CavernPlace
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (village) {
         const meadow = bestWelcomeMeadow(data, s, cand)
-        if (meadow) score = -10000 - meadow.score
+        if (meadow && planVillageHall(data, s, cand)) score = -10000 - meadow.score
       }
       if (score < bestScore) {
         bestScore = score

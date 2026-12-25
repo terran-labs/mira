@@ -103,6 +103,8 @@ export interface CavernChamber {
  * Exposed on `CavernPlacement.skylights` for lighting, sun shafts, and interior formations.
  */
 export interface CavernSkylight {
+  /** Depth of the bell-shaped vault leading into the narrower smoke vent. */
+  funnel?: number
   /** Cavern-local `(s, t)` centre of the chimney throat. */
   s: number
   t: number
@@ -1147,7 +1149,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       if (r > sk.radius * 1.6 + 8) continue
       const span = Math.max(4, sk.rimY - capY)
       const frac = y <= capY ? 0 : y >= sk.rimY ? 1 : (y - capY) / span
-      const effR = sk.radius * (1 + 0.24 * frac * frac)
+      const effR = ventRadius(sk.radius, frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
       const chimney = smoothMax(r - effR, capY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }
@@ -1268,6 +1270,14 @@ const colChPilSeed = new Int32Array(COL_MAX_CH)
 const colChHasPil = new Uint8Array(COL_MAX_CH)
 
 const COL_MAX_SK = 8
+// Share one profile between point queries and the mesher's column sampler.
+function ventRadius(radius: number, frac: number, flare: number, ds: number, dt: number) {
+  if (!flare) return radius * (1 + .24 * frac * frac)
+  const rim = Math.atan2(dt, ds)
+  const ribs = .44 * Math.sin(7 * rim + frac * 2) + .26 * Math.cos(11 * rim - frac)
+  return radius + ribs + flare * (1 - smoothstep(.19, .83, frac)) + .6 * smoothstep(.84, 1, frac)
+}
+const colSkIndex = new Uint8Array(COL_MAX_SK)
 const colSkR = new Float64Array(COL_MAX_SK)
 const colSkRadius = new Float64Array(COL_MAX_SK)
 const colSkRimY = new Float64Array(COL_MAX_SK)
@@ -1406,6 +1416,7 @@ export function rockFieldColumn(
       const sk = c.skylights[si]
       const r = Math.hypot(s - sk.s, t - sk.t)
       if (r > sk.radius * 1.6 + 8) continue
+      colSkIndex[nSk] = si
       colSkR[nSk] = r
       colSkRadius[nSk] = sk.radius
       colSkRimY[nSk] = sk.rimY
@@ -1518,7 +1529,8 @@ export function rockFieldColumn(
     for (let si = 0; si < nSk; si++) {
       const rimY = colSkRimY[si]
       const frac = y <= skyCapY ? 0 : y >= rimY ? 1 : (y - skyCapY) / colSkSpan[si]
-      const effR = colSkRadius[si] * (1 + 0.24 * frac * frac)
+      const sk = c.skylights![colSkIndex[si]]
+      const effR = ventRadius(colSkRadius[si], frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
       const chimney = smoothMax(colSkR[si] - effR, skyCapY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }

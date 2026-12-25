@@ -302,7 +302,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       If(distFade.greaterThan(0.001), () => {
         const pulse = sin(clock.mul(1.5).add(p.x.mul(0.22)).add(p.z.mul(0.19))).mul(0.12).add(0.94)
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
-        const glowHue = mix(vec3(1.25, 0.28, 0.03), vec3(1.42, 0.62, 0.16), biomeA.y)
+        const ice = mix(vec3(.32, .87, 1.65), vec3(1.42, .62, .16), smoothstep(.078, .12, glow))
+        const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade))
       })
     })

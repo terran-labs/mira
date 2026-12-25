@@ -700,16 +700,22 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
             const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
             const hallGlow = 0.23 * facingHearth * (1 - smoothstep(1.5, 24, distH)) * rockMask
-            // Subtle warm ambient bounce on the rear vault wall so the passage behind the village reads as stone, not a black void.
-            const rearBounce = 0.065 * (1 - smoothstep(10, 50, distH)) * rockMask
-            // Warm updraft amber glow lining the natural rock convection chimney shaft up to the ridge rim.
-            const rChim = Math.hypot(dsH, dtH)
-            const chimHeight = smoothstep(yeti.hearthY + 2, yeti.hearthY + 8, y) * (1 - smoothstep(yeti.chimneyRimY - 2, yeti.chimneyRimY + 6, y))
-            const chimGlow = 0.25 * (1 - smoothstep(yeti.chimneyRadius * 0.7, yeti.chimneyRadius * 2.1 + 3.0, rChim)) * chimHeight
+            // Low values carry cold light from ice bands. Each branch has a pool of
+            // light beyond the fork, even where the fire is out of sight.
+            const wave = Math.sin(y * 1.36 + .24 * t + Math.sin(.34 * s) * 1.4)
+            let ice = .021 + .023 * smoothstep(.22, .99, wave)
+            for (const b of c.branches ?? []) {
+              const step = b.length * .64
+              const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
+              ice += .033 * (1 - smoothstep(2, 13, r))
+            }
+            const shaft = smoothstep(yeti.hearthY + 6, yeti.hearthY + 13, y) *
+              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 9, Math.hypot(dsH, dtH)))
+            const blue = Math.min(.078, ice + .038 * shaft) * rockMask
             // Subtle warm lantern & hearth beckoning glow on the grand entrance throat.
             const mouthDist = Math.hypot(s - (c.portal + 4), t - centreline(c, Math.max(0, c.portal + 4)), (y - (c.y + 3.5)) * 0.75)
             const mouthWarm = 0.14 * (1 - smoothstep(2, 16, mouthDist)) * (1 - smoothstep(0.08, 0.62, skin))
-            const totalYetiGlow = Math.min(0.32, Math.max(hallGlow, rearBounce, chimGlow) + mouthWarm * 0.55)
+            const totalYetiGlow = Math.min(0.32, Math.max(blue, hallGlow * (1 - shaft), mouthWarm))
             if (totalYetiGlow > vGlow[v]) vGlow[v] = totalYetiGlow
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
             if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)

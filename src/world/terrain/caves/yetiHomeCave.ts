@@ -30,7 +30,7 @@ export const YETI_HOME_MIN_TUNNEL_HEIGHT = 11.4
 export const YETI_HALL_MIN_RADIUS = 16.5
 export const YETI_HALL_MIN_HEIGHT = 12.0
 /** Natural rock convection chimney throat radius (m) above the interior hearth. */
-export const YETI_CHIMNEY_RADIUS = 3.6
+export const YETI_CHIMNEY_RADIUS = 5.1
 /** Distance kept between the Yeti home cavern mouth and the arrival pad (m). */
 const MIN_PAD_DIST = 140
 
@@ -136,28 +136,124 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
   for (const distance of [56, 50, 60, 44, 40]) {
     const x = c.x - distance * c.dirX, z = c.z - distance * c.dirZ
     const y = land(x, z)
-    if (y < SEA_LEVEL + 3.5 || !clearOfWaterAndBuilt(data, x, z, 16, 17)) continue
+    if (y < SEA_LEVEL + 2 || !clearOfWaterAndBuilt(data, x, z, 16, 17)) continue
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
-    for (const angle of [0, .25, -.25, .5, -.5, .75, -.75, 1, -1]) {
+    for (const angle of [0, .25, -.25, .5, -.5, .75, -.75, 1, -1, 1.3, -1.3, 1.55, -1.55, 1.8, -1.8, 2, -2]) {
       const co = Math.cos(angle), si = Math.sin(angle)
       const outX = -c.dirX * co + c.dirZ * si, outZ = -c.dirZ * co - c.dirX * si
       let delta = 0
       for (let d = 8; d <= 60; d += 4) {
         const px = x + d * outX, pz = z + d * outZ, h = land(px, pz)
         if (Math.max(Math.abs(px), Math.abs(pz)) > data.size / 2 - 32 ||
-            h < SEA_LEVEL + 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 13)) { delta = Infinity; break }
+            h < SEA_LEVEL - 1 || !clearOfWaterAndBuilt(data, px, pz, 9, 13)) { delta = Infinity; break }
         delta = Math.max(delta, Math.abs(h - y))
       }
-      if (!Number.isFinite(delta) || delta > 14) continue
+      if (!Number.isFinite(delta) || delta > 18) continue
       const view = scoreCampVista(data, land, { x, y, z }, { x: outX, z: outZ })
       // A cave without a perfect vista still gets the safest available yard.
+      if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
       const framing = Number.isFinite(view) ? view : -100 + Math.min(gap.archEdge, gap.monumentEdge) * .1
-      const score = meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
-      if (!winner || score > winner.score) winner = { x, y, z, outX, outZ, score }
+      const score = (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
+      if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
   return winner
+}
+
+/** A meadow is useful only if the same mountainside can cover a vault. */
+export function planVillageHall(data: TerrainData, cleanSampler: HeightSampler, c: CavernPlacement) {
+  const half = data.size / 2
+  const w = { x: 0, z: 0 }
+  const minS = Math.max(24, Math.ceil(c.portal) + 14)
+  const maxS = Math.min(Math.floor(c.length - 9), 64)
+  const preferredSide: 1 | -1 = (c.bend || 1) >= 0 ? -1 : 1
+
+  let bestHall: {
+    hallS: number
+    hallT: number
+    hallLong: number
+    hallWide: number
+    hallHeight: number
+    hearthS: number
+    hearthT: number
+    hearthX: number
+    hearthY: number
+    hearthZ: number
+    chimneyRadius: number
+    chimneyRimY: number
+    chimneyRimMaxY: number
+    side: 1 | -1
+    score: number
+  } | null = null
+
+  for (let s = minS; s <= maxS; s += 2) {
+    const baseT = centreline(c, s)
+    const fl = floorAt(c, s)
+    for (const side of [preferredSide, -preferredSide as 1 | -1]) {
+      // Offset hearth gently to one side of the straight through-drive lane so the widest vehicle
+      // drives cleanly straight through the grand hall while the campfire sits at the heart of the village.
+      const hearthOffset = c.through ? 7.6 : 6.0
+      const hearthS = s
+      const hearthT = baseT + side * hearthOffset
+      const hallS = s
+      const hallT = baseT + side * (hearthOffset * 0.52)
+
+      toWorld(c, hearthS, hearthT, w)
+      const hearthX = w.x, hearthZ = w.z
+      if (Math.abs(hearthX) > half - 48 || Math.abs(hearthZ) > half - 48) continue
+      const rimY = cleanSampler.heightAt(hearthX, hearthZ)
+      const hearthCov = rimY - fl
+      // Chimney needs solid rock above the vaulted ceiling (~16..56 m) so looking up frames real sky/aurora.
+      if (hearthCov < 16.5 || hearthCov > 68) continue
+      if (!clearOfWaterAndBuilt(data, hearthX, hearthZ, 26)) continue
+
+      // Try spacious grand hall sizes (44x48 m down to 34x36 m) where mountain cover holds safely.
+      for (const [hallLong, hallWide] of [[21, 24], [19, 22], [17, 19.5]] as const) {
+        let minRimCov = Infinity
+        let valid = true
+        for (let k = 0; k < 8 && valid; k++) {
+          const ls = hallS + RING8_COS[k] * (hallLong + 2.5)
+          const lt = hallT + RING8_SIN[k] * (hallWide + 2.5)
+          toWorld(c, ls, lt, w)
+          if (Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36) { valid = false; break }
+          const gh = cleanSampler.heightAt(w.x, w.z)
+          const cov = gh - floorAt(c, Math.max(-c.apron, Math.min(tunnelEndS(c), ls)))
+          if (cov < 13.5 || cov > 160) { valid = false; break }
+          if (cov < minRimCov) minRimCov = cov
+          if (gridRoadDist(data, w.x, w.z) < 22) { valid = false; break }
+        }
+        if (!valid) continue
+
+        // Verify chimney rim ring on exterior hillside is dry, above sea level, and clear of roads.
+        const chimneyRadius = YETI_CHIMNEY_RADIUS
+        const ringR = chimneyRadius * 1.5 + 3.0
+        let chimneyRimMaxY = rimY
+        for (let k = 0; k < 8 && valid; k++) {
+          toWorld(c, hearthS + RING8_COS[k] * ringR, hearthT + RING8_SIN[k] * ringR, w)
+          const gh = cleanSampler.heightAt(w.x, w.z)
+          if (gh < SEA_LEVEL + 8 || gh - fl < 11 || gh - fl > 76) { valid = false; break }
+          if (gh > chimneyRimMaxY) chimneyRimMaxY = gh
+          if (gridRoadDist(data, w.x, w.z) < 24) { valid = false; break }
+        }
+        if (!valid) continue
+
+        const hallHeight = Math.min(18.0, Math.max(YETI_HALL_MIN_HEIGHT, Math.floor((minRimCov - 4.0) * 2) / 2))
+        // Prefer close-to-mouth halls (s ~ 32 m), generous hall size, and ~26 m chimney depth.
+        const score = Math.abs(s - 32) * 1.4 + Math.abs(hearthCov - 27) * 0.7 - hallWide * 1.6
+        if (!bestHall || score < bestHall.score) {
+          bestHall = {
+            hallS, hallT, hallLong, hallWide, hallHeight,
+            hearthS, hearthT, hearthX, hearthY: fl, hearthZ,
+            chimneyRadius, chimneyRimY: rimY, chimneyRimMaxY, side, score,
+          }
+        }
+        break // Largest fitting hall tier at this (s, side)
+      }
+    }
+  }
+
+  return bestHall
 }
 
 /** Restore a cavern's saved pre-carve ground patch back into `data.heights` / `data.volcanic`. */
@@ -232,7 +328,7 @@ function gradeWelcomeTerrace(
       const idx = iz * n + ix
       const before = data.heights[idx]
       const blended = before + (targetY - before) * w
-      data.heights[idx] = Math.max(SEA_LEVEL + 3.2, blended)
+      data.heights[idx] = blended
     }
   }
 }
@@ -255,7 +351,6 @@ export function upgradeGlacialYetiHomeCave(
   const sampler = new HeightSampler(data)
   const isReachable = computeReachableGrid(data, sampler)
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
-  const half = data.size / 2
   const w = { x: 0, z: 0 }
 
   // Only commit to a site after its roof and hearth also pass the hall checks below.
@@ -285,94 +380,7 @@ export function upgradeGlacialYetiHomeCave(
     // 1. Scan for the grand interior Yeti Village Hall & Natural Rock Convection Chimney location
     //    close inside the mouth so the warm firelight, huts, and chimney read from outside and
     //    players drive straight in from the welcome camp.
-    const minS = Math.max(24, Math.ceil(c.portal) + 14)
-    const maxS = Math.min(Math.floor(c.length - 14), 56)
-    const preferredSide: 1 | -1 = (c.bend || 1) >= 0 ? -1 : 1
-
-    let bestHall: {
-      hallS: number
-      hallT: number
-      hallLong: number
-      hallWide: number
-      hallHeight: number
-      hearthS: number
-      hearthT: number
-      hearthX: number
-      hearthY: number
-      hearthZ: number
-      chimneyRadius: number
-      chimneyRimY: number
-      chimneyRimMaxY: number
-      side: 1 | -1
-      score: number
-    } | null = null
-
-    for (let s = minS; s <= maxS; s += 2) {
-      const baseT = centreline(c, s)
-      const fl = floorAt(c, s)
-      for (const side of [preferredSide, -preferredSide as 1 | -1]) {
-        // Offset hearth gently to one side of the straight through-drive lane so the widest vehicle
-        // drives cleanly straight through the grand hall while the campfire sits at the heart of the village.
-        const hearthOffset = c.through ? 7.6 : 6.0
-        const hearthS = s
-        const hearthT = baseT + side * hearthOffset
-        const hallS = s
-        const hallT = baseT + side * (hearthOffset * 0.52)
-
-        toWorld(c, hearthS, hearthT, w)
-        const hearthX = w.x, hearthZ = w.z
-        if (Math.abs(hearthX) > half - 48 || Math.abs(hearthZ) > half - 48) continue
-        const rimY = cleanSampler.heightAt(hearthX, hearthZ)
-        const hearthCov = rimY - fl
-        // Chimney needs solid rock above the vaulted ceiling (~16..56 m) so looking up frames real sky/aurora.
-        if (hearthCov < 16.5 || hearthCov > 58) continue
-        if (!clearOfWaterAndBuilt(data, hearthX, hearthZ, 26)) continue
-
-        // Try spacious grand hall sizes (44x48 m down to 34x36 m) where mountain cover holds safely.
-        for (const [hallLong, hallWide] of [[21, 24], [19, 22], [17, 19.5]] as const) {
-          let minRimCov = Infinity
-          let valid = true
-          for (let k = 0; k < 8 && valid; k++) {
-            const ls = hallS + RING8_COS[k] * (hallLong + 2.5)
-            const lt = hallT + RING8_SIN[k] * (hallWide + 2.5)
-            toWorld(c, ls, lt, w)
-            if (Math.abs(w.x) > half - 36 || Math.abs(w.z) > half - 36) { valid = false; break }
-            const gh = cleanSampler.heightAt(w.x, w.z)
-            const cov = gh - floorAt(c, Math.max(-c.apron, Math.min(tunnelEndS(c), ls)))
-            if (cov < 15.5 || cov > 160) { valid = false; break }
-            if (cov < minRimCov) minRimCov = cov
-            if (gridRoadDist(data, w.x, w.z) < 22) { valid = false; break }
-          }
-          if (!valid) continue
-
-          // Verify chimney rim ring on exterior hillside is dry, above sea level, and clear of roads.
-          const chimneyRadius = YETI_CHIMNEY_RADIUS
-          const ringR = chimneyRadius * 1.5 + 3.0
-          let chimneyRimMaxY = rimY
-          for (let k = 0; k < 8 && valid; k++) {
-            toWorld(c, hearthS + RING8_COS[k] * ringR, hearthT + RING8_SIN[k] * ringR, w)
-            const gh = cleanSampler.heightAt(w.x, w.z)
-            if (gh < SEA_LEVEL + 8 || gh - fl < 11 || gh - fl > 62) { valid = false; break }
-            if (gh > chimneyRimMaxY) chimneyRimMaxY = gh
-            if (gridRoadDist(data, w.x, w.z) < 24) { valid = false; break }
-          }
-          if (!valid) continue
-
-          const hallHeight = Math.min(18.0, Math.max(YETI_HALL_MIN_HEIGHT, Math.floor((minRimCov - 4.0) * 2) / 2))
-          // Prefer close-to-mouth halls (s ~ 32 m), generous hall size, and ~26 m chimney depth.
-          const score = Math.abs(s - 32) * 1.4 + Math.abs(hearthCov - 27) * 0.7 - hallWide * 1.6
-          if (!bestHall || score < bestHall.score) {
-            bestHall = {
-              hallS, hallT, hallLong, hallWide, hallHeight,
-              hearthS, hearthT, hearthX, hearthY: fl, hearthZ,
-              chimneyRadius, chimneyRimY: rimY, chimneyRimMaxY, side, score,
-            }
-          }
-          break // Largest fitting hall tier at this (s, side)
-        }
-      }
-    }
-
+    const bestHall = planVillageHall(data, cleanSampler, c)
     if (!bestHall) {
       if (hadGround) carve(data, c)
       continue
@@ -431,6 +439,7 @@ export function upgradeGlacialYetiHomeCave(
     c.chambers = [hallChamber, ...(c.chambers ?? [])]
 
     const chimney: CavernSkylight = {
+      funnel: 5.5,
       s: bestHall.hearthS,
       t: bestHall.hearthT,
       worldX: bestHall.hearthX,

@@ -192,39 +192,36 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
         [0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [5, 3], [-5, 3], [5, -3], [-5, -3],
         [8, 0], [-8, 0], [0, 8], [0, -8], [10, 6], [-10, 6], [10, -6], [-10, -6],
       ]
-      for (const maxParkHome of [26, Infinity]) {
-        for (const [u, v] of offsets) {
-          const x = tx + u * oz + v * ox, z = tz - u * ox + v * oz
-          if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
-          if (!apron(world, x, z)) continue
-          for (const side of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 0.92, -0.92]) {
-            const front = Math.sqrt(1 - side * side)
-            const fx = front * ox + side * oz, fz = front * oz - side * ox
-            const parking = { x: x + PARK * fx, z: z + PARK * fz }
-            if (Math.hypot(parking.x - home.x, parking.z - home.z) > maxParkHome) continue
-            if (!openApproach(world, x, z, fx, fz) || !offRound(home, x, z, fx, fz)) continue
-            const seats = circle(home, world, x, z, fx, fz)
-            if (!seats) continue
-            const stopOrder = stops.map((st, si) => {
-              const dx = st.x - x, dz = st.z - z
-              const d = Math.hypot(dx, dz)
-              // Prefer stops >= 16 m away on the open approach side (matching the regular loop's clean entry geometry).
-              const frontBias = (dx * fx + dz * fz) >= 0 ? 0 : 20
-              const tooClose = d < 16 ? (16 - d) * 4 : 0
-              return { si, sc: d + frontBias + tooClose }
-            }).sort((a, b) => a.sc - b.sc)
-            let yielded = false
-            for (const { si: stop } of stopOrder) {
-              const site: YetiGathering = {
-                seed, phase, stop, hearth: { x, y: world.ground(x, z), z },
-                approach: { x: fx, z: fz }, parking, seats,
-              }
-              if (accept && !accept(site)) continue
-              yield site
-              yielded = true
+      for (const [u, v] of offsets) {
+        const x = tx + u * oz + v * ox, z = tz - u * ox + v * oz
+        if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
+        if (!apron(world, x, z)) continue
+        for (const side of [0, .12, -.12, .25, -.25]) {
+          const front = Math.sqrt(1 - side * side)
+          const fx = front * ox + side * oz, fz = front * oz - side * ox
+          const parking = { x: x + PARK * fx, z: z + PARK * fz }
+          if (!openApproach(world, x, z, fx, fz) || !offRound(home, x, z, fx, fz)) continue
+          const seats = circle(home, world, x, z, fx, fz)
+          if (!seats) continue
+          const stopOrder = stops.map((st, si) => {
+            const dx = st.x - x, dz = st.z - z
+            const d = Math.hypot(dx, dz)
+            // Prefer stops >= 16 m away on the open approach side (matching the regular loop's clean entry geometry).
+            const frontBias = (dx * fx + dz * fz) >= 0 ? 0 : 20
+            const tooClose = d < 16 ? (16 - d) * 4 : 0
+            return { si, sc: d + frontBias + tooClose }
+          }).sort((a, b) => a.sc - b.sc)
+          let yielded = false
+          for (const { si: stop } of stopOrder) {
+            const site: YetiGathering = {
+              seed, phase, stop, hearth: { x, y: world.ground(x, z), z },
+              approach: { x: fx, z: fz }, parking, seats,
             }
-            if (yielded && u === 0 && v === 0 && side === 0) break
+            if (accept && !accept(site)) continue
+            yield site
+            yielded = true
           }
+          if (yielded && u === 0 && v === 0 && side === 0) break
         }
       }
     }
