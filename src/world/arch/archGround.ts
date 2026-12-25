@@ -23,9 +23,6 @@ import { defaultTerrainSettings, TERRAIN_PARAMS, type TerrainSettings } from '..
 import type { ArchSea } from './archLayout'
 import type { ArchDestination } from './contract'
 
-/** `world.spaceBases` as a public world is played (main.ts sets it on entry; the registry default is off). */
-export const ARCH_WORLD_SPACE_BASES = 2
-
 /**
  * The recipe a destination names (the first if it names none we know) as a world of it is made
  * today: the plain recipe is only the baseline that old links open. A new world also takes what
@@ -43,7 +40,7 @@ export function archWorldRecipe(world: ArchDestination): PlanetRecipe {
 /**
  * The terrain settings that world's ground is generated from, exactly as the registry holds them
  * once a crossing has switched to it: every ground setting by its registry id, held to its range,
- * with the space bases a world is played with. The key order is `currentTerrainSettings`', so the
+ * with the space bases a home world was left with. The key order is `currentTerrainSettings`', so the
  * heights prepared from these are found by the rebuild (it looks them up by their JSON).
  */
 export function archWorldSettings(world: ArchDestination): TerrainSettings {
@@ -54,7 +51,8 @@ export function archWorldSettings(world: ArchDestination): TerrainSettings {
     const value = values[def.id]
     if (value !== undefined) settings[key] = sanitize(def, value) as number
   }
-  if (!settings.arrivalCourt && !settings.spaceBases) settings.spaceBases = world.spaceBases ?? ARCH_WORLD_SPACE_BASES
+  // Every other world opens with the registry's, as `applyPlanet` leaves it.
+  if (world.spaceBases !== undefined) settings.spaceBases = world.spaceBases
   return settings
 }
 
