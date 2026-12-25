@@ -216,6 +216,8 @@ export function bird(plum: Plumage): BirdBuilder {
       { bone: head, at: V(.205+plum.neck,.043), way: ahead, soft: .04 },
     ])
     const neck = new Chain([chest,nape],head,[.34,.71],[.28,.72])
+    // A small bend at the breast acts over both links of the neck.
+    const neckRise = .28*nape.position.x + head.position.x
     const { jaw, beakTip, lids } = face(ctx,head,frame,plum)
     const wings = sides.map(side => wing(body,side,plum))
     const legs = sides.map(side => leg(ctx,body,side,plum))
@@ -234,8 +236,12 @@ export function bird(plum: Plumage): BirdBuilder {
         // chest lead it, hold the air in both wings, then close over the rump.
         const flare = smooth(rest,.05,.53) * (1-smooth(rest,.59,1)) * smooth(p.legs,0,.45)
         const pitch = upright*rest + breath + .49*flare
+        // The breast rises against the downbeat. Counterbend the neck
+        // to hold the eye steady without changing the flight path.
+        const rise = -.016*(p.strokeSpeed ?? 0)*p.level*p.spread*(1-p.tuck)
+        body.position.y = rise
         body.rotation.z = pitch
-        neck.spread(-.45*p.headYaw, .105*rest - .23*p.headPitch - breath)
+        neck.spread(-.45*p.headYaw, .105*rest - .23*p.headPitch - breath - rise/neckRise)
         // The neck absorbs the shoulder's movement. A roll beyond a
         // normal bank takes the head with it, including a raven's full roll.
         const roll = Math.atan2(Math.sin(root.rotation.x), Math.cos(root.rotation.x))

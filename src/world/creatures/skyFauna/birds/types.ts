@@ -12,6 +12,9 @@ export interface BirdPose {
   tuck: number
   /** Wing stroke, -1 bottom of the downstroke .. +1 top of the upstroke; 0 is level. The outer wing lags the inner. */
   flap: number
+  /** Signed stroke cue from -1 to 1, scaled by flapping effort. Positive
+   * as flap rises, zero at each turn. Dimensionless, in phase with the room clock. */
+  strokeSpeed?: number
   /** Resting upward angle of the spread wings in radians (an eagle holds a slight V, about 0.1). */
   dihedral: number
   /** 0 tail closed .. 1 tail fanned. */

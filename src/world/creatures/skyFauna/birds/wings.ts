@@ -39,6 +39,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
   function move(p: BirdPose, ripple: number, flare: number) {
     const open = (p.spread + (1-p.spread)*flare) * (1 - p.tuck), shut = 1 - open
     const bend = open * p.flex * (plum.sweep ?? 1), stroke = open * p.flap
+    // The elbow starts the recovery, then the wrist. At the two level
+    // crossings the hand is on opposite sides of the forearm.
+    const speed = open * (p.strokeSpeed ?? 0)
+    const recovery = Math.max(0,speed)**2, press = Math.max(0,-speed)**2
     const brake = Math.max(flare, p.legs * (1 - p.grip)) * open
     const lift = p.dihedral * open + .82 * stroke + .39 * brake
     const pack = smooth(shut, 0, 1)
@@ -48,14 +52,16 @@ export function wing(body: Group, side: number, plum: Plumage) {
     const close = .31 * pack
     const back = 1.46 * pack + close + .49 * bend + .12 * brake
     const forward = 1.85 * pack - .45 * bend - .21 * brake
-    const sweep = 1.78 * pack + .76 * bend - .09 * brake
+    const sweep = 1.78 * pack + .76 * bend - .09 * brake + .28 * recovery
     const length = 1 + pack * (.562 / reach - 1)
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
-    elbow.rotation.set(side * (.14 * stroke - .17 * settle), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .17 * settle + .115 * speed), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
-    wrist.rotation.set(side * ((plum.wristLag ?? .29) * stroke - .08 * open * ripple + .2 * brake - .305 * settle), side * (forward - sweep), 0, 'YXZ')
+    const lag = plum.wristLag ?? .29
+    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle + lag * speed
+    wrist.rotation.set(side * wristTurn, side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
     const twist = -1.38 * pack
@@ -63,10 +69,11 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // its original arc so it cannot pull the socket through the breast.
     coverts.rotation.set(0, side * close, -.74 * pack)
     inner.rotation.z = twist + .16 * settle + .08 * stroke
-    hand.rotation.z = twist + .18 * stroke + .19 * brake
+    hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
-    hand.scale.set(1 - .948 * pack - .2 * bend, 1 - .85 * pack, length)
+    // Primaries stack edgewise on recovery and part on the power stroke.
+    hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .08 * press), 1 - .85 * pack, length)
   }
 
   // The tertials grow from the upper arm, overlapping the mantle and
