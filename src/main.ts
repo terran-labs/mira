@@ -1137,6 +1137,7 @@ async function main(): Promise<void> {
       archStagedBefore = terrain.staged === true
       terrain.staged = true
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
+      ;(terrain as { spreadsSlowWork?: boolean }).spreadsSlowWork = true
       // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
@@ -1169,6 +1170,7 @@ async function main(): Promise<void> {
       archUnstage()
       terrain.stagedBudgetMs = undefined
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
+      ;(terrain as { finishSlowWork?: () => void }).finishSlowWork?.()
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
     // that stands. A private room is asked first: its friends may have changed that world.

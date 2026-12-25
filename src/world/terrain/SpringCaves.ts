@@ -13,6 +13,7 @@ import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { resolvedQualityProfile } from '../../core/quality'
+import { drain } from '../../core/sliced'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import type { TerrainMaterial } from './material'
 import { smoothstep } from './noise'
@@ -434,6 +435,8 @@ export class SpringCaves implements System {
     private readonly lazyWelded = false,
     /** Defer the spawn-nearest welded hood from synchronous boot into warmCpuDuringBatch() (#151). */
     private readonly deferNearest = false,
+    /** True while whoever rebuilt the world does what is deferred itself (`slowSteps`): until somebody is near that cave, it is left alone. */
+    private readonly leavesNearest: () => boolean = () => false,
   ) {
     this.group.name = 'spring-caves'
     this.group.visible = this.enabled
@@ -814,11 +817,11 @@ export class SpringCaves implements System {
     }
   }
 
-  /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */
-  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+  /** What `rebuild` deferred, behind one yield: a single cave, its rock and its collider together. */
+  *slowSteps(): Generator<void> {
     if (this.pendingNearestIdx < 0) return
     const rev = this.warmRevision
-    await yieldFrame('Building spring caves')
+    yield
     if (rev !== this.warmRevision || this.pendingNearestIdx < 0) return
     this.flushPendingNearest(true)
     this.lastPlaceCamX = NaN
@@ -830,12 +833,20 @@ export class SpringCaves implements System {
     }
   }
 
+  /** All of it now. */
+  finishSlowWork(): void { drain(this.slowSteps()) }
+
+  /** Build the deferred spawn-nearest welded spring cave while entry shaders compile (#151). */
+  async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    for (const _ of this.slowSteps()) await yieldFrame('Building spring caves')
+  }
+
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     this.syncEnabled()
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.leavesNearest()) this.flushPendingNearest(true)
     this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)
     const moverCount = movers?.length ?? 0
@@ -1020,7 +1031,7 @@ export class SpringCaves implements System {
 
   update(dt: number): void {
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.leavesNearest()) this.flushPendingNearest(true)
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.clock.value += safeDt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
