@@ -39,13 +39,13 @@ export interface Activity {
   until: number
 }
 
-/** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
 /** Whether a route that falls short still ends within 25 m of `to`. */
 function endsNear({ points }: Route, to: NavPoint): boolean {
   const end = points[points.length - 1]
   return !!end && (end.x - to.x) * (end.x - to.x) + (end.z - to.z) * (end.z - to.z) <= 625
 }
 
+/** True when `v` is a Cyber Leviathan capable of deploying the 3x3 solar array (#695). */
 export function isSolarCapableCyber(v: Vehicle): boolean {
   if (v.kind !== 'cyber' || !v.body.isValid() || v.zorbed) return false
   const cfg = (v as Vehicle & { config?: number }).config
@@ -1034,12 +1034,24 @@ export class Mind {
     return target
   }
 
-  /** Whether the planner can deliver the drive to `target`. It is a whole search: ask for one bot at a time. */
+  /** Whether the planner can deliver the drive to `target`. It is a whole search, or two: ask for one bot at a time. */
   hasRoadTo(target: NavPoint): boolean {
-    const { navigator } = this.options
+    const { navigator } = this.options, half = (this.terrain.wrapSize ?? 0) / 2
     if (!navigator) return true
-    const route = navigator.route(this.vehicle.body.translation(), target, this.pilot.profile)
-    return !!route && (route.reached || endsNear(route, target))
+    // The planner's map ends at the world's seam, and a road to a place beyond it is planned to the edge. So ask again
+    // from where that comes out on the other side, or a cave with a ridge in front of it over there passes for reachable.
+    const over = (to: number, end: number) => half > 0 && Math.abs(to) > half ? -Math.sign(to) * (half - 2) : end
+    const home = (to: number) => half > 0 && Math.abs(to) > half ? to - Math.sign(to) * half * 2 : to
+    let from: NavPoint = this.vehicle.body.translation(), to = target
+    for (let leg = 0; leg < 2; leg++) {
+      const route = navigator.route(from, to, this.pilot.profile), end = route?.points[route.points.length - 1]
+      if (!route || !end) return false
+      if (endsNear(route, to)) return true
+      if (!route.reached) return false
+      from = { x: over(to.x, end.x), y: end.y, z: over(to.z, end.z) }
+      to = { x: home(to.x), y: to.y, z: home(to.z) }
+    }
+    return false
   }
 
   /** Refresh the look ahead point: along a planned route, else along the roads, else direct. */
