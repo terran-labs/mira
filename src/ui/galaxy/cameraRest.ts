@@ -100,13 +100,17 @@ export function seatTurn(bearing: number, seat: number): number {
  */
 export function seatGlideStep(remaining: number, speed: number, rate: number, ease: number, dt: number): { turn: number; speed: number } {
   if (!(rate > 0) || !(dt > 0)) return { turn: 0, speed: rate > 0 ? speed : 0 }
-  const accel = rate / Math.max(0.1, ease), left = Math.abs(remaining), way = remaining < 0 ? -1 : 1
-  if (left < 1e-6 && Math.abs(speed) <= accel * dt) return { turn: remaining, speed: 0 }
-  const want = way * Math.min(rate, Math.sqrt(2 * accel * left))
-  const next = speed + Math.max(-accel * dt, Math.min(accel * dt, want - speed))
-  let turn = next * dt
-  // Never past the seat: the last step lands on it.
-  if (turn * way > left) turn = remaining
+  const accel = rate / Math.max(0.1, ease), step = accel * dt, left = Math.abs(remaining), way = remaining < 0 ? -1 : 1
+  // At the seat with no more speed than a landing leaves: it stays, and that little runs out.
+  if (left < 1e-9 && Math.abs(speed) <= 2 * step) return { turn: remaining, speed: Math.abs(speed) <= step ? 0 : speed - Math.sign(speed) * step }
+  // The speed from which slowing by one step a frame covers just what is left, so the last
+  // frames arrive without passing the seat at any frame rate.
+  const want = way * Math.min(rate, Math.sqrt(2 * accel * left + step * step / 4) - step / 2)
+  const next = speed + Math.max(-step, Math.min(step, want - speed))
+  const turn = next * dt
+  // The last step lands on the seat. A turn too fast to stop there (another world opened, its
+  // seat close by) passes it and comes back, slowing all the way: never a dead stop.
+  if (turn * way >= left && Math.abs(next) <= 2 * step) return { turn: remaining, speed: next }
   return { turn, speed: next }
 }
 export const nightSide = defineParam({ ...P, id: 'lobby.nightSide', lobbyGroup: 'Planets', label: 'Lobby planets: night side light (0 as before)', default: 1.5, min: 0, max: 3, step: 0.05 })
