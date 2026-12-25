@@ -16,6 +16,7 @@ import { onRescue, type RescueCause } from '../../src/core/rescueLog'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { createVehicle } from '../../src/vehicles'
+import { accessoriesOf, newAccessoryState } from '../../src/vehicles/accessories'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
@@ -133,7 +134,18 @@ const report = (name: string, from: number[], buggy: Vehicle, more: object) => {
 }
 
 const WAYS: Record<string, [ahead: number, wheel: number][]> = { ahead: [[1, 0]], astern: [[-1, 0]], 'with the wheel over': [[1, 1], [1, -1], [-1, 1], [-1, -1]] }
-/** The first of the player's own controls that takes it a vehicle's length away, or null when none does. */
+/** Whether the player's list of controls offers the Zorb now. */
+const zorbOffered = (buggy: Vehicle) => accessoriesOf(buggy.kind).some(a => a.id === 'zorb' && a.shown?.(buggy) !== false && !a.read(buggy, game.input.state, newAccessoryState()).unavailable)
+/** Let it come to rest: the seconds that took. */
+function settle(play: (seconds: number) => { speed: number }): number {
+  let seconds = 0
+  while (seconds < SETTLED_WITHIN && play(1).speed > WALKING_PACE / 10) seconds++
+  return seconds
+}
+/**
+ * The first of the player's own controls that takes it a vehicle's length away, or null when none does.
+ * Where it cannot drive, the Zorb has to be offered, to open and to roll it out: each half fails by its own name.
+ */
 function getsAway(buggy: Vehicle, play: (seconds: number) => { moved: number }): string | null {
   const state = game.input.state
   const drive = () => Object.entries(WAYS).find(([, tries]) => tries.some(([y, x]) => { state.y = y; state.x = x; return play(4).moved > length(buggy) }))?.[0]
@@ -143,10 +155,13 @@ function getsAway(buggy: Vehicle, play: (seconds: number) => { moved: number }):
     state.y = state.x = 0; play(1)
     const flipped = buggy.flipUpright() && drive()
     if (flipped) return `flipped, then ${flipped}`
+    state.y = state.x = 0
+    expect(zorbOffered(buggy), 'it cannot drive, so the Zorb is offered').toBe(true)
     game.input.toggleZorb(); play(1)
-    const rolled = buggy.zorbed && drive()
+    expect(buggy.zorbed, 'the Zorb opens').toBe(true)
+    const rolled = drive()
     return rolled ? `in the Zorb, ${rolled}` : null
-  } finally { state.y = state.x = 0; state.zorb = false }
+  } finally { state.y = state.x = 0; if (state.zorb) { state.zorb = false; play(1) } }
 }
 const length = (buggy: Vehicle) => 2 * hullOf(buggy.body).halfLength
 
@@ -161,6 +176,7 @@ it('a vehicle saved on open ground now under a cliff is on top of it after a rel
     expect(put.y, 'on top of the rock').toBeGreaterThan(rocks.topAt(put.x, put.z))
     expect(after.writes, 'moved only by physics from there').toBe(0)
     expect(after.speed, 'at rest').toBeLessThan(WALKING_PACE)
+    expect(getsAway(buggy, play), 'a way out by the player\'s own controls').not.toBeNull()
   })
 }, 30_000)
 
@@ -169,9 +185,7 @@ it('a vehicle saved where the rock is now too steep to stand on ends in the open
     const p = reload(buggy, OLD_CLIFF_TOP), put = { ...buggy.body.translation() }
     expect(rocks.inside(p[0], p[1], p[2]), 'the saved spot is inside a cliff').toBe(true)
     expect(Math.hypot(put.x - p[0], put.z - p[2]), 'no further than its own length').toBeLessThanOrEqual(length(buggy) + 1e-3)
-    let seconds = 0
-    while (seconds < SETTLED_WITHIN && play(1).speed > WALKING_PACE / 10) seconds++
-    const at = { ...buggy.body.translation() }
+    const seconds = settle(play), at = { ...buggy.body.translation() }
     expect(insideRock(at), 'inside a cliff').toBe(false)
     const away = getsAway(buggy, play)
     report('rock too steep to stand on', p, buggy, { seconds, fell: put.y - at.y, away })
@@ -208,8 +222,10 @@ it('a vehicle saved where a landmark now stands is in the open after a reload', 
     // Spread over all of them, whatever their shapes.
     for (const spot of within.filter((_, i) => i % Math.ceil(within.length / 6) === 0)) {
       const p = reload(buggy, spot), put = { ...buggy.body.translation() }, after = play(5)
-      report('inside a landmark', p, buggy, { ...after, up: put.y - p[1] })
-      expect(insideRock(buggy.body.translation()), 'inside stone').toBe(false)
+      const seconds = settle(play), out = !insideRock(buggy.body.translation()), away = getsAway(buggy, play)
+      report('inside a landmark', p, buggy, { ...after, up: put.y - p[1], seconds, away })
+      expect(out, 'outside the stone').toBe(true)
+      expect(away, 'a way out by the player\'s own controls').not.toBeNull()
       expect(Math.hypot(put.x - p[0], put.z - p[2]), 'no further than its own length').toBeLessThanOrEqual(length(buggy) + 1e-3)
       expect(after.writes, 'moved only by physics from there').toBe(0)
     }
