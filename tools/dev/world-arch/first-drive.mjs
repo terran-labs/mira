@@ -59,11 +59,14 @@
  * it drove behind the picture, the longest frames and its height over what it stood on; FRAME lines the
  * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). The ON light lines say what lights the
  * car as it comes to the screen, and from where on the car, and the most either changed between two draws. It is a failure, with a
- * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
- * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
+ * FAIL line and a non-zero exit, when the vehicle is never let go (Ice is apart, see below), falls, loses its speed at the
+ * plane, stops dead against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
  * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
  * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
  * the film's clock the rest of the world is built between two of its frames.
+ *
+ * Into a frozen sea with open water nobody is let go early: the picture shows that ice whole. An ON line says so, and the
+ * held crossing is judged instead, by its time, the speed, the camera and whether anything but physics moved the vehicle.
  *
  * It is a failure too when the camera does not stand on the car as it did at the plane once the driver is let go; the
  * ON camera lines give both, and the length of its arm on either side. With --look the driver turns the view 50 degrees
@@ -680,7 +683,7 @@ try {
       console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
     }
     await savePictures(page, record.leftAt)
-    if (!failures.length) console.log('PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
+    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world, and the vehicle was held until it was on show and came out as it went in' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */

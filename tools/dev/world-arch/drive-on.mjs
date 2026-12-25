@@ -116,7 +116,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
   const TOUCH = 0.01, DYNAMIC = 0
   const r = (window.__archOn = {
     phase: 'in', crossedAt: null, leftAt: null, shownAt: null, endedAt: null, done: false, driving: true, wallFrom: performance.timeOrigin,
-    clockIn: null, clockOut: null, speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, events: [], samples: [], look,
+    clockIn: null, clockOut: null, speedIn: null, speedOut: null, path: 0, steps: 0, waits: {}, openIce: false, events: [], samples: [], look,
   })
   const note = (kind, what, detail = '') => {
     const known = r.events.find(e => e.kind === kind && e.what === what)
@@ -159,6 +159,8 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     const t = body.translation(), v = body.linvel(), speed = Math.hypot(v.x, v.y, v.z), flat = Math.hypot(v.x, v.z), was = last
     last = { x: t.x, y: t.y, z: t.z, ground: terrain.version }
     if (transit.arriving || r.phase === 'over') { recent.length = 0; return }
+    // Held until the world was shown, and off again.
+    if (r.phase === 'held' && !transit.drivingOn) { r.speedOut ??= speed; return }
     if (!transit.drivingOn && r.speedOut === null) { r.speedIn = speed; return }
     r.speedOut ??= speed
     r.steps++
@@ -191,7 +193,10 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     return out
   }
 
-  /** What `archTransit` waits for before it lets a driver go, as it asks for it. */
+  /**
+   * What `archTransit` waits for before it lets a driver go, as it asks for it. On a frozen sea with open water the ground
+   * never counts as the one in the picture (`worldArchAsOffered`): there the driver is held until the world is shown.
+   */
   const swapped = () => worldArch.awaitingGround === false
   const waits = {
     'the new ground': swapped,
@@ -206,6 +211,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     if (r.done) return
     const at = performance.now(), held = transit.arriving, onward = transit.drivingOn
     if (mira.player !== car) note('moved', 'it is another vehicle now')
+    if (r.phase === 'held' && swapped()) r.openIce = Boolean(terrain.leads?.tops)
     if (r.phase === 'held') for (const [name, come] of Object.entries(waits)) r.waits[name] = come() ? r.waits[name] ?? at : null
     if (r.phase === 'in' && held) { r.phase = 'held'; r.crossedAt = at; r.clockIn = shots.clockOff() }
     else if (r.phase === 'held' && onward) { r.phase = 'on'; r.leftAt = at; r.clockOut = shots.clockOff(); r.stood = shots.stand(car) }
@@ -438,16 +444,19 @@ export function describeFrame({ name, about, light, error }, leftAt) {
 }
 const lensOf = s => `the camera ${s.round.toFixed(1)} degrees round and ${s.up.toFixed(1)} up, ${s.away.toFixed(1)} m off`
 
+/** When the driver had the vehicle again: let go behind the picture, or held until the world was shown. */
+const freedAt = r => r.leftAt ?? r.endedAt
+
 /**
  * The camera against its car through the crossing. It may not move on it from the last frame before the plane to
  * the first with the driver let go, however long the hold was; more than a frame's own easing is a fault.
  */
 function cameraVerdict(r) {
-  const lines = [], failures = [], before = r.samples.filter(s => s.phase === 'in'), free = r.samples.filter(s => s.at >= r.leftAt)
+  const lines = [], failures = [], before = r.samples.filter(s => s.phase === 'in'), freed = freedAt(r), free = r.samples.filter(s => s.at >= freed)
   const plane = before.at(-1), first = free[0], span = (list, key) => `${Math.min(...list.map(s => s[key])).toFixed(2)} to ${Math.max(...list.map(s => s[key])).toFixed(2)}`
   if (!plane || !first) return { lines, failures: ['the camera was not seen on both sides of the crossing'] }
-  const run = before.filter(s => plane.at - s.at <= 500), out = free.filter(s => s.at - r.leftAt <= 1000), last = out.at(-1)
-  lines.push(`ON camera at the plane: ${lensOf(plane)}; let go: ${lensOf(first)}; ${ms(last.at - r.leftAt)} later: ${lensOf(last)}`)
+  const run = before.filter(s => plane.at - s.at <= 500), out = free.filter(s => s.at - freed <= 1000), last = out.at(-1)
+  lines.push(`ON camera at the plane: ${lensOf(plane)}; let go: ${lensOf(first)}; ${ms(last.at - freed)} later: ${lensOf(last)}`)
   for (const [when, list] of [['the half second before the plane', run], ['the first second after it was let go', out]]) {
     lines.push(`ON camera arm in ${when}: ${span(list, 'away')} m, ${span(list, 'arm')} of its full length${list.every(s => s.rock !== null) ? `, the look-ahead for rock leaving ${span(list, 'rock')}` : ''}`)
   }
@@ -459,19 +468,19 @@ function cameraVerdict(r) {
 
 /** The light on the car, from half a second before the plane to a second after it was let go. For the eye to judge with the stills: none of it is a failure. */
 function lightLines(r) {
-  const seen = r.samples.filter(s => s.lit), before = seen.filter(s => s.phase === 'in').at(-1), out = seen.filter(s => s.at >= r.leftAt)
+  const freed = freedAt(r), seen = r.samples.filter(s => s.lit), before = seen.filter(s => s.phase === 'in').at(-1), out = seen.filter(s => s.at >= freed)
   if (!before || !out.length) return ['ON light on the car: not seen on both sides of the crossing']
   const told = ({ lit }) => `${lit.much.toFixed(3)} from ${lit.round.toFixed(0)} degrees round and ${lit.up.toFixed(0)} up, exposure ${lit.exposure.toFixed(3)}`
-  const later = out.filter(s => s.at - r.leftAt <= 1000).at(-1), run = seen.filter(s => s.at >= before.at - 500 && s.at <= later.at)
+  const later = out.filter(s => s.at - freed <= 1000).at(-1), run = seen.filter(s => s.at >= before.at - 500 && s.at <= later.at)
   const way = l => { const a = l.round * Math.PI / 180, u = l.up * Math.PI / 180; return [Math.sin(a) * Math.cos(u), Math.sin(u), Math.cos(a) * Math.cos(u)] }
   const steps = run.slice(1).map((s, i) => {
     const a = run[i].lit, b = s.lit, [p, q] = [way(a), way(b)]
     return { at: s.at, by: Math.abs(b.much - a.much), turned: Math.acos(Math.max(-1, Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2]))) * 180 / Math.PI }
   })
-  const when = at => (at < r.leftAt ? `${ms(r.leftAt - at)} before it was let go` : `${ms(at - r.leftAt)} after`), most = key => steps.reduce((a, b) => (b[key] > a[key] ? b : a), steps[0])
+  const when = at => (at < freed ? `${ms(freed - at)} before it was let go` : `${ms(at - freed)} after`), most = key => steps.reduce((a, b) => (b[key] > a[key] ? b : a), steps[0])
   const whole = Math.abs(later.lit.much - before.lit.much), much = most('by'), turned = most('turned')
   return [
-    `ON light on the car at the plane: ${told(before)}; let go: ${told(out[0])}; ${ms(later.at - r.leftAt)} later: ${told(later)}`,
+    `ON light on the car at the plane: ${told(before)}; let go: ${told(out[0])}; ${ms(later.at - freed)} later: ${told(later)}`,
     `ON light on the car, the most between two draws: ${much.by.toFixed(3)} of ${whole.toFixed(3)} in all, ${when(much.at)}; turned ${turned.turned.toFixed(1)} degrees, ${when(turned.at)}`,
   ]
 }
@@ -497,13 +506,20 @@ export function roadLine(list, when, { frames = false } = {}) {
 export function driveOnVerdict({ record: r, hold, during, after }) {
   const lines = [], failures = [], since = at => ms(at - hold.startedAt)
   const waits = Object.entries(r.waits).sort((a, b) => (b[1] ?? Infinity) - (a[1] ?? Infinity)).map(([name, at]) => `${name} ${at === null ? 'NEVER' : `at ${since(at)}`}`).join(', ')
-  if (r.leftAt === null) {
+  const held = r.leftAt === null, freed = freedAt(r)
+  if (held && (!r.openIce || freed === null)) {
     failures.push(`the driver was not let go behind the picture: held ${ms(hold.released)} (${hold.how}); waited for: ${waits}`)
     return { lines, failures }
   }
-  lines.push(`ON let go ${ms(hold.released)} after the crossing; the last it waited for first: ${waits}`)
-  if (hold.drove) lines.push(`ON drove ${metres(r.path)} behind the picture in ${((hold.drove.shown - hold.released) / 1000).toFixed(1)} s; the world was shown ${ms(hold.drove.shown)} after the crossing${hold.drove.replaced ? ', ANOTHER GROUND HAVING COME' : ''}`)
-  else failures.push('the world was never shown to the driver')
+  // The held crossing is judged by the same rules: the speed, the camera and nothing but physics.
+  if (held) {
+    lines.push(`ON nobody is let go early here: the sea is frozen and has open water, and the picture shows it as whole ice. Held ${ms(hold.released)}, until the world was shown; of what an early release waits for: ${waits}`)
+    if (hold.how !== 'arch') failures.push(hold.how === 'limit' ? `the world was not ready to be shown within the limit: held ${ms(hold.released)}` : `the driver came out at the ${hold.how} and not at the arch`)
+  } else {
+    lines.push(`ON let go ${ms(hold.released)} after the crossing; the last it waited for first: ${waits}`)
+    if (hold.drove) lines.push(`ON drove ${metres(r.path)} behind the picture in ${((hold.drove.shown - hold.released) / 1000).toFixed(1)} s; the world was shown ${ms(hold.drove.shown)} after the crossing${hold.drove.replaced ? ', ANOTHER GROUND HAVING COME' : ''}`)
+    else failures.push('the world was never shown to the driver')
+  }
   const jump = Math.abs(r.speedOut - r.speedIn)
   lines.push(`ON speed at the plane ${speed(r.speedIn)}, let go with ${speed(r.speedOut)}`)
   if (!(jump < 0.5)) failures.push(`the speed is not carried: ${speed(r.speedIn)} at the plane, ${speed(r.speedOut)} when let go`)
@@ -513,11 +529,11 @@ export function driveOnVerdict({ record: r, hold, during, after }) {
   }
   if (during?.length) lines.push(`ON longest frames behind the picture, from when it was let go: ${longest(during, 0)}; longest without a physics step or a frame ${ms(hold.drove?.stall.ms ?? NaN)}`)
   if (after?.length) lines.push(`ON longest frames in the dissolve and just after, on the same clock: ${longest(after, hold.drove.shown - hold.released)}`)
-  if (!during) lines.push('ON longest frame: not measured, the film draws each frame in its own time')
+  if (!during && !held) lines.push('ON longest frame: not measured, the film draws each frame in its own time')
   const drove = r.samples.filter(s => s.phase === 'on'), stood = drove.filter(s => s.over !== null), high = stood.reduce((a, b) => (b.over > a.over ? b : a), stood[0])
   if (high) lines.push(`ON height over what it stands on: ${Math.min(...stood.map(s => s.over)).toFixed(2)} to ${high.over.toFixed(2)} m, the highest ${ms(high.at - r.leftAt)} after it was let go; fastest fall ${speed(Math.min(0, ...drove.map(s => s.vy)))}; stood on ${[...new Set(stood.map(s => s.on))].join(', ')}`)
-  const wet = r.samples.filter(s => s.liquid && s.at >= r.leftAt), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
-  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${ms(e.at - r.leftAt)} after it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
+  const wet = r.samples.filter(s => s.liquid && s.at >= freed), deepest = Math.max(0, ...wet.map(s => s.liquid.deep))
+  const told = e => `${places[e.kind]}: ${e.kind === 'stopped' ? `against ${e.what}` : e.what}${e.detail ? ` (${e.detail})` : ''}, ${e.at < freed ? `${ms(freed - e.at)} before` : `${ms(e.at - freed)} after`} it was let go${e.phase === 'shown' ? ', the world on show' : ''}${e.kind === 'liquid' ? `, at most ${deepest.toFixed(1)} m deep` : e.times > 1 ? `, ${e.times} times` : ''}`
   const camera = cameraVerdict(r)
   lines.push(...camera.lines, ...lightLines(r))
   failures.push(...camera.failures)
