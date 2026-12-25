@@ -512,7 +512,7 @@ export class TemporalSSGINode extends Node {
             const cosHorizon = clamp(dot(viewDir, tangentToNormal), float(-1), float(1)).toVar()
             const cosHorizons = vec2(cosHorizon, cosHorizon.negate()).toVar()
 
-            Loop({ start: int(0), end: int(steps), type: 'int', name: 'j', condition: '<' } as never, ({ j }: { j: N }) => {
+            Loop({ start: int(0), end: int(steps), type: 'int', name: 'j', condition: '<' } as never, ({ j }: N) => {
               // Quadratic near-field step spacing concentrates taps under wheels, overhangs & flora.
               const t = float(j).add(0.3).add(stepJitter.mul(0.7)).mul(invSteps).toVar()
               const clipOffset = clipDirRadius.mul(t.mul(t)).toVar()
