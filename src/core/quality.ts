@@ -195,8 +195,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
-  // Glowing wake (issue 958, src/world/water/seaGlow.ts): arithmetic on values the sea shaders already
-  // hold, only on a glow night, so every level keeps it. Minimal has no ripple field (water.ripples),
+  // Glowing wake (issue 958, src/world/water/seaGlow.ts): no pass, texture or texture read, and
+  // two noises where the water is stirred on a glow night, so every level keeps it. Minimal has no ripple field (water.ripples),
   // so there only the shore break glows; Low shows wakes in its 64 m window. This row is the lever if
   // a level ever has to shed it.
   'water.seaGlow': [D, D, D, D, D, D],

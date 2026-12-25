@@ -41,6 +41,8 @@ export const waterRippleLift = defineParam({id:'water.rippleLift',label:'Ripples
 export const RIPPLE_HEIGHT_MAX = 3
 /** Slope the light takes per unit of the field's height gradient: the rings read in the shading at chase distance, over the chop. */
 const RIPPLE_SLOPE = 2.5
+/** How much a metre of the field's height counts beside its slope in the wave's energy: enough to fill the crests, little enough that a V still reads. */
+const RIPPLE_ENERGY_LIFT = 0.9
 
 /** RG stores total height and its previous value. BA stores the same pair without bow/stern forcing. Fixed 120 Hz, c from water.rippleSpeed, CFL <= .5. */
 export class Ripples {
@@ -182,14 +184,15 @@ export class Ripples {
   private lift = uniform(waterRippleLift.value).setGroup(renderGroup).onRenderUpdate(()=>waterRippleLift.value)
   /**
    * Surface slope (dx, dz) directly, sharing one 4-smoothstep window edge instead of 4x4 + normalize + div.
-   * xy is the slope the light takes, thinned behind a hull by water.wakeLook. zw is the whole
-   * gradient from the same four taps, hull forcing included, whatever the wake look: the energy
-   * the glowing wake reads (seaGlow.ts, #958).
+   * xy is the slope the light takes, thinned behind a hull by water.wakeLook. z is the wave's energy
+   * from the same four taps, hull forcing included, whatever the wake look: what the glowing wake reads
+   * (seaGlow.ts, #958). It is slope and height together, because a passing wave trades one for the
+   * other: by slope alone every crest and trough was a dark hole in the light.
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   rippleSlope(worldXZ:any):any {
     const compute=Fn(([xz]:[any])=>{
-      const s=vec4(0,0,0,0).toVar()
+      const s=vec3(0,0,0).toVar()
       // Uniform guard skips tile wrap and bounds math on every sea pixel when ripples are asleep.
       If(this.active.greaterThan(.5),()=>{
         const delta=xz.sub(this.center).toVar()
@@ -213,7 +216,8 @@ export class Ripples {
           const dX=sR.sub(sL).toVar(), dZ=sU.sub(sD).toVar()
           const gradR=vec2(dX.x,dZ.x), gradB=vec2(dX.y,dZ.y)
           const grad=this.wakeSheen.equal(1).select(gradR,gradB.add(gradR.sub(gradB).mul(this.wakeSheen)))
-          s.assign(vec4(grad,gradR).mul(scale))
+          const whole=vec3(gradR.mul(scale),sR.x.add(sL.x).add(sU.x).add(sD.x).mul(edge).mul(RIPPLE_ENERGY_LIFT/4))
+          s.assign(vec3(grad.mul(scale),whole.dot(whole)))
         })
       })
       return s

@@ -425,7 +425,7 @@ export const waterSeaGlow = defineParam<number>({
  * uniform, so switching builds nothing. Goes away once one is chosen.
  */
 export const waterSeaGlowLook = defineParam<number>({
-  id: 'water.seaGlowLook', label: 'Glowing sea look (0 smooth, 1 points, 2 pale core)', group: 'Water', scope: 'client',
+  id: 'water.seaGlowLook', label: 'Glowing sea look (0 milk, 1 sparks, 2 cold fire)', group: 'Water', scope: 'client',
   default: 0, min: 0, max: 2, step: 1,
 })
 

@@ -85,7 +85,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'weather.fogDensity': 'How quickly the distance fades into the air.',
   'weather.seaGlowFrequency': 'How often a living salt sea lights up blue-green where it is disturbed: wakes, wheels in the shallows, breaking waves. 0 turns it off, 0.5 uses each planet\'s natural rarity (most often on the Archipelago, never on lava, ice, the Moon, mountain lakes or the Mire), and 1 lights every night on a sea that can glow. Everyone in a room shares the same nights.',
   'water.seaGlow': 'How bright your own view of a glowing sea is, on the nights it happens. 0 keeps your sea dark.',
-  'water.seaGlowLook': 'Three looks to choose between for the glowing sea: 0 smooth light, 1 separate points of light close to the camera, 2 a pale core where the water is stirred hardest.',
+  'water.seaGlowLook': 'Three looks to choose between for the glowing sea: 0 milk, a soft light inside the water; 1 sparks, points of light close to the camera; 2 cold fire, folds that burn pale where the water is stirred hardest.',
   'weather.sunDogFrequency': 'How often Sun Dogs and 22 degree ice halos appear on a world. 0 turns them off, 0.5 uses each planet\'s natural rarity (most common on Ice and Alpine worlds, rare on warmer skies, absent on hot volcanic worlds), and 1 keeps them active at low to mid sun on any world with air.',
   'game.mode': 'What everyone in the room is doing: exploring with no game running, a game of Tag, or King of the Hill on the summit.',
   'race.auto': 'Lets landmark races begin by themselves while people are driving. Off, nobody is pulled into a race.',

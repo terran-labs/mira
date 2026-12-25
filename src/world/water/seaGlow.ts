@@ -2,10 +2,16 @@
  * Glowing wake (#958): the light a living salt sea gives off where it is disturbed, on the nights
  * `seaGlowOccurrence` picks.
  *
- *   glow = gate * colour * patch * min(1, a * |ripple slope|^2 + b * foam)
+ *   glow = gate * colour * patch * leaving * e * folds,   e = E / (E + knee),   E = ripple energy + b * foam^2
+ *
+ * The first pictures (25 December 2026) were flat paint: the light met a cap over the whole wake, so
+ * it had no inside, and it read the slope alone, so level water was a dark hole. Now it has no cap to
+ * meet, only a curve, and `folds` gives it an inside: two noises, the finer carried by the broader,
+ * both leaning with the wave and slowly turning over. The folds ease off with distance, where the
+ * wave's own shape carries the light. `leaving` is the share the surface lets out at this angle.
  *
  * Both sea shaders (surface.ts, mobileSea.ts) already hold the two inputs: the simulated ripple
- * field's gradient and the shore foam. So the light costs no pass, texture or texture read, and it
+ * field and the shore foam. So the light costs no pass, texture or texture read, and it
  * keeps no state: the ripple field dies away by itself, and the light with it. Every source of
  * ripples is already generic (vehicle wheels and hulls, animals, gear), so nothing here knows
  * what made a ripple.
@@ -32,14 +38,16 @@ type N = any // TSL node
 
 /** Linear colour of the light: the blue-green of sea plankton, a step bluer than the reef's kelp. */
 export const SEA_GLOW_COLOUR: readonly [number, number, number] = [0.05, 0.5, 0.62]
-/** The pale core of look 2: the brightest water tends toward white, as it does to the eye. */
+/** The pale heart of sparks and cold fire: the brightest light tends toward white, as it does to the eye. */
 export const SEA_GLOW_CORE: readonly [number, number, number] = [0.42, 0.82, 0.9]
 /** Most the glow adds to a pixel, linear, at full strength: clear by starlight, well under a headlamp. */
 export const SEA_GLOW_LEVEL = 0.42
-/** Light per unit of squared ripple slope, and per unit of foam, before the cap at 1. */
-export const SEA_GLOW_RIPPLE_GAIN = 9, SEA_GLOW_FOAM_GAIN = 0.85
-/** Look 1: points of light per metre, and the distance over which they give way to smooth light. */
-const POINTS_PER_METRE = 7, POINTS_NEAR = 10, POINTS_FAR = 34
+/** The ripple energy that gives half the light, and the energy of solid foam. */
+export const SEA_GLOW_KNEE = 0.4, SEA_GLOW_FOAM_ENERGY = 2.5
+/** Folds per metre, broad and fine, and the distances over which each eases off. */
+const BROAD = 1, FINE = 3.2, BROAD_NEAR = 12, BROAD_FAR = 55, FINE_NEAR = 8, FINE_FAR = 32
+/** Look 1: sparks per metre in each of two sizes, and the distance over which they give way to smooth light. */
+const SPARKS: readonly (readonly [perMetre: number, gain: number])[] = [[7, 1.3], [15, 0.9]], SPARKS_NEAR = 8, SPARKS_FAR = 26
 
 // One set of uniforms for the page: updateSeaGlow writes them, both sea shaders read them.
 export const seaGlowUniforms = {
@@ -47,7 +55,7 @@ export const seaGlowUniforms = {
   gate: uniform(0).setGroup(renderGroup) as N,
   /** Wave numbers of the plankton patches (seaGlowOccurrence.ts seaGlowPatches). */
   waves: uniform(new Vector4(0.03, 0.017, 0.026, 0.013)).setGroup(renderGroup) as N,
-  /** x, z: the night's patch offsets. z, w: 1 for look 1 (points) and look 2 (pale core). */
+  /** x, y: the night's patch offsets. z, w: 1 for look 1 (sparks) and look 2 (cold fire). */
   night: uniform(new Vector4(0, 0, 0, 0)).setGroup(renderGroup) as N,
 }
 
@@ -100,14 +108,18 @@ export function updateSeaGlow(look: number, seed: number, days: number, sunY: nu
 export interface SeaGlowInputs {
   /** World position on the surface, xz. */
   xz: N
-  /** The ripple field's whole gradient (rippleField.rippleSlope's zw), before the wake look thins it. */
-  slope: N
+  /** The ripple field's energy here (rippleField.rippleSlope's z). */
+  energy: N
   /** The shore's foam 0..1 (band, spill, rolling lines, surf; not whitecaps), or null where none is drawn (seen from below). */
   foam: N | null
   /** 1 on the sea, 0 on rivers and inland water. */
   sea: N
   /** Distance from the camera, metres. */
   dist: N
+  /** Height of the unit vector from here to the eye: how squarely the surface is looked at. */
+  up: N
+  /** The sea shader's own noise, -1..1, so the glow brings no second copy of one. */
+  noise: (v: N) => N
 }
 
 /**
@@ -118,33 +130,59 @@ export function seaGlowLight(o: SeaGlowInputs): N {
   const u = seaGlowUniforms
   const out = vec3(0).toVar()
   If(u.gate.greaterThan(0.001).and(o.sea.greaterThan(0.5)), () => {
-    const stirred = o.slope.dot(o.slope).mul(SEA_GLOW_RIPPLE_GAIN)
-    const raw = o.foam ? stirred.add(o.foam.mul(SEA_GLOW_FOAM_GAIN)) : stirred
-    const energy = raw.min(1).toVar()
+    const energy = (o.foam ? o.energy.add(o.foam.mul(o.foam).mul(SEA_GLOW_FOAM_ENERGY)) : o.energy).toVar()
     If(energy.greaterThan(0.002), () => {
+      const e = energy.div(energy.add(SEA_GLOW_KNEE)).toVar()
       // Plankton patches: the CPU twin is seaGlowPatch (seaGlowOccurrence.ts).
       const a = sin(o.xz.x.mul(u.waves.x).add(sin(o.xz.y.mul(u.waves.w).add(u.night.y)).mul(1.6)).add(u.night.x))
       const b = sin(o.xz.y.mul(u.waves.z).sub(sin(o.xz.x.mul(u.waves.y).add(u.night.x)).mul(1.3)).add(u.night.y))
       const patch = smoothstep(-0.45, 0.55, a.mul(b)).mul(1 - SEA_GLOW_PATCH_FLOOR).add(SEA_GLOW_PATCH_FLOOR)
-      const light = float(0).toVar()
-      light.assign(energy)
-      // Look 1: close to the camera the light breaks into separate points, each on its own slow
-      // flicker; farther off, where a point is smaller than a pixel, it is the smooth light again.
-      If(u.night.z.greaterThan(0.5).and(o.dist.lessThan(POINTS_FAR)), () => {
-        const cells = o.xz.mul(POINTS_PER_METRE).toVar()
-        const cell = cells.floor().toVar()
-        const seed = fract(sin(cell.dot(vec2(127.1, 311.7))).mul(43758.5453)).toVar()
-        const offset = fract(cells).sub(vec2(0.5)).add(vec2(seed.sub(0.5), fract(seed.mul(7.31)).sub(0.5)).mul(0.5))
-        const dot = float(1).sub(smoothstep(0.02, 0.1, offset.dot(offset)))
-        const flicker = sin(time.mul(seed.mul(3).add(1.5)).add(seed.mul(40))).mul(0.5).add(0.5)
-        const lit = smoothstep(0.35, 0.75, seed).mul(dot).mul(flicker.mul(0.75).add(0.25))
-        const points = energy.mul(0.22).add(energy.mul(lit).mul(3.2).min(1.4))
-        light.assign(mix(points, energy, smoothstep(POINTS_NEAR, POINTS_FAR, o.dist)))
+      const graze = float(1).sub(o.up.abs()).toVar(), graze2 = graze.mul(graze).toVar()
+      const leaving = float(1).sub(graze2.mul(graze2).mul(graze))
+      // The folds. Both noises lean by the wave's energy, so they are drawn out where it runs.
+      const lean = vec2(0.7, -0.7).mul(energy.sqrt()).toVar()
+      const ease = float(1).sub(smoothstep(BROAD_NEAR, BROAD_FAR, o.dist).mul(0.8)).toVar()
+      const broad = o.noise(vec3(o.xz.mul(BROAD).add(lean), time.mul(0.3))).mul(ease).toVar()
+      const fine = o.noise(vec3(o.xz.mul(FINE).add(vec2(1.2, -1.2).mul(broad)).add(lean), time.mul(0.55)))
+        .mul(ease).mul(float(1).sub(smoothstep(FINE_NEAR, FINE_FAR, o.dist)))
+      const fold = broad.mul(0.44).add(fine.mul(0.48)).add(0.48).clamp(0, 1).toVar()
+      // Look 0, milk: the folds as they are, filling in where the water is stirred hardest.
+      const light = fold.mul(mix(fold, float(1), e.mul(0.25))).mul(1.35).toVar()
+      const heart = float(0).toVar()
+      // Look 1, sparks: more and more of the cells hold one as the water is stirred, each on its own
+      // slow flicker and a few of them fierce. Where a spark is smaller than a pixel it is even light.
+      If(u.night.z.greaterThan(0.5), () => {
+        const dense = fold.mul(e).toVar()
+        const near = float(1).sub(smoothstep(SPARKS_NEAR, SPARKS_FAR, o.dist)).toVar()
+        const sparks = float(0).toVar()
+        If(near.greaterThan(0), () => {
+          for (const [perMetre, gain] of SPARKS) {
+            // Turned off the axes and swayed, so no row of cells lines up with the shore or the view.
+            const turned = vec2(o.xz.dot(vec2(0.8, -0.6)), o.xz.dot(vec2(0.6, 0.8))).mul(perMetre).toVar()
+            turned.y.addAssign(sin(turned.x.mul(0.7)).mul(0.5))
+            const cell = turned.floor().toVar()
+            // Cell numbers repeat every 512: past that a sine of them is too coarse to tell neighbours apart.
+            const seed = fract(sin(cell.sub(cell.div(512).floor().mul(512)).dot(vec2(12.9898, 78.233))).mul(43758.5453)).toVar()
+            const other = fract(vec2(91.7, 57.3).mul(seed)).toVar()
+            const offset = turned.sub(cell).sub(0.3).sub(other.mul(0.4)).toVar()
+            const spot = float(1).sub(offset.dot(offset).mul(14)).max(0).toVar()
+            const fierce = other.y.mul(other.y).toVar()
+            const flicker = sin(time.mul(other.x.mul(3).add(1.5)).add(seed.mul(40))).mul(0.4).add(0.6)
+            const held = smoothstep(0, 0.3, seed.sub(1).add(dense.mul(1.3)))
+            sparks.addAssign(spot.mul(spot).mul(held).mul(fierce.mul(fierce).mul(2.5).add(0.25)).mul(flicker).mul(gain))
+          }
+        })
+        light.assign(dense.mul(0.22).add(mix(dense.mul(0.3), sparks.mul(2), near)).div(e))
+        heart.assign(smoothstep(0.7, 2, sparks.mul(near)))
       })
-      // Look 2: the brightest water pales toward white.
-      const core = u.night.w.mul(smoothstep(0.4, 1, energy))
-      const colour = mix(vec3(...SEA_GLOW_COLOUR), vec3(...SEA_GLOW_CORE), core)
-      out.assign(colour.mul(light.mul(patch).mul(u.gate).mul(SEA_GLOW_LEVEL)))
+      // Look 2, cold fire: only the brightest folds, going pale at the heart, over dim water.
+      If(u.night.w.greaterThan(0.5), () => {
+        const flame = fold.mul(fold).mul(fold).toVar()
+        light.assign(flame.mul(2).add(0.1))
+        heart.assign(smoothstep(0.2, 0.7, flame.mul(e)))
+      })
+      const colour = mix(vec3(...SEA_GLOW_COLOUR), vec3(...SEA_GLOW_CORE), heart)
+      out.assign(colour.mul(light.mul(e).mul(leaving).mul(patch).mul(u.gate).mul(SEA_GLOW_LEVEL)))
     })
   })
   return out

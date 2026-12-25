@@ -32,7 +32,7 @@ const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.
 const base = process.env.NEXUS_URL
 if (!base) { console.log('sea-glow-shots: needs a development server in NEXUS_URL'); process.exit(2) }
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const LOOKS = { 0: 'smooth', 1: 'points', 2: 'palecore' }
+const LOOKS = { 0: 'milk', 1: 'sparks', 2: 'fire' }
 const looks = flag('looks', '0,1,2').split(',').map(Number), times = flag('times', 'dusk,night').split(',')
 /** Metres along the track at which time stops, and the craft's speed at its start, m/s. */
 const MARK = 46, LAUNCH = 9

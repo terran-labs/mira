@@ -1959,7 +1959,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // Glowing wake (#958, seaGlow.ts): the sea's own light where it is stirred, on a glow night. Added
   // outside the cave's sky shade because no sky sends it, and from below too, where no foam is drawn
   // (the shore foam is 0 on the underside), so only the ripples light the ceiling. One compare when the gate is 0.
-  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, slope: ripple.zw, foam: shoreFoamState.w, sea: waterModeU.x, dist }))().toVar()
+  const seaGlow = Fn(() => seaGlowLight({ xz: p.xz, energy: ripple.z, foam: shoreFoamState.w, sea: waterModeU.x, dist, up: toEye.y, noise: waterNoise3DFn }))().toVar()
   material.emissiveNode = select(faceDirection.greaterThan(0), aboveLight.mul(caveSkyAccess(positionWorld)), below).add(seaGlow)
   // The captured hull and sky already took the water column's extinction. Only the
   // interface contributes here; beyond the critical angle none of the captured sky transmits.
