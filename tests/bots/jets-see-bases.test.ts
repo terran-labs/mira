@@ -10,6 +10,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { emptyInput } from '../../src/core/Input'
 import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { computeHillZone } from '../../src/modes/hill'
 import { Mind } from '../../src/bots/mind/Mind'
@@ -207,4 +208,19 @@ describe('bot jets see space bases (#1208)', () => {
       expect(r.off, 'seconds off the hill in the last thirty').toBe(0)
     }
   }, 60_000)
+  // Hovering, a jet drifts a millimetre or two off its place, any way at all. That is no way ahead to climb for.
+  it('asks for no climb once it is at its place, whichever way it drifts', () => {
+    const { w, jet } = stage(null, 0, 0, 12, 0)
+    // A base 110 m across its middle, 40 m off: at a slant, its place is outside the circle and inside its square.
+    const standing = [{ x: 150, z: 0, r: 116, topY: 60, far: true }]
+    try {
+      jet.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      const ask = (a: number, things: typeof standing) => {
+        const input = emptyInput()
+        createJetPilot(jet, w.terrain).drive({ x: Math.cos(a) * 0.002, z: Math.sin(a) * 0.002, speed: 14, altitude: 12, stopWithin: 8, placeAt: 0.002, rests: true, standing: things }, input, FIXED_DT)
+        return input.z
+      }
+      for (let k = 0; k < 48; k++) expect(ask(k * Math.PI / 24, standing), `drifting ${(k * 7.5).toFixed(1)} degrees off`).toBeCloseTo(ask(k * Math.PI / 24, []), 6)
+    } finally { jet.dispose(); w.free() }
+  })
 })

@@ -220,9 +220,14 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     for (let i = 0; i < standing.length; i++) {
       const o = standing[i], rise = o.topY + clearance - pos.y
       if (!o.far || rise <= 0 || o.topY <= crest) continue
-      const dx = o.x - pos.x, dz = o.z - pos.z, along = dx * hx + dz * hz
-      if (along < -o.r || along - o.r >= placeAt || Math.abs(dx * hz - dz * hx) > o.r) continue
-      if ((along - o.r) * gradient < rise * 1.5) crest = o.topY
+      const dx = o.x - pos.x, dz = o.z - pos.z, along = dx * hx + dz * hz, aside = dx * hz - dz * hx
+      const half = o.r * o.r - aside * aside
+      if (half < 0) continue
+      // Where the way enters and leaves the round thing. Its square would do in passing, but a jet at rest beside a wide
+      // base points any way at all, and read a corner of that square as a base standing over it.
+      const chord = Math.sqrt(half), enters = along - chord
+      if (along + chord < 0 || enters >= placeAt) continue
+      if (enters * gradient < rise * 1.5) crest = o.topY
     }
     return crest
   }
