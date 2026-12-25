@@ -8,12 +8,30 @@
  *
  *   npx tsx tools/terrainlab/arrival-survey.ts [seed,seed,...]
  *
+ * LANDMARK, a count only and no rule (the coordinator, 24 December 2026, after Mars seed 4 arrived
+ * facing bare dunes): is anything worth looking at in view on the arrival bearing?
+ *   A landmark is one of: the central mountain (the highest ground within 200 m of the layout's
+ *   mountain centre), the monument, an architecture, an arch, a space base, each at its top, and
+ *   the primary inland lake at nine places on its surface (seen when any one is).
+ *   In view means both: it lies within LANDMARK_FIELD degrees of the arrival bearing, and a
+ *   straight line from the eye (arrival.eyeHeight over the pad) to that point clears the ground
+ *   all the way, with the planet's bend applied to both. Trees, rocks and haze are not read, and
+ *   nothing asks how large it looks: the line prints its distance and how high it stands so a
+ *   speck 1.5 km off can be argued with.
+ *   Known to undercount: the eye is the driver's, 3 m up. The chase camera sits higher and sees
+ *   over the pad's own lip, and on this small planet the ground 70 m off is drawn about 4 m lower.
+ *   On Alpine 373048 the pond the owner faced, 3 m below the pad and 68 m off, is hidden from
+ *   this eye by the lip of the pad. Rerun with arrival.eyeHeight raised to test that.
+ *
  * Each planet's lobby seed is always included, and Alpine 894493 (the coordinator's lead for
  * the arrival the owner described). ONLY=alpine surveys one planet and only the seeds given.
  */
+import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapDelta } from '../../shared/wrap'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { readArrivalView } from '../../src/world/terrain/arrivalView'
+import { arrivalEyeHeight, readArrivalView } from '../../src/world/terrain/arrivalView'
+import { ARCHETYPE_MAX_HEIGHT } from '../../src/world/terrain/monumentLayout'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -23,12 +41,62 @@ const asked = (process.argv[2] ?? '1,7,42,1104,4242,90210,373048,555555').split(
 const deg = (h: number) => ((h * 180 / Math.PI) % 360 + 360) % 360
 const nearest = (ring: { heading: number }[], h: number) => ring[((Math.round(h / (Math.PI * 2 / ring.length)) % ring.length) + ring.length) % ring.length]
 const times: number[] = []
+/** Half the width of the view a landmark must lie in, degrees each side of the arrival bearing. */
+const LANDMARK_FIELD = 30
+
+/** The landmarks of a world: a name and the point the eye would look at. */
+function landmarksOf(sampler: HeightSampler): { name: string; x: number; y: number; z: number }[] {
+  const data = sampler.data, out: { name: string; x: number; y: number; z: number }[] = []
+  const v = data.layout.volcano
+  let top = { x: v.x, z: v.z, y: sampler.heightAt(v.x, v.z) }
+  for (let r = 25; r <= 200; r += 25) for (let k = 0; k < 16; k++) {
+    const x = v.x + r * Math.cos(k * Math.PI / 8), z = v.z + r * Math.sin(k * Math.PI / 8), y = sampler.heightAt(x, z)
+    if (y > top.y) top = { x, z, y }
+  }
+  out.push({ name: 'mountain', ...top })
+  const m = data.monument
+  if (m) out.push({ name: 'monument', x: m.x, z: m.z, y: m.y + (ARCHETYPE_MAX_HEIGHT[m.kind] ?? 45) * m.scale })
+  for (const a of data.architectures ?? []) out.push({ name: 'architecture', x: a.x, z: a.z, y: a.y + 22 })
+  for (const a of data.arches ?? []) out.push({ name: 'arch', x: a.x, z: a.z, y: a.y + a.archHeight + a.crownThick })
+  for (const b of data.spaceBases ?? []) out.push({ name: 'base', x: b.x, z: b.z, y: b.y + 42 })
+  // A lake is seen when any of nine places on its surface is: its middle and eight at 0.7 of its radius.
+  for (const l of data.inlandLakes ?? []) if (l.primary) {
+    out.push({ name: 'lake', x: l.x, z: l.z, y: l.surface })
+    for (let k = 0; k < 8; k++) out.push({ name: 'lake', x: l.x + 0.7 * l.radius * Math.cos(k * Math.PI / 4), z: l.z + 0.7 * l.radius * Math.sin(k * Math.PI / 4), y: l.surface })
+  }
+  return out
+}
+
+/** What is in view on a bearing from the pad: the nearest landmark seen, or the nearest one at all and why not. */
+function landmarkInView(sampler: HeightSampler, x: number, z: number, heading: number): { seen: boolean; text: string } {
+  const size = sampler.data.size, curve = Number(params.get('world.curve')?.value ?? 0)
+  const bend = curve > 0 && size > 0 ? curve * Math.sqrt(Math.PI) / size : 0
+  const eye = sampler.heightAt(x, z) + arrivalEyeHeight.value
+  let seen: { name: string; d: number; up: number } | null = null, missed: { name: string; d: number; why: string } | null = null
+  for (const mark of landmarksOf(sampler)) {
+    const ox = wrapDelta(x, mark.x, size), oz = wrapDelta(z, mark.z, size), d = Math.hypot(ox, oz)
+    if (d < 1) continue
+    const off = Math.abs(Math.atan2(Math.sin(Math.atan2(-ox, -oz) - heading), Math.cos(Math.atan2(-ox, -oz) - heading))) * 180 / Math.PI
+    const target = mark.y - d * d * bend
+    let clear = true
+    for (let t = 6; t < d - 4 && clear; t += Math.max(3, t * 0.03)) {
+      const ground = sampler.heightAt(x + ox * t / d, z + oz * t / d) - t * t * bend
+      clear = ground <= eye + (target - eye) * t / d + 0.5
+    }
+    const up = Math.atan2(target - eye, d) * 180 / Math.PI
+    if (off <= LANDMARK_FIELD && clear) { if (!seen || d < seen.d) seen = { name: mark.name, d, up } }
+    else if (!missed || d < missed.d) missed = { name: mark.name, d, why: off > LANDMARK_FIELD ? `${off.toFixed(0)} deg aside` : 'behind ground' }
+  }
+  const s = seen as { name: string; d: number; up: number } | null, n = missed as { name: string; d: number; why: string } | null
+  return s ? { seen: true, text: `landmark ${s.name} ${s.d.toFixed(0)} m, ${s.up.toFixed(1)} deg` }
+    : { seen: false, text: `NO-LANDMARK in view${n ? ` (nearest ${n.name} ${n.d.toFixed(0)} m, ${n.why})` : ''}` }
+}
 
 const only = process.env.ONLY
 for (const planet of PLANETS) {
   if (only && planet.id !== only) continue
   const seeds = [...new Set(only ? asked : [canonicalSeed(planet.id), ...(planet.id === 'alpine' ? [894493] : []), ...asked])].filter(s => Number.isFinite(s) && s > 0)
-  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0, widened: 0 }
+  const tally = { worlds: 0, designedClosed: 0, designedWet: 0, turned: 0, lane: 0, laneClosed: 0, hemmed: 0, facesClosed: 0, widened: 0, noLandmark: 0, noLandmarkBefore: 0 }
   for (const seed of seeds) {
     applyPlanet(planet.id, seed, { fresh: true, resetWorld: true, nameSeed: 0, source: 'preset' })
     const data = generateTerrain(seed, currentTerrainSettings())
@@ -49,6 +117,9 @@ for (const planet of PLANETS) {
     if (view.hemmed) tally.hemmed++
     if (now.closed) tally.facesClosed++
     const open = view.ring.filter(b => !b.closed).length
+    const mark = landmarkInView(sampler, d.x, d.z, actual), markBefore = landmarkInView(sampler, d.x, d.z, d.heading)
+    if (!mark.seen) tally.noLandmark++
+    if (!markBefore.seen) tally.noLandmarkBefore++
     // What the score alone picked before the widest open run came first: how far that ruling moves this arrival.
     let scored = -1
     if (!lane && !view.kept && view.tier === 1) {
@@ -61,10 +132,10 @@ for (const planet of PLANETS) {
     console.log(`${planet.id.padEnd(11)} seed ${String(seed).padStart(6)} size ${data.size} rule ${d.rule.padEnd(8)} `
       + `designed ${deg(d.heading).toFixed(0).padStart(3)} deg, skyline ${was.wall.toFixed(1).padStart(5)} deg${was.closed ? ' CLOSED' : ''}${was.waterNear ? ' WATER-NEAR' : ''}; `
       + `arrives ${deg(actual).toFixed(0).padStart(3)} deg, skyline ${now.wall.toFixed(1).padStart(5)} deg${now.closed ? ' CLOSED' : ''}${now.waterNear ? ' WATER-NEAR' : ''}; `
-      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}, run ${now.openRun.toFixed(0)} deg${view.hemmed ? ' HEMMED' : ''}`)
+      + `welcome would pick ${deg(view.heading).toFixed(0).padStart(3)} deg tier ${view.tier}; open bearings ${open}/${view.ring.length}, run ${now.openRun.toFixed(0)} deg; ${mark.text}${view.hemmed ? ' HEMMED' : ''}`)
   }
   console.log(`TABLE ${planet.id}: worlds ${tally.worlds}, designed closed ${tally.designedClosed}, designed water-near ${tally.designedWet}, `
-    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, moved by the widest-run rule ${tally.widened}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}`)
+    + `on a lane ${tally.lane} (closed ${tally.laneClosed}), turned by welcome ${tally.turned}, moved by the widest-run rule ${tally.widened}, arrives closed ${tally.facesClosed}, hemmed ${tally.hemmed}, no landmark in view ${tally.noLandmark} (on the designed bearing ${tally.noLandmarkBefore})`)
 }
 times.sort((a, b) => a - b)
 console.log(`TIME one ring read, second call per world, Node ${process.version}: median ${times[times.length >> 1].toFixed(3)} ms, worst ${times[times.length - 1].toFixed(3)} ms over ${times.length} worlds`)
