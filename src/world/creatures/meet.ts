@@ -244,8 +244,11 @@ export const MEET_NEAREST = 6, MEET_SMALL = 5, MEET_BIG = 8, MEET_SWIMMER = 25, 
  * place: this near and this far, metres, and with the moment this many seconds after the start
  * is chosen, which is 5 to 20 s after whoever opened the link first sees the sea (`MEET_LATER`).
  * From 25 to 35 m a leap is a splash on the horizon (the lane lead, 24 December 2026).
+ * A showing later than `MEET_SHOW_SOON` leaves the surface empty for longer than a visitor waits
+ * (preview round 19: a dolphin due in 26 s, and open water in every frame till then), so its
+ * family also says where the animal is under the water, and a vehicle that dives starts there.
  */
-export const MEET_SHOW = 12, MEET_SHOW_REACH = 18, MEET_SHOW_FROM = 15, MEET_SHOW_BY = 30
+export const MEET_SHOW = 12, MEET_SHOW_REACH = 18, MEET_SHOW_FROM = 15, MEET_SHOW_BY = 30, MEET_SHOW_SOON = 18
 /**
  * A start under the water: this far clear of the bed, this far under the surface (the chase
  * camera rides `MEET_CAMERA_UP` above the hull and stays under it too), no more than this above

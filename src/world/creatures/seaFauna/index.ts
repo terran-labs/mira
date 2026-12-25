@@ -47,7 +47,7 @@ import { Sculpt, color, mix, randomStream, type Coat } from '../worldFauna/sculp
 import { seaSkin } from './skin'
 import { REEF_FISH_LENGTH, dolphinJoints, dolphinSkin, reefFishGeometry, turtleJoints, turtleSkin, type DolphinJoints, type TurtleJoints } from './models'
 import { STRAND_HOLD, poseDolphin, poseTurtle } from './rigs'
-import { MEET_BIG, MEET_LATER, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, swimWhereabouts, type Whereabouts } from '../meet'
+import { MEET_BIG, MEET_LATER, MEET_NEAREST, MEET_SHOW, MEET_SHOW_BY, MEET_SHOW_FROM, MEET_SHOW_REACH, MEET_SHOW_SOON, swimWhereabouts, type Whereabouts } from '../meet'
 import { nextPodShow } from '../swim/show'
 import { ReefSchools, createReefFishMaterial, type ReefFishModel } from './schools'
 import { ReefDwellers } from './dwellers'
@@ -488,20 +488,23 @@ export function createTropicSeaFauna(ctx: SeaFaunaContext): SeaFaunaHandle {
       const show = nextPodShow(round, p.sea, t, MEET_SHOW_FROM, MEET_SHOW_BY)
       const wait = show ? Math.round(show.t - t) : Infinity
       const does = show?.kind === 'leap' ? 'leaps' : show?.kind === 'look' ? 'puts its head out' : 'comes up to breathe'
+      const next = show ? `one next ${does} in ${wait} s at ${show.x.toFixed(0)}, ${show.z.toFixed(0)}` : undefined
+      // For a vehicle that dives: beside where it will be when it is first seen, near to, as an animal of the land is met.
+      const then = swimWhereabouts(podPose(round, p.sea, 0, t + MEET_LATER, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : MEET_BIG)
+      const below = then && { ...then, ...(next ? { note: next } : {}) }
       if (show && wait <= MEET_SHOW_BY) {
         const here = { x: show.x, y: show.y, z: show.z }
         // Side on to the way it swims: the start is looked for first along the way an animal faces.
         // A turtle is small and is met from close by; a dolphin's leap wants a little room.
         const band = animal === 'turtle' ? { keep: MEET_NEAREST } : { keep: MEET_SHOW, reach: MEET_SHOW_REACH }
-        return { ...here, hx: -show.hz, hz: show.hx, afloat: true, ...band, later: here, note: `one ${does} here in ${wait} s` }
+        const up = { ...here, hx: -show.hz, hz: show.hx, afloat: true, ...band, later: here, note: `one ${does} here in ${wait} s` }
+        // Due within a few seconds of the first sight of the sea: the surface it is. Later than that the surface is
+        // open water till then, and a vehicle that dives is started beside the animal below (the lane lead, 24 December 2026).
+        return wait > MEET_SHOW_SOON && below ? { ...up, below } : up
       }
       // Nothing shows soon (a pod at rest, a turtle between its long dives): beside where it is, and the console says when it will.
       const at = swimWhereabouts(podPose(round, p.sea, 0, t, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : undefined)
       if (!at) return undefined
-      const next = show ? `one next ${does} in ${wait} s at ${show.x.toFixed(0)}, ${show.z.toFixed(0)}` : undefined
-      // For a vehicle that dives: beside where it will be when it is first seen, near to, as an animal of the land is met.
-      const then = swimWhereabouts(podPose(round, p.sea, 0, t + MEET_LATER, newSwimPose()), animal === 'turtle' ? MEET_NEAREST : MEET_BIG)
-      const below = then && { ...then, ...(next ? { note: next } : {}) }
       return { ...at, ...(next ? { note: `it is under the water here; ${next}` } : {}), ...(below ? { below } : {}) }
     },
     triangles: () => ({ animals: batch.triangles, fish: schools.triangles(), eel: dwellers.eelTriangles() }),
