@@ -36,8 +36,8 @@ import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { createSeaIceMaterial, seaFrozen, SEA_ICE_FRICTION } from './seaIce'
-import { bakeIceShore, iceShoreSteps } from './iceShore'
-import { AlpineIceGround, alpineIceLine, highestIce, liquidFallSheetAtIceLine, splitWaterAtIceLineSteps, tuckStreamIce } from './alpineIce'
+import { bakeIceShore } from './iceShore'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { HeightSampler } from './sampler'
@@ -395,6 +395,12 @@ const STILL_SPACING = [4, 3, 2, 1.5, 1, 0.75]
 const RIVER_STEP = [4, 3, 2.5, 2, 1.5, 1]
 const stillSpacingAt = (level: number) => STILL_SPACING[level]
 const riverStepAt = (level: number) => RIVER_STEP[level]
+/**
+ * Metres between the vertices of a frozen lake, at every level. Its outline moves with the spacing, vehicles stand
+ * on it and stream ice is cut to it, and ice carries no waves that would need more: a level step leaves it alone (#1034).
+ */
+const ICE_SPACING = 1
+const iceSpacingAt = () => ICE_SPACING
 /** Milliseconds a frame spends laying water for a new graphics level in play. One step always runs. */
 const LEVEL_SLICE_MS = 2
 
@@ -406,8 +412,8 @@ interface LiquidMesh {
 
 /**
  * One lake, pool or river, and how to build it. Only the mesh spacing follows the graphics level, so
- * a level step rebuilds what has another spacing there and gives the new geometry to the meshes
- * already drawn (#1034).
+ * a level step rebuilds the water that has another spacing there and gives the new geometry to the mesh
+ * already drawn (#1034). A body with any ice has one spacing at every level.
  */
 interface SurfaceBody {
   spacingAt(level: number): number
@@ -419,14 +425,7 @@ interface SurfaceBody {
   /** The spacing it is laid with now. */
   spacing: number
   water: LiquidMesh | null
-  ice: LiquidMesh | null
-  /** The ground its ice makes, for probes. */
-  iceGround: AlpineIceGround | null
-  /** The lakes' ice (`lakeRevision`) a frozen stream was ended at; -1 for every other body. */
-  endedAt: number
 }
-/** A body's geometry, ready to be put in place. */
-interface PreparedBody { water?: THREE.BufferGeometry; ice?: THREE.BufferGeometry; iceGround: AlpineIceGround | null; endedAt: number }
 
 /** Keep frozen reaches on the same surveyed mesh and collider. Only
  * river ice needs the bank fade, never the ocean or still lake material. */
@@ -571,15 +570,13 @@ export class Volcanics implements System {
   /** The falls' spray at a level: the cascades' own only from High up. */
   private fallsAt: (level: number) => Fall[] = () => []
   private iceLine = Infinity
-  /** The frozen lakes and pools alone. A stream's ice ends where theirs begins. */
-  private readonly lakeIce: AlpineIceGround[] = []
-  private lakeRevision = 0
-  /** The ground each frozen surface makes. */
-  private readonly iceGrounds: AlpineIceGround[] = []
+  /** The frozen lakes and pools alone, while the water is laid. A stream's ice ends where theirs begins. */
+  private readonly lakeIce = new AlpineIceGround()
+  private readonly alpineIceGround = new AlpineIceGround()
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
-    if (this.iceGrounds.length === 0 || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
+    if (this.alpineIceGround.empty || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
     const size = this.sampler.data.size
-    return highestIce(this.iceGrounds, wrapCoord(x, size), wrapCoord(z, size), normal)
+    return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
   }
   private hasStillMesh = false
   private hasRiverMesh = false
@@ -877,42 +874,33 @@ export class Volcanics implements System {
     retire(entry.mesh)
   }
 
-  /**
-   * Put geometry on the mesh that draws this part of a body, or make or remove the mesh if the part
-   * is new or gone. The mesh is kept because the renderer keeps its shader with it (#1034).
-   */
-  private layPart(entry: LiquidMesh | null, geometry: THREE.BufferGeometry | undefined, make: (geometry: THREE.BufferGeometry) => LiquidMesh, spacing: number): LiquidMesh | null {
-    if (!geometry) {
-      if (entry) { this.removeMesh(entry); this.meshes.splice(this.meshes.indexOf(entry), 1) }
-      return null
-    }
-    if (!entry) return make(geometry)
-    const { mesh } = entry, old = mesh.geometry
-    mesh.geometry = geometry
-    old.dispose()
-    mesh.userData.spacing = spacing
-    // Built at the canonical place; place() carries it and its uvs to the image nearest the camera.
-    syncStaticMeshPosition(mesh, 0, 0, 0)
-    this.measure(entry)
-    return entry
+  private body(spacingAt: SurfaceBody['spacingAt'], build: SurfaceBody['build'], material: THREE.Material, worldUv: boolean, order = 0): SurfaceBody {
+    return { spacingAt, build, material, worldUv, order, hot: this.flowsAreLava, spacing: 0, water: null }
   }
 
-  /** Build a body in steps, touching nothing that is drawn. */
-  private *prepareBody(body: SurfaceBody, spacing: number): Steps<PreparedBody> {
-    const geometry = yield* body.build(spacing)
-    if (!Number.isFinite(this.iceLine) || body.hot) return { water: geometry, iceGround: null, endedAt: -1 }
+  /** Lay a body now, at the level the rest is laid for. */
+  private layBody(body: SurfaceBody): void {
+    const spacing = body.spacing = body.spacingAt(this.bodyLevel)
+    const geometry = finishSteps(body.build(spacing))
+    const water = Number.isFinite(this.iceLine) && !body.hot ? this.layIce(body, geometry) : geometry
+    if (water) body.water = this.addMesh(water, body.material, body.worldUv, spacing, body.order, body.hot)
+    this.bodies.push(body)
+    if (body.worldUv) this.hasStillMesh = true
+    else this.hasRiverMesh = true
+  }
+
+  /** Lay what of a body is frozen: its ice, the ground the ice makes and its collider. Returns its water, if any is left. */
+  private layIce(body: SurfaceBody, geometry: THREE.BufferGeometry): THREE.BufferGeometry | undefined {
     const { iceLine } = this
-    yield
     // A still basin has one phase, including its tucked-down shore skirt. A river uses
     // the actual ribbon elevation at each point, so high and low reaches share a boundary.
     const { ice, water } = body.worldUv
       ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
-      : yield* splitWaterAtIceLineSteps(geometry, iceLine)
+      : splitWaterAtIceLine(geometry, iceLine)
     // Clipping creates new vertices on the snowline. The terrain below
     // an intersection is not necessarily on the interpolated bed plane.
     if (ice && water) {
       for (const part of [ice, water]) {
-        yield
         const pos = part.getAttribute('position'), edge = part.getAttribute('edge')
         const bed = part.getAttribute('groundHeight')
         for (let i = 0; i < pos.count; i++) {
@@ -923,61 +911,36 @@ export class Volcanics implements System {
         }
       }
     }
-    if (geometry !== ice && geometry !== water) geometry.dispose()
-    if (!ice) return { water, iceGround: null, endedAt: -1 }
-    const endedAt = body.worldUv ? -1 : this.lakeRevision
-    yield
-    const { lakeIce } = this, lakes = { empty: lakeIce.length === 0, heightAt: (x: number, z: number) => highestIce(lakeIce, x, z) }
-    if (!body.worldUv && !tuckStreamIce(ice, lakes, this.sampler, IN_STILL)) {
-      ice.dispose()
-      return { water, iceGround: null, endedAt }
-    }
-    yield
-    yield* iceShoreSteps(ice, body.worldUv ? this.sampler : undefined)
-    yield
-    ice.computeVertexNormals()
-    yield
-    const iceGround = new AlpineIceGround()
-    yield* iceGround.addSteps(ice)
-    return { ice, water, iceGround, endedAt }
-  }
-
-  /** Put a prepared body in place of what it had: its ice, the ground the ice makes and its collider together. */
-  private commitBody(body: SurfaceBody, spacing: number, { ice, water, iceGround, endedAt }: PreparedBody): void {
-    if (body.worldUv && (ice || body.ice)) this.lakeRevision++
-    body.endedAt = endedAt
-    for (const grounds of body.worldUv ? [this.lakeIce, this.iceGrounds] : [this.iceGrounds]) {
-      if (body.iceGround) grounds.splice(grounds.indexOf(body.iceGround), 1)
-      if (iceGround) grounds.push(iceGround)
-    }
-    body.iceGround = iceGround
-    if (body.ice?.collider) { this.world?.removeCollider(body.ice.collider, true); body.ice.collider = undefined }
-    body.ice = this.layPart(body.ice, ice, g => this.addMesh(g, body.worldUv ? this.seaIce : this.riverIce, false, spacing, 0, body.hot), spacing)
-    if (ice && body.ice) {
+    let laid = !!ice
+    if (ice && body.worldUv) this.lakeIce.add(ice)
+    else if (ice) laid = tuckStreamIce(ice, this.lakeIce, this.sampler, IN_STILL)
+    if (ice && !laid) ice.dispose()
+    if (ice && laid) {
+      bakeIceShore(ice, body.worldUv ? this.sampler : undefined)
+      ice.computeVertexNormals()
+      this.alpineIceGround.add(ice)
       const positions = ice.getAttribute('position')
       const index = ice.getIndex()
       const indices = index ? Uint32Array.from(index.array) : Uint32Array.from({ length: positions.count }, (_, i) => i)
-      body.ice.collider = this.world?.createCollider(
+      this.addMesh(ice, body.worldUv ? this.seaIce : this.riverIce, false, body.spacing, 0, body.hot).collider = this.world?.createCollider(
         RAPIER.ColliderDesc.trimesh(Float32Array.from(positions.array), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
           .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
           .setFriction(SEA_ICE_FRICTION),
       )
     }
-    body.water = this.layPart(body.water, water, g => this.addMesh(g, body.material, body.worldUv, spacing, body.order, body.hot), spacing)
-    body.spacing = spacing
+    if (geometry !== ice && geometry !== water) geometry.dispose()
+    return water
   }
 
-  private body(spacingAt: SurfaceBody['spacingAt'], build: SurfaceBody['build'], material: THREE.Material, worldUv: boolean, order = 0): SurfaceBody {
-    return { spacingAt, build, material, worldUv, order, hot: this.flowsAreLava, spacing: 0, water: null, ice: null, iceGround: null, endedAt: -1 }
-  }
-
-  /** Lay a body now, at the level the rest is laid for. */
-  private layBody(body: SurfaceBody): void {
-    const spacing = body.spacingAt(this.bodyLevel)
-    this.commitBody(body, spacing, finishSteps(this.prepareBody(body, spacing)))
-    this.bodies.push(body)
-    if (body.worldUv) this.hasStillMesh = true
-    else this.hasRiverMesh = true
+  /** Give a body's water a new geometry. The mesh is kept because the renderer keeps its shader with it (#1034). */
+  private relay(body: SurfaceBody, spacing: number, geometry: THREE.BufferGeometry): void {
+    const { mesh } = body.water!, old = mesh.geometry
+    mesh.geometry = geometry
+    old.dispose()
+    mesh.userData.spacing = body.spacing = spacing
+    // Built at the canonical place; place() carries it and its uvs to the image nearest the camera.
+    syncStaticMeshPosition(mesh, 0, 0, 0)
+    this.measure(body.water!)
   }
 
   private wantedLevel(): number { return Math.max(0, Math.min(5, Math.round(qualityLevel.value))) }
@@ -1011,10 +974,10 @@ export class Volcanics implements System {
     yield 'laid'
     for (const body of this.bodies) {
       const spacing = body.spacingAt(level)
-      if (spacing === body.spacing && (body.endedAt < 0 || body.endedAt === this.lakeRevision)) continue
-      const prepared = yield* this.prepareBody(body, spacing)
+      if (spacing === body.spacing) continue
+      const geometry = yield* body.build(spacing)
       yield
-      this.commitBody(body, spacing, prepared)
+      this.relay(body, spacing, geometry)
       this.replace()
       yield 'laid'
     }
@@ -1172,7 +1135,7 @@ export class Volcanics implements System {
     const defer = this.deferInland && !qualityOnly && !(Number.isFinite(iceLine) && !hot)
     // Still bodies are all laid before the first stream, whose ice ends at theirs.
     const still = (material: THREE.Material, x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, minY: number, spacingAt = stillSpacingAt) =>
-      this.body(spacingAt, spacing => stillSurfaceSteps(ground, x, y, z, radius, spacing, useLip ? lip : undefined, calm, minY), material, true)
+      this.body(!hot && Math.fround(y) >= iceLine ? iceSpacingAt : spacingAt, spacing => stillSurfaceSteps(ground, x, y, z, radius, spacing, useLip ? lip : undefined, calm, minY), material, true)
     if (!hot) {
       this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
       this.stonesFor = null
@@ -1280,7 +1243,8 @@ export class Volcanics implements System {
         // Drawn where the water is held up; off a lip it falls (falls.ts drapeRiver).
         const pieces = riverPieces(ground, r.points, r.width, r.overflow ? poolAndSea : waterAt, worldGravity.value, waterRiverMaxSpeed.value, lines[ri], v2, !!r.cascade)
         if (pieces.points.length < 2) continue
-        const spacingAt = pieces.drops.length ? (l: number) => Math.min(riverStepAt(l), 1) : riverStepAt
+        // A river with drops, or one that may freeze (ICE_SPACING), is as fine as Ultra's at every level.
+        const spacingAt = pieces.drops.length || Number.isFinite(iceLine) ? (l: number) => Math.min(riverStepAt(l), 1) : riverStepAt
         const riverBlendAt = r.tributary
           ? (x: number, z: number) => {
             const dx = x - r.pool.x, dz = z - r.pool.z
@@ -1314,6 +1278,7 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
         beds.push(halfWidths ? { points: riverLine, width: r.width, halves: halfWidths } : { points: pieces.points, width: r.width })
       }
+      this.lakeIce.clear()
       setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       let cascades: Fall[] | null = null
@@ -1810,8 +1775,8 @@ export class Volcanics implements System {
     this.meshes.length = 0
     this.bodies.length = 0
     this.levelJob = null
-    this.lakeIce.length = 0
-    this.iceGrounds.length = 0
+    this.lakeIce.clear()
+    this.alpineIceGround.clear()
     this.hasAscentLake = false
     this.hasCalmLake = false
     this.hasStillMesh = false

@@ -2,7 +2,6 @@ import { BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webg
 import type { TerrainData } from './generate'
 import { KIND_ALPINE } from './settings'
 import { smoothstep } from './noise'
-import { type Steps, finishSteps } from '../../core/steps'
 
 /** The last metre of water elevation settles into the stationary ice edge. */
 export const ICE_WAVE_BLEND = 1
@@ -30,11 +29,6 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
-  return finishSteps(splitWaterAtIceLineSteps(geometry, line))
-}
-
-/** `splitWaterAtIceLine` in steps, for a river replaced in play (#1034). */
-export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number): Steps<WaterParts> {
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
@@ -45,7 +39,7 @@ export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number
   const attrs = Object.entries(geometry.attributes)
   const indexCount = sourceIndex?.count ?? position.count
   const above = (i: number) => position.getY(i) >= line
-  const makeSide = function* (ice: boolean): Steps<BufferGeometry | undefined> {
+  const makeSide = (ice: boolean) => {
     const vertices = new Map<number, number>()
     const crossings = new Map<number, number>()
     const values = attrs.map((): number[] => [])
@@ -74,7 +68,6 @@ export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number
       return result
     }
     for (let i = 0; i < indexCount; i += 3) {
-      if (i % 768 === 0) yield
       const a = sourceIndex?.getX(i) ?? i
       const b = sourceIndex?.getX(i + 1) ?? i + 1
       const c = sourceIndex?.getX(i + 2) ?? i + 2
@@ -101,7 +94,7 @@ export function* splitWaterAtIceLineSteps(geometry: BufferGeometry, line: number
     side.setIndex(indices)
     return side
   }
-  return { ice: yield* makeSide(true), water: yield* makeSide(false) }
+  return { ice: makeSide(true), water: makeSide(false) }
 }
 
 /**
@@ -135,14 +128,10 @@ export class AlpineIceGround {
 
   clear(): void { this.cells.clear() }
 
-  add(geometry: BufferGeometry): void { finishSteps(this.addSteps(geometry)) }
-
-  /** `add` in steps, for ice replaced in play (#1034). */
-  *addSteps(geometry: BufferGeometry): Steps<void> {
+  add(geometry: BufferGeometry): void {
     const p = geometry.getAttribute('position')
     const index = geometry.getIndex()
     for (let i = 0; i < (index?.count ?? p.count); i += 3) {
-      if (i % 768 === 0) yield
       const a = index?.getX(i) ?? i, b = index?.getX(i + 1) ?? i + 1, c = index?.getX(i + 2) ?? i + 2
       const ax = p.getX(a), ay = p.getY(a), az = p.getZ(a)
       const bx = p.getX(b), bz = p.getZ(b), cx = p.getX(c), cz = p.getZ(c)
@@ -188,17 +177,6 @@ export class AlpineIceGround {
   }
 }
 
-/** Every frozen surface's own ground as one: the highest ice at a point. */
-export function highestIce(grounds: readonly AlpineIceGround[], x: number, z: number, normal?: Vector3): number {
-  let top = -Infinity, best: AlpineIceGround | null = null
-  for (const ground of grounds) {
-    const y = ground.heightAt(x, z)
-    if (y > top) { top = y; best = ground }
-  }
-  if (best && normal) best.heightAt(x, z, normal)
-  return top
-}
-
 /** Metres a stream's ice passes below a frozen lake's, so the two never share a depth. */
 export const STREAM_TUCK = 0.05
 
@@ -213,7 +191,7 @@ export const STREAM_TUCK = 0.05
  * Returns false when nothing of the stream is left.
  */
 export function tuckStreamIce(
-  stream: BufferGeometry, lakes: Pick<AlpineIceGround, 'empty' | 'heightAt'>, ground: { heightAt(x: number, z: number): number }, within: number,
+  stream: BufferGeometry, lakes: AlpineIceGround, ground: { heightAt(x: number, z: number): number }, within: number,
 ): boolean {
   if (lakes.empty) return true
   const p = stream.getAttribute('position')

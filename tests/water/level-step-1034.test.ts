@@ -1,7 +1,7 @@
 // #1034: a graphics level step in play rebuilt every water surface in one frame, and the new meshes
 // built their shaders again: a phone froze for half a second. The bugs this catches: all the water
 // replaced in one frame, a mesh thrown away (its shader goes with it), water that ends up different
-// from the same level entered afresh, and ice whose collider or ground is lost on the way.
+// from the same level entered afresh, and ice that moves or is replaced under a vehicle standing on it.
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -77,6 +77,10 @@ describe('water across a graphics level step', () => {
       const shaped = () => new Map(inside(water).meshes.map(({ mesh }) => [mesh, mesh.geometry]))
       const rings = [...(inside(water).clip?.group.children ?? [])]
       const first = [...shaped().keys()]
+      // What a vehicle stands on: the ice, its collider and nothing else of the water.
+      const ice = () => inside(water).meshes.filter(m => m.collider).map(m => [m.collider, m.mesh.geometry])
+      const stoodOn = ice()
+      if (planet === 'alpine') expect(stoodOn.length).toBeGreaterThan(1)
       for (const level of [3, 1]) {
         setLevel(level)
         let frames = 0, replaced = 0
@@ -85,7 +89,8 @@ describe('water across a graphics level step', () => {
           water.update()
           water.renderUpdate(1 / 60)
           const changed = [...shaped()].filter(([mesh, geometry]) => before.has(mesh) && before.get(mesh) !== geometry).length
-          expect(changed).toBeLessThanOrEqual(2) // one river's ice and its water, which share an edge
+          expect(changed).toBeLessThanOrEqual(1)
+          expect(ice().every(([collider, geometry], i) => collider === stoodOn[i]?.[0] && geometry === stoodOn[i][1])).toBe(true)
           replaced += changed
           expect(++frames).toBeLessThan(20_000)
         } while (inside(water).levelJob)
@@ -108,8 +113,8 @@ describe('water across a graphics level step', () => {
     try {
       const start = drawn(water, world, sampler)
       setLevel(1)
-      // One surface a frame at most, and this world has twelve bodies: still under way however fast the machine.
-      for (let i = 0; i < 6; i++) water.update()
+      // One surface a frame at most, after the sea's rings and the spray: still under way however fast the machine.
+      for (let i = 0; i < 3; i++) water.update()
       expect(inside(water).levelJob).not.toBeNull()
       setLevel(4)
       water.prepareClimb()

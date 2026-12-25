@@ -1,5 +1,4 @@
 import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
-import { type Steps, finishSteps } from '../../core/steps'
 import { ZONE_WIND } from './elevationZones'
 import type { HeightSampler } from './sampler'
 
@@ -128,11 +127,6 @@ export function iceShoreAttribute(count: number): BufferAttribute {
 }
 
 export function bakeIceShore(geometry: BufferGeometry, ground?: HeightSampler) {
-  finishSteps(iceShoreSteps(geometry, ground))
-}
-
-/** `bakeIceShore` in steps, for ice replaced in play (#1034). */
-export function* iceShoreSteps(geometry: BufferGeometry, ground?: HeightSampler): Steps<void> {
   const p = geometry.getAttribute('position')
   const shore = iceShoreAttribute(p.count)
   if (ground && p.count) {
@@ -142,10 +136,7 @@ export function* iceShoreSteps(geometry: BufferGeometry, ground?: HeightSampler)
     const radius = Math.hypot(p.getX(p.count - 1) - p.getX(0), p.getZ(p.count - 1) - p.getZ(0))
     const reach = Math.max(SHORE_REACH, Math.min(radius * 0.45, 24))
     const field = new IceShore(ground, p.getY(0), reach)
-    for (let i = 0; i < p.count; i++) {
-      if (i % 64 === 0) yield
-      field.write(shore, i, p.getX(i), p.getZ(i), p.getY(i))
-    }
+    for (let i = 0; i < p.count; i++) field.write(shore, i, p.getX(i), p.getZ(i), p.getY(i))
   }
   geometry.setAttribute('iceShore', shore)
 }
