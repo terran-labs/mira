@@ -322,7 +322,7 @@ async function readRecord({ root, out, state, memory, start }) {
   const told = rescue?.closed, marked = Boolean(places && told?.places === places.length && statSync(join(out, 'local-rescue-skip.txt')).ctimeMs < record.treesAt)
   if (rescued && places && !marked) problems.push({ source: 'the closed places', text: 'No commit on this disk was compared with GitHub: the worktrees have not been read since the list of closed places was made or changed.' })
   record.shut = places?.length || told?.places ? { places: places?.length ?? told.places, ...(marked && { commits: told.commits, files: told.files, copies: told.copies ?? 0, withCopies: told.withCopies ?? 0, fileCopies: told.fileCopies ?? 0 }) } : null
-  record.scratched = told?.scratched?.length ? { count: told.scratched.length, names: marked ? told.scratched : null } : null
+  record.scratched = told?.scratched?.length ?? 0
   record.compared = marked
   const uncompared = (error) => {
     record.compared = false

@@ -46,9 +46,10 @@ export const firstLine = (d, now = Date.now()) => (now - (d.waiting ?? 0) < DEFA
 
 /**
  * Work branches that are closed only because a scratch worktree stood on them: nobody saves them, pushes them or shows them
- * red. "I want it to shout the day it does" (the coordinator, 24 December 2026), so it comes before everything else.
+ * red. "I want it to shout the day it does" (the coordinator, 24 December 2026), so it comes before everything else. Only
+ * how many: the rescue's own output names them.
  */
-export const scratchedText = ({ count, names }) => `${count} work branch${count > 1 ? 'es' : ''} with commits on this Mac only that nobody saves${names ? `: ${names.join(', ')}` : ', not named here'}. `
+export const scratchedText = (count) => `${count} work branch${count > 1 ? 'es' : ''} with commits on this Mac only that nobody saves, named by the local rescue. `
 
 /** What was on one disk only before the rule started, and until when it does not count. */
 export const backlogText = (b) => `Not counted until ${when(b.until)}: ${rowsOf(b)} on one disk only from before the start. With commits, waiting for a push or a decision to drop them: ${b.push}. Files only, waiting for the backup: ${b.backup}.`
