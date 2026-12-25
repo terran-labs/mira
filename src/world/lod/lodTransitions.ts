@@ -37,7 +37,7 @@ export const lodHysteresis = defineParam({
 
 /**
  * Texels across the baked picture of each tall plant. A phone changes to it at 32 m, where it stands about
- * 210 pixels tall. Read when the plants are baked: with the world, and when the quality profile changes.
+ * 210 pixels tall. Read when the plants are baked: when the world is entered, and when its land is rebuilt.
  * Here and not with the plants, whose code loads after the saved settings have been read.
  */
 export const fireFarDots = defineParam({

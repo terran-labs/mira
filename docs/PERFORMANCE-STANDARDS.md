@@ -428,7 +428,12 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   through its change, on the phone page on an Apple desktop chip, 24 December 2026 (#1158): with
   the read inside the choice, half of those pixels were lost, with softened edges
   (`alphaToCoverage`) on or off. With the read outside the choice none were lost, and none with
-  the mask in `maskNode`. That comparison has not been run on a phone.
+  the mask in `maskNode`. That comparison has not been run on a phone. The mask in the opacity has a
+  fault of its own where the picture has several samples a pixel, by default a desktop at Minimal:
+  the softening takes the pattern for an edge at every pixel. A Tropic tree fern at Minimal
+  (4 samples) turned see-through halfway through its change and stayed solid with the mask in
+  `maskNode`; at Low (no samples) both stayed solid (desktop films, Apple M3 Ultra, 25 December
+  2026, #1015).
 - **The shadow is chosen apart from the drawn level.** The drawn level never casts it.
 - **Edges thin out.** Where a kind ends with distance, its instances fade one by one across a
   band. No stand appears at a line.

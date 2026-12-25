@@ -13,7 +13,9 @@
  * opacity, and never let it choose whether a leaf's cutout texture is read. The pines did both
  * (#1158): the texture was read inside a per-pixel `select`, half the pixels that should have
  * stayed were lost, and a tree turned see-through part way through its change. With the mask
- * here, or the read outside the choice, none were lost.
+ * here, or the read outside the choice, none were lost. In the opacity the pattern is also taken
+ * for an edge at every pixel by alphaToCoverage. At Minimal on desktop, with 4 samples, that alone
+ * made a tree fern see-through halfway through its change (#1015).
  */
 import type { Node } from 'three/webgpu'
 import { ditherThreshold } from '../terrain/conifers/coniferImpostor'

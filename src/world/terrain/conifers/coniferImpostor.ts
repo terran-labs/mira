@@ -60,15 +60,23 @@ export interface ImpostorAtlas {
   rows: number
   frame: number
   /**
-   * Baked soft (bakeImpostors `fill`): alpha is the share of a texel the plant covers, and colour, normal
-   * and lights are stored times that share, so what is read is divided by it.
+   * Baked soft (bakeImpostors): alpha is the share of a texel the plant covers, and colour, normal and lights
+   * are stored times that share, so what is read is divided by it. Its outer views are level (viewAt).
    */
   soft?: boolean
   bakeMs: number
   dispose(): void
 }
 
-/** Direction for a hemi-octahedral cell centre (cx, cy in 0..1). */
+/**
+ * Where view `i` of a row looks, 0 to 1 across the hemi-octahedral map. A soft atlas has its outer views at the
+ * map's rim, level with the plant. A driver looks at a tall plant from its own height or from below, and the
+ * lowest views used to look down on it by 8 degrees or more: a conifer stood lower and fuller in its picture than
+ * in its shape, and a cycad's cone, hidden by its leaves in the shape, stood open (issue 1015).
+ */
+const viewAt = (i: number, soft: boolean) => soft ? i / (IMPOSTOR_GRID - 1) : (i + 0.5) / IMPOSTOR_GRID
+
+/** Direction for a place on the hemi-octahedral map (cx, cy in 0..1). */
 export function hemiOctDecode(cx: number, cy: number): THREE.Vector3 {
   const u = cx * 2 - 1, v = cy * 2 - 1
   const px = (u + v) / 2, pz = (u - v) / 2
@@ -155,13 +163,12 @@ const SOFT_ROWS = 2
  * so the tree's widest reach from its trunk line holds it from every direction.
  * `lights`, 0 to 1 per fragment, goes into the normal atlas's alpha for a plant with small lights of its
  * own; without it that alpha repeats the coverage.
- * `fill`, a number for each variant, asks for a soft bake. Read once a texel, a leaf is there or it is not:
- * enlarged, as on a phone standing close to the change, every lone texel is a crumb and every missed one a
- * hole (issue 1015). A soft bake draws each frame SOFT_READS times as large into a scratch and takes the
- * mean. The number is the gain on that coverage which holds the picture's area at the mesh's.
+ * `soft`: read once a texel, a leaf is there or it is not. Enlarged, as on a phone standing close to the
+ * change, every lone texel is a crumb and every missed one a hole (issue 1015). A soft bake draws each frame
+ * SOFT_READS times as large into a scratch and takes the mean, and its outer views are level (viewAt).
  */
 export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
-  frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>, fill?: readonly number[]): ImpostorAtlas {
+  frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>, soft = false): ImpostorAtlas {
   const t0 = performance.now()
   const n = IMPOSTOR_GRID
   // Two rows of blocks for up to eight variants, three for up to twelve and four beyond, keeping the
@@ -172,7 +179,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const width = cols * n * frame, height = rows * n * frame
   const make = (srgb: boolean) => {
     // Depth is only for drawing the plants. A soft bake draws them in its scratch, so the depth goes with that.
-    const target = new THREE.RenderTarget(width, height, { depthBuffer: !fill, generateMipmaps: true })
+    const target = new THREE.RenderTarget(width, height, { depthBuffer: !soft, generateMipmaps: true })
     target.texture.minFilter = THREE.LinearMipmapLinearFilter
     target.texture.magFilter = THREE.LinearFilter
     if (srgb) target.texture.colorSpace = THREE.SRGBColorSpace
@@ -216,7 +223,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const meshes: THREE.InstancedMesh[] = []
   /** Each mesh's variant and the first of the `rowsEach` rows of frames it draws. */
   const parts: { mesh: THREE.InstancedMesh; variant: number; from: number }[] = []
-  const rowsEach = fill ? SOFT_ROWS : n
+  const rowsEach = soft ? SOFT_ROWS : n
   geometries.forEach((geometry, i) => {
     geometry.computeBoundingBox()
     const box = geometry.boundingBox!
@@ -236,7 +243,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     for (let from = 0; from < n; from += rowsEach) {
       const mesh = new THREE.InstancedMesh(geometry, colour, n * rowsEach)
       for (let fy = from; fy < from + rowsEach; fy++) for (let fx = 0; fx < n; fx++) {
-        const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
+        const d = hemiOctDecode(viewAt(fx, soft), viewAt(fy, soft))
         const { right, up } = frameBasis(d)
         // Rows of the rotation are the frame's right, up and view: the view direction maps to +z.
         basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
@@ -262,12 +269,12 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const autoClear = renderer.autoClear
   try {
     renderer.autoClear = true
-    if (fill) {
+    if (soft) {
       // Black with no alpha adds nothing, so the mean of a scratch block is the plant's colour times its share.
       renderer.setClearColor(0x000000, 0)
-      softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame, fill)
+      softBake(renderer, colorTarget, true, scene, camera, parts, variants, frame)
       for (const mesh of meshes) mesh.material = normals
-      softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame, fill)
+      softBake(renderer, normalTarget, false, scene, camera, parts, variants, frame)
     } else {
       // Clear colour is the mean foliage tone so filtered edges never pull in black.
       renderer.setClearColor(0x2c4630, 0)
@@ -280,7 +287,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     }
     // Only for an atlas that holds an upright tree, the same switch as the anisotropy above: every
     // other atlas (the firs before redwoods, fire flora) keeps the texels it has always had.
-    if (!fill && upright?.some(Boolean)) {
+    if (!soft && upright?.some(Boolean)) {
       spreadEdges(renderer, colorTarget, true)
       spreadEdges(renderer, normalTarget, false)
     }
@@ -298,7 +305,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     normals.dispose()
   }
   return {
-    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, soft: !!fill, bakeMs: performance.now() - t0,
+    color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, soft, bakeMs: performance.now() - t0,
     dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },
   }
 }
@@ -308,13 +315,12 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
  * then the mean of each block of it into the atlas. The scratch and the depth it needs live only for the bake.
  */
 function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, scene: THREE.Scene, camera: THREE.OrthographicCamera,
-  parts: readonly { mesh: THREE.InstancedMesh; variant: number; from: number }[], variants: readonly ImpostorVariant[], frame: number, fill: readonly number[]): void {
+  parts: readonly { mesh: THREE.InstancedMesh; variant: number; from: number }[], variants: readonly ImpostorVariant[], frame: number): void {
   const n = IMPOSTOR_GRID, wide = n * frame, high = SOFT_ROWS * frame
   const scratch = new THREE.RenderTarget(wide * SOFT_READS, high * SOFT_READS, { depthBuffer: true, generateMipmaps: false })
   scratch.texture.name = 'Impostor soft bake'
   // The same encoding as the target. It is undone when read, so the mean is taken of light.
   if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
-  const gain = uniform(1)
   const mean = new THREE.NodeMaterial()
   mean.name = 'Impostor soft bake mean'
   mean.depthTest = false
@@ -324,7 +330,7 @@ function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, sr
   const at = vec2(uv().x, uv().y.oneMinus()), dx = 1 / scratch.width, dy = 1 / scratch.height
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const read = (x: number, y: number): any => texture(scratch.texture, at.add(vec2(x * dx, y * dy)))
-  mean.fragmentNode = read(-1, -1).add(read(1, -1)).add(read(-1, 1)).add(read(1, 1)).mul(0.25).mul(gain)
+  mean.fragmentNode = read(-1, -1).add(read(1, -1)).add(read(-1, 1)).add(read(1, 1)).mul(0.25)
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(wide, high), mean)
   quad.frustumCulled = false
   const flat = new THREE.Scene()
@@ -339,7 +345,6 @@ function softBake(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, sr
       renderer.autoClear = true
       renderer.setRenderTarget(scratch)
       renderer.render(scene, close)
-      gain.value = fill[variant]
       quad.position.set(left + wide / 2, bottom + high / 2, 0)
       // The blocks share one target: only the first may clear it.
       renderer.autoClear = k === 0
@@ -427,12 +432,13 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * trees.coniferImpostorViews in the quality table).
  * `keep` is true where the impostor may draw a pixel and false where its mesh has it, for a forest
  * that hands over on a clock (`lod/lodFadeNode.ts`) and not over the `near` band.
- * `own` is the light a plant gives and lets through by its own rule, from its baked lights, its colour and its
- * share of leaf. It stands in for the needles' light, so the picture answers the sun as its mesh does. No read
- * beyond the two pictures' own. Such a plant is also held up at night as its near shape is (`holdPlantAtNight`).
+ * `own` is the light a plant gives and lets through by its own rule, from its baked lights, its colour, its
+ * share of leaf and its variant's number. It stands in for the needles' light, so the picture answers the sun as
+ * its mesh does. No read beyond the two pictures' own, and the number shares the tint's pixel input: a browser
+ * allows 16. Such a plant is also held up at night as its near shape is (`holdPlantAtNight`).
  */
 export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniforms, views: 2 | 3 = 3, keep?: THREE.Node<'bool'>,
-  own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
+  own?: (lights: THREE.Node<'float'>, colour: THREE.Node<'vec3'>, leaf: THREE.Node<'float'>, variant: THREE.Node<'float'>) => THREE.Node<'vec3'>): THREE.MeshStandardNodeMaterial {
   const n = IMPOSTOR_GRID
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.82, metalness: 0, side: THREE.DoubleSide })
   material.name = 'Conifer impostors'
@@ -468,7 +474,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const fade = varyingProperty('float', 'vImpostorFade')
   const yawV = varyingProperty('float', 'vImpostorYaw')
   const coverageGain = varyingProperty('float', 'vImpostorCoverage')
-  const tint = varyingProperty('float', 'vImpostorTint')
+  const tinted = varyingProperty('vec2', 'vImpostorTint')
+  const tint = tinted.x
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
@@ -489,9 +496,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     d.y.assign(max(d.y, 0.02))
     const sum = abs(d.x).add(d.y).add(abs(d.z))
     const px = d.x.div(sum), pz = d.z.div(sum)
-    // Continuous grid position, cell centres at whole numbers; the quad of four cells round
+    // Continuous grid position, each view (viewAt) at a whole number; the quad of four cells round
     // it splits into two triangles, and the one it falls in names three views and weights.
-    const g = clamp(vec2(px.add(pz).add(1).mul(0.5), px.sub(pz).add(1).mul(0.5)).mul(n).sub(0.5), 0, n - 1).toVar()
+    const place = vec2(px.add(pz).add(1).mul(0.5), px.sub(pz).add(1).mul(0.5))
+    const g = clamp(atlas.soft ? place.mul(n - 1) : place.mul(n).sub(0.5), 0, n - 1).toVar()
     const c0 = clamp(g.floor(), 0, n - 2), f = g.sub(c0).clamp(0, 1)
     const upper = f.x.add(f.y).greaterThan(1)
     const cellA = upper.select(c0.add(vec2(1, 1)), c0)
@@ -540,7 +548,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
     fade.assign(clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
     yawV.assign(yaw)
-    tint.assign(form.w)
+    tinted.assign(vec2(form.w, form.z))
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
@@ -583,7 +591,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (own) {
-    material.emissiveNode = own(normalTex.a, albedo, normalTex.z)
+    material.emissiveNode = own(normalTex.a, albedo, normalTex.z, tinted.y)
     useLeafLighting(material, normalTex.z)
     holdPlantAtNight(material, normalTex.z)
   } else useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
