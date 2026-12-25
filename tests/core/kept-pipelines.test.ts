@@ -113,6 +113,13 @@ describe('a second visit', () => {
     expect(visit(async () => backend(table), 'build-2').kept.has('2-0', 'alpine')).toBe(false)
   })
 
+  it('is kept on a phone that is never idle, before the player has gone again', async () => {
+    vi.stubGlobal('requestIdleCallback', (fn: () => void, { timeout }: { timeout: number }) => setTimeout(fn, timeout))
+    const table: Table = new Map(), world = Array.from({ length: 60 }, (_, i): [string, string] => [`thing${i}`, `let x = ${i}.0;`])
+    await enter(visit(async () => backend(table)), 'alpine', world)
+    expect((await enter(visit(async () => backend(table)), 'alpine', world)).report).toMatchObject({ from: 'own', handed: 60, wasted: [] })
+  })
+
   it('hands over nothing once the way in is over', async () => {
     const table: Table = new Map()
     await enter(visit(async () => backend(table)))

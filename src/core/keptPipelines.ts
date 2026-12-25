@@ -79,6 +79,9 @@ const COVERED_SLICE_MS = 8
 const MARK = 'mira.keptPipelines'
 /** Leave the first seconds of play alone before the new texts are sent to the worker. */
 const SAVE_AFTER_MS = 6000
+/** Then send them in slices this long. A phone busy with every frame is never idle, so a slice waits this long at most. */
+const SAVE_SLICE_MS = 2
+const SAVE_WAIT_MS = 250
 
 const deviceLine = (device: DeviceLike): string => {
   const i = device.adapterInfo
@@ -314,17 +317,17 @@ export class KeptPipelines {
     if (this.worker) this.keep(level, planet, [...wanted], report)
   }
 
-  /** Send the new texts one idle slice at a time, then the list. */
+  /** Send the new texts a short slice at a time, then the list. One text a slice took minutes on a phone that is never idle. */
   private keep(level: string, planet: string, wanted: Row[], report: KeptReport): void {
-    const idle = (work: () => void) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(work, { timeout: 2000 }); else setTimeout(work, 50) }
+    const idle = (work: () => void) => { if (typeof requestIdleCallback === 'function') requestIdleCallback(work, { timeout: SAVE_WAIT_MS }); else setTimeout(work, 50) }
     const texts = [...new Set(wanted.flatMap(r => r.fs ? [r.vs, r.fs] : [r.vs]))].filter(t => !t.known)
     let i = 0
     const next = () => {
-      const text = texts[i++]
-      if (text) {
+      const start = performance.now()
+      while (i < texts.length) {
+        const text = texts[i++]
         this.post({ type: 'text', ref: text.ref, code: text.code })
-        idle(next)
-        return
+        if (performance.now() - start >= SAVE_SLICE_MS) { idle(next); return }
       }
       this.saving = { report, texts }
       this.post({ type: 'save', level, planet, rows: wanted.map(r => ({ label: r.label, vs: r.vs.ref, fs: r.fs?.ref ?? '', layouts: r.layouts, state: r.state, ms: Math.round(r.ms) })) })
