@@ -281,7 +281,7 @@ export const ANIMALS: readonly Animal[] = [
   icy('penguin', 'Penguin', 'Penguin 0.0', ice => ice.plan().files[0].period, { mill: 'Looking about', wait: 'Waiting', dither: 'Dithering', file: 'Walking', slide: 'Sliding' }),
   icy('penguin-swimming', 'Penguin, crossing open water', 'Lead penguin 0.0', () => 450, { mill: 'Looking about', queue: 'Queueing', file: 'Walking', swim: 'Swimming', porpoise: 'Leaping' }, { swim: 'under', porpoise: 'top' }),
   icy('weddell-seal', 'Weddell seal', 'Weddell seal 0', ice => ice.plan().seals[0].period, { lounge: 'Looking about', doze: 'Dozing', hitch: 'Hitching along', roll: 'Rolling over', scratch: 'Scratching', arch: 'Arching', yawn: 'Yawning' }),
-  icy('arctic-fox', 'Arctic fox', 'Arctic fox 0.0', ice => ice.plan().files[ice.plan().foxes[0].file].period, { rest: 'Resting', trail: 'Walking', trot: 'Trotting', listen: 'Listening', leap: 'Leaping', play: 'Playing', shake: 'Shaking' }),
+  icy('arctic-fox', 'Arctic fox', 'Arctic fox 0.0', ice => ice.plan().files[ice.plan().foxes[0].file].period, { rest: 'Resting', curl: 'Asleep', trail: 'Walking', trot: 'Trotting', listen: 'Listening', leap: 'Leaping', play: 'Playing', shake: 'Shaking' }),
   icy('narwhal', 'Narwhal', 'Narwhal 0', () => 600, { travel: 'Swimming', breathe: 'Breathing', rest: 'Resting', tusk: 'Crossing tusks' }, { travel: 'under', breathe: 'top', rest: 'under', tusk: 'under' }, 'water'),
   icy('narwhal-calf', 'Narwhal, calf', 'Narwhal 3', () => 600, { travel: 'Swimming', breathe: 'Breathing', rest: 'Resting', tusk: 'Crossing tusks' }, { travel: 'under', breathe: 'top', rest: 'under', tusk: 'under' }, 'water'),
   bird('golden-eagle', 'Golden eagle', 'Golden eagle', 0),
