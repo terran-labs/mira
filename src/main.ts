@@ -83,11 +83,12 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { type createTerrain, terrainSteps } from './world'
+import { beginWorldAtStart, type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 import * as planets from './world/planets'
+import { holdTerrainPbrPacks } from './world/terrain/pbrTerrainPacks'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
@@ -204,7 +205,7 @@ async function main(): Promise<void> {
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
-  const firstWorld = new FirstWorld()
+  const firstWorld = new FirstWorld(beginWorldAtStart)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -276,6 +277,12 @@ async function main(): Promise<void> {
     else if (!pause.paused && !document.hidden) game.resume(true)
   }
   const forgeVisit = query.has('forge') && shell.openForgeLink(lobbyAddress)
+  // A resumed game or ?autoplay=1 goes straight in; anything else waits in the lobby, where nobody
+  // has chosen the world built behind it yet: its ground pack waits for the entry (#926).
+  const entersAtOnce = !forgeVisit && !localView && (Boolean(saved) || query.has('autoplay'))
+  if (!entersAtOnce) holdTerrainPbrPacks()
+  // A world drawn at random is only a proposal, which the room may replace: its files wait for the engine.
+  if (entersAtOnce && source !== 'fresh') beginWorldAtStart()
   shell.onNewWorldForMe = createNewWorldForMe({ roomURL: room => universes.roomURL(room), navigate: navigateToUniverse, claim: createPublicWorld })
   if (lobbyTwinsEnabled()) {
     shell.onPrivateTwin = (recipe, world) => navigateToUniverse(privateTwinURL(recipe, world, room => universes.roomURL(room)))
@@ -1015,7 +1022,7 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && !localView && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (entersAtOnce && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
