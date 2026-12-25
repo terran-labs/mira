@@ -161,7 +161,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
     height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
   })), springPlants)
-  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, ground, masked), { field: new LodField(MIRE_LOD, lobes.length), reach: CROWN, masked }, physics.floraSprings) : null
+  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, ground, masked), { field: new LodField(MIRE_LOD, lobes.length), masked }, physics.floraSprings) : null
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5

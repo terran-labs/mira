@@ -131,7 +131,7 @@ for (const kind of ['ripple', 'catcher'] as const) {
     const { bed, b } = await spawn(Math.PI / 2, pad ? 4.8 : 14.1)
     const scene = new T.Scene(), world = bed.game.world, springs = new SpringFlora(world, 1024)
     const site = { kind, x: pad ? -2.65 : -1.95, y: 0, z: 0, scale: 1, yaw: 0, radius: pad ? 5.3 : 10 }
-    const grove = lobeGrove(scene, [site], 1024, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, 1), reach: 4.2, masked: false }, springs)
+    const grove = lobeGrove(scene, [site], 1024, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, 1), masked: false }, springs)
     const draw = () => grove.update(FIXED_DT, site, 111)
     const step = () => springs.step(b.body, FIXED_DT, undefined, () => b.getWaterWheels())
     try {
@@ -179,11 +179,25 @@ for (const kind of ['ripple', 'catcher'] as const) {
     }
   })
 
+  // A tree so large that it never got past its near or middle shape spent the far one's savings.
+  it(kind + ' shows all three shapes before the plants end', () => {
+    const scene = new T.Scene(), site = { kind, x: 0, y: 0, z: 0, scale: 1.06, yaw: 0, radius: pad ? 5.3 : 10 }
+    const grove = lobeGrove(scene, [site], 4096, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, 1), masked: true })
+    // Under a small view the reaches and the end both shorten; this is the default, long one.
+    const end = 210, seen = new Set<number>()
+    for (let d = end * .8; d > 1; d--) {
+      grove.update(lodFadeSeconds.value, { x: d, y: 0, z: 0 }, end)
+      seen.add(grove.field.level[0])
+    }
+    expect([...seen]).toEqual([2, 1, 0])
+    grove.dispose()
+  })
+
   // The trunk and the cups are separate meshes. If they changed apart, cups would stand on a
   // trunk that is not there yet.
   it(kind + ' hands over its trunk and every cup together', () => {
     const scene = new T.Scene(), site = { kind, x: 0, y: 0, z: 0, scale: 1, yaw: 0, radius: pad ? 5.3 : 10 }
-    const grove = lobeGrove(scene, [site], 4096, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, 1), reach: 4.2, masked: true })
+    const grove = lobeGrove(scene, [site], 4096, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, 1), masked: true })
     const item = grove.items[0], n = item.leaves.length, dt = lodFadeSeconds.value / 4
     grove.update(dt, { x: 1, y: 0, z: 0 }, 1e4)
     const eye = { x: MIRE_LOD.reaches()[0] * item.size * 1.3, y: 0, z: 0 }

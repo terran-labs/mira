@@ -28,10 +28,13 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
 /**
  * The Ripple Pads and Rain Catchers. A plant is one trunk and several cups, each in a mesh of its
  * own, and `field` holds one level for the whole plant, so the two change shape together.
- * `reach` is the size in metres that the field's reaches are stated for.
+ *
+ * A plant's size for its level is its own scale: what shows in a change of shape is a leaf, and
+ * a leaf of either kind is about 4 m at its widest, close to the crown (4.2 m) the reaches are stated for.
+ * Measured by the whole tree, a Rain Catcher kept its near shape to 100 m and never reached its far one.
  */
 export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
-  { field, reach, masked }: { field: LodField; reach: number; masked: boolean }, springs?: SpringFlora) {
+  { field, masked }: { field: LodField; masked: boolean }, springs?: SpringFlora) {
   const meshes: LodLevelMesh[] = []
   function batch(name: string, geometry: T.BufferGeometry, capacity: number) {
     const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked })
@@ -79,7 +82,7 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         return batch(name + ' base', trunk, plants.length)
       })
       return plants.map(p => ({
-        p, base, cups, bounds, size: bounds.radius * p.scale / reach, x: p.x, z: p.z, d: 0,
+        p, base, cups, bounds, size: p.scale, x: p.x, z: p.z, d: 0,
         leaves: forks.map(fork => attachLobe(p, fork, shape(fork.pitch), springs)),
       }))
     })
