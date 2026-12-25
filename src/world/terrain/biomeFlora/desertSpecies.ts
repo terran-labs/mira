@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { rng } from '../noise'
 import { tile } from './biomeFloraAtlas'
 import { sunvaultFan, sunvaultWood } from './sunvaultShapes'
+import { dawnBlade, dawnStamen } from './dawnwheelShapes'
 
 export const species = ['Sunvault', 'Ember Harp', 'Dawnwheel', 'Windbells'] as const
 export type Species = typeof species[number]
@@ -80,6 +81,10 @@ export function grow(name: Species, lod: Tier, seed: number) {
       joints.push([n, p.sub(near).normalize(), share])
     }
   }
+  function blade(w: number, h: number, region: number, sample: Sample) {
+    if (name === 'Dawnwheel' && lod !== 0) return dawnBlade(lod, region, sample, vertex, faces)
+    patch(w, h, region, sample)
+  }
   function drop(p: T.Vector3, r: number, h: number, color: number, glow: number) {
     patch(detail(7, 4, 3), detail(5, 3, 2), tile.silk, (u, t) => [
       radial(p, tau * u, r * sin(PI * t) ** .72, h * (t - .5)),
@@ -88,7 +93,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
   }
   function leaf(p: T.Vector3, a: number, reach: number, width: number, lift: number,
     arch: number, twist: number, from: number, to: number, glow: number, region: number, w: number, h: number, heart = 0, veins = 0) {
-    patch(w, h, region, (u, t) => {
+    blade(w, h, region, (u, t) => {
       const s = 2 * u - 1, fan = region === tile.fan
       const bell = sin(PI * t)
       const spread = width * (fan ? 1 : .022 + bell ** .7 * (.69 + .58 * t))
@@ -102,9 +107,9 @@ export function grow(name: Species, lod: Tier, seed: number) {
     })
   }
   function flower(center: T.Vector3, scale: number, big: boolean) {
-    const layers = big ? detail(3, 3, 1) : detail(2, 1, 1)
+    const layers = big ? 3 : detail(2, 1, 1)
     for (let j = 0; j < layers; j++) {
-      const count = big ? detail(13, 10, 8) : detail(8, 6, 4)
+      const count = big ? 13 : detail(8, 6, 4)
       for (let i = 0; i < count; i++) {
         const a = tau * i / count + j * golden
         const r = scale * (1 - .25 * j)
@@ -115,11 +120,14 @@ export function grow(name: Species, lod: Tier, seed: number) {
       }
     }
     drop(center.clone().add(new V(0, .47 * scale, 0)), scale * .27, scale * 1.14, 0xffe873, 0xff970e)
-    if (big && lod === 0) for (let i = 0; i < 16; i++) {
+    if (big) for (let i = 0; i < 16; i++) {
       const a = i * golden
       const style = (t: number) => radial(center, a, .29 * scale * t ** 2, scale * (1.09 + .15 * sin(a * 4)) * t)
-      limb(style, () => .012, 3, 5, 0xff9c18, 0xffec94, 0, 0xff8604)
-      drop(style(1), .033, .105, 0xffda42, 0xffce56)
+      if (lod !== 0) dawnStamen(lod, a, style, vertex, faces)
+      else {
+        limb(style, () => .012, 3, 5, 0xff9c18, 0xffec94, 0, 0xff8604)
+        drop(style(1), .033, .105, 0xffda42, 0xffce56)
+      }
     }
   }
 
@@ -186,7 +194,7 @@ export function grow(name: Species, lod: Tier, seed: number) {
     limb(t => new V(0, 1.39 * t - .14, 0), t => .13 + .12 * (1 - t),
       detail(14, 8, 4), detail(6, 3, 2), 0x0a3336, 0x30877c, 5, 0, BODY)
     for (let j = 0; j < 3; j++) {
-      const count = detail(14, 11, 8)
+      const count = 14
       for (let i = 0; i < count; i++) {
         const a = i * tau / count + golden * j
         leaf(radial(root, a, .02, .18 + .11 * j), a, 2.04 - j * .42, .42 - .054 * j,
