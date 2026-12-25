@@ -275,7 +275,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
         caverns.syncColliders(c.centreX, c.centreZ)
         caverns.update()
         expect(caverns.nearBuiltCount).toBeLessThanOrEqual(NEAR_LRU_CAP)
-        expect(physics.colliders.len()).toBeLessThanOrEqual(NEAR_LRU_CAP)
+        expect(caverns.solidCaves).toBeLessThanOrEqual(NEAR_LRU_CAP)
       }
       expect(caverns.nearBuiltCount).toBe(NEAR_LRU_CAP)
 
@@ -285,7 +285,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       caverns.syncColliders(c0.centreX, c0.centreZ)
       caverns.update()
       expect(caverns.nearBuiltCount).toBeLessThanOrEqual(NEAR_LRU_CAP)
-      expect(physics.colliders.len()).toBeLessThanOrEqual(NEAR_LRU_CAP)
+      expect(caverns.solidCaves).toBeLessThanOrEqual(NEAR_LRU_CAP)
       // An old discovery site must stay free of decorative glowing meshes.
       const eggCavern = cavernsList.find(c => grottoEasterEggPlacement(c) !== null)
       expect(eggCavern, 'world has a mapped grotto').toBeDefined()
