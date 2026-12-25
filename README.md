@@ -80,6 +80,8 @@ npm run dev
 
 Open the printed address; the Vite plugin runs a local room server alongside it so multiple browser tabs share one room. New visits default to Flat glass (65% tint) and unlock Liquid glass (25% tint) at Medium graphics or higher.
 
+To have a car driven through any link with real keys, with eight pictures and a report of errors, late builds and long frames: `node tools/real-drive.mjs LINK OUT`.
+
 ## Diagnostics
 
 Mira can be taken apart from its address bar. Each switch below is a query parameter that
