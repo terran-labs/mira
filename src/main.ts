@@ -631,6 +631,7 @@ async function main(): Promise<void> {
       const next = swapper.swap(kind, config, pose, {
         wasHeld,
         isHeld: vehicle => materialize.isHeld(vehicle),
+        entryView: vehicle => camera.beginEntryView(vehicle),
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
       if (next !== previous) void materialize.begin(next, swapper.arrivalOptions(next, pose))

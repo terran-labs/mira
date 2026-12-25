@@ -4,14 +4,20 @@ import type { MiraBuggy } from '../MiraBuggy'
 import type { Vehicle } from '../Vehicle'
 import type { ReyRig } from './ReyRig'
 import { BuggyClimb } from './buggyClimb'
+import { reyEntryCamera } from './params'
 import { TRANSFER_SECONDS } from './omegaTransfer'
 
-type Presentation = { isHeld(vehicle: Vehicle): boolean; permitted(): boolean }
+type Presentation = {
+  isHeld(vehicle: Vehicle): boolean
+  permitted(): boolean
+  entryView?(vehicle: Vehicle): ((phase: number) => void) | undefined
+}
 
 /** The cached walking rig stays with the driver until the next swap. Mount
  * only after materialization has finished scanning the car's own surfaces. */
 export class BuggyDriver {
   private climb?: BuggyClimb
+  private frame?: (phase: number) => void
   private finished = false
   private elapsed = 0
   private settled = 0
@@ -78,9 +84,11 @@ export class BuggyDriver {
       this.climb = new BuggyClimb(rig, entry, this.animate ? [left, right] : [0, 0])
       this.elapsed = 0
       entry.open(this.animate)
+      if (this.animate && reyEntryCamera.value) this.frame = presentation.entryView?.(car)
     }
     const t = this.animate ? Math.min(1, this.elapsed / TRANSFER_SECONDS) : 1
     this.climb.pose(t, dt)
+    this.frame?.(reyEntryCamera.value ? t : 1)
     if (t === 1) {
       entry.open(false)
       this.finished = true
@@ -95,6 +103,7 @@ export class BuggyDriver {
   detach(): void {
     const { rig, climb } = this
     if (!climb) return
+    this.frame?.(1)
     climb.entry.open(false)
     this.home.add(rig.object)
     rig.object.position.copy(this.position)

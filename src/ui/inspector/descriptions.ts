@@ -160,6 +160,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'rey.weave': 'Show the fine threads up close. The seams and creases stay visible when this is off.',
   'rey.amberGlow': 'Set the light inside the amber as Rey breathes after dusk. Daylight keeps the stone unlit.',
   'rey.fingerCurl': 'How far Rey curls his fingers when his hands are free. His grip and wave stay the same.',
+  'rey.entryCamera': 'Bring the camera beside the Buggy while Rey climbs in. Look, zoom or drive to take it back.',
   'rey.turnLead': 'How far Rey looks into a turn before his shoulders follow.',
   'rey.passRange': 'How close a rider must pass for Rey to glance back while walking.',
   'rey.passPause': 'Give Rey a few quiet seconds between glances at passing riders.',
