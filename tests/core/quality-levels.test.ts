@@ -15,14 +15,14 @@ const store = (seed: Record<string, string> = {}): Store => {
   return { entries, getItem: k => entries.get(k) ?? null, setItem: (k, v) => { entries.set(k, v) }, removeItem: k => { entries.delete(k) } }
 }
 const metrics = (frameMs: number, fresh = 0) => ({ frameMs, fps: 1000 / frameMs, physicsMs: 1, drawCalls: 100, triangles: 1000, firstFrameMs: 1, pipelinesLive: 10, pipelinesFresh: fresh })
-interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none' }
+interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none'; userAgent?: string }
 /** A controller on a stubbed browser. `adapter` shapes what the WebGPU probe finds. */
 async function boot(device: Device = {}) {
   const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = []
   vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
   vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
   const gpu = device.adapter === 'none' ? undefined : { requestAdapter: async () => ({ isFallbackAdapter: device.adapter === 'fallback', limits: { maxTextureDimension2D: 16384 } }) }
-  vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
+  vi.stubGlobal('navigator', { userAgent: device.userAgent ?? 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
   vi.stubGlobal('location', { search: device.search ?? '' })
   const c = new QualityController()
   await c.initialize()
@@ -278,6 +278,49 @@ describe('choosing the starting level', () => {
     expect(session.entries.get(LOAD_KEY)).toBe('4')
     play(c, 100); expect(session.entries.has(LOAD_KEY)).toBe(false)
     c.dispose()
+  })
+  describe('after an automatic drop (#1226)', () => {
+    const PHONE = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+    const saved = (local: Store) => JSON.parse(local.entries.get(STATE_KEY)!)
+    const state = (level: number, more = {}) => store({ [STATE_KEY]: JSON.stringify({ level, auto: true, pinned: false, overrides: {}, dropped: true, ...more }) })
+    const slow = (c: QualityController, to: number) => { for (let i = 0; i < 60 && c.getQualityState().level > to; i++) play(c, 10_000, 45) }
+    const start = async (device: Device) => { const { c } = await boot({ adapter: 'available', ...device }); const { level } = c.getQualityState(); c.dispose(); return level }
+
+    it('brings a phone that ran hot once back to its normal start, one level a visit', async () => {
+      const first = await boot({ adapter: 'available', userAgent: PHONE }), local = first.local
+      expect(first.c.getQualityState().level).toBe(2)
+      slow(first.c, 0); expect(saved(local)).toMatchObject({ level: 0, dropped: true })
+      first.c.dispose()
+      expect(await start({ local, userAgent: PHONE })).toBe(1)
+      expect(await start({ local, userAgent: PHONE })).toBe(2)
+      expect(saved(local)).not.toHaveProperty('dropped')
+      expect(await start({ local, userAgent: PHONE })).toBe(2)
+    })
+    it('never starts a phone that is always slow above its normal start', async () => {
+      const local = store()
+      for (let visit = 0; visit < 3; visit++) {
+        const { c } = await boot({ adapter: 'available', local, userAgent: PHONE })
+        expect(c.getQualityState().level).toBe(2)
+        slow(c, 1); expect(saved(local)).toMatchObject({ level: 1, dropped: true }); c.dispose()
+      }
+    })
+    it('leaves a load that never finished, and every later visit, at the lower level', async () => {
+      const local = state(1)
+      expect(await start({ local, userAgent: PHONE, session: store({ [LOAD_KEY]: '2' }) })).toBe(1)
+      expect(await start({ local, userAgent: PHONE })).toBe(1)
+    })
+    it('leaves a level the player chose after a drop, and one held with Auto off', async () => {
+      const { c, local } = await boot({ adapter: 'available', userAgent: PHONE })
+      slow(c, 1); c.setLevel(1); c.setAuto(true); c.dispose()
+      expect(await start({ local, userAgent: PHONE })).toBe(1)
+      expect(await start({ local: state(1, { auto: false }), userAgent: PHONE })).toBe(1)
+      expect(await start({ local: state(1, { pinned: true }), userAgent: PHONE })).toBe(1)
+    })
+    it('goes no higher than the start this graphics stack allows', async () => {
+      expect(await start({ local: state(0), adapter: 'fallback' })).toBe(0)
+      expect(await start({ local: state(1), adapter: 'none' })).toBe(2)
+      expect(await start({ local: state(2) })).toBe(3)
+    })
   })
   it('takes a level from the address for one page load without saving it', async () => {
     const { c, local } = await boot({ adapter: 'available', search: '?gfx=1' })
