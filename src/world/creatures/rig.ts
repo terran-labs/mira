@@ -268,7 +268,10 @@ function placeLeg(leg: LegJoints, spec: LegSpec, fold: number, up: THREE.Vector3
   // A knee that is allowed to lock snaps as it opens again: it starts to lean just before that.
   if (alive) raise(spec.cannon, .995 * reach, UP, fold)
   else for (let lean = .3; ; lean += .175) if (leanTo(Math.min(1, lean), spec.cannon, UP, fold) <= reach || lean >= 1) break
-  bendTo(spec, pole.set(spec.fore ? -1 : 1, 0, 0))
+  // A knee bends square to its leg, in the plane of the animal's flank. Straight ahead would do for a leg that hangs, but
+  // one held out level would find its knee on the other side as it passes: a cub's hind leg as it comes down off its mother.
+  const side = spec.fore ? -1 : 1
+  bendTo(spec, alive ? pole.set(side * (hip.y - joint.y), side * (joint.x - hip.x), 0) : pole.set(side, 0, 0))
   aim(leg.upper, hip, knee)
   aim(leg.lower, knee, joint)
   aim(leg.cannon, joint, ankle)
