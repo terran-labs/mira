@@ -255,12 +255,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const frostW = biomeA.y.mul(inside).toVar()
         If(frostW.greaterThan(0.001), () => {
           const chips = fastNoise3(p.mul(2.6)).toVar()
-          const fault = fastNoise3(p.mul(.73)).add(chips.mul(.22)).toVar()
-          const seam = float(1).sub(smoothstep(.008, .05, abs(fault)))
+          // Long, gently dipping ice sheets. Fine fractures stop at the
+          // snow line rather than stretching across the floor.
+          const layer = fastNoise3(p.mul(vec3(.106, .45, .13))).add(chips.mul(.064)).toVar()
+          const seam = float(1).sub(smoothstep(.002, .019, abs(layer))).mul(veinPatch)
           const ledge = smoothstep(.53, .95, ny)
-          const glass = mix(vec3(.13, .23, .31), vec3(.49, .76, .92), smoothstep(-.4, .27, fault))
+          const glass = mix(vec3(.27, .42, .54), vec3(.36, .55, .69), smoothstep(-.42, .45, layer))
           const snow = vec3(.78, .87, .94).mul(chips.mul(.12).add(.94))
-          const relief = mix(glass.add(seam.mul(.18)), snow, ledge).mul(stoneGain)
+          const relief = mix(glass.add(seam.mul(.11)), snow, ledge).mul(stoneGain)
           rockCol.assign(mix(rockCol, relief, frostW.mul(.91)))
         })
       })
