@@ -29,6 +29,8 @@ export interface BirdPose {
   grip: number
   /** 0 upright perched stance .. 1 body horizontal (about to take off, or flying). */
   level: number
+  /** Leg compression over planted feet, before pushing off and just after landing. */
+  crouch?: number
   /** Stride phase for hopping or walking on the ground (ravens), radians; ignored unless legs is 1. */
   stride: number
   /** 0 beak closed .. 1 open (a call, or a raven holding a stick). */
