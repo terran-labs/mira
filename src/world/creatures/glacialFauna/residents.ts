@@ -1,0 +1,285 @@
+/**
+ * Glacial's residents (#1012): who lives here, where each one is at a moment on the room clock, and
+ * the little each does about a person or a vehicle. No drawing: `index.ts` puts bodies on these
+ * poses, and the tests drive a vehicle at them here without a renderer.
+ *
+ * Everybody follows a round planned once from the seed and the ground (`creatures/plan.ts`), so
+ * every player and every late joiner sees the same Yeti on the same footfall with nothing sent.
+ * The only things decided from what a client sees are the two short trips every ground animal has
+ * (`creatures/visit.ts`): a young one walking over to look at somebody who has waited quietly, and
+ * a standing animal taking a few paces aside for a vehicle passing close and fast, then coming
+ * back. Both are walked at less than the animal's own walking pace, over the same walkable ground
+ * its round was planned on. A walking animal carries on walking. There is no other reaction and no
+ * faster gait to react with (owner, 18 December 2026: "Animals should never show fear").
+ */
+import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_NEAR, YETI_WALKERS } from '../../../../shared/creatureEvents'
+import { wrapDelta } from '../../../../shared/wrap'
+import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
+import { buildGrid, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
+import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
+import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
+import type { WorldPerson } from '../../people'
+import type { TerrainData } from '../../terrain/generate'
+import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import type { WorldPlant } from '../plantClearance'
+import type { HeightSampler } from '../../terrain/sampler'
+import { bearGroup, BEAR_FAMILIES } from './bearFamily'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomes, fishingHole, iceOrLand, reachable, surveyResidents, yetiHome, type ResidentHome } from './habitat'
+import { campRound, localRound } from './yetiRound'
+import { atFire, gatheringSites, nearbySites, type YetiGathering } from './yetiLife'
+import { yetiGroup } from './yetiSpecies'
+import { campClearing } from '../../yetiCamp/life/site'
+
+export interface ResidentPlans {
+  /** The family's home, and each bear group's, where the ground allowed one. */
+  yeti?: ResidentHome
+  /** The camp, chosen once for the whole cast and the family. */
+  gathering?: YetiGathering
+  /** Whole-family rest in the group clock, including a stopped evening. */
+  campRest?: { arrive: number; leave: number }
+  syncCamp?: () => void
+  bears: (ResidentHome | undefined)[]
+  /** One plan per room record key. A group with no home is present and empty, so indices hold. */
+  yetiPlan: CreaturePlan
+  bearPlan: CreaturePlan
+  /** Where each bear group fishes, by group. */
+  holes: ({ stop: number; x: number; z: number } | undefined)[]
+}
+
+const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], members: [], cycle: 60, phase: 0 })
+
+/** Plan everyone. Pure: the same world and settings give the same residents on every client. */
+export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
+  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
+  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint)): ResidentPlans {
+  const survey = surveyResidents(data, sampler, clear, plants)
+  const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
+  const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
+  const world = survey.worldAt(false)
+  if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
+  let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
+  if (yeti) {
+    const clearSite = campClearing(data.size, plants)
+    const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
+    let local: YetiGathering | undefined, original = true
+    // If a plant displaces the old camp, every alternative must pass
+    // the extra car access and footpath checks, even at the same stop.
+    const accept = (site: YetiGathering) => {
+      if (clearSite(site)) return true
+      original = false
+      return false
+    }
+    for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
+      const reachableByCar = accessible(site)
+      if (!original && !reachableByCar) continue
+      round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
+      if (round) { gathering = site; break }
+      if (reachableByCar) local = site
+      original = false
+    }
+    if (!round) {
+      let attempts = 0
+      // A route search plans ten walkers. Bound the extra work at entry.
+      for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
+        if (!clearSite(site) || !accessible(site)) continue
+        local ??= site
+        if (!clearRound) continue
+        round = campRound(yeti, site, data.size, undefined, world.ground)
+        if (round) { gathering = site; break }
+        if (++attempts === 2) break
+      }
+      if (!round && !local) {
+        const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
+        for (const { site } of nearbySites(data.seed, yeti, world, data, 'outer')) {
+          const { x, z } = site.hearth
+          if (!clearSite(site) || !accessible(site) || !reachable(survey.reach, data.size, x, z)) continue
+          if (survey.apart(x, z, pad.x, pad.z) <= RESIDENT_PAD_CLEAR ||
+            bears.some(b => b && survey.apart(x, z, b.x, b.z) <= BEAR_FROM_YETI)) continue
+          // This family lives at the fire. Centre its clock, drawing range
+          // and steps aside here, within the clearing we checked for plants.
+          yeti.x = x
+          yeti.z = z
+          yeti.kind = 'open'
+          yeti.spec = yetiGroup(site.hearth, linger)
+          yeti.group.grid = buildGrid(world, { ...yeti.spec, home: { x, z, radius: 10 } })
+          local = site
+          break
+        }
+      }
+      if (!round && local) {
+        gathering = { ...local, local: true }
+        round = localRound(yeti, gathering, data.size)
+      }
+    }
+  }
+  return {
+    yeti, bears, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
+    bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
+    holes: bears.map(home => home && fishingHole(sampler, home.group)),
+  }
+}
+
+/** One resident who walks a round. */
+export interface Resident extends CreatureTripState {
+  kind: 'yeti' | 'bear'
+  plan: CreaturePlan
+  planKey: number
+  group: number
+  index: number
+  member: CreatureMember
+  pose: CreaturePose
+  /** The ground it walks: the land, and for a bear the top of the sea ice too. */
+  ground: CreatureGround
+  /** The one of its group who walks over to a patient visitor. */
+  curious: boolean
+  /** What it is doing at the place it is at or heading for. */
+  activity: CreatureActivity
+  /** How alert a visit has it, 0 to 1, or -1 on its round; and how playful its greeting is. */
+  visiting: number
+  play: number
+  /** The times before which it will not consider another visit, or another step aside. */
+  settled?: number
+  aside?: number
+  /** Set by whoever draws it: false while it may not leave its seat (a carrier whose child is down). */
+  free: boolean
+}
+
+/** How fast each vehicle is going and how long it has been unhurried, by id. */
+interface Calm { x: number; z: number; ax: number; az: number; since: number; speed: number; seen: number }
+
+export class Residents {
+  readonly all: Resident[] = []
+  readonly yeti: Resident[] = []
+  readonly bears: Resident[] = []
+  private readonly calm = new Map<number, Calm>()
+  private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
+
+  constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
+    const land: CreatureGround = (x, z) => sampler.heightAt(x, z)
+    const ice: CreatureGround = (x, z) => iceOrLand(sampler.heightAt(x, z))
+    const add = (kind: Resident['kind'], plan: CreaturePlan, planKey: number, group: number, ground: CreatureGround, curious: number) => {
+      for (const [index, member] of plan.groups[group].members.entries()) {
+        const one: Resident = {
+          kind, plan, planKey, group, index, member, ground, curious: index === curious, activity: 'look',
+          pose: newCreaturePose(member.spec.species.legs.length), visiting: -1, play: 0, free: true,
+        }
+        this.all.push(one)
+        ;(kind === 'yeti' ? this.yeti : this.bears).push(one)
+      }
+    }
+    // The child who walks fourth in the file is the curious one; among the bears, the first cub.
+    add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
+    if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
+      throw new Error('Glacial residents outnumber their room record shape')
+    }
+  }
+
+  private dx(from: number, to: number): number { return this.wrapSize > 0 ? wrapDelta(from, to, this.wrapSize) : to - from }
+  private dist(ax: number, az: number, bx: number, bz: number): number { return Math.hypot(this.dx(ax, bx), this.dx(az, bz)) }
+
+  /** How fast vehicle `id` has been going, averaged over a quarter second, m/s. */
+  speedOf(id: number): number { return this.calm.get(id)?.speed ?? 0 }
+  /** Seconds vehicle `id` has stayed within a metre of where it stopped. */
+  parkedFor(id: number, now: number): number { const c = this.calm.get(id); return c ? now - c.since : 0 }
+
+  /** Note where every vehicle is this frame. `now` is any clock in seconds that only moves forward. */
+  watch(vehicles: readonly WorldPerson[], now: number, dt: number): void {
+    for (const person of vehicles) {
+      if (!Number.isFinite(person.x + person.z)) continue
+      const was = this.calm.get(person.id)
+      if (!was) { this.calm.set(person.id, { x: person.x, z: person.z, ax: person.x, az: person.z, since: now, speed: 0, seen: now }); continue }
+      was.seen = now
+      if (dt > 0 && dt < .6) was.speed += (this.dist(was.x, was.z, person.x, person.z) / dt - was.speed) * Math.min(1, dt * 4)
+      was.x = person.x; was.z = person.z
+      if (this.dist(was.ax, was.az, person.x, person.z) > 1) { was.ax = person.x; was.az = person.z; was.since = now }
+    }
+    if (this.calm.size > vehicles.length + 16) for (const [id, entry] of this.calm) if (now - entry.seen > 30) this.calm.delete(id)
+  }
+
+  /**
+   * Put one resident where it is at room time `shown`, and let it begin a visit or a step aside if
+   * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
+   */
+  advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
+    const { plan, planKey, group, index, pose, ground } = one
+    one.activity = creaturePose(plan, group, index, shown, ground, pose)
+    const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
+    if (byFire && !one.member.legs.length) {
+      one.activity = 'rest'
+      pose.since = pose.until = 60
+      pose.rest = 1
+      pose.graze = pose.look = 0
+    }
+    one.visiting = -1; one.play = 0
+    if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
+    const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
+    // A resident starts sitting down on return, even if its scheduled rest
+    // began minutes ago. Booking another trip must not erase that return
+    // while the resident is still settling into its seat.
+    const returned = one.trip && shown >= one.trip.end ? one.trip.end : one.tripEnd
+    if (returned !== undefined && shown >= returned && shown - returned < pose.since) {
+      pose.since = shown - returned
+      pose[one.activity] *= Math.min(1, pose.since / 1.6)
+    }
+    if (one.trip) {
+      const { start, out } = one.trip
+      const seated = pose[one.activity]
+      one.visiting = visitPose(herd, one.trip, shown, ground, pose)
+      // A resting cub or elder rises while drawing in its feet. visitPose clears
+      // the stop action at once, before the first step has even started.
+      const rise = out.pre + .25 * out.ramp
+      if (shown >= start && shown - start < rise) {
+        pose[one.activity] = seated * (1 - (shown - start) / rise)
+      }
+      if (one.visiting >= 0) one.play = visitPlay(one.trip, shown)
+      if (!frozen && shown >= one.trip.end) { one.tripEnd = one.trip.end; one.trip = undefined }
+    // A visit can start on a daytime walk. From the seats the direct
+    // route would cross the fire or another sitter, even by day.
+    } else if (!byFire && !frozen && one.curious && one.free && !pose.moving && pose.since > 2 && shown > (one.settled ?? 0)) {
+      const spare = creatureStanding(plan, group, index, shown, standing) - 3
+      let guest: WorldPerson | undefined, best = VISIT_FAR
+      if (spare > 9) for (const person of people) {
+        if (!Number.isFinite(person.x + person.z)) continue
+        if (agreeing && !agreeing.speaksFor(person.id)) continue
+        const d = this.dist(standing.x, standing.z, person.x, person.z)
+        if (d > VISIT_NEAR && d < best && this.parkedFor(person.id, now) > 3) { best = d; guest = person }
+      }
+      if (guest) {
+        const gx = standing.x + this.dx(standing.x, guest.x), gz = standing.z + this.dx(standing.z, guest.z)
+        // In a room the visit is proposed, and plays only once the room's record comes back.
+        let planned: boolean
+        // It stops wide of a parked vehicle's nose, where the driver can see it (visit.ts).
+        const parked = guest.heading === undefined ? undefined : { heading: guest.heading, hull: guest.hull }
+        if (agreeing) planned = Boolean(proposeCreatureTrip(plan, planKey, group, index, CREATURE_VISIT, shown, gx, gz, guest.id, parked))
+        else {
+          one.trip = planVisit(herd, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare, undefined, parked)
+          one.visitor = guest.id
+          planned = Boolean(one.trip)
+        }
+        one.settled = planned ? shown + spare : shown + 4
+      }
+    }
+    // Anyone standing makes room for a vehicle passing close and fast, at a walk, and takes no
+    // further notice of it. This is the whole of what a vehicle can make a resident do.
+    if (!frozen && !one.trip && one.free && !pose.moving && shown > (one.aside ?? 0)) for (const person of vehicles) {
+      if (!Number.isFinite(person.x + person.z)) continue
+      if (this.speedOf(person.id) < ASIDE_SPEED || this.dist(pose.x, pose.z, person.x, person.z) > ASIDE_NEAR) continue
+      if (agreeing && !agreeing.speaksFor(person.id)) continue
+      one.aside = shown + 6
+      const spare = creatureStanding(plan, group, index, shown, standing) - 3
+      if (spare > 5) {
+        const vx = standing.x + this.dx(standing.x, person.x), vz = standing.z + this.dx(standing.z, person.z)
+        // Played here even if the room refuses it, so the animal still makes room for this vehicle.
+        if (agreeing) one.pending = proposeCreatureTrip(plan, planKey, group, index, CREATURE_ASIDE, shown, vx, vz, person.id)
+        else one.trip = planStepAside(herd, index, standing, Math.ceil(shown * 2) / 2, vx, vz, spare)
+      }
+      one.visitor = undefined
+      break
+    }
+  }
+
+  dispose(): void { this.calm.clear(); this.all.length = this.yeti.length = this.bears.length = 0 }
+}

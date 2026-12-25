@@ -3,7 +3,7 @@ import { BANNER_RETIRE_MS, BANNER_REVEAL_MS, hologramMaskPosition } from '../../
 import { atmosphereTint, BiomeBanner } from '../../src/ui/galaxy/BiomeBanner'
 import {
   applyPublicRoomAvailability, fetchPublicRoomAvailability, fetchRecommendedPublicRooms, mergeRankedPublicRooms,
-  PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
+  linkedPublicSlot, PublicDirectoryCursorExpired, publicRoomRefreshTargets, rankedRoomJoinable, type RankedPublicRoom,
 } from '../../src/ui/galaxy/publicDirectory'
 
 function row(slot: number, patch: Partial<RankedPublicRoom> = {}): RankedPublicRoom {
@@ -48,6 +48,37 @@ describe('biome banner atmosphere tint', () => {
   })
 })
 
+// Bug it catches: the button of a visitor's link (?meet=) that promises an animal and leads to a land without it.
+describe("the button to a visitor's animals", () => {
+  it("names the first room of the planet's own public world that is not full, and never one a player made", () => {
+    const made = row(1025, { room: 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d', name: 'Somebody\u2019s' })
+    const full = row(1, { availableSeats: 0, joinable: false }), second = row(2)
+    const slot = (...rows: RankedPublicRoom[]) => linkedPublicSlot('public-alpine', rows)
+    expect([slot(), slot(made), slot(second)]).toEqual([1, 1, 1])
+    // A full room passes its visitors to the next, listed or not (server/registry.ts PublicSeats).
+    expect([slot(made, full, second), slot(full, made)]).toEqual([2, 2])
+  })
+
+  it('stands on the card with its line, first, and on no other card', () => {
+    vi.stubGlobal('document', { createElement: () => ({ dataset: {}, querySelector: () => ({ textContent: '' }) }) })
+    try {
+      const read = () => ({ textContent: '', hidden: false }), small = read(), guest = read()
+      const meet = { hidden: false, focus: vi.fn(), querySelector: () => small }, newWorld = { focus: vi.fn() }
+      const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
+        element: { ...paneSurface('biome-banner'), hidden: true }, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest, title: read(), suggestion: read(),
+        meet, newWorld, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion: { matches: true }, retirePane: vi.fn(), resetDirectory: vi.fn(), load: vi.fn(),
+        options: { close: vi.fn(), guest: (recipe: string) => recipe === 'ice' ? 'Polar bears live here.' : undefined, meetName: () => 'Glacial One' },
+      })
+      banner.show('ice')
+      expect([guest.hidden, guest.textContent, meet.hidden, small.textContent]).toEqual([false, 'Polar bears live here.', false, 'Glacial One'])
+      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 0])
+      banner.show('alpine')
+      expect([guest.hidden, guest.textContent, meet.hidden]).toEqual([true, '', true])
+      expect([meet.focus.mock.calls.length, newWorld.focus.mock.calls.length]).toEqual([1, 1])
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
 describe('biome banner directory', () => {
   afterEach(() => vi.unstubAllGlobals())
 
@@ -59,7 +90,7 @@ describe('biome banner directory', () => {
       const emptyHint = { hidden: true }
       const scroller = { scrollTop: 0, getBoundingClientRect: () => ({ top: 0 }) }
       const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-        element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller,
+        element: { hidden: false }, recipe: 'alpine', rows: [], emptyUntil: 0, emptyHint, scroller, meet: { hidden: true },
         options: { name: (room: RankedPublicRoom) => room.room },
         landscapeRail: { matches: false }, availableUntil: new Map(), controls: new Map(),
         visibleRooms: new Set(),
@@ -146,7 +177,7 @@ describe('biome banner directory', () => {
       cloneNode: vi.fn(() => outgoing), before: vi.fn(),
     }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts, story: read(), title: read(), suggestion: read(), newWorld: { focus },
+      element, facts, story: read(), guest: read(), title: read(), suggestion: read(), newWorld: { focus }, meet: { hidden: true },
       scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
@@ -219,8 +250,8 @@ describe('biome banner directory', () => {
     vi.stubGlobal('getComputedStyle', () => ({ opacity: '0', getPropertyValue: () => '' }))
     const element = { ...paneSurface('biome-banner'), hidden: true, animate, cloneNode: vi.fn(), before: vi.fn() }
     const banner: BiomeBanner = Object.assign(Object.create(BiomeBanner.prototype), {
-      element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), title: read(),
-      suggestion: read(), newWorld: { focus }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
+      element, facts: { replaceChildren: vi.fn(), append: vi.fn(), parentElement: { scrollTop: 0 } }, story: read(), guest: read(), title: read(),
+      suggestion: read(), newWorld: { focus }, meet: { hidden: true }, scrollBody: { scrollTop: 0 }, scroller: { scrollTop: 0 }, reducedMotion,
       resetDirectory: vi.fn(), load: vi.fn(), options: { close: vi.fn() },
     })
     let release: (() => void) | undefined

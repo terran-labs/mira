@@ -106,8 +106,8 @@ describe('UI formatting, gestures, chat, quality & nameplates edge-case audit', 
 
   it('drawShotWatermark handles non-finite dimensions and tiny 1x1 canvases without IndexSizeError', () => {
     const getImageData = vi.fn((_x: number, _y: number, w: number, h: number) => {
-      expect(w).toBeGreaterThanOrEqual(1)
-      expect(h).toBeGreaterThanOrEqual(1)
+      expect.soft(w).toBeGreaterThanOrEqual(1)
+      expect.soft(h).toBeGreaterThanOrEqual(1)
       return { data: new Uint8ClampedArray(w * h * 4) }
     })
     const ctx = {

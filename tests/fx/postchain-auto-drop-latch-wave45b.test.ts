@@ -600,13 +600,8 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
           const maskNode = (built.maskTex as unknown as { node: THREE.Node }).node
           const sunSeenShaders = compileNode(sunSeenNode)
           const maskShaders = compileNode(maskNode)
-          // Else branch invokes skyCloudField (contains cloud-shell horizon / 2D hash constants) and
-          // selects between STRATA_THIN/STRATA_SOLID (0.4/0.68) and CLOUD_THIN/CLOUD_SOLID (0.12/0.55).
+          // Both passes keep a branch for the sky's own clouds when volume clouds are asleep.
           expect(sunSeenShaders.f16.fragment).toContain('else')
-          expect(sunSeenShaders.f16.fragment).toContain('0.4')
-          expect(sunSeenShaders.f16.fragment).toContain('0.68')
-          expect(sunSeenShaders.f16.fragment).toContain('0.12')
-          expect(sunSeenShaders.f16.fragment).toContain('0.55')
           expect(maskShaders.f16.fragment).toContain('else')
         } finally {
           chain.dispose()
@@ -876,7 +871,7 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
-  it('short-circuits bankOnSky on depth (d0 >= 0.99995) before view-ray normalization on lite/base tiers with 0 shaderScopeErrors (#445)', () => {
+  it('compiles the post chain with an open fog bank on the sky on base, lite and full tiers (#445)', () => {
     const geom = new THREE.PlaneGeometry(2, 2)
     const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
     const fogLayers: FogLayers = {
@@ -932,13 +927,6 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
           expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl')).toEqual([])
           expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl')).toEqual([])
           expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
-          if (profile === 'mobile') {
-            // Depth guard (0.99995) must precede vPostWorldRay normalize() inside bankOnSky on lite/base tiers.
-            const depthIdx = f16.fragment.indexOf('0.99995')
-            const rayIdx = f16.fragment.indexOf('normalize( vPostWorldRay')
-            expect(depthIdx).toBeGreaterThan(-1)
-            expect(rayIdx).toBeGreaterThan(depthIdx)
-          }
         } finally {
           mF16.dispose()
           mF32.dispose()

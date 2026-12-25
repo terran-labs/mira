@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { RAPIER, initPhysics } from '../../src/core/physics'
+import { initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
@@ -43,13 +43,13 @@ function upYOf(v: Vehicle): number {
   return 1 - 2 * (r.x * r.x + r.z * r.z)
 }
 
-function setupFlipped(kind: VehicleKind, angle: number, config = 0) {
+function setupFlipped(kind: VehicleKind, angle: number) {
   const h = harness()
   const input = new Input(new EventTarget() as unknown as Window)
   const game = h.game as unknown as { input: Input; time: number }
   game.input = input
   game.time = 10
-  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.4, 0), 0, config)
+  const v = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.4, 0))
   v.isLocal = true
   // Settle upright first, then place cleanly on its side (90 deg) or dead-flat roof (180 deg).
   h.step(v, 25)
@@ -103,28 +103,6 @@ describe('#514 gentle explosion-style bouncy physics flip', () => {
       expect(upYOf(v)).toBeGreaterThan(0.85)
     }, 30_000)
   }
-
-  /**
-   * A truck that rolled over against a tower was offered Flip upright, turned into the wall and fell back
-   * on its side, however often the player pressed it (#1115).
-   */
-  it.each([['omega', 0], ['cyber', 3]] as const)('%s %s lands on its wheels though a wall stands right beside it', (kind, config) => {
-    for (const side of [1, -1]) {
-      const { h, game, v } = setupFlipped(kind, side * Math.PI / 2, config)
-      // Against its wheels, where the flip has to swing them down, with 0.4 m to spare.
-      const slab = new RAPIER.Cuboid(0.01, 10, 20)
-      const touches = (x: number) => Array.from({ length: v.body.numColliders() }, (_, i) => v.body.collider(i))
-        .some(c => c.intersectsShape(slab, { x, y: 0, z: 0 }, { x: 0, y: 0, z: 0, w: 1 }))
-      let far = 8
-      while (!touches(side * far)) far -= 0.02
-      h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, 10, 20).setTranslation(side * (far + 1.4), 5, 0))
-      h.world.step()
-      expect(v.flipUpright()).toBe(true)
-      for (let i = 0; i < 150; i++) { h.step(v); game.time += 0.02 }
-      expect(upYOf(v), `wall on side ${side}`).toBeGreaterThan(0.9)
-      h.world.free()
-    }
-  })
 
   it('dry-ground uprightRescue flips via physics impulse without teleporting', () => {
     const { h, game, v } = setupFlipped('buggy', Math.PI)

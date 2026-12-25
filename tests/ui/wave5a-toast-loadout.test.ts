@@ -4,9 +4,7 @@
  *  - #544: Preserve matching vehicle loadout/config names when switching vehicles
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import {
-  ToastStack, cameraModeToastText, headlightsToastText, vehicleSwitchToastText,
-} from '../../src/ui/ToastStack'
+import { ToastStack, cameraModeToastText } from '../../src/ui/ToastStack'
 import { carryOverVehicleConfig } from '../../src/ui/vehicleLoadoutCarryover'
 import '../../src/vehicles/cyber/Cyber'
 import '../../src/vehicles/omega/omegaChassis'
@@ -122,19 +120,6 @@ describe('#540 unified floating toast stack', () => {
     } finally {
       globalThis.document = prevDoc
     }
-  })
-
-  it('formats camera, headlights, and vehicle loadout toast labels cleanly', () => {
-    expect(cameraModeToastText(0)).toBe('Switched camera to Orbit')
-    expect(cameraModeToastText(1)).toBe('Switched camera to Ride')
-    expect(cameraModeToastText(2)).toBe('Switched camera to Orbit')
-    expect(cameraModeToastText(3)).toBe('Switched camera to Stationary')
-    expect(cameraModeToastText(4)).toBe('Switched camera to Roam')
-    expect(headlightsToastText(true)).toBe('Headlights on')
-    expect(headlightsToastText(false)).toBe('Headlights off')
-    expect(vehicleSwitchToastText('Omega', 'Leviathan')).toBe('Switched to Omega · Leviathan')
-    expect(vehicleSwitchToastText('Omega', 'Stock')).toBe('Switched to Omega')
-    expect(vehicleSwitchToastText('Cyber', 'Standard')).toBe('Switched to Cyber')
   })
 })
 

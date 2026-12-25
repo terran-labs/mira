@@ -7,7 +7,6 @@
  * - #496: AlienSkyMesh (skyY-anchored twilight/iceHalo/haze) & seaShieldOpenSoft compile cleanly in
  *   WGSL & GLSL, lava seas never activate water seaShield, and Obsidian fog/Rayleigh are restrained.
  */
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { float, pass, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
@@ -21,7 +20,6 @@ import { lampPoseFor } from '../../src/vehicles/effects/lamps'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { seaShieldOpenSoft } from '../../src/world/water/seaShield'
 import { skyBankFactor } from '../../src/world/weather/unifiedFog'
-import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 describe('#508 froxel headlight stability and underwater beam clipping', () => {
@@ -130,11 +128,6 @@ describe('#509 cloud silhouettes and dense-atmosphere capping', () => {
       }
     })
   }
-
-  it('caps atmosphere > 1 on low-deck cloud density in cloudStrata.ts', () => {
-    const strata = readFileSync(new URL('../../src/fx/post/cloudStrata.ts', import.meta.url), 'utf8')
-    expect(strata).toContain('s.density = clouds.density * atmoCap * postCloudVal')
-  })
 })
 
 describe('#496 curved horizon anchoring, lava sea shield guard, and Obsidian fog', () => {
@@ -169,14 +162,4 @@ describe('#496 curved horizon anchoring, lava sea shield guard, and Obsidian fog
       expect(shaderScopeErrors(bv, bf, lang)).toEqual([])
     })
   }
-
-  it('disables water seaShield on opaque lava seas and restrains Obsidian lavender haze/Rayleigh', () => {
-    const volc = readFileSync(new URL('../../src/world/terrain/volcanics.ts', import.meta.url), 'utf8')
-    expect(volc).toContain('setSeaShield(this.clip && !this.seaIsLava ? level : null)')
-
-    const obs = PLANET_WEATHER.obsidian
-    expect(Number(obs['weather.hazeDensity'])).toBeGreaterThan(0.0002)
-    expect(Number(obs['weather.hazeDensity'])).toBeLessThanOrEqual(0.0011)
-    expect(Number(obs['weather.aerialRayleigh'])).toBeLessThanOrEqual(0.3)
-  })
 })

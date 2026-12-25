@@ -1,0 +1,160 @@
+/** The Glacial family owns the walk and the seat plan. Only its camp is drawn here. */
+import * as THREE from 'three/webgpu'
+import { faunaRange, residentMid, residentNear, residentsOn } from '../../../shared/faunaParams'
+import { defineParam, sunSpatialScale } from '../../../shared/params'
+import { nearestImage } from '../../../shared/wrap'
+import { resolvedQualityProfile } from '../../core/quality'
+import { retire } from '../../core/retire'
+import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
+import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
+import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
+import { markStaticCurveTree } from '../curve'
+import { dayNow } from '../sky/dayCycle'
+import { hourWhere } from '../sky/hourWhere'
+import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
+import { sunAzimuth, sunTilt } from '../sky/skyParams'
+import { createCampFire } from './fire'
+import { hideGathering, showGathering } from './gathering'
+import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
+import { createCampObjects } from './objects'
+import { glacialDeclinationAt } from './sky'
+
+const fireLook = defineParam({
+  id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
+  scope: 'client', default: 2, min: 1, max: 3, step: 1,
+})
+type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
+const empty: Camp = { update() {}, dispose() {} }
+
+export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+  const home = family?.plans.yeti
+  const plan = family?.plans.gathering
+  if (!family || !home || !plan) return empty
+
+  const { hearth, approach, seed } = plan
+  const { size } = data
+  const mobile = resolvedQualityProfile() === 'mobile'
+  // Local +Z points out through the opening. Sample in the same basis used by
+  // the planner so the stones and the soles agree, including across a tile seam.
+  const ground = (x: number, z: number) => sampler.heightAt(
+    hearth.x + x * approach.z + z * approach.x,
+    hearth.z - x * approach.x + z * approach.z,
+  ) - hearth.y
+  const camp = new THREE.Group()
+  camp.name = 'Yeti camp'
+  camp.rotation.y = Math.atan2(approach.x, approach.z)
+  const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size,
+    surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
+  camp.add(objects.root, fire.root)
+  // The back wall sits nearly nine metres away, beyond the ring of seats.
+  fire.warm(objects.root, 13)
+  fire.warm(family.group)
+  markStaticCurveTree(camp)
+  game.scene.add(camp)
+
+  // Include hidden distance shapes in both covered draws. Swapping looks at
+  // the hearth only changes uniforms on materials prepared at entry.
+  const meshes: THREE.Mesh[] = []
+  camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+  const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
+  game.add?.(warm, 'Yeti camp warm-up')
+
+  const quiet = createYetiSpeechCue()
+  const frame = { plan, walkers: family.residents.yeti, active: false, level: 0 }
+  const emit = createYetiSpeechEmitter()
+  const mouth = new THREE.Vector3()
+  const sun: Vec3 = [0, 0, 0]
+  const place = { longitude: 0, latitude: 0 }
+  let previous = -Infinity, room = NaN, placed = false, disposed = false
+
+  const update = (seconds: number) => {
+    if (disposed) return
+    const eye = game.camera.position
+    if (!Number.isFinite(seconds) || !Number.isFinite(eye.x + eye.y + eye.z)) {
+      hideGathering(frame)
+      emit(quiet, null, 0)
+      return
+    }
+    const x = nearestImage(hearth.x, eye.x, size), z = nearestImage(hearth.z, eye.z, size)
+    // The light reads the hearth's world matrix before the renderer does.
+    // A fixed camp only needs this traversal on entry and across a map seam.
+    if (!placed || camp.position.x !== x || camp.position.z !== z) {
+      camp.position.set(x, hearth.y, z)
+      camp.updateMatrixWorld(true)
+      placed = true
+    }
+    const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
+    const reach = faunaRange.value
+    const campMargin = (mobile ? 450 : 800) * reach - distance
+    const visible = residentsOn.value > 0 && reach > 0 && campMargin > 0
+    if (!visible) {
+      hideGathering(frame)
+      if (camp.visible) {
+        camp.visible = false
+        fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
+        emit(quiet, null, 0)
+      }
+      return
+    }
+    camp.visible = true
+    fire.followSnow(x, z)
+
+    // The distant ember remains visible beyond the family's animation range.
+    // Its clock must keep running even when the resident poses are culled.
+    if (!Number.isFinite(room) || (!game.isPaused && seconds !== previous)) {
+      room = dayNow()
+      previous = seconds
+    }
+    const hour = hourWhere(hearth.x, size, room)
+    solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
+    sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, glacialDeclinationAt(room))
+    const night = nightAmount(sun[1])
+    const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
+    const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
+    objects.update(room, night, detail, look)
+    fire.update(room, night, detail, look)
+
+    const shown = family.shownSeconds
+    const state = family.gatheringState
+    if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {
+      hideGathering(frame)
+      emit(quiet, null, 0)
+      return
+    }
+    // A quiet or hidden speaker does not make the other seats empty.
+    const weight = gatheringWeight(hourWhere(home.x, size, shown))
+    frame.active = weight > 0 && state === 'present'
+    // The family can disappear before the fire, or the reverse when flying overhead.
+    frame.level = THREE.MathUtils.smoothstep(Math.min(family.gatheringMargin, campMargin), 0, 40)
+    showGathering(frame)
+    // The rig has already sampled this exchange for the hands and jaw.
+    const cue = family.speech
+    if (!cue || !frame.active) {
+      emit(quiet, null, 0)
+      return
+    }
+    const one = family.residents.yeti[cue.speaker]
+    const talking = one && !one.trip && !one.pose.moving &&
+      atFire(plan, cue.speaker, one.pose.x, one.pose.z) && family.mouth(cue.speaker, mouth)
+    emit(cue, talking ? mouth : null, weight)
+  }
+
+  update(0)
+  return {
+    update,
+    dispose() {
+      if (disposed) return
+      disposed = true
+      hideGathering(frame)
+      emit(quiet, null, 0)
+      game.remove?.(warm, false)
+      camp.removeFromParent()
+      retire(camp)
+      fire.dispose()
+      objects.dispose()
+      camp.clear()
+      meshes.length = 0
+    },
+  }
+}

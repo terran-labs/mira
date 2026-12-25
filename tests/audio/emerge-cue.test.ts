@@ -10,7 +10,7 @@ function fixture(zorb = false) {
     kind: 'buggy', zorbed: zorb, object: { position },
     zorb: { radius: zorb ? 1.5 : 0, collider: zorb ? { translation: () => position } : null },
     body: { isValid: () => true, translation: () => position, linvel: () => velocity },
-    wingsOpen: false, landedThisStep: false, landingImpact: 0, wheelsGrounded: 0,
+    wingsOpen: false, landedThisStep: false, landingImpact: 0, wheelsGrounded: 0, touchingSolid: () => false,
   }
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running', currentTime: 1 }, enabled: true, paused: false, local: vehicle,
@@ -56,7 +56,7 @@ describe('emerge cue', () => {
         isValid: () => false,
         linvel: () => { throw new Error('removed body read') },
       },
-      wingsOpen: false, landedThisStep: false, landingImpact: 0, wheelsGrounded: 0,
+      wingsOpen: false, landedThisStep: false, landingImpact: 0, wheelsGrounded: 0, touchingSolid: () => false,
     }
     const dispose = vi.fn(), disconnect = vi.fn()
     const audio = Object.assign(Object.create(GameAudio.prototype), {

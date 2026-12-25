@@ -340,6 +340,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     for (let i = 0; i < raw.length; i++) {
       const o = raw[i]
       if (!o.airOnly) gOut.push({ x: o.x, z: o.z, r: o.radius, r2: o.radius * o.radius })
+      if (o.groundOnly) continue
       const fr = o.radius + 14
       fOut.push({ x: o.x, z: o.z, r: fr, r2: fr * fr, topY: o.topY })
     }

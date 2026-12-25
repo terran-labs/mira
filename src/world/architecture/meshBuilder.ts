@@ -13,6 +13,7 @@
  *    and sealed biosphere dome exterior.
  */
 import * as THREE from 'three/webgpu'
+import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
@@ -20,6 +21,7 @@ import { ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
+import { emitShard } from './shardMesh'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -1470,7 +1472,7 @@ function emitSweepingArch(
   const pt = (lx: number, ly: number, lz: number): V3 => [
     x + lx * cosY + lz * sinY, y + ly, z - lx * sinY + lz * cosY,
   ]
-  const segs = lod === 0 ? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
+  const segs = lod === 0 ? a.arcSegments ?? 24 : lod === 1 ? 18 : lod === 2 ? 12 : 8
   for (let i = 0; i < segs; i++) {
     const t0 = i / segs, t1 = (i + 1) / segs
     const ang0 = Math.PI * (1 - t0), ang1 = Math.PI * (1 - t1)
@@ -2105,6 +2107,8 @@ function emitBasePrimitives(
       case 'minaret': emitMinaret(m, prim, lod, localGroundY); break
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
+      case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
+      case 'shard': emitShard(m, prim, lod, localGroundY); break
     }
   }
 }
@@ -2285,9 +2289,20 @@ export function splitCollider({ vertices, indices, solids = [] }: ColliderMeshDa
   }
   return {
     road: new Uint32Array(road), walls: new Uint32Array(walls),
-    solids: solids.map(([start, end]) =>
-      Float32Array.from({ length: (end - start) * 3 }, (_, k) => vertices[indices[start + Math.floor(k / 3)] * 3 + k % 3])),
+    solids: solids.map(([start, end]) => corners(vertices, indices.subarray(start, end))),
   }
+}
+
+/** The different corners of some faces. Every face brings its own copies, and a hull costs by the point. */
+function corners(vertices: Float32Array, indices: Uint32Array): Float32Array {
+  const found: number[] = []
+  for (const index of indices) {
+    const x = vertices[index * 3], y = vertices[index * 3 + 1], z = vertices[index * 3 + 2]
+    let k = 0
+    while (k < found.length && (found[k] !== x || found[k + 1] !== y || found[k + 2] !== z)) k += 3
+    if (k === found.length) found.push(x, y, z)
+  }
+  return new Float32Array(found)
 }
 
 /**
@@ -2317,14 +2332,19 @@ export function attachSpaceBaseCollider(
     .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Multiply)
     .setRestitution(0)
     .setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min))
-  const { vertices, guards } = built.collider, { road, walls, solids } = splitCollider(built.collider)
+  const { vertices, indices, guards, solids: pieces = [] } = built.collider, { road, walls, solids } = splitCollider(built.collider)
   const surface = ground(mesh(vertices, road))
   const others: RAPIER.Collider[] = []
-  if (walls.length) others.push(slippery(mesh(vertices, walls), GROUP_TERRAIN))
-  for (const points of solids) {
-    const hull = RAPIER.ColliderDesc.convexHull(points)
-    if (hull) others.push(ground(place(hull)))
-  }
+  let thin = walls
+  solids.forEach((points, i) => {
+    try {
+      others.push(ground(place(RAPIER.ColliderDesc.convexHull(points)!)))
+    } catch {
+      // Too flat to be solid: it still stands there, as a thin wall.
+      thin = new Uint32Array([...thin, ...indices.subarray(...pieces[i])])
+    }
+  })
+  if (thin.length) others.push(slippery(mesh(vertices, thin), GROUP_TERRAIN))
   if (guards) others.push(slippery(mesh(guards.vertices, guards.indices), GROUP_BASE_GUARD))
   companions.set(surface, others)
   return surface

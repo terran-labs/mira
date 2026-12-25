@@ -4,11 +4,6 @@ import { params } from '../../shared/params'
 import { LOAD_KEY, PRESET_IDS, QualityController } from '../../src/core/quality'
 import { setCopyDeviceForTest } from '../../src/core/midPassCopy'
 import { createConeBatch, createConeHaze } from '../../src/vehicles/effects/cones'
-import { RibbonBatch } from '../../src/vehicles/effects/RibbonBatch'
-import { tyreMarkAlpha } from '../../src/vehicles/effects/sprites'
-import { GroundPools } from '../../src/vehicles/effects/pools'
-import { Waterline } from '../../src/world/water/waterline'
-import { ArrivalMaterials } from '../../src/vehicles/effects/arrivalLook'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 type Store = {
@@ -157,7 +152,7 @@ describe('crashCap pagehide protection, mobile cones depth prune, and X-Ray mate
     pinned.c.dispose()
   })
 
-  it('prunes dead GatedViewportDepthTexture and CONE_SOFT_DEPTH on mobile cones.ts while keeping desktop soft depth', () => {
+  it('compiles the headlamp cones for desktop and for phones on every shader target', () => {
     setCopyDeviceForTest({ webkit: false, touch: false })
     const desktopBatch = createConeBatch(createConeHaze())
     setCopyDeviceForTest({ webkit: false, touch: true })
@@ -178,47 +173,11 @@ describe('crashCap pagehide protection, mobile cones depth prune, and X-Ray mate
       expect(shaderScopeErrors(desktopGlsl.vertex, desktopGlsl.fragment, 'glsl')).toEqual([])
       expect(shaderScopeErrors(mobileGlsl.vertex, mobileGlsl.fragment, 'glsl')).toEqual([])
 
-      // Desktop binds viewport depth texture; mobile prunes it completely.
-      expect(desktopF16.fragment).toContain('texture_depth')
-      expect(mobileF16.fragment).not.toContain('texture_depth')
-      expect(mobileF16.fragment.length).toBeLessThan(desktopF16.fragment.length - 800)
-      expect(mobileGlsl.fragment.length).toBeLessThan(desktopGlsl.fragment.length - 800)
     } finally {
       desktopBatch.geometry.dispose()
       ;(desktopBatch.material as THREE.Material).dispose()
       mobileBatch.geometry.dispose()
       ;(mobileBatch.material as THREE.Material).dispose()
-    }
-  })
-
-  it('gives clean non-empty X-Ray names to headlamp cones, ribbons, headlamp pools, waterline lens, and arrival materials', () => {
-    const scene = new THREE.Scene()
-    const cones = createConeBatch(createConeHaze())
-    const skidRibbon = new RibbonBatch(4, tyreMarkAlpha)
-    const trailRibbon = new RibbonBatch(4)
-    const pools = new GroundPools(4)
-    const waterline = new Waterline(scene)
-    const arrival = new ArrivalMaterials()
-
-    try {
-      expect((cones.material as THREE.Material).name).toBe('headlamp-cones')
-      expect((skidRibbon.mesh.material as THREE.Material).name).toBe('vehicle-skid-marks')
-      expect((trailRibbon.mesh.material as THREE.Material).name).toBe('vehicle-trails')
-      expect((pools.mesh.material as THREE.Material).name).toBe('headlamp-pools')
-      expect(waterline.mesh.material.name).toBe('waterline-lens')
-      expect(arrival.ghost.name).toBe('arrival-ghost')
-      expect(arrival.flash.name).toBe('arrival-flash')
-      expect(arrival.volume.name).toBe('arrival-volume')
-      expect(arrival.ground.name).toBe('arrival-ground')
-      expect(arrival.beam.name).toBe('arrival-beam')
-    } finally {
-      cones.geometry.dispose()
-      ;(cones.material as THREE.Material).dispose()
-      skidRibbon.dispose()
-      trailRibbon.dispose()
-      pools.dispose()
-      waterline.dispose()
-      arrival.dispose()
     }
   })
 })

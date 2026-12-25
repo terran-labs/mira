@@ -76,8 +76,8 @@ it.each(['tap', 'disable'])('warms one real look per frame and stops queued work
   const terrain = new Mesh(), vehicle = new Mesh()
   game.scene.add(terrain, vehicle)
   game.renderer.render.mockImplementation(() => {
-    expect(terrain.layers.mask).toBe(0)
-    expect(vehicle.layers.mask).not.toBe(0)
+    expect.soft(terrain.layers.mask).toBe(0)
+    expect.soft(vehicle.layers.mask).not.toBe(0)
   })
   const unrelated = vi.fn()
   game.systems = [{ warmCovered: unrelated }, {
@@ -302,7 +302,7 @@ it.each([true, false])('prepares every bot pose on the reachable reduced target 
     },
   }
   const arrivals = vi.fn((draw: () => void, destination?: number) => {
-    expect(destination).toBeUndefined()
+    expect.soft(destination).toBeUndefined()
     if (reduced) renders.push('arrivals')
     draw()
   })

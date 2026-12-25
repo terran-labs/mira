@@ -12,7 +12,8 @@
  */
 import { params, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
-import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed } from '../world/planets'
+import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
+import { noteNewerWorld } from './newerLink'
 import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, publicRecipeOf } from './publicWorlds'
@@ -22,6 +23,33 @@ import { canonicalRoom, roomFromQuery } from './roomAddress'
 export interface PublicWorldPreset {
   seed: number
   nameSeed: number
+}
+
+/** What in an address asks for a world, a room or going straight in. */
+const LINK_KEYS = ['room', 'world', 'planet', 'seed', 'autoplay'] as const
+
+/**
+ * A link whose world was written by a newer Mira than this one (#1036) is not half followed. The
+ * world cannot be opened, and its room would be this release's own empty copy of it (#836), so
+ * following the room alone would land the player by themselves on a world nobody sent. The whole
+ * link is set aside instead: it is taken out of `query` and out of the address, before anything
+ * captures either, and the page starts as an ordinary visit to the lobby with the notice saying
+ * why (ui/updates/UpdateNotice.ts). The address the link arrived on is kept for Reload
+ * (core/newerLink.ts). Returns true when a link was set aside.
+ */
+export function refuseNewerLink(
+  query: URLSearchParams, loc: { href: string } = location, hist: Pick<History, 'state' | 'replaceState'> = history,
+): boolean {
+  const shared = query.get('world')
+  if (!shared || !worldLinkIsNewer(shared)) return false
+  noteNewerWorld()
+  for (const key of LINK_KEYS) query.delete(key)
+  try {
+    const url = new URL(loc.href)
+    for (const key of LINK_KEYS) url.searchParams.delete(key)
+    hist.replaceState(hist.state, '', url.pathname + url.search + url.hash)
+  } catch { /* An address that cannot be rewritten still has its in-memory link removed. */ }
+  return true
 }
 
 export type StartSource = 'link' | 'resume' | 'fresh'

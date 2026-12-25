@@ -20,6 +20,7 @@ export const mapRing = layer(nav, 'Ring', 'Compass ring and ticks')
 export const mapNorth = layer(nav, 'North', 'North label')
 export const mapPole = layer(nav, 'Pole', 'North Pole')
 export const mapRim = layer(nav, 'Rim', 'Off-map players and bots')
+export const mapGuide = layer(nav, 'Guide', 'Guide marker')
 
 export const mapSelf = layer(vehicles, 'Self', 'My vehicle')
 export const mapPlayers = layer(vehicles, 'Players', 'Other players')
@@ -104,7 +105,7 @@ type LayerStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
 // Exclude admin-only hud.mapSanctums so a saved local switch can never carry creator access.
 const PERSISTED_MAP_LAYERS: readonly Param<boolean>[] = [
-  mapVisible, mapNorthUp, mapRing, mapNorth, mapPole, mapRim,
+  mapVisible, mapNorthUp, mapRing, mapNorth, mapPole, mapRim, mapGuide,
   mapSelf, mapPlayers, mapBots, mapZorb, mapTag, mapHill, mapFlares,
   mapWhaleSharks, mapWildlife, mapSurfBreaks,
   mapCutaway, mapUnderground,

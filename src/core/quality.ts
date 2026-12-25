@@ -187,6 +187,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
+  // always drawn, because the family is the same for everyone in a room. A level decides only how close
+  // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
+  'fauna.residentNear': [0, 0, 8, 16, 20, 26],
+  'fauna.residentMid': [14, 20, 32, 55, 70, 90],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
@@ -195,6 +200,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
+  // A base's landing lights, beacon and warm glass after dusk (issue 542): emissive work in the
+  // base materials it already draws, behind one uniform. The lowest level keeps dark bases.
+  'bases.nightLights': [0, D, D, D, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
@@ -241,7 +249,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'sky.viewLut': [0, 0, 0, 0, 0, 0],
   // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
-  // an aurora. Minimal and Low keep the dome's auroras.
+  // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
@@ -376,11 +384,16 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'fauna.residentNear': [0, 0, 0, 8, 12, 16],
+  'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
+  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
+  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
@@ -1246,7 +1259,7 @@ export class QualityGovernor {
     const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
     return this.mobile && (kind === 'base' || kind === 'resolution') ? { shedMs: timing.shedMs, climbMs: MOBILE_RECOVERY.climbMs } : timing
   }
-  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
+  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). tools/gl-error-probe.mjs, a release gate, reads it by this name. */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
   private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
   /** The viewport's area in CSS pixels (#810). */

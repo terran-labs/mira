@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ChatChannel } from '../../src/net/chat'
 import { ChatCard, type ChatHost } from '../../src/ui/chat/ChatCard'
+import { MAX_CHAT_LENGTH } from '../../shared/chat'
 
 class FakeClassList {
   private readonly set = new Set<string>()
@@ -435,7 +436,7 @@ describe('ChatCard Messages / Voice tabs', () => {
       channel.receive({ type: 'chat', from, text, t: seq++ })
     }
 
-    return { doc, chat, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
+    return { doc, chat, channel, card: cardEl, shell, input, summaryFn, setCardOpen, receive, sent, setConnected: (ok: boolean) => { isConnected = ok }, refits, showCalls, setPanels: (on: boolean) => { panelsShowing = on; notifyOpenChange() } }
   }
 
   it('builds a non-nested header toggle + tablist, hides tabs without voice, and exposes search aliases', () => {
@@ -602,6 +603,91 @@ describe('ChatCard Messages / Voice tabs', () => {
     tabs.dispatchEvent({ type: 'keydown', key: 'Home', target: voiceTab })
     expect(doc.activeElement).toBe(msgTab)
     expect(chat.currentTab).toBe('messages')
+    chat.dispose()
+  })
+
+  const notKept = (card: FakeElement) => card.querySelectorAll('.chat-log .is-system').map(e => e.textContent).filter(t => t.includes('not kept'))
+
+  // Issue #1116. Bug caught: a line failed while the player was typing the next one, and its words were
+  // nowhere on screen.
+  it('repeats each line the box could not take back, and leaves what is being typed alone (#1116)', () => {
+    const { chat, card, setCardOpen, sent } = setup()
+    setCardOpen(true)
+    const field = card.querySelector('.chat-field')!
+    const type = (text: string) => { field.value = text; field.dispatchEvent({ type: 'input' }) }
+    const longest = 'x'.repeat(MAX_CHAT_LENGTH)
+    for (const line of ['race you to the volcano', longest]) { type(line); card.querySelector('.chat-form')!.requestSubmit() }
+    type('and then')
+    vi.advanceTimersByTime(10_000)
+    expect(notKept(card)).toEqual(['Your line was not kept: "race you to the volcano"', `Your line was not kept: "${longest}"`])
+    expect(field.value).toBe('and then'); expect(sent).toHaveLength(2)
+    chat.dispose()
+  })
+
+  // Issue #989. Bug caught: the room answers after the line went back to the box, and the box still holds
+  // a line everyone has read, one press of Enter from being said twice.
+  describe('a line that went back to the box and was delivered after all (#989)', () => {
+    function unanswered(...lines: string[]) {
+      const s = setup()
+      s.setCardOpen(true)
+      const field = s.card.querySelector('.chat-field')!, send = s.card.querySelector('.chat-send')!
+      const type = (text: string) => { field.value = text; field.dispatchEvent({ type: 'input' }) }
+      for (const line of lines) { type(line); s.card.querySelector('.chat-form')!.requestSubmit() }
+      expect(field.value).toBe('')
+      vi.advanceTimersByTime(10_000)
+      expect(field.value).toBe(lines.join(' ')); expect(send.disabled).toBe(false)
+      expect(notKept(s.card)).toEqual([])
+      return { ...s, field, send, type, answer: (text: string) => s.receive(text, 1) }
+    }
+
+    it('leaves the box when the late answer comes', () => {
+      const { chat, field, send, sent, answer } = unanswered('hello')
+      answer('hello')
+      expect(field.value).toBe(''); expect(send.disabled).toBe(true); expect(sent).toEqual(['hello'])
+      chat.dispose()
+    })
+
+    it('leaves only the line that arrived out of the box when two went back', () => {
+      const { chat, field, answer } = unanswered('one', 'two')
+      answer('one')
+      expect(field.value).toBe('two')
+      chat.dispose()
+    })
+
+    it('leaves alone what the player has typed or edited since', () => {
+      const { chat, field, type, answer } = unanswered('hello')
+      type('hello again')
+      answer('hello')
+      expect(field.value).toBe('hello again')
+      chat.dispose()
+    })
+  })
+
+  // Issue #989. Bug caught: the line came back to the box after a drop, the room came back too, and the Send
+  // button stayed grey. Pressing Enter during the drop left the box itself switched off for good.
+  it('turns Send and the box back on when the room is back after a drop (#989)', () => {
+    const { chat, channel, card, setCardOpen, sent, setConnected } = setup()
+    setCardOpen(true)
+    const field = card.querySelector('.chat-field')!, send = card.querySelector('.chat-send')!, form = card.querySelector('.chat-form')!
+    const drop = () => { setConnected(false); channel.connectionLost() }
+    const reconnect = () => { setConnected(true); vi.advanceTimersByTime(2000) }
+    const line = 'race you to the volcano'
+    field.value = line; field.dispatchEvent({ type: 'input' }); form.requestSubmit()
+
+    drop()
+    vi.advanceTimersByTime(2000)
+    expect(field.value).toBe(line); expect(send.disabled).toBe(true)
+    expect(field.disabled, 'someone typing through the drop keeps the box').toBe(false)
+    reconnect()
+    expect(send.disabled).toBe(false)
+
+    drop()
+    form.requestSubmit()
+    expect(field.disabled).toBe(true)
+    reconnect()
+    expect(field.disabled).toBe(false); expect(field.value).toBe(line)
+    form.requestSubmit()
+    expect(sent).toEqual([line, line])
     chat.dispose()
   })
 

@@ -6,7 +6,9 @@ import { createdPublicRoom } from '../../shared/publicRooms'
  * The address bar. Keeps what the page was opened with (the entry URL, needed to resume or
  * reload into a world) separate from what the bar shows. No navigation occurs.
  *
- * - Galaxy lobby: the bar has no query at all.
+ * - Galaxy lobby: the bar has no query at all, except on arrival by a link that names a room, world
+ *   or planet: the link stays until the player enters, so a reload, a discarded tab, a handover to
+ *   another browser or a copied address keeps the invite (#984).
  * - In a world in the public room: no ?room=, and no ?world=, ?planet= or ?seed= either. The
  *   room holds its world for everyone in it, and a reload resumes from the tab's saved session
  *   (src/core/resume.ts), so neither needs the address. The entry URL keeps them for reloads
@@ -60,6 +62,12 @@ export class LobbyAddress {
     this.replace(this.retained)
   }
 
+  /** The lobby this page opened on: a link to somewhere stays in the bar until it has been used (#984). */
+  arriveInLobby(): void {
+    if (INVITES.some(key => this.retained.searchParams.has(key))) return
+    this.showLobby()
+  }
+
   showLobby(): void {
     if (this.returnedFromForge) return
     if (!this.lobby) this.capture()
@@ -103,6 +111,8 @@ export class LobbyAddress {
 
 /** World intent the public room already holds; shown only for other rooms. */
 const ROOM_HELD = ['world', 'planet', 'seed']
+/** What makes a link an invite to somewhere (inviteAddress writes these). */
+const INVITES = ['room', 'world', 'planet']
 
 const MULTI_SLASH = /\/{2,}/g
 

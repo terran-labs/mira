@@ -43,12 +43,14 @@ export function sierraFern(far = false): THREE.BufferGeometry {
     const middle = on(0.5)
     b.blade(middle[0], middle[2])
     if (far) {
-      // One broad tapered leaf per frond: two triangles, wide enough to hold lush fern mass past 40 m.
+      // One tapered leaf per frond: two triangles, no wider than the leaflets it stands for and as light as
+      // their mean. At 2.49 times the near fern's leaf area and 86 per cent of its brightness, a far fern was a
+      // black clump on the meadow (#1007).
       const a = on(0), m = on(0.5), t = on(1)
-      const w = 0.19
+      const w = 0.095, heart = rachis.clone().lerp(leaf, 0.6), lit = leaf.clone().lerp(sun, 0.3)
       const l = [m[0] - sx * w, m[1] - 0.02, m[2] - sz * w], r = [m[0] + sx * w, m[1] - 0.02, m[2] + sz * w]
-      b.tri(a, r, l, [crown, leaf, leaf], [0, 0.5, 0.5], 1)
-      b.tri(l, r, t, [leaf, leaf, tipCol], [0.5, 0.5, 1], 1)
+      b.tri(a, r, l, [heart, lit, lit], [0, 0.5, 0.5], 1)
+      b.tri(l, r, t, [lit, lit, tipCol], [0.5, 0.5, 1], 1)
       continue
     }
     const pairs = FERN_SHAPE.pairs

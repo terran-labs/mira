@@ -25,6 +25,7 @@
  */
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { defineParam } from '../../../shared/params'
+import { rememberSettings } from '../../core/rememberedSettings'
 import { isPlayAgain, isStopRequest } from './consent'
 import { hashString, seededRandom } from '../random'
 
@@ -34,6 +35,8 @@ export const botsPlay = defineParam({ id: 'bots.play', label: 'Bots play with pe
  * profile change, so the host's bots honour it. Saying stop in chat does the same for a session.
  */
 export const playWithMe = defineParam({ id: 'bots.playWithMe', label: 'Bots may play with me', group: 'Bots', scope: 'client', default: true })
+// Kept across a reload, so the hello tells the next room the same answer (#975).
+rememberSettings([playWithMe])
 export const botsPlayRate = defineParam({ id: 'bots.playRate', label: 'Bot playful grabs an hour per person', group: 'Bots', scope: 'world', default: 3, min: 0, max: 30, step: 0.5 })
 
 /** Seconds a person must have been in the session before any play. */

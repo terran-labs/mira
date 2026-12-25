@@ -41,7 +41,8 @@ export const caveFillFollowsAccess = defineParam({
 export const caveMinimum = defineParam({
   id: 'light.caveMinimum', label: 'Cave walls never go black: least brightness on screen', group: 'Light', scope: 'client',
   // #748 raises #715's 0.015 floor slightly to 0.020 so deep turns and forks read cleanly while
-  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020).
+  // staying strictly below openGroundTarget (0.030 = 1.5 * 0.020). The owner, 24 December 2026 (#1156): both
+  // minimums show at their settings, after an AgX screen had shown them at over twice that since 9 December.
   default: 0.020, min: 0, max: 0.2, step: 0.005,
 })
 /**
@@ -55,6 +56,83 @@ export const nightGroundMinimum = defineParam({
   id: 'light.nightGroundMinimum', label: 'Open ground at night never goes black: least brightness on screen', group: 'Light', scope: 'client',
   default: 0.03, min: 0, max: 0.2, step: 0.005,
 })
+/**
+ * How much of a surface's own colour the open ground's night minimum keeps (#1035). The owner, 24 December
+ * 2026, of an Alpine meadow before dawn: "It looks very, very odd under the moonlight. Almost just like a
+ * gray sheet." At night level 0.25 starlight on level meadow shows as 0 to 2 of 255, so the whole meadow
+ * was the minimum, and the minimum was one cool grey whatever lay under it. 0 is that grey; 1 gives the
+ * minimum the surface's own hue, so a meadow is dark green and sand is dark sand.
+ */
+export const nightGroundOwnColour = defineParam({
+  id: 'light.nightGroundOwnColour', label: 'Open ground at night: how much of its own colour the minimum keeps', group: 'Light', scope: 'client',
+  default: 0.5, min: 0, max: 1, step: 0.05,
+})
+/**
+ * How much brighter the night minimum is on paler ground than on the darkest (#1035), so ground held up
+ * by the minimum keeps its light and dark patches and does not read as a flat sheet. The night's own light
+ * counts towards it, so ground the stars already show past its minimum takes nothing more. It falls on a face as
+ * starlight does (nightReliefOnFace): level rock rises with the palest turf, a cliff does not rise at all.
+ * The darkest ground still shows light.nightGroundMinimum, never less. 0 is one brightness for everything.
+ */
+export const nightGroundRelief = defineParam({
+  id: 'light.nightGroundRelief', label: 'Open ground at night: how much brighter the minimum is on paler ground', group: 'Light', scope: 'client',
+  default: 0.55, min: 0, max: 2, step: 0.05,
+})
+/**
+ * The reflectance (luminance) over which the relief rises from none to all of it: dark humus to pale turf.
+ * Measured on the owner's Alpine meadow, turf and blades lie between 0.034 and 0.104 and its rock above 0.17.
+ * The range used to end at 0.25, which spent the relief on rock and left the whole meadow one flat green.
+ */
+export const NIGHT_RELIEF_FROM = 0.03
+export const NIGHT_RELIEF_TO = 0.11
+/**
+ * How far a face must look up to take the relief: none below the first cosine with straight up, all of it above
+ * the second. Level ground, dunes and meadow slopes take it, cliffs do not.
+ */
+export const NIGHT_RELIEF_UP_FROM = 0.35
+export const NIGHT_RELIEF_UP_TO = 0.75
+/** The most a face turned to the starlight key takes, as a multiple of level ground's relief. */
+export const NIGHT_RELIEF_FACE_MAX = 1.5
+/** Added to both sides of the light's ratio (radiance before exposure), so a sky with no light at all leaves level ground its relief. */
+export const NIGHT_RELIEF_LEAST = 1e-6
+
+/**
+ * The share of the relief a face takes (#1035): 1 on level ground, less on a face the night's light falls on less,
+ * none on a cliff. `up` is the cosine between the face and straight up, `light` the night's light on the face and
+ * `level` the same on level ground (nightLightOnFace). One relief for every face lit mountains and boulders to a
+ * single tone and turned them into flat grey cut-outs; falling as starlight does, it leaves them their shape.
+ */
+export function nightReliefOnFace(up: number, light: number, level: number): number {
+  const t = Math.min(1, Math.max(0, (up - NIGHT_RELIEF_UP_FROM) / (NIGHT_RELIEF_UP_TO - NIGHT_RELIEF_UP_FROM)))
+  const share = (Math.max(0, light) + NIGHT_RELIEF_LEAST) / (Math.max(0, level) + NIGHT_RELIEF_LEAST)
+  return Math.min(NIGHT_RELIEF_FACE_MAX, share) * t * t * (3 - 2 * t)
+}
+
+/**
+ * The open ground's night minimum for a surface, as a multiple of the minimum's own luminance: what the
+ * shader adds (alpineCliffs/surface.ts outdoorMinimum), and the tests read.
+ * `reflectance` is the surface's luminance, `lit` what the night's own light already shows of it as a
+ * share of the minimum. Never under `1 - lit` for any surface: the darkest ground keeps the full minimum.
+ * What shows, `lit` and this together, never falls as the ground gets paler. A share that faded with `lit`
+ * did: a pale streak came out darker than the turf round it, inside a bright rim.
+ * `face` is the share of the relief this face takes (nightReliefOnFace), 1 on level ground.
+ */
+export function nightMinimumShare(reflectance: number, lit: number, relief: number, face = 1): number {
+  const t = Math.min(1, Math.max(0, (reflectance - NIGHT_RELIEF_FROM) / (NIGHT_RELIEF_TO - NIGHT_RELIEF_FROM)))
+  return Math.max(0, 1 + Math.max(0, relief) * Math.max(0, face) * t * t * (3 - 2 * t) - Math.max(0, lit))
+}
+
+/**
+ * What ground shows at night, as a multiple of the minimum, where a hill's shadow leaves `skyShare` of the sky's
+ * light (#1156): the light that is there, the minimum it emits as if in the open, and what the shade took of it
+ * given back (sky/dimLightNodes.ts dimMinimumLight). What is given back must rise with the ground's paleness as
+ * the minimum does, or a pale streak in shade comes out darker than the turf beside it (#1035).
+ */
+export function nightGroundShown(reflectance: number, lit: number, skyShare: number, relief: number, face = 1): number {
+  const here = lit * skyShare, need = nightMinimumShare(reflectance, 0, relief, face)
+  return here + nightMinimumShare(reflectance, lit, relief, face) + Math.min(lit, need) - Math.min(here, need)
+}
+
 /** The open-ground minimum is held at least this many times the cave minimum, so caves stay darker. */
 export const OPEN_OVER_CAVE = 1.5
 /** The open ground's on-screen minimum for given settings: never under OPEN_OVER_CAVE times the cave's. */
@@ -62,6 +140,14 @@ export function openGroundTarget(open: number, cave: number): number {
   const o = Number.isFinite(open) && open > 0 ? open : 0
   const c = Number.isFinite(cave) && cave > 0 ? cave : 0
   return Math.max(o, OPEN_OVER_CAVE * c)
+}
+
+/**
+ * The night's light on a face, as the shader's `nightFaceLight` works it out: `up` and `toKey` are the cosines
+ * between the face and the sky overhead, and the face and the starlight key. Level ground has `up` 1.
+ */
+export function nightLightOnFace(up: number, toKey: number, sky: number, bounce: number, key: number): number {
+  return Math.max(0, (sky + bounce) / 2 + up * (sky - bounce) / 2) + key * Math.max(0, toKey)
 }
 
 /** Cool tint of the minimum (about unit luminance): moonlit rather than warm, so it never reads as a lamp. */
@@ -75,6 +161,8 @@ export const CAVE_MIN_EDGE = 0.55
  * it whenever the grade changes; with post processing off it stays at no grade.
  */
 export const liveGrade = { gain: 1, lift: 0, contrast: 0 }
+/** The tone curve on screen, as post.toneMap numbers them: 0 ACES, 1 AgX, 2 Neutral. PostChain writes it. */
+export const liveTone = { map: 0 }
 
 /** ACES filmic (three's fit, as PostChain and shaderF16 apply it) then the sRGB curve, for a grey radiance already times the exposure. */
 export function acesDisplay(exposed: number): number {
@@ -82,6 +170,16 @@ export function acesDisplay(exposed: number): number {
   const m = Math.min(200, exposed / 0.6)
   const r = (m * (m + 0.0245786) - 0.000090537) / (m * (0.983729 * m + 0.432951) + 0.238081)
   const lin = Math.min(1, Math.max(0, r))
+  return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
+}
+
+/** AgX (three's fit and constants, whose matrices leave a grey grey) then the sRGB curve, for a grey already times the exposure. */
+export function agxDisplay(exposed: number): number {
+  if (!Number.isFinite(exposed) || exposed <= 0) return 0
+  const x = Math.min(1, Math.max(0, (Math.log2(Math.max(exposed, 1e-10)) + 12.47393) / 16.499999))
+  const x2 = x * x, x4 = x2 * x2
+  const y = 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
+  const lin = Math.min(1, Math.pow(Math.max(0, y), 2.2))
   return lin <= 0.0031308 ? lin * 12.92 : 1.055 * Math.pow(lin, 1 / 2.4) - 0.055
 }
 
@@ -96,28 +194,30 @@ export function gradeDisplay(v: number, g: { gain: number; lift: number; contras
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */
-export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }): number {
-  return gradeDisplay(acesDisplay(exposed), g)
+export function shownFor(exposed: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+  return gradeDisplay(toneMap === 1 ? agxDisplay(exposed) : acesDisplay(exposed), g)
 }
 
 /**
  * The exposed grey radiance the screen shows as `target` under grade `g`: the inverse of `shownFor`,
- * by bisection (both curves rise monotonically from black). 0 when the grade's own lift already shows
+ * by bisection (the curves rise monotonically from black). `toneMap` is the curve really on screen
+ * (`liveTone.map`): sized for ACES while the game draws with AgX, the caves' and the open ground's minimums
+ * showed at over twice their settings (#1156). 0 when the grade's own lift already shows
  * the target, or the target is 0.
  */
-export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }): number {
-  if (!(target > 0) || shownFor(0, g) >= target) return 0
+export function exposedForShown(target: number, g: { gain: number; lift: number; contrast: number }, toneMap: number): number {
+  if (!(target > 0) || shownFor(0, g, toneMap) >= target) return 0
   let lo = 0, hi = 4
   for (let i = 0; i < 40; i++) {
     const mid = (lo + hi) / 2
-    if (shownFor(mid, g) < target) lo = mid; else hi = mid
+    if (shownFor(mid, g, toneMap) < target) lo = mid; else hi = mid
   }
   return hi
 }
 
 /** What edge-on cave rock shows with nothing but the minimum lighting it, for the invariant test. */
-export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade): number {
-  return shownFor(exposedForShown(minimum, g), g)
+export function caveMinimumShown(minimum: number, g: { gain: number; lift: number; contrast: number } = liveGrade, toneMap = liveTone.map): number {
+  return shownFor(exposedForShown(minimum, g, toneMap), g, toneMap)
 }
 
 /** Sky access at passage distance `d`: exactly 1 at or outside an opening, never rising with `d`. */

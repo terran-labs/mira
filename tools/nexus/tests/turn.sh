@@ -2,6 +2,8 @@
 # turn.sh <nexus-queue.py>: a cost run takes its turn and has the box to itself only while it runs.
 # Everything happens in a throwaway home folder with stand-in scripts, so the real queue is not touched.
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
+export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
+export NEXUS_NIGHT=off  # the night has its own test (night.sh)
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 # Plenty of idle cores, so only the cost run's turn decides what starts.
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/bin/iostat"; chmod +x "$H/bin/iostat"

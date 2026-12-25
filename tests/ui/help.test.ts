@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { gearHelp, gearTouchHelp, inlineParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
+import { gearHelp, gearTouchHelp, offeredGearHelp, inlineParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
+import { params } from '../../shared/params'
 import { sanitizeVehicleChoice } from '../../src/ui/VehicleChoice'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -45,6 +46,14 @@ describe('vehicle controls', () => {
     expect(vehicleHelp('cyber').join(' ')).not.toContain('vertical pop')
     expect(touchHelp('cyber')).not.toContain('THRUST')
     expect(quickHelp('cyber').join(' ')).not.toContain('boost')
+  })
+
+  it('teaches portal controls only to a player whose gear has them (#1038)', () => {
+    const teaches = (lines: readonly string[]) => offeredGearHelp(lines).some(line => line.startsWith('Portals:'))
+    expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([false, false])
+    expect(offeredGearHelp(gearHelp)).toHaveLength(gearHelp.length - 1)
+    params.set('gear.gatewayGun', true)
+    try { expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([true, true]) } finally { params.set('gear.gatewayGun', false) }
   })
 
   it('includes Portal controls in desktop and touch gear help without false inline keycaps', () => {

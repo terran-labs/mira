@@ -131,6 +131,50 @@ export function addDistrictLandmark(
       })
       break
     }
+    case 'ares-railhead': {
+      // The launch rail in miniature: three hoops in a row, stepping up over a greenhouse.
+      const radius = 8.4
+      for (const [step, height] of [[-3.3, 12.5], [0, 16], [3.3, 20.5]]) {
+        out.push({
+          kind: 'arch', x: x + Math.sin(yaw) * step, y, z: z + Math.cos(yaw) * step, yaw,
+          halfSpan: radius + 1.1, height, thickness: 0.9, sweep: 1.4, glowSpine: true, arcSegments: 48,
+        })
+      }
+      out.push({
+        kind: 'dome', x, y, z, radius, subdivisions: 3, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ 0x6d417273, terraces: 2, ferns: 8, succulents: 16, blossoms: 9, butterflies: 14,
+          mistColor: plan.palette.mist,
+        },
+      })
+      break
+    }
+    case 'shard-crown': {
+      // Three smaller blades lean away from a low conservatory, echoing the crown. They keep the
+      // crown's slender proportion (about one in ten): at 4 m wide and 15 to 27 m tall they read
+      // as sawn planks. The lean per metre of height is unchanged, so they are no nearer the road
+      // at vehicle height, and the narrower foot stands on less ground.
+      const radius = range(next, 7.6, 8.8)
+      for (const [turn, height] of [[0.9, 26], [2.6, 34], [4.4, 22]]) {
+        const a = yaw + turn + range(next, -0.2, 0.2)
+        const ca = Math.cos(a), sa = Math.sin(a)
+        const width = range(next, 2.4, 2.9)
+        out.push({
+          kind: 'shard', x: x + ca * (radius + 1.6), y, z: z + sa * (radius + 1.6), yaw: a,
+          width, depth: width * 0.34, height,
+          leanX: height * (ca * 0.2 - sa * 0.14), leanZ: height * (sa * 0.2 + ca * 0.14),
+        })
+      }
+      out.push({
+        kind: 'dome', x, y, z, radius, subdivisions: 2, haloRing: true,
+        biosphere: {
+          seed: plan.seed ^ Math.floor(next() * 0x7fffffff),
+          terraces: 2, ferns: 8, succulents: 12, blossoms: 9, butterflies: 14,
+          mistColor: plan.palette.mist,
+        },
+      })
+      break
+    }
     case 'arrival-court':
     case 'geodesic-overpass': {
       const radius = range(next, 8.1, 10.2)

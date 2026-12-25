@@ -3,7 +3,7 @@
 // vibration the player switched off.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
-import { HAPTIC_GAP_MS, HAPTIC_LANDING, HAPTIC_MS, HAPTIC_SKIP_MS, HAPTIC_WATER, feelWater, hapticPulse, landingFeel, resetHaptics, vibrateOnImpact } from '../../src/audio/haptics'
+import { HAPTIC_GAP_MS, HAPTIC_HARDER, HAPTIC_LANDING, HAPTIC_MS, HAPTIC_SKIP_MS, HAPTIC_WATER, feelWater, hapticPulse, landingFeel, resetHaptics, vibrateOnImpact } from '../../src/audio/haptics'
 
 describe('landing haptics', () => {
   let vibrate: ReturnType<typeof vi.fn>
@@ -44,5 +44,21 @@ describe('landing haptics', () => {
   it('feels a row of skips across a lake once', () => {
     for (let skip = 0; skip < 8; skip++) feelWater(HAPTIC_WATER[1], skip * (HAPTIC_SKIP_MS - 100))
     expect(vibrate).toHaveBeenCalledTimes(1)
+  })
+  // Seen on a real phone: wheels brushed the beach at 6.4 m/s, the buggy hit the lake at 24 m/s
+  // 169 ms later, and only the brush was felt.
+  it('does not let a light touch hide the hard one right behind it', () => {
+    expect(hapticPulse(landingFeel(6.4), 1000)).toBe(true)
+    expect(feelWater(HAPTIC_WATER[1], 1169)).toBe(true)
+    const [[brush], [plunge]] = vibrate.mock.calls
+    expect(plunge).toBeGreaterThan(brush)
+    // A gentle first hop, then the plunge, inside one crossing.
+    expect(feelWater(HAPTIC_WATER[0] + 2, 9000)).toBe(true)
+    expect(feelWater(HAPTIC_WATER[1], 9600)).toBe(true)
+  })
+  // Bug caught: the exception above turning a tumble or a choppy crossing back into a buzz.
+  it('still gives few pulses however the blows are ordered', () => {
+    for (let ms = 0; ms < HAPTIC_GAP_MS; ms += 20) hapticPulse(ms / HAPTIC_GAP_MS, 1000 + ms)
+    expect(vibrate.mock.calls.length).toBeLessThanOrEqual(Math.ceil(1 / HAPTIC_HARDER))
   })
 })

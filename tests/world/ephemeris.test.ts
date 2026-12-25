@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { celestialScale, celestialSystem, MAX_CELESTIAL_BODIES, projectCelestials, spinForSolarHour } from '../../src/world/sky/ephemeris'
+import { celestialScale, celestialSystem, MAX_CELESTIAL_BODIES, projectCelestials, spinForSolarHour, surfaceSky } from '../../src/world/sky/ephemeris'
 import { planetSolarHour } from '../../src/ui/galaxy/Galaxy'
 import { ORDINARY_BODY, PLANETS } from '../../src/world/planets'
-import { cyclePhaseFromSolarHour, hourAt, solarHourFromCyclePhase } from '../../src/world/sky/dayCycle'
+import { cyclePhaseFromSolarHour, hourAt, planetDayLength, solarHourFromCyclePhase } from '../../src/world/sky/dayCycle'
 import { sunNightShare } from '../../src/world/sky/dayParams'
 
 const bodies = PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] }))
@@ -91,4 +91,25 @@ it('holds the chosen solar meridian through an orbit and resumes at that hour', 
     // Linear pacing (sun.nightShare = 0.5) still advances 1/24 of a cycle by exactly 1 solar hour.
     expect(planetSolarHour(at, spinForSolarHour(at, hourAt(5, 456, 240, 466, 0.5)))).toBeCloseTo(6)
   }
+})
+
+it('Alpine hangs still in the Moon’s sky all day while it waxes and wanes, and moves only as you drive', () => {
+  // A quarter hour of the Moon's day at a time, over two of its days and in two rooms.
+  const watch = (longitude: number) => Array.from({ length: 192 }, (_, i) => {
+    const now = 1_798_000_000 + (i % 2) * 701 + i * planetDayLength('moon') / 96
+    const sun: [number, number, number] = [0, 0, 0]
+    const sky = surfaceSky('moon', now, (i / 4 + longitude * 12 / Math.PI + 24) % 24, 0, 0, sun, longitude)
+    return { alpine: sky.find(body => body.id === 'alpine')!, sun }
+  })
+  const seen = watch(-0.8)
+  for (const { alpine, sun } of seen) {
+    for (let k = 0; k < 3; k++) expect(alpine.direction[k]).toBeCloseTo(seen[0].alpine.direction[k], 3)
+    const apart = Math.acos(alpine.direction[0] * sun[0] + alpine.direction[1] * sun[1] + alpine.direction[2] * sun[2])
+    expect(apart, 'the Sun never goes behind Alpine at the equinox').toBeGreaterThan(alpine.radius)
+  }
+  expect(seen[0].alpine.direction[1]).toBeGreaterThan(0)
+  const phases = seen.map(s => s.alpine.phase)
+  expect(Math.min(...phases)).toBeLessThan(0.1)
+  expect(Math.max(...phases)).toBeGreaterThan(0.9)
+  expect(Math.max(...watch(Math.PI).map(s => s.alpine.direction[1])), 'never up on the far side').toBeLessThan(0)
 })

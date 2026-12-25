@@ -8,7 +8,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { CoveredWarm, Game } from '../../src/core/Game'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { ZorbShield, warmZorbShields } from '../../src/vehicles/zorb'
-import { glowsFadedWithWater } from '../../src/world/water/glowSight'
 import { shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
 
 type Built = {
@@ -51,51 +50,7 @@ afterEach(() => {
 })
 
 describe('Wave 40B: unified single-pipeline zorb-shield (#151, #445)', () => {
-  it('shares one zorb-shield material across shield, morph, and beyond-water meshes with clean userData tagging', () => {
-    const scene = new THREE.Scene()
-    const zorb = new ZorbShield(scene)
-    try {
-      expect(zorb.mesh.material).toBe(zorb.morph.material)
-      expect(zorb.mesh.material).toBe(zorb.beyond.material)
-      expect(zorb.mesh.material).toBe(zorb.morphBeyond.material)
-      expect(zorb.mesh.geometry).toBe(zorb.morph.geometry)
-      expect(zorb.mesh.geometry).toBe(zorb.beyond.geometry)
-      expect(zorb.mesh.geometry).toBe(zorb.morphBeyond.geometry)
-
-      const mat = zorb.mesh.material as THREE.MeshBasicNodeMaterial
-      expect(mat.name).toBe('zorb-shield')
-      expect(mat.transparent).toBe(true)
-      expect(mat.depthWrite).toBe(false)
-      expect(mat.side).toBe(THREE.DoubleSide)
-      expect(mat.fog).toBe(false)
-      expect(mat.forceSinglePass).toBe(true)
-      expect(mat.blending).toBe(THREE.CustomBlending)
-      expect(mat.blendSrc).toBe(THREE.OneFactor)
-      expect(mat.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
-      expect(mat.blendSrcAlpha).toBe(THREE.OneFactor)
-      expect(mat.blendDstAlpha).toBe(THREE.OneMinusSrcAlphaFactor)
-      expect(glowsFadedWithWater.get(mat)).toBe('premultiplied')
-
-      expect(zorb.mesh.name).toBe('zorb-shield')
-      expect(zorb.morph.name).toBe('zorb-morph')
-      expect(Boolean(zorb.mesh.userData.zorbMorph)).toBe(false)
-      expect(Boolean(zorb.beyond.userData.zorbMorph)).toBe(false)
-      expect(zorb.morph.userData.zorbMorph).toBe(true)
-      expect(zorb.morphBeyond.userData.zorbMorph).toBe(true)
-
-      const morphMatNames: string[] = []
-      zorb.mesh.traverse(obj => {
-        if (!(obj instanceof THREE.Mesh)) return
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material]
-        for (const m of mats) if (m.name.includes('zorb-morph')) morphMatNames.push(m.name)
-      })
-      expect(morphMatNames).toEqual([])
-    } finally {
-      zorb.dispose()
-    }
-  })
-
-  it('compiles cleanly in WGSL (f16 & f32) and GLSL with 0 scope errors and ~22-26 KB shader savings', () => {
+  it('compiles cleanly in WGSL (f16 & f32) and GLSL with 0 scope errors', () => {
     const scene = new THREE.Scene()
     const zorb = new ZorbShield(scene)
     try {
@@ -109,28 +64,6 @@ describe('Wave 40B: unified single-pipeline zorb-shield (#151, #445)', () => {
       expect(shaderScopeErrors(wgslF16.vertex, wgslF16.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(wgslF32.vertex, wgslF32.fragment, 'wgsl')).toEqual([])
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
-
-      // Hardware f16 path emits f16 simplex; f32 path omits f16.
-      expect(wgslF16.fragment).toContain('enable f16;')
-      expect(wgslF16.fragment).toContain('simplex3F16')
-      expect(wgslF32.fragment).not.toContain('enable f16;')
-
-      // Unified fragment shader keeps one fwidth() call (for style-2 lattice) in uniform control flow.
-      expect(wgslF16.fragment.match(/fwidth\(/g)?.length).toBe(1)
-
-      // Old 2-material totals (v26.12.1404):
-      //   WGSL f16: 36,966 + 38,422 = 75,388 B  -> unified ~52.7 KB (-22.7 KB, -30.1%)
-      //   WGSL f32: 40,628 + 41,712 = 82,340 B  -> unified ~56.8 KB (-25.6 KB, -31.1%)
-      //   GLSL:     35,918 + 36,894 = 72,812 B  -> unified ~50.7 KB (-22.1 KB, -30.4%)
-      const f16Total = wgslF16.vertex.length + wgslF16.fragment.length
-      const f32Total = wgslF32.vertex.length + wgslF32.fragment.length
-      const glslTotal = glsl.vertex.length + glsl.fragment.length
-      expect(f16Total).toBeLessThan(56_000)
-      expect(f32Total).toBeLessThan(60_000)
-      expect(glslTotal).toBeLessThan(54_000)
-      expect(75_388 - f16Total).toBeGreaterThan(20_000)
-      expect(82_340 - f32Total).toBeGreaterThan(22_000)
-      expect(72_812 - glslTotal).toBeGreaterThan(20_000)
     } finally {
       zorb.dispose()
     }

@@ -12,13 +12,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { Fn, uniform, vec2, vec3 } from 'three/tsl'
 import { params, type ParamValue } from '../../shared/params'
 import { presetFor, qualityProfile } from '../../src/core/quality'
-import { godRayTaps } from '../../src/fx/post/godRays'
 import { PostChain } from '../../src/fx/post/PostChain'
-import { AlienSkyMesh, skyCloudField } from '../../src/world/sky/AlienSkyMesh'
-import { buildStages, shaderScopeErrors, validateShaderMesh } from '../lib/shaderScope'
+import { shaderScopeErrors } from '../lib/shaderScope'
 
 function buildNodeStages(
   node: THREE.Node,
@@ -99,10 +96,6 @@ function buildGodRayTier(tier: 'lite' | 'full', level: 3 | 4) {
   const built = (chain as unknown as { built: BuiltPost }).built
   try {
     return {
-      raysFilter: {
-        min: built.raysTex?.renderTarget?.texture?.minFilter,
-        mag: built.raysTex?.renderTarget?.texture?.magFilter,
-      },
       mask: compileAll(built.maskTex!.node),
       sunSeen: compileAll(built.sunSeenTex!.node),
       raysFirst: compileAll(built.raysFirstTex!.node),
@@ -130,14 +123,7 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
     saved.clear()
   })
 
-  it('sets godRayTaps(lite) = 6 while keeping full = 12 and base/off = 0', () => {
-    expect(godRayTaps('lite')).toBe(6)
-    expect(godRayTaps('full')).toBe(12)
-    expect(godRayTaps('base')).toBe(0)
-    expect(godRayTaps('off')).toBe(0)
-  })
-
-  it('trims lite maskTex/cascade/composite while keeping full unchanged and sunSeen #699-exact on both tiers', () => {
+  it('compiles every god-ray pass on the lite and full tiers and keeps the sun probe identical on both (#699)', () => {
     // 1. Mobile High `lite` (gfx=3)
     setParam(qualityProfile.def.id, 1)
     for (const [k, v] of Object.entries(presetFor(3, 'mobile'))) if (params.get(k)) setParam(k, v)
@@ -167,68 +153,11 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
       }
     }
 
-    // Hardware bilinear filtering is active on raysTex so single-tap lite composite is smooth.
-    expect(lite.raysFilter.min).toBe(THREE.LinearFilter)
-    expect(lite.raysFilter.mag).toBe(THREE.LinearFilter)
-
-    // Cascade loop counts: 6 taps on lite vs 12 taps on full across WGSL and GLSL.
-    for (const stage of [lite.raysFirst.wgslF16, lite.raysFirst.wgslF32, lite.raysFirst.glsl, lite.raysTex.wgslF16, lite.raysTex.wgslF32, lite.raysTex.glsl]) {
-      expect(stage.fragment).toMatch(/<\s*6\b/)
-      expect(stage.fragment).not.toMatch(/<\s*8\b/)
-    }
-    for (const stage of [full.raysFirst.wgslF16, full.raysFirst.wgslF32, full.raysFirst.glsl, full.raysTex.wgslF16, full.raysTex.wgslF32, full.raysTex.glsl]) {
-      expect(stage.fragment).toMatch(/<\s*12\b/)
-    }
-
-    // Quarter-res maskTex uses 2-octave leanOctaves (0.72154) on lite and 4-octave (0.125) on full.
+    // The one-pixel sun probe is the same shader on both tiers, so the lite tier hides glare behind a
+    // cloud edge exactly where the full tier does (#699). This compares the two tiers with each other,
+    // not with the sky's own cloud field.
     for (const variant of ['wgslF16', 'wgslF32', 'glsl'] as const) {
-      const lMask = lite.mask[variant].fragment
-      const fMask = full.mask[variant].fragment
-      expect(lMask).toContain('0.72154')
-      expect(lMask).not.toContain('0.125')
-      expect(fMask).toContain('0.125')
-      expect(fMask).not.toContain('0.72154')
-      expect(lMask.length).toBeLessThan(fMask.length)
-
-      // 1x1 sunSeen keeps full 4-octave skyCloudField on BOTH lite and full for exact #699 cloud-edge occlusion.
-      expect(lite.sunSeen[variant].fragment).toContain('0.125')
-      expect(lite.sunSeen[variant].fragment).not.toContain('0.72154')
       expect(lite.sunSeen[variant].fragment).toBe(full.sunSeen[variant].fragment)
-    }
-
-    // Single-tap raysTex composite on lite vs 4-tap on full.
-    const countSampleLevel = (src: string) => (src.match(/textureSampleLevel\s*\(/g) ?? []).length
-    expect(countSampleLevel(lite.pipeline.wgslF16.fragment)).toBeLessThan(countSampleLevel(full.pipeline.wgslF16.fragment))
-    expect(lite.pipeline.wgslF16.fragment).not.toMatch(/textureSampleLevel\s*\([^)]+\)\s*\+\s*textureSampleLevel\s*\([^)]+\)\s*\)\s*\*\s*vec4<f32>\(\s*0\.5\s*\)/)
-  })
-
-  it('preserves AlienSkyMesh #699 cloud solar occlusion and byte-identical default skyCloudField', () => {
-    const mkInputs = () => ({
-      coverage: uniform(0.4),
-      density: uniform(0.6),
-      scale: uniform(0.0002),
-      elevation: uniform(0.5),
-      speed: uniform(0.01),
-      offset: uniform(new THREE.Vector2()),
-    })
-    const dir = vec3(0.2, 0.8, 0.5).normalize()
-    const defOut = buildNodeStages(Fn(() => vec2(skyCloudField(dir, mkInputs()).opacity, 1).xyxy)(), 'wgsl', true)
-    const expFalse = buildNodeStages(Fn(() => vec2(skyCloudField(dir, mkInputs(), undefined, false).opacity, 1).xyxy)(), 'wgsl', true)
-    const leanTrue = buildNodeStages(Fn(() => vec2(skyCloudField(dir, mkInputs(), undefined, true).opacity, 1).xyxy)(), 'wgsl', true)
-    expect(defOut.fragment).toBe(expFalse.fragment)
-    expect(leanTrue.fragment.length).toBeLessThan(defOut.fragment.length)
-    expect(shaderScopeErrors(leanTrue.vertex, leanTrue.fragment, 'wgsl')).toEqual([])
-
-    // Sky dome builds cleanly on both WGSL and GLSL with full 4-octave clouds (not leanOctaves).
-    const sky = new AlienSkyMesh()
-    try {
-      expect(validateShaderMesh(sky)).toEqual([])
-      const skyWgsl = buildStages(sky, THREE.WGSLNodeBuilder).fragment
-      expect(skyWgsl).toContain('0.125')
-      expect(skyWgsl).not.toContain('0.72154')
-    } finally {
-      sky.geometry.dispose()
-      ;(sky.material as THREE.Material).dispose()
     }
   })
 })

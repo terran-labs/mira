@@ -44,13 +44,13 @@ it('holds the parent only at full cover and restores it when SolarForge closes',
     creationOpen: false, lobbySheets: [], abort: new AbortController() }
   vi.stubGlobal('document', { activeElement: null })
   vi.mocked(visitCreationVoid).mockImplementationOnce(async (_disc, _audio, _entry, _signal, cover) => {
-    expect(overlay.inert).toBe(true)
-    expect(audio.setLabAudioDuck.mock.calls).toEqual([[true]])
-    expect(galaxy.enabled).toBe(true)
-    expect(onForgeCover).not.toHaveBeenCalled()
+    expect.soft(overlay.inert).toBe(true)
+    expect.soft(audio.setLabAudioDuck.mock.calls).toEqual([[true]])
+    expect.soft(galaxy.enabled).toBe(true)
+    expect.soft(onForgeCover).not.toHaveBeenCalled()
     cover()
-    expect(galaxy.enabled).toBe(false)
-    expect(onForgeCover.mock.calls).toEqual([[true]])
+    expect.soft(galaxy.enabled).toBe(false)
+    expect.soft(onForgeCover.mock.calls).toEqual([[true]])
     return undefined
   })
   try {

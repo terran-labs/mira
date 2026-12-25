@@ -1009,7 +1009,7 @@ export class SpaceCrabs implements System {
           const dx = wx - refX, dz = wz - refZ
           if (dx * dx + dz * dz > maxR * maxR) continue
         }
-        visit(a.x, a.y, a.z, r, 3.6, `space-crab:${a.colony >= 0 ? a.colony : i}`, 'beach crabs', a.burrowProgress < 0.25)
+        visit(a.x, a.y, a.z, r, 3.6, `space-crab:${a.colony >= 0 ? a.colony : i}`, 'beach crabs', a.burrowProgress < 0.25, 0)
       }
     })
     this.rebuild()

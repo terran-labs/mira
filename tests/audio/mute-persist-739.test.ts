@@ -44,6 +44,21 @@ describe('mute is kept across a reload (#739)', () => {
     expect(store.getItem(audio.MUTED_KEY)).toBeNull()
   })
 
+  // The bug (#981): the Sound card reads "Muted · Tap to start sound", and no tap starts anything.
+  it('asks for a tap to start sound only when a tap would start it', async () => {
+    vi.stubGlobal('localStorage', memory())
+    vi.resetModules()
+    const { params } = await import('../../shared/params')
+    const audio = await import('../../src/audio/params')
+    const { soundWaiting } = await import('../../src/audio/unlock')
+    expect(soundWaiting()).toBe(true)
+    params.set(audio.muted.def.id, true)
+    expect(soundWaiting()).toBe(false)
+    params.set(audio.muted.def.id, false)
+    params.set(audio.masterVolume.def.id, 0)
+    expect(soundWaiting()).toBe(false)
+  })
+
   it('survives storage that throws', async () => {
     const audio = await import('../../src/audio/params')
     const broken = { getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') }, removeItem: () => { throw new Error('blocked') } }
