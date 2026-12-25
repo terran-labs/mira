@@ -5,6 +5,9 @@ import { domeHeight } from './cap'
 
 const { sin, cos, PI } = Math
 const V = Vector3
+// A slight outward sweep, then a bend shared by the middle two
+// joints. The chain still solves to the same fingertip on the cap.
+const workingBend = [.12, .56, .48, -1.45, -3.2, .71, .5, 0]
 export const SIDES = [-1, 1] as const
 export const SLEEVE_SCALE = .8
 /** Radius at the two sides of the rolled hem where gardeners greet. */
@@ -154,9 +157,11 @@ export function createRig(seed: number) {
         finger.rotation.set(curl * open * .58, 0, (i - 1) * spread)
       }
       tip.position.copy(pad).applyQuaternion(fingers[1].quaternion).add(fingers[1].position)
+      let joint = 0
       chain.trail(time + side, .26, (a, e) => {
-        e.x = -.48 + .21 * sin(a)
-        e.z = side * (-.57 + .19 * cos(a * .71))
+        const bend = tending * workingBend[joint++]
+        e.x = -.48 + .21 * sin(a) + bend
+        e.z = side * (-.57 + .19 * cos(a * .71) + .64 * bend)
         e.y = .1 * sin(a + side)
       })
       // Gather the cuffs in front between caps. Both poses reach from the

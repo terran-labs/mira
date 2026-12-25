@@ -114,7 +114,8 @@ export function waftShape(rig: WaftRig, detail: Detail) {
       const wrist = smooth(t, .76, 1)
       const width = new V(-side * tangent.y, side * tangent.x * (1 - root) * (1 - wrist), 0).normalize()
       centre.y -= .128 * root
-      const radius = .149 - .082 * smooth(t, .09, .97) + .012 * sin(PI * t)
+      const shoulder = exp(-(((t - .27) / .155) ** 2))
+      const radius = .149 - .082 * smooth(t, .09, .97) + .012 * sin(PI * t) + .022 * shoulder
       // Spread the hand's retraction along the last joint. Otherwise
       // its palm doubles back over the end of the wrist when it rests.
       const joint = along - .5 * (1 - smooth(along, 4, 6))
@@ -125,7 +126,7 @@ export function waftShape(rig: WaftRig, detail: Detail) {
         const rib = exp(-38 * sin(a) ** 2)
         const flute = .5 + .5 * cos(6 * a + .75 * t)
         const p = centre.clone().addScaledVector(width, sin(a) * radius)
-        const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root
+        const depth = radius * .285 + .011 * rib + .007 * flute + .035 * root + .012 * shoulder
         p.z += .006 * wrist - side * cos(a) * MathUtils.lerp(depth, .032, wrist)
         const paint = reed.clone().lerp(lichen, .48 + .26 * flute).lerp(wax, .98 * root + wrist * .69)
         const film = MathUtils.lerp(.72 + .1 * rib + .04 * flute, .95, root + wrist)

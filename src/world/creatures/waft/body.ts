@@ -65,12 +65,12 @@ export function createBody(seed: number, levels: readonly Detail[], stand = fals
   // inside, the rolled edge and the gaps between petals transmit light.
   const along = uv().x
   const heart = smoothstep(.2, .95, along.negate()).mul(.26)
-  const hem = smoothstep(.002, .011, along.sub(.25).abs()).oneMinus().mul(.27)
-  // The overlaps start about .15 radians into each quarter. Leave the
-  // unbroken front petal dark all the way from the eyes to the roll.
-  const seam = sin(stem.add(2.31))
-  const slit = smoothstep(.83, .996, seam).mul(smoothstep(.2, .43, p.z).oneMinus())
-    .mul(smoothstep(.235, .31, along)).mul(smoothstep(.33, .545, along).oneMinus()).mul(visible).mul(.22)
+  const hem = smoothstep(.002, .011, along.sub(.25).abs()).oneMinus().mul(.23)
+  // The upper seams run between the eyes and down the back of the
+  // bell. Fade them into the leaf above the eyes, clear of the lids.
+  const seam = sin(stem.add(2.81))
+  const slit = smoothstep(.96, 1, seam).mul(smoothstep(.96, 1.13, p.y))
+    .mul(smoothstep(1.14, 1.35, p.y).oneMinus()).mul(visible).mul(.085)
   tissue.emissiveNode = light.mul(heart.max(hem).max(slit)).mul(rib.mul(-.17).add(1))
   if (!stand) { applyCurve(flesh); applyCurve(tissue) }
   const inner = new SkinnedMesh(shapes[0].inner, flesh)
