@@ -78,7 +78,8 @@ in the command of a job that compares with an old picture. Held by `tests/tidy.s
 **A build stays twelve hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
 few minutes. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
 something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
-not count on one that was there yesterday. What was packed there by hand stays.
+not count on one that was there yesterday. What was packed there by hand stays, and so does a build into which somebody put or
+changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
 
 **Keep the disk small.** Save wide picture sweeps as `.jpg` at a quality of 90 or so, and `.png` only for comparisons pixel by
 pixel and for the final pictures: on 24 December 2026 one job of 1,665 lossless pictures took 2.8 GiB. Put a checkout

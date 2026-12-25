@@ -18,8 +18,9 @@ has a removed folder is written in ~/mira-queue/tidied.tsv. To get one back:
     mkdir -p ~/mira-out/<name> && tar -xzf ~/mira-queue/results/<id>.tgz -C ~/mira-out/<name> --strip-components 1 out
 
 A build in ~/mira-builds goes too, twelve hours old, because nexus-build.sh makes it again from its commit. It stays when its commit was
-released or is on no branch here, when a file in it is newer than the build, when a waiting or running job names it, and when something of
-ours uses it or links to it. What was packed there by hand stays. A job that puts the folder together from a variable, as in
+released or is on no branch here, when a file in it was put there or changed after the build was made, when a waiting or running job names
+it, and when something of ours uses it or links to it. What was packed there by hand stays. A package that somebody changed in its
+node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
 --look says what would go and removes nothing."""
@@ -43,13 +44,15 @@ RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or 6 * 3600)
 BUILD_OLD_S = float(os.environ.get('NEXUS_TIDY_BUILD_S') or 12 * 3600)
+OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
 ENDS = r'\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)'
 NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
 # Each finds names that the others draw together. The first two begin only where a run of their letters begins: a list of numbers without
-# spaces or a picture in base64 is one run, and a search from every letter of it would take hours for a file of 4 MB.
-FILES = [re.compile(p + ENDS) for p in (f'(?<!{NAME}){NAME}+', f'(?<!{WIDE}){WIDE}*', f'{AT_HOME}/{WIDE}*')]
+# spaces or a picture in base64 is one run, and a search from every letter of it would take hours for a file of 4 MB. The third begins at
+# every path at home, and so looks 300 letters far: a list of ten thousand pictures in one line would take it twenty seconds otherwise.
+FILES = [re.compile(p + ENDS) for p in (f'(?<!{NAME}){NAME}+', f'(?<!{WIDE}){WIDE}*', f'{AT_HOME}/{WIDE}{{0,300}}')]
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
 
@@ -167,11 +170,13 @@ def ask_lsof():
     return said if '\nn' in said else None  # every program has a folder open, this one too, so a list without a single name is no answer
 
 
+def fail(error):  # os.walk would pass over a folder that it cannot list, and what is in it would never be looked at
+    raise error
+
+
 def newest(folder):
     """When anything in it last changed, and what it holds: {path inside: path}, the files and links."""
     last, held = os.lstat(folder).st_mtime, {}
-    def fail(error):  # os.walk would pass over a folder that it cannot list, and what is in it would never be compared
-        raise error
     for d, folders, files in os.walk(folder, onerror=fail):
         for n in folders + files:
             p = os.path.join(d, n)
@@ -294,16 +299,23 @@ def tidy_builds(going, look):
         if why:
             kept[why] = kept.get(why, 0) + 1
             continue
-        # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything newer is somebody's own.
-        size, files, made, own = 0, 0, (p / 'dist/build.json').lstat().st_mtime if (p / 'dist/build.json').exists() else 0, ''
-        for d, folders, names in os.walk(p):
-            if d == str(p) and 'node_modules' in folders:
-                folders.remove('node_modules')  # a clone of the store, which holds next to nothing of its own
-            for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
-                files, size = files + 1, size + os.lstat(f).st_size
-                own = own or (os.path.relpath(f, p) if os.lstat(f).st_mtime > made + 60 else '')
+        # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything later is somebody's own. By ctime,
+        # which nobody can set: a file that `cp -p` or `rsync -a` puts there keeps the date of its original, and that is older than the build.
+        size, files, own = 0, 0, ''
+        try:
+            made = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
+            for d, folders, names in os.walk(p, onerror=fail):
+                if d == str(p) and 'node_modules' in folders:
+                    folders.remove('node_modules')  # a clone of the store: some 8,000 files, and next to no bytes of its own
+                for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
+                    files, size = files + 1, size + os.lstat(f).st_size
+                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > made + OWN_S else '')
+        except OSError as e:
+            print(f'{p.name}: {e}')
+            kept['an error'] = kept.get('an error', 0) + 1
+            continue
         if own:
-            print(f'{p.name} stays: {own} is newer than the build')
+            print(f'{p.name} stays: {own} came after the build')
             kept['something of its own in it'] = kept.get('something of its own in it', 0) + 1
             continue
         if not look:

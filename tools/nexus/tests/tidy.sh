@@ -50,7 +50,7 @@ all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", 
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }
 all 'for n in a b; do ls ~/mira-out/"$n"/a.png; done'; all 'cd ~/mira-out && cat an*/capture.log'; all 'D=$HOME/mira-out; cat $D/any/x'; all 'ls "$(dirname "$NEXUS_OUT")"'; all "node -e 'path.join(home, \"mira-out\", n)'"; all 'cat ~/heap/*.txt'; all 'cat "${NEXUS_OUT%/*}"/any/a.png'
 echo '{"id": "9"' > "$Q/waiting/9-half.json"; tidy > "$H/any.txt"; ok 'and one whose record cannot be read' '[ -e "$O/any" ] && grep -q "^9-half may read any" "$H/any.txt"'; rm "$Q/waiting/9-half.json"
-for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000'; do
+for c in '"[" + ",".join(str(n * 7919 % 100003) for n in range(700000)) + "]"' '"a7" * 2000000' '"~/shots/a7.png," * 300000'; do
   python3 -I -c "print('one line:' + $c)" 2>/dev/null | grep '^one line' > "$H/lists/long.txt"
   made any; echo '{"id": "9", "args": ["abc", "p9", "--", "node a.mjs ~/lists/long.txt"]}' > "$Q/waiting/9-any.json"; AT=$(date +%s); tidy > "$H/slow.txt"
   ok "one line of $(($(stat -f %z "$H/lists/long.txt") / 1000000)) MB does not hold it up" '[ $(($(date +%s) - AT)) -lt 20 ] && [ "$(stat -f %z "$H/lists/long.txt")" -gt 3900000 ] && [ ! -e "$O/any" ]'; rm "$Q/waiting/9-any.json"
@@ -60,28 +60,30 @@ made a-shut; chmod 000 "$O/a-shut/shots"; made a-stuck; chmod 500 "$O/a-stuck/sh
 ok 'a folder that cannot be listed stays, and is no reason to stop' '[ -e "$O/a-shut/shots/a.png" ] && grep -q "^a-shut: .*Permission denied" "$H/errors.txt" && [ ! -e "$O/any" ]'
 ok 'nor is one that cannot be deleted, and it goes the next time' 'grep -q "^a-stuck: " "$H/errors.txt" && tidy > /dev/null && [ -z "$(ls "$O/.tidied")" ]'
 # Builds: made again from their commit, so an old one goes. One of a release stays, and one that a job names or something uses.
-rm "$Q"/waiting/*.json "$Q"/running/*.json; M="$H/mira"; B="$H/mira-builds"; mkdir "$B"; export NEXUS_TIDY_REST_S=0 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+rm "$Q"/waiting/*.json "$Q"/running/*.json; M="$H/mira"; B="$H/mira-builds"; mkdir "$B"; export NEXUS_TIDY_REST_S=0 NEXUS_TIDY_OWN_S=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
 built() { D="$B/${1:0:9}"; mkdir -p "$D/dist" "$D/node_modules"; echo "$1" > "$D/dist/build.json"; touch -t "$(date -v-"${2:-13}"H +%Y%m%d%H%M)" "$D/dist/build.json" "$D"; }
 IN_LEDGER=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $IN_LEDGER"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"
 echo > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
-PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked); TRIED=$(commit tried)
-LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" "$LOOSE" 0123456789abcdef; do built "$c"; done
-mkdir -p "$B/${TRIED:0:9}/src/world/deep"; echo mine > "$B/${TRIED:0:9}/src/world/deep/try.ts"; built "$TRIED"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${TRIED:0:9}/src/world/deep" "$B/${TRIED:0:9}/src/world" "$B/${TRIED:0:9}/src"; built "$YOUNG" 11; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
+PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked); TRIED=$(commit tried); SHUT=$(commit shut)
+LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" "$LOOSE" "$TRIED" 0123456789abcdef; do built "$c"; done
+mkdir -p "$B/${SHUT:0:9}/src/shut"; built "$SHUT"; chmod 000 "$B/${SHUT:0:9}/src/shut"; built "$YOUNG" 11
+echo mine > "$H/try.ts"; touch -t 202601010000 "$H/try.ts"; sleep 2; mkdir -p "$B/${TRIED:0:9}/src/deep"; cp -p "$H/try.ts" "$B/${TRIED:0:9}/src/deep/"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${TRIED:0:9}/src/deep" "$B/${TRIED:0:9}/src" "$B/${TRIED:0:9}"; echo packed > "$B/pixel-${PLAIN:0:9}-dist.tgz"; touch -t 202612010000 "$B"/*.tgz
 echo "{\"id\": \"1\", \"args\": [\"$WHOLE\", \"x\", \"--\", \"node a.mjs ${SHORT:0:7}\"]}" > "$Q/waiting/1.json"; ln -s "$B/${LINKED:0:9}/node_modules" "$H/elsewhere/borrowed"
 (cd "$B/${OPENED:0:9}/dist" && exec sleep 60) & USER_PID=$!
 there() { [ -e "$B/${1:0:9}/dist/build.json" ]; }
 tidy --look > "$H/b-look.txt"; ok '--look names the build that would go' 'grep -q "^would remove 1 builds" "$H/b-look.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "ls ~/mira-builds | head -3"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'a job that looks at all of them keeps all of them' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'
 echo '{"id": "2", "args": ["abc", "y", "--", "cat ~/heap/*.txt"]}' > "$Q/waiting/2.json"; tidy > "$H/b-all.txt"; ok 'and so does one that may say any name' 'grep -q "^removed 0 builds" "$H/b-all.txt" && there "$PLAIN"'; rm "$Q/waiting/2.json"
-git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
+git -C "$M" branch -q -m release/beta-1 other; tidy > "$H/b-none.txt"; ok 'none goes while the released ones cannot be told' 'grep -q "cannot be told.: 11" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" branch -q -m other release/beta-1
 git -C "$M" checkout -q release/beta-1; git -C "$M" rm -q release-notes/betas.tsv; for n in $(seq 30); do commit "$n"; done > /dev/null; git -C "$M" branch -q short; tidy > "$H/b-none.txt"
-ok 'nor while the ledger cannot be read, however many commits a release branch has' 'grep -q "cannot be told.: 10" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" reset -q --hard "$LATER"; git -C "$M" checkout -q work
+ok 'nor while the ledger cannot be read, however many commits a release branch has' 'grep -q "cannot be told.: 11" "$H/b-none.txt" && there "$PLAIN"'; git -C "$M" reset -q --hard "$LATER"; git -C "$M" checkout -q work
 tidy > "$H/b.txt"; ok 'an old build goes, and the log says how it is made again' '[ ! -e "$B/${PLAIN:0:9}" ] && grep -q "nexus-build.sh ${PLAIN:0:9}$" "$Q/tidied.tsv" && grep -q "^removed 1 builds" "$H/b.txt"'
 ok 'released ones stay, from the ledger and from the branch' 'there "$IN_LEDGER" && there "$ON_BRANCH" && grep -q "released.: 2[,}]" "$H/b.txt"'
 ok 'named ones stay, by the whole commit and by seven letters' 'there "$WHOLE" && there "$SHORT" && grep -q "named by a job.: 2[,}]" "$H/b.txt"'
 ok 'one in use stays, and one that a link borrows from' 'there "$OPENED" && there "$LINKED" && grep -q "in use.: 2[,}]" "$H/b.txt"'
-ok 'one that somebody tried something in stays, and the line names the file' 'there "$TRIED" && grep -q "^${TRIED:0:9} stays: src/world/deep/try.ts is newer" "$H/b.txt"'
+ok 'one that somebody copied an older file into stays, and the line names the file' 'there "$TRIED" && grep -q "^${TRIED:0:9} stays: src/deep/try.ts came after" "$H/b.txt"'
+ok 'and one with a folder that cannot be listed' 'there "$SHUT" && grep -q "^${SHUT:0:9}: .*Permission denied" "$H/b.txt"'; chmod 700 "$B/${SHUT:0:9}/src/shut"
 ok 'and a young one, two that no branch holds, and what was packed by hand' 'there "$YOUNG" && there 0123456789abcdef && there "$LOOSE" && grep -q "on no branch here.: 2[,}]" "$H/b.txt" && [ -e "$B/pixel-${PLAIN:0:9}-dist.tgz" ]'
 kill "$OPEN" "$USER_PID"; wait "$OPEN" "$USER_PID" 2>/dev/null; made late
 # The worker does it by itself.
