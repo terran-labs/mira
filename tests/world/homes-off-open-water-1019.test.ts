@@ -78,7 +78,7 @@ it('puts no camp, bear, plant or start of a visit over a crack or a pool, on for
       if (hole) dry('a fishing hole', hole.x, hole.z, 1)
       for (const t of [0, .35, .7]) {
         const at = planWhereabouts(plans.bearPlan, g, 0, t * group.cycle, ground.heightAt)!
-        const spot = meetFind(at, ground, undefined, undefined, { home: at.x, way: planWay(plans.bearPlan, g, t * group.cycle, ground.heightAt) })
+        const spot = meetFind(at, ground, undefined, { home: at.x, way: planWay(plans.bearPlan, g, t * group.cycle, ground.heightAt) })
         if (!spot) continue
         starts++
         // Nose, tail and both flanks.

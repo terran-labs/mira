@@ -2990,8 +2990,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
-  material.customProgramCacheKey = () => `${useSnowSss() ? 'terrain-sss' : 'terrain'}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
-  const stopMicroEnable = clipmap?.onMicroEnable?.(() => { material.needsUpdate = true }) ?? null
+  // three asks for this at every draw and keeps drawing the old shader while the answer is the same, so it must change
+  // with everything the shader is built from (#1221). Worked out by redraw() below, which every rebuild goes through.
+  let programKey = ''
+  material.customProgramCacheKey = () => programKey
+  const stopMicroEnable = clipmap?.onMicroEnable?.(() => redraw()) ?? null
   applyLightingModel()
 
   /**
@@ -3590,16 +3593,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
     wrapPrePassOutputs()
   }
-  const surfaceKey = () =>
-    (rich ? 1 : 0) | (geologyOn ? 2 : 0) | (banks && biomeLava ? 4 : 0)
-    | (biomeSnow ? 8 : 0) | (biomeLava ? 16 : 0) | (biomeSeam ? 32 : 0) | (biomeAlpine ? 64 : 0)
-    | (biomeRouteLook ? 128 : 0) | (biomeSparkle ? 256 : 0) | (biomeMars ? 512 : 0)
-    | (leanMobile ? 1024 : 0) | (includeDecking ? 2048 : 0) | (biomeTrack ? 4096 : 0)
-    | (biomeAccent ? 8192 : 0) | (biomeVolcanicBands ? 16384 : 0)
-    | (biomeWetShore ? 32768 : 0) | (geoTier2 ? 65536 : 0)
-    | (biomeKalraith ? 131072 : 0) | (biomeBadlands ? 262144 : 0) | (biomeGlacial ? 524288 : 0)
-    | (biomeAscent ? 1048576 : 0) | (biomeSierra ? 2097152 : 0) | (biomeGranitic ? 4194304 : 0)
-    | (graniteGrainOn ? 8388608 : 0) | (biomePbrRocks ? 16777216 : 0)
+  /**
+   * Every choice the ground is built by, and the only list of them: a rebuild is due when it changes (setLook), `surfaces`
+   * keeps one graph for each, and three draws the new shader because its key holds it too (#1221: a flight used to land on
+   * the last planet's shader). A new choice goes here and nowhere else. Held by tests/world/ground-key-1221.test.ts.
+   */
+  const switches = () => [
+    rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
+    biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
+    biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
+    biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile',
+  ]
+  const surfaceKey = () => switches().map(Number).join('')
+  /** Have three look at the material again, under the key of what it is built from now. */
+  const redraw = () => {
+    programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
+    material.needsUpdate = true
+  }
   const snapshot = () => ({
     base,
     curCloseGrain,
@@ -3628,6 +3638,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     emissiveNode: material.emissiveNode,
   })
   const surfaces = new Map([[surfaceKey(), snapshot()]])
+  redraw()
   const rebuild = () => {
     const key = surfaceKey()
     const saved = surfaces.get(key)
@@ -3763,13 +3774,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       surfaces.set(key, snapshot())
     }
     applyLightingModel()
-    material.needsUpdate = true
+    redraw()
   }
   const syncMarsRealism = () => {
     uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
   }
   const stopPbrReady = onPbrRocksReady((packId) => {
-    if (packId === 'alpine' && biomeGranitic && biomePbrRocks) material.needsUpdate = true
+    if (packId === 'alpine' && biomeGranitic && biomePbrRocks) redraw()
   })
   const stopPbrState = onTerrainPbrStateChange(() => {
     const nextPbr = pbrRocksActive('alpine')
@@ -3976,7 +3987,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       routePal.vergeGrowthLight.value.setHex(rPal.vergeGrowthLight)
       routeRough.value.set(rPal.roughness[0], rPal.roughness[1], rPal.roughness[2], rPal.roughness[3])
       routeParams.value.set(rPal.vergeGrowthStrength, rPal.passStrength)
-      const prevDecking = includeDecking
+      const before = surfaceKey()
       applyRoadLook(false)
       const nextLava = lavaSea || lavaLake
       const nextSeam = Boolean(c.seam)
@@ -3997,44 +4008,31 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const nextAccent = Boolean(c.accent)
       const nextVolcanicBands = uVolcanicAccentBands.value > 0
       const nextWetShore = wantWetShore(nextLava)
-      if (
-        nextLava !== biomeLava || nextSeam !== biomeSeam || nextSnow !== biomeSnow
-        || nextAlpine !== biomeAlpine || nextAscent !== biomeAscent || nextSierra !== biomeSierra || nextGranitic !== biomeGranitic
-        || nextRouteLook !== biomeRouteLook || nextSparkle !== biomeSparkle
-        || nextMars !== biomeMars || nextLeanMobile !== leanMobile || nextGraniteGrain !== graniteGrainOn || includeDecking !== prevDecking
-        || nextKalraith !== biomeKalraith || nextBadlands !== biomeBadlands || nextGlacial !== biomeGlacial
-        || nextTrack !== biomeTrack || nextAccent !== biomeAccent
-        || nextVolcanicBands !== biomeVolcanicBands || nextWetShore !== biomeWetShore
-      ) {
-        const snowChanged = nextSnow !== biomeSnow
-        const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
-        biomeLava = nextLava
-        biomeSeam = nextSeam
-        biomeSnow = nextSnow
-        biomeAlpine = nextAlpine
-        biomeAscent = nextAscent
-        biomeSierra = nextSierra
-        biomeGranitic = nextGranitic
-        biomeRouteLook = nextRouteLook
-        biomeSparkle = nextSparkle
-        biomeMars = nextMars
-        biomeKalraith = nextKalraith
-        biomeBadlands = nextBadlands
-        biomeGlacial = nextGlacial
-        leanMobile = nextLeanMobile
-        graniteGrainOn = nextGraniteGrain
-        biomeTrack = nextTrack
-        biomeAccent = nextAccent
-        biomeVolcanicBands = nextVolcanicBands
-        biomeWetShore = nextWetShore
-        rebuild()
-        if (snowChanged) {
-          for (const fn of snowListeners) fn()
-        }
-        if (groundBiomeChanged) {
-          for (const fn of groundBiomeListeners) fn()
-        }
-      }
+      const snowChanged = nextSnow !== biomeSnow
+      const groundBiomeChanged = snowChanged || nextAlpine !== biomeAlpine || nextLava !== biomeLava
+      biomeLava = nextLava
+      biomeSeam = nextSeam
+      biomeSnow = nextSnow
+      biomeAlpine = nextAlpine
+      biomeAscent = nextAscent
+      biomeSierra = nextSierra
+      biomeGranitic = nextGranitic
+      biomeRouteLook = nextRouteLook
+      biomeSparkle = nextSparkle
+      biomeMars = nextMars
+      biomeKalraith = nextKalraith
+      biomeBadlands = nextBadlands
+      biomeGlacial = nextGlacial
+      leanMobile = nextLeanMobile
+      graniteGrainOn = nextGraniteGrain
+      biomeTrack = nextTrack
+      biomeAccent = nextAccent
+      biomeVolcanicBands = nextVolcanicBands
+      biomeWetShore = nextWetShore
+      if (surfaceKey() === before) return
+      rebuild()
+      if (snowChanged) for (const fn of snowListeners) fn()
+      if (groundBiomeChanged) for (const fn of groundBiomeListeners) fn()
     },
     setRoads(roads, worldSize, spawns = []) {
       const sz = Math.max(256, worldSize)
@@ -4287,7 +4285,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
-      material.needsUpdate = true
+      redraw()
     },
     setCoverShade(fn) {
       coverShade = fn
@@ -4300,7 +4298,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       material.roughnessNode = buildRoughness(shadedNormal, effectiveGeo)
       applyBank()
       surfaces.set(surfaceKey(), snapshot())
-      material.needsUpdate = true
+      redraw()
     },
     setLake(x, z, radius, surface) {
       if (!Number.isFinite(x + z + radius + surface)) return

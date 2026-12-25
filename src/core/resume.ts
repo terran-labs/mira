@@ -87,7 +87,12 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
     if (params.get(id)?.def.scope === 'world') params.set(id, value, 'preset')
   }
   params.set('world.seed', saved.seed, 'preset')
-  if (saved.wasHost) params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
+  if (saved.wasHost) {
+    // The hour as it was at the save, so its day starts again now (bindDayClock anchors a 0): from the old anchor the time
+    // already spent here would count twice.
+    params.set('sun.timeOfDay', saved.timeOfDay, 'preset')
+    params.set('sun.dayEpoch', 0, 'preset')
+  }
   params.set('camera.mode', normalizeCameraMode(saved.cameraMode))
   return saved
 }

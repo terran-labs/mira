@@ -247,9 +247,10 @@ export interface NetContext {
   /**
    * A start that takes the pad's place for this arrival, when the visit asked for one (`?meet=`).
    * The same safe start search runs round it, over the places it names `beside` it where somebody is there already.
-   * Undefined, as it nearly always is, means the pad.
+   * Undefined, as it nearly always is, means the pad. `others` are the people already there. `again`: more of them have been heard
+   * from since it was first asked, and nobody has seen the world yet; undefined then keeps the first answer.
    */
-  arrivalStart?(): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
+  arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -1072,7 +1073,7 @@ export class NetClient implements System {
         this.arrivalSpawnNeeded = false
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
-          const start = this.askedStart()
+          const start = this.askedStart([])
           if (start) this.placePlayerAtMaterialization(start, [])
           else seatAfterRebuild(this.ctx.player, this.ctx.terrain, true, this.slot)
         }
@@ -2953,9 +2954,9 @@ export class NetClient implements System {
 
   /** The places round a start the visit asked for: the pad's own are across the world from it. */
   private besideStart?: readonly { x: number; z: number }[]
-  private askedStart() {
-    const start = this.ctx.arrivalStart?.()
-    this.besideStart = start && (start.beside ?? [])
+  private askedStart(occupants: readonly MaterializationOccupant[], again = false) {
+    const start = this.ctx.arrivalStart?.(occupants.filter(o => o.human), again)
+    if (start || !again) this.besideStart = start && (start.beside ?? [])
     return start
   }
 
@@ -2996,7 +2997,6 @@ export class NetClient implements System {
     this.arrivalSpawnNeeded = false
     if (this.ctx.restoreArrivalPose?.(false)) return
     this.ctx.onFreshArrival?.()
-    const pad = this.askedStart() ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
       // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
@@ -3011,6 +3011,7 @@ export class NetClient implements System {
         occupants.push({ x: p.x, y: p.y, z: p.z, human: false })
       }
     }
+    const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
@@ -3045,7 +3046,9 @@ export class NetClient implements System {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
-    const placed = this.placePlayerAtMaterialization({ position: pending.pad, heading: pending.heading }, pending.occupants)
+    // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
+    const again = this.besideStart && pending.occupants.some(o => o.human) ? this.askedStart(pending.occupants, true) : undefined
+    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
