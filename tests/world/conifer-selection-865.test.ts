@@ -134,7 +134,9 @@ describe('conifer selection without the per-frame sort (#865)', () => {
 
 describe('the crown that casts (#1007)', () => {
   // The bug: cards that share vertices would be joined into one great sheet, and the tree would throw a slab of shadow.
-  it.each(coniferVariants(false).map((v, i) => [CONIFER_VARIANTS[i].form, v.base] as const))('%s keeps its outline with fewer triangles', (_form, crown) => {
+  // A redwood, its log and its stump cast the mesh they are drawn in, so nothing is flattened for them.
+  const flattened = coniferVariants(false).map((v, i) => ({ ...v, ...CONIFER_VARIANTS[i] })).filter(v => !v.upright && !v.meshOnly)
+  it.each(flattened.map(v => [v.form, v.base] as const))('%s keeps its outline with fewer triangles', (_form, crown) => {
     const flat = flatCards(crown), at = crown.getAttribute('position'), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
     /** Ground covered from straight above, every triangle counted, and the bounds of what is drawn. */
     const measure = (index: ArrayLike<number>) => {
